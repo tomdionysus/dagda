@@ -428,7 +428,8 @@ TEST(Context, RegistersOpenCommitReadAndConflictOnATwoNodeCluster) {
   ASSERT_EQ(on_a.space, on_b.space);
   const auto space = on_a.space;
 
-  const auto before = a.api().heads().current(space).view;
+  // An opened space has no decoded head until a read or a commit stands on one.
+  const auto before = a.api().heads().read(space, HeadRead::converged, deadline).view;
   ASSERT_TRUE(before);
   const auto put = a.api().registers().commit(space, {heads::RegisterOp::put("k", bytes("v")), heads::RegisterOp::put("other", bytes("o"))}, deadline);
   ASSERT_TRUE(put.mutation.finished) << put.mutation.why;
