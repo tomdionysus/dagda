@@ -251,7 +251,14 @@ merge can collapse it.
   - Claim on the board first (`claims_list`, then `claim_take` with only the cores the job's `-j` uses and an honest
     end). No claim is held without a live process (the maintainer): release the moment a job ends or fails.
   - nice 19 and ionice idle.
-  - When none is free, `claim-board wait <hosts> --cores N --job ... --for 90m` as a background command; never poll.
+  - **No preferred node** (the maintainer, 2026-11-23): take whichever Pi has the cores free now. Never queue for
+    one because it holds a warm tree or an earlier build: copy the tree there and build from scratch, installing
+    any missing tool or -dev package (1 core, `nice -n 19 apt-get install -y`, a board note naming it and the Pi).
+    Only a job that must run on one machine (a service there, or TSan with clang 19 on build node A) names it, in the
+    claim's job text.
+  - Read a claim's outcome before starting its job; a take can be refused (the queue, a reservation).
+  - When no machine has the cores, `claim-board wait --any --cores N --job ... --for 90m` as a background command;
+    never poll.
 - **Where things are on the Pis** (wiped to bare OS 2026-11-18; toolchains back: GCC 14, clang 19, cmake, ninja,
   Boost 1.83, OpenSSL, GoogleTest 1.16):
   - `/root/dagda-031` on node-d (plain and ASan) and node-a (TSan): 0.3.1's gate, each with its Dannan 0.9.2 prefix
