@@ -62,28 +62,34 @@ namespace dagda {
 
 class Node;
 
-// The contract's version. A hosted system states the version it was built
-// against (check_version, require_version): this one, or the frozen one served
-// beside it; anything else is refused.
-// 3: registers() (D6, 0.5.0). Each version only adds to the one before, so every version
-// from the frozen one up is served: 1 (Macha's port), 2 and 3.
+/// The contract's version, the newest this library serves. A hosted system states the
+/// version it was built against (Context::check_version, Context::require_version):
+/// this one, the frozen one, or any between; anything else is refused. Each version
+/// only adds to the one before, so every version from the frozen one up is served:
+/// 1 (Macha's port), 2 and 3. 3: registers() (D6, 0.5.0).
 inline constexpr uint32_t context_version = 3;
+/// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
 
-// A version check's evidence: what the system was built against, what this
-// library serves, and why it was refused.
+/// A version check's evidence: what the system was built against, what this
+/// library serves, and why it was refused.
 struct VersionCheck {
-  bool accepted = false;
-  uint32_t built_against = 0;
-  uint32_t served = 0;
-  std::string why;
+  bool accepted = false;       ///< `built_against` lies between context_version_frozen and context_version.
+  uint32_t built_against = 0;  ///< The version the hosted system asked for.
+  uint32_t served = 0;         ///< The newest version this library serves, context_version.
+  std::string why;             ///< Empty when accepted; otherwise the versions served and that the system must be rebuilt.
 };
 
+/// Thrown by Context::require_version for a version this library does not serve; what()
+/// is the refusal's reason, VersionCheck::why.
 class ContextVersionMismatch final : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
 
+// The store's types the contract names, brought into dagda:: so a hosted system
+// spells them dagda::ObjectId and so on; each is documented where it is declared,
+// in dagda/store.
 using store::Durability;
 using store::ObjectId;
 using store::ReadOptions;
@@ -95,128 +101,147 @@ using store::WriteEvidence;
 using store::WriteOptions;
 using store::WriteScope;
 
-// What a claim came to. `finished`: it ran to its end before the deadline;
-// then `unheld` (DATA) names, sorted, the objects no node present holds,
-// and `held_here` (CONTROL) whether this node's own claim held. Otherwise
-// `why` says what stopped it or that the deadline passed; a claim still
-// running then may yet land, and claiming again is harmless.
+/// What a claim came to. `finished`: it ran to its end before the deadline;
+/// then `unheld` (DATA) names, sorted, the objects no node present holds,
+/// and `held_here` (CONTROL) whether this node's own claim held. Otherwise
+/// `why` says what stopped it or that the deadline passed; a claim still
+/// running then may yet land, and claiming again is harmless.
 struct ClaimEvidence {
-  contract::RetentionClass type = contract::RetentionClass::data;
-  size_t sought = 0;
-  bool finished = false;
-  std::vector<ObjectId> unheld;
-  bool held_here = false;
-  std::string why;
+  contract::RetentionClass type = contract::RetentionClass::data;  ///< The class claimed, as asked.
+  size_t sought = 0;                                               ///< How many ids were asked for, duplicates counted.
+  bool finished = false;                                           ///< The claim ran to its end before the deadline.
+  std::vector<ObjectId> unheld;                                    ///< DATA: the objects, sorted, no node present holds.
+  bool held_here = false;                                          ///< CONTROL: this node's own claim held.
+  std::string why;                                                 ///< What stopped it, or that the deadline passed.
 };
 
-// What opening a head space came to. `opened`: it replayed and stands at
-// `generation`. Otherwise `why` says what stopped it or that the deadline passed;
-// an open still running then may yet land, and opening again says so.
+/// What opening a head space came to. `opened`: it replayed and stands at
+/// `generation`. Otherwise `why` says what stopped it or that the deadline passed;
+/// an open still running then may yet land, and opening again says so.
 struct SpaceOpened {
-  bool opened = false;
-  heads::SpaceId space{};
-  uint64_t generation = 0;
-  std::string why;
+  bool opened = false;      ///< The space replayed and is open on this node.
+  heads::SpaceId space{};   ///< The space's id in this node's domain, set whether or not it opened.
+  uint64_t generation = 0;  ///< The generation it stands at once open.
+  std::string why;          ///< What stopped it, or that the deadline passed; empty when opened.
 };
 
-// How much a head read is asked to do: heads::Space's three.
-enum class HeadRead : uint8_t { current, local, converged };
+/// How much a head read is asked to do: heads::Space's three.
+enum class HeadRead : uint8_t {
+  current,   ///< The newest decoded state this node holds; never reads (heads::Space::current_waits).
+  local,     ///< This node's own head, every commit it has made or accepted, no peer asked (heads::Space::local_waits).
+  converged  ///< The state at the newest generation known, which can be a merge (heads::Space::converged_waits).
+};
 
-// What a head read came to. `finished`: it could happen, and `view` is what it found,
-// empty for finding nothing. Otherwise `why` says why it could not, or that the
-// deadline passed, and `stopped` that a long walk was told to stop.
+/// What a head read came to. `finished`: it could happen, and `view` is what it found,
+/// empty for finding nothing. Otherwise `why` says why it could not, or that the
+/// deadline passed, and `stopped` that a long walk was told to stop.
 struct HeadReadEvidence {
-  bool finished = false;
-  bool stopped = false;
-  std::optional<heads::SpaceView> view;
-  std::string why;
+  bool finished = false;                 ///< The read could happen.
+  bool stopped = false;                  ///< A long walk was told to stop (contract::MaintenanceStopping).
+  std::optional<heads::SpaceView> view;  ///< What it found; empty for nothing.
+  std::string why;                       ///< Why it could not, or that the deadline passed.
 };
 
-// What a mutation came to. `finished`: it ran to its end before the deadline, and
-// `outcome` says what it did. Otherwise `why` says what refused it or that the deadline
-// passed, in which case it may yet land, and the caller's identity will tell;
-// `stopped` that a long walk was told to stop.
+/// What a mutation came to. `finished`: it ran to its end before the deadline, and
+/// `outcome` says what it did. Otherwise `why` says what refused it or that the deadline
+/// passed, in which case it may yet land, and the caller's identity will tell;
+/// `stopped` that a long walk was told to stop.
 struct MutationEvidence {
-  bool finished = false;
-  bool stopped = false;
-  std::optional<heads::CommitOutcome> outcome;
-  std::string why;
+  bool finished = false;                        ///< The mutation ran to its end before the deadline.
+  bool stopped = false;                         ///< A long walk was told to stop (contract::MaintenanceStopping).
+  std::optional<heads::CommitOutcome> outcome;  ///< What it did, when finished.
+  std::string why;                              ///< What refused it, or that the deadline passed.
 };
 
-// The heads of a space as this node holds them. `known`: the space is open here, and
-// otherwise `why` says what stopped it.
+/// The heads of a space as this node holds them. `known`: the space is open here, and
+/// otherwise `why` says what stopped it.
 struct HeadsEvidence {
-  bool known = false;
-  heads::HeadsReport report;
-  // How it stands with the peers (dagda.heads.* carries the same).
+  bool known = false;         ///< The space is open on this node.
+  heads::HeadsReport report;  ///< The heads this node holds (heads::Space::heads).
+  /// How it stands with the peers (dagda.heads.* carries the same); default when the
+  /// space has no exchange here.
   heads::ExchangeStatus status;
-  heads::ConvergenceDemandDiagnostics convergence;
-  heads::OwedBacklog owed;
-  std::string why;
+  heads::ConvergenceDemandDiagnostics convergence;  ///< The exchange's convergence demand; default when it has none.
+  heads::OwedBacklog owed;                          ///< What this node still owes its peers of the space.
+  std::string why;                                  ///< Why it is not known: heads off, or no such space open here.
 };
 
-// A watch on a space (D4). `watching`: the space is open here, and `token` withdraws the
-// watch; otherwise `why` says why not.
+/// A watch on a space (D4). `watching`: the space is open here, and `token` withdraws the
+/// watch; otherwise `why` says why not.
 struct HeadWatch {
-  bool watching = false;
-  uint64_t token = 0;
-  std::string why;
+  bool watching = false;  ///< The watch is in place.
+  uint64_t token = 0;     ///< Passed to Context::Heads::unwatch to withdraw it.
+  std::string why;        ///< Why not: heads off, or no such space open here.
 };
 
-// The keys whose entries differ between two heads (D4). `finished`: they could be read,
-// and `page` is a page of them, empty for none; otherwise `why` says why they could not.
+/// The keys whose entries differ between two heads (D4). `finished`: they could be read,
+/// and `page` is a page of them, empty for none; otherwise `why` says why they could not.
 struct HeadChanges {
-  bool finished = false;
-  dannan::sched::Page<std::string, std::string> page;
-  std::string why;
+  bool finished = false;                               ///< The keys could be read.
+  dannan::sched::Page<std::string, std::string> page;  ///< A page of the differing keys, in key order.
+  std::string why;                                     ///< Why they could not be read.
 };
 
-// What a register commit came to (D6): the mutation's evidence, and each key's new version
-// for the next conditional write. A conditional write refused on this node's view commits
-// nothing: `conflict` names the key, `found` the register its parent held (none when
-// absent), and `mutation.why` the reason.
+/// What a register commit came to (D6): the mutation's evidence, and each key's new version
+/// for the next conditional write. A conditional write refused on this node's view commits
+/// nothing: `conflict` names the key, `found` the register its parent held (none when
+/// absent), and `mutation.why` the reason.
 struct RegisterEvidence {
-  MutationEvidence mutation;
-  std::map<std::string, heads::RegisterVersion> written;
-  std::optional<std::string> conflict;
-  std::optional<heads::Register> found;
+  MutationEvidence mutation;                              ///< The commit's evidence, as a head mutation's.
+  std::map<std::string, heads::RegisterVersion> written;  ///< Each key written, with its new version.
+  std::optional<std::string> conflict;                    ///< The key whose condition failed, when one did.
+  std::optional<heads::Register> found;                   ///< The register that key's parent held; none when absent.
 };
 
-// A register read (D6). `finished`: it could happen, and `value` is what it found, none
-// for nothing; otherwise `why` says why not, or that the deadline passed. `at` is the head
-// it read, so a host that loads at the current view chains watch notices on from there.
+/// A register read (D6). `finished`: it could happen, and `value` is what it found, none
+/// for nothing; otherwise `why` says why not, or that the deadline passed. `at` is the head
+/// it read, so a host that loads at the current view chains watch notices on from there.
 struct RegisterRead {
-  bool finished = false;
-  std::optional<heads::Register> value;
-  heads::HeadIdentity at;
-  std::string why;
+  bool finished = false;                 ///< The read could happen.
+  std::optional<heads::Register> value;  ///< What it found; none for nothing.
+  heads::HeadIdentity at;                ///< The head it read.
+  std::string why;                       ///< Why not, or that the deadline passed.
 };
 
-// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
+/// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
 struct RegisterList {
-  bool finished = false;
-  dannan::sched::Page<std::pair<std::string, heads::Register>, std::string> page;
-  heads::HeadIdentity at;
-  std::string why;
+  bool finished = false;                                                           ///< As RegisterRead::finished.
+  dannan::sched::Page<std::pair<std::string, heads::Register>, std::string> page;  ///< The live registers, key and register, in key order.
+  heads::HeadIdentity at;                                                          ///< The head it read.
+  std::string why;                                                                 ///< As RegisterRead::why.
 };
 
-// A page of the keys whose registers differ between two heads (D6), both sides.
+/// A page of the keys whose registers differ between two heads (D6), both sides.
 struct RegisterChanges {
-  bool finished = false;
-  dannan::sched::Page<heads::RegisterChange, std::string> page;
-  std::string why;
+  bool finished = false;                                         ///< The two heads could be compared.
+  dannan::sched::Page<heads::RegisterChange, std::string> page;  ///< The differing keys, each with both sides.
+  std::string why;                                               ///< Why not, or that the deadline passed.
 };
 
+/// The store as a hosted system holds it: one noun per part of the design, each reached
+/// through an accessor and each thread-safe. Made by the node, for the node's life; the
+/// references the accessors return live as long as the Context.
+///
+/// Common to every asynchronous operation unless its comment says otherwise: the completion
+/// is posted to the caller's `executor`, never called inline, exactly once, at the latest
+/// when `deadline` passes (then with evidence saying so, and the work may yet land). A
+/// deadline that is not positive throws std::invalid_argument before anything starts.
+/// The blocking form beside it is the same operation, started on the node's executor and
+/// waited for on the calling thread; it must not be called from one of the io context's
+/// threads, and throws std::runtime_error if the completion has not arrived five seconds
+/// past the deadline.
 class Context {
  public:
-  // The domains this node holds. Until the catalogue (a head space, step 4)
-  // a node holds the one domain it was opened with, v1 (Macha's) by
-  // default. Waits on nothing.
+  /// The domains this node holds. Until the catalogue (a head space, step 4)
+  /// a node holds the one domain it was opened with, v1 (Macha's) by
+  /// default. Waits on nothing.
   class Domains {
    public:
+    /// Waits on nothing: the domain is the node's options.
     static constexpr dannan::sched::Waits list_waits = dannan::sched::Waits::none;
+    /// Every domain this node holds: today the one it was opened with.
     std::vector<domain::Domain> list() const;
-    // Nothing for a domain this node does not hold.
+    /// The domain `id` names. Nothing for a domain this node does not hold.
     std::optional<domain::Domain> describe(const domain::DomainId& id) const;
 
    private:
@@ -225,82 +250,105 @@ class Context {
     Node& _node;
   };
 
-  // Content-addressed objects in the node's domain, named by the SHA-256
-  // of their bytes. A write is checked at every storing replica under
-  // options.principal and options.prefix (this node and the domain's name
-  // when unset) and waits for options.ack_level; its evidence names every node
-  // and carries the ticket that outlives the call. A read is local, then
-  // the cache, then remote owners in latency order.
+  /// Content-addressed objects in the node's domain, named by the SHA-256
+  /// of their bytes. A write is checked at every storing replica under
+  /// options.principal and options.prefix (this node and the domain's name
+  /// when unset) and waits for options.ack_level; its evidence names every node
+  /// and carries the ticket that outlives the call. A read is local, then
+  /// the cache, then remote owners in latency order.
   class Objects {
    public:
+    /// A write's completion, with its evidence.
     using WriteDone = std::function<void(WriteEvidence)>;
+    /// A read's completion, with what it found.
     using ReadDone = std::function<void(ReadResult)>;
 
+    /// A write waits on both devices, the network and locks.
     static constexpr dannan::sched::Waits write_waits =
         dannan::sched::Waits::state_device | dannan::sched::Waits::data_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
+    /// A read waits as a write does: local, the cache, then remote owners.
     static constexpr dannan::sched::Waits read_waits = write_waits;
-    // Throws std::invalid_argument for a deadline that is not positive, and
-    // std::runtime_error for bytes larger than an extent.
+    /// Writes `data` under its SHA-256, the deadline replacing options.deadline, and
+    /// completes on `executor` with the evidence. Throws std::invalid_argument for a
+    /// deadline that is not positive, and std::runtime_error for bytes larger than an extent.
     void write(store::Bytes data, WriteOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, WriteDone done);
+    /// The same, waited for on this thread.
     WriteEvidence write(std::span<const uint8_t> data, WriteOptions options, std::chrono::milliseconds deadline);
-    // Throws std::invalid_argument for a deadline that is not positive.
+    /// Reads the object `id` names, the deadline replacing options.deadline, and completes
+    /// on `executor` with what it found. Throws std::invalid_argument for a deadline that is
+    /// not positive.
     void read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ReadDone done);
+    /// The same, waited for on this thread.
     ReadResult read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline);
 
-    // Contract version 2, Macha's forms (the maintainer, 2026-11-14). A write naming its id,
-    // which is checked against the bytes, hashed once; throws std::runtime_error
-    // when they differ or the bytes are larger than an extent. The blocking forms
-    // run on the caller's own thread, no worker hop, and take their deadline from
-    // the options: zero is none of its own, as Macha's, admission's window and
-    // each peer's no-progress bound ending the wait.
+    /// Contract version 2, Macha's forms (the maintainer, 2026-11-14). A write naming its id,
+    /// which is checked against the bytes, hashed once; throws std::runtime_error
+    /// when they differ or the bytes are larger than an extent. The blocking forms
+    /// run on the caller's own thread, no worker hop, and take their deadline from
+    /// the options: zero is none of its own, as Macha's, admission's window and
+    /// each peer's no-progress bound ending the wait. This asynchronous form completes
+    /// on `executor`, its deadline options.deadline.
     void write(const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done);
+    /// The same, blocking on the caller's own thread with no worker hop.
     WriteEvidence write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options);
+    /// Version 2's read: on the caller's own thread, its deadline options.deadline, zero
+    /// being none of its own.
     ReadResult read(const ObjectId& id, ReadOptions options);
-    // Macha's filesystem forms, on the caller's own thread. put_here: durable here
-    // and returned at once, the further copies owed to prompt replication; a
-    // put() on a node that hosts no extents. put_deferred_here: written here, made
-    // durable by a wait on the evidence's ticket. Both throw std::runtime_error
-    // when the bytes are not the id's.
+    /// Macha's filesystem forms, on the caller's own thread. put_here: durable here
+    /// and returned at once, the further copies owed to prompt replication; a
+    /// put() on a node that hosts no extents. put_deferred_here: written here, made
+    /// durable by a wait on the evidence's ticket. Both throw std::runtime_error
+    /// when the bytes are not the id's.
     bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
+    /// See put_here: written here, made durable by a wait on the evidence's ticket
+    /// (Tickets::wait). Throws std::runtime_error when the bytes are not the id's.
     WriteEvidence put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
-    // In this node's pool or its cache. Asks no peer.
+    /// In this node's pool or its cache. Asks no peer.
     bool locally_available(const ObjectId& id) const;
-    // Written through to this node's cache, when it has one; false is only that
-    // the cache did not take it.
+    /// Written through to this node's cache, when it has one; false is only that
+    /// the cache did not take it.
     bool cache_local(const ObjectId& id, std::span<const uint8_t> data);
-    // This node has a cache to hydrate into.
+    /// This node has a cache to hydrate into.
     bool hydration_available() const;
-    // True once the object is here, fetching it into the cache if not.
+    /// True once the object is here, fetching it into the cache if not. On the caller's
+    /// own thread.
     bool hydrate(const ObjectId& id, ReadOptions options = {});
-    // Made local: held and valid, else from the cache, else fetched.
+    /// Made local: held and valid, else from the cache, else fetched. On the caller's own
+    /// thread; true when the object is local on return.
     bool ensure_local(const ObjectId& id, bool foreground = false);
-    // Moves when what this node can reach may have (the membership, its disks
-    // online): a write parked as unreachable retries when it does.
+    /// Moves when what this node can reach may have (the membership, its disks
+    /// online): a write parked as unreachable retries when it does.
     uint64_t reachability_epoch() const;
-    // This node's pool holds it: the local ground truth. Asks no peer.
+    /// has() reads only this node's own state.
     static constexpr dannan::sched::Waits has_waits = dannan::sched::local_waits;
+    /// This node's pool holds it: the local ground truth. Asks no peer.
     bool has(const ObjectId& id) const;
-    // The cluster's logical space and use, as Macha's statfs gives them
-    // (store::DistributedStore::logical_capacity). Waits on nothing.
+    /// The cluster's logical space and use, as Macha's statfs gives them
+    /// (store::DistributedStore::logical_capacity). Waits on nothing.
     store::DistributedStore::LogicalCapacity logical_capacity() const;
 
-    // The instant delete (the maintainer, 2026-11-04 night, "Claims and space"; the
-    // message and the replica's rule are store/remove.h). Every node present
-    // checks `writer` as it checks a write, releases on each object only the
-    // claims `observed` dominates (a claim written where the caller has not
-    // seen survives, partition or not), and deletes its copy at once where no
-    // claim remains and its current inventory, published and complete, does
-    // not refer to it; it keeps it otherwise. The evidence names, node by node and object by object,
-    // what was removed, which claim kept a copy, what the inventory kept,
-    // which node refused the scope and why, and which could not be reached
-    // (a member of the replication set not present among them). Idempotent:
-    // asking again changes nothing more. What a delete keeps the collector
-    // frees later, once its claims go. Throws std::invalid_argument for a
-    // deadline that is not positive.
+    /// A delete's completion, with its evidence.
     using RemoveDone = std::function<void(RemoveEvidence)>;
+    /// A delete waits as the store's does (store::DistributedStore::remove_waits).
     static constexpr dannan::sched::Waits remove_waits = store::DistributedStore::remove_waits;
+    /// The instant delete (the maintainer, 2026-11-04 night, "Claims and space"; the
+    /// message and the replica's rule are store/remove.h). Every node present
+    /// checks `writer` as it checks a write, releases on each object only the
+    /// claims `observed` dominates (a claim written where the caller has not
+    /// seen survives, partition or not), and deletes its copy at once where no
+    /// claim remains and its current inventory, published and complete, does
+    /// not refer to it; it keeps it otherwise. The evidence names, node by node and object by object,
+    /// what was removed, which claim kept a copy, what the inventory kept,
+    /// which node refused the scope and why, and which could not be reached
+    /// (a member of the replication set not present among them). Idempotent:
+    /// asking again changes nothing more. What a delete keeps the collector
+    /// frees later, once its claims go. Completes on `executor` with the delete's
+    /// evidence, or at the deadline with the ids sought (sorted, unique) and `why` saying
+    /// the delete may yet land. Throws std::invalid_argument for a deadline that is not
+    /// positive.
     void remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
                 boost::asio::any_io_executor executor, RemoveDone done);
+    /// The same, waited for on this thread.
     RemoveEvidence remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline);
 
    private:
@@ -309,34 +357,41 @@ class Context {
     Node& _node;
   };
 
-  // Claims: this node's durable promise, and its peers', to keep objects
-  // (requirement L12), each by causal dot. retain() claims DATA objects on
-  // up to the store's write_copies nodes that hold them, or makes CONTROL
-  // objects local, offers them and claims them on the nodes `scope` names;
-  // each claiming node checks `writer` as it checks a write. There is no
-  // release call, as in Macha: a claim goes when the owner's release
-  // horizon (ReachabilityProvider::release) no longer refers to it and its
-  // clock has observed the claim, in the node's collector, or when an
-  // instant delete (Objects::remove) whose clock has observed it names its
-  // object.
+  /// Claims: this node's durable promise, and its peers', to keep objects
+  /// (requirement L12), each by causal dot. retain() claims DATA objects on
+  /// up to the store's write_copies nodes that hold them, or makes CONTROL
+  /// objects local, offers them and claims them on the nodes `scope` names;
+  /// each claiming node checks `writer` as it checks a write. There is no
+  /// release call, as in Macha: a claim goes when the owner's release
+  /// horizon (ReachabilityProvider::release) no longer refers to it and its
+  /// clock has observed the claim, in the node's collector, or when an
+  /// instant delete (Objects::remove) whose clock has observed it names its
+  /// object.
   class Claims {
    public:
+    /// A claim's completion, with its evidence.
     using Done = std::function<void(ClaimEvidence)>;
+    /// Which nodes a CONTROL claim is written on (store::DistributedStore::ClaimScope).
     using Scope = store::DistributedStore::ClaimScope;
 
+    /// A claim waits on the state device, the network and locks.
     static constexpr dannan::sched::Waits retain_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
-    // Throws std::invalid_argument for a deadline that is not positive or a
-    // dot with no origin or sequence.
+    /// Claims `ids` of class `type` under `dot`, as the class says, and completes on
+    /// `executor` with the evidence: `finished` when the claim ran, or at the deadline
+    /// with `why` saying it may yet land. Throws std::invalid_argument for a deadline that
+    /// is not positive or a dot with no origin or sequence.
     void retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, std::chrono::milliseconds deadline,
                 boost::asio::any_io_executor executor, Done done, Scope scope = Scope::everywhere);
+    /// The same, waited for on this thread.
     ClaimEvidence retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer,
                          std::chrono::milliseconds deadline, Scope scope = Scope::everywhere);
-    // This node holds a claim on it.
+    /// retained() reads only this node's own state.
     static constexpr dannan::sched::Waits retained_waits = dannan::sched::local_waits;
+    /// This node holds a claim of class `type` on it.
     bool retained(contract::RetentionClass type, const ObjectId& id) const;
-    // Contract version 2, Macha's retain_data_here: claims here whichever of
-    // `ids` this node holds, on the caller's own thread, and returns the rest,
-    // sorted and unique.
+    /// Contract version 2, Macha's retain_data_here: claims here whichever of
+    /// `ids` this node holds, on the caller's own thread, and returns the rest,
+    /// sorted and unique.
     std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot);
 
    private:
@@ -345,26 +400,31 @@ class Context {
     Node& _node;
   };
 
-  // Leases (requirement E7): acquire(scope, name) -> {holder, epoch, since}
-  // through the node's lease keeper, absence from Dannan's roster. The
-  // records live in a head space per scope, "lease/<scope>" (D5,
-  // lease::HeadLeaseRecords), merged by the lease order on every node, so
-  // what a caller gets is cluster-wide and survives a restart. Only a node
-  // with NodeOptions::heads off holds them in its memory alone
-  // (lease::LocalLeaseRecords), seen by no other node and forgotten on restart.
+  /// Leases (requirement E7): acquire(scope, name) -> {holder, epoch, since}
+  /// through the node's lease keeper, absence from Dannan's roster. The
+  /// records live in a head space per scope, "lease/<scope>" (D5,
+  /// lease::HeadLeaseRecords), merged by the lease order on every node, so
+  /// what a caller gets is cluster-wide and survives a restart. Only a node
+  /// with NodeOptions::heads off holds them in its memory alone
+  /// (lease::LocalLeaseRecords), seen by no other node and forgotten on restart.
   class Leases {
    public:
+    /// An acquisition's completion, with what it came to.
     using Done = std::function<void(lease::Acquisition)>;
 
-    // The call itself takes locks; the head space's commit runs on the spaces' thread.
+    /// The call itself takes locks; the head space's commit runs on the spaces' thread.
     static constexpr dannan::sched::Waits acquire_waits = dannan::sched::Waits::locks;
-    // Throws std::invalid_argument for a deadline that is not positive.
+    /// Asks the node's lease keeper for the lease `name` in `scope`, `rank` passed to the
+    /// keeper, and completes on `executor` with the acquisition. Throws
+    /// std::invalid_argument for a deadline that is not positive.
     void acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done,
                  size_t rank = 0);
+    /// The same, waited for on this thread.
     lease::Acquisition acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, size_t rank = 0);
-    // The record as this node holds it, and whether `mine` still stands
-    // against it. Wait on nothing.
+    /// The record as this node holds it; nothing when it holds none. Waits on nothing.
     std::optional<lease::Lease> read(const std::string& scope, const std::string& name) const;
+    /// Whether `mine` still stands against the record this node holds, by the lease
+    /// keeper's rule. Waits on nothing.
     lease::Standing standing(const std::string& scope, const std::string& name, const lease::Lease& mine) const;
 
    private:
@@ -373,70 +433,100 @@ class Context {
     Node& _node;
   };
 
-  // Head spaces (requirements H14, H20, H21): an owner's opaque state as a set of
-  // immutable commits, each named by its hash. open() names the owner's codec and
-  // merge and the policy; one every-node space is Macha's, and `replicas: N` is refused
-  // naming L2. A read is as Space's three say. mutate_delta() commits on this node
-  // alone with a change the caller declares and mutate() with what the codec's
-  // encode_delta makes of the two states; the peers are owed it.
+  /// Head spaces (requirements H14, H20, H21): an owner's opaque state as a set of
+  /// immutable commits, each named by its hash. open() names the owner's codec and
+  /// merge and the policy; one every-node space is Macha's, and `replicas: N` is refused
+  /// naming L2. A read is as Space's three say. mutate_delta() commits on this node
+  /// alone with a change the caller declares and mutate() with what the codec's
+  /// encode_delta makes of the two states; the peers are owed it.
+  ///
+  /// The asynchronous calls run on the spaces' thread. On a node with NodeOptions::heads
+  /// off, or one stopping, they complete refused, `why` saying which; for a space not open
+  /// here, `why` says so.
   class Heads {
    public:
+    /// An open's completion.
     using Opened = std::function<void(SpaceOpened)>;
+    /// A read's completion.
     using Read = std::function<void(HeadReadEvidence)>;
+    /// A mutation's completion.
     using Committed = std::function<void(MutationEvidence)>;
 
+    /// open(): replays locally and fetches a tree node it lacks (heads::Spaces::open_waits).
     static constexpr dannan::sched::Waits open_waits = heads::Spaces::open_waits;
+    /// current() and HeadRead::current: never reads.
     static constexpr dannan::sched::Waits current_waits = heads::Space::current_waits;
+    /// HeadRead::local: reads the state device once after the head set moves.
     static constexpr dannan::sched::Waits local_waits = heads::Space::local_waits;
+    /// HeadRead::converged: can be a merge, whose claims check DATA presence.
     static constexpr dannan::sched::Waits converged_waits = heads::Space::converged_waits;
+    /// mutate() and mutate_delta(): a commit on this node, whose claims may ask a peer.
     static constexpr dannan::sched::Waits mutate_waits = heads::Space::mutate_waits;
+    /// heads(): takes locks.
     static constexpr dannan::sched::Waits heads_waits = heads::Space::heads_waits;
 
-    // The id a name has in this node's domain. Waits on nothing.
+    /// The id a name has in this node's domain. Waits on nothing.
     heads::SpaceId id_of(std::string_view name) const;
 
-    // Throws std::invalid_argument for a deadline that is not positive.
+    /// Opens the space `spec` describes on this node, replaying it, and completes on
+    /// `executor` with what it came to; what Spaces::open throws becomes `why`. Throws
+    /// std::invalid_argument for a deadline that is not positive.
     void open(heads::SpaceSpec spec, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Opened done);
+    /// The same, waited for on this thread.
     SpaceOpened open(heads::SpaceSpec spec, std::chrono::milliseconds deadline);
 
-    // current_waits: nothing is read, and an open space with no head decoded yet
-    // answers an empty view.
+    /// The space's current view, on the calling thread. current_waits: nothing is read,
+    /// and an open space with no head decoded yet answers an empty view. Unfinished, with
+    /// `why`, for a space not open here or a node with heads off.
     HeadReadEvidence current(const heads::SpaceId& space) const;
-    // Throws std::invalid_argument for a deadline that is not positive. The wait guard
-    // checks `work` against what `how` declares.
+    /// Reads the space as `how` asks, on the spaces' thread, and completes on `executor`.
+    /// Throws std::invalid_argument for a deadline that is not positive. The wait guard
+    /// checks `work` against what `how` declares.
     void read(const heads::SpaceId& space, HeadRead how, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Read done,
               dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+    /// The same, waited for on this thread.
     HeadReadEvidence read(const heads::SpaceId& space, HeadRead how, std::chrono::milliseconds deadline,
                           dannan::sched::WorkContext work = dannan::sched::WorkContext{});
 
-    // Throws std::invalid_argument for a deadline that is not positive.
+    /// Commits on this node what `mutation` makes of the state, the delta being what the
+    /// codec's encode_delta makes of the two states, retrying up to `retries` times
+    /// (heads::Space::mutate), and completes on `executor`. `identity`, when given, names
+    /// the mutation so a caller whose deadline passed can tell whether it landed. Throws
+    /// std::invalid_argument for a deadline that is not positive.
     void mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Committed done, std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
                 dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+    /// The same, waited for on this thread.
     MutationEvidence mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                             std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
                             dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+    /// As mutate(), with the change the caller's mutation declares rather than one the
+    /// codec derives (heads::Space::mutate_delta).
     void mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                       Committed done, std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
                       dannan::sched::WorkContext work = dannan::sched::WorkContext{});
+    /// The same, waited for on this thread.
     MutationEvidence mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                                   std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
                                   dannan::sched::WorkContext work = dannan::sched::WorkContext{});
 
-    // heads_waits.
+    /// The space's heads as this node holds them, and how it stands with the peers, on the
+    /// calling thread. heads_waits.
     HeadsEvidence heads(const heads::SpaceId& space) const;
 
-    // The change notice (D4), heads::Space::watch on this node's space: `notice` is
-    // posted to `executor`, never called inline, each time this node's committed head
-    // moves, a peer's commit arriving included. The executor must outlive the watch.
-    // Waits on nothing.
+    /// The change notice (D4), heads::Space::watch on this node's space: `notice` is
+    /// posted to `executor`, never called inline, each time this node's committed head
+    /// moves, a peer's commit arriving included. The executor must outlive the watch.
+    /// Waits on nothing.
     HeadWatch watch(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(heads::HeadMoved)> notice);
-    // Nothing is posted for the token after it returns. Waits on nothing.
+    /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is
+    /// posted for the token after it returns. Waits on nothing.
     void unwatch(const heads::SpaceId& space, uint64_t token);
-    // The keys whose entries differ between two heads this node holds, a page at a time
-    // in key order, with the owner's tree: heads::Space::changed. Reads only where the
-    // trees differ, at most until the budget's deadline. What a notice names as `before`
-    // and `after` is held here when it is told.
+    /// The keys whose entries differ between two heads this node holds, a page at a time
+    /// in key order, with the owner's tree: heads::Space::changed. Reads only where the
+    /// trees differ, at most until the budget's deadline. What a notice names as `before`
+    /// and `after` is held here when it is told. On the calling thread; what the walk
+    /// throws becomes `why`.
     template <class Value>
     HeadChanges changed(const heads::Tree<Value>& tree, const heads::SpaceId& space, const heads::HeadIdentity& before, const heads::HeadIdentity& after,
                         dannan::sched::Cursor<std::string> from, dannan::sched::Budget& budget) const {
@@ -462,66 +552,95 @@ class Context {
     Node& _node;
   };
 
-  // The register map (D6, TODO/2026-11-20-register-map.md): Dagda's own owner of a head
-  // space, so a hosted system opens one rather than writing a codec, a merge and a mutation.
-  // A key maps to a register ordered by (stamp, node id), the greater winning per key. A space
-  // opened with StampKind::hlc (the default here) stamps by this node's hybrid clock and
-  // admits a peer's head by its highest stamp; RegisterOptions::hlc is filled with the node's
-  // clock. Watches are heads().watch on the space's id. Every call has a deadline and posts to
-  // the caller's executor; the forms without one wait for it.
+  /// The register map (D6, TODO/2026-11-20-register-map.md): Dagda's own owner of a head
+  /// space, so a hosted system opens one rather than writing a codec, a merge and a mutation.
+  /// A key maps to a register ordered by (stamp, node id), the greater winning per key. A space
+  /// opened with StampKind::hlc (the default here) stamps by this node's hybrid clock and
+  /// admits a peer's head by its highest stamp; RegisterOptions::hlc is filled with the node's
+  /// clock. Watches are heads().watch on the space's id. Every call has a deadline and posts to
+  /// the caller's executor; the forms without one wait for it.
+  ///
+  /// Every call but open() needs the space opened on this node through registers(); for one
+  /// that was not, it completes unfinished, `why` saying so. The work runs on the spaces'
+  /// thread, refused as Heads' calls are on a node with heads off or stopping.
   class Registers {
    public:
+    /// An open's completion.
     using Opened = std::function<void(SpaceOpened)>;
+    /// A commit's completion.
     using Committed = std::function<void(RegisterEvidence)>;
+    /// A get's completion.
     using Read = std::function<void(RegisterRead)>;
+    /// A list's completion.
     using Listed = std::function<void(RegisterList)>;
+    /// A change read's completion.
     using Changed = std::function<void(RegisterChanges)>;
 
-    // The options a hosted system opens a register space with: HLC stamps by default.
+    /// The options a hosted system opens a register space with: HLC stamps by default.
     static heads::RegisterOptions defaults();
 
-    // Opens or joins `name`; a head recording other options is refused, saying so.
+    /// Opens or joins `name`; a head recording other options is refused, saying so. Options
+    /// the register map will not take complete refused with its reason; the map is kept
+    /// for the space before the open lands, and the first options a space was opened with
+    /// here stay its map's. Throws std::invalid_argument for a deadline that is not positive.
     void open(std::string name, heads::RegisterOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Opened done);
+    /// The same, waited for on this thread.
     SpaceOpened open(std::string name, heads::RegisterOptions options, std::chrono::milliseconds deadline);
 
-    // The ops in one commit, all or nothing (Heads::mutate_waits).
+    /// The ops in one commit, all or nothing (Heads::mutate_waits). A conditional op refused
+    /// on this node's view commits nothing and fills RegisterEvidence::conflict and `found`.
     void commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Committed done);
+    /// The same, waited for on this thread.
     RegisterEvidence commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline);
 
-    // At the space's current view (Space::entries_waits): get answers none for a tombstone or an
-    // expired register, get_register a tombstone with its flag.
+    /// At the space's current view (Space::entries_waits): get answers none for a tombstone or an
+    /// expired register, get_register a tombstone with its flag. A space with no head
+    /// decoded here yet answers unfinished, saying so.
     void get(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Read done);
+    /// The same, waited for on this thread.
     RegisterRead get(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline);
+    /// As get(), answering a tombstone with its flag rather than none.
     void get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Read done);
+    /// The same, waited for on this thread.
     RegisterRead get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline);
-    // Live registers under `prefix` after `from`, one budget operation per key visited.
+    /// Live registers under `prefix` after `from`, one budget operation per key visited, at
+    /// most `operations` of them, the walk also bounded by the deadline.
     void list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, Listed done);
+    /// The same, waited for on this thread.
     RegisterList list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
                       std::chrono::milliseconds deadline);
-    // The same reads at a named head this node holds (a read's `at`, a notice's before or
-    // after) rather than the current view: a host loads at one head and pages on at it while
-    // the space moves. A head not held here answers unfinished, saying so (Space::view_of).
+    /// The same reads at a named head this node holds (a read's `at`, a notice's before or
+    /// after) rather than the current view: a host loads at one head and pages on at it while
+    /// the space moves. A head not held here answers unfinished, saying so (Space::view_of).
     void get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Read done);
+    /// The same, waited for on this thread.
     RegisterRead get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline);
+    /// get_register() at a named head, as get_at().
     void get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline,
                          boost::asio::any_io_executor executor, Read done);
+    /// The same, waited for on this thread.
     RegisterRead get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline);
+    /// list() at a named head, as get_at().
     void list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
                  std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Listed done);
+    /// The same, waited for on this thread.
     RegisterList list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
                          std::chrono::milliseconds deadline);
-    // The keys under `prefix` whose registers differ between two heads this node holds (a
-    // notice's before and after), over the tree's diff, so it costs the change.
+    /// The keys under `prefix` whose registers differ between two heads this node holds (a
+    /// notice's before and after), over the tree's diff, so it costs the change. Paged as
+    /// list() is: after `from`, at most `operations`, bounded by the deadline.
     void changed(const heads::SpaceId& space, heads::HeadIdentity before, heads::HeadIdentity after, std::string prefix,
                  dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                  Changed done);
+    /// The same, waited for on this thread.
     RegisterChanges changed(const heads::SpaceId& space, heads::HeadIdentity before, heads::HeadIdentity after, std::string prefix,
                             dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline);
 
-    // The expiry clock, wall nanoseconds: what an owner computes time left against.
+    /// The expiry clock, wall nanoseconds: what an owner computes time left against. The
+    /// node's wall clock in milliseconds, scaled to nanoseconds. Waits on nothing.
     int64_t now() const noexcept;
 
    private:
@@ -534,29 +653,39 @@ class Context {
     std::map<heads::SpaceId, std::shared_ptr<const heads::RegisterMap>> _maps;
   };
 
-  // A write's ticket, after the write has returned: status() waits on
-  // nothing (nothing for a ticket forgotten); wait() completes when it
-  // settles, wait_complete() when no member is pending at all, each at the
-  // latest at the deadline, with the evidence as it then stands (nothing
-  // for a ticket forgotten).
+  /// A write's ticket, after the write has returned: status() waits on
+  /// nothing (nothing for a ticket forgotten); wait() completes when it
+  /// settles, wait_complete() when no member is pending at all, each at the
+  /// latest at the deadline, with the evidence as it then stands (nothing
+  /// for a ticket forgotten).
   class Tickets {
    public:
+    /// A wait's completion: the evidence as it stands, nothing for a ticket forgotten.
     using Done = std::function<void(std::optional<WriteEvidence>)>;
 
+    /// status() waits on nothing.
     static constexpr dannan::sched::Waits status_waits = dannan::sched::Waits::none;
+    /// wait() and wait_complete() wait on the DATA devices and the network.
     static constexpr dannan::sched::Waits wait_waits = dannan::sched::Waits::data_device | dannan::sched::Waits::network;
+    /// The ticket's evidence as it stands now; nothing for a ticket forgotten.
     std::optional<WriteEvidence> status(Ticket ticket) const;
-    // Throw std::invalid_argument for a deadline that is not positive.
+    /// Completes on `executor` when the ticket settles, or at the deadline with the evidence
+    /// as it then stands. Throws std::invalid_argument for a deadline that is not positive.
     void wait(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done);
+    /// The same, waited for on this thread.
     std::optional<WriteEvidence> wait(Ticket ticket, std::chrono::milliseconds deadline);
+    /// As wait(), completing only when no member is pending at all.
     void wait_complete(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done);
+    /// The same, waited for on this thread.
     std::optional<WriteEvidence> wait_complete(Ticket ticket, std::chrono::milliseconds deadline);
-    // Contract version 2: one wait over many tickets (a publication's extents),
-    // one barrier a place whichever tickets name it; the evidence in the order
-    // asked, a forgotten ticket's empty. Throws std::invalid_argument for a
-    // deadline that is not positive.
+    /// A many-ticket wait's completion: the evidence in the order asked.
     using ManyDone = std::function<void(std::vector<WriteEvidence>)>;
+    /// Contract version 2: one wait over many tickets (a publication's extents),
+    /// one barrier a place whichever tickets name it; the evidence in the order
+    /// asked, a forgotten ticket's empty. Completes on `executor`. Throws
+    /// std::invalid_argument for a deadline that is not positive.
     void wait(std::vector<Ticket> tickets, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ManyDone done);
+    /// The same, blocking on the caller's own thread through the store's own blocking wait.
     std::vector<WriteEvidence> wait(const std::vector<Ticket>& tickets, std::chrono::milliseconds deadline);
 
    private:
@@ -565,27 +694,29 @@ class Context {
     Node& _node;
   };
 
-  // CONTROL objects (a head space's nodes, Macha's catalogue and metadata trees)
-  // on this node's control store, outside DATA credit (law 1). Contract version 2,
-  // Macha's bare forms: none claims anything; a claim is Claims::retain(control).
-  // Each blocks on the caller's own thread.
+  /// CONTROL objects (a head space's nodes, Macha's catalogue and metadata trees)
+  /// on this node's control store, outside DATA credit (law 1). Contract version 2,
+  /// Macha's bare forms: none claims anything; a claim is Claims::retain(control).
+  /// Each blocks on the caller's own thread.
   class Control {
    public:
+    /// has(), get() and put() read and write only this node's own state.
     static constexpr dannan::sched::Waits local_waits = dannan::sched::local_waits;
+    /// ensure_local() and offer() may ask peers.
     static constexpr dannan::sched::Waits fetch_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
-    // Held here: the control store only, no peer asked.
+    /// Held here: the control store only, no peer asked.
     bool has(const ObjectId& id) const;
-    // Opened and checked against its id; nothing when not held here.
+    /// Opened and checked against its id; nothing when not held here.
     std::optional<store::Bytes> get(const ObjectId& id) const;
-    // Durable here before it returns; nothing offered, nothing claimed. Throws
-    // std::runtime_error when the bytes are not the id's. False when this node's
-    // store could not take it.
+    /// Durable here before it returns; nothing offered, nothing claimed. Throws
+    /// std::runtime_error when the bytes are not the id's. False when this node's
+    /// store could not take it.
     bool put(const ObjectId& id, std::span<const uint8_t> data);
-    // Made local from a peer that holds it, verified by its id; true at once when
-    // held here, false when no peer could supply it.
+    /// Made local from a peer that holds it, verified by its id; true at once when
+    /// held here, false when no peer could supply it.
     bool ensure_local(const ObjectId& id);
-    // Offered to every active node that lacks them, writing no claim: only when
-    // every one is held here.
+    /// Offered to every active node that lacks them, writing no claim: only when
+    /// every one is held here. The result says what the offer came to.
     store::ControlOffer offer(const std::vector<ObjectId>& ids);
 
    private:
@@ -594,23 +725,27 @@ class Context {
     Node& _node;
   };
 
-  // This node's DATA devices, for an owner's own disk I/O (reads and writes of
-  // files it keeps on them): the same credit and device reserve the store's work takes, and
-  // the pool's service monitor. Contract version 2.
+  /// This node's DATA devices, for an owner's own disk I/O (reads and writes of
+  /// files it keeps on them): the same credit and device reserve the store's work takes, and
+  /// the pool's service monitor. Contract version 2.
   class Devices {
    public:
+    /// admit_data() takes locks while it waits for credit and a slot.
     static constexpr dannan::sched::Waits admit_waits = dannan::sched::Waits::locks;
-    // DATA credit, then a device slot, for `bytes` of `frame` work, held by the
-    // returned admission across one device operation, never across a peer's
-    // answer. `wait`: none runs under the arbiter's no-progress window; zero tries
-    // once. Nothing when refused, cancelled or stopping. Throws
-    // std::invalid_argument for the control frame (law 1).
+    /// DATA credit, then a device slot, for `bytes` of `frame` work, held by the
+    /// returned admission across one device operation, never across a peer's
+    /// answer. `wait`: none runs under the arbiter's no-progress window; zero tries
+    /// once. Nothing when refused, cancelled or stopping. `cancelled`, when given, is
+    /// co-owned for the whole wait. Blocks the caller's own thread. Throws
+    /// std::invalid_argument for the control frame (law 1).
     std::optional<store::DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,
                                                    std::shared_ptr<std::atomic_bool> cancelled = {});
-    // One completed DATA read or write of the owner's on these devices: feeds
-    // the pressure signal deferrable work stands aside for. Waits on nothing.
+    /// One completed DATA read or write of the owner's on these devices: feeds
+    /// the pressure signal deferrable work stands aside for. Waits on nothing.
     void note_io(std::chrono::nanoseconds elapsed, uint64_t bytes) noexcept;
+    /// The service monitor's pressure signal: deferrable work should stand aside. Waits on nothing.
     bool pressured() const noexcept;
+    /// The service monitor's current sample of the devices' service. Waits on nothing.
     store::DiskServiceSample sample() const noexcept;
 
    private:
@@ -619,22 +754,23 @@ class Context {
     Node& _node;
   };
 
-  // When work of each class was last present here, on the one clock the store,
-  // repair, the local stages and DATA admission read (contract version 2). The
-  // store notes its own object work; a hosted system notes what only it sees, as
-  // Macha's HTTP server notes every API request and every response body still
-  // draining as a viewer present (Macha's law 2). Lock-free; waits on nothing;
-  // safe from any thread.
+  /// When work of each class was last present here, on the one clock the store,
+  /// repair, the local stages and DATA admission read (contract version 2). The
+  /// store notes its own object work; a hosted system notes what only it sees, as
+  /// Macha's HTTP server notes every API request and every response body still
+  /// draining as a viewer present (Macha's law 2). Lock-free; waits on nothing;
+  /// safe from any thread.
   class Activity {
    public:
+    /// Every call waits on nothing.
     static constexpr dannan::sched::Waits waits = dannan::sched::Waits::none;
-    // A class present now, with no bytes: a request.
+    /// A class present now, with no bytes: a request.
     void note(dannan::sched::WorkClass work);
-    // Bytes a frame class moved, and its class present.
+    /// Bytes a frame class moved, and its class present.
     void note(dannan::sched::FrameType frame, uint64_t bytes);
-    // 24 h when the class has never been present.
+    /// How long since the class was last present; 24 h when it has never been.
     std::chrono::milliseconds idle_for(dannan::sched::WorkClass work) const;
-    // The bytes since the last take, for foreground, read-ahead and loader.
+    /// The bytes since the last take, for foreground, read-ahead and loader.
     uint64_t take_bytes(dannan::sched::FrameType frame);
 
    private:
@@ -643,28 +779,41 @@ class Context {
     Node& _node;
   };
 
-  // Made by the node, for the node's life.
+  /// Made by the node, for the node's life. `node` must outlive the Context.
   explicit Context(Node& node);
+  /// Not copyable: there is one per node.
   Context(const Context&) = delete;
+  /// Not copyable: there is one per node.
   Context& operator=(const Context&) = delete;
 
+  /// The contract version this library serves, context_version. Waits on nothing.
   uint32_t version() const noexcept;
-  // Whether a hosted system built against `built_against` (its
-  // dagda::context_version) is served, with the reason when not. Waits on
-  // nothing.
+  /// Whether a hosted system built against `built_against` (its
+  /// dagda::context_version) is served, with the reason when not. Waits on
+  /// nothing.
   VersionCheck check_version(uint32_t built_against) const noexcept;
-  // As check_version, throwing ContextVersionMismatch with the reason.
+  /// As check_version, throwing ContextVersionMismatch with the reason.
   void require_version(uint32_t built_against) const;
 
+  /// The domains this node holds.
   Domains& domains() noexcept { return _domains; }
+  /// Content-addressed objects.
   Objects& objects() noexcept { return _objects; }
+  /// Claims on objects.
   Claims& claims() noexcept { return _claims; }
+  /// Leases.
   Leases& leases() noexcept { return _leases; }
+  /// Head spaces.
   Heads& heads() noexcept { return _heads; }
+  /// Register maps over head spaces (contract version 3).
   Registers& registers() noexcept { return _registers; }
+  /// Write tickets.
   Tickets& tickets() noexcept { return _tickets; }
+  /// The work-presence clock (contract version 2).
   Activity& activity() noexcept { return _activity; }
+  /// CONTROL objects on this node's control store (contract version 2).
   Control& control() noexcept { return _control; }
+  /// This node's DATA devices (contract version 2).
   Devices& devices() noexcept { return _devices; }
 
  private:
