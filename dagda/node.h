@@ -31,6 +31,7 @@
 #include "dagda/domain/wrap.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
+#include "dagda/lease/head_records.h"
 #include "dagda/lease/keeper.h"
 #include "dagda/lease/local_records.h"
 #include "dagda/lease/membership.h"
@@ -391,7 +392,12 @@ class Node {
   dannan::status::ActivityClocks& activity() noexcept { return *_activity; }
   const domain::WrapKey& wrap_key() const noexcept { return *_wrap; }
   lease::LeaseKeeper& lease_keeper() noexcept { return *_keeper; }
-  lease::LeaseRecords& lease_records() noexcept { return _lease_records; }
+  // In the node's head spaces, so every node holding a scope sees one record per lease;
+  // in this node's memory alone with NodeOptions::heads off.
+  lease::LeaseRecords& lease_records() noexcept {
+    if (_head_lease_records) return *_head_lease_records;
+    return _lease_records;
+  }
   // Null with NodeOptions::heads off. Valid while running().
   heads::Spaces* spaces() noexcept { return _spaces.get(); }
 
@@ -625,6 +631,8 @@ class Node {
   std::unique_ptr<lease::RosterMembership> _membership;
   std::unique_ptr<lease::LeaseKeeper> _keeper;
   lease::LocalLeaseRecords _lease_records;
+  // Null with NodeOptions::heads off; gone before the spaces stop.
+  std::unique_ptr<lease::HeadLeaseRecords> _head_lease_records;
   std::unique_ptr<Context> _api;
 
   // The status timer's hold on the node: cleared, under its lock, at stop.
