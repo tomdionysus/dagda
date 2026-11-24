@@ -1,139 +1,92 @@
 # Dagda - Active Work
 
-Last updated: 2026-11-20. `COMPLETED.md` is the record; its newest handoff is "2026-11-19 (night): the short file;
-0.3.2 tagged".
+Last updated: 2026-11-24. `COMPLETED.md` is the record.
 
 ## Start here (a fresh session)
-
-**The maintainer, 2026-11-20: the cutover is no longer Dagda's concern** (Decisions). Macha builds on 0.3.2 by version; the
-2026-11-18 rule of working on nothing else is lifted.
 
 1. Read "Where it stands" and "Next" here.
 2. A failure the Macha session reports in a Dagda release still comes first, test-first, gated on a Pi, the commit
    sent back.
-3. Then "Next" in order.
+3. Then "Next" in order. **0.5.0 is the most-blocking item in the group** (the coordinator's critical-path pass, the
+   maintainer's reprioritisation, 2026-11-24): seven projects wait on it.
 
-Work goes on `develop` or a feature branch from it. `main`, `develop` and the `0.3.1` and `0.3.2` tags are pushed
-(the maintainer, 2026-11-19 and 2026-11-20); the tags `0.2.0` and `0.3.0` are local only. Push only on the maintainer's "push". Nothing is running on the Pis
-unless the board says so (`claims_list`).
+Work goes on `develop` or a feature branch from it, squashed onto `develop` as one commit when gated (plain, ASan,
+TSan). `main`, `develop` and every tag to `0.4.0` are pushed. Push only on the maintainer's "push". Nothing is running
+on the Pis unless the board says so (`claims_list`).
 
 ## Where it stands
 
-- **0.3.2 is the release for the cutover** (the maintainer, 2026-11-19 night: "both you and macha should cut a new version, and
-  restart the cutover plan from there"). Tagged on main `a24db42`; pushed (the maintainer, 2026-11-20). It is 0.3.1 plus `Space::covers(view,
-  dot)`. Gate in `COMPLETED.md`: plain 1170 of 1173, 0 failed; ASan and TSan 0 failed, no report. The cutover plan
-  restarts from Macha's next version on it: the rebuild, then rehearsals R1 to R4 and the two-writer round.
-- **The short file** (`COMPLETED.md`, 2026-11-19 night): Macha's cached view kept a peer's head over this node's
-  own commit, and FUSE took the lagging view as a replacement. It is fixed in Macha (`port/dannan-dagda` b0b037c).
-  Dagda's Space has the same ordering and follows Macha's fixed rules after the cutover (Next 2).
-- 0.3.1 (main `2793458`, pushed) carries, past 0.3.0:
-  - `dagda-migrate` at the disk's rate (the maintainer's B): records moved from their headers with a progress record; the
-    manifest pass reading loose objects in the device's order on worker threads; `--read-every-record`.
-    `docs/migration.md`, "How a run moves records (0.3.1)"; the plan and findings `TODO/2026-11-19-migrate-speed.md`.
-  - Repair's large rejoin closed: a fetch of many asks again as it lands; an idle node's repair earns the whole link,
-    `idle_bandwidth_fraction` only while a higher class is present (`TODO/2026-11-16-repair-redesign.md`).
-  - Gate in `COMPLETED.md`: plain 1169 of 1172, 0 failed; TSan at the tag 0 failed, no report; ASan/UBSan no report.
-- **The cutover is the Macha session's**, on the maintainer's word, not scheduled. As last told (2026-11-19 night): it is
-  preparing for a clear; then Macha rebuilt on 0.3.1 with its suite and the deploy tarball; then small rehearsals it
-  will propose to the maintainer; then the cutover, both nodes stopped together, live-a first. Three passes a node (manifest
-  before, the migration, manifest after): about 29 h for live-a (5.9 TB, 1.54 M loose objects), 16 h for live-b
-  (3.3 TB, 0.90 M), from the Macha session's measured rates. **Nothing of Dagda's touches live-a or live-b.**
-- **For the runbook, answered from code:** 0.94.2's store and Dagda's must not replicate together (capacity adverts
-  differ, 0.94.2 answers 769-774 with 501, and its `Reader::finish()` refuses Dagda's appended principal on every put
-  and claim); prompt replication's copies do land there. The runbook keeps the mixed window to minutes with
-  `collect_garbage` false. `dagda-migrate` is purely local; its credential by `systemd-run -p
-  LoadCredentialEncrypted=dannan-root:<sealed> ... --credential dannan-root`, no `--credentials-dir`. Every
-  crash case of the migration and which stage it covers was sent to the Macha session; **a power cut is not proven**
-  (every case kills a process; the maintainer: power-cut cases after the cutover, Next 2).
-- **Worth confirming with the Macha session:** that its mapping carries the live nodes' `dht.io_pressure_*` into
-  `AdmissionOptions::device_pressure` (an older table had it missing). The device pressure gate refuses speculative
-  work on a slow device by design; under sanitizers it trips on the Pis (316-482% of the expected service time).
-- **Port fixes, each a case failing first** and sent to the Macha session: state layout beside the host's files
-  (`8b544d6`), a failed plane marked as it fails (`97a5bed`), a stop waits for an open in progress (`fbdd50a`), a
-  claim places a short object on write_copies holders (`8398ec4`), `Node::local_due()` (`e6418ce`), a credit waiter
-  woken when its pressure refusal can end (`053ee6e`), a read asks the active peers placement does not name
-  (`b997ba1`). Macha's suite: 545 of 545 on 053ee6e plus the last.
-- **The side-by-side harness** (`TODO/2026-11-15-side-by-side-harness.md`, `tools/harness/`): at parity or better on
-  publications, the viewer, local reads, recovery; small files about 6% over Macha's CPU; not run: reads over a link,
-  CONTROL graphs, deletes and GC, disk pressure, cache. Repair is measured old against new in one session.
+- **0.4.0, tagged 2026-11-23** (main `e90b0ba`, on Dannan 0.11.1): the glibc retention fixed through Dannan's buffer
+  pool, repair's window under the pool's bound. Debs for arm64 and amd64 published by the maintainer. Macha keys on it
+  by version; the cutover is the Macha session's and not Dagda's concern (the maintainer, 2026-11-20).
+- **develop** (`17cf79f`, pushed to `6a80a9a`; the Boost entry local): D6 public (`00e0a9f`: the register map's hlc
+  stamp admitted at acceptance, `Context::registers()`, contract version 3), and the repair flake fixed (`a5b5f35`:
+  the converge bound, not a repair fault; each node's first pass runs the held ledgers' verify, about ten seconds a
+  node under ASan).
+- **`feature/d5-leases`** (`02a9e7a`, local): the repin onto Dannan 0.12.0 (`6cacf88`) and D5, leases in head spaces
+  one per scope, merged by the lease order (`lease/lease_space.*`, `lease/head_records.*`). Plain gate on 0.12.0:
+  1221 passed, 3 skipped, 0 failed (1224 ran, D6's 1215 plus D5's 9). ASan and TSan next; then squashed onto develop.
+  Open in its design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
+  until a release call is offered.
 
 ## Next (in order)
 
 1. **Any failure Macha's suite or its rehearsals find in Dagda**, first.
-2. **0.4.0, tagged 2026-11-23** (main `e90b0ba`, on Dannan 0.11.1; the maintainer's "Yes do it"). Macha told it
-   needs Dannan 0.11.1 and no allocator setting (2026-11-23). arm64 debs built from the tag and published by the
-   maintainer; amd64 from the `deb/0.4.0` workflow, to `../tomcully-apt/incoming/dagda/0.4.0/` for signing. Not
-   blocking: repair's single-object pull seals into a pooled copy (`ObjectData` is shared and const, so not in place).
-   **Documentation (the maintainer's ruling, 2026-11-23, relayed by the coordinator): a gate and a backfill.**
-   - **The gate:** no release is tagged without documentation for everything it adds or changes. 0.5.0 ships with
-     full docs for `Context::registers()`, the register map and the leases (about a day's slip, accepted).
-   - **The form:** a doc comment on every public declaration (what it does, parameters, return, errors and
-     outcomes, threading, ownership and lifetime, deadlines), rendered by Doxygen as a build tool only (a `docs`
-     target, warnings as errors in CI, so an undocumented public symbol fails it); Markdown concept guides in
-     `docs/` with the why as well as the what: the model (objects, spaces, heads and their orders), the register
-     map and its (stamp, node id) order, leases and epoch fencing, durability levels, repair, contract versions.
-   - **Examples:** real programs under `examples/`, built in CI and run as tests, quoted by the docs so they cannot
-     go stale: a hosted system opening a space; writing and reading objects; a register map with get, commit, list
-     and changed; taking and fencing a lease; handling durability and outcomes. No identifying data in any.
-   - **Order:** (a) the machinery: Doxyfile and `docs` target, the CI job, `examples/` built and run; (b) 0.5.0's
-     own docs, with D5; (c) the backfill, most-used first: `Context` and the contract versions, objects and spaces,
-     heads, durability and AckLevel, repair, the lease surface that exists today.
-3. **The next release, 0.5.0** (Decisions, 2026-11-20), test first, in this order, agreed through the coordinating
-   session. It goes ahead of every other item: several projects wait on it (the coordinator, at the maintainer's
-   request, 2026-11-23). In order of who waits:
-   - **first: the repair flake** `StoreRepair.RepairConvergesAfterAPartitionHeals`, found by D6's ASan gate and
-     already in 0.4.0 (its ASan build fails it 3 times in 5 alone): 3.6 s plain, 32-37 s under ASan, against a
-     30 s bound. A tenfold slowdown points at a wait in repair, not ASan's cost alone; being timed by phase;
-   - the register map (D6), public: **on develop** (`00e0a9f`, 2026-11-23; full suite, TSan and ASan clean bar
-     the flake above, which is not D6's): the hlc stamp admitted by its highest at acceptance, `Context::registers()`,
-     contract version 3. Left for 0.5.0: get and list at a named head (Louhi, 2026-11-23: a host loads at the head
-     it then chains notices from); confirming a register space opened through `registers()` names its objects to
-     the collector (Lir's retained payloads over 64 KiB as objects in `refs`); the docs. Waiting: Lir (retained
-     messages, a gate of its 0.3.0), Lugh P8.2-P8.4, Louhi item 3, Mimir checkpoints (its stage 5), AthenaSIP (with
-     walk_from; its heal step takes the last by the same order);
-   - **the pin: Dannan 0.12.0** (tagged 2026-11-23, main `b9a5609`): the fixture below registers Dagda's types in
-     `SimNodes::prepare`, new in 0.12.0, and its readiness and health let the store push its check
-     (`dagda.spaces`). Consumers repin once, onto Dagda 0.5.0 with Dannan 0.12.0. The notifying TimeSource (the
-     TSan stalls) is taken up after 0.5.0's core;
-   - a SimNodes fixture (the maintainer's ruling via Lir, 2026-11-23: functional runs now, exact replay later): a
+2. **0.5.0** (the maintainer's scope, 2026-11-24, through the coordinator), on **Dannan 0.12.1** (same ABI as 0.12.0;
+   0.12.1 fixes a call's watchdog to count from the call). Nothing else goes in. Waiting: Lir 0.3.0 (and through it
+   Louhi's events and AthenaSIP's liveness test), Louhi's real-node run and its Dannan 0.12 move, Lugh P8.2-P8.4,
+   Macha's repin, Mimir stage 5, AthenaSIP's in-process drivers, Manannan step 1.
+   - D6, public: on develop. Its loose end: confirm a register space opened through `registers()` names its objects
+     to the collector (Lir's retained payloads over 64 KiB as objects in `refs`).
+   - D5, head-backed leases: on its branch, plain gate green; ASan and TSan, then onto develop. Closes the
+     special-roles audit's D-1.
+   - The SimNodes fixture (the maintainer's ruling via Lir, 2026-11-23: functional runs now, exact replay later): a
      `dagda::Node` opened in `SimNodes::host(i, node, lost)`, its state under the node's `state_path`, cleared on a
-     store-lost restart, closed in `SimNodes::stopping`, its types registered in `prepare` from Dannan 0.12.0.
-     Lir's tests wait on it. Later work, not 0.5.0: Dagda's own threads and disk onto the world's schedule and
-     `test::sim::Disk`, so a seed replays exactly;
-   - head-backed leases (D5) on it, which closes the special-roles audit's D-1. Waiting: Lir (wills, client-id
-     uniqueness, its other 0.3.0 gate), Macha (torrent claims, the catalogue scanner, the sweeper), AthenaSIP's
-     trunk lease (its one compare-and-set), Manannan 0.5.0 (one fenced registrar writer per domain; its release
-     waits on D6 and D5, `../manannan/TODO/2026-11-23-clustered-dns-spec.md`). The 0.5.0 docs carry a worked
-     example of a register write fenced by the writer's lease epoch;
-   - the AcceptorStore: durable, beside Dannan's `agree::MemoryStore` under its interface. Kvasir waits on it
-     (2026-11-20): its commit path runs on `MemoryStore` meanwhile, and swaps to Dagda's store and puts its
-     manifests on the register map once it lands. Send Kvasir the design and the date when they exist;
-     Kvasir pins the release that carries it;
-   - the caught-up signal. Waiting: Lir (CONNACK, retained reads), Lugh P8.1 and P8.3, Louhi;
-   - then D9 logs (Lir QoS 1/2, Lugh P8.7, AthenaSIP's call records, a log keyed by time, newest first), D1/D2
-     placement (Lir, Lugh, Kvasir) and contract v2 (Mimir stage 5). AthenaSIP's requirements per shape
+     store-lost restart, closed in `SimNodes::stopping`, its types registered in `prepare`. Lir's tests wait on it;
+     tell Lir when it is on develop. With it, prove a pool with no backends opens (Louhi drops its 64 MiB backend
+     then).
+   - Get and list at a named head (Louhi, 2026-11-23: a host loads at the head it then chains notices from).
+   - **The docs gate** (the maintainer's ruling, 2026-11-23): no release without docs for all it adds or changes.
+     (a) the machinery: Doxyfile and a `docs` target, the CI job with warnings as errors, `examples/` built and run
+     in CI; (b) 0.5.0's own: a doc comment on every public declaration D6 and D5 add, `docs/registers.md` and
+     `docs/leases.md` with the why, and examples (a register map with get, commit, list and changed; taking and
+     fencing a lease; a register write fenced by the writer's lease epoch). No identifying data in any.
+   - The gate (plain, ASan, TSan on 0.12.1), the CHANGELOG, the tag on the maintainer's word, debs; report the tag to
+     the coordinator and every waiting project.
+3. **After 0.5.0, in order** (changed 2026-11-24: caught-up before the AcceptorStore):
+   - **the caught-up signal**: per space, a query and a notice, three-valued (caught up, behind, alone), peers' heads
+     from a survey of the peers holding the space. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
+     sessions (CONNACK, retained reads) and Louhi;
+   - **the durable AcceptorStore**, beside Dannan's `agree::MemoryStore` under its interface. It has slack (Kvasir has
+     weeks of ready work, and its step 4 also waits on Dannan 0.14.0). **Send Kvasir the design early**, before it is
+     built;
+   - **the lease-bound secret** for Manannan (its owner's choice, 2026-11-24: no interim per-node registrar
+     credential): a secret openable only by a lease's current holder, wrapped to the holder's certificate on takeover
+     and from the last holder away, the domain catalogue's key wrapping; the shape proposed to Manannan first. Its
+     registrar plugins and its 0.5.0 release depend on it. Per-node secrets are covered today by node-local spaces;
+   - the notifying TimeSource for the TSan stalls (Dannan 0.12.0), and the store's health into Dannan's readiness
+     (`dagda.spaces`);
+   - D9 logs (Lir QoS 1/2, Lugh P8.7, AthenaSIP's call records, a log keyed by time, newest first), D1/D2 placement
+     (Lir, Lugh, Kvasir) and contract v2 (Mimir stage 5). AthenaSIP's requirements per shape
      (`../athenasip/TODO/2026-11-23-dagda-requirements.md`) add a second user to TTL, sum-merged counters and the
      time-scanned log;
+   - the docs backfill, most-used first: `Context` and the contract versions, objects and spaces, heads, durability
+     and AckLevel, repair;
    - **Boost 1.92.0** (the maintainer's yes, 2026-11-24, proposed by AthenaSIP, settled with Dannan): Dannan builds
      and packages it (headers only, from the release tarball checked against its SHA-256; one stack package beside
      Debian's libboost-dev under its own prefix, with Boost's CMake config) and moves in Dannan 0.14.0 (mid-December,
-     with atomic commit); libdannan-dev depends on it. Dagda follows in its minor on 0.14.0, never alone, since
-     Asio types cross the Dannan boundary: Build-Depends, `tools/ci.sh`, the workflows and the Pis take the stack
-     package. No code change expected (none of the Asio APIs dropped after 1.83 is used); a build against the
-     package Dannan stages early proves it. Dagda 0.5.0 stays on Dannan 0.12.x and Debian's 1.83;
-   - a secret openable only by a lease's current holder (Manannan's registrar credential, 2026-11-23): wrapped to
-     the holder's certificate on takeover and from the last holder away, the domain catalogue's key wrapping; the
-     shape proposed to Manannan before it is built. Per-node secrets are covered today by node-local spaces.
-     **Manannan waits on it** (its owner's choice, 2026-11-24: no interim per-node registrar credential): its
-     registrar plugins and its 0.5.0 release depend on it, so it comes first after Dagda 0.5.0's agreed order;
-   - reads and listings;
-   - FetchContent;
-   - config (the maintainer, 2026-11-20): YAML is the source of truth; flags and environment variables
-     override any key through `dannan::config`, YAML key `a.b` as `--a-b` and `<PREFIX>_A_B`; the
-     layer order, naming rule and shared keys are Dannan's `docs/config.md` (develop `cb4598f`). For
-     `dagda-tools` when their config is next touched (`dagda-migrate` takes flags only today);
+     with atomic commit). Dagda follows in its minor on 0.14.0, never alone, since Asio types cross the Dannan
+     boundary: Build-Depends, `tools/ci.sh`, the workflows and the Pis take the stack package. No code change
+     expected; a build against the package Dannan stages early proves it;
+   - Dagda's own threads and disk onto the SimNodes world's schedule and `test::sim::Disk`, so a seed replays exactly;
+   - reads and listings; FetchContent;
+   - config (the maintainer, 2026-11-20): YAML is the source of truth; flags and environment variables override any
+     key through `dannan::config`, YAML key `a.b` as `--a-b` and `<PREFIX>_A_B` (Dannan's `docs/config.md`). For
+     `dagda-tools` when their config is next touched;
    - then D-5 (parallel head replication, a durable write's bound past the slowest member) and D-2's interim
      (tombstone maturity on Dannan's hybrid clock), both released by the group.
+
+   Background for the items above, kept from earlier plans:
 
    **Coverage** (the maintainer, 2026-11-20, to the stack: "You will maintain ~100% code coverage on all code").
    - First figure, GitHub CI at 9300f62, library only: **93.7% of lines (20,110 of 21,451), 96.3% of functions
@@ -225,7 +178,7 @@ unless the board says so (`claims_list`).
      the count compared. Peers' heads come from a survey of the peers holding the space.
    - Dagda consumable by FetchContent beside a FetchContent'd Dannan 0.9.2 (today `find_package(dannan)` at
      `CMakeLists.txt:32` needs Dannan's `OVERRIDE_FIND_PACKAGE`; `install(EXPORT)` as a subproject untested).
-3. **Lir's two needs**, answered 2026-11-20:
+4. **Lir's two needs**, answered 2026-11-20:
    - **The offline queue** is served by D9 as designed: the publisher matches the filters and appends under its own
      dot, any node may append, and a second append of a dot is the same entry. One change: a log's identity is
      (stream key, dot), so one message lands once in each matching session's stream, and acks and retire name
@@ -236,7 +189,7 @@ unless the board says so (`claims_list`).
      - about 5 filters per session, a quarter of them wildcards;
      - 10,000 messages a second cluster-wide.
    - **The will** is Lir's own, on Dagda's head-backed leases (D5): no second project needs it.
-4. No longer held for the cutover (the maintainer, 2026-11-20):
+5. No longer held for the cutover (the maintainer, 2026-11-20):
    - **Space follows Macha's short-file rules** (b0b037c), test first, with its
      `test_a_set_aside_head_leaves_the_view` as the model:
      - `cache_record` never moves the view off a record covering this node's latest commit onto one that does not;
@@ -258,9 +211,7 @@ unless the board says so (`claims_list`).
 
 ## Waiting on the maintainer
 
-- The Debian packages and lintian for 0.3.1 (they need Dannan 0.9.2's packages on a shared Pi), if wanted.
-- Whether to push the local tags `0.2.0` (held since 2026-11-14) and `0.3.0`.
-- Telling Lugh and Lir that 0.3.1 carries slice 1, while the slices pause.
+- The tag of 0.5.0 when its gate is green; pushing develop and `feature/d5-leases`.
 
 In Macha's list, and Dagda follows: the remaining design defects there (the torrent merge, the fence on actions
 under a claim, the local barrier's deadline, wall versus steady ages, the policy disagreement loop, O(state) per
