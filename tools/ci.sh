@@ -19,12 +19,14 @@
 #                         dagda/ less its tests, to build-ci/coverage.info
 #   tools/ci.sh tidy      clang-tidy's bugprone-use-after-move over every compiled
 #                         file, library, tests and tools; any finding fails
+#   tools/ci.sh docs      the API reference and guides by Doxygen, warnings as errors: an
+#                         undocumented public declaration in a gated header fails it
 #
 # The gates of record still run on the Pi cluster (CLAUDE.md, "Tests"); this is
 # the public build's check.
 set -eu
 
-STEP=${1:?usage: tools/ci.sh check|release|asan|tsan}
+STEP=${1:?usage: tools/ci.sh check|release|asan|tsan|coverage|tidy|docs}
 DANNAN_TAG=${DANNAN_TAG:-0.12.0}
 JOBS=${JOBS:-$(nproc)}
 ROOT=$(pwd)
@@ -114,6 +116,14 @@ case "$STEP" in
     dagda Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     run-clang-tidy -p "$WORK/dagda" -j "$JOBS" -quiet -checks='-*,bugprone-use-after-move' \
       -warnings-as-errors='bugprone-use-after-move' -extra-arg=-Wno-unknown-warning-option
+    ;;
+  docs)
+    # The documentation gate (the maintainer, 2026-11-23). Configuring finds Dannan, so it is
+    # installed first; nothing of Dagda's is compiled.
+    dannan Release
+    rm -rf "$WORK/docs"
+    cmake -S "$ROOT" -B "$WORK/docs" -G Ninja -DDAGDA_BUILD_DOCS=ON -DCMAKE_PREFIX_PATH="$WORK/dannan"
+    cmake --build "$WORK/docs" --target docs
     ;;
   coverage)
     # The maintainer, 2026-11-20: about 100% coverage on all code. Measured over the library,
