@@ -114,6 +114,13 @@ unless the board says so (`claims_list`).
      placement (Lir, Lugh, Kvasir) and contract v2 (Mimir stage 5). AthenaSIP's requirements per shape
      (`../athenasip/TODO/2026-11-23-dagda-requirements.md`) add a second user to TTL, sum-merged counters and the
      time-scanned log;
+   - **Boost 1.92.0** (the maintainer's yes, 2026-11-24, proposed by AthenaSIP, settled with Dannan): Dannan builds
+     and packages it (headers only, from the release tarball checked against its SHA-256; one stack package beside
+     Debian's libboost-dev under its own prefix, with Boost's CMake config) and moves in Dannan 0.14.0 (mid-December,
+     with atomic commit); libdannan-dev depends on it. Dagda follows in its minor on 0.14.0, never alone, since
+     Asio types cross the Dannan boundary: Build-Depends, `tools/ci.sh`, the workflows and the Pis take the stack
+     package. No code change expected (none of the Asio APIs dropped after 1.83 is used); a build against the
+     package Dannan stages early proves it. Dagda 0.5.0 stays on Dannan 0.12.x and Debian's 1.83;
    - a secret openable only by a lease's current holder (Manannan's registrar credential, 2026-11-23): wrapped to
      the holder's certificate on takeover and from the last holder away, the domain catalogue's key wrapping; the
      shape proposed to Manannan before it is built. Per-node secrets are covered today by node-local spaces.
