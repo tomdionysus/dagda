@@ -13,9 +13,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <memory>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -656,6 +659,78 @@ TEST(HeadsRegisterMap, FourThousandRefsRoundTripAndTheBoundsAreRefusedAtPut) {
   EXPECT_THROW((void)RegisterOp::put("k", Bytes(RegisterMap::value_max_bytes + 1, 1)), std::invalid_argument);
   refs.push_back(fake_object(1));
   EXPECT_THROW((void)RegisterOp::put("k", text("v"), refs), std::invalid_argument);
+}
+
+// 21a. A peer's register whose child sequence is longer than its count, or whose levels do
+// not descend, is a decode error: the read stops at the count, fetching nothing past it.
+TEST(HeadsRegisterMap, AChildSequencePastItsCountOrNotDescendingIsRefused) {
+  Bench bench;
+  auto a = bench.node(1);
+  std::vector<ObjectId> refs;
+  for (uint64_t i = 0; i < 20; ++i) refs.push_back(fake_object(500 + i));
+  (void)bench.commit(a, {RegisterOp::put("k", text("v"), refs)});
+  const auto held = bench.held(a, "k");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(held->refs, refs);
+  // The sequence's root is the last node it puts. Its nodes are the register form's:
+  // a child record is the object's id.
+  const auto children = bench.map.tree().references(*held).children;
+  ASSERT_FALSE(children.empty());
+  const auto sequence = children.back();
+  const std::array<uint8_t, 4> leaf_magic{'R', 'G', 'X', '1'};
+  const std::array<uint8_t, 4> branch_magic{'R', 'G', 'Y', '1'};
+  const auto leaf_of = [&](size_t from, size_t count) {
+    dannan::net::Writer writer;
+    writer.raw(leaf_magic);
+    writer.u32(static_cast<uint32_t>(count));
+    for (size_t i = from; i < from + count; ++i) writer.fixed(refs[i].bytes);
+    return writer.take();
+  };
+  const auto branch_of = [&](uint8_t level, const std::vector<ObjectId>& nodes) {
+    dannan::net::Writer writer;
+    writer.raw(branch_magic);
+    writer.u8(level);
+    writer.u32(static_cast<uint32_t>(nodes.size()));
+    for (const auto& node : nodes) {
+      writer.fixed(node.bytes);
+      writer.u64(1);
+    }
+    return writer.take();
+  };
+  // What a read asks of the store.
+  struct Asking final : TreeNodeStore {
+    explicit Asking(const MemoryTreeNodeStore& base) : inner(base) {}
+    ObjectId put(std::span<const uint8_t>) override { throw std::logic_error("read only"); }
+    std::optional<Bytes> get(const ObjectId& id) const override {
+      asked.push_back(id);
+      return inner.get(id);
+    }
+    const MemoryTreeNodeStore& inner;
+    mutable std::vector<ObjectId> asked;
+  };
+
+  // Nineteen records, then one, then one more: twenty-one under a count of twenty.
+  const auto head = bench.store.put(leaf_of(0, 19));
+  const auto last = bench.store.put(leaf_of(19, 1));
+  const auto beyond = bench.store.put(leaf_of(0, 1));
+  bench.store.put_at(sequence, branch_of(1, {head, last, beyond}));
+  Asking asking(bench.store);
+  EXPECT_THROW((void)bench.map.get_register(a.view(), "k", asking), DecodeError);
+  EXPECT_EQ(std::count(asking.asked.begin(), asking.asked.end(), beyond), 0);
+
+  // The right twenty, the levels not descending: level 1 under level 1.
+  const auto lower = bench.store.put(branch_of(1, {head, last}));
+  bench.store.put_at(sequence, branch_of(1, {lower}));
+  EXPECT_THROW((void)bench.get_register(a, "k"), DecodeError);
+  // A node naming itself.
+  bench.store.put_at(sequence, branch_of(1, {sequence}));
+  EXPECT_THROW((void)bench.get_register(a, "k"), DecodeError);
+
+  // Rebuilt as a well-formed two-level sequence, the same twenty read back.
+  bench.store.put_at(sequence, branch_of(1, {head, last}));
+  const auto read = bench.get_register(a, "k");
+  ASSERT_TRUE(read);
+  EXPECT_EQ(read->refs, refs);
 }
 
 // ---- The HLC stamp (going public, 0.5.0) -------------------------------------------------

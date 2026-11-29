@@ -168,7 +168,8 @@ constexpr bool delta_succession_valid(uint64_t parent_generation, uint64_t child
 
 // The sections an owner's record frames as every record does, for the owner's
 // codec to call. A clock: a u32 count, then each author and sequence. A zero
-// sequence, a repeated author or more than 65536 entries is a DecodeError.
+// sequence, a repeated author or more than 65536 entries is a DecodeError; more
+// than 65536 entries is a std::runtime_error writing.
 void encode_clock(dannan::net::Writer& out, const HeadClock& clock);
 HeadClock decode_clock(dannan::net::Reader& in);
 // Merge parents: a u32 count, then each hash. Past merge_parents_limit is a
