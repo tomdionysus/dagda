@@ -32,8 +32,9 @@ option(DAGDA_BUILD_DOCS "Add the docs target: the API reference and guides, warn
 # held at exactly its size, and the node's transfer-buffer pool (an extent served and stored in one buffer, reused).
 # 0.11.1: every payload Dannan drops goes back to the pool, and the pool's bound, which repair's window stays under.
 # 0.12.0: SimNodes::prepare, in which the SimNodes fixture registers Dagda's types, and a node's readiness and health.
+# 0.12.1: a call's watchdog counts from the call, not from its arming; the patch 0.5.0's gates ran on.
 # One number for the build and the installed package's config, which a consumer meets (test/package).
-set(DAGDA_DANNAN_MINIMUM 0.12.0)
+set(DAGDA_DANNAN_MINIMUM 0.12.1)
 find_package(dannan ${DAGDA_DANNAN_MINIMUM} CONFIG REQUIRED)
 
 # Dannan's one sanitizer switch, honoured by name for Dagda's own targets (Dannan's docs/building.md): `address` (ASan
