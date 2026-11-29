@@ -7,7 +7,6 @@
 
 #include "dagda/lease/head_records.h"
 
-#include <atomic>
 #include <boost/asio/post.hpp>
 #include <exception>
 #include <utility>
@@ -22,68 +21,120 @@ namespace {
 
 constexpr const char* node_stopping = "the node is stopping";
 constexpr const char* join_late = "the deadline passed with the join still running; it may yet land, and reading the record will tell";
+constexpr const char* bad_scope = "a lease scope holds no NUL";
+
+bool valid_scope(const std::string& scope) { return scope.find('\0') == std::string::npos; }
 
 }  // namespace
 
 HeadLeaseRecords::HeadLeaseRecords(heads::Spaces& spaces, dannan::Time& time, heads::Policy policy)
-    : _shared(std::make_shared<Shared>(spaces, policy)), _time(time) {}
+    : _shared(std::make_shared<Shared>(spaces, policy)), _time(time) {
+  // Opened now on every node, so every node holds every lease's record from the first commit on:
+  // here, on the thread that opens the node, as its configured spaces are. Nothing reaches a
+  // peer until the first read converges: a node opened in one part opens its store before its
+  // Dannan node starts, and a converged read queued now would call the network while it starts
+  // (TSan, 0.5.0's gate). Failing here leaves the open to the first read's refresh.
+  try {
+    (void)open_space(*_shared);
+  } catch (const std::exception&) {
+  }
+}
 
-heads::Space& HeadLeaseRecords::open_space(Shared& shared, const std::string& scope) {
-  const auto name = space_name(scope);
+heads::Space& HeadLeaseRecords::open_space(Shared& shared) {
+  const auto name = space_name();
   if (auto* found = shared.spaces.find(shared.spaces.id_of(name))) return *found;
   return shared.spaces.open(LeaseSpace::spec(name, shared.policy));
 }
 
-void HeadLeaseRecords::refresh(const std::string& scope) const {
+void HeadLeaseRecords::refresh() const {
   auto shared = _shared;
   {
     Lock lock(shared->mutex);
-    if (!shared->refreshing.insert(scope).second) return;
+    if (shared->refreshing) return;
+    shared->refreshing = true;
   }
-  const bool queued = shared->spaces.submit([shared, scope] {
+  const bool queued = shared->spaces.submit([shared] {
     // A refresh that fails leaves the view where it was: the next read asks again.
     try {
-      if (!shared->spaces.stopping()) (void)open_space(*shared, scope).converged();
+      if (!shared->spaces.stopping()) (void)open_space(*shared).converged();
     } catch (const std::exception&) {
     }
     Lock lock(shared->mutex);
-    shared->refreshing.erase(scope);
+    shared->refreshing = false;
   });
   if (!queued) {
     Lock lock(shared->mutex);
-    shared->refreshing.erase(scope);
+    shared->refreshing = false;
   }
 }
 
 std::optional<Lease> HeadLeaseRecords::read(const std::string& scope, const std::string& name) const {
-  refresh(scope);
-  auto* space = _shared->spaces.find(_shared->spaces.id_of(space_name(scope)));
+  if (!valid_scope(scope)) return std::nullopt;
+  refresh();
+  auto* space = _shared->spaces.find(_shared->spaces.id_of(space_name()));
   if (!space) return std::nullopt;
   const auto view = space->current();
   if (!view || !view->state) return std::nullopt;
-  const auto* entry = LeaseSpace::head_of(view->state).table.find(name);
+  const auto key = record_name(scope, name);
+  const auto* entry = LeaseSpace::head_of(view->state).table.find(key);
   if (!entry) return std::nullopt;
-  return standing_lease(*entry);
+  auto lease = standing_lease(*entry);
+  if (lease) {
+    Lock lock(_shared->mutex);
+    if (const auto found = _shared->unconfirmed.find(key); found != _shared->unconfirmed.end() && found->second == lease->holder) return std::nullopt;
+  }
+  return lease;
 }
 
-LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& scope, const std::string& name, const Lease& proposed) {
+LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& key, const Lease& proposed) {
   Joined out;
   try {
-    auto& space = open_space(shared, scope);
+    auto& space = open_space(shared);
+    // The proposal was made on this node's view, which may lag the record: one a peer committed
+    // may not have folded here yet. So the record is brought up to date first, and a proposal
+    // that does not account for another holder's lease at its epoch or above is not committed:
+    // the record as it stands answers, and the caller's next try proposes from it. Two holders
+    // at one epoch would leave a fence nothing to tell them apart by.
+    try {
+      const auto known = space.converged();
+      if (known.state)
+        if (const auto* there = LeaseSpace::head_of(known.state).table.find(key))
+          if (const auto current = standing_lease(*there); current && current->holder != proposed.holder && current->epoch >= proposed.epoch) {
+            out.standing = current;
+            return out;
+          }
+    } catch (const std::exception&) {
+      // No converged view to check against: the join below folds with what this node holds.
+    }
     auto joined = std::make_shared<LeaseJoin>();
     try {
-      (void)space.mutate_delta(LeaseSpace::join(LeaseEntry{name, proposed, 0}, joined));
-    } catch (const JoinChangesNothing&) {
-      // The record already stands at or above the proposal: nothing committed.
+      try {
+        // The lease space's spec asks for a majority: this returns once one holds the commit.
+        (void)space.mutate_delta(LeaseSpace::join(LeaseEntry{key, proposed, 0}, joined));
+      } catch (const JoinChangesNothing&) {
+        // The record already stands at or above the proposal: nothing committed. The head that
+        // holds it is confirmed instead, so a claim of this node's that fell short of a majority
+        // before is acknowledged now or not at all.
+        (void)space.confirm_majority();
+      }
+    } catch (const heads::CommitNotReplicated& error) {
+      Lock lock(shared.mutex);
+      shared.unconfirmed[key] = proposed.holder;
+      out.failure = error.what();
+      return out;
     }
-    // The record as it stands: what this node's head holds after the join, folded with
-    // the newest head known, which may carry a peer's claim the order prefers. The
-    // converged view can lag this node's own commit, so the two are joined.
+    {
+      Lock lock(shared.mutex);
+      shared.unconfirmed.erase(key);
+    }
+    // The record as it stands: what this node's head holds after the join, folded with the
+    // newest head known, which may carry a peer's claim the order prefers. The converged view
+    // can lag this node's own commit, so the two are joined.
     std::optional<LeaseEntry> standing = joined->entry;
     try {
       const auto view = space.converged();
       if (view.state)
-        if (const auto* there = LeaseSpace::head_of(view.state).table.find(name)) standing = standing ? LeaseTable::merge(*standing, *there) : *there;
+        if (const auto* there = LeaseSpace::head_of(view.state).table.find(key)) standing = standing ? LeaseTable::merge(*standing, *there) : *there;
     } catch (const std::exception&) {
       // What this node committed still stands; the fold is the next read's.
     }
@@ -103,24 +154,20 @@ void HeadLeaseRecords::join(const std::string& scope, const std::string& name, c
     if (!deadline_of->answer()) return;
     boost::asio::post(executor, [shared_done, value = std::move(value)] { (*shared_done)(value); });
   };
-  const auto refused = [answer] {
+  const auto failed = [answer](const char* why) {
     Joined out;
-    out.failure = node_stopping;
+    out.failure = why;
     answer(std::move(out));
   };
+  if (!valid_scope(scope)) return failed(bad_scope);
   auto shared = _shared;
-  if (!shared->spaces.submit([shared, scope, name, proposed, deadline_of, answer, refused] {
+  if (!shared->spaces.submit([shared, key = record_name(scope, name), proposed, deadline_of, answer, failed] {
         if (deadline_of->answered()) return;
-        if (shared->spaces.stopping()) {
-          refused();
-          return;
-        }
-        answer(commit_join(*shared, scope, name, proposed));
-      })) {
-    refused();
-    return;
-  }
-  // At the deadline the wait has already answered for itself: `late` posts the failure directly.
+        if (shared->spaces.stopping()) return failed(node_stopping);
+        answer(commit_join(*shared, key, proposed));
+      }))
+    return failed(node_stopping);
+  // At the deadline the wait has already answered for itself: it posts the failure directly.
   deadline_of->arm(_time, deadline, [shared_done, executor] {
     Joined out;
     out.failure = join_late;

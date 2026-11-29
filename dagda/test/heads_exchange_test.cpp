@@ -247,12 +247,15 @@ TEST(HeadsFounding, TheLowestActiveNodeFoundsAndFollowersWait) {
   cluster.start_all();
   ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() == 2 && b.context().nodes().active().size() == 2; }));
 
+  // A turn per open space: this case's, and the lease space every node with heads opens at
+  // start (D5). Each follows the one founding rule, so each check holds for every turn.
+  const auto every = [](const std::vector<heads::RepairTurn>& turns, auto&& holds) { return std::all_of(turns.begin(), turns.end(), holds); };
   // While the formation settles nobody founds.
   for (auto* node : {&a, &b}) {
     const auto turns = node->dagda_node().metadata_repair();
-    ASSERT_EQ(turns.size(), 1u);
-    EXPECT_TRUE(turns.front().waited);
-    EXPECT_FALSE(turns.front().ran);
+    ASSERT_EQ(turns.size(), 2u);
+    EXPECT_TRUE(every(turns, [](const auto& turn) { return turn.waited; }));
+    EXPECT_TRUE(every(turns, [](const auto& turn) { return !turn.ran; }));
     EXPECT_LE(replica_on(*node).committed_generation(), 1u);
   }
   clock_a.advance(cluster.dead_after() + 1ms);
@@ -262,13 +265,12 @@ TEST(HeadsFounding, TheLowestActiveNodeFoundsAndFollowersWait) {
   auto& follower = a.id() < b.id() ? b : a;
   // The follower goes first and still waits.
   const auto waiting = follower.dagda_node().metadata_repair();
-  EXPECT_TRUE(waiting.front().waited);
-  EXPECT_FALSE(waiting.front().ran);
+  EXPECT_TRUE(every(waiting, [](const auto& turn) { return turn.waited; }));
+  EXPECT_TRUE(every(waiting, [](const auto& turn) { return !turn.ran; }));
   EXPECT_LE(replica_on(follower).committed_generation(), 1u);
 
   const auto founded = founder.dagda_node().metadata_repair();
-  EXPECT_TRUE(founded.front().ran);
-  EXPECT_FALSE(founded.front().failed) << founded.front().why;
+  EXPECT_TRUE(every(founded, [](const auto& turn) { return turn.ran && !turn.failed; }));
   EXPECT_EQ(replica_on(founder).committed_generation(), 2u);
   // A joiner never makes generation 1 its own authority; the record it adopts is the founder's.
   EXPECT_TRUE(wait_until([&] {
@@ -469,7 +471,11 @@ TEST(HeadsExchange, FailedConvergenceRetriesOncePerBurstOfEvents) {
     ASSERT_TRUE(wait_until([&] { return exchange_on(a).demand().events_received > events; }, 10s));
     clock.advance(200ms);
   }
-  EXPECT_EQ(failed.load(), 1);
+  // At most one failed run per open space: this case's, and the lease space every node with
+  // heads holds from its start (D5); the stage hook sees both.
+  const auto after_burst = failed.load();
+  EXPECT_GE(after_burst, 1);
+  EXPECT_LE(after_burst, 2);
 
   // After the last change the retry runs once the settle has passed, not when the 30 s
   // backoff ends.
@@ -483,7 +489,7 @@ TEST(HeadsExchange, FailedConvergenceRetriesOncePerBurstOfEvents) {
         return !d1.scheduled && replica_on(a).committed().hash == head.hash;
       },
       10s));
-  EXPECT_EQ(failed.load(), 1);
+  EXPECT_EQ(failed.load(), after_burst);
 }
 
 // Macha's test_lagging_third_replica_catches_up_linear_burst_in_bounded_runs (RPC:4037).
@@ -1644,8 +1650,9 @@ TEST(NodeHeads, StagesRunInMachasOrder) {
   auto& a = cluster.add("a", options);
   a.start();
   const auto report = a.run_maintenance_once();
-  ASSERT_EQ(report.metadata.size(), 1u);
-  EXPECT_TRUE(report.metadata.front().ran) << report.metadata.front().why;
+  // A turn per open space: this case's and the lease space (D5).
+  ASSERT_EQ(report.metadata.size(), 2u);
+  for (const auto& turn : report.metadata) EXPECT_TRUE(turn.ran) << turn.why;
   const auto stages = record.taken();
   EXPECT_LT(position_of(stages, "metadata-repair"), position_of(stages, "retention-compact"));
   EXPECT_LT(position_of(stages, "retention-compact"), position_of(stages, "head-repair"));
@@ -1784,9 +1791,12 @@ TEST(NodeHeads, MetadataRepairRunsFirstAndAVirginFollowerWaits) {
     ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
     auto& follower = a.id() < b.id() ? b : a;
     const auto report = follower.run_maintenance_once();
-    ASSERT_EQ(report.metadata.size(), 1u);
-    EXPECT_TRUE(report.metadata.front().waited);
-    EXPECT_FALSE(report.metadata.front().ran);
+    // A turn per open space: this case's and the lease space (D5), each a follower's.
+    ASSERT_EQ(report.metadata.size(), 2u);
+    for (const auto& turn : report.metadata) {
+      EXPECT_TRUE(turn.waited);
+      EXPECT_FALSE(turn.ran);
+    }
     EXPECT_EQ(position_of(record.taken(), "metadata-repair"), record.taken().size());
     // A follower waiting is no failure: the rest of the pass goes on.
     EXPECT_TRUE(report.local.packs_ran);
@@ -1798,9 +1808,12 @@ TEST(NodeHeads, MetadataRepairRunsFirstAndAVirginFollowerWaits) {
     auto& a = cluster.add("a", joined(1));
     a.start();
     const auto report = a.run_maintenance_once();
-    ASSERT_EQ(report.metadata.size(), 1u);
-    EXPECT_TRUE(report.metadata.front().hold_pass);
-    EXPECT_NE(report.metadata.front().why.find("waiting for bootstrap peer"), std::string::npos) << report.metadata.front().why;
+    // A turn per open space: this case's and the lease space (D5), each alone.
+    ASSERT_EQ(report.metadata.size(), 2u);
+    for (const auto& turn : report.metadata) {
+      EXPECT_TRUE(turn.hold_pass);
+      EXPECT_NE(turn.why.find("waiting for bootstrap peer"), std::string::npos) << turn.why;
+    }
     EXPECT_FALSE(report.local.packs_ran);
     EXPECT_NE(report.gc_skipped.find("waiting for bootstrap peer"), std::string::npos) << report.gc_skipped;
     EXPECT_EQ(exchange_on(a).status().availability, heads::Availability::unavailable);

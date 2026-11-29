@@ -18,13 +18,18 @@ A lease (`dagda::lease::Lease`) is three fields:
 - `epoch`: from 1, raised by one at every takeover;
 - `since_unix_ms`: when the holder claimed it, on the holder's wall clock.
 
-Leases are named within a *scope*. Each scope's records live in their own head space, named
-`lease/` followed by the scope (`lease/example` for the scope `example`), opened on a node the
-first time that node uses the scope. A scope is usually one hosted system, or one part of it, and
-a name is one lease within it. A record kept in a head space is replicated to every node that
-holds the space, so it is cluster-wide, and it survives a restart. A node opened with
-`NodeOptions::heads` off keeps its lease records in its own memory instead: no other node sees
-them and a restart forgets them.
+Leases are named within a *scope*. A scope is usually one hosted system, or one part of it, and
+a name is one lease within it. Every record lives in one head space, `lease`, which every node
+opens when it starts, keyed by the scope and the name. A record kept in a head space is
+replicated to every node that holds the space, so it is cluster-wide, and it survives a restart.
+A node opened with `NodeOptions::heads` off keeps its lease records in its own memory instead: no
+other node sees them and a restart forgets them.
+
+Why one space that every node holds, rather than one per scope opened when first used: a space is
+held only by the nodes that open it. With a space per scope, a node that had never used a scope
+held none of its records. If the holder then went, no node had the lease, and the next taker
+began again at epoch 1, beside the old holder's epoch 1, so an epoch could no longer tell the two
+apart. Placing a scope on some nodes only waits for the replicas placement policy.
 
 ## The lease order, and why the merge is pure
 
@@ -37,7 +42,7 @@ under the *lease order*:
 
 This is a strict order on distinct leases, and the merge of two records (`lease::merge`) is
 commutative, associative and idempotent. Each record carries its own place in the order, so the
-merge of two heads of a scope's space depends only on those two heads (per name, the record that
+merge of two heads of the lease space depends only on those two heads (per name, the record that
 wins), and not on the node doing the merge, its clock, or the order in which the heads arrive.
 Every node that folds the same pair makes the same commit, and every node that has seen the same
 claims reads the same holder.
@@ -56,8 +61,8 @@ never goes back, and the fence depends on that.
   then stands. The completion is posted to `executor`, never run inline. The form without an
   executor waits for it. Both throw `std::invalid_argument` for a deadline that is not positive.
 - `read(scope, name)` is the record as this node holds it now, empty when there is none. It waits
-  on nothing, and it asks for the scope's space to be opened and brought up to the newest head the
-  peers hold, so a later read sees what they committed.
+  on nothing, and it asks for the lease space to be brought up to the newest head the peers hold,
+  so a later read sees what they committed.
 - `standing(scope, name, mine)` says whether the lease `mine` still stands against that record.
 
 `acquire` reports what happened as a `lease::Acquisition`, whose `lease` is the record as this
