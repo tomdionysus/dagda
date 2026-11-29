@@ -3,7 +3,16 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
-## 2026-11-29: 0.5.0 ready to tag (develop `88b2c2d`, on Dannan 0.12.1)
+## 2026-11-29: 0.5.0 tagged (main `13ae9ff`, on Dannan 0.12.2)
+
+Tagged and pushed on the maintainer's "Push and tag", after the retention gate: it failed about half the time
+even on 0.4.0's Dannan 0.11.1 (the bisect, with Dannan, ruled out a 0.12 regression); the cause was the transfer
+pool at its bound freeing a returning 16 MiB extent buffer while idle 256 KiB frame buffers stayed. Dannan 0.12.2
+displaces the smaller idle buffers instead: 16 of 16 on a Pi, held memory flat. Also found on the way: a race in
+Dannan's TimeWait between poll and cancel (every Dagda wait now starts on a strand; Dannan fixes it in 0.13.0).
+GitHub CI at the tag: all nine jobs green.
+
+### Before the tag (develop `88b2c2d`)
 
 Squashed onto develop per feature (`4844181`..`88b2c2d`): D5 head-backed leases; reads at a named head (Louhi);
 the SimNodes fixture (Lir); the docs gate (Doxygen with warnings as errors, guides, examples run by the tests);
