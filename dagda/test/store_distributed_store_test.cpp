@@ -673,7 +673,9 @@ TEST(DistributedStore, TheStoresFiguresTravelAsOneAdvert) {
   ASSERT_TRUE(seen.has_value());
   size_t dagda_adverts = 0;
   for (const auto& [key, value] : seen->adverts) dagda_adverts += key.rfind("dagda", 0) == 0 ? 1 : 0;
-  EXPECT_EQ(dagda_adverts, 4u);
+  // Four of the store's, and the lease space's two (its generation and write copies), which
+  // every node with heads holds from its start (D5).
+  EXPECT_EQ(dagda_adverts, 6u);
   EXPECT_TRUE(seen->adverts.contains(capacity_advert));
   EXPECT_TRUE(seen->adverts.contains(extents_advert));
   EXPECT_TRUE(seen->adverts.contains(figures_advert));

@@ -31,8 +31,9 @@ TEST(Example, Leases) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
-  // Take the lease on a. The scope names the head space the record lives in ("lease/example");
-  // the name is the lease within it. A first claim is epoch 1.
+  // Take the lease on a. The scope groups a hosted system's leases; the name is the lease within
+  // it. Every record lives in the head space "lease", which every node holds. A first claim is
+  // epoch 1.
   const Acquisition taken = a.api().leases().acquire("example", "writer", deadline);
   ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
   ASSERT_TRUE(taken.lease);
