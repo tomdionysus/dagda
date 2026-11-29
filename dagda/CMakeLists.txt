@@ -31,8 +31,10 @@ add_library(dagda SHARED
   heads/spaces.cpp
   heads/tree.cpp
   lease/fence.cpp
+  lease/head_records.cpp
   lease/keeper.cpp
   lease/lease.cpp
+  lease/lease_space.cpp
   lease/lease_table.cpp
   lease/local_records.cpp
   lease/membership.cpp

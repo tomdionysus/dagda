@@ -196,6 +196,9 @@ struct ClusterNodeOptions {
   std::vector<heads::SpaceSpec> spaces;
   // What they exchange under. The dead_after the cluster runs on goes in by itself.
   heads::ExchangeOptions exchange;
+  // The lease keeper's absence window and rank step: a case about a takeover makes the
+  // window short.
+  lease::LeaseOptions leases;
   // A node other machines reach (the harness's two-machine workloads): the address it
   // listens on and advertises (none: loopback), its port (0: a free one), and nodes of
   // the same cluster in other processes to bootstrap from, beside this process's.
@@ -529,6 +532,7 @@ inline dagda::NodeOptions ClusterNode::node_options() {
   out.spaces = _options.spaces;
   out.exchange = _options.exchange;
   out.exchange.dead_after = _cluster.dead_after();
+  out.leases = _options.leases;
   // In front of the server: count, then let the test answer instead.
   out.front = [this](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame,
                      const dannan::net::Message& request) -> std::optional<dannan::net::Handled> {

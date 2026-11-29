@@ -51,6 +51,13 @@ only on a node with `NodeOptions::heads` off. The call shapes do not change; wha
 4. The merge is a pure function: both reconcilers of a pair mint one commit; joining a record with itself changes
    nothing.
 5. A release (tombstone) folds against an older claim and wins; against a newer epoch it loses.
+
+   **Open (2026-11-24):** the entry's tombstone is a time (`removed_unix_ms`), not the epoch it released, so 0.5.0
+   reads a release as standing over a claim made before it (`standing_lease`, `removed >= since`). A stale holder's
+   release written after a takeover it had not seen would then hide the takeover. Nothing in 0.5.0 writes a release
+   (`LeaseRecords` has no release call; a lease ends by absence), so this is not reachable yet. Before a release
+   call is offered, the tombstone names the epoch it released (entry format 2) and stands only over that epoch or
+   older, which is case 5 as written.
 6. A restart keeps the record (it is in the space), where the local records forgot it.
 7. Through the contract on a cluster: acquire on A, the same lease refused on B while A is present, taken on B
    once A is absent past the window, A's fence then refusing A's stale epoch.
