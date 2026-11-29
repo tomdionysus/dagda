@@ -1,5 +1,60 @@
 # Changelog
 
+## 0.5.0: the register map, head-backed leases and majority commits, on Dannan 0.12.1
+
+A minor on Dannan 0.12.1 (from 0.11.1). The contract is version 3; versions 1 to 3 are all served,
+so a host built against 1 or 2 runs unchanged. The SONAME is the whole version, so a host rebuilds
+against `libdagda0.5.0`, and it needs `libdannan0.12` (0.12.1 or later).
+
+Added:
+
+- **The register map (D6), through `Context::registers()`** (contract version 3): a head space of
+  keyed registers, each version ordered by (stamp, node id). Stamps come from Dannan's hybrid
+  logical clock by default, and a peer's head is admitted at acceptance by its highest stamp, so a
+  node whose clock is out of bounds is refused rather than merged. Calls: `open`, `commit` (all or
+  nothing, with conditions that answer the register found when refused), `get`, `get_register`,
+  `list` with a cursor and budget, and `changed` between two heads.
+- **Reads at a named head:** `get_at`, `get_register_at` and `list_at`, and every read now names
+  the head it was at (`at`). A host loads at one head and follows `watch()` notices from it with
+  `changed()`, exactly.
+- **Head-backed leases (D5):** `Context::leases()` keeps its records in one head space, `lease`,
+  that every node opens at start, merged by the lease order (epoch, then the earlier claim, then the
+  lower node id). What a caller gets is now cluster-wide and survives a restart. Only a node with
+  heads off keeps them in its own memory.
+- **Majority commits** (the maintainer, 2026-11-29): `SpaceSpec::majority` makes a space's commit
+  return only once a majority of the active nodes hold it, otherwise throwing
+  `heads::CommitNotReplicated`; `Space::confirm_majority` asks it of one commit. The lease space
+  always asks: a claim is taken only once a majority holds it, so it outlives its holder and the next
+  taker raises the epoch.
+- **The SimNodes fixture** (`dagda/test/fixtures/sim_nodes.h`, installed): a Dagda store on each
+  of Dannan's simulated nodes, with `run_paced` to step the world. Runs are functional, not yet
+  exact replays: Dagda's own threads still run in real time.
+- **Documentation:** a Doxygen comment on every public declaration of the headers this release
+  adds or changes, built with warnings as errors (a `docs` target and CI step); guides for
+  registers, leases and simulated testing; examples built and run by the tests.
+
+Fixed:
+
+- A deadline wait is cancelled when its call answers, and the status timer's at the stop, so none
+  polls a node's clock after the node has gone.
+- A node built in one part sends nothing through Dannan before its Dannan node starts.
+
+Known limits, for later work:
+
+- A register write fenced by a lease's epoch holds only on the committing node's view: two nodes
+  that have not yet folded can both write, and the fold keeps the later (stamp, node id). A
+  cross-node condition checked at acceptance is still to design.
+- A register's expiry is judged on the wall clock for both stamp kinds.
+- Leases have no release call yet; a lease ends by its holder's absence.
+
+What a host does on adopting 0.5.0:
+
+- Build against Dannan 0.12.1 or later (`find_package(dannan 0.12.1 CONFIG)`, `libdannan-dev
+  (>= 0.12.1)`), and rebuild against `libdagda0.5.0`.
+- A node that takes leases needs a majority of the active nodes present: two nodes need both.
+- Under the SimNodes fixture, use the contract's asynchronous forms with the world's executor and
+  step with `run_paced`; a synchronous call blocks the thread that moves the world.
+
 ## 0.4.0: on Dannan 0.11.1; repair holds no memory once its window drains
 
 A minor on Dannan 0.11.1 (from 0.9.2), carrying 0.3.3's fix. The contract is unchanged. The SONAME
