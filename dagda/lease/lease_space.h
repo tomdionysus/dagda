@@ -76,9 +76,10 @@ std::optional<Lease> standing_lease(const LeaseEntry& entry);
 /// Stateless, so thread-safe; every call waits on nothing.
 class LeaseSpace {
  public:
-  /// The space's spec under `name` (a scope's space is "lease/" and the scope): the lease codec, the
-  /// lease merge, `policy` for placement (every node by default), no tree, and the founding
-  /// state, an empty table, so every founder builds the same commit.
+  /// The space's spec under `name` (the node's lease records are in "lease"): the lease codec, the
+  /// lease merge, `policy` for placement (every node by default), no tree, majority commits
+  /// (SpaceSpec::majority: a claim outlives its holder), and the founding state, an empty table,
+  /// so every founder builds the same commit.
   static heads::SpaceSpec spec(std::string name, heads::Policy policy = heads::Policy::every_node());
   /// The codec of a lease space's heads and deltas, one for the process.
   static const std::shared_ptr<const heads::Codec>& codec();

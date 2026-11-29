@@ -402,8 +402,8 @@ class Context {
 
   /// Leases (requirement E7): acquire(scope, name) -> {holder, epoch, since}
   /// through the node's lease keeper, absence from Dannan's roster. The
-  /// records live in a head space per scope, "lease/<scope>" (D5,
-  /// lease::HeadLeaseRecords), merged by the lease order on every node, so
+  /// records live in the head space "lease", which every node opens when it
+  /// starts (D5, lease::HeadLeaseRecords), merged by the lease order, so
   /// what a caller gets is cluster-wide and survives a restart. Only a node
   /// with NodeOptions::heads off holds them in its memory alone
   /// (lease::LocalLeaseRecords), seen by no other node and forgotten on restart.
