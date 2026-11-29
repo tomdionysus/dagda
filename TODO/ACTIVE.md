@@ -19,10 +19,10 @@ on the Pis unless the board says so (`claims_list`).
 - **0.4.0, tagged 2026-11-23** (main `e90b0ba`, on Dannan 0.11.1): the glibc retention fixed through Dannan's buffer
   pool, repair's window under the pool's bound. Debs for arm64 and amd64 published by the maintainer. Macha keys on it
   by version; the cutover is the Macha session's and not Dagda's concern (the maintainer, 2026-11-20).
-- **0.5.0 is ready to tag on develop** (`88b2c2d`, local, pushed to `6a80a9a`; on Dannan 0.12.1): D6 public, D5
+- **0.5.0, tagged 2026-11-29** (main `13ae9ff`, on Dannan 0.12.2; debs once Dannan 0.12.2's are published): D6 public, D5
   head-backed leases in one space every node opens, majority commits, reads at a named head, the SimNodes fixture,
-  the docs gate, the version and CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Waiting on the
-  maintainer's push and word to tag.
+  the docs gate, the version and CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Next: 0.5.1, the audit's bug fixes
+  (`feature/audit-bugs`, plain suite green), once ASan and TSan pass.
 - Open in D5's design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
   until a release call is offered.
 
