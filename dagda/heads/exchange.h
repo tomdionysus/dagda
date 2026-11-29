@@ -230,6 +230,11 @@ class Exchange {
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
   // A policy commit, published to the active set on the control frame (R2).
   PublishedCommit publish_to_active(const Record& record);
+  // `record`, accepted here, offered to the active peers in turn on the control frame until a
+  // majority of the active nodes, this one counted, hold it (SpaceSpec::majority): how many
+  // held it, and how many were active. A peer that already holds it counts. Each offer is
+  // bounded by the call deadline; a peer that fails is passed over.
+  std::pair<size_t, size_t> confirm(const Record& record);
   RemoteKnown remote_known() const noexcept;
   std::optional<std::string> scope_refusal(const NodeId& writer) const;
 
