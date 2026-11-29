@@ -1,10 +1,16 @@
 # Changelog
 
-## 0.5.0: the register map, head-backed leases and majority commits, on Dannan 0.12.1
+## 0.5.0: the register map, head-backed leases and majority commits, on Dannan 0.12.2
 
-A minor on Dannan 0.12.1 (from 0.11.1). The contract is version 3; versions 1 to 3 are all served,
+A minor on Dannan 0.12.2 (from 0.11.1). The contract is version 3; versions 1 to 3 are all served,
 so a host built against 1 or 2 runs unchanged. The SONAME is the whole version, so a host rebuilds
-against `libdagda0.5.0`, and it needs `libdannan0.12` (0.12.1 or later).
+against `libdagda0.5.0`, and it needs `libdannan0.12` (0.12.2 or later).
+
+Dannan 0.12.2 is required, not 0.12.1: its transfer pool, at its bound, displaces smaller idle
+buffers for a returning one. Before it, the pool filled with idle frame buffers under repair and
+freed 16 MiB extent buffers to glibc instead, so a node's memory still crept with what repair moved,
+as 0.4.0 meant to end (`StoreRepair.RepairHoldsNoMemoryOnceItsWindowDrains` failed about half the
+time on 0.4.0's own Dannan 0.11.1; it passes 16 of 16 on 0.12.2).
 
 Added:
 
@@ -49,8 +55,8 @@ Known limits, for later work:
 
 What a host does on adopting 0.5.0:
 
-- Build against Dannan 0.12.1 or later (`find_package(dannan 0.12.1 CONFIG)`, `libdannan-dev
-  (>= 0.12.1)`), and rebuild against `libdagda0.5.0`.
+- Build against Dannan 0.12.2 or later (`find_package(dannan 0.12.2 CONFIG)`, `libdannan-dev
+  (>= 0.12.2)`), and rebuild against `libdagda0.5.0`.
 - A node that takes leases needs a majority of the active nodes present: two nodes need both.
 - Under the SimNodes fixture, use the contract's asynchronous forms with the world's executor and
   step with `run_paced`; a synchronous call blocks the thread that moves the world.
