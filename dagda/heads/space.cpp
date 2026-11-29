@@ -317,24 +317,43 @@ std::optional<SpaceView> Space::cached_view() const {
 // ---- The commit -------------------------------------------------------------
 
 CommitOutcome Space::mutate_delta(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause) {
-  return commit_path(mutation, retries, identity, pause, true);
+  return confirmed(commit_path(mutation, retries, identity, pause, true));
 }
 
 CommitOutcome Space::mutate_delta(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries,
                                   std::optional<ExternalIdentity> identity, const TreePause& pause) {
   enter(work, mutate_waits, "heads::Space::mutate_delta");
-  return commit_path(mutation, retries, identity, pause, true);
+  return confirmed(commit_path(mutation, retries, identity, pause, true));
 }
 
 CommitOutcome Space::mutate(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause) {
-  return commit_path(mutation, retries, identity, pause, false);
+  return confirmed(commit_path(mutation, retries, identity, pause, false));
 }
 
 CommitOutcome Space::mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity,
                             const TreePause& pause) {
   enter(work, mutate_waits, "heads::Space::mutate");
-  return commit_path(mutation, retries, identity, pause, false);
+  return confirmed(commit_path(mutation, retries, identity, pause, false));
 }
+
+// SpaceSpec::majority: the commit is acknowledged only once a majority hold it. Outside the
+// mutation lock, so the offers to the peers hold no commit up.
+CommitOutcome Space::confirmed(CommitOutcome outcome) {
+  if (_spec.majority && !_spec.policy.is_node_local()) (void)confirm_majority(outcome.record);
+  return outcome;
+}
+
+size_t Space::confirm_majority(const Record& record) {
+  if (_spec.policy.is_node_local() || !_services.confirm) return 1;
+  const auto [held, active] = _services.confirm(record);
+  const auto needed = active / 2 + 1;
+  if (held < needed)
+    throw CommitNotReplicated("commit generation " + std::to_string(record.generation) + " is held by " + std::to_string(held) + " of the " +
+                              std::to_string(needed) + " nodes a majority of " + std::to_string(active) + " needs");
+  return held;
+}
+
+size_t Space::confirm_majority() { return confirm_majority(replica().committed()); }
 
 CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
                                  bool supplied) {

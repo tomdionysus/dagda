@@ -656,6 +656,31 @@ PublishedCommit Exchange::publish_commit(const std::vector<Peer>& nodes, const R
 
 PublishedCommit Exchange::publish_to_active(const Record& record) { return publish_commit(_context.nodes().active(), record, {}, FrameType::control); }
 
+std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
+  const auto active = _context.nodes().active();
+  const auto me = self();
+  const size_t count = std::max<size_t>(active.size(), 1);
+  const size_t needed = count / 2 + 1;
+  const auto acceptance = _space->replica().acceptance(record.hash);
+  // Not accepted here: nothing to offer, and this node is not yet one of its holders.
+  if (!acceptance) return {0, count};
+  size_t held = 1;
+  const TreePause pause = [] {};
+  auto& roster = _context.nodes();
+  for (const auto& owner : order_commit_replicas(active, me, [&roster](const NodeId& peer) { return roster.latency(peer); })) {
+    if (held >= needed) break;
+    if (owner.id == me) continue;
+    try {
+      if (replicate_accepted_head(owner, record, *acceptance, FrameType::control, pause)) ++held;
+    } catch (const MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception& error) {
+      _logger.debug("metadata majority offer " + owner.host + " generation=" + std::to_string(record.generation) + ": " + error.what());
+    }
+  }
+  return {held, count};
+}
+
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
 std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame) {
