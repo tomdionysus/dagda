@@ -26,6 +26,7 @@
 #include "dagda/store/sealing.h"
 #include "dagda/store/slow_stage.h"
 #include "dagda/store/state_layout.h"
+#include "dannan/contract/time_wait.h"
 #include "dannan/identity/durable_file.h"
 
 namespace dagda {
@@ -73,10 +74,28 @@ void throw_if_stopped(const LocalTurn& turn) {
 }  // namespace
 
 // The status timer's hold on the node, so a timer that fires as the node
-// stops finds nothing.
+// stops finds nothing, and its wait, cancelled at the stop: Dannan 0.12's
+// Time::after would leave the last one polling the node's clock after the node
+// had gone (TSan, 0.5.0's gate).
 struct Node::StatusTimer {
   dannan::contract::Mutex mutex;
   Node* node DANNAN_GUARDED_BY(mutex) = nullptr;
+  std::shared_ptr<dannan::contract::TimeWait> wait DANNAN_GUARDED_BY(mutex);
+
+  // The next status after the node's interval: publishes, then arms again. A TimeWait never
+  // runs its function inline, so it is started under the mutex.
+  void arm(const std::shared_ptr<StatusTimer>& self) DANNAN_REQUIRES(mutex) {
+    std::weak_ptr<StatusTimer> weak = self;
+    auto& time = node->_context.time();
+    wait = dannan::contract::TimeWait::start(time.executor(), time.source(), time.source().now() + node->_options.status_interval, [weak] {
+      const auto held = weak.lock();
+      if (!held) return;
+      dannan::contract::Lock lock(held->mutex);
+      if (!held->node) return;
+      held->node->publish_status();
+      held->arm(held);
+    });
+  }
 };
 
 Node::Node(dannan::Context& context, NodeOptions options) : Node(context, std::move(options), OpenLater{}) { open_store(); }
@@ -500,8 +519,13 @@ void Node::stop() {
     _control_sightings.reset();
   }
   if (_status) {
-    dannan::contract::Lock lock(_status->mutex);
-    _status->node = nullptr;
+    std::shared_ptr<dannan::contract::TimeWait> wait;
+    {
+      dannan::contract::Lock lock(_status->mutex);
+      _status->node = nullptr;
+      wait = std::move(_status->wait);
+    }
+    if (wait) wait->cancel();
   }
   _status.reset();
   // Admission first: a request waiting for it gives up rather than hold the
@@ -554,15 +578,10 @@ void Node::hold_root(const std::filesystem::path& root) {
 }
 
 void Node::arm_status() {
-  std::weak_ptr<StatusTimer> weak = _status;
-  _context.time().after(_options.status_interval, [weak] {
-    const auto timer = weak.lock();
-    if (!timer) return;
-    dannan::contract::Lock lock(timer->mutex);
-    if (!timer->node) return;
-    timer->node->publish_status();
-    timer->node->arm_status();
-  });
+  const auto timer = _status;
+  if (!timer) return;
+  dannan::contract::Lock lock(timer->mutex);
+  if (timer->node) timer->arm(timer);
 }
 
 void Node::register_reachability(const domain::DomainId& domain, contract::ReachabilityProvider& provider) {

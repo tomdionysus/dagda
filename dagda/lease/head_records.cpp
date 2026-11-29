@@ -29,8 +29,15 @@ bool valid_scope(const std::string& scope) { return scope.find('\0') == std::str
 
 HeadLeaseRecords::HeadLeaseRecords(heads::Spaces& spaces, dannan::Time& time, heads::Policy policy)
     : _shared(std::make_shared<Shared>(spaces, policy)), _time(time) {
-  // Opened now on every node, so every node holds every lease's record from the first commit on.
-  refresh();
+  // Opened now on every node, so every node holds every lease's record from the first commit on:
+  // here, on the thread that opens the node, as its configured spaces are. Nothing reaches a
+  // peer until the first read converges: a node opened in one part opens its store before its
+  // Dannan node starts, and a converged read queued now would call the network while it starts
+  // (TSan, 0.5.0's gate). Failing here leaves the open to the first read's refresh.
+  try {
+    (void)open_space(*_shared);
+  } catch (const std::exception&) {
+  }
 }
 
 heads::Space& HeadLeaseRecords::open_space(Shared& shared) {
