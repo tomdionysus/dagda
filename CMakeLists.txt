@@ -23,6 +23,8 @@ endif()
 option(DAGDA_BUILD_TESTING "Build dagda_tests (GoogleTest)" OFF)
 option(DAGDA_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
 option(DAGDA_BUILD_FUZZING "Build each fuzz target as its own binary (libFuzzer where the compiler has it)" OFF)
+# The API reference and guides, by Doxygen, a build tool only (docs/CMakeLists.txt).
+option(DAGDA_BUILD_DOCS "Add the docs target: the API reference and guides, warnings as errors" OFF)
 
 # The network layer by minor, at least the patch Dagda was built and tested on: from 0.6.0 Dannan keeps its ABI across a
 # minor's patches (SONAME libdannan.so.0.12 from 0.12.0, SameMinorVersion), and only a new minor changes it: a request
@@ -71,7 +73,15 @@ if(DAGDA_BUILD_TESTING OR DAGDA_BUILD_FUZZING)
   add_subdirectory(dagda/fuzz)
 endif()
 
+if(DAGDA_BUILD_DOCS)
+  add_subdirectory(docs)
+endif()
+
 if(DAGDA_BUILD_TESTING)
   find_package(GTest 1.14 CONFIG REQUIRED)
   add_subdirectory(dagda/test)
+  # The examples the guides quote, run by dagda_tests (examples/CMakeLists.txt).
+  add_subdirectory(examples)
+  target_compile_definitions(dagda_tests PRIVATE DAGDA_EXAMPLES_DIR="${PROJECT_BINARY_DIR}/examples")
+  add_dependencies(dagda_tests ${DAGDA_EXAMPLE_TARGETS})
 endif()

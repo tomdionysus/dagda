@@ -35,461 +35,530 @@
 
 namespace dagda::heads {
 
-// A mutation or a read this node cannot serve now, and may on another try: Macha's
-// MetadataNotReady. A commit's own refusal says which floor failed.
+/// A mutation or a read this node cannot serve now, and may on another try: Macha's
+/// MetadataNotReady. A commit's own refusal says which floor failed.
 class HeadsNotReady final : public std::runtime_error {
  public:
+  /// Takes the reason as std::runtime_error does.
   using std::runtime_error::runtime_error;
 };
 
 class Exchange;
 
-// A key a caller owns, naming its mutation so that it can tell after a crash whether
-// it took effect: Macha's MetadataMutationIdentity. `sequence` increases across that
-// caller's mutations, and a head whose clock has reached it holds the mutation.
+/// A key a caller owns, naming its mutation so that it can tell after a crash whether
+/// it took effect: Macha's MetadataMutationIdentity. `sequence` increases across that
+/// caller's mutations, and a head whose clock has reached it holds the mutation.
 struct ExternalIdentity {
-  NodeId origin{};
-  uint64_t sequence = 0;
+  NodeId origin{};        ///< The caller's own id, an entry of the head's clock.
+  uint64_t sequence = 0;  ///< This mutation's place in the caller's order; never zero.
 };
 
-// Where a space's heads are kept. Macha has one every-node space. `node_local` is
-// this node's alone (slice 1, D3): never advertised, exchanged, offered or repaired,
-// its tree nodes in a pack of its own under the node-local key. `replicas: N` is L2's,
-// which waits on holders that do not exist yet (slice 2), and open() refuses it.
+/// Where a space's heads are kept. Macha has one every-node space. `node_local` is
+/// this node's alone (slice 1, D3): never advertised, exchanged, offered or repaired,
+/// its tree nodes in a pack of its own under the node-local key. `replicas: N` is L2's,
+/// which waits on holders that do not exist yet (slice 2), and open() refuses it.
 struct Policy {
-  enum class Kind : uint8_t { every_node, replicas, node_local };
-  Kind kind = Kind::every_node;
-  uint32_t replicas = 0;
+  /// Which placement the space is under.
+  enum class Kind : uint8_t {
+    every_node,  ///< Every node of the domain holds the space (the default).
+    replicas,    ///< `replicas` holders per head (L2's); refused until holders exist.
+    node_local   ///< This node's alone, never exchanged (D3).
+  };
+  Kind kind = Kind::every_node;  ///< The placement.
+  uint32_t replicas = 0;         ///< The holder count for Kind::replicas; zero otherwise.
 
+  /// Every node holds the space.
   static Policy every_node() { return {}; }
+  /// `count` holders per head; open() refuses it until L2 places holders.
   static Policy replicas_of(uint32_t count) { return {Kind::replicas, count}; }
+  /// This node's alone.
   static Policy node_local() { return {Kind::node_local, 0}; }
+  /// Whether this is the node-local policy.
   bool is_node_local() const noexcept { return kind == Kind::node_local; }
 };
 
-// Nothing, or why a space may not open under `policy`.
+/// Nothing, or why a space may not open under `policy`: every_node and node_local open,
+/// replicas is refused with the reason. Waits on nothing.
 std::optional<std::string> policy_refusal(const Policy& policy);
 
-// The claims a commit named: what the peers' share is, not a second derivation.
+/// The claims a commit named: what the peers' share is, not a second derivation.
 struct CommitClaims {
-  std::vector<ObjectId> data;
-  std::vector<ObjectId> control;
+  std::vector<ObjectId> data;     ///< DATA objects claimed under the commit's dot.
+  std::vector<ObjectId> control;  ///< CONTROL objects claimed under the commit's dot.
+  /// The ids' size in bytes, what the owed backlog is bounded by.
   uint64_t bytes() const noexcept { return (data.size() + control.size()) * sizeof(ObjectId); }
 };
 
-// Two heads the reconciler is folding, in the one order every reconciler takes them:
-// `primary` has the lower hash, and is the commit's previous; `secondary` is its one merge
-// parent. Valid for the call.
+/// Two heads the reconciler is folding, in the one order every reconciler takes them:
+/// `primary` has the lower hash, and is the commit's previous; `secondary` is its one merge
+/// parent. Valid for the call.
 struct MergeHeads {
-  const Record& primary;
-  const Record& secondary;
-  const State& primary_state;
-  const State& secondary_state;
-  // The node store as it stands, and the one that writes the merged tree, on this node alone.
-  const TreeNodeStore& reader;
-  TreeNodeStore& nodes;
-  const TreePause& pause;
+  const Record& primary;         ///< The head with the lower hash: the merge's previous.
+  const Record& secondary;       ///< The other head: the merge's one merge parent.
+  const State& primary_state;    ///< `primary` decoded by the owner's codec.
+  const State& secondary_state;  ///< `secondary` decoded by the owner's codec.
+  const TreeNodeStore& reader;   ///< The node store as it stands, on this node alone.
+  TreeNodeStore& nodes;          ///< The node store that writes the merged tree, on this node alone.
+  const TreePause& pause;        ///< Called between steps of a long walk; what it throws goes through.
 };
 
-// The owner's merge of two heads: an owner's type lives behind this, and Dagda knows only
-// what it says of the result. Thread-safe.
-//
-// Every reconciler of a pair must mint one commit (H8), so the state is a function of the
-// two heads alone: their clocks joined and nothing of this node's in them (R3), their tree
-// merged by what differs, and merge parents of exactly the secondary's hash.
-//
-// `base` is the two heads' common ancestor as this node holds it, and is outside that
-// promise. History truncates per node (H16), so one reconciler may hold the ancestor and
-// another not; a merge that lets `base` change its result makes sibling commits, which are
-// two heads like any others and are folded in their turn. Such a merge must settle when it
-// folds its own siblings, or the nodes never reach one head (the plan's Q5, C40). The walk
-// is only made for a merge that says it reads `base`; Macha's does not.
+/// The owner's merge of two heads: an owner's type lives behind this, and Dagda knows only
+/// what it says of the result. Thread-safe.
+///
+/// Every reconciler of a pair must mint one commit (H8), so the state is a function of the
+/// two heads alone: their clocks joined and nothing of this node's in them (R3), their tree
+/// merged by what differs, and merge parents of exactly the secondary's hash.
+///
+/// `base` is the two heads' common ancestor as this node holds it, and is outside that
+/// promise. History truncates per node (H16), so one reconciler may hold the ancestor and
+/// another not; a merge that lets `base` change its result makes sibling commits, which are
+/// two heads like any others and are folded in their turn. Such a merge must settle when it
+/// folds its own siblings, or the nodes never reach one head (the plan's Q5, C40). The walk
+/// is only made for a merge that says it reads `base`; Macha's does not.
 class Merge {
  public:
+  /// What a merge came to.
   struct Result {
-    // Empty, with `why`: the merge cannot be made with what this node can reach now, and
-    // the head that is not this node's own is set aside (H10).
+    /// The merged state. Empty, with `why`: the merge cannot be made with what this node can
+    /// reach now, and the head that is not this node's own is set aside (H10).
     State state;
+    /// Why there is no state; empty when there is one.
     std::string why;
-    // The change against the primary, when the owner can say it. The frame is this if it is
-    // strictly smaller than the record, else the record (H9).
+    /// The change against the primary, when the owner can say it. The frame is this if it is
+    /// strictly smaller than the record, else the record (H9).
     Bytes delta;
-    // What the commit brings in beside its tree's nodes, which Dagda collects itself: objects
-    // the change names, conflict alternatives among them. All claimed here under the merge's
-    // dot (H22). None is looked for elsewhere: a merge refuses nothing for an object this node
-    // does not hold, as its parents' holders may be away.
+    /// What the commit brings in beside its tree's nodes, which Dagda collects itself: objects
+    /// the change names, conflict alternatives among them. All claimed here under the merge's
+    /// dot (H22). None is looked for elsewhere: a merge refuses nothing for an object this node
+    /// does not hold, as its parents' holders may be away.
     CommitClaims claims;
-    // For the reconciliation's line and figures. The conflicts are the owner's blob (H11).
+    /// Conflicts this merge made, for the reconciliation's line and figures. The conflicts are
+    /// the owner's blob (H11).
     uint64_t conflicts_created = 0;
+    /// Conflicts this merge settled, for the reconciliation's line and figures.
     uint64_t conflicts_superseded = 0;
+    /// Conflicts still standing after this merge, for the reconciliation's line and figures.
     uint64_t conflicts_standing = 0;
   };
+  /// Destroyed through the interface.
   virtual ~Merge() = default;
-  // Throwing DecodeError is as `why`: a node one branch needs that no node present can supply.
-  // Anything else ends the read or the repair run that asked, and what a pause throws goes
-  // through.
+  /// The merge of `heads`, with their common ancestor `base` when this merge reads it and
+  /// this node holds it. Throwing DecodeError is as `why`: a node one branch needs that no
+  /// node present can supply. Anything else ends the read or the repair run that asked, and
+  /// what a pause throws goes through.
   virtual Result merge(const std::optional<State>& base, const MergeHeads& heads) const = 0;
+  /// Whether merge() reads `base`; only then is the walk to the ancestor made. False here.
   virtual bool reads_base() const { return false; }
-  // Told once the merge is published here, holding the reconciliation's lock: what the owner
-  // says of it, such as its conflicts, in its own words.
+  /// Told once the merge is published here, holding the reconciliation's lock: what the owner
+  /// says of it, such as its conflicts, in its own words. Does nothing here.
   virtual void published(const Result& result, const Record& commit) const {
     (void)result;
     (void)commit;
   }
 };
 
-// What an owner gives a mutation attempt. Valid for that attempt.
+/// What an owner gives a mutation attempt. Valid for that attempt.
 struct MutationContext {
-  const Record& parent;
-  const State& parent_state;
-  const HeadFields& parent_fields;
-  // Durable before the owner sees it, and the same on every attempt.
-  Dot dot;
-  const std::optional<ExternalIdentity>& identity;
-  // The node store as it stands, and the one that writes this attempt's nodes, here
-  // alone: a tree's, and any other CONTROL object the head will name.
+  const Record& parent;                             ///< The head the attempt extends.
+  const State& parent_state;                        ///< `parent` decoded by the owner's codec.
+  const HeadFields& parent_fields;                  ///< What the codec says of `parent_state`.
+  Dot dot;                                          ///< Durable before the owner sees it, and the same on every attempt.
+  const std::optional<ExternalIdentity>& identity;  ///< The caller's identity for the mutation, if any.
+  /// The node store as it stands, here alone: a tree's, and any other CONTROL object the
+  /// head will name.
   const TreeNodeStore& reader;
+  /// The node store that writes this attempt's nodes, here alone.
   TreeNodeStore& nodes;
-  // The node's wall clock at this attempt.
-  int64_t now_ns = 0;
-  const TreePause& pause;
+  int64_t now_ns = 0;      ///< The node's wall clock at this attempt, in nanoseconds.
+  const TreePause& pause;  ///< Called between steps of a long walk; what it throws goes through.
 };
 
-// What a commit brings in, as the owner reads it from its own change (Macha's
-// retain_metadata_publication, service/node_services.cpp:376-449). `data`: every DATA
-// object it refers to afresh, claimed here when held here. `brought`: those a node
-// present must hold, or the commit would publish bytes nobody here has. `carried`:
-// what the parent already named, whose holder may be away and which is not looked for.
-// `control`: CONTROL objects the head names beside its tree's nodes.
+/// What a commit brings in, as the owner reads it from its own change (Macha's
+/// retain_metadata_publication, service/node_services.cpp:376-449).
 struct Introduced {
+  /// Every DATA object the change refers to afresh, claimed here when held here.
   std::vector<ObjectId> data;
+  /// Those a node present must hold, or the commit would publish bytes nobody here has.
   std::vector<ObjectId> brought;
+  /// What the parent already named, whose holder may be away and which is not looked for.
   std::vector<ObjectId> carried;
+  /// CONTROL objects the head names beside its tree's nodes.
   std::vector<ObjectId> control;
 };
 
-// The owner's half of one attempt, called in Macha's order (mgr:1699-1811) and never
-// from two threads at once. An owner's state is opaque here, so everything that edits
-// it is the owner's and everything about the order is Dagda's. Whatever is thrown
-// before the commit is accepted ends the mutation, unless it is HeadsNotReady from
-// the acceptance, which the path retries with the same dot.
+/// The owner's half of one attempt, called in Macha's order (mgr:1699-1811) and never
+/// from two threads at once. An owner's state is opaque here, so everything that edits
+/// it is the owner's and everything about the order is Dagda's. Whatever is thrown
+/// before the commit is accepted ends the mutation, unless it is HeadsNotReady from
+/// the acceptance, which the path retries with the same dot.
 class Mutation {
  public:
+  /// Destroyed through the interface.
   virtual ~Mutation() = default;
-  // The caller's edit, on a working copy of the parent with its merge parents cleared.
+  /// The caller's edit, on a working copy of the parent with its merge parents cleared.
   virtual void edit(const MutationContext& context) = 0;
-  // What every change says of where it came from, against the parent. After the
-  // policy is checked, and with the working clock still the parent's.
+  /// What every change says of where it came from, against the parent. After the
+  /// policy is checked, and with the working clock still the parent's.
   virtual void stamp(const MutationContext& context) = 0;
-  // Writes the dot, and the identity when there is one, into the clock and the delta.
+  /// Writes the dot, and the identity when there is one, into the clock and the delta.
   virtual void advance_clock(const MutationContext& context) = 0;
-  // The change applied to the tree through `context.nodes`, and whatever else the
-  // head names written there; then what depends on the tree as it now stands.
+  /// The change applied to the tree through `context.nodes`, and whatever else the
+  /// head names written there; then what depends on the tree as it now stands.
   virtual void apply(const MutationContext& context) = 0;
-  // The working copy, cheap to take at any point after edit().
+  /// The working copy, cheap to take at any point after edit().
   virtual State state() const = 0;
-  // The exact change, for mutate_delta. Its size decides the frame's body.
+  /// The exact change, for mutate_delta. Its size decides the frame's body.
   virtual Bytes delta() const = 0;
+  /// The objects the change brings in, for the commit's claims.
   virtual Introduced introduced(const MutationContext& context) const = 0;
 };
 
+/// Makes one attempt's Mutation on the parent's state; called once per attempt.
 using MutationFactory = std::function<std::unique_ptr<Mutation>(const State& parent)>;
 
-// A commit's claims on this node, on the store (H22). Thread-safe.
+/// A commit's claims on this node, on the store (H22). Thread-safe.
 class ClaimBarrier {
  public:
+  /// Destroyed through the interface.
   virtual ~ClaimBarrier() = default;
-  // Claims here whichever of `ids` this node holds, and returns the rest sorted.
+  /// Claims here whichever of `ids` this node holds, and returns the rest sorted.
   virtual std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
-  // Claims on a node present; returns, sorted, those no node present holds.
+  /// Claims on a node present; returns, sorted, those no node present holds.
   virtual std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
-  // Claims here; false when the claim did not hold.
+  /// Claims here; false when the claim did not hold.
   virtual bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
-  // A commit's claims on this node stand: what a claim's waiters wake on.
+  /// A commit's claims on this node stand: what a claim's waiters wake on. Does nothing here.
   virtual void claimed() {}
-  // The peers' share of a commit already accepted here, from the replicator. An object no
-  // node present holds is repair's to find, not a reason to stop. May throw, leaving it owed.
+  /// The peers' share of a commit already accepted here, from the replicator. An object no
+  /// node present holds is repair's to find, not a reason to stop. May throw, leaving it owed.
+  /// Does nothing here.
   virtual void retain_on_peers(const Dot& dot, const CommitClaims& claims) {
     (void)dot;
     (void)claims;
   }
 };
 
-// One commit's claims, kept for the peers.
+/// One commit's claims, kept for the peers.
 struct OwedClaims {
-  Dot dot;
-  CommitClaims claims;
+  Dot dot;              ///< The commit's dot, the claims' name.
+  CommitClaims claims;  ///< What the commit claimed.
 };
 
-// What the replicator (session S5) owes the peers: each commit's claims in order, and
-// the newest head, whose history carries the rest. Past the bound the oldest are
-// dropped and the peer's own head protects what it holds.
+/// What the replicator (session S5) owes the peers: each commit's claims in order, and
+/// the newest head, whose history carries the rest. Past the bound the oldest are
+/// dropped and the peer's own head protects what it holds.
 struct OwedWork {
-  std::deque<OwedClaims> claims;
-  std::optional<Record> head;
+  std::deque<OwedClaims> claims;  ///< Each commit's claims, oldest first.
+  std::optional<Record> head;     ///< The newest head to offer; none when nothing is owed.
 };
 
-// What the peers are owed, as Status shows it: commits whose claims are queued, those
-// claims' size, and claims dropped past the bound since start.
+/// What the peers are owed, as Status shows it.
 struct OwedBacklog {
-  size_t commits = 0;
-  uint64_t claim_bytes = 0;
-  uint64_t dropped = 0;
+  size_t commits = 0;        ///< Commits whose claims are queued.
+  uint64_t claim_bytes = 0;  ///< Those claims' size in bytes.
+  uint64_t dropped = 0;      ///< Claims dropped past the bound since start.
 };
 
-// Mutation wall time split into the claims and the local commit; totals and maxima since
-// start. Measured for Status alone.
+/// Mutation wall time split into the claims and the local commit; totals and maxima since
+/// start. Measured for Status alone.
 struct MutationTiming {
-  uint64_t mutations = 0;
-  uint64_t retention_ms_total = 0;
-  uint64_t retention_ms_max = 0;
-  uint64_t publish_ms_total = 0;
-  uint64_t publish_ms_max = 0;
+  uint64_t mutations = 0;           ///< Mutations measured.
+  uint64_t retention_ms_total = 0;  ///< Milliseconds spent on claims, in total.
+  uint64_t retention_ms_max = 0;    ///< The longest one mutation's claims took.
+  uint64_t publish_ms_total = 0;    ///< Milliseconds spent on the local commit, in total.
+  uint64_t publish_ms_max = 0;      ///< The longest one local commit took.
 };
 
-// What the exchange knows of the peers' heads beyond this node's own: an epoch that moves
-// with every notice, and the highest generation heard of that is news.
+/// What the exchange knows of the peers' heads beyond this node's own.
 struct RemoteKnown {
-  uint64_t epoch = 0;
-  uint64_t generation = 0;
+  uint64_t epoch = 0;       ///< Moves with every notice.
+  uint64_t generation = 0;  ///< The highest generation heard of that is news.
 };
 
-// What a space's reads are at: a head, its state, and the witness that moves when the
-// tree does.
+/// What a space's reads are at: a head, its state, and the witness that moves when the
+/// tree does.
 struct SpaceView {
-  uint64_t generation = 0;
+  uint64_t generation = 0;  ///< The head's generation.
+  /// The witness: moves when the head's tree root does. Zero for a view of a named head.
   uint64_t revision = 0;
-  Hash256 hash{};
-  State state;
+  Hash256 hash{};  ///< The head's record hash; with `generation`, its HeadIdentity.
+  State state;     ///< The head decoded by the owner's codec.
 };
 
-// A move of this node's committed head, as a watch is told of it (the three-systems
-// design, D4): the head before and the head after.
+/// A move of this node's committed head, as a watch is told of it (the three-systems
+/// design, D4): the head before and the head after.
 struct HeadMoved {
-  HeadIdentity before;
-  HeadIdentity after;
+  HeadIdentity before;  ///< The committed head the last notice named as `after`.
+  HeadIdentity after;   ///< The committed head now.
+  /// Equal when both heads are.
   bool operator==(const HeadMoved&) const = default;
 };
 
-// What a mutation came to. `covered`: an earlier attempt's dot, or the identity, is
-// already in the head, and nothing was committed. `unchanged`: the payload equalled
-// the parent's (Macha's branch, unreachable while the clock is in the payload, R1).
+/// What a mutation came to.
 struct CommitOutcome {
-  enum class Kind : uint8_t { committed, covered, unchanged };
-  Kind kind = Kind::committed;
-  Record record;
-  std::optional<Dot> dot;
-  HistoryEntry::Body body = HistoryEntry::Body::full;
-  size_t attempts = 0;
-  CommitClaims claims;
+  /// What became of it.
+  enum class Kind : uint8_t {
+    committed,  ///< A new head was committed.
+    covered,    ///< An earlier attempt's dot, or the identity, is already in the head; nothing was committed.
+    unchanged   ///< The payload equalled the parent's (Macha's branch, unreachable while the clock is in the payload, R1).
+  };
+  Kind kind = Kind::committed;                         ///< What became of it.
+  Record record;                                       ///< The head committed, or for `covered` the head that holds it.
+  std::optional<Dot> dot;                              ///< The mutation's dot; none when the identity was covered before an attempt made one.
+  HistoryEntry::Body body = HistoryEntry::Body::full;  ///< Whether the frame carried the delta or the whole record.
+  size_t attempts = 0;                                 ///< Attempts made, the last included.
+  CommitClaims claims;                                 ///< What the commit claimed.
 };
 
-// The heads as this node holds them, as evidence.
+/// The heads as this node holds them, as evidence.
 struct HeadsReport {
-  std::vector<Acceptance> certificates;
-  std::vector<HeadIdentity> usable;
-  HeadIdentity preferred;
-  uint64_t set_aside_generation = 0;
-  bool recovery_required = false;
+  std::vector<Acceptance> certificates;  ///< Every accepted head's certificate.
+  std::vector<HeadIdentity> usable;      ///< The accepted heads not set aside.
+  HeadIdentity preferred;                ///< This node's committed head.
+  uint64_t set_aside_generation = 0;     ///< The highest generation among heads set aside, zero when none.
+  bool recovery_required = false;        ///< The replica carries the recovery marker: reads and commits recover from the peers first.
 };
 
-// What an owner names at open(). `codec` and `merge` are the owner's; so are the
-// magics, the tree's shape (none: a space with no tree) and the rest.
+/// What an owner names at open(). `codec` and `merge` are the owner's; so are the
+/// magics, the tree's shape (none: a space with no tree) and the rest.
 struct SpaceSpec {
-  std::string name;
-  std::shared_ptr<const Codec> codec;
-  std::shared_ptr<const Merge> merge;
-  Policy policy;
-  ReplicaMagics magics;
-  // The cache seed's magic.
-  Magic seed_magic{};
-  std::shared_ptr<const TreeShape> tree;
-  // A founder holds genesis as an accepted head; a joiner never does.
+  std::string name;                       ///< The space's name; its id is made from it and the domain.
+  std::shared_ptr<const Codec> codec;     ///< The owner's codec; required.
+  std::shared_ptr<const Merge> merge;     ///< The owner's merge; none leaves several heads standing.
+  Policy policy;                          ///< Where the heads are kept.
+  ReplicaMagics magics;                   ///< The magics of the replica's files.
+  Magic seed_magic{};                     ///< The cache seed's magic.
+  std::shared_ptr<const TreeShape> tree;  ///< The tree's shape; none for a space with no tree.
+  /// A founder holds genesis as an accepted head; a joiner never does.
   bool accept_pristine_genesis_authority = true;
+  /// The bound in bytes on the replica's cache of materialized (decoded) heads.
   uint64_t materialization_cache_limit_bytes = 128ULL * 1024 * 1024;
-  // A policy commit is the owner's call, carrying no dot (R2). Told each head a commit
-  // or a read is about to stand on: its state with the policy changed and its merge
-  // parents cleared, or nothing. May throw, ending what asked. None: never.
+  /// A policy commit is the owner's call, carrying no dot (R2). Told each head a commit
+  /// or a read is about to stand on: its state with the policy changed and its merge
+  /// parents cleared, or nothing. May throw, ending what asked. None: never.
   std::function<std::optional<State>(const State&)> reconfigure;
-  // Told of every head as it becomes the one reads are at.
+  /// Told of every head as it becomes the one reads are at.
   std::function<void(const State&)> on_head;
-  // Judges a head a peer offers before it is accepted here (D6's HLC admission): nothing to
-  // admit it, or why not. Called where a peer's head enters (its push, the survey's import),
-  // never in the merge and never for this node's own commits; a refused head stays out of
-  // the head set and is offered again later. None: every head is admitted.
+  /// Judges a head a peer offers before it is accepted here (D6's HLC admission): nothing to
+  /// admit it, or why not. Called where a peer's head enters (its push, the survey's import),
+  /// never in the merge and never for this node's own commits; a refused head stays out of
+  /// the head set and is offered again later. None: every head is admitted.
   std::function<std::optional<std::string>(const State& offered, const NodeId& peer)> admit;
-  // Generation 2 from nothing, on the deterministic founder: the state the owner was
-  // configured with, its tree written through `nodes`. A function of that alone, so
-  // founders configured alike build one commit. None: this node forms no space.
+  /// Generation 2 from nothing, on the deterministic founder: the state the owner was
+  /// configured with, its tree written through `nodes`. A function of that alone, so
+  /// founders configured alike build one commit. None: this node forms no space.
   std::function<State(TreeNodeStore& nodes)> founding;
-  // This space's messages carry no space id, and an unaddressed message is this space's:
-  // the one space an owner's peers already speak to. At most one on a node.
+  /// This space's messages carry no space id, and an unaddressed message is this space's:
+  /// the one space an owner's peers already speak to. At most one on a node.
   bool unaddressed = false;
-  // The adverts of the generation and the write copies, under names of the owner's. Empty:
-  // Dagda's own, named by the space's id.
+  /// The advert of the generation, under a name of the owner's. Empty: Dagda's own, named
+  /// by the space's id.
   std::string generation_advert;
+  /// The advert of the write copies, under a name of the owner's. Empty: Dagda's own, named
+  /// by the space's id.
   std::string write_copies_advert;
 };
 
-// What a space runs on. The node fills this; a test may hold any part.
+/// What a space runs on. The node fills this; a test may hold any part.
 struct SpaceServices {
-  NodeId self{};
+  NodeId self{};  ///< This node's id.
+  /// Makes the node store a commit writes its tree nodes through.
   std::function<std::unique_ptr<TreeNodeStore>()> commit_nodes;
+  /// Makes the node store a read reads through, asking a peer for a node not held here.
   std::function<std::unique_ptr<TreeNodeStore>()> read_nodes;
-  ClaimBarrier* claims = nullptr;
+  ClaimBarrier* claims = nullptr;  ///< A commit's claims; none claims nothing.
+  /// The wall clock a commit is stamped by; outlives the space.
   const dannan::contract::WallClock* wall = &dannan::contract::system_wall_clock();
+  /// Checks a call's work context against what it declares it waits on; none checks nothing.
   dannan::sched::WaitGuard* guard = nullptr;
-  // None: nothing kept in the cache.
+  /// The cache seed. None: nothing kept in the cache.
   CacheSeed* seed = nullptr;
-  SpaceId space{};
-  // Moves when the membership does. A head set aside is retried when it has (R6, R8).
+  SpaceId space{};  ///< The space's id.
+  /// Moves when the membership does. A head set aside is retried when it has (R6, R8).
   std::function<uint64_t()> membership_stamp;
-  // What a read or a mutation with no usable head stands on: the exchange's survey, its
-  // import, its founding and its fold of what they find. None: this node's own head.
+  /// What a read or a mutation with no usable head stands on: the exchange's survey, its
+  /// import, its founding and its fold of what they find. None: this node's own head.
   std::function<Record()> converge;
-  // A commit was accepted here, and whether the head set and the committed record moved,
-  // for the exchange's adverts and notices. HeadsNotReady from here is an acceptance
-  // interrupted, which the mutation path retries with the same dot; nothing at Macha's
-  // 9a08846 raises one on this path (the plan's D13).
+  /// A commit was accepted here, and whether the head set and the committed record moved,
+  /// for the exchange's adverts and notices. HeadsNotReady from here is an acceptance
+  /// interrupted, which the mutation path retries with the same dot; nothing at Macha's
+  /// 9a08846 raises one on this path (the plan's D13).
   std::function<void(const Acceptance&, bool heads_changed, const Record& committed)> accepted;
-  // A commit is owed; the replicator wakes.
+  /// A commit is owed; the replicator wakes.
   std::function<void()> owed_changed;
-  // A policy commit reaches the active set through this (R2). None: this node alone.
+  /// A policy commit reaches the active set through this (R2). None: this node alone.
   std::function<void(const Record&)> publish_policy;
-  // How long a decoded view is reused with nothing heard, on the replica's clock (H31),
-  // and what the peers are known to hold. None of either: only this node's commits make
-  // a view stale.
+  /// How long a decoded view is reused with nothing heard, on the replica's clock (H31).
+  /// None of this and of `remote`: only this node's commits make a view stale.
   std::optional<std::chrono::milliseconds> view_ttl;
-  // What that is measured by; none: the replica's clock.
+  /// What `view_ttl` is measured by; none: the replica's clock.
   const dannan::contract::TimeSource* view_time = nullptr;
+  /// What the peers are known to hold; a newer generation or epoch makes a view stale.
   std::function<RemoteKnown()> remote;
-  // Why this node may not write the space now, as every replica that counts checks its
-  // writer before storing (H29). None: it may.
+  /// Why this node may not write the space now, as every replica that counts checks its
+  /// writer before storing (H29). None: it may.
   std::function<std::optional<std::string>()> scope_refusal;
 };
 
-// One head space on this node: Macha's MetadataManager at 9a08846 as far as one node
-// goes, over an owner's Codec, with no owner's type here. Everything to do with a peer is
-// the Exchange's, through SpaceServices, the fold of several heads among it. Macha has one
-// every-node space.
-//
-// Every operation is thread-safe. Lock order: _mutation_mutex, then the replica's,
-// then _view_mutex or _owed_mutex. A mutation holds _mutation_mutex across its local
-// commit: its device writes, its claims and any fetch a tree's read makes.
+/// One head space on this node: Macha's MetadataManager at 9a08846 as far as one node
+/// goes, over an owner's Codec, with no owner's type here. Everything to do with a peer is
+/// the Exchange's, through SpaceServices, the fold of several heads among it. Macha has one
+/// every-node space.
+///
+/// Every operation is thread-safe. Lock order: _mutation_mutex, then the replica's,
+/// then _view_mutex or _owed_mutex. A mutation holds _mutation_mutex across its local
+/// commit: its device writes, its claims and any fetch a tree's read makes.
+///
+/// Each call that takes a dannan::sched::WorkContext is the same call, with the wait guard
+/// checking that context against the waits the call declares.
 class Space {
  public:
+  /// Every operation is thread-safe.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
 
-  // Replays locally and fetches a tree node it lacks. Throws, naming the file, when
-  // the primary state fails and there is no valid seed.
+  /// Replays locally and fetches a tree node it lacks. Throws, naming the file, when
+  /// the primary state fails and there is no valid seed.
   static constexpr dannan::sched::Waits open_waits = Replica::open_waits;
-  // The newest decoded state this node holds, or nothing before the first. Never reads.
+  /// The newest decoded state this node holds, or nothing before the first. Never reads.
   static constexpr dannan::sched::Waits current_waits = dannan::sched::Waits::none;
-  // This node's own head: every commit it has made or accepted, with no peer asked.
-  // Reads the state device once after the head set moves.
+  /// This node's own head: every commit it has made or accepted, with no peer asked.
+  /// Reads the state device once after the head set moves.
   static constexpr dannan::sched::Waits local_waits = dannan::sched::local_waits;
-  // The state at the newest generation known: the cache when current, else as
-  // `converge` says. That can be a merge, and a merge's claims check DATA presence.
+  /// The state at the newest generation known: the cache when current, else as
+  /// `converge` says. That can be a merge, and a merge's claims check DATA presence.
   static constexpr dannan::sched::Waits converged_waits = dannan::sched::local_waits | dannan::sched::Waits::data_device | dannan::sched::Waits::network;
-  // A commit on this node. Claims check DATA presence and may ask a peer.
+  /// A commit on this node. Claims check DATA presence and may ask a peer.
   static constexpr dannan::sched::Waits mutate_waits = dannan::sched::local_waits | dannan::sched::Waits::data_device | dannan::sched::Waits::network;
-  // A page of a view's tree. Nodes this node lacks are fetched from peers.
+  /// A page of a view's tree. Nodes this node lacks are fetched from peers.
   static constexpr dannan::sched::Waits entries_waits = dannan::sched::local_waits | dannan::sched::Waits::network;
+  /// heads(): the replica's locks.
   static constexpr dannan::sched::Waits heads_waits = dannan::sched::Waits::locks;
+  /// current_generation() and current_revision(): nothing.
   static constexpr dannan::sched::Waits generation_waits = dannan::sched::Waits::none;
 
-  // A claim barrier's refusal, in Macha's words: it names the floor that failed.
+  /// A claim barrier's refusal of DATA, in Macha's words: it names the floor that failed.
   static constexpr std::string_view data_unheld_refusal = "DATA object is held by no node present before metadata publication";
+  /// A claim barrier's refusal of CONTROL, in Macha's words: it names the floor that failed.
   static constexpr std::string_view control_unclaimed_refusal = "CONTROL retention claim could not be recorded on this node";
+  /// The bound on owed claims in bytes; past it the oldest commits' claims are dropped.
   static constexpr uint64_t owed_claim_bytes_max = 32ULL * 1024 * 1024;
+  /// Attempts a mutation makes by default before HeadsNotReady.
   static constexpr size_t default_retries = 8;
 
-  // Throws what Replica throws, and std::invalid_argument for what `spec` cannot be.
+  /// Opens the replica and replays it. Throws what Replica throws, and
+  /// std::invalid_argument for what `spec` cannot be: a policy refused (policy_refusal),
+  /// no codec, or `services` without its node stores.
   Space(SpaceSpec spec, ReplicaOptions replica, SpaceServices services);
+  /// Not copyable.
   Space(const Space&) = delete;
+  /// Not copyable.
   Space& operator=(const Space&) = delete;
 
+  /// The space's name. Waits on nothing.
   const std::string& name() const noexcept { return _spec.name; }
+  /// Where the space's heads are kept. Waits on nothing.
   const Policy& policy() const noexcept { return _spec.policy; }
-  // What the exchange folds several heads with. None: they stand until a commit's clock
-  // covers them, and a read falls back to this node's own.
+  /// What the exchange folds several heads with. None: they stand until a commit's clock
+  /// covers them, and a read falls back to this node's own.
   const std::shared_ptr<const Merge>& merge() const noexcept { return _spec.merge; }
+  /// The owner's codec. Waits on nothing.
   const std::shared_ptr<const Codec>& codec() const noexcept { return _spec.codec; }
-  // The node's replica of this space, for its exchange and for tests.
+  /// The node's replica of this space, for its exchange and for tests.
   Replica& replica() noexcept { return *_replica; }
+  /// The spec the space was opened with. Waits on nothing.
   const SpaceSpec& spec() const noexcept { return _spec; }
-  // Takes a certificate for a commit this node stores, moving the seed and telling the
-  // exchange what moved: what a peer's acceptance and this node's own go through. False
-  // when the replica would not hold it. Waits as Replica::accept_commit does.
+  /// Takes a certificate for a commit this node stores, moving the seed and telling the
+  /// exchange what moved: what a peer's acceptance and this node's own go through. False
+  /// when the replica would not hold it. Waits as Replica::accept_commit does.
   bool accept(const Acceptance& acceptance);
 
+  /// The newest decoded view this node holds, or nothing before the first. current_waits.
   std::optional<SpaceView> current() const DANNAN_EXCLUDES(_view_mutex);
+  /// current(), checked against `work`.
   std::optional<SpaceView> current(const dannan::sched::WorkContext& work) const DANNAN_EXCLUDES(_view_mutex);
+  /// This node's own head, with no peer asked; with several heads, the one carrying the
+  /// most of this node's own commits (own_head). Falls back to converged() while the replica
+  /// recovers or holds nothing past genesis. local_waits.
   SpaceView local() DANNAN_EXCLUDES(_view_mutex);
+  /// local(), checked against `work`.
   SpaceView local(const dannan::sched::WorkContext& work) DANNAN_EXCLUDES(_view_mutex);
+  /// The view at the newest generation known: the cached view while it is current, else
+  /// what `converge` stands on, else this node's own head. Throws what that read throws when
+  /// no head serves. converged_waits.
   SpaceView converged() DANNAN_EXCLUDES(_view_mutex);
+  /// converged(), checked against `work`.
   SpaceView converged(const dannan::sched::WorkContext& work) DANNAN_EXCLUDES(_view_mutex);
-  // current()'s generation and witness, without taking the view. generation_waits.
+  /// current()'s generation, without taking the view. generation_waits.
   uint64_t current_generation() const noexcept { return _available_generation.load(std::memory_order_acquire); }
+  /// current()'s witness, without taking the view. generation_waits.
   uint64_t current_revision() const noexcept { return _available_revision.load(std::memory_order_acquire); }
+  /// The heads as this node holds them. heads_waits.
   HeadsReport heads() const;
+  /// What the codec says of the view's state. Waits on nothing.
   HeadFields fields(const SpaceView& view) const { return _spec.codec->head_fields(view.state); }
-  // The view of a head this node holds, a notice's before or after. Throws HeadsNotReady for
-  // one it does not hold. Waits on what materializing it reads.
+  /// The view of a head this node holds, a notice's before or after; its revision is zero.
+  /// Throws HeadsNotReady for one it does not hold. Waits on what materializing it reads.
   SpaceView view_of(const HeadIdentity& head) const;
-  // A node store to read this space's tree through, as its own reads do: a node not yet
-  // here is asked of a peer, so a read through it waits as entries_waits.
+  /// A node store to read this space's tree through, as its own reads do: a node not yet
+  /// here is asked of a peer, so a read through it waits as entries_waits.
   std::unique_ptr<TreeNodeStore> reader() const { return _services.read_nodes(); }
-  // The owner's judgement of the head `hash` a peer offers (SpaceSpec::admit): nothing to
-  // admit it, or why not. A head whose state cannot be had here is left to acceptance, which
-  // refuses it. Waits on what materializing it reads.
+  /// The owner's judgement of the head `hash` a peer offers (SpaceSpec::admit): nothing to
+  /// admit it, or why not. A head whose state cannot be had here is left to acceptance, which
+  /// refuses it. Waits on what materializing it reads.
   std::optional<std::string> admit(const Hash256& hash, const NodeId& peer) const;
-  // Whether `view` holds the commit `dot` names (CommitOutcome::dot). The shared view moves
-  // forward by generation, not by cause: with several heads, current() and converged() can
-  // stand on a head that lacks a commit this node has already made, until a fold carries
-  // it; local() always holds this node's own. A view that does not cover a commit lags it
-  // and says nothing of what became of it. No dot is covered by nothing. Waits on nothing.
+  /// Whether `view` holds the commit `dot` names (CommitOutcome::dot). The shared view moves
+  /// forward by generation, not by cause: with several heads, current() and converged() can
+  /// stand on a head that lacks a commit this node has already made, until a fold carries
+  /// it; local() always holds this node's own. A view that does not cover a commit lags it
+  /// and says nothing of what became of it. No dot is covered by nothing. Waits on nothing.
   bool covers(const SpaceView& view, const Dot& dot) const { return clock_covers(fields(view).clock, dot); }
 
-  // The caller supplies the exact change (Mutation::delta), and this is the only way a
-  // commit carries one it did not diff. Applied only if the identity, when given, has
-  // not yet been reached. Throws HeadsNotReady for a floor that failed or retries spent,
-  // std::logic_error on a head with no tree in a space that has one, and
-  // std::invalid_argument for an identity of sequence zero. Everything a pause throws
-  // goes through.
+  /// A commit of `mutation` on this node, retried up to `retries` attempts with one dot.
+  /// The caller supplies the exact change (Mutation::delta), and this is the only way a
+  /// commit carries one it did not diff. Applied only if the identity, when given, has
+  /// not yet been reached. Throws HeadsNotReady for a floor that failed or retries spent,
+  /// std::logic_error on a head with no tree in a space that has one, and
+  /// std::invalid_argument for an identity of sequence zero. Everything a pause throws
+  /// goes through, as does whatever the mutation throws. mutate_waits.
   CommitOutcome mutate_delta(const MutationFactory& mutation, size_t retries = default_retries, std::optional<ExternalIdentity> identity = {},
                              const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
+  /// mutate_delta(), checked against `work`.
   CommitOutcome mutate_delta(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries = default_retries,
                              std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
-  // The same path, with the delta the codec's encode_delta makes of the two states;
-  // none when it can say no such thing, and then the frame is whole.
+  /// The same path, with the delta the codec's encode_delta makes of the two states;
+  /// none when it can say no such thing, and then the frame is whole.
   CommitOutcome mutate(const MutationFactory& mutation, size_t retries = default_retries, std::optional<ExternalIdentity> identity = {},
                        const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
+  /// mutate(), checked against `work`.
   CommitOutcome mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries = default_retries,
                        std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
 
-  // Of several heads, the one carrying the most of what this node authored: by its
-  // current author id first, then each earlier one, and the lower hash on a tie (R4).
+  /// Of several heads, the one carrying the most of what this node authored: by its
+  /// current author id first, then each earlier one, and the lower hash on a tie (R4).
   Record own_head(const std::vector<Record>& heads) const;
-  // Sets `head` aside until the membership changes, for the reconciler.
-  // False when it is the only head not set aside, as a node always keeps one.
+  /// Sets `head` aside until the membership changes, for the reconciler.
+  /// False when it is the only head not set aside, as a node always keeps one.
   bool set_aside(const Record& head, std::string_view reason);
-  // Accepted heads, without those set aside. Reads can write (R6): a set-aside whose
-  // membership has moved is cleared here.
+  /// Accepted heads, without those set aside. Reads can write (R6): a set-aside whose
+  /// membership has moved is cleared here.
   std::vector<Record> usable_heads() const;
 
-  // Takes what is owed for the replicator to deliver.
+  /// Takes what is owed for the replicator to deliver, leaving nothing owed.
   OwedWork take_owed() DANNAN_EXCLUDES(_owed_mutex);
+  /// Claims dropped past the bound since start. Waits on nothing.
   uint64_t owed_dropped() const noexcept { return _owed_dropped.load(std::memory_order_relaxed); }
+  /// Commits whose claims are owed, and one more while a head is owed.
   size_t owed_commits() const DANNAN_EXCLUDES(_owed_mutex);
+  /// What the peers are owed, for Status.
   OwedBacklog owed_backlog() const DANNAN_EXCLUDES(_owed_mutex);
+  /// Mutation timing since start, for Status. Waits on nothing.
   MutationTiming mutation_timing() const noexcept;
-  // Heads set aside as this node last looked. Waits on nothing.
+  /// Heads set aside as this node last looked. Waits on nothing.
   uint64_t set_aside_count() const noexcept { return _set_aside_count.load(std::memory_order_relaxed); }
 
-  // Walks a view's tree a page at a time, Macha's entries(): a page of `view` after
-  // `from`, in key order, one budget operation per entry. A view with no tree has
-  // nothing in it.
+  /// Walks a view's tree a page at a time, Macha's entries(): a page of `view` after
+  /// `from`, in key order, one budget operation per entry. A view with no tree has
+  /// nothing in it.
   template <class Value>
   dannan::sched::Page<typename Tree<Value>::Item, std::string> entries(const Tree<Value>& tree, const SpaceView& view, dannan::sched::Cursor<std::string> from,
                                                                        dannan::sched::Budget& budget) const {
@@ -502,6 +571,7 @@ class Space {
     const auto reader = _services.read_nodes();
     return tree.entries(*root, reader.get(), from, budget, *_time);
   }
+  /// entries(), checked against `work` as entries_waits.
   template <class Value>
   dannan::sched::Page<typename Tree<Value>::Item, std::string> entries(const dannan::sched::WorkContext& work, const Tree<Value>& tree, const SpaceView& view,
                                                                        dannan::sched::Cursor<std::string> from, dannan::sched::Budget& budget) const {
@@ -509,37 +579,39 @@ class Space {
     return entries(tree, view, from, budget);
   }
 
-  // The change notice (D4). `notice` is posted to `executor`, never called inline, each
-  // time this node's committed head moves: a commit here, or one taken from a peer. The
-  // notices are posted in the order of the moves, each one's `before` the last one's
-  // `after`; a watcher on an executor of several threads orders them by generation. The
-  // executor must outlive the watch. Waits on nothing. Returns the token unwatch() takes.
+  /// The change notice (D4). `notice` is posted to `executor`, never called inline, each
+  /// time this node's committed head moves: a commit here, or one taken from a peer. The
+  /// notices are posted in the order of the moves, each one's `before` the last one's
+  /// `after`; a watcher on an executor of several threads orders them by generation. The
+  /// executor must outlive the watch. Waits on nothing. Returns the token unwatch() takes.
   uint64_t watch(boost::asio::any_io_executor executor, std::function<void(HeadMoved)> notice) DANNAN_EXCLUDES(_watch_mutex);
-  // After it returns nothing more is posted for the token; a notice already posted still
-  // runs. An unknown token is nothing to withdraw.
+  /// After it returns nothing more is posted for the token; a notice already posted still
+  /// runs. An unknown token is nothing to withdraw.
   void unwatch(uint64_t token) DANNAN_EXCLUDES(_watch_mutex);
-  // A node-local space's upkeep (D3), what the exchange's truncation and the store's
-  // collector do for a shared one. Under the mutation lock, so no commit writes a node
-  // meanwhile: history is re-rooted at the one head once it stands, and then, when
-  // history holds nothing but the heads, `collect` is handed every tree node they reach,
-  // which is all the space still needs. Waits on the state device.
+  /// What one upkeep_node_local() pass did.
   struct Upkeep {
-    bool truncated = false;
-    bool collected = false;
-    uint64_t reached = 0;
+    bool truncated = false;  ///< History was re-rooted, holding fewer records than before.
+    bool collected = false;  ///< `collect` was handed the reached nodes.
+    uint64_t reached = 0;    ///< Tree nodes the heads reach, as handed to `collect`.
   };
+  /// A node-local space's upkeep (D3), what the exchange's truncation and the store's
+  /// collector do for a shared one. Under the mutation lock, so no commit writes a node
+  /// meanwhile: history is re-rooted at the one head once it stands, and then, when
+  /// history holds nothing but the heads, `collect` is handed every tree node they reach,
+  /// which is all the space still needs. Throws std::logic_error on a space that is not
+  /// node-local. Waits on the state device.
   Upkeep upkeep_node_local(const std::function<void(const std::set<ObjectId>&)>& collect) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
 
-  // Tells the watches if the committed head moved since they were last told. accept()
-  // calls it; so does any path that moves the head without it (an imported history that
-  // prunes an accepted head). Waits on nothing but the replica's memory.
+  /// Tells the watches if the committed head moved since they were last told. accept()
+  /// calls it; so does any path that moves the head without it (an imported history that
+  /// prunes an accepted head). Waits on nothing but the replica's memory.
   void notice_if_moved() DANNAN_EXCLUDES(_watch_mutex);
 
-  // The keys whose entries differ between two heads this node holds, in key order, one
-  // budget operation per key, after `from`. Only where the two trees differ is read
-  // (Tree::diff), so the cost follows the change, not the tree; each page reads that
-  // difference again. Keys present on one side only are named; a head with no tree has
-  // no keys. Throws HeadsNotReady for a head this node does not hold. entries_waits.
+  /// The keys whose entries differ between two heads this node holds, in key order, one
+  /// budget operation per key, after `from`. Only where the two trees differ is read
+  /// (Tree::diff), so the cost follows the change, not the tree; each page reads that
+  /// difference again. Keys present on one side only are named; a head with no tree has
+  /// no keys. Throws HeadsNotReady for a head this node does not hold. entries_waits.
   template <class Value>
   dannan::sched::Page<std::string, std::string> changed(const Tree<Value>& tree, const HeadIdentity& before, const HeadIdentity& after,
                                                         dannan::sched::Cursor<std::string> from, dannan::sched::Budget& budget) const {

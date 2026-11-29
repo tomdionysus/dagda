@@ -27,34 +27,17 @@
 #include "dannan/identity/signing.h"
 #include "dannan/test/fixtures/sim/nodes.h"
 
-// A Dagda node on each of Dannan's simulated nodes (the maintainer's ruling via Lir,
-// 2026-11-23: functional runs now, exact replay later), so a hosted system's tests run its
-// store on the world's network, time and faults.
-//
-// What it does with SimNodes' hooks, each chained after the test's own:
-// - configure: key custody under the node's state path and a certificate from the fixture's
-//   authority, since a store's ledgers are sealed under the node-local key;
-// - prepare: the dagda::Node, built in two parts, so its message types are registered before the
-//   Dannan node starts;
-// - host: the store opened, its state removed first when the restart lost it (Wipe::store or
-//   Wipe::identity);
-// - stopping: the store closed before its Dannan node stops.
-//
-// Replay: the world drives Dannan's loops, but Dagda's own threads (the spaces', maintenance, the
-// worker pools) and its disk run in real time, so a seed does not replay exactly. Moving them
-// onto the world's schedule and Dannan's simulated disk is later work.
-//
-// Waits: the world moves only when the test steps it, on the test's thread. A synchronous call
-// through the contract blocks that thread, and a call that needs the network then never ends.
-// Use the asynchronous forms with an executor of the world's io and step the world with
-// run_paced (below) until they complete.
 namespace dagda::test {
 
-// World::run_until paced to real time: the world's time never runs ahead of the real time since
-// the call began. Dagda's deadlines run on the node's clock, which is the world's, while its own
-// threads work in real time; a world stepping freely would jump past a deadline before the work
-// it bounds had run. Ready handlers run at once; only the move to the next event waits for real
-// time to catch up. Whether `done` held before `bound` of real time passed.
+/// World::run_until paced to real time: the world's time never runs ahead of the real time since
+/// the call began. Dagda's deadlines run on the node's clock, which is the world's, while its own
+/// threads (the spaces', maintenance, the worker pools) work in real time; a world stepping freely
+/// would jump past a deadline before the work it bounds had run. Ready handlers on `world.io` run
+/// at once; only the move to the next event waits for real time to catch up.
+///
+/// Runs on the test's thread, the one that steps the world, and checks `done` there between
+/// steps. Returns whether `done` held before `bound` of real time passed (checked once more at the
+/// bound). Waits up to `bound` of real time.
 template <class Done>
 bool run_paced(dannan::test::sim::World& world, Done&& done, std::chrono::milliseconds bound = std::chrono::seconds(60)) {
   const auto began = std::chrono::steady_clock::now();
@@ -73,26 +56,55 @@ bool run_paced(dannan::test::sim::World& world, Done&& done, std::chrono::millis
   }
 }
 
-// What SimStore opens each store with.
+/// What SimStore opens each store with. Every store also has heads on, the known-answer storage
+/// key, and an exchange `dead_after` of 2 s; `configure` may change any of it.
 struct SimStoreOptions {
-  // Each store's DATA pool: one backend of `limit` bytes under the node's state, or none (a
-  // node that keeps only heads and registers).
+  /// Each store's DATA pool: one backend of `limit` bytes in "data" under the node's state path,
+  /// or none (false, the default: a node that keeps only heads and registers).
   bool keeps_backend = false;
+  /// The DATA backend's size in bytes when `keeps_backend` is set: 64 MiB by default.
   uint64_t limit = 64ull << 20;
-  // Maintenance passes on the node's own thread (MaintenanceOptions::automatic), off unless a
-  // case runs them: run_maintenance_once() from the test instead.
+  /// Maintenance passes on the node's own thread (MaintenanceOptions::automatic), off unless a
+  /// case runs them: run_maintenance_once() from the test instead.
   bool maintenance = false;
-  // A test's own settings for every store it opens, after the fixture's.
+  /// A test's own settings for every store it opens, called with the node's index after the
+  /// fixture's settings are made; empty for none.
   std::function<void(size_t, NodeOptions&)> configure;
 };
 
+/// A Dagda node on each of Dannan's simulated nodes (the maintainer's ruling via Lir, 2026-11-23:
+/// functional runs now, exact replay later), so a hosted system's tests run its store on the
+/// world's network, time and faults. See @ref simulation "Testing on simulated nodes".
+///
+/// What it does with SimNodes' hooks, each chained to the test's own (configure and prepare after
+/// the test's, host before it, stopping appended):
+/// - configure: key custody under the node's state path and a certificate from the fixture's
+///   authority, since a store's ledgers are sealed under the node-local key;
+/// - prepare: the dagda::Node, built in two parts, so its message types are registered before the
+///   Dannan node starts;
+/// - host: the store opened, its state removed first when the restart lost it (Wipe::store or
+///   Wipe::identity);
+/// - stopping: the store closed before its Dannan node stops.
+///
+/// Replay: the world drives Dannan's loops, but Dagda's own threads (the spaces', maintenance, the
+/// worker pools) and its disk run in real time, so a seed does not replay exactly. Moving them
+/// onto the world's schedule and Dannan's simulated disk is later work.
+///
+/// Waits: the world moves only when the test steps it, on the test's thread. A synchronous call
+/// through the contract blocks that thread, and a call that needs the network then never ends.
+/// Use the asynchronous forms with an executor of the world's io and step the world with
+/// run_paced until they complete.
+///
+/// Not thread-safe: the test's thread makes it, steps the world and calls it.
 class SimStore {
  public:
+  /// What each store is opened with.
   using Options = SimStoreOptions;
 
-  // Hooks into `nodes`, which must not have started yet (SimNodes(..., started = false)); its
-  // start_all() then brings up each store with its node. The fixture outlives none of its hooks'
-  // calls: destroyed first, it closes every store and its hooks do nothing more.
+  /// Hooks into `nodes`, which must not have started yet (SimNodes(..., started = false)); its
+  /// start_all() then brings up each store with its node. The fixture outlives none of its hooks'
+  /// calls: destroyed first, it closes every store and its hooks do nothing more. `nodes` must
+  /// outlive the fixture.
   explicit SimStore(dannan::test::sim::SimNodes& nodes, Options options = Options()) : _shared(std::make_shared<Shared>(nodes, std::move(options))) {
     const std::weak_ptr<Shared> weak = _shared;
     auto configure = nodes.configure;
@@ -114,17 +126,25 @@ class SimStore {
       if (const auto shared = weak.lock()) shared->close(i);
     });
   }
+  /// Closes every store still open; the hooks left in `nodes` then do nothing.
   ~SimStore() {
     for (size_t i = 0; i < _shared->stores.size(); ++i) _shared->close(i);
   }
+  /// Not copyable: the hooks hold the one fixture's state.
   SimStore(const SimStore&) = delete;
+  /// Not copyable.
   SimStore& operator=(const SimStore&) = delete;
 
+  /// Whether node `i`'s store is built: from its node's prepare until its node stops.
   bool up(size_t i) const { return i < _shared->stores.size() && _shared->stores[i] != nullptr; }
+  /// Node `i`'s store. Throws std::out_of_range for a node never built; undefined while it is
+  /// down (check up()).
   dagda::Node& node(size_t i) { return *_shared->stores.at(i); }
-  // The contract a hosted system holds on node `i`.
+  /// The contract a hosted system holds on node `i`, as node(). Under the world, use its
+  /// asynchronous calls with an executor of the world's io.
   Context& api(size_t i) { return node(i).context(); }
-  // Where node `i`'s store keeps its state.
+  /// Where node `i`'s store keeps its state: "dagda" under the node's state path. Throws
+  /// std::out_of_range for a node never configured.
   std::filesystem::path state(size_t i) const { return _shared->paths.at(i) / "dagda"; }
 
  private:
