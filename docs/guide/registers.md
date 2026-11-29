@@ -1,0 +1,220 @@
+# Registers {#registers}
+
+A register space is a replicated map from string keys to small records, which every node
+holding it can write and read, and which all of them settle to the same contents without a
+leader. It is what a hosted system keeps its records in when they are keyed, small and
+last-writer-wins: user records, sessions, retained messages, signing keys.
+
+Dagda ships the register map (`dagda::heads::RegisterMap`) as its own owner of a head space,
+so a hosted system opens one through `Context::registers()` rather than writing a codec, a
+merge and a mutation of its own. This guide explains what a register is, the order its
+versions take and why, how a write is made conditional, and how a host reads the space at
+one head and follows it from there. Every code fragment below is quoted from
+`examples/registers.cpp`, which is built and run with the tests.
+
+## A register space
+
+A head space is replicated state that changes: each node holds the space's heads, a commit
+makes a new head, and two heads made concurrently on different nodes are folded by the
+space's merge into one. A register space is a head space whose state is a map of key to
+register, kept as a tree whose leaves hold the registers.
+
+A register (`heads::Register`) is either a value or a tombstone, with:
+
+- `value`: opaque bytes, at most 64 KiB (`RegisterMap::value_max_bytes`);
+- `refs`: the ids of objects the register names, at most 4,096 (`RegisterMap::refs_max`);
+- `stamp` and `node`: its version, the order described next;
+- `expires_ns`: an optional expiry, in wall nanoseconds;
+- `written_ns`: the wall time of the commit that wrote it.
+
+A value larger than the bound belongs in an object, named in `refs`. The commit that writes
+a register claims the objects it names, and the space tells the collector which objects its
+current head names, so an object is freed once no register names it any more. The owner
+tracks nothing.
+
+The space records its options in every head (`heads::RegisterForm`: the stamp kind, the
+tombstone policy and whether a tombstone wins). A node that opens the space with other
+options is refused, saying what the head records and what it was opened with, so two nodes
+can never apply different rules to one space.
+
+## The order of a register's versions
+
+Two registers for one key are ordered by `(stamp, node id)`, and the greater wins. The merge
+of two heads is, per key, the greater register and nothing else: it reads no common
+ancestor and nothing of the node that runs it. That is what lets every node that folds the
+same two heads make the same commit, so the nodes reach one head however the heads reached
+them. The node id breaks a tie between two nodes that stamped alike; one node never issues
+the same stamp twice. Should equal versions with different bytes ever meet, the merge takes
+the lexically greater bytes, so it stays deterministic, and counts a conflict.
+
+A tombstone is a register like any other: a remove beats an older write and loses to a newer
+one. A space can instead say that a tombstone wins (`RegisterForm::tombstone_wins`, only with
+tombstones kept for good): a tombstone is then above every value of its key, and a removed
+key is never written again.
+
+### HLC stamps
+
+A space opened through `Context::registers()` stamps by default with Dannan's hybrid logical
+clock (`StampKind::hlc`), the node's `HlcClock`. An HLC stamp is 48 bits of wall milliseconds
+and 16 of counter in one 64-bit integer: it compares as an integer, stays close to wall time
+and never goes backwards. The order is then "the later write wins" as people mean it, as far
+as the nodes' clocks agree, and causally later writes always win.
+
+Every register one commit writes takes one stamp, the clock's `now()` kept above the highest
+stamp the parent's map has ever carried. A write made after a node has seen a peer's write is
+therefore above it, whatever the two wall clocks say.
+
+A peer's stamp could be far in the future, and a register stamped there would win every
+write for as long as it stood. So a peer's head is admitted when it is offered for
+acceptance, by the highest stamp it carries, through `HlcClock::admit`: if the highest is
+within the clock's `max_ahead` of this node's wall time, every stamp in the head is. A head
+refused there (its stamp too far ahead, or this node's own clock out of bounds and unable to
+judge) stays out of the head set and is offered again later. The admission is made at
+acceptance, never in the merge, because it depends on this node's clock and the merge must
+not.
+
+A node whose own clock is out of bounds against its peers issues no stamps: `now()` throws
+`ClockOutOfBounds`, and a commit is refused with that reason at once, never left waiting.
+
+### Lamport stamps
+
+The other stamp kind, `StampKind::lamport`, is a counter: each commit takes one more than the
+highest stamp in its parent's map. It needs no clock and orders writes causally, but not by
+time across nodes. It is the seam's stand-in for the tests and for a space with no clock; no
+space is opened on it in a release.
+
+## Tombstones and expiry
+
+How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
+
+- **A window**, 30 days by default (`register_tombstone_window`, Dannan's `forget_after`). A
+  tombstone whose commit is older than the window is dropped by the next mutation that
+  touches its leaf; the merge never drops one. A fold inside the window never revives a
+  removed key. A node away for longer than the window, coming back with an old write of a
+  removed key, does revive it: that node is past Dannan's forget too and rejoins as new.
+- **Never**: tombstones are kept for good. With `tombstone_wins` as well, a removed key is
+  never written again: a put onto its tombstone is refused as a conflict.
+
+A register may carry an expiry. Past it the key reads as absent, with no commit of its own,
+and the next mutation that touches its leaf drops it. Expiry is judged on the node's wall
+clock; `Context::Registers::now()` answers that clock in wall nanoseconds, so an owner can
+compute the time left on the same clock that judges it. An expired register still names its
+objects until it is dropped.
+
+## Opening and writing
+
+Both nodes open the space under one name with the same options, `Registers::defaults()`
+(HLC stamps, a tombstone window, every node holding the space):
+
+@snippet registers.cpp open
+
+A commit (`Registers::commit`) takes a list of `heads::RegisterOp`, puts and removes, and
+applies them all or none. A put or a remove past the bounds (an empty key, a key past the
+tree's key bound, a value past 64 KiB, more than 4,096 refs) throws `std::invalid_argument`
+when the op is made, before anything is committed. The evidence (`RegisterEvidence`) carries
+the mutation's evidence and, in `written`, each key's new version.
+
+A read that finds nothing succeeds with no value; failure means the read could not happen,
+and `why` says so.
+
+@snippet registers.cpp commit
+
+## Conditional writes
+
+An op may name what it expects the key to hold (`heads::RegisterExpect`):
+
+- `any()`: nothing, the default;
+- `at(version)`: the key still holds the version read, as `written` or a read returned it;
+- `absent()`: the key holds nothing live (never written, expired, or a tombstone, except in
+  a space where tombstones win).
+
+If the key holds anything else, the commit is refused and nothing is committed. The evidence
+names the key in `conflict` and carries in `found` the register the key held (none when it
+was absent), so the caller can decide again without another read:
+
+@snippet registers.cpp conflict
+
+The condition is checked against this node's view only. Two nodes can each pass the same
+condition at once, and the merge then decides by the order. It prevents a stale overwrite
+through one node; it is not a lock. Anything that must be unique across the cluster belongs
+on an agreement, not on a conditional write.
+
+## Reading at the current view
+
+`get`, `get_register` and `list` read the space's current view on this node: the newest head
+it has decoded. A node holding the space reads its own copy, and asks a peer only for a tree
+node that has not arrived yet.
+
+- `get(space, key)` answers the live register: none for a key never written, a tombstone or
+  an expired register.
+- `get_register(space, key)` answers a tombstone too, with its `tombstone` flag set: the
+  difference between "gone" and "never there".
+- `list(space, prefix, from, operations)` answers a page of live registers under `prefix`,
+  in key order, after the cursor `from`. Each key visited costs one of `operations`,
+  tombstones and expired registers included though they are not answered, and the walk also
+  stops at the call's deadline. A page that stopped before the end carries `page.next`, the
+  cursor to pass as `from` for the next page.
+
+A remove writes a tombstone, which the two reads tell apart:
+
+@snippet registers.cpp remove
+
+## Reading at a named head
+
+Every read's evidence names the head it read, `at` (a `heads::HeadIdentity`: a generation
+and a hash). A host that loads its state from the space reads at one head, and must go on
+reading at that head while the space moves on, or it would mix two heads' contents in one
+load. `get_at`, `get_register_at` and `list_at` take the head to read at. They answer what
+that head held, whatever has been committed since, for as long as this node holds the head;
+a head it does not hold answers unfinished, saying so.
+
+@snippet registers.cpp moves
+
+## Following changes
+
+Once loaded at one head, a host follows the space from there. `Context::heads().watch()` on
+the space's id posts a notice (`heads::HeadMoved`, a `before` and an `after`) to the
+executor given, never inline, each time this node's committed head moves, by a commit here or
+one taken from a peer. The notices are posted in the order of the moves, each one's `before`
+the previous one's `after`, so they chain from the head the host loaded at.
+
+@snippet registers.cpp watch
+
+`changed(space, before, after, prefix, from, operations)` answers the keys under `prefix`
+whose registers differ between two heads this node holds, with both sides as held (a
+tombstone is a register here; a side with nothing is none). It reads only where the two
+trees differ, so it costs the change, not the map. Applying it from the loaded head to a
+notice's `after` brings the host exactly up to that head, and the next notice goes on from
+there.
+
+@snippet registers.cpp changed
+
+## The other node
+
+A commit is accepted on the node that made it and offered to the peers, each of which admits
+its stamps and takes it. The other node then reads the same register with the same version:
+
+@snippet registers.cpp peer
+
+## What Context::registers() offers
+
+`Context::Registers` is the contract's part for register spaces (contract version 3):
+
+| Call | What it does |
+|---|---|
+| `defaults()` | The options a hosted system opens with: HLC stamps, a 30-day tombstone window, every node. |
+| `open(name, options)` | Opens or joins the space; a head recording other options is refused, saying so. The node's HLC clock is filled in for an HLC space. |
+| `commit(space, ops)` | The ops in one commit, all or nothing, with each key's new version or the conflict. |
+| `get`, `get_register`, `list` | Reads at the current view, each naming the head it read. |
+| `get_at`, `get_register_at`, `list_at` | The same reads at a named head this node holds. |
+| `changed(space, before, after, ...)` | The keys whose registers differ between two held heads, both sides. |
+| `now()` | The expiry clock, wall nanoseconds. |
+
+Watches are `heads().watch` on the space's id, as for any head space. Every call takes a
+deadline, and has an asynchronous form whose completion is posted to the executor the caller
+passes, and a synchronous form that waits for it. A space not opened through `registers()`
+on this node is named as such in `why`.
+
+The whole example, as it is built and run:
+
+@include registers.cpp

@@ -11,13 +11,14 @@
 name: CI
 
 # Push to develop and main only (a feature branch's gate runs on the Pis), and never for
-# notes and documents alone. A newer push to the same ref cancels the run before it.
+# notes alone. The guides under docs/ are the docs step's, so they run it.
+# A newer push to the same ref cancels the run before it.
 on:
   push:
     branches: [develop, main]
-    paths-ignore: ['TODO/**', 'docs/**', '**/*.md']
+    paths-ignore: ['TODO/**']
   pull_request:
-    paths-ignore: ['TODO/**', 'docs/**', '**/*.md']
+    paths-ignore: ['TODO/**']
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -41,6 +42,8 @@ jobs:
           - { step: asan, arch: x86-64, runner: ubuntu-24.04 }
           - { step: tsan, arch: x86-64, runner: ubuntu-24.04 }
           - { step: tidy, arch: x86-64, runner: ubuntu-24.04 }
+          # The documentation gate (the maintainer, 2026-11-23): Doxygen, warnings as errors.
+          - { step: docs, arch: x86-64, runner: ubuntu-24.04 }
     container:
       image: debian:trixie
       # LeakSanitizer needs ptrace to stop the process's threads.
@@ -52,7 +55,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             g++ clang clang-format cmake ninja-build git ca-certificates openssl \
             libboost-dev libssl-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
-            libclang-rt-19-dev clang-tidy llvm  # clang's sanitizer runtimes, for TSan; clang-tidy for tidy; llvm-symbolizer, so a sanitizer report names its frames
+            libclang-rt-19-dev clang-tidy llvm doxygen  # clang's sanitizer runtimes, for TSan; clang-tidy for tidy; llvm-symbolizer, so a sanitizer report names its frames; doxygen for docs
 
       - uses: actions/checkout@v4
 

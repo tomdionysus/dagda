@@ -23,23 +23,40 @@
 
 namespace dagda::lease {
 
-// Lease records in head spaces (D5): one space per scope, "lease/<scope>", opened on
-// first use under `policy`, its records merged by the lease order on every node that
-// holds it. One per node. read() answers the space's current view and asks, without
-// waiting, for the space to be opened and brought to the newest head known, so a later
-// read sees what the peers committed. join() commits on the spaces' thread, as every
-// space's work runs, and answers on the caller's executor, never inline, by its deadline.
-// Thread-safe.
+/// Lease records in head spaces (D5): one space per scope, named "lease/" and the scope, opened on first use
+/// under `policy`, its records merged by the lease order on every node that holds it, so what a
+/// node reads is cluster-wide once the heads have folded, and survives a restart. One per node;
+/// the node's Context::Leases takes its records from here whenever the node has heads.
+///
+/// read() answers the space's current view and asks, without waiting, for the space to be
+/// opened and brought to the newest head known, so a later read sees what the peers committed.
+/// join() commits on the spaces' thread, as every space's work runs, and answers on the caller's
+/// executor, never inline, by its deadline. Thread-safe.
 class HeadLeaseRecords final : public LeaseRecords {
  public:
-  // `spaces` and `time` (the node's timer) outlive this, and every job it queued runs
-  // before `spaces` goes: Spaces::stop() runs what is queued.
+  /// Records over the node's `spaces`, each scope's space opened under `policy` (every node by
+  /// default). `spaces` and `time` (the node's timer, which bounds a join's deadline) outlive
+  /// this, and every job it queued runs before `spaces` goes: Spaces::stop() runs what is queued.
   HeadLeaseRecords(heads::Spaces& spaces, dannan::Time& time, heads::Policy policy = heads::Policy::every_node());
 
+  /// The lease `name` in `scope` as this node's current view of the scope's space holds it:
+  /// empty when the space is not open here yet, the name has no record, or a release stands
+  /// over its claim (standing_lease). Queues, at most one at a time per scope, the space's open
+  /// and a converged read on the spaces' thread, so a later read sees the newest head the peers
+  /// hold; a refresh that fails leaves the view where it was. Waits on nothing; thread-safe.
   std::optional<Lease> read(const std::string& scope, const std::string& name) const override;
+  /// Joins `proposed` into the record of `name` in `scope` by the lease order, committing on
+  /// the spaces' thread (the space opened first if it is not), and answers on `executor`, never
+  /// inline. Joined::standing is the record as it then stands: this node's head after the join
+  /// folded with the newest head known, which may carry a peer's claim the order prefers. A join
+  /// the record already stands at or above commits nothing and answers the record. `failure` is
+  /// set, and nothing is known to be written, when the node is stopping, the commit threw, or
+  /// `deadline` (on the node's timer) passed first; in the last case the join may yet land, and
+  /// reading the record will tell. Thread-safe.
   void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
             JoinDone done) override;
 
+  /// The name of the head space a scope's records live in: "lease/" and the scope ("lease/test" for "test").
   static std::string space_name(const std::string& scope) { return "lease/" + scope; }
 
  private:

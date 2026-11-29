@@ -1,0 +1,38 @@
+# Dagda
+
+Dagda is the store a cluster's hosted systems keep their state in. It runs on Dannan, the
+network layer: each Dannan node can carry one Dagda node (`dagda::Node`), and a hosted system
+holds the store through its contract, `dagda::Context`.
+
+What it keeps:
+
+- **Objects**: immutable, content-addressed bytes, replicated to a durability level the writer
+  asks for, repaired when a copy is lost, and collected once nothing refers to them.
+- **Head spaces**: replicated state that changes. Every node holding a space merges concurrent
+  changes the same way, so all of them reach the same head without a leader.
+- **Registers**: keyed records in a head space, each written last-writer-wins by a hybrid
+  logical clock stamp and the writer's node id. See @ref registers "Registers".
+- **Leases**: one holder per name, cluster-wide, with an epoch that fences a holder that has
+  lost it. See @ref leases "Leases".
+
+For a hosted system's tests there are two installed fixtures: an in-process cluster of real
+nodes on loopback, and a store on each of Dannan's simulated nodes. See
+@ref simulation "Testing on simulated nodes".
+
+## The contract
+
+`dagda::Context` is versioned. A hosted system says which version it was built against, and a
+node that does not serve that version refuses it rather than serve it differently. Every call
+has an asynchronous form, whose completion is posted to the executor the caller gives (never
+run inline, even when the answer is already known), and a synchronous form that waits for it.
+No call waits without a deadline.
+
+A call that finds nothing succeeds with an empty value. Failure means the operation could not
+happen, and says why. Anything that happened on more than one node is reported as evidence of
+what happened, never as a bare yes or no.
+
+## Guides
+
+- @ref registers "Registers": the register map, its order, and reading at a head.
+- @ref leases "Leases": holding a name, epochs, and fencing writes with them.
+- @ref simulation "Testing on simulated nodes": the SimStore fixture.

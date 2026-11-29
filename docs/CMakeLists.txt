@@ -1,0 +1,51 @@
+#
+# Dagda - The Distributed Object Store
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+# The `docs` target: the API reference and the concept guides, by Doxygen, a build tool only
+# (never a library dependency). Warnings are errors, so an undocumented public declaration in a
+# header held to the gate fails the build. A header joins DAGDA_DOC_HEADERS once every public
+# declaration in it is documented (the backfill's order is in TODO/ACTIVE.md); from 0.5.0 every
+# header a release adds or changes is on it before the release is tagged.
+
+find_package(Doxygen 1.9 REQUIRED)
+
+set(DAGDA_DOC_HEADERS
+  context.h
+  heads/register_map.h
+  heads/space.h
+  lease/head_records.h
+  lease/lease_space.h
+  node.h
+  test/fixtures/sim_nodes.h
+)
+set(DAGDA_DOC_GUIDES
+  guide/index.md
+  guide/registers.md
+  guide/leases.md
+  guide/simulation.md
+  guide/namespaces.dox
+)
+
+set(inputs)
+foreach(header ${DAGDA_DOC_HEADERS})
+  list(APPEND inputs "${PROJECT_SOURCE_DIR}/dagda/${header}")
+endforeach()
+foreach(guide ${DAGDA_DOC_GUIDES})
+  list(APPEND inputs "${CMAKE_CURRENT_SOURCE_DIR}/${guide}")
+endforeach()
+list(JOIN inputs " " DAGDA_DOC_INPUT)
+# Dannan's headers, so its macros (the thread-safety annotations) expand as a compiler other than
+# clang reads them: to nothing.
+get_target_property(dannan_includes dannan::dannan INTERFACE_INCLUDE_DIRECTORIES)
+list(JOIN dannan_includes " " DAGDA_DOC_DANNAN_INCLUDES)
+set(DAGDA_DOC_OUTPUT "${PROJECT_BINARY_DIR}/docs")
+configure_file(Doxyfile.in "${PROJECT_BINARY_DIR}/Doxyfile" @ONLY)
+
+add_custom_target(docs
+  COMMAND ${DOXYGEN_EXECUTABLE} "${PROJECT_BINARY_DIR}/Doxyfile"
+  WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}"
+  COMMENT "The API reference and guides, by Doxygen, warnings as errors"
+  VERBATIM)

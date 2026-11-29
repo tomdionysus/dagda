@@ -1,0 +1,23 @@
+/*
+ * Dagda - The Distributed Object Store
+ *
+ * Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+ * Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+ */
+
+/// @namespace dagda
+/// Dagda: the store a cluster's hosted systems keep their state in, on Dannan. dagda::Node is a
+/// store on one Dannan node, and dagda::Context the contract a hosted system holds of it.
+
+/// @namespace dagda::heads
+/// Head spaces: replicated, versioned state that every holder merges the same way. A space's
+/// owner gives its codec, merge and mutations (SpaceSpec); the register map (RegisterMap) is the
+/// owner Dagda provides for keyed records.
+
+/// @namespace dagda::lease
+/// Leases: one holder per name, cluster-wide, fenced by an epoch that every takeover raises. The
+/// records live in a head space per scope (LeaseSpace) and merge by the lease order.
+
+/// @namespace dagda::test
+/// The installed test fixtures a hosted system's own tests use: an in-process cluster of real
+/// nodes (Cluster), and a store on each of Dannan's simulated nodes (SimStore).

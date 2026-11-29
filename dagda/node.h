@@ -60,446 +60,582 @@ namespace dagda {
 
 class Context;
 
-// The node's DATA admission (Macha's data_inflight_bytes and its foreground
-// reserve, its background concurrency and no-progress window) and its device
-// I/O reserve.
+/// The node's DATA admission (Macha's data_inflight_bytes and its foreground
+/// reserve, its background concurrency and no-progress window) and its device
+/// I/O reserve. Given in NodeOptions::admission; with none there, the node
+/// admits everything and has neither the DATA credit arbiter nor the reserve.
 struct AdmissionOptions {
+  /// DATA bytes the credit arbiter admits in flight at once, every class
+  /// together: 128 MiB.
   uint64_t data_inflight_bytes = 128ULL * 1024 * 1024;
+  /// Of data_inflight_bytes, the bytes only foreground work may take: 32 MiB.
+  /// It must be above zero and below data_inflight_bytes, or the node is refused.
   uint64_t foreground_reserve_bytes = 32ULL * 1024 * 1024;
+  /// Loader and speculative leases admitted at once; zero: no cap.
   uint64_t background_concurrency = 4;
-  // Positive: a facade given Macha's 0 passes the value named in S.3 of
-  // TODO/2026-11-05-second-cutover.md.
+  /// How long a wait with no deadline of its own lasts while no credit is
+  /// released anywhere in the arbiter, then fails: Macha's
+  /// dht.data_credit_no_progress_deadline_ms, two minutes by default.
+  /// Positive: a facade given Macha's 0 passes the value named in S.3 of
+  /// TODO/2026-11-05-second-cutover.md.
   std::chrono::milliseconds no_progress = store::default_no_progress;
-  // Background work admitted while the DATA device is slow.
+  /// Background work admitted while the DATA device is slow, so it trickles
+  /// rather than stops.
   uint64_t min_background_under_pressure = 1;
-  // What counts as slow, Macha's dht.io_pressure_*. A zero slowdown_percent turns the
-  // gate off, as Macha's does: admission does not watch the device.
+  /// What counts as slow, Macha's dht.io_pressure_*. A zero slowdown_percent turns the
+  /// gate off, as Macha's does: admission does not watch the device.
   store::DiskServiceThresholds device_pressure{};
-  // Macha has no device reserve: its facade turns this off, so a Macha node's DATA
-  // work is not capped by it.
+  /// Whether the node runs the device I/O reserve (io). Macha has no device reserve:
+  /// its facade turns this off, so a Macha node's DATA work is not capped by it.
   bool device_reserve = true;
+  /// The device I/O reserve's slots and the share only control work may take.
   store::IoReserveOptions io{};
 };
 
-// The node's maintenance (the maintainer, 2026-11-04 night: maintenance moves into the
-// node): a repair pass and a GC pass, each on its own schedule on the node's
-// steady time (context.time().source()), on one supervised thread. Macha's
-// pass is one loop every `interval` (config.hpp MaintenanceConfig); repair
-// runs every pass, paced inside by its duty share (RepairOptions), and GC
-// runs every pass until its sweep completes with nothing deferred, then
-// rests gc_interval (Macha's no_progress_backoff, the pause after a pass
-// with nothing to do). GC is skipped while foreground or loader work is
-// present (repair's foreground_quiet) and its DATA sweep yields to it.
-//
-// After them each pass runs Macha's local stages in its order: rebalance onto
-// the preferred backend, the claims' compaction past 4096 records, DATA pack
-// compaction of one victim per backend, the scrub when its campaign is due,
-// and the held ledgers' verify. All but the verify are skipped while
-// foreground or loader work is present, and rebalance and scrub also yield to
-// it within their slice. The verify is paced, never stopped: 4 directories a
-// second, 0.25 when busy, a pass then a day's rest. Rebalance and scrub spend
-// byte credit: the link's rate times the fraction below, shrunk by the rest of
-// the process's CPU, banked to five seconds of the link or an extent.
+/// The node's maintenance (the maintainer, 2026-11-04 night: maintenance moves into the
+/// node): a repair pass and a GC pass, each on its own schedule on the node's
+/// steady time (context.time().source()), on one supervised thread. Macha's
+/// pass is one loop every `interval` (config.hpp MaintenanceConfig); repair
+/// runs every pass, paced inside by its duty share (RepairOptions), and GC
+/// runs every pass until its sweep completes with nothing deferred, then
+/// rests gc_interval (Macha's no_progress_backoff, the pause after a pass
+/// with nothing to do). GC is skipped while foreground or loader work is
+/// present (repair's foreground_quiet) and its DATA sweep yields to it.
+///
+/// After them each pass runs Macha's local stages in its order: rebalance onto
+/// the preferred backend, the claims' compaction past 4096 records, DATA pack
+/// compaction of one victim per backend, the scrub when its campaign is due,
+/// and the held ledgers' verify. All but the verify are skipped while
+/// foreground or loader work is present, and rebalance and scrub also yield to
+/// it within their slice. The verify is paced, never stopped: 4 directories a
+/// second, 0.25 when busy, a pass then a day's rest. Rebalance and scrub spend
+/// byte credit: the link's rate times the fraction below, shrunk by the rest of
+/// the process's CPU, banked to five seconds of the link or an extent.
 struct MaintenanceOptions {
-  // Whether the node runs its maintenance thread. Off, only
-  // run_maintenance_once() runs a pass: a test's deterministic passes.
+  /// Whether the node runs its maintenance thread. Off, only
+  /// run_maintenance_once() runs a pass: a test's deterministic passes.
   bool automatic = true;
+  /// The pass's period: repair and the local stages run once an interval, and GC
+  /// every interval until it settles. The thread wakes at least this often to read
+  /// the clock again. Floored at a millisecond.
   std::chrono::milliseconds interval{1000};
+  /// GC's rest once a pass settles (its sweep complete, nothing deferred): five
+  /// minutes. Never less than interval.
   std::chrono::milliseconds gc_interval{300000};
-  // The collector's budgets and retry window, Macha's defaults. The wait is
-  // the domain's (NodeOptions::garbage_grace).
+  /// The collector's budgets and retry window, Macha's defaults. The wait is
+  /// the domain's (NodeOptions::garbage_grace).
   ledger::CollectorBudgets collector;
-  // Rebalance's and scrub's share of the link, idle and busy.
+  /// Rebalance's and scrub's share of the link while idle: the fraction of the store's
+  /// estimated network rate (repair's initial_bandwidth before there is one, capped at
+  /// its max_bandwidth) they earn as byte credit.
   double idle_bandwidth_fraction = 0.10;
+  /// The same share while foreground or loader work is present; zero earns nothing.
   double busy_bandwidth_fraction = 0.0;
-  // Of that, the scrub's; zero: no scrub.
+  /// Of that, the scrub's; zero: no scrub.
   double scrub_fraction = 0.02;
-  // A full scrub's period. The next due date is kept at
-  // <state>/maintenance/scrub.next, Macha's file, so neither a restart nor the
-  // migration postpones it.
+  /// A full scrub's period. The next due date is kept at
+  /// `<state>/maintenance/scrub.next`, Macha's file, so neither a restart nor the
+  /// migration postpones it.
   std::chrono::milliseconds scrub_interval{std::chrono::hours(24 * 30)};
+  /// The rest of the process's CPU, as a fraction of one core, above which the
+  /// local stages' credit shrinks in proportion (dannan::sched::background_cpu_scale).
   double cpu_target = 0.10;
+  /// Where that CPU is read: the process's and the maintenance thread's own seconds,
+  /// the real clocks by default. Null: the credit is never shrunk.
   dannan::sched::CpuSource cpu = dannan::sched::system_cpu_sample;
-  // The clocks a pass runs on, for an owner with its own (Macha's MaintenanceClock,
-  // which its trace fixtures move by hand): the steady one is what the pass's
-  // schedule and credit, the collector, repair (unless RepairOptions::time says
-  // otherwise), the survey (AvailabilityOptions::time likewise), the verify's rest
-  // and the activity clocks read; the wall one dates the sightings, the retirements'
-  // ages and the scrub's campaigns. The stores keep NodeOptions::wall, as Macha's
-  // files keep real time. None: the node's, and NodeOptions::wall.
+  /// The clocks a pass runs on, for an owner with its own (Macha's MaintenanceClock,
+  /// which its trace fixtures move by hand): the steady one is what the pass's
+  /// schedule and credit, the collector, repair (unless RepairOptions::time says
+  /// otherwise), the survey (AvailabilityOptions::time likewise), the verify's rest
+  /// and the activity clocks read; the wall one dates the sightings, the retirements'
+  /// ages and the scrub's campaigns. The stores keep NodeOptions::wall, as Macha's
+  /// files keep real time. None: the node's, and NodeOptions::wall. Either, given,
+  /// outlives the node.
   const dannan::contract::TimeSource* time = nullptr;
+  /// The wall clock a pass runs on, as `time` says; null: NodeOptions::wall.
   const dannan::contract::WallClock* wall = nullptr;
-  // The decision trace, Macha's MaintenanceTraceHook: what the collector, repair's
-  // claim walks and the store's repair decide, in Macha's kinds and words. It
-  // reaches repair and the store unless RepairOptions::trace and
-  // DistributedStoreOptions::repair_trace name their own.
+  /// The decision trace, Macha's MaintenanceTraceHook: what the collector, repair's
+  /// claim walks and the store's repair decide, in Macha's kinds and words. It
+  /// reaches repair and the store unless RepairOptions::trace and
+  /// DistributedStoreOptions::repair_trace name their own.
   ledger::Collector::Trace trace;
-  // Told each stage a pass reaches, in Macha's names ("metadata-repair", "head-repair",
-  // "history-truncate" and so on), on the thread running it: Macha's enter_stage and its
-  // maintenance_stage_hook. It may hold a stage; one that throws fails the stage.
+  /// Told each stage a pass reaches, in Macha's names ("metadata-repair", "head-repair",
+  /// "history-truncate" and so on), on the thread running it: Macha's enter_stage and its
+  /// maintenance_stage_hook. It may hold a stage; one that throws fails the stage.
   std::function<void(std::string_view)> stage;
 };
 
-// What one pass of the local stages did. A `_ran` is false when its gate held
-// it: activity, credit, the schedule or having nothing left to do.
+/// What one pass of the local stages did. A `_ran` is false when its gate held
+/// it: activity, credit, the schedule or having nothing left to do.
 struct LocalStages {
+  /// Whether rebalance onto the preferred backend ran.
   bool rebalance_ran = false;
+  /// What rebalance moved: its objects and bytes, and whether it yielded or completed.
   store::StoragePool::MaintenanceResult rebalance;
+  /// Whether the claims' compaction was reached (only while idle).
   bool retention_ran = false;
+  /// Whether the claims were compacted: they had passed 4096 records.
   bool retention_compacted = false;
+  /// Whether DATA pack compaction ran.
   bool packs_ran = false;
+  /// The packs compacted.
   size_t packs_compacted = 0;
+  /// Whether the scrub ran.
   bool scrub_ran = false;
+  /// What the scrub read: its objects and bytes, and whether it yielded or completed
+  /// its campaign.
   store::StoragePool::MaintenanceResult scrub;
+  /// Whether the held ledgers' verify ran.
   bool verify_ran = false;
+  /// What the verify found, the DATA pool's and the control store's summed: the
+  /// directories walked, what was recorded and lost, and whether the pass completed.
   store::LocalStore::VerifyResult verify;
-  // Between the claims' compaction and DATA packs, each in its own try. Head repair runs
-  // busy or not, a no-op unless a head is flagged; history truncation only when idle.
+  /// Between the claims' compaction and DATA packs, each in its own try. Head repair runs
+  /// busy or not, a no-op unless a head is flagged; history truncation only when idle.
+  /// Whether head repair ran: false only with heads off or when stopped first.
   bool heads_repair_ran = false;
+  /// Heads re-anchored from a peer, over every space.
   size_t heads_repaired = 0;
+  /// Whether history truncation ran.
   bool history_truncate_ran = false;
+  /// The spaces whose history records truncation reduced.
   size_t history_truncated = 0;
 };
 
-// What begins a pass's local stages, for an owner running them one by one.
+/// What begins a pass's local stages, for an owner running them one by one.
 struct LocalTurnOptions {
-  // Macha's stop: a stage it reaches throws contract::MaintenanceStopping.
+  /// Macha's stop: a stage it reaches throws contract::MaintenanceStopping.
   std::stop_token stop;
-  // Whether a higher class is present, when the owner's pass has decided. None: the
-  // node's activity clocks say.
+  /// Whether a higher class is present, when the owner's pass has decided. None: the
+  /// node's activity clocks say.
   std::optional<bool> busy;
-  // What to earn for when no time has passed, as Macha's pass earns a whole
-  // interval (maintenance.cpp:388-390). None earns nothing.
+  /// What to earn for when no time has passed, as Macha's pass earns a whole
+  /// interval (maintenance.cpp:388-390). None earns nothing.
   std::optional<std::chrono::milliseconds> when_no_time_passed;
 };
 
-// What has happened that a Macha pass wakes for, one monotonic count per kind:
-// Macha's four events. `topology` is Dannan's membership, the roster's changes less
-// its adverts, because Macha's own topology event never moved on a peer's storage
-// figures. Metadata and claims are the owner's to notify, under those names.
+/// What has happened that a Macha pass wakes for, one monotonic count per kind:
+/// Macha's four events. `topology` is Dannan's membership, the roster's changes less
+/// its adverts, because Macha's own topology event never moved on a peer's storage
+/// figures. Metadata and claims are the owner's to notify, under those names.
 struct MaintenanceEvents {
+  /// Dannan events of the kind "storage".
   uint64_t storage = 0;
+  /// Dannan events of the kind "metadata".
   uint64_t metadata = 0;
+  /// Dannan's membership events.
   uint64_t topology = 0;
+  /// Dannan events of the kind "claims".
   uint64_t claims = 0;
+  /// The four counts summed: what begin_local_stages() measures rebalance's rest against.
   uint64_t total() const noexcept { return storage + metadata + topology + claims; }
 };
 
-// One pass's local stages: what begin_local_stages() decided, and in `stages`
-// what the stages run on it did.
+/// One pass's local stages: what begin_local_stages() decided, and in `stages`
+/// what the stages run on it did. A default one (the node not running) runs nothing.
 struct LocalTurn {
+  /// Due whatever the activity, with full credit: run_maintenance_once()'s turn.
   bool forced = false;
+  /// Whether foreground or loader work was present when the turn began; the stages
+  /// that yield to it are skipped.
   bool busy = false;
+  /// Whether a scrub campaign is due on the pass's wall clock (and scrub_fraction is above zero).
   bool scrub_due = false;
+  /// When the turn began, on the pass's steady clock.
   dannan::contract::TimePoint now{};
+  /// When the turn began, on the pass's wall clock, in Unix milliseconds.
   uint64_t wall_ms = 0;
-  // The count of events rebalance's rest is measured against.
+  /// The count of events rebalance's rest is measured against.
   uint64_t events = 0;
+  /// The turn's stop, from LocalTurnOptions::stop.
   std::stop_token stop;
+  /// What the stages run on this turn did, filled as each runs.
   LocalStages stages;
 };
 
-// The verify's credit in directories after `seconds` more (Macha's rate).
+/// The verify's credit in directories after `seconds` more (Macha's rate): 4 a
+/// second, 0.25 while `busy`, banked to at most 256.
 inline double ledger_verify_credit(double credit, double seconds, bool busy) noexcept { return std::min(256.0, credit + seconds * (busy ? 0.25 : 4.0)); }
 
-// What one run_maintenance_once() did: the GC pass's report, or why none
-// ran ("no reachability provider registered ..."; the provider's error),
-// and the repair pass.
+/// What one run_maintenance_once() did: the GC pass's report, or why none
+/// ran ("no reachability provider registered ..."; the provider's error),
+/// and the repair pass.
 struct MaintenanceReport {
-  // What metadata repair did first, a turn per space.
+  /// What metadata repair did first, a turn per space.
   std::vector<heads::RepairTurn> metadata;
+  /// The GC pass's report; none when no pass ran, and gc_skipped says why.
   std::optional<ledger::PassReport> gc;
+  /// Why no GC pass ran, or why it failed: no provider registered, the provider's
+  /// error, or metadata repair holding the pass. Empty when it ran.
   std::string gc_skipped;
+  /// What the repair pass did; default when it failed (logged) or metadata repair held the pass.
   store::RepairPass repair;
+  /// What the local stages did; nothing ran when metadata repair held the pass.
   LocalStages local;
 };
 
-// What a node runs with: plain values an owner's config reader fills. The
-// node makes them agree where two parts must: the domain seals the pool, the
-// control store, the cache and the state layout and is the store's and the
-// server's; the extent size is the store's everywhere; every ledger is under
-// the node-local key, and the one ledger cache is divided as Macha divides it.
+/// What a node runs with: plain values an owner's config reader fills. The
+/// node makes them agree where two parts must: the domain seals the pool, the
+/// control store, the cache and the state layout and is the store's and the
+/// server's; the extent size is the store's everywhere; every ledger is under
+/// the node-local key, and the one ledger cache is divided as Macha divides it.
 struct NodeOptions {
-  // Dagda's state: the layout marker, the ledgers and, by default, the
-  // control store. For Macha the one state directory, Dannan's too (Macha's
-  // operator ruling, 2026-11-13: one state directory, Macha's state_path).
+  /// Dagda's state: the layout marker, the ledgers and, by default, the
+  /// control store. For Macha the one state directory, Dannan's too (Macha's
+  /// operator ruling, 2026-11-13: one state directory, Macha's state_path).
+  /// Required: empty, the node is refused.
   std::filesystem::path state;
-  // The domain this node's store holds and its key; until the catalogue
-  // (step 4) a node holds one domain, v1 (Macha's), whose key is
-  // StorageKey::derive_v1 of the cluster key. A member's key is required.
+  /// The domain this node's store holds and its key; until the catalogue
+  /// (step 4) a node holds one domain, v1 (Macha's), whose key is
+  /// StorageKey::derive_v1 of the cluster key. A member's key is required, and
+  /// a node of any role but member is refused until the catalogue.
   domain::Domain domain = domain::domain_v1_descriptor();
+  /// The domain's storage key, shared with the parts that seal under it. Required.
   std::shared_ptr<const domain::StorageKey> key;
-  // The domain's wait (the maintainer, 2026-11-04 night: settable per domain): an
-  // unreferenced, unclaimed object goes only once this node has seen it so
-  // for this long on its own clock, and a retirement is collectable this
-  // long after it was stamped. Macha's 30 days. Carried here for the node's
-  // one domain until the catalogue (step 4), whose domain descriptor
-  // carries it.
+  /// The domain's wait (the maintainer, 2026-11-04 night: settable per domain): an
+  /// unreferenced, unclaimed object goes only once this node has seen it so
+  /// for this long on its own clock, and a retirement is collectable this
+  /// long after it was stamped. Macha's 30 days. Carried here for the node's
+  /// one domain until the catalogue (step 4), whose domain descriptor
+  /// carries it.
   std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
-  // DATA backends, packing and the durability window.
+  /// DATA backends, packing and the durability window. Its sealing, role, ledger
+  /// key and ledger cache share are the node's, whatever is given.
   store::StoragePoolOptions pool;
+  /// The control store; its sealing is the domain's.
   store::ControlStoreOptions control;
+  /// The persistent block cache; its sealing is the domain's. A cache root another
+  /// process holds turns the cache off rather than refusing the node.
   store::CacheOptions cache;
+  /// The one ledger cache, in bytes, divided among the DATA pool's, the control
+  /// store's, the claims' and the reference counts' ledgers as Macha divides it.
   uint64_t ledger_cache_bytes = store::default_ledger_cache_bytes;
-  // Nothing: the node admits everything.
+  /// The DATA admission and device reserve. Nothing: the node admits everything.
   std::optional<AdmissionOptions> admission = AdmissionOptions{};
+  /// The storage server; its extent size and domain are the store's.
   store::StorageServerOptions server;
+  /// The distributed store; its domain is the node's, and its repair trace
+  /// MaintenanceOptions::trace unless it names its own.
   store::DistributedStoreOptions store;
+  /// The availability survey; its time is MaintenanceOptions::time unless it names its own.
   store::AvailabilityOptions availability;
+  /// Repair; its extent size is the store's, and its time and trace
+  /// MaintenanceOptions' unless it names its own. Its foreground_quiet is the
+  /// window in which foreground or loader work counts as present, everywhere in the node.
   store::RepairOptions repair;
+  /// The node's maintenance thread and its passes.
   MaintenanceOptions maintenance;
+  /// The lease keeper's.
   lease::LeaseOptions leases;
-  // How often the node's figures are published to Dannan's Status surface.
+  /// How often the node's figures are published to Dannan's Status surface.
   std::chrono::milliseconds status_interval{10000};
-  // The clock dates on disk are written by; the steady clock is the node's,
-  // from context.time().source().
+  /// The clock dates on disk are written by; the steady clock is the node's,
+  /// from context.time().source(). It outlives the node.
   const dannan::contract::WallClock* wall = &dannan::contract::system_wall_clock();
-  // In front of the storage server: a request it answers is not passed on
-  // (an owner's fault injection or accounting). Nothing: the server answers.
+  /// In front of the storage server: a request it answers is not passed on
+  /// (an owner's fault injection or accounting). Nothing: the server answers.
+  /// It sees the head spaces' requests too, on the threads handling requests.
   std::function<std::optional<dannan::net::Handled>(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame,
                                                     const dannan::net::Message& request)>
       front;
-  // Each stage as it opens and stops ("open storage-pool", "stop
-  // storage-pool"), as the node logs it, on the thread opening or stopping the
-  // node. An open stage is told before its work, and the node waits for the
-  // call: Macha's StartupStageHook, which may hold a stage to stall a startup.
+  /// Each stage as it opens and stops ("open storage-pool", "stop
+  /// storage-pool"), as the node logs it, on the thread opening or stopping the
+  /// node. An open stage is told before its work, and the node waits for the
+  /// call: Macha's StartupStageHook, which may hold a stage to stall a startup.
   std::function<void(std::string_view)> trace;
-  // Macha's StartupStageHook in Macha's stage names: "data-storage" on the thread
-  // recovering the DATA pool, and "control-storage", "cache", "retention" and,
-  // with heads, "metadata" on the thread opening the node, the two recovering side
-  // by side (Macha's local_state.cpp:57-79 at f0597a4). Each is told before its
-  // plane's work and the node waits for the call, so a stage may be held. Called
-  // from both threads at once: it must be thread-safe.
+  /// Macha's StartupStageHook in Macha's stage names: "data-storage" on the thread
+  /// recovering the DATA pool, and "control-storage", "cache", "retention" and,
+  /// with heads, "metadata" on the thread opening the node, the two recovering side
+  /// by side (Macha's local_state.cpp:57-79 at f0597a4). Each is told before its
+  /// plane's work and the node waits for the call, so a stage may be held. Called
+  /// from both threads at once: it must be thread-safe.
   std::function<void(std::string_view)> startup_stage;
-  // Ticked by each unit of recovery as the stores open: an owner's, outliving
-  // the node, for its stall gate over the construction (Macha's
-  // service_startup_no_progress). Nothing: only the node sees them.
+  /// Ticked by each unit of recovery as the stores open: an owner's, outliving
+  /// the node, for its stall gate over the construction (Macha's
+  /// service_startup_no_progress). Nothing: only the node sees them.
   dannan::supervise::StartupProgress* startup_progress = nullptr;
-  // Whether the node runs head spaces. Off, it declares no "metadata" plane and runs
-  // no head stage, so an owner whose own replica still runs (Macha through the first
-  // stage of the port) declares and marks that plane itself; a Heads noun refuses
-  // whatever it is asked, saying why. On is the library's default.
+  /// Whether the node runs head spaces. Off, it declares no "metadata" plane and runs
+  /// no head stage, so an owner whose own replica still runs (Macha through the first
+  /// stage of the port) declares and marks that plane itself; a Heads noun refuses
+  /// whatever it is asked, saying why. On is the library's default. On, a node whose
+  /// state or cache still holds Macha's metadata, not yet moved, is refused.
   bool heads = true;
-  // The spaces whose replay readiness waits on: opened in the "open heads" stage, and
-  // the "metadata" plane marked after them, so at once with none. Context::Heads opens
-  // further spaces at any time, and those gate nothing.
+  /// The spaces whose replay readiness waits on: opened in the "open heads" stage, and
+  /// the "metadata" plane marked after them, so at once with none. Context::Heads opens
+  /// further spaces at any time, and those gate nothing. One that cannot open refuses the node.
   std::vector<heads::SpaceSpec> spaces;
-  // What the spaces exchange under, the numbers of their messages among it. An owner
-  // whose own registration of these types stands sets `heads` off, and no type is
-  // registered here; when its stands no more it passes its numbers here.
+  /// What the spaces exchange under, the numbers of their messages among it. An owner
+  /// whose own registration of these types stands sets `heads` off, and no type is
+  /// registered here; when its stands no more it passes its numbers here.
   heads::ExchangeOptions exchange;
 };
 
-// What a node takes while running: Macha's live reload (LocalState::reconfigure),
-// its DATA backends and its cache. Everything else in NodeOptions takes a restart,
-// as Macha's replicas and intervals do.
+/// What a node takes while running: Macha's live reload (LocalState::reconfigure),
+/// its DATA backends and its cache. Everything else in NodeOptions takes a restart,
+/// as Macha's replicas and intervals do. Given to Node::reconfigure().
 struct NodeReload {
+  /// The DATA backends wanted now, in place of NodeOptions::pool's.
   std::vector<store::StorageBackendOptions> backends;
+  /// The cache wanted now, in place of NodeOptions::cache; its sealing is the domain's.
   store::CacheOptions cache;
 };
 
-// Why a node did not open. Nothing it opened is left open, and nothing on a
-// disk is changed by a refusal before the state layout is accepted.
+/// Why a node did not open. Nothing it opened is left open, and nothing on a
+/// disk is changed by a refusal before the state layout is accepted. what() is
+/// the reason, in words an operator reads.
 class NodeRefused final : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
 
-// A node's store, assembled: what a hosted system starts on a Dannan node to
-// have Dagda there, and the dagda::Context it hands that system.
-//
-// Construction checks the Dannan contract's version, registers Dagda's
-// message types on context.routes() (so it must come before the Dannan node
-// starts), takes the storage lock on the state path and every store root, and
-// then opens, in order: the state layout (a v18 state or backend is refused
-// with a reason naming dagda-migrate, and nothing is changed), the node-local
-// key and the wrap key (a node without custody is refused; one without a
-// certificate opens and advertises no wrap key), the DATA pool and
-// its admission, the control store, the cache, the claims and the reference
-// counts, the distributed store, the head spaces, availability, repair and the
-// storage server. Each readiness plane is reported ready as its part opens; a pool
-// that holds nothing it should (every backend offline) is ready but degraded
-// (dagda.storage.degraded). The node then publishes its figures to Dannan's Status surface,
-// at once and every status_interval. stop() closes it in the reverse order,
-// admission first so a waiting request gives up, and releases the locks
-// last.
-//
-// Maintenance is the node's (MaintenanceOptions): the collector and repair
-// run on its maintenance thread, the owner supplying only its reachability
-// provider per domain, from which the collector builds the inventory repair
-// and the survey work from. With no provider registered the collector does
-// nothing and says so in Status (dagda.gc.state); repair still runs on
-// whatever inventory was last published. stop() stops the thread first.
-//
-// Construction and stop() wait on the devices and must not run on one of the
-// io context's threads; everything else is thread-safe unless it says so.
+/// A node's store, assembled: what a hosted system starts on a Dannan node to
+/// have Dagda there, and the dagda::Context it hands that system.
+///
+/// Construction checks the Dannan contract's version, registers Dagda's
+/// message types on context.routes() (so it must come before the Dannan node
+/// starts), takes the storage lock on the state path and every store root, and
+/// then opens, in order: the state layout (a v18 state or backend is refused
+/// with a reason naming dagda-migrate, and nothing is changed), the node-local
+/// key and the wrap key (a node without custody is refused; one without a
+/// certificate opens and advertises no wrap key), the DATA pool and
+/// its admission, the control store, the cache, the claims and the reference
+/// counts, the distributed store, the head spaces, availability, repair and the
+/// storage server. Each readiness plane is reported ready as its part opens; a pool
+/// that holds nothing it should (every backend offline) is ready but degraded
+/// (dagda.storage.degraded). The node then publishes its figures to Dannan's Status surface,
+/// at once and every status_interval. stop() closes it in the reverse order,
+/// admission first so a waiting request gives up, and releases the locks
+/// last.
+///
+/// Maintenance is the node's (MaintenanceOptions): the collector and repair
+/// run on its maintenance thread, the owner supplying only its reachability
+/// provider per domain, from which the collector builds the inventory repair
+/// and the survey work from. With no provider registered the collector does
+/// nothing and says so in Status (dagda.gc.state); repair still runs on
+/// whatever inventory was last published. stop() stops the thread first.
+///
+/// Construction and stop() wait on the devices and must not run on one of the
+/// io context's threads; everything else is thread-safe unless it says so. The
+/// Dannan context outlives the node.
 class Node {
  public:
+  /// The storage server's front, NodeOptions::front.
   using Front = decltype(NodeOptions::front);
 
-  // Throws NodeRefused, with a reason, for a Dannan contract of another
-  // version, a Dannan node already started, a held lock, a refused layout, a
-  // node without custody, or a part that cannot open. Declares its own
-  // readiness planes (data_storage, control_storage, cache, retention, and
-  // metadata unless NodeOptions::heads is off).
+  /// Opens the node at once. Throws NodeRefused, with a reason, for a Dannan contract of another
+  /// version, a Dannan node already started, a held lock, a refused layout, a
+  /// node without custody, or a part that cannot open. Declares its own
+  /// readiness planes (data_storage, control_storage, cache, retention, and
+  /// metadata unless NodeOptions::heads is off). A refusal is also logged and
+  /// marked failed on readiness, and the node is stopped before it is thrown.
   Node(dannan::Context& context, NodeOptions options);
 
-  // In two parts, for an owner whose node must answer peers and Status while the
-  // store recovers, as Macha's does (service.cpp:582-586): this constructor checks
-  // the contract, declares the planes and registers the message types, which must
-  // come before the Dannan node starts, and opens nothing, so it waits on no device.
-  // open_store() is everything else, after the Dannan node starts, on a thread of
-  // the owner's: a request meanwhile finds no handler, as a peer's would on a node
-  // still recovering. Each throws NodeRefused as the constructor above does; once
-  // refused, the node is stopped. open_store() twice throws std::logic_error.
+  /// In two parts, for an owner whose node must answer peers and Status while the
+  /// store recovers, as Macha's does (service.cpp:582-586): this constructor checks
+  /// the contract, declares the planes and registers the message types, which must
+  /// come before the Dannan node starts, and opens nothing, so it waits on no device.
+  /// open_store() is everything else, after the Dannan node starts, on a thread of
+  /// the owner's: a request meanwhile finds no handler, as a peer's would on a node
+  /// still recovering. Each throws NodeRefused as the constructor above does; once
+  /// refused, the node is stopped. open_store() twice throws std::logic_error.
   struct OpenLater {};
+  /// Prepares the node and opens nothing, as OpenLater says.
   Node(dannan::Context& context, NodeOptions options, OpenLater);
+  /// Opens the store, as OpenLater says. Waits on the devices; not on an io thread.
+  /// A stop() from another thread meanwhile ends it refused at its next startup stage.
   void open_store();
+  /// Stops the node, as stop().
   ~Node();
+  /// Not copyable.
   Node(const Node&) = delete;
+  /// Not copyable.
   Node& operator=(const Node&) = delete;
 
-  // Closes the node; idempotent. Waits on the devices and on requests in
-  // flight, and on an open_store() running on another thread, which then ends
-  // refused at its next startup stage.
+  /// Closes the node; idempotent. Waits on the devices and on requests in
+  /// flight, and on an open_store() running on another thread, which then ends
+  /// refused at its next startup stage. Not on an io thread.
   void stop();
+  /// Whether the store is open: from the end of the open until stop().
   bool running() const noexcept { return _server != nullptr; }
 
-  // The API a hosted system holds.
+  /// The API a hosted system holds. Valid while running().
   Context& context() noexcept { return *_api; }
+  /// The Dannan node's context the node was made on.
   dannan::Context& dannan() noexcept { return _context; }
+  /// The options the node runs with, as reconfigure() last updated them.
   const NodeOptions& options() const noexcept { return _options; }
 
-  // The parts, for an owner's maintenance and for tests. Valid while
-  // running().
+  /// The parts, for an owner's maintenance and for tests. Valid while
+  /// running(). The DATA pool.
   store::StoragePool& data() noexcept { return *_data; }
+  /// The control store.
   store::LocalStore& control() noexcept { return *_control; }
+  /// The persistent block cache.
   store::PersistentBlockCache& cache() noexcept { return *_cache; }
+  /// The claims (the retention store).
   ledger::RetentionStore& claims() noexcept { return *_claims; }
+  /// The retention ledger, over the claims and both stores.
   ledger::RetentionLedger& ledger() noexcept { return *_ledger; }
+  /// The reference counts.
   ledger::ReferenceCounts& references() noexcept { return *_references; }
+  /// The distributed store.
   store::DistributedStore& store() noexcept { return *_store; }
+  /// The availability survey.
   store::AvailabilityService& availability() noexcept { return *_availability; }
+  /// Repair.
   store::Repair& repair() noexcept { return *_repair; }
+  /// The storage server.
   store::StorageServer& server() noexcept { return *_server; }
-  // Null when the node admits everything.
+  /// The DATA credit arbiter. Null when the node admits everything.
   store::DataResourceArbiter* credit() noexcept { return _credit.get(); }
-  // Null with no device reserve.
+  /// The device I/O reserve. Null with no device reserve.
   store::IoReserve* io() noexcept { return _io.get(); }
-  // When work of each class was last present, in Macha's meaning: the object work the
-  // store notes and what the owner notes through Context::activity() (an API request is
-  // a viewer present), never Dannan's inbound traffic. Valid while running().
+  /// When work of each class was last present, in Macha's meaning: the object work the
+  /// store notes and what the owner notes through Context::activity() (an API request is
+  /// a viewer present), never Dannan's inbound traffic. Valid while running().
   dannan::status::ActivityClocks& activity() noexcept { return *_activity; }
+  /// The node's wrap key, derived from its custody. Valid while running().
   const domain::WrapKey& wrap_key() const noexcept { return *_wrap; }
+  /// The lease keeper, over Dannan's roster. Valid while running().
   lease::LeaseKeeper& lease_keeper() noexcept { return *_keeper; }
-  // In the node's head spaces, so every node holding a scope sees one record per lease;
-  // in this node's memory alone with NodeOptions::heads off.
+  /// Where leases are recorded. In the node's head spaces, so every node holding a scope
+  /// sees one record per lease; in this node's memory alone with NodeOptions::heads off.
   lease::LeaseRecords& lease_records() noexcept {
     if (_head_lease_records) return *_head_lease_records;
     return _lease_records;
   }
-  // Null with NodeOptions::heads off. Valid while running().
+  /// The node's head spaces. Null with NodeOptions::heads off. Valid while running().
   heads::Spaces* spaces() noexcept { return _spaces.get(); }
 
-  // The owner's reachability provider for a domain (requirement C3): what
-  // its state refers to, from which the inventory is built. One per domain
-  // until several are unioned (step 6, with the catalogue); registering
-  // again replaces it. Throws std::invalid_argument for a domain this node
-  // does not hold. The provider outlives the node or is unregistered first.
-  // Both wait for a maintenance pass in progress, so once unregister returns
-  // the node no longer reads the provider.
+  /// The owner's reachability provider for a domain (requirement C3): what
+  /// its state refers to, from which the inventory is built. One per domain
+  /// until several are unioned (step 6, with the catalogue); registering
+  /// again replaces it. Throws std::invalid_argument for a domain this node
+  /// does not hold. The provider outlives the node or is unregistered first.
+  /// Both wait for a maintenance pass in progress, so once unregister returns
+  /// the node no longer reads the provider.
   static constexpr dannan::sched::Waits register_waits = ledger::Collector::pass_waits | store::Repair::pass_waits;
+  /// Registers `provider` for `domain`, as register_waits says; the collector is
+  /// made again over it at the next pass.
   void register_reachability(const domain::DomainId& domain, contract::ReachabilityProvider& provider);
+  /// Unregisters the provider for `domain`, if any, as register_waits says.
   void unregister_reachability(const domain::DomainId& domain);
-  // Builds the inventory from the provider of the node's domain at its
-  // current generation and publishes it to the ledger, as the collector
-  // does at the start of its pass: what the survey and repair take as
-  // referenced. False when no provider is registered. Throws what the
-  // provider throws. Serialised with the maintenance passes.
+  /// Builds the inventory from the provider of the node's domain at its
+  /// current generation and publishes it to the ledger, as the collector
+  /// does at the start of its pass: what the survey and repair take as
+  /// referenced. False when no provider is registered. Throws what the
+  /// provider throws. Serialised with the maintenance passes.
   static constexpr dannan::sched::Waits publish_inventory_waits = contract::ReachabilityProvider::answer_waits | dannan::sched::Waits::locks;
+  /// Publishes the inventory now, as publish_inventory_waits says; true once published.
   bool publish_inventory();
 
-  // For an owner whose own pass drives the steps, as Macha's does until stage 8c
-  // (MaintenanceOptions::automatic off, one thread: the steps are single owner, and
-  // repair() is the other half). The node's collector over the provider registered
-  // for its domain, null with none; registering or unregistering a provider ends the
-  // one handed out. It works from the node's sightings, its budgets, the domain's
-  // wait, the pass's clocks and the trace. dagda.gc.* count the node's own passes,
-  // not an owner's steps. Throws std::logic_error while the node's thread runs.
+  /// For an owner whose own pass drives the steps, as Macha's does until stage 8c
+  /// (MaintenanceOptions::automatic off, one thread: the steps are single owner, and
+  /// repair() is the other half). The node's collector over the provider registered
+  /// for its domain, null with none or with the node not running; registering or
+  /// unregistering a provider ends the one handed out. It works from the node's
+  /// sightings, its budgets, the domain's wait, the pass's clocks and the trace.
+  /// dagda.gc.* count the node's own passes, not an owner's steps. Throws
+  /// std::logic_error while MaintenanceOptions::automatic is on, the node's thread
+  /// owning the collector. Waits for a maintenance pass in progress.
   static constexpr dannan::sched::ThreadSafety collector_safety = dannan::sched::ThreadSafety::single_owner;
+  /// The collector, as collector_safety says.
   ledger::Collector* collector();
-  // The node's own sightings, Macha's files (requirement L22). Valid while running().
+  /// The node's own sightings, Macha's files (requirement L22). Valid while running().
+  /// Each waits for a maintenance pass in progress. The DATA pool's.
   ledger::UnreferencedSince& data_sightings();
+  /// The control store's sightings, as data_sightings().
   ledger::UnreferencedSince& control_sightings();
 
-  // One GC pass, due whatever the schedule and the node's activity says, and
-  // one repair pass, on the caller's thread: what the maintenance thread
-  // runs, for a test that drives the passes itself (with automatic off) or
-  // an owner that wants a pass now. Serialised with the thread's passes.
-  // Throws nothing: a provider's error is the report's gc_skipped.
+  /// One GC pass, due whatever the schedule and the node's activity says, and
+  /// one repair pass, on the caller's thread: what the maintenance thread
+  /// runs, for a test that drives the passes itself (with automatic off) or
+  /// an owner that wants a pass now. Serialised with the thread's passes.
+  /// Throws nothing: a provider's error is the report's gc_skipped.
   static constexpr dannan::sched::Waits run_maintenance_waits = register_waits | dannan::sched::Waits::locks;
-  // The local stages are due as well, with full credit and a whole verify pass,
-  // though the scrub still only when its campaign is and the verify not during
-  // its day's rest.
+  /// Runs a pass now, as run_maintenance_waits says: metadata repair on each space,
+  /// then GC, repair and the local stages. A space whose repair holds the pass (no head
+  /// to stand on) ends it after metadata repair, saying why in gc_skipped; dirty metadata
+  /// holds GC's marking. A failed repair pass is logged and its report left empty.
+  /// The local stages are due as well, with full credit and a whole verify pass,
+  /// though the scrub still only when its campaign is and the verify not during
+  /// its day's rest. An empty report when the node is not running.
   MaintenanceReport run_maintenance_once();
-  // One pass of the local stages as the thread runs them: credit earned since
-  // the last, and held by activity. Serialised with the thread's passes. A failed
-  // stage is logged and ends the pass's stages; `stop`, once requested, throws
-  // contract::MaintenanceStopping out of the stage it reaches, and nothing here
-  // catches that.
+  /// One pass of the local stages as the thread runs them: credit earned since
+  /// the last, and held by activity. Serialised with the thread's passes. A failed
+  /// stage is logged and ends the pass's stages; `stop`, once requested, throws
+  /// contract::MaintenanceStopping out of the stage it reaches, and nothing here
+  /// catches that.
   static constexpr dannan::sched::Waits local_stage_waits =
       dannan::sched::Waits::state_device | dannan::sched::Waits::data_device | dannan::sched::Waits::locks;
+  /// Runs the local stages once, as local_stage_waits says; nothing ran when the node
+  /// is not running.
   LocalStages run_local_stages(std::stop_token stop = {});
 
-  // The same stages one at a time, so an owner's pass can put its own between them
-  // in its own order, as Macha's puts head repair and history truncation between
-  // the claims' compaction and pack compaction (maintenance.cpp:1098-1225):
-  // begin_local_stages() earns the credit, then local_rebalance(),
-  // retention_compact(), compact_packs(), local_scrub() and ledger_verify(), each
-  // behind its gate as run_local_stages() has it. Each serialises with the thread's
-  // passes for its own length only, so what falls between them may take the node's
-  // locks. Unlike run_local_stages(), each throws what its stage throws. Rebalance's
-  // rest ends on Macha's four events (maintenance_events()); the composite's, on any
-  // event of the node's. A stage looks at the turn's stop as it starts and as it ends,
-  // and throws contract::MaintenanceStopping having counted what it did. Within a
-  // stage it falls where Macha's can, pack compaction's wait for the accounting walk
-  // and its step from one backend to the next, and also between the objects of
-  // rebalance and the scrub, which Macha's does not look at. A pack being rewritten and
-  // the claims' compaction run to their end, as Macha's do, so what a stop interrupts
-  // is whole, and the next run does the rest.
+  /// The same stages one at a time, so an owner's pass can put its own between them
+  /// in its own order, as Macha's puts head repair and history truncation between
+  /// the claims' compaction and pack compaction (maintenance.cpp:1098-1225):
+  /// begin_local_stages() earns the credit, then local_rebalance(),
+  /// retention_compact(), compact_packs(), local_scrub() and ledger_verify(), each
+  /// behind its gate as run_local_stages() has it. Each serialises with the thread's
+  /// passes for its own length only, so what falls between them may take the node's
+  /// locks. Unlike run_local_stages(), each throws what its stage throws. Rebalance's
+  /// rest ends on Macha's four events (maintenance_events()); the composite's, on any
+  /// event of the node's. A stage looks at the turn's stop as it starts and as it ends,
+  /// and throws contract::MaintenanceStopping having counted what it did. Within a
+  /// stage it falls where Macha's can, pack compaction's wait for the accounting walk
+  /// and its step from one backend to the next, and also between the objects of
+  /// rebalance and the scrub, which Macha's does not look at. A pack being rewritten and
+  /// the claims' compaction run to their end, as Macha's do, so what a stop interrupts
+  /// is whole, and the next run does the rest. With the node not running, the turn is
+  /// a default one and each stage does nothing.
   LocalTurn begin_local_stages(const LocalTurnOptions& options = {});
-  // Thread-safe; waits on nothing.
+  /// Macha's four events' counts now. Thread-safe; waits on nothing.
   MaintenanceEvents maintenance_events() const noexcept;
-  // When the local stages next have work, on the pass's clock, for an owner's pass that
-  // parks until then as Macha's did (maintenance.cpp:1306-1321 and :1366 at main):
-  // rebalance's credit reaching an extent at the last turn's rate, unless it rests until
-  // an event; while a scrub campaign is due, the scrub's credit reaching an extent at its
-  // share; otherwise the next campaign's date. None: only an event gives them work. Read
-  // after a turn's stages. Serialised with the thread's passes; waits on nothing else.
+  /// When the local stages next have work, on the pass's clock, for an owner's pass that
+  /// parks until then as Macha's did (maintenance.cpp:1306-1321 and :1366 at main):
+  /// rebalance's credit reaching an extent at the last turn's rate, unless it rests until
+  /// an event; while a scrub campaign is due, the scrub's credit reaching an extent at its
+  /// share; otherwise the next campaign's date. None: only an event gives them work, or the
+  /// node is not running. Read after a turn's stages. Serialised with the thread's passes;
+  /// waits on nothing else.
   std::optional<dannan::contract::TimePoint> local_due();
+  /// Rebalance onto the preferred backend, spending the turn's credit; held while busy,
+  /// short of an extent's credit, or resting until an event since it last found nothing.
   void local_rebalance(LocalTurn& turn);
+  /// The claims' compaction, past 4096 records; held while busy.
   void retention_compact(LocalTurn& turn);
+  /// DATA pack compaction, one victim per backend; held while busy.
   void compact_packs(LocalTurn& turn);
+  /// The scrub, spending its credit; held while busy, outside a campaign or short of an
+  /// extent's credit. A campaign completed schedules the next scrub_interval on.
   void local_scrub(LocalTurn& turn);
+  /// The held ledgers' verify, paced by ledger_verify_credit(); a complete pass rests a day.
   void ledger_verify(LocalTurn& turn);
-  // The heads' stages, as run_local_stages() has them, for an owner running them in its own
-  // pass. A failure is logged, as Macha's are; only a stop comes through.
+  /// The heads' stages, as run_local_stages() has them, for an owner running them in its own
+  /// pass. A failure is logged, as Macha's are; only a stop comes through. Head repair
+  /// re-anchors from a peer each accepted head this replica cannot replay; busy or not.
   void head_repair(LocalTurn& turn);
+  /// History truncation on each space, and the node-local spaces' upkeep; held while busy.
   void history_truncate(LocalTurn& turn);
-  // One turn of metadata repair on each space, first in Macha's pass.
+  /// One turn of metadata repair on each space, first in Macha's pass. Empty with
+  /// NodeOptions::heads off. Serialised with the thread's passes.
   std::vector<heads::RepairTurn> metadata_repair(std::stop_token stop = {});
 
-  // Takes `reload` now: a new backend is locked and opened, a removed one goes
-  // offline and its lock with it, a changed limit reopens one, and the cache
-  // follows at once. Throws NodeRefused, with nothing changed, for a v18 backend
-  // or a root another process holds. Serialised with the maintenance passes;
-  // not with a reader of options(), which it updates. Waits on the devices.
+  /// Takes `reload` now: a new backend is locked and opened, a removed one goes
+  /// offline and its lock with it, a changed limit reopens one, and the cache
+  /// follows at once. Throws NodeRefused, with nothing changed, for a v18 backend,
+  /// a backend named twice, a root another process holds, or the node not running.
+  /// A cache root another process holds turns the cache off instead. Serialised with
+  /// other reloads and with stop(), and runs beside the maintenance passes; not with a
+  /// reader of options(), which it updates. Waits on the devices.
   static constexpr dannan::sched::Waits reconfigure_waits = run_maintenance_waits;
+  /// Reloads, as reconfigure_waits says.
   void reconfigure(const NodeReload& reload);
 
-  // Publishes the node's figures to context.status() now (the names are
-  // listed in node.cpp, every one under "dagda."). Waits on the stores'
-  // locks only.
+  /// Publishes the node's figures to context.status() now (the names are
+  /// listed in node.cpp, every one under "dagda."). Waits on the stores'
+  /// locks only. Does nothing when the node is not running.
   void publish_status();
 
  private:

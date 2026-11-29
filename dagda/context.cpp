@@ -15,6 +15,7 @@
 #include <utility>
 
 #include "dagda/contract/stopping.h"
+#include "dagda/detail/deadline.h"
 #include "dagda/node.h"
 
 namespace dagda {
@@ -52,15 +53,15 @@ constexpr const char* node_stopping = "the node is stopping";
 template <class T>
 void run_on_spaces(Node& node, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(T)> done, T late, T refused,
                    std::function<T()> job) {
-  auto answered = std::make_shared<std::atomic<bool>>(false);
+  auto deadline_of = detail::Deadline::make();
   auto shared_done = std::make_shared<std::function<void(T)>>(std::move(done));
-  const auto answer = [answered, shared_done, executor](T value) {
-    if (answered->exchange(true)) return;
+  const auto answer = [deadline_of, shared_done, executor](T value) {
+    if (!deadline_of->answer()) return;
     boost::asio::post(executor, [shared_done, value = std::move(value)] { (*shared_done)(value); });
   };
   auto* spaces = node.spaces();
-  if (!spaces || !spaces->submit([answered, answer, job = std::move(job), refused, spaces] {
-        if (answered->load()) return;
+  if (!spaces || !spaces->submit([deadline_of, answer, job = std::move(job), refused, spaces] {
+        if (deadline_of->answered()) return;
         if (spaces->stopping()) {
           answer(refused);
           return;
@@ -70,7 +71,9 @@ void run_on_spaces(Node& node, std::chrono::milliseconds deadline, boost::asio::
     answer(std::move(refused));
     return;
   }
-  node.dannan().time().after(deadline, [answer, late = std::move(late)] { answer(late); });
+  // The deadline's wait has answered for itself when it runs: it posts `late` directly.
+  deadline_of->arm(node.dannan().time(), deadline,
+                   [shared_done, executor, late = std::move(late)] { boost::asio::post(executor, [shared_done, late] { (*shared_done)(late); }); });
 }
 
 std::optional<WriteEvidence> known(WriteEvidence evidence) {
@@ -193,18 +196,18 @@ void Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionCloc
   base.sought.erase(std::unique(base.sought.begin(), base.sought.end()), base.sought.end());
   // Whichever comes first, the delete's end or the deadline, answers; the
   // other is dropped.
-  auto answered = std::make_shared<std::atomic<bool>>(false);
+  auto deadline_of = detail::Deadline::make();
   auto shared_done = std::make_shared<RemoveDone>(std::move(done));
-  _node.dannan().time().after(deadline, [answered, shared_done, base, executor] {
-    if (answered->exchange(true)) return;
+  deadline_of->arm(_node.dannan().time(), deadline, [shared_done, base, executor] {
     auto evidence = base;
     evidence.why = "the deadline passed with the delete still running; it may yet land on some nodes, and deleting again is harmless";
     boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
   });
-  _node.store().remove(std::move(ids), std::move(observed), std::move(writer), deadline, std::move(executor), [answered, shared_done](RemoveEvidence evidence) {
-    if (answered->exchange(true)) return;
-    (*shared_done)(std::move(evidence));
-  });
+  _node.store().remove(std::move(ids), std::move(observed), std::move(writer), deadline, std::move(executor),
+                       [deadline_of, shared_done](RemoveEvidence evidence) {
+                         if (!deadline_of->answer()) return;
+                         (*shared_done)(std::move(evidence));
+                       });
 }
 
 RemoveEvidence Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline) {
@@ -225,23 +228,23 @@ void Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId
   base.sought = ids.size();
   // Whichever comes first, the claim's end or the deadline, answers; the
   // other is dropped.
-  auto answered = std::make_shared<std::atomic<bool>>(false);
+  auto deadline_of = detail::Deadline::make();
   auto shared_done = std::make_shared<Done>(std::move(done));
-  _node.dannan().time().after(deadline, [answered, shared_done, base, executor] {
-    if (answered->exchange(true)) return;
+  deadline_of->arm(_node.dannan().time(), deadline, [shared_done, base, executor] {
     auto evidence = base;
     evidence.why = "the deadline passed with the claim still running; it may yet land, and claiming again is harmless";
     boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
   });
-  _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, std::move(executor), [answered, shared_done, base](store::RetainOutcome outcome) {
-    if (answered->exchange(true)) return;
-    auto evidence = base;
-    evidence.finished = outcome.ran;
-    evidence.unheld = std::move(outcome.unheld);
-    evidence.held_here = outcome.held_here;
-    evidence.why = std::move(outcome.why);
-    (*shared_done)(std::move(evidence));
-  });
+  _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, std::move(executor),
+                       [deadline_of, shared_done, base](store::RetainOutcome outcome) {
+                         if (!deadline_of->answer()) return;
+                         auto evidence = base;
+                         evidence.finished = outcome.ran;
+                         evidence.unheld = std::move(outcome.unheld);
+                         evidence.held_here = outcome.held_here;
+                         evidence.why = std::move(outcome.why);
+                         (*shared_done)(std::move(evidence));
+                       });
 }
 
 ClaimEvidence Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer,
