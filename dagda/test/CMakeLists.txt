@@ -75,6 +75,7 @@ add_executable(dagda_tests
   node_maintenance_test.cpp
   node_seams_test.cpp
   node_test.cpp
+  sim_store_test.cpp
   store_control_fetch_test.cpp
   store_control_store_test.cpp
   store_data_work_test.cpp
