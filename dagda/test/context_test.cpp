@@ -482,5 +482,66 @@ TEST(Context, RegistersOpenCommitReadAndConflictOnATwoNodeCluster) {
   EXPECT_FALSE(none.why.empty());
 }
 
+// Get and list at a named head (Louhi, 2026-11-23: a host loads at one head and chains watch
+// notices on from it). A read names the head it was at; reads at that head keep answering
+// what it held after the space moves on, while the current view answers the new values; a
+// head this node does not hold answers unfinished, saying so.
+TEST(Context, RegistersReadAtANamedHeadWhileTheSpaceMovesOn) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto deadline = std::chrono::milliseconds(10000);
+  const auto bytes = [](std::string_view text) { return store::Bytes(text.begin(), text.end()); };
+
+  const auto opened = a.api().registers().open("test/registers-at", Context::Registers::defaults(), deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  const auto space = opened.space;
+  ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, deadline).view);
+
+  const auto first = a.api().registers().commit(space, {heads::RegisterOp::put("k", bytes("one")), heads::RegisterOp::put("p/1", bytes("x"))}, deadline);
+  ASSERT_TRUE(first.mutation.finished) << first.mutation.why;
+  const auto loaded = a.api().registers().get(space, "k", deadline);
+  ASSERT_TRUE(loaded.finished) << loaded.why;
+  ASSERT_TRUE(loaded.value);
+  EXPECT_EQ(loaded.value->value, bytes("one"));
+  const auto head = loaded.at;
+  const auto now = a.api().heads().current(space).view;
+  ASSERT_TRUE(now);
+  EXPECT_EQ(head, (heads::HeadIdentity{now->generation, now->hash})) << "a read names the head it was at";
+
+  const auto second = a.api().registers().commit(space, {heads::RegisterOp::put("k", bytes("two")), heads::RegisterOp::put("p/2", bytes("y"))}, deadline);
+  ASSERT_TRUE(second.mutation.finished) << second.mutation.why;
+
+  const auto current = a.api().registers().get(space, "k", deadline);
+  ASSERT_TRUE(current.finished) << current.why;
+  EXPECT_EQ(current.value->value, bytes("two"));
+  EXPECT_NE(current.at, head);
+
+  const auto then = a.api().registers().get_at(space, head, "k", deadline);
+  ASSERT_TRUE(then.finished) << then.why;
+  ASSERT_TRUE(then.value);
+  EXPECT_EQ(then.value->value, bytes("one"));
+  EXPECT_EQ(then.at, head);
+  EXPECT_FALSE(a.api().registers().get_at(space, head, "p/2", deadline).value) << "p/2 was written after the head";
+  const auto with_flag = a.api().registers().get_register_at(space, head, "k", deadline);
+  ASSERT_TRUE(with_flag.finished) << with_flag.why;
+  EXPECT_EQ(with_flag.value->value, bytes("one"));
+
+  const auto listed = a.api().registers().list_at(space, head, "p/", {}, 100, deadline);
+  ASSERT_TRUE(listed.finished) << listed.why;
+  ASSERT_EQ(listed.page.items.size(), 1u);
+  EXPECT_EQ(listed.page.items[0].first, "p/1");
+  EXPECT_EQ(listed.at, head);
+  EXPECT_EQ(a.api().registers().list(space, "p/", {}, 100, deadline).page.items.size(), 2u);
+
+  heads::HeadIdentity never;
+  never.generation = head.generation + 1000;
+  never.hash.bytes.fill(0x5a);
+  const auto missing = a.api().registers().get_at(space, never, "k", deadline);
+  EXPECT_FALSE(missing.finished);
+  EXPECT_FALSE(missing.why.empty());
+}
+
 }  // namespace
 }  // namespace dagda
