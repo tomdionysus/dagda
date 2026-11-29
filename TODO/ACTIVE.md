@@ -56,7 +56,10 @@ on the Pis unless the board says so (`claims_list`).
 3. **After 0.5.0, in order** (changed 2026-11-24: caught-up before the AcceptorStore):
    - **the caught-up signal**: per space, a query and a notice, three-valued (caught up, behind, alone), peers' heads
      from a survey of the peers holding the space. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
-     sessions (CONNACK, retained reads) and Louhi;
+     sessions (CONNACK, retained reads) and Louhi. **Ilmarinen requires it before it releases fetch** (the maintainer,
+     2026-11-29), and depends on it staying **per space**: its repositories live in K tree-shaped shard spaces
+     (`ilmarinen.repos.<n>`, K fixed at init, default 16, majority commits), and a fetch is gated on its shard alone.
+     Likewise the replicas policy (D1/D2) must place per space: a shard is Ilmarinen's unit of placement;
    - **the durable AcceptorStore**, beside Dannan's `agree::MemoryStore` under its interface. It has slack (Kvasir has
      weeks of ready work, and its step 4 also waits on Dannan 0.14.0). **Send Kvasir the design early**, before it is
      built;
