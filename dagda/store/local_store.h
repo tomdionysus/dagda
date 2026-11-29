@@ -114,6 +114,11 @@ struct LocalStoreOptions {
   }
 };
 
+// Refuses packing options that do not hold together (requirement S3) or that
+// would write a record the pack format cannot read back: a threshold past the
+// pack payload limit (local_format.h). Throws std::invalid_argument naming it.
+void check_pack_options(size_t pack_threshold, size_t pack_target_size);
+
 // The node's one ledger cache, divided among the ledgers as Macha divides
 // storage.ledger_cache (cluster/local_state.cpp:29-50): three eighths to the
 // claims (both classes), a quarter to the namespace's reference counts, a

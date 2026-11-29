@@ -282,7 +282,12 @@ struct DistributedStoreOptions {
   size_t write_copies = 2;
   // Nodes a CONTROL claim is sought on.
   size_t metadata_write_copies = 2;
+  // The node's one extent figure: repair and the server take it from here. At most
+  // message::max_object_bytes, the largest object the wire carries.
   size_t extent_size = 16 * 1024 * 1024;
+  // The ids one retain_objects carries; a larger claim goes in batches. At most
+  // message::max_retain_batch, which every peer refuses past; lowered only by a test.
+  size_t retain_batch = message::max_retain_batch;
   // A peer whose put has moved no byte for this long is spilled past.
   std::chrono::milliseconds write_stall{2500};
   // The bound on a peer's put or fetch (Dannan's CallWatch): one that has sent no
@@ -803,8 +808,10 @@ class DistributedStore final : public ControlObjectSource {
   void queue_prompt_replication(const ObjectId& id);
   void prompt_replication_loop(std::stop_token stop);
 
+  // True when every id is claimed on `target`. A peer is sent retain_batch ids a
+  // message; `claimed`, when given, gathers the ids of every batch it acknowledged.
   bool retain_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids,
-                 const contract::RetentionDot& dot, const message::WritePrincipal& writer);
+                 const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr);
   bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out);
   std::map<ObjectId, std::vector<dannan::membership::NodeRecord>> select_present_batched(
       const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor);

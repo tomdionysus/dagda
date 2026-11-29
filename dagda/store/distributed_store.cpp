@@ -746,6 +746,14 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _repair(std::make_unique<RepairState>()),
       _shared(std::make_shared<Shared>()) {
   if (!_options.replication) throw std::invalid_argument("the store needs at least one replica");
+  // Refused here, loudly: an extent past what the wire carries is written and never
+  // copied, and a claim past what a peer takes is refused by every peer.
+  if (!_options.extent_size || _options.extent_size > message::max_object_bytes)
+    throw std::invalid_argument("extent_size " + std::to_string(_options.extent_size) + " must be non-zero and at most the wire's max_object_bytes of " +
+                                std::to_string(message::max_object_bytes) + " (store/messages.h)");
+  if (!_options.retain_batch || _options.retain_batch > message::max_retain_batch)
+    throw std::invalid_argument("retain_batch " + std::to_string(_options.retain_batch) + " must be non-zero and at most the wire's max_retain_batch of " +
+                                std::to_string(message::max_retain_batch) + " (store/messages.h)");
   _repair->teach = [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); };
   {
     WriteLock lock(_shared->alive);
@@ -2733,7 +2741,7 @@ std::map<ObjectId, std::vector<NodeRecord>> DistributedStore::select_present_bat
 }
 
 bool DistributedStore::retain_on(const NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& input,
-                                 const contract::RetentionDot& dot, const message::WritePrincipal& writer) {
+                                 const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed) {
   if (input.empty()) return true;
   auto ids = input;
   std::sort(ids.begin(), ids.end());
@@ -2758,13 +2766,21 @@ bool DistributedStore::retain_on(const NodeRecord& target, contract::RetentionCl
       _claims.retain_batch(object_class, std::vector<ObjectId>(part.begin(), part.end()), dot);
       return true;
     };
-    return _data.claim_locks().in_batches(ids, claim);
+    if (!_data.claim_locks().in_batches(ids, claim)) return false;
+    if (claimed) claimed->insert(claimed->end(), ids.begin(), ids.end());
+    return true;
   }
-  const auto outcome = _context.routes().call_and_wait(target, message::retain_objects, message::encode_retain({object_class, dot, ids, writer}),
-                                                       FrameType::loader, _options.control_call);
-  if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
-    _logger.debug("retention claim peer=" + target.host + " error=" + outcome_text(outcome));
-    return false;
+  // A peer refuses more than max_retain_batch ids in one message.
+  for (size_t offset = 0; offset < ids.size(); offset += _options.retain_batch) {
+    const auto end = std::min(ids.size(), offset + _options.retain_batch);
+    std::vector<ObjectId> batch(ids.begin() + static_cast<std::ptrdiff_t>(offset), ids.begin() + static_cast<std::ptrdiff_t>(end));
+    const auto outcome = _context.routes().call_and_wait(target, message::retain_objects, message::encode_retain({object_class, dot, batch, writer}),
+                                                         FrameType::loader, _options.control_call);
+    if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
+      _logger.debug("retention claim peer=" + target.host + " ids=" + std::to_string(batch.size()) + " error=" + outcome_text(outcome));
+      return false;
+    }
+    if (claimed) claimed->insert(claimed->end(), batch.begin(), batch.end());
   }
   return true;
 }
@@ -2837,16 +2853,19 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
   // One claim per selected node, all at once: claims are independent, so a claim costs
   // the slowest holder, not their sum (Macha's std::async a node, distributed_store.cpp
   // :924-954 at f0597a4). The futures join before anything they read goes.
+  // A node's claim may go in several messages: the ids of each one acknowledged count,
+  // whether or not a later one failed.
   std::map<ObjectId, std::set<NodeId>> claimed;
-  std::vector<std::pair<NodeId, std::future<bool>>> running;
+  std::vector<std::pair<NodeId, std::future<std::vector<ObjectId>>>> running;
   running.reserve(batches.size());
   for (const auto& [node, batch] : batches)
     running.emplace_back(node, std::async(std::launch::async, [this, &target = node_info.at(node), &batch, &dot, &writer] {
-                           return retain_on(target, contract::RetentionClass::data, batch, dot, writer);
+                           std::vector<ObjectId> acknowledged;
+                           (void)retain_on(target, contract::RetentionClass::data, batch, dot, writer, &acknowledged);
+                           return acknowledged;
                          }));
   for (auto& [node, done] : running)
-    if (done.get())
-      for (const auto& id : batches.at(node)) claimed[id].insert(node);
+    for (const auto& id : done.get()) claimed[id].insert(node);
 
   // Where a slow claim spends its time, as Macha's says (distributed_store.cpp:878-895
   // at 98b816d): the presence scan, objects placed again, per-object fallbacks.

@@ -7,7 +7,9 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <list>
 #include <map>
 #include <optional>
 #include <string>
@@ -35,12 +37,23 @@ struct FenceDecision {
 // receiver holds (none: anything is admitted).
 FenceDecision fence(const std::optional<Lease>& known, uint64_t epoch);
 
+struct EpochFenceOptions {
+  // The lease names kept: names can come from peers, so past this the least
+  // recently admitted or observed is forgotten. Non-zero.
+  size_t max_names = 1 << 20;
+};
+
 // A receiver's fence over many leases: the highest epoch it has admitted or
 // seen in a record, per lease name. It forgets on restart; a receiver that
-// restarts raises it again from the records it holds (observe). Thread-safe;
-// waits on nothing.
+// restarts raises it again from the records it holds (observe). A name evicted
+// past the bound is forgotten the same way, as a restart forgets it.
+// Thread-safe; waits on nothing.
 class EpochFence {
  public:
+  EpochFence() = default;
+  // Throws std::invalid_argument for a zero bound.
+  explicit EpochFence(EpochFenceOptions options);
+
   // Admits an action under `epoch` unless a higher one is known; an admitted
   // epoch raises the floor.
   FenceDecision admit(const std::string& name, uint64_t epoch);
@@ -49,10 +62,23 @@ class EpochFence {
   void observe(const std::string& name, const Lease& lease);
   // The floor: empty for a lease nothing is known of.
   std::optional<uint64_t> highest(const std::string& name) const;
+  // The names kept, at most the bound.
+  size_t size() const;
 
  private:
+  struct Entry {
+    uint64_t highest = 0;
+    std::list<std::string>::iterator recent;
+  };
+
+  // The entry for `name`, made the most recent, evicting the least recent past the bound.
+  Entry& touch_locked(const std::string& name) DANNAN_REQUIRES(_mutex);
+
+  const size_t _max_names = EpochFenceOptions{}.max_names;
   mutable dannan::contract::Mutex _mutex;
-  std::map<std::string, uint64_t, std::less<>> _highest DANNAN_GUARDED_BY(_mutex);
+  std::map<std::string, Entry, std::less<>> _highest DANNAN_GUARDED_BY(_mutex);
+  // Most recent first.
+  std::list<std::string> _recent DANNAN_GUARDED_BY(_mutex);
 };
 
 }  // namespace dagda::lease

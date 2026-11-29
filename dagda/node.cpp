@@ -481,15 +481,25 @@ void Node::open() {
     _local_cpu.emplace(_options.maintenance.cpu);
     _gates = std::make_unique<MaintenanceGates>(_options.repair.foreground_quiet);
     // The scrub's next campaign: kept across a restart, and from a date
-    // Macha's maintenance left. A schedule that cannot be read starts afresh.
+    // Macha's maintenance left. A schedule that cannot be read starts afresh;
+    // one past a whole interval from now is damage, capped so the scrub is not
+    // stopped by it.
     {
+      const uint64_t latest = pass_wall().unix_ms() + static_cast<uint64_t>(std::max<int64_t>(1, _options.maintenance.scrub_interval.count()));
       std::ifstream in(_options.state / "maintenance" / "scrub.next");
       uint64_t due = 0;
-      if (in >> due && due) _scrub_due_unix_ms = due;
-    }
-    if (!_scrub_due_unix_ms) {
-      _scrub_due_unix_ms = pass_wall().unix_ms() + static_cast<uint64_t>(std::max<int64_t>(1, _options.maintenance.scrub_interval.count()));
-      persist_scrub_due();
+      if (in >> due && due) {
+        _scrub_due_unix_ms = due;
+        if (due > latest) {
+          _logger.warn("scrub schedule " + std::to_string(due) + " is past one interval from now; capped at " + std::to_string(latest));
+          _scrub_due_unix_ms = latest;
+          persist_scrub_due();
+        }
+      }
+      if (!_scrub_due_unix_ms) {
+        _scrub_due_unix_ms = latest;
+        persist_scrub_due();
+      }
     }
     dannan::contract::Lock figures(_gc_figures_mutex);
     _local_figures.scrub_due_unix_ms = _scrub_due_unix_ms;
