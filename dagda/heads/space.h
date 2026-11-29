@@ -357,6 +357,23 @@ struct SpaceSpec {
   /// The advert of the write copies, under a name of the owner's. Empty: Dagda's own, named
   /// by the space's id.
   std::string write_copies_advert;
+  /// A commit here is acknowledged only once a majority of the active nodes hold it (the
+  /// maintainer, 2026-11-29: "Majority, opt-in"). mutate() then offers the new head to the
+  /// active peers in turn until a majority, this node counted, store and accept it, and throws
+  /// CommitNotReplicated if they do not; the commit stands here all the same, owed to the rest.
+  /// Off: a commit is acknowledged once this node holds it, the further copies best effort.
+  /// A node alone is its own majority; two nodes need both. For a record that must outlive
+  /// the node that wrote it: a lease, a ref a client was told is pushed.
+  bool majority = false;
+};
+
+/// A commit that stands on this node but did not reach a majority of the active nodes
+/// (SpaceSpec::majority, Space::confirm_majority): it is not lost, and the replicator still
+/// owes it to the peers, but it may not yet outlive this node. Asking again confirms it.
+class CommitNotReplicated final : public std::runtime_error {
+ public:
+  /// Says how many held it of how many were needed.
+  using std::runtime_error::runtime_error;
 };
 
 /// What a space runs on. The node fills this; a test may hold any part.
@@ -398,6 +415,10 @@ struct SpaceServices {
   /// Why this node may not write the space now, as every replica that counts checks its
   /// writer before storing (H29). None: it may.
   std::function<std::optional<std::string>()> scope_refusal;
+  /// Offers `record`, accepted here, to the active peers in turn until a majority of the active
+  /// nodes, this one counted, hold it, and answers how many held it and how many were active.
+  /// None: this node alone, one of one.
+  std::function<std::pair<size_t, size_t>(const Record& record)> confirm;
 };
 
 /// One head space on this node: Macha's MetadataManager at 9a08846 as far as one node
@@ -533,6 +554,18 @@ class Space {
   CommitOutcome mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries = default_retries,
                        std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
 
+  /// Acknowledges `record`, a head accepted here, only once a majority of the active nodes,
+  /// this one counted, hold it: offers it to the active peers in turn until they do, and
+  /// answers how many held it. What a space with SpaceSpec::majority does after every
+  /// commit, and what any owner may ask of one commit of its own. Throws
+  /// CommitNotReplicated, saying how many held it of how many were needed, when the peers
+  /// present cannot make a majority; the record stands here regardless, owed to the rest.
+  /// Waits on the network, each peer's call bounded by the exchange's call deadline.
+  size_t confirm_majority(const Record& record);
+  /// The same for this node's committed head: what a caller whose mutation changed nothing
+  /// confirms, the head that already holds its change.
+  size_t confirm_majority();
+
   /// Of several heads, the one carrying the most of what this node authored: by its
   /// current author id first, then each earlier one, and the lower hash on a tie (R4).
   Record own_head(const std::vector<Record>& heads) const;
@@ -661,6 +694,8 @@ class Space {
   Record maybe_reconfigure(const Record& initial);
   CommitOutcome commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
                             bool supplied);
+  // `outcome`, once a majority hold its head when the spec asks for one.
+  CommitOutcome confirmed(CommitOutcome outcome);
   CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
                      const TreePause& pause);
   void accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body);
