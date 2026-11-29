@@ -8,6 +8,7 @@
 #pragma once
 
 #include <atomic>
+#include <boost/asio/strand.hpp>
 #include <chrono>
 #include <functional>
 #include <memory>
@@ -17,6 +18,14 @@
 #include "dannan/contract/time_wait.h"
 
 namespace dagda::detail {
+
+// A TimeWait on the node's clock, `fn` at `after` from now, on a strand of the node's executor of
+// its own. Dannan 0.12's TimeWait orders its own handlers only on a strand: its poll() makes its
+// timer while cancel()'s handler reads it, and on an io context of several threads, as a node's
+// can be, the two ran at once (TSan, 0.5.0's CI). Waits on nothing.
+inline std::shared_ptr<dannan::contract::TimeWait> start_wait(dannan::Time& time, std::chrono::milliseconds after, std::function<void()> fn) {
+  return dannan::contract::TimeWait::start(boost::asio::make_strand(time.executor()), time.source(), time.source().now() + after, std::move(fn));
+}
 
 // A deadline on the node's clock for one asynchronous call: whichever comes first, the call's
 // answer or the deadline, answers, and the other is dropped. The wait is cancelled the moment
@@ -30,10 +39,9 @@ class Deadline : public std::enable_shared_from_this<Deadline> {
   // Starts the wait: `late` runs once, on the node's executor, at `deadline` from now, unless the
   // call answered first.
   void arm(dannan::Time& time, std::chrono::milliseconds deadline, std::function<void()> late) {
-    auto wait =
-        dannan::contract::TimeWait::start(time.executor(), time.source(), time.source().now() + deadline, [self = shared_from_this(), late = std::move(late)] {
-          if (self->answer()) late();
-        });
+    auto wait = start_wait(time, deadline, [self = shared_from_this(), late = std::move(late)] {
+      if (self->answer()) late();
+    });
     dannan::contract::Lock lock(_mutex);
     if (_answered.load())
       wait->cancel();

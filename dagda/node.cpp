@@ -20,6 +20,7 @@
 
 #include "dagda/context.h"
 #include "dagda/contract/stopping.h"
+#include "dagda/detail/deadline.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/ledger/node_horizon_builder.h"
 #include "dagda/store/messages.h"
@@ -86,8 +87,7 @@ struct Node::StatusTimer {
   // runs its function inline, so it is started under the mutex.
   void arm(const std::shared_ptr<StatusTimer>& self) DANNAN_REQUIRES(mutex) {
     std::weak_ptr<StatusTimer> weak = self;
-    auto& time = node->_context.time();
-    wait = dannan::contract::TimeWait::start(time.executor(), time.source(), time.source().now() + node->_options.status_interval, [weak] {
+    wait = detail::start_wait(node->_context.time(), node->_options.status_interval, [weak] {
       const auto held = weak.lock();
       if (!held) return;
       dannan::contract::Lock lock(held->mutex);
