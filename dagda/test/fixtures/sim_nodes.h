@@ -7,12 +7,17 @@
 
 #pragma once
 
+#include <atomic>
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +30,7 @@
 #include "dannan/identity/node_identity.h"
 #include "dannan/identity/secure_memory.h"
 #include "dannan/identity/signing.h"
+#include "dannan/net/transport.h"
 #include "dannan/test/fixtures/sim/nodes.h"
 
 namespace dagda::test {
@@ -55,6 +61,117 @@ bool run_paced(dannan::test::sim::World& world, Done&& done, std::chrono::millis
     }
   }
 }
+
+/// A simulated node's transport, bound to the world's thread. The world is single-threaded: its
+/// queue of events and its network's draws are touched only by the thread that steps it. Dagda's
+/// own threads (the head replicator, the spaces', the worker pools) call the network too, so each
+/// call, send and broadcast made on another thread is posted to the world's io (Asio's post is
+/// thread-safe) and runs there inside a step; one made on the world's thread goes straight through.
+/// A posted call answers through its completion as any call does, the handle returned being a
+/// fresh one; a posted send answers true and a posted broadcast 0, since what they would have
+/// found is the world's to say. The queries read the transport as they are asked, on any thread,
+/// as the stores' own threads ask them; they stay racy until Dagda's threads run on the world's
+/// schedule (later work). The rest goes straight through: start and stop are the node's, on the
+/// world's thread.
+class WorldBoundTransport final : public dannan::net::Transport {
+ public:
+  /// `inner` is the world's transport for the node; `io` the world's; `world_thread` the thread
+  /// that steps it.
+  WorldBoundTransport(std::shared_ptr<dannan::net::Transport> inner, boost::asio::io_context& io, std::thread::id world_thread)
+      : _inner(std::move(inner)), _io(io), _world_thread(world_thread) {}
+
+  /// Straight through.
+  void listen() override { _inner->listen(); }
+  /// Straight through.
+  void start() override { _inner->start(); }
+  /// Straight through.
+  uint16_t bound_port() const override { return _inner->bound_port(); }
+  /// Straight through.
+  void stop_serving() override { _inner->stop_serving(); }
+  /// Straight through.
+  void stop_calling() override { _inner->stop_calling(); }
+
+  /// The call, on the world's thread: at once there, posted from any other.
+  std::shared_ptr<dannan::net::CallHandle> call(const dannan::membership::NodeRecord& peer, dannan::net::MessageType type, dannan::net::Bytes payload,
+                                                dannan::sched::FrameType frame, boost::asio::any_io_executor executor, dannan::net::Client::Done done,
+                                                dannan::net::CallWatch watch = {}) override {
+    if (on_world()) return _inner->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch);
+    boost::asio::post(_io, [inner = _inner, peer, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
+                            watch]() mutable { (void)inner->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
+    return std::make_shared<dannan::net::CallHandle>();
+  }
+  /// The call to an endpoint, as the other.
+  std::shared_ptr<dannan::net::CallHandle> call(const dannan::net::Endpoint& endpoint, dannan::net::MessageType type, dannan::net::Bytes payload,
+                                                dannan::sched::FrameType frame, boost::asio::any_io_executor executor, dannan::net::Client::Done done,
+                                                dannan::net::CallWatch watch = {}) override {
+    if (on_world()) return _inner->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(done), watch);
+    boost::asio::post(_io, [inner = _inner, endpoint, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
+                            watch]() mutable { (void)inner->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
+    return std::make_shared<dannan::net::CallHandle>();
+  }
+  /// The send: at once on the world's thread; posted from any other, answering true.
+  bool send(const dannan::identity::NodeId& peer, dannan::net::Lane lane, const dannan::net::Message& message, dannan::sched::FrameType frame,
+            bool best_effort = false) override {
+    if (on_world()) return _inner->send(peer, lane, message, frame, best_effort);
+    boost::asio::post(_io, [inner = _inner, peer, lane, message, frame, best_effort] { (void)inner->send(peer, lane, message, frame, best_effort); });
+    return true;
+  }
+  /// The broadcast: at once on the world's thread; posted from any other, answering 0.
+  size_t broadcast(const dannan::net::Message& message) override {
+    if (on_world()) return _inner->broadcast(message);
+    boost::asio::post(_io, [inner = _inner, message] { (void)inner->broadcast(message); });
+    return 0;
+  }
+  /// As broadcast().
+  size_t broadcast_best_effort(const dannan::net::Message& message, dannan::sched::FrameType frame) override {
+    if (on_world()) return _inner->broadcast_best_effort(message, frame);
+    boost::asio::post(_io, [inner = _inner, message, frame] { (void)inner->broadcast_best_effort(message, frame); });
+    return 0;
+  }
+  /// As broadcast().
+  size_t broadcast_notify(const dannan::net::Message& message, dannan::sched::FrameType frame) override {
+    if (on_world()) return _inner->broadcast_notify(message, frame);
+    boost::asio::post(_io, [inner = _inner, message, frame] { (void)inner->broadcast_notify(message, frame); });
+    return 0;
+  }
+
+  /// Straight through.
+  bool has_route(const dannan::identity::NodeId& peer, dannan::net::Lane lane) const override { return _inner->has_route(peer, lane); }
+  /// On the world's thread: at once there, posted from any other.
+  void close_route(const dannan::identity::NodeId& peer, dannan::net::Lane lane, const std::string& why) override {
+    if (on_world()) return _inner->close_route(peer, lane, why);
+    boost::asio::post(_io, [inner = _inner, peer, lane, why] { inner->close_route(peer, lane, why); });
+  }
+  /// Straight through.
+  void note_peer(const dannan::membership::NodeRecord& peer) override { _inner->note_peer(peer); }
+  /// Straight through.
+  void set_maintained_peers(std::function<std::vector<dannan::membership::NodeRecord>()> peers) override { _inner->set_maintained_peers(std::move(peers)); }
+  /// Straight through.
+  void invalidate_identity_association(const dannan::membership::IdentityReset& reset) override { _inner->invalidate_identity_association(reset); }
+
+  /// Straight through.
+  dannan::net::ClientStats stats() const override { return _inner->stats(); }
+  /// Straight through.
+  dannan::net::WorkStats work_stats() const override { return _inner->work_stats(); }
+  /// Straight through.
+  std::optional<std::chrono::milliseconds> peer_latency(const dannan::identity::NodeId& peer) const override { return _inner->peer_latency(peer); }
+  /// Straight through.
+  std::map<dannan::identity::NodeId, std::chrono::milliseconds> peer_latencies() const override { return _inner->peer_latencies(); }
+  /// Straight through.
+  std::optional<dannan::net::Purpose> path_of(const dannan::identity::NodeId& peer, dannan::net::Lane lane) const override {
+    return _inner->path_of(peer, lane);
+  }
+  /// Straight through.
+  size_t release_stalled(const std::optional<dannan::identity::NodeId>& peer) override { return _inner->release_stalled(peer); }
+  /// Straight through.
+  size_t stalled() const override { return _inner->stalled(); }
+
+ private:
+  bool on_world() const noexcept { return std::this_thread::get_id() == _world_thread; }
+  const std::shared_ptr<dannan::net::Transport> _inner;
+  boost::asio::io_context& _io;
+  const std::thread::id _world_thread;
+};
 
 /// What SimStore opens each store with. Every store also has heads on, the known-answer storage
 /// key, and an exchange `dead_after` of 2 s; `configure` may change any of it.
@@ -181,6 +298,24 @@ class SimStore {
       config.ca_certificate = ca.certificate();
       config.certificate = ca.issue(nodes.id(i), public_key, ++serial, config.wall->unix_ms() - 1000);
       config.use_cluster_key = true;
+      bind_to_world(config);
+    }
+
+    // The node's schedule and transport, bound to the world's thread (WorldBoundTransport): a
+    // timer booked or a message sent from one of Dagda's own threads is posted to the world's io
+    // and made there, inside a step, never while the world's thread steps.
+    void bind_to_world(dannan::NodeConfig& config) {
+      auto& io = nodes.network().world().io;
+      const auto thread = world_thread;
+      if (auto schedule = config.schedule)
+        config.schedule = [&io, thread, schedule](std::chrono::milliseconds after, std::function<void()> task) {
+          if (std::this_thread::get_id() == thread) return schedule(after, std::move(task));
+          boost::asio::post(io, [schedule, after, task = std::move(task)]() mutable { schedule(after, std::move(task)); });
+        };
+      if (auto transport = config.transport)
+        config.transport = [&io, thread, transport](dannan::net::TransportHooks hooks) -> std::shared_ptr<dannan::net::Transport> {
+          return std::make_shared<WorldBoundTransport>(transport(std::move(hooks)), io, thread);
+        };
     }
 
     NodeOptions node_options(size_t i) {
@@ -211,14 +346,25 @@ class SimStore {
       stores.at(i)->open_store();
     }
 
+    // A store's stop joins its own threads, and one of them may be waiting on a call only the
+    // world can answer. So the stop runs on a thread of its own while this one, the world's,
+    // keeps stepping (paced, as run_paced does) until it ends.
     void close(size_t i) {
       if (i >= stores.size() || !stores[i]) return;
-      stores[i]->stop();
+      std::atomic<bool> stopped{false};
+      std::thread stopper([&] {
+        stores[i]->stop();
+        stopped = true;
+      });
+      (void)run_paced(nodes.network().world(), [&] { return stopped.load(); }, std::chrono::minutes(10));
+      stopper.join();
       stores[i].reset();
     }
 
     dannan::test::sim::SimNodes& nodes;
     Options options;
+    // The thread that steps the world: the test's, which makes the fixture.
+    const std::thread::id world_thread = std::this_thread::get_id();
     dannan::identity::CertificateAuthority ca = authority();
     uint64_t serial = 0;
     std::vector<std::filesystem::path> paths;
