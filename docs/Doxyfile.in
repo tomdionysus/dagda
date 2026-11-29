@@ -40,7 +40,7 @@ MACRO_EXPANSION        = YES
 EXPAND_ONLY_PREDEF     = NO
 SEARCH_INCLUDES        = YES
 # Dannan's thread-safety annotations read as a compiler other than clang reads them: nothing.
-INCLUDE_PATH           = @PROJECT_SOURCE_DIR@ @PROJECT_BINARY_DIR@/generated
+INCLUDE_PATH           = @PROJECT_SOURCE_DIR@ @PROJECT_BINARY_DIR@/generated @DAGDA_DOC_DANNAN_INCLUDES@
 QUIET                  = YES
 WARNINGS               = YES
 WARN_IF_UNDOCUMENTED   = YES

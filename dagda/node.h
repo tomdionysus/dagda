@@ -134,7 +134,7 @@ struct MaintenanceOptions {
   /// Of that, the scrub's; zero: no scrub.
   double scrub_fraction = 0.02;
   /// A full scrub's period. The next due date is kept at
-  /// <state>/maintenance/scrub.next, Macha's file, so neither a restart nor the
+  /// `<state>/maintenance/scrub.next`, Macha's file, so neither a restart nor the
   /// migration postpones it.
   std::chrono::milliseconds scrub_interval{std::chrono::hours(24 * 30)};
   /// The rest of the process's CPU, as a fraction of one core, above which the

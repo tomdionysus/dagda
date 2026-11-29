@@ -37,6 +37,10 @@ foreach(guide ${DAGDA_DOC_GUIDES})
   list(APPEND inputs "${CMAKE_CURRENT_SOURCE_DIR}/${guide}")
 endforeach()
 list(JOIN inputs " " DAGDA_DOC_INPUT)
+# Dannan's headers, so its macros (the thread-safety annotations) expand as a compiler other than
+# clang reads them: to nothing.
+get_target_property(dannan_includes dannan::dannan INTERFACE_INCLUDE_DIRECTORIES)
+list(JOIN dannan_includes " " DAGDA_DOC_DANNAN_INCLUDES)
 set(DAGDA_DOC_OUTPUT "${PROJECT_BINARY_DIR}/docs")
 configure_file(Doxyfile.in "${PROJECT_BINARY_DIR}/Doxyfile" @ONLY)
 
