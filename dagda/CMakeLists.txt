@@ -101,13 +101,13 @@ target_link_libraries(dagda
 # ABI yet, so a host built against one refuses to load another.
 set_target_properties(dagda PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION} EXPORT_NAME dagda)
 
-# The in-process cluster (Cluster, ClusterNode, stepped time, heads on) and the
-# neutral owner, for Lugh's and Lir's multi-node tests, so they keep no fixture of
+# The in-process cluster (Cluster, ClusterNode, stepped time, heads on), a store on each
+# of Dannan's simulated nodes (SimStore, sim_nodes.h) and the neutral owner, for Lugh's and Lir's multi-node tests, so they keep no fixture of
 # their own (the three-systems design, "The fixture"; rule 3). Header-only, as
 # Dannan's fixtures are: dagda::test_fixtures brings dagda::dagda, and the consumer
 # links its own GoogleTest and names its DANNAN_TEST_TEMP_ROOT. Macha's fixtures and
 # the cases' own helpers stay in the tree.
-set(DAGDA_INSTALLED_FIXTURES cluster.h heads.h heads_merge.h heads_space.h ledger.h store.h tree.h)
+set(DAGDA_INSTALLED_FIXTURES cluster.h heads.h heads_merge.h heads_space.h ledger.h sim_nodes.h store.h tree.h)
 add_library(dagda_test_fixtures_installed INTERFACE)
 target_link_libraries(dagda_test_fixtures_installed INTERFACE dagda)
 set_target_properties(dagda_test_fixtures_installed PROPERTIES EXPORT_NAME test_fixtures)
