@@ -45,9 +45,11 @@ add_executable(dagda_tests
   heads_watch_test.cpp
   lease_claimed_collection_test.cpp
   lease_fence_test.cpp
+  lease_heads_test.cpp
   lease_keeper_test.cpp
   lease_lease_test.cpp
   lease_membership_test.cpp
+  lease_space_test.cpp
   ledger_availability_test.cpp
   ledger_claim_walk_test.cpp
   ledger_collector_test.cpp
