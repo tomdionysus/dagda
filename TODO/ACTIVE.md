@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-11-24. `COMPLETED.md` is the record.
+Last updated: 2026-11-29. `COMPLETED.md` is the record.
 
 ## Start here (a fresh session)
 
@@ -19,14 +19,11 @@ on the Pis unless the board says so (`claims_list`).
 - **0.4.0, tagged 2026-11-23** (main `e90b0ba`, on Dannan 0.11.1): the glibc retention fixed through Dannan's buffer
   pool, repair's window under the pool's bound. Debs for arm64 and amd64 published by the maintainer. Macha keys on it
   by version; the cutover is the Macha session's and not Dagda's concern (the maintainer, 2026-11-20).
-- **develop** (`17cf79f`, pushed to `6a80a9a`; the Boost entry local): D6 public (`00e0a9f`: the register map's hlc
-  stamp admitted at acceptance, `Context::registers()`, contract version 3), and the repair flake fixed (`a5b5f35`:
-  the converge bound, not a repair fault; each node's first pass runs the held ledgers' verify, about ten seconds a
-  node under ASan).
-- **`feature/d5-leases`** (`02a9e7a`, local): the repin onto Dannan 0.12.0 (`6cacf88`) and D5, leases in head spaces
-  one per scope, merged by the lease order (`lease/lease_space.*`, `lease/head_records.*`). Plain gate on 0.12.0:
-  1221 passed, 3 skipped, 0 failed (1224 ran, D6's 1215 plus D5's 9). ASan and TSan next; then squashed onto develop.
-  Open in its design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
+- **0.5.0 is ready to tag on develop** (`88b2c2d`, local, pushed to `6a80a9a`; on Dannan 0.12.1): D6 public, D5
+  head-backed leases in one space every node opens, majority commits, reads at a named head, the SimNodes fixture,
+  the docs gate, the version and CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Waiting on the
+  maintainer's push and word to tag.
+- Open in D5's design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
   until a release call is offered.
 
 ## Next (in order)

@@ -3,6 +3,40 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-11-29: 0.5.0 ready to tag (develop `88b2c2d`, on Dannan 0.12.1)
+
+Squashed onto develop per feature (`4844181`..`88b2c2d`): D5 head-backed leases; reads at a named head (Louhi);
+the SimNodes fixture (Lir); the docs gate (Doxygen with warnings as errors, guides, examples run by the tests);
+majority commits (`SpaceSpec::majority`, the maintainer's ruling 2026-11-29, "Majority, opt-in"); the lease space
+opened by every node at start, a claim taken only once a majority holds it; the 0.12.1 pin; the version and
+CHANGELOG. D6 (the register map, `Context::registers()`, contract version 3) was on develop before (`00e0a9f`).
+
+Found on the way, each with a case:
+- The fenced-write example found a takeover at the dead holder's own epoch: a space per scope was held only by
+  the nodes that used it, and a commit was acknowledged with its own node's copy alone. Fixed by one lease space
+  every node opens and majority commits (`LeaseHeads.ATakeoverOnANodeThatNeverReadTheRecordStillRaisesTheEpoch`,
+  `LeaseHeads.AClaimNoMajorityHoldsIsNotTakenUntilOneDoes`).
+- TSan: deadline waits and the status timer outlived the node's clock through Dannan 0.12's `Time::after`, which
+  cancels nothing (told to Dannan); both now hold their `TimeWait` and cancel it. A node built in one part
+  announced the lease space through Dannan's channels while its Dannan node was starting; the space now opens on
+  the constructing thread and converges on its first read.
+- The SimNodes fixture crashed (a double free in `World::after`): Dagda's threads called the world's
+  single-threaded schedule and transport. The fixture binds them to the world's thread
+  (`WorldBoundTransport`), and stops a store while the world steps (teardown had waited out a call's bound:
+  the simulated example went from 376 s to 1 s).
+- The repair flake (`StoreRepair.RepairConvergesAfterAPartitionHeals`) was the held ledgers' verify in each
+  node's first pass under ASan, not repair: the converge bound is 90 s (`a5b5f35`).
+
+Gates on the stack (Dannan 0.12.1, built from the tag beside each):
+- plain (saturn): 1234 ran, 1231 passed, 3 skipped, 0 failed;
+- ASan (saturn): 1234 ran, 1231 passed, 3 skipped, no report;
+- TSan (jupiter, clang 19): 1232 ran, 1229 passed, 3 skipped, and the two deadlock-detector cases 2 of 2, no
+  report after the fixes (the status timer's last form checked on the 101 cases it touches);
+- docs: Doxygen clean.
+Not run after the version bump alone (`88b2c2d`): CI on push.
+
+Waiting on the maintainer: push develop; the word to tag 0.5.0 (main from develop); debs.
+
 ## 2026-11-23: live-a's OOM and its retention, on Dannan 0.11.1 (develop `3500d4d`, `0c51c71`)
 
 0.3.3 (tagged 2026-11-22) fixed the OOM: repair's link estimate was misread a thousandfold and its burst let a
