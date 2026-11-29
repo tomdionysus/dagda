@@ -46,7 +46,7 @@ struct AvailabilityOptions {
   std::chrono::milliseconds retry_ceiling{300000};
   // Each peer's trie diff: the prefixes one may make this node ask before it counts as unable to
   // answer (a peer's counts steer the descent, so they are bounded).
-  ledger::TrieDiffOptions diff;
+  ledger::TrieDiffOptions diff{};
   // The clock the survey's pacing and retries run on (a survey's cost is always
   // real time, as Macha's is). None: the node's. An owner's pass on its own clock
   // gives it, as Macha's refresh takes its pass's now.
