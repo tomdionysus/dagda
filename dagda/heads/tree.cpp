@@ -130,9 +130,11 @@ ObjectId TreeChildWriter::build(std::span<const uint8_t> records) {
 void TreeChildReader::read(const ObjectId& root, Bytes& out, uint64_t max_records) const { read_node(root, out, max_records, tree_any_level); }
 
 // `budget` is the records still expected: a leaf past it is refused before it is
-// copied and nothing after it is fetched. A leaf holds at least one record, so the
+// copied and nothing after it is fetched. A leaf holds at least one record, so a node
+// asked for with no budget left is past the count, refused before it is fetched; the
 // nodes fetched are bounded by the budget and the depth.
 void TreeChildReader::read_node(const ObjectId& id, Bytes& out, uint64_t& budget, unsigned above) const {
+  if (!budget) throw DecodeError("tree child sequence past its count");
   auto encoded = _store.get(id);
   if (!encoded) throw DecodeError("tree child node unavailable: " + store::to_string(id));
   Reader reader(*encoded);
