@@ -22,6 +22,23 @@ space carries in step 4"), merged per name by `lease::merge`: commutative, assoc
 function of the two heads, as `Merge` requires (H8). Its tree, codec and founding follow the register map's shape
 (names as keys, one entry inline per key); a removed lease keeps its tombstone for `LeaseEntryTraits::retention`.
 
+## Durability: a lease commit is held by a majority (the maintainer, 2026-11-29)
+
+Found writing 0.5.0's docs (the fenced-write example): a head commit is accepted once its own node holds it,
+plus best-effort copies to at most `write_copies` holders already known, never as a condition. So `acquire`
+could answer `taken` for a record only the holder had; if the holder went before the replicator caught up, no
+node held the lease and the next taker began again at epoch 1, beside the old holder's epoch 1, and the fence
+could not tell them apart. Two changes:
+
+- **One lease space, `lease`, opened by every node at start** (keys: the scope, a NUL, the name), not a space per
+  scope opened on first use: a space is held only by the nodes that open it, so a node that had never used a scope
+  held none of its records. Per-scope placement (Lir N5) waits for the replicas policy.
+- **The maintainer's ruling, 2026-11-29: "Majority, opt-in".** A space, or a call, may ask for a commit
+  acknowledged only once a majority of the active holders store it; the lease space always asks. Short of a
+  majority by the deadline, the call fails and the caller tries again. A lone node is its own majority; two nodes
+  need both. Other spaces keep the fast local commit. The same option serves Ilmarinen's refs (an honest push
+  acknowledgement). In 0.5.0; the tag moves to about 2026-12-02.
+
 ## The records
 
 `HeadLeaseRecords : LeaseRecords`, one per node, a space per scope (`lease/<scope>`), opened on first use:

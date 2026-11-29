@@ -7,14 +7,16 @@
 
 // Head-backed leases (D5) through the contract on a cluster: cases 1, 6 and 7 of
 // TODO/2026-11-23-head-backed-leases.md. Each says what the design requires. A node with
-// heads takes its lease records from a head space per scope, so what a caller of
-// Context::leases() gets is cluster-wide and survives a restart.
+// heads takes its lease records from the head space "lease", which every node opens at start,
+// so what a caller of Context::leases() gets is cluster-wide and survives a restart.
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "dagda/context.h"
 #include "dagda/lease/fence.h"
@@ -150,6 +152,91 @@ TEST(LeaseHeads, ATakeoverPastTheAbsenceWindowAndTheFenceOnTheContract) {
   EXPECT_FALSE(fence.admit("work", first.lease->epoch).admitted);
   const auto back = a.api().leases().acquire("test", "work", deadline);
   EXPECT_EQ(back.outcome, Acquisition::Outcome::held_elsewhere) << back.why;
+}
+
+// A takeover always raises the epoch, even on a node that never read the record before it
+// acquired: its view of the scope is empty, so its first proposal is a fresh take at epoch 1.
+// The join converges first and refuses a proposal that does not account for another holder's
+// record at its epoch or above; the next acquire, on the converged view, takes over at epoch + 1.
+// Two holders at one epoch would leave a fence nothing to tell them apart by (found by the
+// fenced-write example, 2026-11-24).
+TEST(LeaseHeads, ATakeoverOnANodeThatNeverReadTheRecordStillRaisesTheEpoch) {
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.leases.absence = std::chrono::milliseconds(500);
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  const auto first = a.api().leases().acquire("test", "work", deadline);
+  ASSERT_EQ(first.outcome, Acquisition::Outcome::taken) << first.why;
+  ASSERT_TRUE(first.lease);
+  // b never reads the scope; it learns nothing of a's lease before a goes.
+  a.stop();
+  ASSERT_TRUE(cluster.dead_to(b, a.id()));
+
+  std::vector<Acquisition> tries;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        tries.push_back(b.api().leases().acquire("test", "work", deadline));
+        return tries.back().outcome == Acquisition::Outcome::taken;
+      },
+      settle))
+      << lease::outcome_name(tries.back().outcome) << ": " << tries.back().why;
+  for (const auto& attempt : tries) {
+    if (attempt.outcome != Acquisition::Outcome::taken) continue;
+    ASSERT_TRUE(attempt.lease);
+    EXPECT_EQ(attempt.lease->holder, b.id());
+    EXPECT_EQ(attempt.lease->epoch, first.lease->epoch + 1) << "a takeover at a's own epoch";
+  }
+}
+
+// A claim is taken only once a majority of the active nodes hold it (the maintainer,
+// 2026-11-29: "Majority, opt-in"; the lease space always asks). With b present but refusing
+// every head a offers, a's claim stands on a alone: acquire fails, saying so, and a does not
+// read the claim as its own, so a second acquire cannot answer `held` for it. Once b accepts
+// again, the next acquire confirms the same claim and takes it at epoch 1.
+TEST(LeaseHeads, AClaimNoMajorityHoldsIsNotTakenUntilOneDoes) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // Both nodes hold the lease space before b starts refusing.
+  (void)a.api().leases().read("test", "work");
+  (void)b.api().leases().read("test", "work");
+  ASSERT_TRUE(test::wait_until(
+      [&] { return a.api().heads().current(a.api().heads().id_of("lease")).view && b.api().heads().current(b.api().heads().id_of("lease")).view; }));
+
+  std::atomic<bool> refusing{true};
+  const auto accept_commit = a.options().exchange.numbers.accept_commit;
+  b.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == accept_commit && refusing.load()) return dannan::net::Handled::failed(503, "refused", "this case refuses every head offered");
+    return std::nullopt;
+  });
+
+  const auto short_of = a.api().leases().acquire("test", "work", deadline);
+  EXPECT_EQ(short_of.outcome, Acquisition::Outcome::failed) << lease::outcome_name(short_of.outcome) << ": " << short_of.why;
+  EXPECT_NE(short_of.why.find("held by 1"), std::string::npos) << short_of.why;
+  EXPECT_FALSE(a.api().leases().read("test", "work")) << "a claim no majority holds reads as no claim";
+  const auto again = a.api().leases().acquire("test", "work", deadline);
+  EXPECT_NE(again.outcome, Acquisition::Outcome::held) << "held answered for a claim only a holds";
+  EXPECT_NE(again.outcome, Acquisition::Outcome::taken) << "taken while b refuses";
+
+  refusing = false;
+  Acquisition taken;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        taken = a.api().leases().acquire("test", "work", deadline);
+        return taken.outcome == Acquisition::Outcome::taken || taken.outcome == Acquisition::Outcome::held;
+      },
+      settle))
+      << lease::outcome_name(taken.outcome) << ": " << taken.why;
+  ASSERT_TRUE(taken.lease);
+  EXPECT_EQ(taken.lease->holder, a.id());
+  EXPECT_EQ(taken.lease->epoch, 1u);
+  EXPECT_TRUE(reads(b, "test", "work", taken.lease)) << "b never held the confirmed claim";
 }
 
 }  // namespace

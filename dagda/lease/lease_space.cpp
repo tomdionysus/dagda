@@ -281,6 +281,9 @@ heads::SpaceSpec LeaseSpace::spec(std::string name, heads::Policy policy) {
   spec.magics = lease_magics();
   spec.seed_magic = lease_seed_magic;
   spec.tree = nullptr;
+  // A claim is acknowledged once a majority hold it, so it outlives its holder and the next
+  // taker raises its epoch (the maintainer, 2026-11-29).
+  spec.majority = true;
   // An empty table: every founder builds one commit.
   spec.founding = [](heads::TreeNodeStore& nodes) -> State {
     (void)nodes;
