@@ -344,15 +344,16 @@ class Context {
 
   // Leases (requirement E7): acquire(scope, name) -> {holder, epoch, since}
   // through the node's lease keeper, absence from Dannan's roster. The
-  // records live in a head space the owner owns from step 4. Until then
-  // they are held in this node's memory alone (lease::LocalLeaseRecords):
-  // another node does not see them and a restart forgets them, so a lease
-  // here orders work on one node only.
+  // records live in a head space per scope, "lease/<scope>" (D5,
+  // lease::HeadLeaseRecords), merged by the lease order on every node, so
+  // what a caller gets is cluster-wide and survives a restart. Only a node
+  // with NodeOptions::heads off holds them in its memory alone
+  // (lease::LocalLeaseRecords), seen by no other node and forgotten on restart.
   class Leases {
    public:
     using Done = std::function<void(lease::Acquisition)>;
 
-    // Until heads: memory only. From step 4: the head space's write.
+    // The call itself takes locks; the head space's commit runs on the spaces' thread.
     static constexpr dannan::sched::Waits acquire_waits = dannan::sched::Waits::locks;
     // Throws std::invalid_argument for a deadline that is not positive.
     void acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done,

@@ -442,6 +442,7 @@ void Node::open() {
 
   _membership = std::make_unique<lease::RosterMembership>(_context.nodes(), _context.time().source());
   _keeper = std::make_unique<lease::LeaseKeeper>(*_membership, _context.time().source(), *_options.wall, _options.leases);
+  if (_spaces) _head_lease_records = std::make_unique<lease::HeadLeaseRecords>(*_spaces, _context.time());
   _api = std::make_unique<Context>(*this);
 
   _status = std::make_shared<StatusTimer>();
@@ -516,6 +517,7 @@ void Node::stop() {
   dannan::contract::Lock reloading(_reload_mutex);
   _api.reset();
   _keeper.reset();
+  _head_lease_records.reset();
   _membership.reset();
   close("storage-server", _server);
   close("repair", _repair);
