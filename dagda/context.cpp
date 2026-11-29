@@ -544,11 +544,12 @@ RegisterEvidence Context::Registers::commit(const heads::SpaceId& space, std::ve
 
 namespace {
 
-// Runs a register read at the space's current view on the spaces' thread, as Registers'
-// reads do: `read` is given the map, the view and a node store to read through.
+// Runs a register read on the spaces' thread, as Registers' reads do, at `at` or, with none,
+// at the space's current view: `read` is given the map, the view and a node store to read
+// through. A result with an `at` is told the head it read.
 template <class T>
-void register_read(Node& node, const heads::SpaceId& space, std::shared_ptr<const heads::RegisterMap> map, std::string why_unknown,
-                   std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(T)> done,
+void register_read(Node& node, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::shared_ptr<const heads::RegisterMap> map,
+                   std::string why_unknown, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(T)> done,
                    std::function<void(T&, const heads::RegisterMap&, const heads::SpaceView&, const heads::Space&, const heads::TreeNodeStore&)> read) {
   if (!map) {
     T unknown;
@@ -561,7 +562,7 @@ void register_read(Node& node, const heads::SpaceId& space, std::shared_ptr<cons
   T refused;
   refused.why = node.spaces() ? node_stopping : heads_off;
   run_on_spaces<T>(node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
-                   [node = &node, space, map, read = std::move(read)] {
+                   [node = &node, space, at, map, read = std::move(read)] {
                      T out;
                      auto* found = node->spaces()->find(space);
                      if (!found) {
@@ -569,11 +570,12 @@ void register_read(Node& node, const heads::SpaceId& space, std::shared_ptr<cons
                        return out;
                      }
                      try {
-                       const auto view = found->current();
+                       const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
                        if (!view) {
                          out.why = "no head of this space is decoded here yet";
                          return out;
                        }
+                       if constexpr (requires { out.at; }) out.at = heads::HeadIdentity{view->generation, view->hash};
                        const auto reader = found->reader();
                        read(out, *map, *view, *found, *reader);
                        out.finished = true;
@@ -584,6 +586,29 @@ void register_read(Node& node, const heads::SpaceId& space, std::shared_ptr<cons
                    });
 }
 
+// The reads at the current view or a named head, one body each.
+void read_key(Node& node, std::shared_ptr<const heads::RegisterMap> map, std::string why, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at,
+              std::string key, bool with_tombstones, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Context::Registers::Read done) {
+  register_read<RegisterRead>(node, space, at, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
+                              [key = std::move(key), with_tombstones](RegisterRead& out, const heads::RegisterMap& registers, const heads::SpaceView& view,
+                                                                      const heads::Space&, const heads::TreeNodeStore& nodes) {
+                                out.value = with_tombstones ? registers.get_register(view, key, nodes) : registers.get(view, key, nodes);
+                              });
+}
+
+void list_keys(Node& node, std::shared_ptr<const heads::RegisterMap> map, std::string why, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at,
+               std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline,
+               boost::asio::any_io_executor executor, Context::Registers::Listed done) {
+  register_read<RegisterList>(
+      node, space, at, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
+      [prefix = std::move(prefix), from = std::move(from), operations, deadline, node = &node](
+          RegisterList& out, const heads::RegisterMap& registers, const heads::SpaceView& view, const heads::Space&, const heads::TreeNodeStore& nodes) {
+        dannan::sched::Budget budget;
+        budget.operations(operations).deadline(node->dannan().time().source().now() + deadline);
+        out.page = registers.list(view, prefix, from, budget, nodes);
+      });
+}
+
 }  // namespace
 
 void Context::Registers::get(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
@@ -591,9 +616,7 @@ void Context::Registers::get(const heads::SpaceId& space, std::string key, std::
   check_deadline(deadline);
   std::string why;
   auto map = map_of(space, why);
-  register_read<RegisterRead>(_node, space, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
-                              [key = std::move(key)](RegisterRead& out, const heads::RegisterMap& registers, const heads::SpaceView& view, const heads::Space&,
-                                                     const heads::TreeNodeStore& nodes) { out.value = registers.get(view, key, nodes); });
+  read_key(_node, std::move(map), std::move(why), space, std::nullopt, std::move(key), false, deadline, std::move(executor), std::move(done));
 }
 
 RegisterRead Context::Registers::get(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline) {
@@ -607,9 +630,7 @@ void Context::Registers::get_register(const heads::SpaceId& space, std::string k
   check_deadline(deadline);
   std::string why;
   auto map = map_of(space, why);
-  register_read<RegisterRead>(_node, space, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
-                              [key = std::move(key)](RegisterRead& out, const heads::RegisterMap& registers, const heads::SpaceView& view, const heads::Space&,
-                                                     const heads::TreeNodeStore& nodes) { out.value = registers.get_register(view, key, nodes); });
+  read_key(_node, std::move(map), std::move(why), space, std::nullopt, std::move(key), true, deadline, std::move(executor), std::move(done));
 }
 
 RegisterRead Context::Registers::get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline) {
@@ -624,14 +645,8 @@ void Context::Registers::list(const heads::SpaceId& space, std::string prefix, d
   check_deadline(deadline);
   std::string why;
   auto map = map_of(space, why);
-  register_read<RegisterList>(
-      _node, space, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
-      [prefix = std::move(prefix), from = std::move(from), operations, deadline, node = &_node](
-          RegisterList& out, const heads::RegisterMap& registers, const heads::SpaceView& view, const heads::Space&, const heads::TreeNodeStore& nodes) {
-        dannan::sched::Budget budget;
-        budget.operations(operations).deadline(node->dannan().time().source().now() + deadline);
-        out.page = registers.list(view, prefix, from, budget, nodes);
-      });
+  list_keys(_node, std::move(map), std::move(why), space, std::nullopt, std::move(prefix), std::move(from), operations, deadline, std::move(executor),
+            std::move(done));
 }
 
 RegisterList Context::Registers::list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
@@ -642,6 +657,52 @@ RegisterList Context::Registers::list(const heads::SpaceId& space, std::string p
   });
 }
 
+void Context::Registers::get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline,
+                                boost::asio::any_io_executor executor, Read done) {
+  check_deadline(deadline);
+  std::string why;
+  auto map = map_of(space, why);
+  read_key(_node, std::move(map), std::move(why), space, at, std::move(key), false, deadline, std::move(executor), std::move(done));
+}
+
+RegisterRead Context::Registers::get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done) {
+    get_at(space, at, std::move(key), deadline, std::move(executor), std::move(done));
+  });
+}
+
+void Context::Registers::get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline,
+                                         boost::asio::any_io_executor executor, Read done) {
+  check_deadline(deadline);
+  std::string why;
+  auto map = map_of(space, why);
+  read_key(_node, std::move(map), std::move(why), space, at, std::move(key), true, deadline, std::move(executor), std::move(done));
+}
+
+RegisterRead Context::Registers::get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done) {
+    get_register_at(space, at, std::move(key), deadline, std::move(executor), std::move(done));
+  });
+}
+
+void Context::Registers::list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from,
+                                 size_t operations, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Listed done) {
+  check_deadline(deadline);
+  std::string why;
+  auto map = map_of(space, why);
+  list_keys(_node, std::move(map), std::move(why), space, at, std::move(prefix), std::move(from), operations, deadline, std::move(executor), std::move(done));
+}
+
+RegisterList Context::Registers::list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from,
+                                         size_t operations, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<RegisterList>(_node, deadline, [&](boost::asio::any_io_executor executor, Listed done) {
+    list_at(space, at, std::move(prefix), std::move(from), operations, deadline, std::move(executor), std::move(done));
+  });
+}
+
 void Context::Registers::changed(const heads::SpaceId& space, heads::HeadIdentity before, heads::HeadIdentity after, std::string prefix,
                                  dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline,
                                  boost::asio::any_io_executor executor, Changed done) {
@@ -649,7 +710,7 @@ void Context::Registers::changed(const heads::SpaceId& space, heads::HeadIdentit
   std::string why;
   auto map = map_of(space, why);
   register_read<RegisterChanges>(
-      _node, space, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
+      _node, space, std::nullopt, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
       [before, after, prefix = std::move(prefix), from = std::move(from), operations, deadline, node = &_node](
           RegisterChanges& out, const heads::RegisterMap& registers, const heads::SpaceView&, const heads::Space& found, const heads::TreeNodeStore& nodes) {
         dannan::sched::Budget budget;
