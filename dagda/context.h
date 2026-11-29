@@ -183,17 +183,20 @@ struct RegisterEvidence {
 };
 
 // A register read (D6). `finished`: it could happen, and `value` is what it found, none
-// for nothing; otherwise `why` says why not, or that the deadline passed.
+// for nothing; otherwise `why` says why not, or that the deadline passed. `at` is the head
+// it read, so a host that loads at the current view chains watch notices on from there.
 struct RegisterRead {
   bool finished = false;
   std::optional<heads::Register> value;
+  heads::HeadIdentity at;
   std::string why;
 };
 
-// A page of live registers under a prefix (D6), with `finished` and `why` as a read's.
+// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
 struct RegisterList {
   bool finished = false;
   dannan::sched::Page<std::pair<std::string, heads::Register>, std::string> page;
+  heads::HeadIdentity at;
   std::string why;
 };
 
@@ -497,6 +500,19 @@ class Context {
               boost::asio::any_io_executor executor, Listed done);
     RegisterList list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
                       std::chrono::milliseconds deadline);
+    // The same reads at a named head this node holds (a read's `at`, a notice's before or
+    // after) rather than the current view: a host loads at one head and pages on at it while
+    // the space moves. A head not held here answers unfinished, saying so (Space::view_of).
+    void get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                Read done);
+    RegisterRead get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline);
+    void get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline,
+                         boost::asio::any_io_executor executor, Read done);
+    RegisterRead get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline);
+    void list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
+                 std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Listed done);
+    RegisterList list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
+                         std::chrono::milliseconds deadline);
     // The keys under `prefix` whose registers differ between two heads this node holds (a
     // notice's before and after), over the tree's diff, so it costs the change.
     void changed(const heads::SpaceId& space, heads::HeadIdentity before, heads::HeadIdentity after, std::string prefix,
