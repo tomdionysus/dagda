@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
+
+A patch on 0.5.0, on Dannan 0.12.2. The contract and the formats are unchanged; the SONAME is the whole
+version, so a host rebuilds against `libdagda0.5.1`.
+
+Fixed, from the 2026-11-29 audit of the tree (`TODO/2026-11-29-nanny-audit.md`, section D):
+
+- A peer's trie diff is checked and bounded: a record outside the prefix asked, or out of order, fails the diff
+  with that peer, so a peer can no longer claim to hold objects it lacks and hide them from repair; and the
+  prefixes one peer may make the node ask are budgeted (`AvailabilityOptions::diff`, 2^24 by default).
+- A journal frame that authenticates but that this version cannot read refuses the open, naming the file and the
+  offset, rather than truncating it and every claim after it. A torn or unauthenticated tail is still truncated.
+- A release, a prune or a claim of any size is split into frames or messages the format and the peers accept.
+- A register's child sequence is read no further than its count, its levels strictly descending; a clock with
+  more origins, or a tree key longer, than a reader accepts is refused when written.
+- A store configuration the format cannot read back is refused at construction: an extent larger than the wire
+  carries, or a pack threshold past the pack payload limit.
+- The epoch fence is bounded (`EpochFenceOptions::max_names`); a far-future `scrub.next` is capped at one interval.
+
+Fixed, from a hosted system's tests on the simulated cluster (2026-11-30):
+
+- A register map reads on the node's clock: `list` and `changed` stopped at once under an injected clock (the
+  SimNodes fixture, a stepped test clock), visiting no key.
+- The first commit into a new space under a split no longer waits on the peers cut off: a founding node asks its
+  peers for their heads all at once, each for `ExchangeOptions::founding_survey_call` (2.5 s). A joining node keeps
+  its complete survey.
+- A node stops promptly in a split: a stopping store cancels the calls it is waiting on, where a stop waited up to
+  the five-minute call deadline on a peer cut off.
+
 ## 0.5.0: the register map, head-backed leases and majority commits, on Dannan 0.12.2
 
 A minor on Dannan 0.12.2 (from 0.11.1). The contract is version 3; versions 1 to 3 are all served,
