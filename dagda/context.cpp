@@ -454,7 +454,9 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   if (options.form.stamp == heads::StampKind::hlc && !options.hlc) options.hlc = &_node.dannan().hlc();
   std::shared_ptr<const heads::RegisterMap> map;
   try {
-    map = std::make_shared<const heads::RegisterMap>(std::move(options), *_node.options().wall);
+    // Both clocks the node's: a read's budget deadline is set on the node's time source, so the
+    // map checks it there (Dannan: a hosted system takes every clock from context.time()).
+    map = std::make_shared<const heads::RegisterMap>(std::move(options), *_node.options().wall, _node.dannan().time().source());
   } catch (const std::exception& error) {
     SpaceOpened refused;
     refused.why = error.what();
