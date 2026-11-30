@@ -40,6 +40,9 @@ Fixed, from a hosted system's tests on the simulated cluster (2026-11-30):
 - A node with no author record (a new node, or one whose replica state was lost) authors its head commits under
   a fresh random id, never its node id: continuing under the node id from sequence 1 could reissue a dot that
   existed on peers it could not reach. Its node id stays among its past author ids.
+- A register's version names the node that wrote it, as the order is ruled ((stamp, node id)). It named the commit's
+  author, which was the node id only until a node's author chain rotated; with the fix above it never is.
+  `MutationContext::node` now gives an owner the writing node's id, apart from `dot.author`.
 
 ## 0.5.0: the register map, head-backed leases and majority commits, on Dannan 0.12.2
 
