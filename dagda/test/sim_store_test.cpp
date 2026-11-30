@@ -152,5 +152,76 @@ TEST(SimStore, ALeaseTakenOnOneNodeIsRefusedOnAnother) {
   EXPECT_EQ(there->outcome, lease::Acquisition::Outcome::held_elsewhere) << there->why;
 }
 
+// A register list runs on the node's clock (Dannan: a hosted system takes every clock from
+// context.time()). Its budget's deadline is set on the node's time source, so the map checks it
+// there too; checked against the process's steady clock, under the world's it stopped at once,
+// visiting no key (Ilmarinen's finding, 2026-11-30).
+TEST(SimStore, AListRunsOnTheNodesClock) {
+  World world(14);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i);
+  const auto written = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("p/1", bytes("a")), heads::RegisterOp::put("p/2", bytes("b"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(written && written->mutation.finished);
+
+  const auto listed =
+      call<RegisterList>(world, [&](auto executor, auto done) { stores.api(0).registers().list(space, "p/", {}, 100, deadline, executor, done); });
+  ASSERT_TRUE(listed);
+  ASSERT_TRUE(listed->finished) << listed->why;
+  EXPECT_EQ(listed->page.items.size(), 2u);
+}
+
+// A register space commits on either side of a split: without SpaceSpec::majority a commit stands
+// on its own node and the fold keeps the greater (stamp, node id) once the split heals. A node
+// cut off from the rest, its space already past its founding, commits at once.
+TEST(SimStore, ACommitOnOneSideOfASplitLands) {
+  World world(15);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i);
+  const auto before = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("one"))}, deadline, executor, done); });
+  ASSERT_TRUE(before && before->mutation.finished);
+
+  nodes.network().partition({{0}, {1, 2}});
+  const auto split = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("two"))}, deadline, executor, done); });
+  ASSERT_TRUE(split);
+  EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
+}
+
+// The first commit in a new space, made under a split: what the space's founding asks of the
+// peers the roster still lists, before it has dropped the ones cut off, must not outlast a
+// caller's deadline. (Ilmarinen's finding, 2026-11-30: the commit hung to its 10 s deadline.)
+TEST(SimStore, TheFirstCommitInANewSpaceUnderASplitLands) {
+  World world(16);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i);
+
+  nodes.network().partition({{0}, {1, 2}});
+  const auto split = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done); });
+  ASSERT_TRUE(split);
+  EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
+}
+
 }  // namespace
 }  // namespace dagda
