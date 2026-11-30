@@ -547,6 +547,9 @@ void Node::stop() {
     part.reset();
     step("stop " + std::string(what));
   };
+  // The store's calls to peers end now: the head replicator's claims run through it on a thread
+  // of the spaces', and a peer that does not answer must not hold the stop (law 4).
+  if (_store) _store->begin_stop();
   // A reload in progress finishes before what it changes goes, and none starts after.
   dannan::contract::Lock reloading(_reload_mutex);
   _api.reset();

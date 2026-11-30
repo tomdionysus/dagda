@@ -227,5 +227,37 @@ TEST(SimStore, TheFirstCommitInANewSpaceUnderASplitLands) {
   EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
 }
 
+// A node stops promptly whatever its peers do (law 4: an ordinary stop always works). Stopped in
+// the middle of a split, with the head replicator offering a commit's claims to a peer cut off,
+// the stop cancels that call rather than waiting out its deadline (it waited up to the exchange's
+// five minutes, 2026-11-30).
+TEST(SimStore, ANodeStopsPromptlyInTheMiddleOfASplit) {
+  World world(17);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i);
+  const auto before = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("one"))}, deadline, executor, done); });
+  ASSERT_TRUE(before && before->mutation.finished);
+
+  nodes.network().partition({{0}, {1, 2}});
+  const auto split = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("two"))}, deadline, executor, done); });
+  ASSERT_TRUE(split && split->mutation.finished);
+  // The replicator now offers the commit across the split, and nothing answers.
+  (void)test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
+
+  const auto began = std::chrono::steady_clock::now();
+  nodes.stop(0);
+  const auto took = std::chrono::steady_clock::now() - began;
+  EXPECT_LT(took, std::chrono::seconds(15)) << "the stop waited " << std::chrono::duration_cast<std::chrono::seconds>(took).count() << " s on a peer cut off";
+  nodes.network().heal();
+}
+
 }  // namespace
 }  // namespace dagda

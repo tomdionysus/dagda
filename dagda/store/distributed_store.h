@@ -526,6 +526,12 @@ class DistributedStore final : public ControlObjectSource {
   DistributedStore(const DistributedStore&) = delete;
   DistributedStore& operator=(const DistributedStore&) = delete;
 
+  // The store begins to stop: every call it is waiting on a peer for is cancelled and answered
+  // at once, and none is placed after. A node calls it before it stops what calls through the
+  // store from threads of its own (the head replicator's claims), so its stop never waits out
+  // a call to a peer that does not answer (law 4). Idempotent; thread-safe; waits on nothing.
+  void begin_stop() noexcept { _stopping.store(true, std::memory_order_release); }
+
   // Writes. The blocking forms throw std::runtime_error for bytes that are
   // not the id's ("object hash mismatch") or larger than an extent.
   WriteEvidence write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options = {});
@@ -758,6 +764,10 @@ class DistributedStore final : public ControlObjectSource {
   dannan::net::CallWatch peer_call_watch() const;
   // A synchronous call other than a transfer: control_no_progress.
   dannan::net::CallWatch control_call_watch() const;
+  // Routes::call_and_wait that a stop cancels (begin_stop): answered by the deadline, or at once
+  // with a failure once the store is stopping.
+  dannan::net::CallOutcome call_and_wait(const dannan::membership::NodeRecord& target, dannan::net::MessageType type, dannan::net::Bytes payload,
+                                         dannan::sched::FrameType frame, std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {});
   void note_network(uint64_t bytes, std::chrono::steady_clock::duration elapsed);
   void trace_repair(const std::string& detail) const;
   void time_repair(const std::string& event) const;
