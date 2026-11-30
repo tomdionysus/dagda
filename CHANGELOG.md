@@ -2,7 +2,9 @@
 
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 
-A patch on 0.5.0, on Dannan 0.12.2. The formats are unchanged. The contract is version 4, adding two reads;
+A patch on 0.5.0, on Dannan 0.12.3 (from 0.12.2, the same ABI): a node refuses a cluster CA or node certificate
+whose key is not ES256 or Ed25519, as Dannan dropped RSA; Dagda's own certificates were always ES256. The formats
+are unchanged. The contract is version 4, adding two reads;
 versions 1 to 4 are all served, so a host built against 1 to 3 runs unchanged. The SONAME is the whole
 version, so a host rebuilds against `libdagda0.5.1`.
 
