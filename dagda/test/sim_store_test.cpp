@@ -198,6 +198,9 @@ TEST(SimStore, ACommitOnOneSideOfASplitLands) {
   nodes.network().partition({{0}, {1, 2}});
   const auto split = call<RegisterEvidence>(
       world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("two"))}, deadline, executor, done); });
+  // Healed before the nodes stop: a stop under the split waits on the replicator's offer to a
+  // peer cut off, up to the exchange's call deadline (a finding of its own, 2026-11-30).
+  nodes.network().heal();
   ASSERT_TRUE(split);
   EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
 }
@@ -219,6 +222,7 @@ TEST(SimStore, TheFirstCommitInANewSpaceUnderASplitLands) {
   nodes.network().partition({{0}, {1, 2}});
   const auto split = call<RegisterEvidence>(
       world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done); });
+  nodes.network().heal();
   ASSERT_TRUE(split);
   EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
 }
