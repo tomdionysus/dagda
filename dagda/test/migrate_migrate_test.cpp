@@ -843,7 +843,9 @@ TEST(MigrateTool, DagdaMigrateRunsTheMigration) {
   {
     const auto [code, output] = run({"--version"}, "version.log");
     EXPECT_EQ(code, std::optional<int>(0));
-    EXPECT_EQ(output.substr(0, 6), "0.5.0 ");
+    // The project's version, as the tag states it, then a space.
+    const std::string version = DAGDA_PROJECT_VERSION " ";
+    EXPECT_EQ(output.substr(0, version.size()), version);
   }
   {
     const auto [code, output] = run({}, "usage.log");
