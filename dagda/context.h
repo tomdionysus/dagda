@@ -19,6 +19,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "dagda/contract/claim_store.h"
@@ -574,7 +575,7 @@ class Context {
     /// Throws std::invalid_argument for a deadline that is not positive. Waits on nothing here.
     template <class Value>
     void lookup(const heads::Tree<Value>& tree, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::string key,
-                std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(HeadLookup<Value>)> done) {
+                std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::type_identity_t<std::function<void(HeadLookup<Value>)>> done) {
       auto out = std::make_shared<HeadLookup<Value>>();
       read_tree(
           space, at, deadline, std::move(executor),
@@ -592,7 +593,7 @@ class Context {
     template <class Value>
     void list(const heads::Tree<Value>& tree, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::string prefix,
               dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
-              std::function<void(HeadListing<Value>)> done) {
+              std::type_identity_t<std::function<void(HeadListing<Value>)>> done) {
       auto out = std::make_shared<HeadListing<Value>>();
       const auto* clock = &time_source();
       read_tree(

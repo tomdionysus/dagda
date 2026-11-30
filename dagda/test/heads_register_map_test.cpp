@@ -87,7 +87,7 @@ struct Bench {
     const Dot dot{node.id, mine == fields.clock.end() ? 1 : mine->second + 1};
     const std::optional<ExternalIdentity> identity;
     const TreePause pause;
-    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, map.now(), pause};
+    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, map.now(), pause, node.id};
     auto mutation = map.mutation(std::move(ops), written)(node.state);
     mutation->edit(context);
     mutation->stamp(context);

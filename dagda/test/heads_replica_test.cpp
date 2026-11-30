@@ -2760,6 +2760,7 @@ TEST(HeadsReplica, MachasOdditiesStand) {
   const auto a = author(1);
   const auto b = author(2);
   const auto node = author(7);
+  NodeId first_author{};
   {
     auto replica = bed.open();
     ASSERT_TRUE(replica->store_commit(mine));
@@ -2780,15 +2781,18 @@ TEST(HeadsReplica, MachasOdditiesStand) {
 
     // R9: accepted lives in memory until the next reservation.
     const auto dot = replica->reserve_mutation_dot(node, {});
+    first_author = dot.author;
     replica->note_author_accepted(dot);
   }
   auto reopened = bed.open();
   // R8: a set-aside is this run's alone; a restart prefers the head again.
   EXPECT_EQ(reopened->committed().hash, theirs.hash);
   EXPECT_EQ(reopened->set_aside_generation(), 0U);
-  // R9: the crash lost `accepted`, so a head without the dot does not rotate.
+  // R9: the crash lost `accepted`, so a head without the dot does not rotate: the same author
+  // continues (a fresh id from its first reservation, never the node's, 2026-11-30).
   const auto dot = reopened->reserve_mutation_dot(node, {});
-  EXPECT_EQ(dot.author, node);
+  EXPECT_EQ(dot.author, first_author);
+  EXPECT_NE(dot.author, node);
   EXPECT_EQ(dot.sequence, 2U);
 }
 

@@ -604,7 +604,9 @@ class RegisterMutation final : public Mutation {
         value.expires_ns = op.expires_ns;
       }
       value.stamp = stamp_now;
-      value.node = context.dot.author;
+      // The writing node's id, as the order is ruled ((stamp, node id), the maintainer,
+      // 2026-11-20), never the dot's author, which is a fresh id per author chain.
+      value.node = context.node;
       value.written_ns = context.now_ns;
       if (_written) _written->versions[op.key] = value.version();
       _delta.upsert[op.key] = std::move(value);
