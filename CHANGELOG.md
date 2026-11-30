@@ -2,8 +2,17 @@
 
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 
-A patch on 0.5.0, on Dannan 0.12.2. The contract and the formats are unchanged; the SONAME is the whole
+A patch on 0.5.0, on Dannan 0.12.2. The formats are unchanged. The contract is version 4, adding two reads;
+versions 1 to 4 are all served, so a host built against 1 to 3 runs unchanged. The SONAME is the whole
 version, so a host rebuilds against `libdagda0.5.1`.
+
+Added (the maintainer, 2026-11-30, from a hosted system's ask):
+
+- **An owner reads its own tree** (contract version 4): `Context::Heads::lookup` (one key) and
+  `Context::Heads::list` (a page under a prefix, after a cursor, bounded by operations and the deadline), with the
+  owner's `Tree<Value>`, at the current view or at a named head. They read through the space's own node store, so
+  a node not held here is asked of a peer, on the spaces' thread, and complete on the caller's executor, never
+  inline, by the deadline. Before, an owner of a tree-shaped space could diff two heads (`changed`) but not read one.
 
 Fixed, from the 2026-11-29 audit of the tree (`TODO/2026-11-29-nanny-audit.md`, section D):
 

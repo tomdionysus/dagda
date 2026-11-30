@@ -66,8 +66,9 @@ class Node;
 /// version it was built against (Context::check_version, Context::require_version):
 /// this one, the frozen one, or any between; anything else is refused. Each version
 /// only adds to the one before, so every version from the frozen one up is served:
-/// 1 (Macha's port), 2 and 3. 3: registers() (D6, 0.5.0).
-inline constexpr uint32_t context_version = 3;
+/// 1 (Macha's port), 2, 3 and 4. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
+/// Heads::list, an owner's reads of its own tree (0.5.1).
+inline constexpr uint32_t context_version = 4;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
 
@@ -180,6 +181,28 @@ struct HeadChanges {
   bool finished = false;                               ///< The keys could be read.
   dannan::sched::Page<std::string, std::string> page;  ///< A page of the differing keys, in key order.
   std::string why;                                     ///< Why they could not be read.
+};
+
+/// One key of an owner's tree, read through Context::Heads::lookup. `finished`: it could be
+/// read, and `value` is what the key holds, none when absent; otherwise `why` says why not, or
+/// that the deadline passed. `at` is the head it read.
+template <class Value>
+struct HeadLookup {
+  bool finished = false;       ///< The key could be read.
+  std::optional<Value> value;  ///< The key's value; none when absent.
+  heads::HeadIdentity at;      ///< The head it was read at.
+  std::string why;             ///< Why not, or that the deadline passed.
+};
+
+/// A page of an owner's tree under a prefix, read through Context::Heads::list, with
+/// `finished`, `at` and `why` as a lookup's. The page's `next` continues it; its `stopped` says
+/// whether the prefix ended, the operations ran out or the deadline came.
+template <class Value>
+struct HeadListing {
+  bool finished = false;                                                 ///< The page could be read.
+  dannan::sched::Page<std::pair<std::string, Value>, std::string> page;  ///< The entries, in key order.
+  heads::HeadIdentity at;                                                ///< The head it was read at.
+  std::string why;                                                       ///< Why not, or that the deadline passed.
 };
 
 /// What a register commit came to (D6): the mutation's evidence, and each key's new version
@@ -542,9 +565,105 @@ class Context {
       return out;
     }
 
+    /// One key of an owner's tree-shaped space: the space's current view, or the head `at` names
+    /// when given (one this node holds, a read's `at` or a notice's before or after), read
+    /// through the space's own node store, which asks a peer for a node not held here. `tree` is
+    /// the owner's, the one its SpaceSpec was built with; it outlives the call. Runs on the spaces'
+    /// thread and completes on `executor`, never inline, by `deadline`: late, or for a space not
+    /// open here, a head not held or a read that throws, it completes unfinished with `why`.
+    /// Throws std::invalid_argument for a deadline that is not positive. Waits on nothing here.
+    template <class Value>
+    void lookup(const heads::Tree<Value>& tree, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::string key,
+                std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(HeadLookup<Value>)> done) {
+      auto out = std::make_shared<HeadLookup<Value>>();
+      read_tree(
+          space, at, deadline, std::move(executor),
+          [&tree, key = std::move(key), out](const heads::Space& found, const heads::SpaceView& view, const heads::TreeNodeStore& nodes) {
+            if (const auto root = tree_root(found, view); root && !key.empty()) out->value = tree.lookup(*root, key, nodes);
+          },
+          [out, done = std::move(done)](TreeRead read) { done(finish(std::move(read), *out)); });
+    }
+
+    /// The entries of an owner's tree whose keys start with `prefix`, after `from`, in key
+    /// order: at most `operations` of them, bounded by the deadline on the node's clock, a page's
+    /// `next` continuing it. At the current view or at `at`, as lookup() is, on the spaces' thread
+    /// and completing on `executor`, never inline. Throws std::invalid_argument for a deadline that
+    /// is not positive. Waits on nothing here.
+    template <class Value>
+    void list(const heads::Tree<Value>& tree, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::string prefix,
+              dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+              std::function<void(HeadListing<Value>)> done) {
+      auto out = std::make_shared<HeadListing<Value>>();
+      const auto* clock = &time_source();
+      read_tree(
+          space, at, deadline, std::move(executor),
+          [&tree, prefix = std::move(prefix), from = std::move(from), operations, deadline, clock, out](const heads::Space& found, const heads::SpaceView& view,
+                                                                                                        const heads::TreeNodeStore& nodes) {
+            auto& page = out->page;
+            page.next = from;
+            dannan::sched::Budget budget;
+            budget.operations(operations).deadline(clock->now() + deadline);
+            bool stopped = false;
+            if (const auto root = tree_root(found, view)) {
+              std::string start(prefix);
+              if (from.after && *from.after >= start) start = *from.after + std::string(1, '\0');
+              tree.walk_from(*root, nodes, start, [&](typename heads::Tree<Value>::Item&& item) {
+                if (!item.first.starts_with(prefix)) return false;
+                if (const auto stop = budget.must_stop(clock->now())) {
+                  page.stopped = *stop;
+                  stopped = true;
+                  return false;
+                }
+                if (!budget.take_operation()) {
+                  page.stopped = dannan::sched::Stop::budget;
+                  stopped = true;
+                  return false;
+                }
+                page.next.after = item.first;
+                page.items.push_back(std::move(item));
+                return true;
+              });
+            }
+            if (!stopped) {
+              page.next = {};
+              page.stopped = dannan::sched::Stop::end;
+            }
+          },
+          [out, done = std::move(done)](TreeRead read) { done(finish(std::move(read), *out)); });
+    }
+
    private:
     friend class Context;
     explicit Heads(Node& node) : _node(node) {}
+    // How a read of an owner's tree ended, for lookup() and list(): what they filled is theirs.
+    struct TreeRead {
+      bool finished = false;
+      heads::HeadIdentity at;
+      std::string why;
+    };
+    // Runs `read` on the spaces' thread at `at` or the current view, through the space's node
+    // store, and answers `done` on `executor` (never inline) by `deadline`.
+    void read_tree(const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::chrono::milliseconds deadline,
+                   boost::asio::any_io_executor executor, std::function<void(const heads::Space&, const heads::SpaceView&, const heads::TreeNodeStore&)> read,
+                   std::function<void(TreeRead)> done);
+    // The tree root a view's head names; none for a head with no tree.
+    static std::optional<ObjectId> tree_root(const heads::Space& space, const heads::SpaceView& view);
+    // The node's clock, which a list's budget runs on.
+    const dannan::contract::TimeSource& time_source() const;
+    // A read's result: what the read filled when it finished (the read ran before the answer
+    // was posted), a fresh one with `why` when not (a late read may still be running).
+    template <class Result>
+    static Result finish(TreeRead read, Result& filled) {
+      if (!read.finished) {
+        Result out;
+        out.why = std::move(read.why);
+        return out;
+      }
+      Result out = std::move(filled);
+      out.finished = true;
+      out.at = read.at;
+      return out;
+    }
     // This node's open space, or none with `why` saying so.
     heads::Space* find(const heads::SpaceId& space, std::string& why) const;
     void commit(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
