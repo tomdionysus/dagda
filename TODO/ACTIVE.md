@@ -63,7 +63,13 @@ on the Pis unless the board says so (`claims_list`).
    - **the lease-bound secret** for Manannan (its owner's choice, 2026-11-24: no interim per-node registrar
      credential): a secret openable only by a lease's current holder, wrapped to the holder's certificate on takeover
      and from the last holder away, the domain catalogue's key wrapping; the shape proposed to Manannan first. Its
-     registrar plugins and its 0.5.0 release depend on it. Per-node secrets are covered today by node-local spaces;
+     registrar plugins and its 0.5.0 release depend on it. Per-node secrets are covered today by node-local spaces.
+     **Design confirmed by the maintainer (2026-11-30, relayed by Manannan; its Decision 19), Manannan waiting:**
+     the secret sealed by AES-GCM under a fresh data key; that key wrapped to the holder's X25519 key at the lease
+     epoch, and split k-of-n by Shamir to custodians, each checking the lease before it returns its share; a parked
+     "needs re-entry" floor when too few shares can be had; rotate and re-split on revocation; defaults
+     n = min(members, 5), k = n/2 + 1; the secret never printed or logged; every listed property tested. No RSA
+     anywhere: X25519 and AES-GCM only, in the Dannan wrap/unwrap and Shamir pieces settled with Dannan;
    - the notifying TimeSource for the TSan stalls (Dannan 0.12.0), and the store's health into Dannan's readiness
      (`dagda.spaces`);
    - D9 logs (Lir QoS 1/2, Lugh P8.7, AthenaSIP's call records, a log keyed by time, newest first), D1/D2 placement
