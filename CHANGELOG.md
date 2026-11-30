@@ -28,6 +28,9 @@ Fixed, from a hosted system's tests on the simulated cluster (2026-11-30):
   its complete survey.
 - A node stops promptly in a split: a stopping store cancels the calls it is waiting on, where a stop waited up to
   the five-minute call deadline on a peer cut off.
+- A node with no author record (a new node, or one whose replica state was lost) authors its head commits under
+  a fresh random id, never its node id: continuing under the node id from sequence 1 could reissue a dot that
+  existed on peers it could not reach. Its node id stays among its past author ids.
 
 ## 0.5.0: the register map, head-backed leases and majority commits, on Dannan 0.12.2
 
