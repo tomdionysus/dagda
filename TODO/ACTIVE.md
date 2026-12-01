@@ -87,7 +87,12 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
    - **the caught-up signal**, on `feature/caught-up`, design in `TODO/2026-12-01-caught-up.md` (sent to the group
      2026-12-01): per space, a query and a watch on both edges, `{caught_up, peers_compared, behind, unheard}` (no
      `alone`: the 2026-11-20 reshape); a majority space needs a majority of its holders covered, any other all of them
-     (the maintainer, 2026-12-01); incremental from a per-peer table refreshed only on events, no busy waits. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
+     (the maintainer, 2026-12-01); incremental from a per-peer table refreshed only on events, no busy waits; a fresh
+     query for read after write across nodes (Ilmarinen's finding, the maintainer's yes). **Built** (contract version
+     5, `dagda/heads/caught_up.{h,cpp}`, the guide, `examples/caught_up.cpp`): release build and suite on saturn on
+     Dannan 0.12.3, 1197 passed, 71 skipped, one failure that was the executor-rule case racing its own flag (fixed to
+     post to an io_context not yet run, then HeadsCaughtUp 12 of 12). Sanitizers on hosted CI. Squashed onto develop
+     after 0.5.1, which it builds on. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
      sessions (CONNACK, retained reads) and Louhi. **Ilmarinen requires it before it releases fetch** (the maintainer,
      2026-11-29), and depends on it staying **per space**: its repositories live in K tree-shaped shard spaces
      (`ilmarinen.repos.<n>`, K fixed at init, default 16, majority commits), and a fetch is gated on its shard alone.
