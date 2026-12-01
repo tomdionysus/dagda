@@ -14,6 +14,8 @@ find_package(Doxygen 1.9 REQUIRED)
 
 set(DAGDA_DOC_HEADERS
   context.h
+  heads/codec.h
+  heads/record.h
   heads/register_map.h
   heads/space.h
   heads/spaces.h
