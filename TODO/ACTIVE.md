@@ -33,7 +33,7 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
   2026-12-01: no `+git` version in apt) from `deb/0.5.0`, the tag plus packaging only (`debian/control` naming
   `libdagda0.5.0`, the shlibs minimum `>= 0.5.0`, `DAGDA_RELEASE` in `tools/build-deb.sh`): arm64 on jupiter against
   Dannan 0.12.2, amd64 from the deb workflow against 0.12.3, each 1163 passed and 71 skipped of 1234, lintian clean;
-  in `tomcully-apt/incoming/dagda/0.5.0/` for the maintainer to sign. Macha 0.97.0 and Lugh 0.7.0 build against them.
+  published by the maintainer to tomcully.com apt (2026-12-01). Macha 0.97.0 and Lugh 0.7.0 build against them.
 - **0.5.1 on `feature/audit-bugs`**, gating:
   - the audit's bugs (`TODO/2026-11-29-nanny-audit.md`, section D): a peer's trie diff bounded and checked; journal
     frames this version cannot read refuse the open; release and prune split into frames; trie frames split by bytes;
