@@ -54,7 +54,9 @@ class Codec {
   /// The whole payload of generation 1, a constant of the space: a space opens at
   /// genesis before any commit. Must decode_full to a state with floor zero.
   virtual Bytes genesis() const = 0;
+  /// The state a whole payload holds.
   virtual State decode_full(std::span<const uint8_t> payload) const = 0;
+  /// The whole payload of `state`, byte exact: Dagda's hash covers it.
   virtual Bytes encode_full(const State& state) const = 0;
   /// The delta from `before` to `after`; nothing when one cannot express it. For
   /// Space::mutate; replay never calls it.
@@ -69,6 +71,7 @@ class Codec {
   virtual State apply_delta(const State& parent, std::span<const uint8_t> delta, TreeNodeStore* tree) const = 0;
   /// The payload of `state`, reached by `delta`. Dagda hashes it against the frame.
   virtual Bytes encode_after_delta(std::span<const uint8_t> delta, const State& state) const = 0;
+  /// What Dagda reads of `state`.
   virtual HeadFields head_fields(const State& state) const = 0;
   /// Conservative decoded weight of `state`, as the materialisation cache charges it.
   virtual uint64_t resident_bytes(const State& state) const = 0;
@@ -78,14 +81,14 @@ class Codec {
 /// section 2.6): counts, never time. Handed in, not a global. Nodes and parent
 /// copies are the owner's to count; the replica counts the rest. Atomic; any thread.
 struct CostCounters {
-  std::atomic_uint64_t tree_nodes_read{0};
-  std::atomic_uint64_t tree_nodes_written{0};
-  std::atomic_uint64_t record_bytes_encoded{0};
-  std::atomic_uint64_t record_bytes_hashed{0};
-  std::atomic_uint64_t full_decodes{0};
-  std::atomic_uint64_t parent_states_copied{0};
-  std::atomic_uint64_t history_frames_written{0};
-  std::atomic_uint64_t syncs{0};
+  std::atomic_uint64_t tree_nodes_read{0};         ///< Tree nodes read, by the owner's count.
+  std::atomic_uint64_t tree_nodes_written{0};      ///< Tree nodes written, by the owner's count.
+  std::atomic_uint64_t record_bytes_encoded{0};    ///< Record bytes encoded.
+  std::atomic_uint64_t record_bytes_hashed{0};     ///< Record bytes hashed.
+  std::atomic_uint64_t full_decodes{0};            ///< Whole payloads decoded.
+  std::atomic_uint64_t parent_states_copied{0};    ///< Parent states copied, by the owner's count.
+  std::atomic_uint64_t history_frames_written{0};  ///< History frames appended.
+  std::atomic_uint64_t syncs{0};                   ///< Syncs of the state device.
 };
 
 }  // namespace dagda::heads

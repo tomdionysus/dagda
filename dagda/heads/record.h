@@ -43,30 +43,37 @@ inline constexpr size_t merge_parents_limit = 64;
 /// sees a change.
 class SharedBytes {
  public:
+  /// No bytes.
   SharedBytes() = default;
+  /// Takes `value` as its storage.
   SharedBytes(Bytes value) : _bytes(std::make_shared<const Bytes>(std::move(value))) {}
 
+  /// Takes `value` as new storage; an alias of the old keeps the old.
   SharedBytes& operator=(Bytes value) {
     _bytes = std::make_shared<const Bytes>(std::move(value));
     return *this;
   }
 
+  /// Takes a copy of [first, last) as new storage.
   template <class Iterator>
   void assign(Iterator first, Iterator last) {
     _bytes = std::make_shared<const Bytes>(first, last);
   }
 
-  size_t size() const noexcept { return _bytes->size(); }
-  bool empty() const noexcept { return _bytes->empty(); }
-  const uint8_t* data() const noexcept { return _bytes->data(); }
-  Bytes::const_iterator begin() const noexcept { return _bytes->begin(); }
-  Bytes::const_iterator end() const noexcept { return _bytes->end(); }
+  size_t size() const noexcept { return _bytes->size(); }                   ///< How many bytes.
+  bool empty() const noexcept { return _bytes->empty(); }                   ///< Whether there are none.
+  const uint8_t* data() const noexcept { return _bytes->data(); }           ///< The first byte.
+  Bytes::const_iterator begin() const noexcept { return _bytes->begin(); }  ///< The first byte, as an iterator.
+  Bytes::const_iterator end() const noexcept { return _bytes->end(); }      ///< Past the last byte.
   /// A contiguous range: std::span takes it as one. No conversion operator besides,
   /// or GCC sees two ways to make the span and warns at each.
   std::span<const uint8_t> span() const noexcept { return *_bytes; }
 
+  /// Equal when the bytes are: shared storage is equal at once.
   friend bool operator==(const SharedBytes& a, const SharedBytes& b) { return a._bytes == b._bytes || *a._bytes == *b._bytes; }
+  /// Equal when the bytes are.
   friend bool operator==(const SharedBytes& a, const Bytes& b) { return *a._bytes == b; }
+  /// Equal when the bytes are.
   friend bool operator==(const Bytes& a, const SharedBytes& b) { return a == *b._bytes; }
 
  private:
@@ -76,15 +83,17 @@ class SharedBytes {
 /// A commit: immutable, and named by the hash of its generation, its primary
 /// parent and its payload.
 struct Record {
-  uint64_t generation = 0;
-  Hash256 previous{};
-  Hash256 hash{};
-  SharedBytes payload;
+  uint64_t generation = 0;  ///< From 1, genesis; a merge is one past its highest parent.
+  Hash256 previous{};       ///< The primary parent's hash; zero for genesis.
+  Hash256 hash{};           ///< record_hash() of the rest.
+  SharedBytes payload;      ///< The owner's bytes.
 };
 
+/// A head named without its payload: its generation and hash.
 struct HeadIdentity {
-  uint64_t generation = 0;
-  Hash256 hash{};
+  uint64_t generation = 0;  ///< The record's generation.
+  Hash256 hash{};           ///< The record's hash.
+  /// Ordered by generation, then hash.
   auto operator<=>(const HeadIdentity&) const = default;
 };
 
@@ -92,40 +101,49 @@ struct HeadIdentity {
 /// zero is genesis on a founder, which names nobody; otherwise it is how many held
 /// the commit at acceptance. No vote.
 struct Acceptance {
-  uint64_t generation = 0;
-  Hash256 hash{};
-  uint32_t required = 0;
-  std::vector<NodeId> replicas;
+  uint64_t generation = 0;       ///< The commit's generation.
+  Hash256 hash{};                ///< The commit's hash.
+  uint32_t required = 0;         ///< How many held it at acceptance; zero only for genesis on a founder.
+  std::vector<NodeId> replicas;  ///< The nodes that held it, sorted and unique.
+  /// Ordered field by field.
   auto operator<=>(const Acceptance&) const = default;
 };
 
 /// A record as history holds it: whole, or as a delta on its primary parent.
 struct HistoryEntry {
-  enum class Body : uint8_t { full = 1, delta = 2 };
+  /// How the payload is held.
+  enum class Body : uint8_t {
+    full = 1,  ///< The record's whole payload.
+    delta = 2  ///< A delta on the primary parent's payload.
+  };
 
-  uint64_t generation = 0;
-  Hash256 previous{};
-  Hash256 hash{};
-  bool previous_known = false;
-  std::vector<Hash256> merge_parents;
-  Body body = Body::full;
-  Bytes payload;
+  uint64_t generation = 0;             ///< The record's generation.
+  Hash256 previous{};                  ///< The primary parent's hash.
+  Hash256 hash{};                      ///< The record's hash.
+  bool previous_known = false;         ///< Whether the primary parent is named (false at a history root).
+  std::vector<Hash256> merge_parents;  ///< The parents beyond the primary, at most merge_parents_limit.
+  Body body = Body::full;              ///< Whole or delta.
+  Bytes payload;                       ///< The whole payload, or the delta.
+  /// Ordered field by field.
   auto operator<=>(const HistoryEntry&) const = default;
 };
 
+/// A history entry's links without its body: what an index keeps.
 struct HistoryLinks {
-  uint64_t generation = 0;
-  Hash256 previous{};
-  bool previous_known = false;
-  std::vector<Hash256> merge_parents;
-  HistoryEntry::Body body = HistoryEntry::Body::full;
+  uint64_t generation = 0;                             ///< The record's generation.
+  Hash256 previous{};                                  ///< The primary parent's hash.
+  bool previous_known = false;                         ///< Whether the primary parent is named.
+  std::vector<Hash256> merge_parents;                  ///< The parents beyond the primary.
+  HistoryEntry::Body body = HistoryEntry::Body::full;  ///< Whole or delta.
 };
 
 /// One mutation of one author. A sequence of zero is no dot.
 struct Dot {
-  NodeId author{};
-  uint64_t sequence = 0;
+  NodeId author{};        ///< The author id: a fresh random id per author chain, never a node id.
+  uint64_t sequence = 0;  ///< From 1 within the author's chain; zero is no dot.
+  /// Whether it names a mutation.
   explicit operator bool() const noexcept { return sequence != 0; }
+  /// Ordered by author, then sequence.
   auto operator<=>(const Dot&) const = default;
 };
 
@@ -139,22 +157,29 @@ bool clock_covers(const HeadClock& clock, const Dot& dot);
 /// streamed so no payload-sized buffer is made. Throws std::runtime_error for a
 /// payload past 2^32 - 1 bytes.
 Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload);
+/// Whether the record's hash holds over its fields.
 bool valid_record(const Record& record);
 /// generation 1, no parent: what a space begins at, given the owner's constant.
 Record genesis_record(std::span<const uint8_t> payload);
 
+/// The record's wire and disk form.
 Bytes encode_record(const Record& record);
-/// Throws DecodeError for anything else, a record whose hash does not hold included.
+/// Reads that form. Throws DecodeError for anything else, a record whose hash does not hold included.
 Record decode_record(std::span<const uint8_t> bytes);
 
 /// Throws std::runtime_error for a certificate that does not hold. The replicas
 /// are written sorted and unique.
 Bytes encode_acceptance(const Acceptance& acceptance);
+/// Reads that form. Throws DecodeError for anything else.
 Acceptance decode_acceptance(std::span<const uint8_t> bytes);
+/// Several certificates, as a peer's heads reply carries them.
 Bytes encode_acceptance_set(const std::vector<Acceptance>& values);
+/// Reads that form. Throws DecodeError for anything else.
 std::vector<Acceptance> decode_acceptance_set(std::span<const uint8_t> bytes);
 
+/// The entry's wire and journal form.
 Bytes encode_history_entry(const HistoryEntry& entry);
+/// Reads that form. Throws DecodeError for anything else, past merge_parents_limit included.
 HistoryEntry decode_history_entry(std::span<const uint8_t> bytes);
 
 /// The links a body needs to be materialised, a subset of all its links: a whole
@@ -170,10 +195,12 @@ constexpr bool delta_succession_valid(uint64_t parent_generation, uint64_t child
 /// codec to call. A clock: a u32 count, then each author and sequence. A zero
 /// sequence, a repeated author or more than 65536 entries is a DecodeError.
 void encode_clock(dannan::net::Writer& out, const HeadClock& clock);
+/// Reads a clock written by encode_clock().
 HeadClock decode_clock(dannan::net::Reader& in);
 /// Merge parents: a u32 count, then each hash. Past merge_parents_limit is a
 /// std::runtime_error writing and a DecodeError reading.
 void encode_merge_parents(dannan::net::Writer& out, const std::vector<Hash256>& parents);
+/// Reads merge parents written by encode_merge_parents().
 std::vector<Hash256> decode_merge_parents(dannan::net::Reader& in);
 
 /// A form's number from its 8-byte magic: `prefix` then a digit from 1, or 'A' for
