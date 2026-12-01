@@ -17,8 +17,11 @@ Nothing is running on the Pis unless the board says so (`claims_list`).
 Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 - The full local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs only for a minor release (x.y.0), and
   once. A finding is checked by the one configuration that found it, never by rerunning the matrix.
-- A patch release (x.y.z) or a branch gets a release build and the suite on the cluster. Its sanitizers run on hosted
-  CI (`ci.yml`: asan, tsan); nobody watches the run, and its result is read when it ends.
+- A patch release (x.y.z) or a branch gets a release build and the suite on the cluster.
+- **Sanitizers: releases only, once per release** (the maintainer's order, 2026-12-01, corrected the same day). Only
+  as part of cutting a release; reruns only to fix what that run shows, and a bug hunt. Never a branch run, a
+  confirmation or a check. Hosted CI runs its sanitizers job only on the push to main that cuts a release (develop
+  5c48661), read when it ends, never watched.
 - Move to a new Dannan only at a minor release, or for a fix it carries. A Dannan patch release never re-gates Dagda.
 - Long jobs run in the background with one wake-up at the end; the claim is released the moment the step ends.
 
@@ -53,8 +56,8 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
     `StoreDistributedStore.PromptReplicationKeepsAtMost4096Retries`; Dannan's own, fixed by its self-strand in 0.13.0,
     no 0.12.x patch (ruled). The fix is on Dannan's develop (16094de). Hosted CI's tsan on develop shows the same race
     (run 46560268123). On 0.13.0 (a fix Dagda needs, so the move is allowed): repin, a release build and the suite on
-    the cluster, ASan and TSan on hosted CI read when they end (a patch release: no local matrix), the CHANGELOG, the
-    tag on the maintainer's word. No suppression and no test excluded.
+    the cluster, the CHANGELOG, the tag on the maintainer's word, and its sanitizers once as part of cutting it (hosted
+    CI on the push to main). No suppression and no test excluded.
   - Venus (corvus-venus) cannot run clang-19 TSan (47-bit VMA), for a bug hunt that needs it locally.
 - Open in D5's design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
   until a release call is offered.
@@ -91,7 +94,7 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
      query for read after write across nodes (Ilmarinen's finding, the maintainer's yes). **Built** (contract version
      5, `dagda/heads/caught_up.{h,cpp}`, the guide, `examples/caught_up.cpp`): release build and suite on saturn on
      Dannan 0.12.3, 1197 passed, 71 skipped, one failure that was the executor-rule case racing its own flag (fixed to
-     post to an io_context not yet run, then HeadsCaughtUp 12 of 12). Sanitizers on hosted CI. Squashed onto develop
+     post to an io_context not yet run, then HeadsCaughtUp 12 of 12). Sanitizers with its release only. Squashed onto develop
      after 0.5.1, which it builds on. `feature/no-polls` (from it): calls to peers waited on without polling, suite
      1198 passed, 71 skipped; squashed after it. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
      sessions (CONNACK, retained reads) and Louhi. **Ilmarinen requires it before it releases fetch** (the maintainer,
