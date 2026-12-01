@@ -97,7 +97,14 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
      post to an io_context not yet run, then HeadsCaughtUp 12 of 12). Sanitizers with its release only. Squashed onto develop
      after 0.5.1, which it builds on. `feature/no-polls` (from it): calls to peers waited on without polling, suite
      1198 passed, 71 skipped; squashed after it. `feature/no-advert-loop` (from no-polls): the generation advertised
-     on each head move, no advert thread per space; suite 1198 passed, 71 skipped; squashed after no-polls. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
+     on each head move, no advert thread per space; suite 1198 passed, 71 skipped; squashed after no-polls.
+     `feature/lease-release` (from no-advert-loop; contract version 6; the maintainer's yes, 2026-12-01, for Lir's
+     client ids and wills): `Leases::release` (no holder at epoch + 1), `Leases::take_over` (a present holder, the
+     keeper's vacant()), an absence window per acquire; Lir's split case answered by registers, not leases (ruled).
+     Suite 1202 passed, 71 skipped; LeaseHeads 6 of 6; docs gate clean. Lir told. Squashed after no-advert-loop.
+   - **The docs backfill**, `feature/docs-backfill` from develop: store/object_id.h, durability_ticket.h, remove.h,
+     heads/spaces.h, record.h and codec.h documented and on the docs gate (clean on saturn). Next: the rest of the
+     store's contract types (distributed_store.h's WriteOptions and evidence), then repair. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
      sessions (CONNACK, retained reads) and Louhi. **Ilmarinen requires it before it releases fetch** (the maintainer,
      2026-11-29), and depends on it staying **per space**: its repositories live in K tree-shaped shard spaces
      (`ilmarinen.repos.<n>`, K fixed at init, default 16, majority commits), and a fetch is gated on its shard alone.
