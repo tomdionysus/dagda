@@ -76,7 +76,7 @@ class NodeLocalClaimBarrier final : public ClaimBarrier {
   void retain_on_peers(const Dot&, const CommitClaims&) override {}
 };
 
-/// The node's head spaces, at <state>/heads/<space id hex>/, and the one thread the Context's
+/// The node's head spaces, at `state/heads/<space id in hex>/` under the node's state directory, and the one thread the Context's
 /// asynchronous forms run on: commits wait on devices and locks, which the io context's threads must
 /// not. Replay's node store writes every node it is given and fetches what it reads through the
 /// store's ensure_control_local.
