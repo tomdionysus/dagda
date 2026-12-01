@@ -10,12 +10,13 @@
 # repository at the pinned tag. The gates of record run on the Pi cluster.
 name: CI
 
-# Push to develop and main only (a feature branch's gate runs on the Pis), and never for
-# notes alone. The guides under docs/ are the docs step's, so they run it.
-# A newer push to the same ref cancels the run before it.
+# Push to develop, main and a feature branch, and never for notes alone: a feature branch or a
+# patch release gets its release build and suite on the Pis and its sanitizers here (the
+# maintainer's gate rules, 2026-12-01). The guides under docs/ are the docs step's, so they run
+# it. A newer push to the same ref cancels the run before it.
 on:
   push:
-    branches: [develop, main]
+    branches: [develop, main, 'feature/**']
     paths-ignore: ['TODO/**']
   pull_request:
     paths-ignore: ['TODO/**']
