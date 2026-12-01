@@ -220,7 +220,7 @@ struct CaughtUp {
   bool caught_up = false;                 ///< What a host acts on.
   size_t peers_compared = 0;              ///< Holders whose heads were compared.
   std::vector<heads::BehindPeer> behind;  ///< Every head a holder has that this node does not cover.
-  std::vector<NodeId> unheard;            ///< Holders that did not answer (for a fresh answer, not since the call).
+  std::vector<heads::NodeId> unheard;     ///< Holders that did not answer (for a fresh answer, not since the call).
   heads::HeadIdentity at;                 ///< This node's committed head, the one compared.
   std::string why;                        ///< Why there is no answer: heads off, no such space open here, or stopping.
 };
