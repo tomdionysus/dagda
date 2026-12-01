@@ -27,6 +27,7 @@ set(DAGDA_DOC_GUIDES
   guide/registers.md
   guide/leases.md
   guide/simulation.md
+  guide/caught-up.md
   guide/namespaces.dox
 )
 

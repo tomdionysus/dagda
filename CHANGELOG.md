@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (0.6.0)
+
+Added:
+
+- **The caught-up signal** (contract version 5; `TODO/2026-12-01-caught-up.md`, the maintainer's rulings of
+  2026-12-01): per space, `Context::Heads::caught_up` and `Context::Heads::watch_caught_up`, answering
+  `CaughtUp {caught_up, peers_compared, behind, unheard, at}`. A node is caught up when its committed head covers
+  its holding peers' heads; a majority space needs a majority of its active holders covered, this node counted, and
+  any other every one. `Freshness::table` answers from what the peers last reported, at once when none is stale;
+  `Freshness::fresh` asks every holder at the call and covers any head a majority accepted before it, read after
+  write across nodes. The watch posts both edges. It is built from the notices, adverts and roster events that
+  already arrive, kept only while watched or asked, one asynchronous ask per stale peer, coalesced and floored at
+  `ExchangeOptions::caught_up_min_interval`; nothing blocks or polls. Guide: Caught up; example:
+  `examples/caught_up.cpp`.
+
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 
 A patch on 0.5.0, on Dannan 0.12.3 (from 0.12.2, the same ABI): a node refuses a cluster CA or node certificate
