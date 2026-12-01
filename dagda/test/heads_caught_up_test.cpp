@@ -10,7 +10,7 @@
 
 #include <gtest/gtest.h>
 
-#include <atomic>
+#include <boost/asio/io_context.hpp>
 #include <chrono>
 #include <future>
 #include <mutex>
@@ -394,17 +394,13 @@ TEST(HeadsCaughtUp, AnAnswerIsPostedNeverCalledInline) {
   auto& a = cluster.add("a", founder());
   a.start();
   (void)space_on(a).converged();
-  std::atomic_bool returned{false};
-  std::atomic_bool inline_call{false};
-  auto answer = std::make_shared<std::promise<void>>();
-  auto future = answer->get_future();
-  a.api().heads().caught_up(space_of(a), Freshness::table, 5s, a.context().time().executor(), [&, answer](CaughtUp) {
-    if (!returned.load()) inline_call = true;
-    answer->set_value();
-  });
-  returned = true;
-  ASSERT_EQ(future.wait_for(10s), std::future_status::ready);
-  EXPECT_FALSE(inline_call.load());
+  // An executor nothing runs yet: an answer called inline would be here before run().
+  boost::asio::io_context io;
+  bool answered = false;
+  a.api().heads().caught_up(space_of(a), Freshness::table, 5s, io.get_executor(), [&](CaughtUp) { answered = true; });
+  EXPECT_FALSE(answered);
+  io.run_for(10s);
+  EXPECT_TRUE(answered);
 }
 
 }  // namespace
