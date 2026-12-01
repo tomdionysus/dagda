@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/store/local_format.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/object_id.h"
 
@@ -1125,6 +1126,17 @@ TEST(StoreLocalStore, RefusesOptionsThatDoNotHoldTogether) {
   EXPECT_THROW(bed.open(root, LocalStoreOptions{.limit = 1024, .pack_threshold = 0, .pack_target_size = 1024}), std::invalid_argument);
   EXPECT_THROW(bed.open(root, LocalStoreOptions{.limit = 1024, .pack_threshold = 1024, .pack_target_size = 0}), std::invalid_argument);
   EXPECT_THROW(bed.open(root, LocalStoreOptions{.limit = 1024, .pack_threshold = 2048, .pack_target_size = 1024}), std::invalid_argument);
+  // A record past the pack payload limit is written and then read as damage at
+  // the next open (the audit, D5): such a threshold is refused, naming the limit.
+  const auto too_large = static_cast<size_t>(local_format::pack_payload_safety_limit) + 1;
+  try {
+    (void)bed.open(root, LocalStoreOptions{.limit = 1024, .pack_threshold = too_large, .pack_target_size = too_large});
+    ADD_FAILURE() << "a pack threshold past the payload limit was accepted";
+  } catch (const std::invalid_argument& error) {
+    EXPECT_NE(std::string(error.what()).find("pack payload limit of 134217728"), std::string::npos) << error.what();
+  }
+  EXPECT_THROW(check_pack_options(too_large, too_large), std::invalid_argument);
+  EXPECT_NO_THROW(check_pack_options(local_format::pack_payload_safety_limit, local_format::pack_payload_safety_limit));
   // Macha's defaults: packs at or below 1 MiB, 64 MiB packs.
   const LocalStoreOptions defaults;
   EXPECT_EQ(defaults.pack_threshold, 1024u * 1024);

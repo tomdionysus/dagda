@@ -5,7 +5,7 @@ Maintainer: tomdionysus <tomdionysus@users.noreply.github.com>
 Build-Depends:
  debhelper-compat (= 13),
  cmake,
- libdannan-dev (>= 0.12.2),
+ libdannan-dev (>= 0.12.3),
  libdannan-dev (<< 0.13~),
  libboost-dev (>= 1.83),
  libssl-dev,
@@ -17,7 +17,7 @@ Vcs-Git: https://github.com/tomdionysus/dagda.git
 Vcs-Browser: https://github.com/tomdionysus/dagda
 Rules-Requires-Root: no
 
-Package: libdagda0.5.0
+Package: libdagda0.5.1
 Architecture: any
 Multi-Arch: same
 Depends:
@@ -37,8 +37,8 @@ Architecture: any
 Multi-Arch: same
 Section: libdevel
 Depends:
- libdagda0.5.0 (= ${binary:Version}),
- libdannan-dev (>= 0.12.2),
+ libdagda0.5.1 (= ${binary:Version}),
+ libdannan-dev (>= 0.12.3),
  libdannan-dev (<< 0.13~),
  ${misc:Depends},
 Suggests:

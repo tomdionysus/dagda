@@ -10,19 +10,52 @@ Last updated: 2026-11-29. `COMPLETED.md` is the record.
 3. Then "Next" in order. **0.5.0 is the most-blocking item in the group** (the coordinator's critical-path pass, the
    maintainer's reprioritisation, 2026-11-24): seven projects wait on it.
 
-Work goes on `develop` or a feature branch from it, squashed onto `develop` as one commit when gated (plain, ASan,
-TSan). `main`, `develop` and every tag to `0.4.0` are pushed. Push only on the maintainer's "push". Nothing is running
-on the Pis unless the board says so (`claims_list`).
+Work goes on `develop` or a feature branch from it, squashed onto `develop` as one commit when gated. `main`,
+`develop` and every tag to `0.5.0` are pushed. Merge and push as needed; releases (tags, main) are the maintainer's.
+Nothing is running on the Pis unless the board says so (`claims_list`).
+
+Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
+- The full local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs only for a minor release (x.y.0), and
+  once. A finding is checked by the one configuration that found it, never by rerunning the matrix.
+- A patch release (x.y.z) or a branch gets a release build and the suite on the cluster. Its sanitizers run on hosted
+  CI (`ci.yml`: asan, tsan); nobody watches the run, and its result is read when it ends.
+- Move to a new Dannan only at a minor release, or for a fix it carries. A Dannan patch release never re-gates Dagda.
+- Long jobs run in the background with one wake-up at the end; the claim is released the moment the step ends.
 
 ## Where it stands
 
 - **0.4.0, tagged 2026-11-23** (main `e90b0ba`, on Dannan 0.11.1): the glibc retention fixed through Dannan's buffer
   pool, repair's window under the pool's bound. Debs for arm64 and amd64 published by the maintainer. Macha keys on it
   by version; the cutover is the Macha session's and not Dagda's concern (the maintainer, 2026-11-20).
-- **0.5.0, tagged 2026-11-29** (main `13ae9ff`, on Dannan 0.12.2; debs once Dannan 0.12.2's are published): D6 public, D5
-  head-backed leases in one space every node opens, majority commits, reads at a named head, the SimNodes fixture,
-  the docs gate, the version and CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Next: 0.5.1, the audit's bug fixes
-  (`feature/audit-bugs`, plain suite green), once ASan and TSan pass.
+- **0.5.0, tagged 2026-11-29** (main `13ae9ff`, on Dannan 0.12.2): D6 public, D5 head-backed leases in one space every
+  node opens, majority commits, reads at a named head, the SimNodes fixture, the docs gate, the version and
+  CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Debs as plain 0.5.0 (the maintainer,
+  2026-12-01: no `+git` version in apt) from `deb/0.5.0`, the tag plus packaging only (`debian/control` naming
+  `libdagda0.5.0`, the shlibs minimum `>= 0.5.0`, `DAGDA_RELEASE` in `tools/build-deb.sh`): arm64 on jupiter against
+  Dannan 0.12.2, amd64 from the deb workflow against 0.12.3, each 1163 passed and 71 skipped of 1234, lintian clean;
+  published by the maintainer to tomcully.com apt (2026-12-01). Macha 0.97.0 and Lugh 0.7.0 build against them.
+- **0.5.1 on `feature/audit-bugs`**, gating:
+  - the audit's bugs (`TODO/2026-11-29-nanny-audit.md`, section D): a peer's trie diff bounded and checked; journal
+    frames this version cannot read refuse the open; release and prune split into frames; trie frames split by bytes;
+    a register's child sequence read no further than its count; clocks and keys checked when written; store
+    configuration the format cannot read back refused; claims in batches; the epoch fence bounded; scrub.next capped;
+  - Ilmarinen's findings (2026-11-30), each judged a general hole and approved by the maintainer: a register map reads on
+    the node's clock (Dannan agrees: every clock from context.time()); a founder's survey bounded per peer
+    (`ExchangeOptions::founding_survey_call`, 2.5 s), so a split does not stall the first commit into a new space; a
+    stopping store cancels its calls, so a node stops promptly in a split (it waited up to five minutes);
+  - also: the dot fix (no author record: a fresh author id, never the node id) and a register's version naming its
+    writing node (`MutationContext::node`); owner reads, `Heads::lookup` and `Heads::list`, contract version 4
+    (Ilmarinen's ask, the maintainer's yes for 0.5.1); Dannan 0.12.3's floor; the version and package say 0.5.1;
+  - **HELD for Dannan 0.13.0 (the maintainer, 2026-12-01: "Hold 0.5.1 for 0.13.0", then "Stop us all and wait for
+    Dannan").** Plain passed on Dannan 0.12.3 (venus, 1253 passed, 3 skipped, then the migration version case fixed:
+    163 of 163). TSan (neptune) halts on Dannan's TimeWait race, `TimeWait::poll` against `TimeWait::cancel`'s posted
+    handler on a multi-threaded io_context, from a call watchdog's stop, in
+    `StoreDistributedStore.PromptReplicationKeepsAtMost4096Retries`; Dannan's own, fixed by its self-strand in 0.13.0,
+    no 0.12.x patch (ruled). The fix is on Dannan's develop (16094de). Hosted CI's tsan on develop shows the same race
+    (run 46560268123). On 0.13.0 (a fix Dagda needs, so the move is allowed): repin, a release build and the suite on
+    the cluster, ASan and TSan on hosted CI read when they end (a patch release: no local matrix), the CHANGELOG, the
+    tag on the maintainer's word. No suppression and no test excluded.
+  - Venus (corvus-venus) cannot run clang-19 TSan (47-bit VMA), for a bug hunt that needs it locally.
 - Open in D5's design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
   until a release call is offered.
 

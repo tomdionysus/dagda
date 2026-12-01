@@ -8,7 +8,7 @@
 cmake_minimum_required(VERSION 3.24)
 
 # The tag, this number and --version are the same.
-project(dagda VERSION 0.5.0 LANGUAGES CXX)
+project(dagda VERSION 0.5.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -35,8 +35,9 @@ option(DAGDA_BUILD_DOCS "Add the docs target: the API reference and guides, warn
 # 0.12.1: a call's watchdog counts from the call, not from its arming.
 # 0.12.2: at its bound the transfer pool displaces smaller idle buffers for a returning one, so repair's
 # extents stay pooled and only frame buffers go back to glibc (StoreRepair.RepairHoldsNoMemoryOnceItsWindowDrains).
+# 0.12.3: no RSA; a node refuses a cluster CA or node certificate whose key is not ES256 or Ed25519.
 # One number for the build and the installed package's config, which a consumer meets (test/package).
-set(DAGDA_DANNAN_MINIMUM 0.12.2)
+set(DAGDA_DANNAN_MINIMUM 0.12.3)
 find_package(dannan ${DAGDA_DANNAN_MINIMUM} CONFIG REQUIRED)
 
 # Dannan's one sanitizer switch, honoured by name for Dagda's own targets (Dannan's docs/building.md): `address` (ASan

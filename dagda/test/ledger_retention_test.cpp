@@ -38,6 +38,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dagda/ledger/object_trie.h"
@@ -373,6 +374,82 @@ TEST(LedgerRetention, APruneSurvivesARestart) {
   EXPECT_TRUE(reopened.retained(data, pruned));
   reopened.retain(data, kept, {origin, 1});
   EXPECT_FALSE(reopened.retained(data, kept));
+}
+
+// New (nanny audit D2, discipline 3): a log frame that opens under the key but
+// that this version cannot read (a newer writer's operation, or more ids than
+// its bound) refuses the open, naming why, and changes nothing: dropping it
+// would drop the claim after it, and GC could delete a claimed object.
+TEST(LedgerRetention, ALogFrameThisVersionCannotReadRefusesTheOpenAndChangesNothing) {
+  const auto origin = NodeId::random();
+  dannan::net::Writer unknown_op;
+  unknown_op.u8(9);
+  unknown_op.u8(static_cast<uint8_t>(data));
+  dannan::net::Writer too_many;
+  too_many.u8(retention_format::op_prune);
+  too_many.u8(static_cast<uint8_t>(data));
+  too_many.u32(1'000'001);
+  const std::vector<std::pair<Bytes, std::string>> unreadable{{unknown_op.take(), "unknown retention journal operation 9"},
+                                                              {too_many.take(), "too many retention prune objects"}};
+  for (const auto& [frame, reason] : unreadable) {
+    dannan::test::TempDir t;
+    const auto state = t.path() / "state";
+    const auto log = state / "retention" / "claims.log";
+    {
+      auto created = open_store(state);
+    }
+    {
+      SealedJournal journal(log, known_answer_key(), retention_format::journal_aad, retention_format::max_journal_frame, quiet_logger());
+      journal.append(retention_format::encode_add(data, {origin, 1}, std::vector<ObjectId>{id(1)}));
+      journal.append(frame);
+      journal.append(retention_format::encode_add(data, {origin, 2}, std::vector<ObjectId>{id(2)}));
+    }
+    const auto before = read_file(log);
+    try {
+      (void)open_store(state);
+      ADD_FAILURE() << "opened past a frame it cannot read: " << reason;
+    } catch (const SealedJournal::Refused& error) {
+      const std::string message = error.what();
+      EXPECT_NE(message.find(log.string()), std::string::npos) << message;
+      EXPECT_NE(message.find(reason), std::string::npos) << message;
+    }
+    EXPECT_EQ(read_file(log), before) << "the claim after the unreadable frame was dropped: " << reason;
+  }
+}
+
+// New (nanny audit D7): a release or prune budget past one 4 MiB frame's ids
+// is journalled in frames, lands whole, and reopens the same.
+TEST(LedgerRetention, AReleaseAndAPruneLargerThanOneFrameLandAcrossFrames) {
+  dannan::test::TempDir t;
+  const auto state = t.path() / "state";
+  const auto origin = NodeId::random();
+  // More ids than a 4 MiB frame holds at 32 bytes each.
+  std::vector<ObjectId> objects(140000);
+  for (size_t i = 0; i < objects.size(); ++i) {
+    objects[i].bytes[0] = static_cast<uint8_t>(i);
+    objects[i].bytes[1] = static_cast<uint8_t>(i >> 8);
+    objects[i].bytes[2] = static_cast<uint8_t>(i >> 16);
+  }
+  ASSERT_GT(objects.size() * sizeof(ObjectId), size_t{retention_format::max_journal_frame});
+  {
+    auto retention = open_store(state);
+    retention.retain_batch(data, objects, {origin, 1});
+    EXPECT_EQ(retention.release_unreferenced(data, {}, RetentionClock{{origin, 1}}, objects.size()), objects.size());
+    EXPECT_EQ(retention.claim_objects(data), 0u);
+  }
+  {
+    auto reopened = open_store(state);
+    EXPECT_EQ(reopened.claim_objects(data), 0u);
+    EXPECT_EQ(reopened.claims(data, objects.front()).removed.at(origin), 1u);
+    EXPECT_EQ(reopened.claims(data, objects.back()).removed.at(origin), 1u);
+    EXPECT_EQ(reopened.prune_unclaimed(data, [](const ObjectId&) { return false; }, objects.size()), objects.size());
+  }
+  auto pruned = open_store(state);
+  EXPECT_TRUE(pruned.claims(data, objects.front()).removed.empty());
+  EXPECT_TRUE(pruned.claims(data, objects.back()).removed.empty());
+  // Every row erased: the old dot is no longer suppressed.
+  pruned.retain(data, objects.back(), {origin, 1});
+  EXPECT_TRUE(pruned.retained(data, objects.back()));
 }
 
 // Writes Macha's sharded checkpoint (MRTS0002) as its test wrote it: the
