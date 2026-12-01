@@ -24,6 +24,7 @@ add_executable(dagda_tests
   domain_storage_key_test.cpp
   domain_wrap_test.cpp
   fuzz_smoke_test.cpp
+  heads_caught_up_test.cpp
   heads_census_test.cpp
   heads_exchange_test.cpp
   heads_reconcile_test.cpp

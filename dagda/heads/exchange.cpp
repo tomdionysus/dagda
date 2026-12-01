@@ -120,6 +120,23 @@ void Exchange::attach(Space& space) {
     Lock lock(_roster_hold->mutex);
     _roster_hold->exchange = this;
   }
+  CaughtUpTracker::Services caught_up{_context, space, _time};
+  caught_up.ask = [this](const NodeRecord& peer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                         std::function<void(CallOutcome)> done) {
+    return _context.routes().call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, deadline, std::move(executor), std::move(done), {});
+  };
+  caught_up.heads_of = [numbers = _options.numbers](const Message& reply) {
+    if (reply.type != numbers.heads_reply) throw std::runtime_error("not a heads reply");
+    return decode_acceptance_set(reply.payload);
+  };
+  caught_up.not_open = [](const Message& reply) {
+    const auto refusal = dannan::net::refusal_of(reply);
+    return refusal && refusal->code == "space_not_open";
+  };
+  caught_up.generation_advert = _services.generation_advert;
+  caught_up.call_deadline = _options.caught_up_call;
+  caught_up.min_interval = _options.caught_up_min_interval;
+  _caught_up = std::make_unique<CaughtUpTracker>(std::move(caught_up));
   _roster_watch = nodes.watch(boost::asio::make_strand(_context.time().executor()), [hold = _roster_hold](dannan::RosterChange change) {
     Lock lock(hold->mutex);
     if (hold->exchange) hold->exchange->observe_roster(change);
@@ -131,6 +148,7 @@ void Exchange::attach(Space& space) {
 
 void Exchange::stop() {
   _stopping.store(true, std::memory_order_release);
+  if (_caught_up) _caught_up->stop();
   if (_roster_hold) {
     _context.nodes().unwatch(_roster_watch);
     {
@@ -1075,7 +1093,8 @@ void Exchange::raise_remote(uint64_t generation) noexcept {
   }
 }
 
-void Exchange::note_notice(uint64_t generation) {
+void Exchange::note_notice(const NodeId& peer, uint64_t generation) {
+  if (_caught_up) _caught_up->peer_moved(peer);
   auto current = _remote_generation.load(std::memory_order_relaxed);
   while (current < generation && !_remote_generation.compare_exchange_weak(current, generation)) {
   }
@@ -1105,6 +1124,7 @@ std::optional<std::string> Exchange::scope_refusal(const NodeId& writer) const {
 }
 
 void Exchange::observe_roster(const dannan::RosterChange& change) {
+  if (_caught_up) _caught_up->roster(change);
   if (change.kind == dannan::RosterChange::Kind::left || change.node.id == self()) return;
   bool moved = false;
   if (const auto generation = change.node.advert_u64(_services.generation_advert)) {

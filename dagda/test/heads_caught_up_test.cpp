@@ -1,0 +1,411 @@
+//
+// Dagda - The Distributed Object Store
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+// The caught-up signal (TODO/2026-12-01-caught-up.md), on real clusters through the contract:
+// Context::Heads::caught_up and watch_caught_up.
+
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "dagda/context.h"
+#include "dagda/heads/exchange.h"
+#include "dagda/node.h"
+#include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/store.h"
+
+namespace dagda {
+namespace {
+
+using namespace std::chrono_literals;
+using heads::Freshness;
+using test::Cluster;
+using test::ClusterNode;
+using test::ClusterNodeOptions;
+using test::make_group;
+using test::neutral_mutation;
+using test::NeutralEditing;
+using test::wait_until;
+
+const std::string space_name = "test/caught-up";
+
+const heads::message::Numbers& numbers() {
+  static const heads::ExchangeOptions options;
+  return options.numbers;
+}
+
+heads::SpaceId space_of(ClusterNode& node) { return node.api().heads().id_of(space_name); }
+
+heads::Space& space_on(ClusterNode& node) { return *node.dagda_node().spaces()->find(space_of(node)); }
+
+heads::Exchange& exchange_on(ClusterNode& node) { return *node.dagda_node().spaces()->exchange(space_of(node)); }
+
+ClusterNodeOptions founder(bool majority = false) {
+  ClusterNodeOptions out;
+  auto spec = test::founded_spec(space_name);
+  spec.majority = majority;
+  out.spaces = {spec};
+  out.exchange.write_copies = 1;
+  return out;
+}
+
+ClusterNodeOptions joiner(bool majority = false) {
+  auto out = founder(majority);
+  out.exchange.joiner = true;
+  return out;
+}
+
+void write_key(ClusterNode& node, const std::string& key) {
+  (void)space_on(node).mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys[key] = make_group(1); }));
+}
+
+// The answer, as a host on another thread would have it.
+CaughtUp ask(ClusterNode& node, Freshness freshness, std::chrono::milliseconds deadline = 5s) {
+  auto answer = std::make_shared<std::promise<CaughtUp>>();
+  auto future = answer->get_future();
+  node.api().heads().caught_up(space_of(node), freshness, deadline, node.context().time().executor(),
+                               [answer](CaughtUp caught_up) { answer->set_value(std::move(caught_up)); });
+  EXPECT_EQ(future.wait_for(deadline + 10s), std::future_status::ready);
+  return future.get();
+}
+
+// Every notice a watch is posted, in order.
+struct Notices {
+  mutable std::mutex mutex;
+  std::vector<CaughtUp> seen;
+
+  std::function<void(CaughtUp)> sink() {
+    return [this](CaughtUp caught_up) {
+      std::lock_guard lock(mutex);
+      seen.push_back(std::move(caught_up));
+    };
+  }
+  size_t size() const {
+    std::lock_guard lock(mutex);
+    return seen.size();
+  }
+  std::optional<CaughtUp> last() const {
+    std::lock_guard lock(mutex);
+    if (seen.empty()) return std::nullopt;
+    return seen.back();
+  }
+  bool last_is(bool caught_up, std::chrono::milliseconds within = 15s) const {
+    return wait_until(
+        [&] {
+          const auto latest = last();
+          return latest && latest->caught_up == caught_up;
+        },
+        within);
+  }
+};
+
+// Refuses every request on `node` that would bring it a peer's commit, and, with `deaf`, its
+// notices too: a node kept behind its peers.
+void hold_back(ClusterNode& node, bool deaf = false) {
+  node.interpose(
+      [deaf](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        const auto& n = numbers();
+        if (type == n.put_history_entry || type == n.put_commit || type == n.accept_commit)
+          return dannan::net::Handled::failed(503, "held_back", "held back by the test");
+        if (deaf && type == n.notice) return dannan::net::Handled::processed();
+        return std::nullopt;
+      });
+}
+
+// Refuses `node`'s answers to a peer asking for its heads: a holder that cannot be heard.
+void silence(ClusterNode& node) {
+  node.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == numbers().get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+    return std::nullopt;
+  });
+}
+
+bool holds_head_of(ClusterNode& node, ClusterNode& peer) { return space_on(node).replica().committed().hash == space_on(peer).replica().committed().hash; }
+
+// `node` takes in its peers' heads, as a read at the newest generation does.
+bool catches_up(ClusterNode& node, ClusterNode& peer) {
+  return wait_until(
+      [&] {
+        try {
+          (void)space_on(node).converged();
+        } catch (const std::exception&) {
+        }
+        return holds_head_of(node, peer);
+      },
+      20s);
+}
+
+// ---- Alone ------------------------------------------------------------------
+
+TEST(HeadsCaughtUp, ANodeWithNoPeerHoldingTheSpaceIsCaughtUpHavingComparedNone) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  for (const auto freshness : {Freshness::table, Freshness::fresh}) {
+    const auto answer = ask(a, freshness);
+    EXPECT_TRUE(answer.finished) << answer.why;
+    EXPECT_TRUE(answer.caught_up);
+    EXPECT_EQ(answer.peers_compared, 0u);
+    EXPECT_TRUE(answer.behind.empty());
+    EXPECT_TRUE(answer.unheard.empty());
+    EXPECT_EQ(answer.at.hash, space_on(a).replica().committed().hash);
+  }
+}
+
+TEST(HeadsCaughtUp, APeerWithoutTheSpaceIsNotComparedAndHoldsNothingBack) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  const auto answer = ask(a, Freshness::fresh);
+  EXPECT_TRUE(answer.finished) << answer.why;
+  EXPECT_TRUE(answer.caught_up);
+  EXPECT_EQ(answer.peers_compared, 0u);
+  EXPECT_TRUE(answer.unheard.empty());
+  (void)b;
+}
+
+TEST(HeadsCaughtUp, ASpaceNotOpenHereHasNoAnswer) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  auto answer = std::make_shared<std::promise<CaughtUp>>();
+  auto future = answer->get_future();
+  a.api().heads().caught_up(a.api().heads().id_of("never/opened"), Freshness::table, 1s, a.context().time().executor(),
+                            [answer](CaughtUp caught_up) { answer->set_value(std::move(caught_up)); });
+  ASSERT_EQ(future.wait_for(10s), std::future_status::ready);
+  const auto got = future.get();
+  EXPECT_FALSE(got.finished);
+  EXPECT_FALSE(got.caught_up);
+  EXPECT_FALSE(got.why.empty());
+}
+
+// ---- Behind, and back ---------------------------------------------------------
+
+TEST(HeadsCaughtUp, ANodeBehindItsPeerNamesItsHeadAndTheWatchPostsBothEdges) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+
+  Notices notices;
+  const auto watch = b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
+  ASSERT_TRUE(watch.watching) << watch.why;
+  ASSERT_TRUE(notices.last_is(true));
+  EXPECT_EQ(notices.last()->peers_compared, 1u);
+
+  hold_back(b);
+  write_key(a, "ahead");
+  ASSERT_TRUE(notices.last_is(false));
+  const auto behind = *notices.last();
+  ASSERT_EQ(behind.behind.size(), 1u);
+  EXPECT_EQ(behind.behind.front().peer, a.id());
+  EXPECT_EQ(behind.behind.front().head.hash, space_on(a).replica().committed().hash);
+  const auto table = ask(b, Freshness::table);
+  EXPECT_FALSE(table.caught_up);
+
+  b.interpose({});
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(notices.last_is(true));
+  EXPECT_TRUE(notices.last()->behind.empty());
+  // Withdrawn, the table is dropped: nothing more is asked or posted.
+  const auto posted = notices.size();
+  b.api().heads().unwatch_caught_up(space_of(b), watch.token);
+  const auto asked = exchange_on(b).caught_up()->asks();
+  write_key(a, "after");
+  ASSERT_TRUE(catches_up(b, a));
+  EXPECT_EQ(exchange_on(b).caught_up()->asks(), asked);
+  EXPECT_EQ(notices.size(), posted);
+}
+
+// A notice can be dropped: the peer's generation advert moving still marks it stale.
+TEST(HeadsCaughtUp, ADroppedNoticeIsCaughtByThePeersGenerationAdvert) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  Notices notices;
+  (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
+  ASSERT_TRUE(notices.last_is(true));
+
+  hold_back(b, true);
+  write_key(a, "unannounced");
+  EXPECT_TRUE(notices.last_is(false, 20s));
+}
+
+// ---- Fresh: read after write across nodes --------------------------------------
+
+// Ilmarinen's case: a commit the writer holds, its notices and the commit itself kept from x. A
+// fresh answer on x is false until x holds it, then true.
+TEST(HeadsCaughtUp, AFreshAnswerCoversWhatAPeerAcceptedBeforeTheCall) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& x = cluster.add("x", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(x, a));
+
+  hold_back(x, true);
+  write_key(a, "pushed");
+  const auto before = ask(x, Freshness::fresh, 1s);
+  EXPECT_TRUE(before.finished) << before.why;
+  EXPECT_FALSE(before.caught_up);
+  ASSERT_EQ(before.behind.size(), 1u);
+  EXPECT_EQ(before.behind.front().head.hash, space_on(a).replica().committed().hash);
+
+  x.interpose({});
+  ASSERT_TRUE(catches_up(x, a));
+  const auto after = ask(x, Freshness::fresh);
+  EXPECT_TRUE(after.caught_up);
+  EXPECT_EQ(after.peers_compared, 1u);
+}
+
+// A fresh answer waits, by its deadline, for this node to take the head a peer reported.
+TEST(HeadsCaughtUp, AFreshAnswerWaitsForThisNodeToCatchUp) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& x = cluster.add("x", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(x, a));
+
+  hold_back(x, true);
+  write_key(a, "pushed");
+  auto answer = std::make_shared<std::promise<CaughtUp>>();
+  auto future = answer->get_future();
+  x.api().heads().caught_up(space_of(x), Freshness::fresh, 20s, x.context().time().executor(),
+                            [answer](CaughtUp caught_up) { answer->set_value(std::move(caught_up)); });
+  EXPECT_EQ(future.wait_for(300ms), std::future_status::timeout);
+  x.interpose({});
+  ASSERT_TRUE(catches_up(x, a));
+  ASSERT_EQ(future.wait_for(10s), std::future_status::ready);
+  EXPECT_TRUE(future.get().caught_up);
+}
+
+// ---- Holders that cannot be heard -------------------------------------------
+
+TEST(HeadsCaughtUp, AMajoritySpaceAnswersWithoutAnUnheardMinority) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  silence(b);
+  const auto answer = ask(c, Freshness::fresh, 2s);
+  EXPECT_TRUE(answer.finished) << answer.why;
+  EXPECT_TRUE(answer.caught_up);
+  ASSERT_EQ(answer.unheard.size(), 1u);
+  EXPECT_EQ(answer.unheard.front(), b.id());
+}
+
+TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  auto& c = cluster.add("c", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  silence(b);
+  const auto answer = ask(c, Freshness::fresh, 1s);
+  EXPECT_TRUE(answer.finished) << answer.why;
+  EXPECT_FALSE(answer.caught_up);
+  ASSERT_EQ(answer.unheard.size(), 1u);
+  EXPECT_EQ(answer.unheard.front(), b.id());
+
+  Notices notices;
+  (void)c.api().heads().watch_caught_up(space_of(c), c.context().time().executor(), notices.sink());
+  ASSERT_TRUE(notices.last_is(false));
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(c, b.id()));
+  EXPECT_TRUE(notices.last_is(true));
+}
+
+// ---- Cost -----------------------------------------------------------------------
+
+TEST(HeadsCaughtUp, NobodyAskingOrWatchingAsksNoPeer) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  for (int i = 0; i < 10; ++i) write_key(a, "key" + std::to_string(i));
+  ASSERT_TRUE(catches_up(b, a));
+  EXPECT_EQ(exchange_on(a).caught_up()->asks(), 0u);
+  EXPECT_EQ(exchange_on(b).caught_up()->asks(), 0u);
+}
+
+TEST(HeadsCaughtUp, ABurstOfNoticesAsksAPeerAtMostTwice) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto options = joiner();
+  // A floor no burst outlasts: every notice after the first ask waits on it.
+  options.exchange.caught_up_min_interval = 1h;
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  Notices notices;
+  (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
+  ASSERT_TRUE(notices.last_is(true));
+  for (int i = 0; i < 20; ++i) write_key(a, "burst" + std::to_string(i));
+  ASSERT_TRUE(catches_up(b, a));
+  EXPECT_LE(exchange_on(b).caught_up()->asks(), 2u);
+}
+
+// ---- The executor rule ------------------------------------------------------------
+
+TEST(HeadsCaughtUp, AnAnswerIsPostedNeverCalledInline) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  std::atomic_bool returned{false};
+  std::atomic_bool inline_call{false};
+  auto answer = std::make_shared<std::promise<void>>();
+  auto future = answer->get_future();
+  a.api().heads().caught_up(space_of(a), Freshness::table, 5s, a.context().time().executor(), [&, answer](CaughtUp) {
+    if (!returned.load()) inline_call = true;
+    answer->set_value();
+  });
+  returned = true;
+  ASSERT_EQ(future.wait_for(10s), std::future_status::ready);
+  EXPECT_FALSE(inline_call.load());
+}
+
+}  // namespace
+}  // namespace dagda

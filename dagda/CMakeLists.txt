@@ -18,6 +18,7 @@ add_library(dagda SHARED
   domain/storage_key.cpp
   domain/wrap.cpp
   heads/cache_seed.cpp
+  heads/caught_up.cpp
   heads/control_node_store.cpp
   heads/exchange.cpp
   heads/messages.cpp
