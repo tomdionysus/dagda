@@ -4,6 +4,12 @@
 
 Added:
 
+- **A lease's release, take-over and own window** (contract version 6; the maintainer, 2026-12-01, for Lir's client
+  ids and wills): `Context::Leases::release` lets a standing holder go, writing no holder at the next epoch so the
+  next acquire anywhere takes it at once; `Context::Leases::take_over` takes a present holder's lease at epoch + 1 on
+  the caller's word, fencing the old holder; `acquire` takes an absence window for that lease in place of the node's
+  ten minutes. All majority commits. Guide: Leases.
+
 - **The caught-up signal** (contract version 5; `TODO/2026-12-01-caught-up.md`, the maintainer's rulings of
   2026-12-01): per space, `Context::Heads::caught_up` and `Context::Heads::watch_caught_up`, answering
   `CaughtUp {caught_up, peers_compared, behind, unheard, at}`. A node is caught up when its committed head covers
