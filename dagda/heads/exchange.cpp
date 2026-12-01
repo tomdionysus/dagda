@@ -31,6 +31,7 @@ using dannan::membership::NodeRecord;
 using dannan::net::CallOutcome;
 using dannan::net::Message;
 
+constexpr auto call_poll = std::chrono::milliseconds(20);
 // How long a peer's certificate this replica cannot accept is left alone.
 constexpr auto unacceptable_cooldown = std::chrono::seconds(30);
 // The in-flight window of one history push: requests to one peer run in arrival order at
@@ -156,8 +157,6 @@ void Exchange::attach(Space& space) {
 void Exchange::stop() {
   _stopping.store(true, std::memory_order_release);
   if (_caught_up) _caught_up->stop();
-  // Every call waited on completes at once, cancelled: its waiter wakes on that.
-  _calls.stop();
   if (_roster_hold) {
     _context.nodes().unwatch(_roster_watch);
     {
@@ -198,18 +197,17 @@ Exchange::PendingCall Exchange::start_call(const Peer& owner, message::MessageTy
   pending.handle = _context.routes().call(
       owner, type, std::move(payload), frame, deadline, _context.time().executor(),
       [outcome = pending.outcome](CallOutcome result) { outcome->set_value(std::move(result)); }, watch);
-  _calls.add(pending.handle);
   return pending;
 }
 
 CallOutcome Exchange::wait_call(PendingCall& pending) {
-  // The completion comes by the call's deadline, or at once when a stop cancels the call: the
-  // wait polls nothing.
-  pending.future.wait();
-  _calls.remove(pending.handle);
-  auto outcome = pending.future.get();
-  if (!outcome.reply && _stopping.load(std::memory_order_acquire)) throw std::runtime_error("node is stopping; a call to a peer was cancelled");
-  return outcome;
+  while (pending.future.wait_for(call_poll) != std::future_status::ready) {
+    if (_stopping.load(std::memory_order_acquire)) {
+      pending.handle->cancel();
+      throw std::runtime_error("node is stopping; a call to a peer was cancelled");
+    }
+  }
+  return pending.future.get();
 }
 
 CallOutcome Exchange::call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) {
@@ -258,13 +256,19 @@ bool Exchange::stalled(const NodeId& peer) const {
 
 Message Exchange::commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) {
   if (stalled(owner.id)) throw std::runtime_error("peer stalled on an earlier commit call");
-  // Dannan's own watch ends the call once it moves no byte for write_stall: nothing here polls it.
-  auto pending = start_call(owner, type, std::move(payload), frame, _options.call_deadline, dannan::net::CallWatch{_options.write_stall, std::nullopt});
+  auto pending = start_call(owner, type, std::move(payload), frame, _options.call_deadline);
   const auto started = _time.now();
-  auto outcome = wait_call(pending);
-  // No reply, and the call lasted as long as the stall: the watch ended it (or the deadline did,
-  // past it). A refusal or a closed route answers sooner and is not a stall.
-  if (!outcome.reply && _time.now() - started >= _options.write_stall) {
+  while (pending.future.wait_for(call_poll) != std::future_status::ready) {
+    if (_stopping.load(std::memory_order_acquire)) {
+      pending.handle->cancel();
+      throw std::runtime_error("node is stopping; a call to a peer was cancelled");
+    }
+    // A route that cannot say how long it has been idle is judged by how long the call
+    // has taken.
+    auto quiet = pending.handle->idle_for();
+    if (quiet == std::chrono::milliseconds::max()) quiet = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started);
+    if (quiet < _options.write_stall) continue;
+    pending.handle->cancel();
     {
       Lock lock(_stalled_mutex);
       _stalled_until[owner.id] = _time.now() + _options.dead_after;
@@ -273,7 +277,7 @@ Message Exchange::commit_call(const Peer& owner, message::MessageType type, Byte
                  "; not asked again for " + std::to_string(_options.dead_after.count()) + " ms");
     throw std::runtime_error("peer made no progress on a commit call");
   }
-  return reply_of(std::move(outcome));
+  return reply_of(pending.future.get());
 }
 
 // ---- History ----------------------------------------------------------------
