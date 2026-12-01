@@ -98,8 +98,8 @@ enum class BarrierLoss : uint8_t {
 
 /// One node of a write, by Dannan node id.
 struct ReplicaEvidence {
-  dannan::identity::NodeId node;
-  ReplicaState state = ReplicaState::pending;
+  dannan::identity::NodeId node;               ///< The node.
+  ReplicaState state = ReplicaState::pending;  ///< Where its copy stands.
   /// A member of the object's replication set; otherwise another node the
   /// write reached (the local first copy, a fallback a refused or stalled
   /// owner spilled to).
@@ -118,15 +118,17 @@ struct ReplicaEvidence {
 
 /// A write's handle, outliving the call: status() and wait() read it.
 struct Ticket {
-  uint64_t serial = 0;
+  uint64_t serial = 0;  ///< The write's number on this node; zero names none.
+  /// Whether it names a write.
   bool valid() const noexcept { return serial != 0; }
+  /// Ordered by serial.
   auto operator<=>(const Ticket&) const = default;
 };
 
 /// What a write did, on every node it concerns: the replication set's
 /// members first, in placement order, then the other nodes it reached.
 struct WriteEvidence {
-  ObjectId id{};
+  ObjectId id{};  ///< The object written.
   /// The acknowledgement level the write was asked for (the stack's ack_level).
   Durability ack_level = Durability::replicated;
   /// A deferred write: copies are on disk once a wait() makes them so.
@@ -148,12 +150,14 @@ struct WriteEvidence {
   /// The caller's cancel was seen while the write still waited on a copy: the write
   /// failed whatever landed (Macha's put), and what landed is reported as it stands.
   bool cancelled = false;
-  std::vector<ReplicaEvidence> replicas;
-  Ticket ticket;
+  std::vector<ReplicaEvidence> replicas;  ///< Each node's part: the set's members first, in placement order.
+  Ticket ticket;                          ///< The write's handle, for status() and wait().
 
+  /// Nodes that acknowledged their copy.
   size_t acknowledged() const noexcept;
   /// Nodes that took the bytes, on disk or awaiting a barrier.
   size_t holders() const noexcept;
+  /// The evidence of `node`; null when the write does not concern it.
   const ReplicaEvidence* on(const dannan::identity::NodeId& node) const noexcept;
 };
 
@@ -162,10 +166,12 @@ struct WriteEvidence {
 /// stores (the maintainer, 2026-11-04 evening; stack document, "Scope"). Nothing: this
 /// node, as a node principal, under the domain's name.
 struct WriteScope {
-  std::optional<dannan::contract::Principal> principal;
-  std::string prefix;
+  std::optional<dannan::contract::Principal> principal;  ///< Who the write is for; none, this node.
+  std::string prefix;                                    ///< The prefix it is checked under; empty, the domain's name.
 };
 
+/// How a write is made: its acknowledgement level, deadline, class, cancellation, progress budget
+/// and scope.
 struct WriteOptions {
   /// When the write answers: the stack's acknowledgement standard (the maintainer, 2026-11-15),
   /// the setting named ack_level in every project.
@@ -176,7 +182,7 @@ struct WriteOptions {
   /// Macha's: each peer's put runs under call_no_progress, so it returns when what
   /// can land has landed.
   std::chrono::milliseconds deadline{0};
-  dannan::sched::FrameType frame = dannan::sched::FrameType::loader;
+  dannan::sched::FrameType frame = dannan::sched::FrameType::loader;  ///< The class its frames go in.
   /// Set to cancel. Co-owned: the store keeps it for as long as any work for the
   /// write runs, so a caller may go away first (read and write requirement 5).
   std::shared_ptr<std::atomic_bool> cancelled{};
@@ -193,7 +199,7 @@ struct WriteOptions {
   /// The scope the write is checked under (WriteScope): a replica that
   /// refuses it stores nothing and says why in the evidence.
   std::optional<dannan::contract::Principal> principal;
-  std::string prefix;
+  std::string prefix;  ///< The prefix the scope is checked under; empty, the domain's name.
 };
 
 /// Dagda's owner on the node's retained-memory budget for object bytes a read or
@@ -207,9 +213,9 @@ inline constexpr dannan::sched::MemoryOwner object_payload_owner =
 /// frame, or the reader's class of the node's budget) until the last reader
 /// lets it go.
 struct ObjectBuffer {
-  Bytes bytes;
-  dannan::net::MemoryHold memory;
-  dannan::sched::RetainedMemoryLedger::Lease lease;
+  Bytes bytes;                                       ///< The object's plaintext.
+  dannan::net::MemoryHold memory;                    ///< The reply frame's hold on the node's memory, when it came from a peer.
+  dannan::sched::RetainedMemoryLedger::Lease lease;  ///< The reader's share of the node's retained-memory budget.
   /// The node's transfer pool the bytes go back to when the last reader lets
   /// go (Context::buffers); none, and they are freed.
   std::shared_ptr<dannan::sched::BufferPool> pool;
@@ -229,8 +235,9 @@ enum class ReadSource : uint8_t { none, local, cache, remote };
 /// unavailable (nothing that answered could settle it now, or the store is stopping).
 enum class ReadEnd : uint8_t { served, not_found, cancelled, timed_out, unavailable };
 
+/// How a read is made: its class, deadline, stripe and cancellation.
 struct ReadOptions {
-  dannan::sched::FrameType frame = dannan::sched::FrameType::foreground;
+  dannan::sched::FrameType frame = dannan::sched::FrameType::foreground;  ///< The class its frames go in.
   /// One time across the local, cache and remote stages. Zero: none of its own, as
   /// Macha's: admission waits under the arbiter's window, and each peer's answer
   /// under call_no_progress.
@@ -241,13 +248,14 @@ struct ReadOptions {
   std::shared_ptr<std::atomic_bool> cancelled{};
 };
 
+/// What a read came to: the object, where it came from, and how the read ended.
 struct ReadResult {
-  ObjectData object;
-  ReadSource source = ReadSource::none;
+  ObjectData object;                     ///< The object; none unless served.
+  ReadSource source = ReadSource::none;  ///< Where it came from.
   /// Which node's copy it is: this node's for local and cache.
   std::optional<dannan::identity::NodeId> served_by;
-  FetchAnswer answer = FetchAnswer::try_later;
-  ReadEnd end = ReadEnd::unavailable;
+  FetchAnswer answer = FetchAnswer::try_later;  ///< What asking for it came to.
+  ReadEnd end = ReadEnd::unavailable;           ///< How the read ended.
 };
 
 /// What an asynchronous claim came to. `ran`: it ran to its end, and then
@@ -255,18 +263,18 @@ struct ReadResult {
 /// for CONTROL `held_here` says whether the local claim held. Otherwise `why`
 /// says what stopped it, and nothing is known to be claimed.
 struct RetainOutcome {
-  bool ran = false;
-  std::vector<ObjectId> unheld;
-  bool held_here = false;
-  std::string why;
+  bool ran = false;              ///< It ran to its end.
+  std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
+  bool held_here = false;        ///< CONTROL: the local claim held.
+  std::string why;               ///< What stopped it.
 };
 
 /// What a CONTROL offer did: `held_by` counts the nodes that hold every object
 /// afterwards, the offering node included.
 struct ControlOffer {
-  size_t held_by = 0;
-  size_t objects_sent = 0;
-  uint64_t bytes_sent = 0;
+  size_t held_by = 0;       ///< Nodes holding every object afterwards, the offering node included.
+  size_t objects_sent = 0;  ///< Objects sent to peers.
+  uint64_t bytes_sent = 0;  ///< Bytes sent to peers.
 };
 
 /// Macha's figures (config.hpp:602-640), with its defaults, and Dagda's.
@@ -282,7 +290,7 @@ struct DistributedStoreOptions {
   size_t write_copies = 2;
   /// Nodes a CONTROL claim is sought on.
   size_t metadata_write_copies = 2;
-  size_t extent_size = 16 * 1024 * 1024;
+  size_t extent_size = 16 * 1024 * 1024;  ///< The largest object, in bytes: Macha's extent.
   /// A peer whose put has moved no byte for this long is spilled past.
   std::chrono::milliseconds write_stall{2500};
   /// The bound on a peer's put or fetch (Dannan's CallWatch): one that has sent no
@@ -313,8 +321,8 @@ struct DistributedStoreOptions {
   /// fetch, a delete) ends sooner when it moves no byte for this long: Macha's
   /// control_no_progress_deadline.
   std::chrono::milliseconds control_no_progress{30000};
-  size_t retention_check_batch_size = 2000;
-  size_t retention_check_concurrency = 8;
+  size_t retention_check_batch_size = 2000;  ///< Objects in one claim check asked of a peer.
+  size_t retention_check_concurrency = 8;    ///< Claim checks in flight at once.
   /// Threads that run writes and reads for the asynchronous calls and the
   /// ephemeral queue.
   size_t workers = 4;
@@ -328,8 +336,8 @@ struct DistributedStoreOptions {
   /// the oldest kept is forgotten, with a warning, so a deferred write nobody waits on
   /// cannot hold memory for ever. A batch the caller owns, through the Context, is the
   /// proper end of that (the store map).
-  size_t max_tickets = 4096;
-  size_t max_waiting_tickets = 1024 * 1024;
+  size_t max_tickets = 4096;                 ///< Settled tickets kept for status().
+  size_t max_waiting_tickets = 1024 * 1024;  ///< Tickets kept that no caller has asked after.
   /// Prompt replication's first retry, doubling (Macha's 30 s).
   std::chrono::milliseconds prompt_retry{30000};
   /// Whether a prompt copy's read of the local object is admitted as speculative
@@ -387,8 +395,8 @@ struct RepairResult {
   uint64_t credit_spent = 0;
   /// Bytes still in the window as the step ends: transfers started and not landed.
   uint64_t in_flight = 0;
-  size_t push_examined = 0;
-  size_t pull_examined = 0;
+  size_t push_examined = 0;  ///< Objects the push looked at.
+  size_t pull_examined = 0;  ///< Objects the pull looked at.
   /// Calls this step started.
   size_t remote_operations = 0;
   /// Objects this step wanted to pull and no peer would supply.
@@ -396,7 +404,7 @@ struct RepairResult {
   /// A whole pass ended, everything it started landed, and nothing it passed changed
   /// under it.
   bool complete = true;
-  bool yielded = false;
+  bool yielded = false;  ///< The step stopped early to let foreground work go first.
   /// The step stopped at an object needing a transfer the byte budget could
   /// not cover; that object is the first of the next step.
   bool credit_limited = false;
@@ -406,7 +414,7 @@ struct RepairResult {
 /// stage 4), so no number of its own. One transfer always starts into an empty window,
 /// however large.
 struct RepairWindow {
-  uint64_t bytes = 0;
+  uint64_t bytes = 0;  ///< The window, in bytes.
 };
 
 /// Repair's progress and silent failures since start (Macha's
@@ -415,20 +423,20 @@ struct RepairDiagnostics {
   /// Pull: an object this node should own that no peer would supply. Push:
   /// a listed local object that would not read back.
   uint64_t pull_unsourceable = 0;
-  uint64_t local_unreadable = 0;
-  std::vector<ObjectId> unsourceable_sample;
-  uint64_t push_examined = 0;
-  uint64_t pull_examined = 0;
-  uint64_t bytes_transferred = 0;
-  uint64_t passes_completed = 0;
-  bool push_phase_complete = false;
-  uint64_t copies_pushed = 0;
-  uint64_t copies_pulled = 0;
-  uint64_t local_drops = 0;
+  uint64_t local_unreadable = 0;              ///< Listed local objects that would not read back.
+  std::vector<ObjectId> unsourceable_sample;  ///< Some of the objects no peer would supply, for Status.
+  uint64_t push_examined = 0;                 ///< Objects the push looked at.
+  uint64_t pull_examined = 0;                 ///< Objects the pull looked at.
+  uint64_t bytes_transferred = 0;             ///< Object bytes moved, either way.
+  uint64_t passes_completed = 0;              ///< Whole passes ended.
+  bool push_phase_complete = false;           ///< The current pass's push has finished.
+  uint64_t copies_pushed = 0;                 ///< Copies sent to peers.
+  uint64_t copies_pulled = 0;                 ///< Copies taken from peers.
+  uint64_t local_drops = 0;                   ///< Local copies dropped as surplus.
   /// The offers' bytes since start, and the bytes in repair's window now (the repair
   /// redesign, stage 4; they join Macha's /status repair section at the cutover).
   uint64_t offer_bytes = 0;
-  uint64_t in_flight = 0;
+  uint64_t in_flight = 0;  ///< The bytes in repair's window now.
 };
 
 /// The distributed store (requirements S22 to S29; Macha's
@@ -484,19 +492,25 @@ struct RepairDiagnostics {
 /// caller's executor, never inline. Thread-safe.
 class DistributedStore final : public ControlObjectSource {
  public:
-  using WriteDone = std::function<void(WriteEvidence)>;
-  using ReadDone = std::function<void(ReadResult)>;
-  using RetainDone = std::function<void(RetainOutcome)>;
-  enum class ClaimScope { everywhere, here, every_node };
+  using WriteDone = std::function<void(WriteEvidence)>;   ///< A write's completion.
+  using ReadDone = std::function<void(ReadResult)>;       ///< A read's completion.
+  using RetainDone = std::function<void(RetainOutcome)>;  ///< A claim's completion.
+  /// Where a CONTROL claim is made.
+  enum class ClaimScope {
+    everywhere,  ///< This node and up to metadata_write_copies others, nearest first.
+    here,        ///< This node only.
+    every_node   ///< Every node present.
+  };
 
+  /// What the store keeps objects and claims in; the node fills it.
   struct Stores {
-    StoragePool& data;
-    LocalStore& control;
-    PersistentBlockCache& cache;
-    contract::ClaimStore& claims;
+    StoragePool& data;             ///< This node's DATA pool.
+    LocalStore& control;           ///< This node's CONTROL store.
+    PersistentBlockCache& cache;   ///< This node's cache.
+    contract::ClaimStore& claims;  ///< This node's claims.
     /// The node's DATA credit and device reserve; null admits everything.
     DataResourceArbiter* credit = nullptr;
-    IoReserve* io = nullptr;
+    IoReserve* io = nullptr;  ///< The node's device reserve; null admits everything.
     /// The ledger whose published inventory this node's half of an instant
     /// delete checks. None: no inventory.
     const contract::ObjectLedger* ledger = nullptr;
@@ -506,12 +520,13 @@ class DistributedStore final : public ControlObjectSource {
     dannan::status::ActivityClocks* activity = nullptr;
   };
 
+  /// What prompt replication has done since start.
   struct PromptReplicationStats {
-    uint64_t queued = 0;
-    uint64_t copies = 0;
-    uint64_t failures = 0;
-    uint64_t skipped_no_room = 0;
-    uint64_t dropped = 0;
+    uint64_t queued = 0;           ///< Copies queued.
+    uint64_t copies = 0;           ///< Copies landed.
+    uint64_t failures = 0;         ///< Attempts that failed and were retried.
+    uint64_t skipped_no_room = 0;  ///< Copies passed over: the peer had no room.
+    uint64_t dropped = 0;          ///< Copies given up on.
   };
 
   /// The store's own completions run on the node's executor and its retries
@@ -524,6 +539,7 @@ class DistributedStore final : public ControlObjectSource {
   /// Writes. The blocking forms throw std::runtime_error for bytes that are
   /// not the id's ("object hash mismatch") or larger than an extent.
   WriteEvidence write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options = {});
+  /// The same, run on the store's workers, its evidence posted to `executor`, never inline.
   void write(const ObjectId& id, Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done);
   /// Macha's forms: the id-returning ones throw StorageUnavailable when the
   /// write landed nowhere (or std::runtime_error when cancelled); the bool
@@ -531,7 +547,9 @@ class DistributedStore final : public ControlObjectSource {
   /// write_copies before they return, as Macha's do (dht.write_copies, whose
   /// default of 1 is the facade's to pass: this store's default is the maintainer's 2).
   ObjectId put(std::span<const uint8_t> data, WriteOptions options = {});
+  /// Macha's put of a named object: whether it landed anywhere.
   bool put(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options = {});
+  /// Macha's put_deferred: the id, the write made durable by a later wait().
   ObjectId put_deferred(std::span<const uint8_t> data, WriteOptions options = {});
   /// Durable here and returned at once, the further copies owed to prompt
   /// replication; as put() on a node that hosts no extents.
@@ -547,7 +565,9 @@ class DistributedStore final : public ControlObjectSource {
   /// comes first, and may be called again; for a deferred write it first asks
   /// each copy awaiting its barrier for it.
   std::optional<WriteEvidence> status(Ticket ticket) const;
+  /// Completes on `executor` when the ticket settles or at the deadline.
   void wait(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, WriteDone done);
+  /// The same, waited for on this thread; nothing for a ticket forgotten.
   std::optional<WriteEvidence> wait(Ticket ticket, std::chrono::milliseconds deadline);
   /// A wait over many tickets (Macha's DurabilityBatch and its one
   /// durability_barrier): one evidence for each ticket, in the order given, a
@@ -557,17 +577,22 @@ class DistributedStore final : public ControlObjectSource {
   /// and a place whose process has changed is probed once with every id that
   /// named it. Each ticket keeps its own level and evidence.
   using ManyDone = std::function<void(std::vector<WriteEvidence>)>;
+  /// The wait over many, completing on `executor`.
   void wait(std::vector<Ticket> tickets, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ManyDone done);
+  /// The same, waited for on this thread.
   std::vector<WriteEvidence> wait(const std::vector<Ticket>& tickets, std::chrono::milliseconds deadline);
   /// As wait(), but until no member is pending at all (WriteEvidence::
   /// complete): the report a ticket makes again once repair or prompt
   /// replication has landed the last copy it was owed.
   void wait_complete(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, WriteDone done);
+  /// The same, waited for on this thread.
   std::optional<WriteEvidence> wait_complete(Ticket ticket, std::chrono::milliseconds deadline);
 
   /// Reads.
   ReadResult read(const ObjectId& id, ReadOptions options = {});
+  /// The same, run on the store's workers, its result posted to `executor`, never inline.
   void read(const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor, ReadDone done);
+  /// Macha's get: the bytes, or nothing when the read did not serve them.
   std::optional<Bytes> get(const ObjectId& id, ReadOptions options = {});
   /// The local ground truth: this node's pool holds it. Asks no peer.
   bool has(const ObjectId& id) const;
@@ -575,11 +600,17 @@ class DistributedStore final : public ControlObjectSource {
   bool locally_available(const ObjectId& id) const;
   /// Macha's activity forms over the clocks above.
   void foreground_activity(uint64_t bytes) { _activity.note(dannan::sched::FrameType::foreground, bytes); }
+  /// Notes read-ahead work of `bytes`.
   void interactive_activity(uint64_t bytes) { _activity.note(dannan::sched::FrameType::read_ahead, bytes); }
+  /// Notes loader work of `bytes`.
   void loader_activity(uint64_t bytes) { _activity.note(dannan::sched::FrameType::loader, bytes); }
+  /// Foreground bytes noted since the last take.
   uint64_t take_foreground_bytes() { return _activity.take_bytes(dannan::sched::FrameType::foreground); }
+  /// Read-ahead bytes noted since the last take.
   uint64_t take_interactive_bytes() { return _activity.take_bytes(dannan::sched::FrameType::read_ahead); }
+  /// Loader bytes noted since the last take.
   uint64_t take_loader_bytes() { return _activity.take_bytes(dannan::sched::FrameType::loader); }
+  /// How long work of class `work` has been absent.
   std::chrono::milliseconds idle_for(dannan::sched::WorkClass work) const { return _activity.idle_for(work); }
   /// Macha's forms the filesystem and the catalogue call. held_here: as has().
   /// cache_local: a write through to this node's cache, if it has one; a failure
@@ -587,8 +618,11 @@ class DistributedStore final : public ControlObjectSource {
   /// cache to fill. hydrate: true once the object is here, fetching it into the
   /// cache if not.
   bool held_here(const ObjectId& id) const { return has(id); }
+  /// Writes through to this node's cache; false when the cache did not take it.
   bool cache_local(const ObjectId& id, std::span<const uint8_t> data);
+  /// Whether the node has a cache to fill.
   bool hydration_available() const;
+  /// True once the object is here, fetched into the cache if it was not.
   bool hydrate(const ObjectId& id, ReadOptions options = {});
   /// Claims here whichever of `ids` this node holds, and returns the rest, sorted
   /// and unique (Macha's retain_data_here).
@@ -602,6 +636,7 @@ class DistributedStore final : public ControlObjectSource {
 
   /// Placement.
   bool holds_extents() const;
+  /// Whether this node is among the object's replication set.
   bool should_own(const ObjectId& id) const;
   /// Active hosting nodes in placement order: the first `replication` the
   /// owners, the rest fallbacks.
@@ -613,20 +648,23 @@ class DistributedStore final : public ControlObjectSource {
   /// hosting node known, or none with a capacity yet, this node's own pool, its used
   /// at most its limit. Waits on nothing.
   struct LogicalCapacity {
-    uint64_t total = 0;
-    uint64_t used = 0;
+    uint64_t total = 0;  ///< Bytes the cluster can hold at the replication level.
+    uint64_t used = 0;   ///< Bytes it holds now, at most the total.
   };
+  /// The cluster's logical capacity, as above.
   LogicalCapacity logical_capacity() const;
   /// A write's two placements from one reading of the roster: the replication set
   /// (every hosting node known) and the order (the active ones), as replication_set
   /// and ranked give them, with no node in one and missing from the other's roster.
   struct WritePlacement {
-    std::vector<dannan::membership::NodeRecord> set;
-    std::vector<dannan::membership::NodeRecord> order;
+    std::vector<dannan::membership::NodeRecord> set;    ///< The replication set, every hosting node known.
+    std::vector<dannan::membership::NodeRecord> order;  ///< The active hosting nodes, in placement order.
   };
+  /// The object's two placements, as above.
   WritePlacement write_placement(const ObjectId& id) const;
   /// The replication set over every hosting node known, dead ones included.
   std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id) const;
+  /// Whether `target` holds the object (has_object). Asks the peer.
   bool has_on(const dannan::membership::NodeRecord& target, const ObjectId& id);
   /// Whether `target` holds each object in a copy that reads back intact
   /// (have_valid_objects, at most 16 ids a request); an id it could not say
@@ -652,6 +690,7 @@ class DistributedStore final : public ControlObjectSource {
   /// since the last step as a step would, starting nothing. For an owner's orderly stop
   /// and for tests. Single owner, as repair_step.
   RepairResult repair_drain(std::chrono::milliseconds deadline);
+  /// Repair's progress and silent failures since start.
   RepairDiagnostics repair_diagnostics() const;
   /// What this node's repair is about to receive: the server answers a peer's
   /// offer from it (offer_book.h). Outlives the server that holds it.
@@ -667,6 +706,7 @@ class DistributedStore final : public ControlObjectSource {
   /// node checks `writer` as it checks a write (WriteScope); a node that
   /// refuses it claims nothing.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, const WriteScope& writer = {});
+  /// The CONTROL claim, as above.
   bool retain_control(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, ClaimScope scope = ClaimScope::everywhere,
                       const WriteScope& writer = {});
   /// Either claim, run on the store's workers and its outcome posted to
@@ -685,17 +725,23 @@ class DistributedStore final : public ControlObjectSource {
   /// asynchronous form on the store's workers, its evidence posted to
   /// `executor`, never inline.
   using RemoveDone = std::function<void(RemoveEvidence)>;
+  /// What remove() waits on.
   static constexpr dannan::sched::Waits remove_waits = remove_here_waits | dannan::sched::Waits::network | dannan::sched::Waits::locks;
+  /// The instant delete, on the caller's thread.
   RemoveEvidence remove(const std::vector<ObjectId>& ids, const contract::RetentionClock& observed, const WriteScope& writer,
                         std::chrono::milliseconds deadline);
+  /// The instant delete, on the store's workers, its evidence posted to `executor`.
   void remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, RemoveDone done);
   /// Offers CONTROL objects this node holds to every other node present: each
   /// is asked what it lacks and sent only that, at speculative priority.
   ControlOffer offer_control(const std::vector<ObjectId>& ids);
+  /// Makes a CONTROL object local, fetching it from a peer that holds it.
   bool ensure_control_local(const ObjectId& id) override;
 
+  /// What prompt replication has done since start.
   PromptReplicationStats prompt_replication_stats() const;
+  /// The measured transfers to and from `node`.
   ReplicaTransferStats replica_stats(const dannan::identity::NodeId& node) const { return _selector.stats(node); }
   /// The clocks moved other than with the steady clock (a test's stepped
   /// time): retries due by them are looked at now.
