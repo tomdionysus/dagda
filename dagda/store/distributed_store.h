@@ -29,6 +29,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/horizon.h"
+#include "dagda/contract/in_flight.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/domain/domain.h"
 #include "dagda/ledger/availability.h"
@@ -857,6 +858,8 @@ class DistributedStore final : public ControlObjectSource {
   uint64_t _watch = 0;
   // Set as the store goes: a write in progress returns on what it has.
   std::atomic<bool> _stopping{false};
+  // The calls to peers the store waits on, which the stop ends.
+  contract::InFlightCalls _calls{"the store is stopping; the call to the peer was cancelled"};
 
   // The workers' queue. Lock order: taken with no other lock held.
   mutable dannan::contract::Mutex _jobs_mutex;

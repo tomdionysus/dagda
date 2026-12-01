@@ -144,50 +144,44 @@ struct Request {
 
 constexpr const char* store_stopping = "the store is stopping; the call to the peer was cancelled";
 
-// Waits for one call's outcome: by its deadline, with the margin that covers only the executor,
-// or until `stopping` is set, when the call is cancelled and answered at once (law 4: a stop never
-// waits out a call to a peer that does not answer).
-CallOutcome await_outcome(std::future<CallOutcome>& future, dannan::net::CallHandle* handle, std::chrono::milliseconds deadline,
-                          const std::atomic<bool>* stopping) {
-  constexpr auto poll = std::chrono::milliseconds(20);
-  const auto until = std::chrono::steady_clock::now() + deadline + std::chrono::seconds(5);
-  while (future.wait_for(poll) != std::future_status::ready) {
-    if (stopping && stopping->load(std::memory_order_acquire)) {
-      if (handle) handle->cancel();
-      CallOutcome out;
-      out.failure = store_stopping;
-      return out;
-    }
-    if (std::chrono::steady_clock::now() >= until) {
-      CallOutcome out;
-      out.failure = "no answer";
-      return out;
-    }
+// Waits for one call's outcome: by its deadline, with the margin that covers only the executor, or
+// at once when a stop gives it through `calls` (law 4: a stop never waits out a call to a peer that
+// does not answer). One wait: nothing polls a flag, and the stop needs no executor to run.
+CallOutcome await_outcome(const std::shared_ptr<contract::CallWait>& wait, const std::shared_ptr<dannan::net::CallHandle>& handle,
+                          std::chrono::milliseconds deadline, contract::InFlightCalls* calls) {
+  CallOutcome out;
+  if (auto given = wait->wait_for(deadline + std::chrono::seconds(5))) {
+    out = std::move(*given);
+  } else {
+    if (handle) handle->cancel();
+    out.failure = "no answer";
   }
-  return future.get();
+  if (calls) calls->remove(wait);
+  return out;
 }
 
 std::vector<CallOutcome> call_all(dannan::Routes& routes, const boost::asio::any_io_executor& executor, std::vector<Request> requests, size_t window,
-                                  std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {}, const std::atomic<bool>* stopping = nullptr) {
+                                  std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {}, contract::InFlightCalls* calls = nullptr) {
   std::vector<CallOutcome> out(requests.size());
-  std::vector<std::future<CallOutcome>> in_flight;
+  std::vector<std::shared_ptr<contract::CallWait>> in_flight;
   std::vector<std::shared_ptr<dannan::net::CallHandle>> handles;
   size_t first = 0;
   const auto drain = [&](size_t until) {
-    for (; first < until; ++first) out[first] = await_outcome(in_flight[first], handles[first].get(), deadline, stopping);
+    for (; first < until; ++first) out[first] = await_outcome(in_flight[first], handles[first], deadline, calls);
   };
   for (size_t i = 0; i < requests.size(); ++i) {
     if (i >= first + std::max<size_t>(1, window)) drain(i + 1 - std::max<size_t>(1, window));
-    auto promise = std::make_shared<std::promise<CallOutcome>>();
-    in_flight.push_back(promise->get_future());
-    if (stopping && stopping->load(std::memory_order_acquire)) {
-      promise->set_value(CallOutcome{std::nullopt, store_stopping, {}});
+    auto wait = std::make_shared<contract::CallWait>();
+    in_flight.push_back(wait);
+    if (calls && calls->stopped()) {
+      wait->give(CallOutcome{std::nullopt, store_stopping, {}});
       handles.push_back(nullptr);
       continue;
     }
     handles.push_back(routes.call(
         requests[i].peer, requests[i].type, std::move(requests[i].payload), requests[i].frame, deadline, executor,
-        [promise](CallOutcome outcome) { promise->set_value(std::move(outcome)); }, watch));
+        [wait](CallOutcome outcome) { wait->give(std::move(outcome)); }, watch));
+    if (calls) calls->add(handles.back(), wait);
   }
   drain(requests.size());
   return out;
@@ -800,16 +794,18 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
 CallOutcome DistributedStore::call_and_wait(const NodeRecord& target, dannan::net::MessageType type, Bytes payload, FrameType frame,
                                             std::chrono::milliseconds deadline, dannan::net::CallWatch watch) {
   if (_stopping.load(std::memory_order_acquire)) return CallOutcome{std::nullopt, store_stopping, {}};
-  auto promise = std::make_shared<std::promise<CallOutcome>>();
-  auto future = promise->get_future();
+  auto wait = std::make_shared<contract::CallWait>();
   const auto handle = _context.routes().call(
-      target, type, std::move(payload), frame, deadline, _executor, [promise](CallOutcome outcome) { promise->set_value(std::move(outcome)); }, watch);
-  return await_outcome(future, handle.get(), deadline, &_stopping);
+      target, type, std::move(payload), frame, deadline, _executor, [wait](CallOutcome outcome) { wait->give(std::move(outcome)); }, watch);
+  _calls.add(handle, wait);
+  return await_outcome(wait, handle, deadline, &_calls);
 }
 
 DistributedStore::~DistributedStore() {
   _context.nodes().unwatch(_watch);
   _stopping = true;
+  // Every call a worker waits on completes at once, cancelled.
+  _calls.stop();
   {
     WriteLock lock(_shared->alive);
     _shared->store = nullptr;
@@ -2714,8 +2710,7 @@ std::map<NodeId, std::map<ObjectId, bool>> DistributedStore::batched_have_object
       chunks.emplace_back(node, std::move(chunk));
     }
   }
-  const auto outcomes =
-      call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.presence_call, {}, &_stopping);
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.presence_call, {}, &_calls);
   for (size_t i = 0; i < chunks.size(); ++i) {
     const auto& [node, ids] = chunks[i];
     std::vector<bool> present(ids.size(), false);
@@ -2978,7 +2973,7 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
     requests.push_back({target, message::put_control_object, message::encode_object(id, *bytes), frame});
   }
   const auto put_started = Clock::now();
-  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), window, _options.metadata_call, {}, &_stopping);
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), window, _options.metadata_call, {}, &_calls);
   bool ok = true;
   uint64_t bytes_sent = 0;
   for (size_t i = 0; i < outcomes.size(); ++i) {
@@ -3159,7 +3154,7 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
       requests.push_back({peers[p], message::remove_objects, message::encode_remove({observed, std::move(part), writer}), FrameType::loader});
       parts.push_back({p, begin, end});
     }
-  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), 16, call_deadline, {}, &_stopping);
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), 16, call_deadline, {}, &_calls);
   std::vector<NodeRemoval> answers(peers.size());
   for (size_t p = 0; p < peers.size(); ++p) answers[p].node = peers[p].id;
   for (size_t i = 0; i < outcomes.size(); ++i) {
@@ -3278,7 +3273,7 @@ std::map<ObjectId, bool> DistributedStore::valid_on(const NodeRecord& target, co
                         ids.begin() + static_cast<std::ptrdiff_t>(std::min(ids.size(), offset + message::max_valid_batch)));
     requests.push_back({target, message::have_valid_objects, message::encode_ids(chunks.back()), FrameType::speculative});
   }
-  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), chunks.size(), _options.presence_call, {}, &_stopping);
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), chunks.size(), _options.presence_call, {}, &_calls);
   for (size_t i = 0; i < chunks.size(); ++i) {
     const auto& outcome = outcomes[i];
     if (!outcome.reply) _logger.debug("repair presence batch peer=" + target.host + " error=" + outcome_text(outcome));
@@ -3894,7 +3889,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
         requests.push_back({offers[which.front()].peer, message::offer_objects, std::move(payload), FrameType::speculative});
         asked.push_back(&which);
       }
-      const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), asked.size(), _options.presence_call, control_call_watch(), &_stopping);
+      const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), asked.size(), _options.presence_call, control_call_watch(), &_calls);
       for (size_t r = 0; r < asked.size(); ++r) {
         const auto& which = *asked[r];
         const auto& host = offers[which.front()].peer.host;
