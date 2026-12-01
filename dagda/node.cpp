@@ -311,13 +311,13 @@ void Node::open() {
   pool.ledger_cache_bytes = ledger_cache_share(cache_bytes, LedgerShare::data_held);
   pool.lock_root = [this](const std::filesystem::path& root) { hold_root(root); };
   {
-    dannan::contract::Lock lock(_health->mutex);
+    dannan::contract::Lock held(_health->mutex);
     _health->node = this;
   }
   // Posted, never run inline: the pool may be mid-operation when it tells.
   pool.health_changed = [hold = _health, executor = _context.time().executor()] {
     boost::asio::post(executor, [hold] {
-      dannan::contract::Lock lock(hold->mutex);
+      dannan::contract::Lock held(hold->mutex);
       if (hold->node) hold->node->report_store_health();
     });
   };
