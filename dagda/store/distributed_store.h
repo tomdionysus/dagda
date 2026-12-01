@@ -531,7 +531,10 @@ class DistributedStore final : public ControlObjectSource {
   // at once, and none is placed after. A node calls it before it stops what calls through the
   // store from threads of its own (the head replicator's claims), so its stop never waits out
   // a call to a peer that does not answer (law 4). Idempotent; thread-safe; waits on nothing.
-  void begin_stop() noexcept { _stopping.store(true, std::memory_order_release); }
+  void begin_stop() noexcept {
+    _stopping.store(true, std::memory_order_release);
+    _calls.stop();
+  }
 
   // Writes. The blocking forms throw std::runtime_error for bytes that are
   // not the id's ("object hash mismatch") or larger than an extent.
