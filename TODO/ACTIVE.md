@@ -92,7 +92,8 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
      5, `dagda/heads/caught_up.{h,cpp}`, the guide, `examples/caught_up.cpp`): release build and suite on saturn on
      Dannan 0.12.3, 1197 passed, 71 skipped, one failure that was the executor-rule case racing its own flag (fixed to
      post to an io_context not yet run, then HeadsCaughtUp 12 of 12). Sanitizers on hosted CI. Squashed onto develop
-     after 0.5.1, which it builds on. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
+     after 0.5.1, which it builds on. `feature/no-polls` (from it): calls to peers waited on without polling, suite
+     1198 passed, 71 skipped; squashed after it. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
      sessions (CONNACK, retained reads) and Louhi. **Ilmarinen requires it before it releases fetch** (the maintainer,
      2026-11-29), and depends on it staying **per space**: its repositories live in K tree-shaped shard spaces
      (`ilmarinen.repos.<n>`, K fixed at init, default 16, majority commits), and a fetch is gated on its shard alone.
