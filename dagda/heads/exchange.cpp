@@ -120,23 +120,31 @@ void Exchange::attach(Space& space) {
     Lock lock(_roster_hold->mutex);
     _roster_hold->exchange = this;
   }
-  CaughtUpTracker::Services caught_up{_context, space, _time};
-  caught_up.ask = [this](const NodeRecord& peer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
-                         std::function<void(CallOutcome)> done) {
-    return _context.routes().call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, deadline, std::move(executor), std::move(done), {});
-  };
-  caught_up.heads_of = [numbers = _options.numbers](const Message& reply) {
-    if (reply.type != numbers.heads_reply) throw std::runtime_error("not a heads reply");
-    return decode_acceptance_set(reply.payload);
-  };
-  caught_up.not_open = [](const Message& reply) {
-    const auto refusal = dannan::net::refusal_of(reply);
-    return refusal && refusal->code == "space_not_open";
-  };
-  caught_up.generation_advert = _services.generation_advert;
-  caught_up.call_deadline = _options.caught_up_call;
-  caught_up.min_interval = _options.caught_up_min_interval;
-  _caught_up = std::make_unique<CaughtUpTracker>(std::move(caught_up));
+  _caught_up = std::make_unique<CaughtUpTracker>(CaughtUpTracker::Services{
+      .context = _context,
+      .space = space,
+      .time = _time,
+      .ask =
+          [this](const NodeRecord& peer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CallOutcome)> done) {
+            return _context.routes().call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, deadline, std::move(executor), std::move(done),
+                                          {});
+          },
+      .heads_of =
+          [numbers = _options.numbers](const Message& reply) {
+            if (reply.type != numbers.heads_reply) throw std::runtime_error("not a heads reply");
+            return decode_acceptance_set(reply.payload);
+          },
+      .not_open =
+          [](const Message& reply) {
+            const auto refusal = dannan::net::refusal_of(reply);
+            return refusal && refusal->code == "space_not_open";
+          },
+      .generation_advert = _services.generation_advert,
+      .call_deadline = _options.caught_up_call,
+      .min_interval = _options.caught_up_min_interval,
+      .retry_first = std::chrono::milliseconds(1000),
+      .retry_most = std::chrono::milliseconds(30000),
+  });
   _roster_watch = nodes.watch(boost::asio::make_strand(_context.time().executor()), [hold = _roster_hold](dannan::RosterChange change) {
     Lock lock(hold->mutex);
     if (hold->exchange) hold->exchange->observe_roster(change);
