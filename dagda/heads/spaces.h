@@ -35,17 +35,22 @@
 
 namespace dagda::heads {
 
-// A commit's claims on the node's store, as Macha's retain_metadata_publication makes
-// them.
+/// A commit's claims on the node's store, as Macha's retain_metadata_publication makes them.
 class StoreClaimBarrier final : public ClaimBarrier {
  public:
+  /// Claims through `store`; `on_claimed` is told after each commit's claims are made.
   StoreClaimBarrier(store::DistributedStore& store, std::function<void()> on_claimed) : _store(store), _on_claimed(std::move(on_claimed)) {}
+  /// Tells `on_claimed`.
   void claimed() override {
     if (_on_claimed) _on_claimed();
   }
+  /// Claims each DATA object on this node; returns those it does not hold.
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
+  /// Claims each DATA object where it is held; returns those no node present holds.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot& dot) override;
+  /// Claims each CONTROL object on this node; false when the claim could not be recorded.
   bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
+  /// Offers the commit's claims to the peers.
   void retain_on_peers(const Dot& dot, const CommitClaims& claims) override;
 
  private:
@@ -53,90 +58,102 @@ class StoreClaimBarrier final : public ClaimBarrier {
   const std::function<void()> _on_claimed;
 };
 
-// A node-local space's claims (D3). Its tree nodes are in its own pack, which the space
-// collects itself, so it claims no CONTROL object, and nothing goes to a peer. It names
-// no DATA object: a claim made here under a node-local dot would have nothing to release
-// it, so every DATA object is answered unheld and such a commit is refused.
+/// A node-local space's claims (D3). Its tree nodes are in its own pack, which the space collects
+/// itself, so it claims no CONTROL object, and nothing goes to a peer. It names no DATA object: a
+/// claim made here under a node-local dot would have nothing to release it, so every DATA object is
+/// answered unheld and such a commit is refused.
 class NodeLocalClaimBarrier final : public ClaimBarrier {
  public:
+  /// Nothing to tell.
   void claimed() override {}
+  /// Every DATA object is unheld.
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>& ids, const Dot&) override { return ids; }
+  /// Every DATA object is unheld.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot&) override { return ids; }
+  /// No CONTROL claim is needed: the space's pack holds its nodes.
   bool retain_control_here(const std::vector<ObjectId>&, const Dot&) override { return true; }
+  /// Nothing goes to a peer.
   void retain_on_peers(const Dot&, const CommitClaims&) override {}
 };
 
-// The node's head spaces, at <state>/heads/<space id hex>/, and the one thread the
-// Context's asynchronous forms run on: commits wait on devices and locks, which the io
-// context's threads must not. Replay's node store writes every node it is given and
-// fetches what it reads through the store's ensure_control_local.
-//
-// What peers ask of a space comes in here and goes to its Exchange, whichever space the
-// message's id names, and the handler bound for each type is told who asked.
-//
-// Thread-safe. Lock order: _mutex, then a space's; the queue's lock nests in nothing.
+/// The node's head spaces, at <state>/heads/<space id hex>/, and the one thread the Context's
+/// asynchronous forms run on: commits wait on devices and locks, which the io context's threads must
+/// not. Replay's node store writes every node it is given and fetches what it reads through the
+/// store's ensure_control_local.
+///
+/// What peers ask of a space comes in here and goes to its Exchange, whichever space the message's
+/// id names, and the handler bound for each type is told who asked.
+///
+/// Thread-safe. Lock order: _mutex, then a space's; the queue's lock nests in nothing.
 class Spaces {
  public:
+  /// Every operation is thread-safe.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
+  /// open(): a replay, which waits as Space::open_waits.
   static constexpr dannan::sched::Waits open_waits = Space::open_waits;
+  /// find() and exchange(): nothing.
   static constexpr dannan::sched::Waits find_waits = dannan::sched::Waits::none;
 
+  /// What the spaces run on; the node fills it.
   struct Services {
-    dannan::Context& context;
-    store::LocalStore& control;
-    store::DistributedStore& store;
-    const store::PersistentBlockCache& cache;
-    std::shared_ptr<const domain::StorageKey> content_key;
-    std::shared_ptr<const domain::StorageKey> local_key;
-    domain::DomainId domain{};
-    std::filesystem::path state;
-    const dannan::contract::WallClock* wall = nullptr;
-    ExchangeOptions exchange;
-    // A set-aside head's wait, the domain's.
-    std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
-    // What repair's turns are timed by; none: the node's.
-    const dannan::contract::TimeSource* time = nullptr;
-    // In front of the handlers, as the node's Front is of the storage server's.
+    dannan::Context& context;                                              ///< The node's Dannan context.
+    store::LocalStore& control;                                            ///< The CONTROL store tree nodes are kept in.
+    store::DistributedStore& store;                                        ///< The node's store, for claims and fetches.
+    const store::PersistentBlockCache& cache;                              ///< The cache a node is read through.
+    std::shared_ptr<const domain::StorageKey> content_key;                 ///< The domain's key, sealing a shared space.
+    std::shared_ptr<const domain::StorageKey> local_key;                   ///< The node-local key, sealing a node-local space.
+    domain::DomainId domain{};                                             ///< The domain every space's id is made in.
+    std::filesystem::path state;                                           ///< The node's state directory.
+    const dannan::contract::WallClock* wall = nullptr;                     ///< Dates a set-aside head.
+    ExchangeOptions exchange;                                              ///< What each space's exchange runs under.
+    std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};  ///< A set-aside head's wait, the domain's.
+    const dannan::contract::TimeSource* time = nullptr;                    ///< What repair's turns are timed by; none: the node's.
+    /// In front of the handlers, as the node's Front is of the storage server's.
     std::function<std::optional<dannan::net::Handled>(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame,
                                                       const dannan::net::Message& request)>
         front;
-    // Told that a repair turn may be due.
-    std::function<void()> wake;
-    dannan::status::NodeEvents::Kind metadata_event = 0;
-    dannan::status::NodeEvents::Kind claims_event = 0;
+    std::function<void()> wake;                           ///< Told that a repair turn may be due.
+    dannan::status::NodeEvents::Kind metadata_event = 0;  ///< The node event a metadata change raises.
+    dannan::status::NodeEvents::Kind claims_event = 0;    ///< The node event a commit's claims raise.
   };
 
+  /// Starts the spaces' thread and binds the routes; no space is open yet.
   explicit Spaces(Services services);
+  /// Stops it.
   ~Spaces();
+  /// Not copyable.
   Spaces(const Spaces&) = delete;
+  /// Not copyable.
   Spaces& operator=(const Spaces&) = delete;
 
-  // Opens a space and replays it. Throws std::invalid_argument for a policy that
-  // waits on another session or a name already open, and what Replica throws,
-  // naming the file, for primary state that fails with no valid seed. A node-local
-  // space (D3) has no exchange: nothing is advertised, no route answers for it, and
-  // its replica and tree nodes are sealed under the node-local key.
+  /// Opens a space and replays it. Throws std::invalid_argument for a policy that waits on another
+  /// session or a name already open, and what Replica throws, naming the file, for primary state
+  /// that fails with no valid seed. A node-local space (D3) has no exchange: nothing is advertised,
+  /// no route answers for it, and its replica and tree nodes are sealed under the node-local key.
   Space& open(SpaceSpec spec) DANNAN_EXCLUDES(_mutex);
 
-  // Each node-local space's upkeep (Space::upkeep_node_local), its pack compacted to
-  // what its heads reach. The node's maintenance runs it beside history truncation.
-  // Waits on the state device. Returns how many packs were compacted.
+  /// Each node-local space's upkeep (Space::upkeep_node_local), its pack compacted to what its heads
+  /// reach. The node's maintenance runs it beside history truncation. Waits on the state device.
+  /// Returns how many packs were compacted.
   size_t upkeep_node_local() DANNAN_EXCLUDES(_mutex);
-  // The open space; null for one not open.
+  /// The open space; null for one not open.
   Space* find(const SpaceId& space) const DANNAN_EXCLUDES(_mutex);
-  // Its exchange; null for one not open.
+  /// Its exchange; null for one not open, or a node-local one.
   Exchange* exchange(const SpaceId& space) const DANNAN_EXCLUDES(_mutex);
-  // Every exchange, in opening order. Each lives as long as this.
+  /// Every exchange, in opening order. Each lives as long as this.
   std::vector<Exchange*> exchanges() const DANNAN_EXCLUDES(_mutex);
+  /// The id `name` has in this node's domain. Waits on nothing.
   SpaceId id_of(std::string_view name) const { return space_id(_services.domain, name); }
 
-  // Runs `job` on the spaces' thread, unless stopping: false then, and it never runs.
+  /// Runs `job` on the spaces' thread, unless stopping: false then, and it never runs.
   bool submit(std::function<void()> job) DANNAN_EXCLUDES(_queue_mutex);
-  // Ends the thread; what is queued runs, told by `stopping()`. Waits on what is
-  // running. Idempotent.
+  /// Ends the thread; what is queued runs, told by `stopping()`. Waits on what is running.
+  /// Idempotent.
   void stop() DANNAN_EXCLUDES(_queue_mutex);
+  /// Whether stop() has begun.
   bool stopping() const noexcept { return _stopping.load(std::memory_order_acquire); }
 
+  /// The node's check on what a caller's work may wait on, which the spaces' calls enter.
   dannan::sched::WaitGuard& guard() noexcept { return _guard; }
 
  private:

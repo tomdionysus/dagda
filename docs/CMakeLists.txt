@@ -16,9 +16,13 @@ set(DAGDA_DOC_HEADERS
   context.h
   heads/register_map.h
   heads/space.h
+  heads/spaces.h
   lease/head_records.h
   lease/lease_space.h
   node.h
+  store/durability_ticket.h
+  store/object_id.h
+  store/remove.h
   test/fixtures/sim_nodes.h
 )
 set(DAGDA_DOC_GUIDES
