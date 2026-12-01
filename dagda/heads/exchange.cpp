@@ -205,9 +205,15 @@ void Exchange::attach(Space& space) {
     Lock lock(hold->mutex);
     if (hold->exchange) hold->exchange->observe_roster(change);
   });
+  // The generation is advertised when it moves, and at no other time: an acceptance advertises it
+  // (accepted()), and so does any other move of the committed head (an import that prunes one),
+  // which the space's own watch tells. Dannan's gossip carries the advert; nothing re-sends it.
+  _moved_watch = space.watch(_context.time().executor(), [hold = _roster_hold](HeadMoved) {
+    Lock lock(hold->mutex);
+    if (hold->exchange) hold->exchange->advertise_generation(hold->exchange->_space->replica().generation());
+  });
   _replicator =
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.replicator", stop, [this, stop] { replication_loop(stop); }); });
-  _adverts = std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.adverts", stop, [this, stop] { advert_loop(stop); }); });
 }
 
 void Exchange::stop() {
@@ -217,6 +223,7 @@ void Exchange::stop() {
   _calls.stop();
   if (_roster_hold) {
     _context.nodes().unwatch(_roster_watch);
+    if (_space) _space->unwatch(_moved_watch);
     {
       Lock lock(_roster_hold->mutex);
       _roster_hold->exchange = nullptr;
@@ -230,11 +237,6 @@ void Exchange::stop() {
     }
     _owed_changed.notify_all();
     _replicator.join();
-  }
-  if (_adverts.joinable()) {
-    _adverts.request_stop();
-    _adverts_wake.notify_all();
-    _adverts.join();
   }
 }
 
@@ -1208,17 +1210,6 @@ void Exchange::observe_roster(const dannan::RosterChange& change) {
     if (_services.wake) _services.wake();
   }
   if (moved) notify_metadata();
-}
-
-void Exchange::advert_loop(std::stop_token stop) {
-  while (!stop.stop_requested()) {
-    {
-      std::unique_lock lock(_adverts_wait);
-      _adverts_wake.wait_for(lock, stop, _options.advert_interval, [] { return false; });
-    }
-    if (stop.stop_requested()) return;
-    advertise_generation(_space->replica().generation());
-  }
 }
 
 // ---- The replicator ---------------------------------------------------------
