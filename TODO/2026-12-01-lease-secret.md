@@ -50,8 +50,10 @@ holder's wrap and each custodian's wrapped share, keyed by scope and name.
 
 ## Open
 
-- **How Dagda learns of a revocation.** Dannan's identity carries the revocation list (`verify_wrap_advert` reads
-  it). Dagda needs an event when it changes, to rotate without polling. To settle with Dannan.
+- **How Dagda learns of a revocation.** Settled with Dannan (2026-12-01): there is no event today
+  (`Identity::revocations()` is read on demand), and Dannan 0.13.0 adds a watch on Identity that posts each
+  revocation applied on the node, local or propagated, to the caller's executor. Dagda subscribes to it and rotates;
+  so the secret builds on Dannan 0.13.0.
 - **Custodian choice.** n of the active members, preferring nodes in different failure domains when the roster says
   so; otherwise the lowest node ids. Re-split when a custodian leaves for good (revoked), not when it is absent.
 
