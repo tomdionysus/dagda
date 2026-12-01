@@ -108,6 +108,7 @@ LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, st
       _buffers(std::move(services.buffers)),
       _files(files),
       _after_pack_append(std::move(options.after_pack_append)),
+      _health_changed(std::move(options.health_changed)),
       _durability_domain(std::move(durability_domain)) {
   if (_role == domain::Role::member && !_key) throw std::invalid_argument("local store needs a storage key");
   if (!options.ledger_dir.empty() && !options.ledger_key)
@@ -351,8 +352,16 @@ void LocalStore::reap_durable_generations_locked() {
 
 bool LocalStore::physical_space_available_locked(uint64_t need) const {
   const auto before = _used.load(std::memory_order_relaxed);
-  if (need > _limit || _reserved_write_bytes > _limit - need || before > _limit - need - _reserved_write_bytes) return false;
+  // Asked only by a put: false refuses it for room.
+  if (need > _limit || _reserved_write_bytes > _limit - need || before > _limit - need - _reserved_write_bytes) {
+    note_room(true);
+    return false;
+  }
   return true;
+}
+
+void LocalStore::note_room(bool refused) const noexcept {
+  if (_space_refused.exchange(refused, std::memory_order_acq_rel) != refused && _health_changed) _health_changed();
 }
 
 bool LocalStore::filesystem_space_available_for_reservations() const {
@@ -361,11 +370,12 @@ bool LocalStore::filesystem_space_available_for_reservations() const {
     Lock lock(_mutex);
     reserved = _reserved_write_bytes;
   }
+  // Asked only by a put: false refuses it for room.
   std::error_code error;
   const auto space = std::filesystem::space(_root, error);
-  if (error) return false;
-  if (reserved > space.available) return false;
-  return _reserve_free <= space.available - reserved;
+  const bool room = !error && reserved <= space.available && _reserve_free <= space.available - reserved;
+  if (!room) note_room(true);
+  return room;
 }
 
 std::optional<LocalStore::LooseStamp> LocalStore::loose_stamp(const std::filesystem::path& path) {
@@ -842,6 +852,7 @@ bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed
       _provisional_order.push_back({generation, id});
       reap_durable_generations_locked();
     }
+    note_room(false);
     return true;
   } catch (...) {
     if (reserved) {
@@ -902,6 +913,7 @@ bool LocalStore::put_packed_locked(const ObjectId& id, const SealedRecord& seale
     _provisional_order.push_back({generation, id});
     reap_durable_generations_locked();
   }
+  note_room(false);
   return true;
 }
 

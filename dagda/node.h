@@ -686,7 +686,10 @@ class Node {
   // not_ready; one offline or the pool full: degraded) and "dagda.durability" (a barrier
   // failed in this process: degraded). Pushed when the pool says something changed and once
   // the pool is open, never polled. Waits on the pool's locks.
-  void report_store_health();
+  void report_data_health();
+  // "dagda.control": degraded while the CONTROL store's last put was refused for room.
+  // Pushed when the store says so and once it is open, never polled.
+  void report_control_health();
   // NodeOptions::startup_stage, when given.
   void startup_stage(std::string_view stage);
   void arm_status();
@@ -778,10 +781,14 @@ class Node {
 
   // The status timer's hold on the node: cleared, under its lock, at stop.
   std::shared_ptr<StatusTimer> _status;
-  // The pool's health signal's hold on the node: a report posted as it stops finds nothing.
+  // The stores' health signals' hold on the node: a report posted as it stops finds
+  // nothing, and one posted while a store is still being opened leaves that store alone
+  // (each flag is set once the store is assigned, so the report reads it whole).
   struct HealthHold {
     dannan::contract::Mutex mutex;
     Node* node DANNAN_GUARDED_BY(mutex) = nullptr;
+    bool data DANNAN_GUARDED_BY(mutex) = false;
+    bool control DANNAN_GUARDED_BY(mutex) = false;
   };
   std::shared_ptr<HealthHold> _health = std::make_shared<HealthHold>();
 
