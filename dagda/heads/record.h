@@ -34,13 +34,13 @@ using dannan::identity::NodeId;
 using dannan::net::DecodeError;
 using store::Bytes;
 
-// Every codec's bound on a commit's extra parents: encode, decode, frame and
-// import (H3). No live path of Macha's names more than one.
+/// Every codec's bound on a commit's extra parents: encode, decode, frame and
+/// import (H3). No live path of Macha's names more than one.
 inline constexpr size_t merge_parents_limit = 64;
 
-// Immutable bytes with value semantics and shared storage, so copying a record
-// is cheap whatever its payload. Assigning takes new storage: an alias never
-// sees a change.
+/// Immutable bytes with value semantics and shared storage, so copying a record
+/// is cheap whatever its payload. Assigning takes new storage: an alias never
+/// sees a change.
 class SharedBytes {
  public:
   SharedBytes() = default;
@@ -61,8 +61,8 @@ class SharedBytes {
   const uint8_t* data() const noexcept { return _bytes->data(); }
   Bytes::const_iterator begin() const noexcept { return _bytes->begin(); }
   Bytes::const_iterator end() const noexcept { return _bytes->end(); }
-  // A contiguous range: std::span takes it as one. No conversion operator besides,
-  // or GCC sees two ways to make the span and warns at each.
+  /// A contiguous range: std::span takes it as one. No conversion operator besides,
+  /// or GCC sees two ways to make the span and warns at each.
   std::span<const uint8_t> span() const noexcept { return *_bytes; }
 
   friend bool operator==(const SharedBytes& a, const SharedBytes& b) { return a._bytes == b._bytes || *a._bytes == *b._bytes; }
@@ -73,8 +73,8 @@ class SharedBytes {
   std::shared_ptr<const Bytes> _bytes{std::make_shared<const Bytes>()};
 };
 
-// A commit: immutable, and named by the hash of its generation, its primary
-// parent and its payload.
+/// A commit: immutable, and named by the hash of its generation, its primary
+/// parent and its payload.
 struct Record {
   uint64_t generation = 0;
   Hash256 previous{};
@@ -88,9 +88,9 @@ struct HeadIdentity {
   auto operator<=>(const HeadIdentity&) const = default;
 };
 
-// Evidence a commit reached this node's standing: `replicas` hold it. `required`
-// zero is genesis on a founder, which names nobody; otherwise it is how many held
-// the commit at acceptance. No vote.
+/// Evidence a commit reached this node's standing: `replicas` hold it. `required`
+/// zero is genesis on a founder, which names nobody; otherwise it is how many held
+/// the commit at acceptance. No vote.
 struct Acceptance {
   uint64_t generation = 0;
   Hash256 hash{};
@@ -99,7 +99,7 @@ struct Acceptance {
   auto operator<=>(const Acceptance&) const = default;
 };
 
-// A record as history holds it: whole, or as a delta on its primary parent.
+/// A record as history holds it: whole, or as a delta on its primary parent.
 struct HistoryEntry {
   enum class Body : uint8_t { full = 1, delta = 2 };
 
@@ -121,7 +121,7 @@ struct HistoryLinks {
   HistoryEntry::Body body = HistoryEntry::Body::full;
 };
 
-// One mutation of one author. A sequence of zero is no dot.
+/// One mutation of one author. A sequence of zero is no dot.
 struct Dot {
   NodeId author{};
   uint64_t sequence = 0;
@@ -129,26 +129,26 @@ struct Dot {
   auto operator<=>(const Dot&) const = default;
 };
 
-// The highest sequence a head has incorporated, per author.
+/// The highest sequence a head has incorporated, per author.
 using HeadClock = std::map<NodeId, uint64_t>;
 
-// Whether a head with this clock has incorporated the mutation.
+/// Whether a head with this clock has incorporated the mutation.
 bool clock_covers(const HeadClock& clock, const Dot& dot);
 
-// SHA-256 of generation (u64be), previous, payload length (u32be), payload,
-// streamed so no payload-sized buffer is made. Throws std::runtime_error for a
-// payload past 2^32 - 1 bytes.
+/// SHA-256 of generation (u64be), previous, payload length (u32be), payload,
+/// streamed so no payload-sized buffer is made. Throws std::runtime_error for a
+/// payload past 2^32 - 1 bytes.
 Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload);
 bool valid_record(const Record& record);
-// generation 1, no parent: what a space begins at, given the owner's constant.
+/// generation 1, no parent: what a space begins at, given the owner's constant.
 Record genesis_record(std::span<const uint8_t> payload);
 
 Bytes encode_record(const Record& record);
-// Throws DecodeError for anything else, a record whose hash does not hold included.
+/// Throws DecodeError for anything else, a record whose hash does not hold included.
 Record decode_record(std::span<const uint8_t> bytes);
 
-// Throws std::runtime_error for a certificate that does not hold. The replicas
-// are written sorted and unique.
+/// Throws std::runtime_error for a certificate that does not hold. The replicas
+/// are written sorted and unique.
 Bytes encode_acceptance(const Acceptance& acceptance);
 Acceptance decode_acceptance(std::span<const uint8_t> bytes);
 Bytes encode_acceptance_set(const std::vector<Acceptance>& values);
@@ -157,27 +157,27 @@ std::vector<Acceptance> decode_acceptance_set(std::span<const uint8_t> bytes);
 Bytes encode_history_entry(const HistoryEntry& entry);
 HistoryEntry decode_history_entry(std::span<const uint8_t> bytes);
 
-// The links a body needs to be materialised, a subset of all its links: a whole
-// body needs none, however many parents it names, a delta its primary.
+/// The links a body needs to be materialised, a subset of all its links: a whole
+/// body needs none, however many parents it names, a delta its primary.
 std::vector<Hash256> materialization_dependencies(const HistoryEntry& entry);
 
-// The one rule for a delta over its primary parent, every reader's and writer's.
-// A merge is numbered max(parents) + 1, so a delta may sit many generations above
-// its primary; the hash binds the generation, so going up is enough.
+/// The one rule for a delta over its primary parent, every reader's and writer's.
+/// A merge is numbered max(parents) + 1, so a delta may sit many generations above
+/// its primary; the hash binds the generation, so going up is enough.
 constexpr bool delta_succession_valid(uint64_t parent_generation, uint64_t child_generation) noexcept { return parent_generation < child_generation; }
 
-// The sections an owner's record frames as every record does, for the owner's
-// codec to call. A clock: a u32 count, then each author and sequence. A zero
-// sequence, a repeated author or more than 65536 entries is a DecodeError.
+/// The sections an owner's record frames as every record does, for the owner's
+/// codec to call. A clock: a u32 count, then each author and sequence. A zero
+/// sequence, a repeated author or more than 65536 entries is a DecodeError.
 void encode_clock(dannan::net::Writer& out, const HeadClock& clock);
 HeadClock decode_clock(dannan::net::Reader& in);
-// Merge parents: a u32 count, then each hash. Past merge_parents_limit is a
-// std::runtime_error writing and a DecodeError reading.
+/// Merge parents: a u32 count, then each hash. Past merge_parents_limit is a
+/// std::runtime_error writing and a DecodeError reading.
 void encode_merge_parents(dannan::net::Writer& out, const std::vector<Hash256>& parents);
 std::vector<Hash256> decode_merge_parents(dannan::net::Reader& in);
 
-// A form's number from its 8-byte magic: `prefix` then a digit from 1, or 'A' for
-// ten and 'B' for eleven. Zero for anything else. The owner names its prefix.
+/// A form's number from its 8-byte magic: `prefix` then a digit from 1, or 'A' for
+/// ten and 'B' for eleven. Zero for anything else. The owner names its prefix.
 int form_version(std::span<const uint8_t> bytes, std::string_view prefix);
 
 }  // namespace dagda::heads
