@@ -44,6 +44,7 @@ enum class Freshness : uint8_t {
 struct BehindPeer {
   NodeId peer{};      ///< The peer.
   HeadIdentity head;  ///< Its head this node lacks or whose clock its own does not cover.
+  /// Ordered by peer, then head.
   auto operator<=>(const BehindPeer&) const = default;
 };
 
@@ -55,6 +56,7 @@ struct CaughtUpReport {
   std::vector<NodeId> unheard;     ///< Holders that did not answer (for a fresh answer, not since the call).
   HeadIdentity at;                 ///< This node's committed head, the one compared.
   std::string why;                 ///< Why no answer could be had (the node stopping); empty otherwise.
+  /// Equal when every field is.
   bool operator==(const CaughtUpReport&) const = default;
 };
 
