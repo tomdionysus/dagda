@@ -4,10 +4,11 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
-# A release's Debian packages, built from its tag on x86-64 and on arm64, with
+# A release's Debian packages, built from its deb/<version> branch on x86-64 and on arm64, with
 # Dannan's packages from the tomcully.com apt repository. The tests run inside the
 # build, and lintian fails it on any error or warning. Pushed on a deb/<version>
-# branch; the packages are the run's artifacts.
+# branch, which is the tag plus any packaging fix: build-deb.sh refuses a tree that
+# differs from the tag outside its packaging. The packages are the run's artifacts.
 name: deb
 
 on:
@@ -42,10 +43,8 @@ jobs:
         with:
           fetch-depth: 0  # tags, for the package's version
 
-      - name: Check out the release's tag
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          git checkout --detach "refs/tags/${GITHUB_REF_NAME#deb/}"
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       # apt would take the newest Dannan, past the release's range: install the newest
       # that debian/control admits first.
@@ -63,7 +62,7 @@ jobs:
           apt-get build-dep -y ./
 
       - name: Build
-        run: tools/build-deb.sh
+        run: DAGDA_RELEASE="${GITHUB_REF_NAME#deb/}" tools/build-deb.sh
 
       - name: Lint
         run: lintian --fail-on error,warning build-deb/*.changes
