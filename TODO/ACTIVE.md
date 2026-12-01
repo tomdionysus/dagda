@@ -33,7 +33,17 @@ on the Pis unless the board says so (`claims_list`).
     the node's clock (Dannan agrees: every clock from context.time()); a founder's survey bounded per peer
     (`ExchangeOptions::founding_survey_call`, 2.5 s), so a split does not stall the first commit into a new space; a
     stopping store cancels its calls, so a node stops promptly in a split (it waited up to five minutes);
-  - then plain, ASan and TSan, the CHANGELOG, the tag on the maintainer's word.
+  - also: the dot fix (no author record: a fresh author id, never the node id) and a register's version naming its
+    writing node (`MutationContext::node`); owner reads, `Heads::lookup` and `Heads::list`, contract version 4
+    (Ilmarinen's ask, the maintainer's yes for 0.5.1); Dannan 0.12.3's floor; the version and package say 0.5.1;
+  - **HELD for Dannan 0.13.0 (the maintainer, 2026-12-01: "Hold 0.5.1 for 0.13.0", then "Stop us all and wait for
+    Dannan").** Plain passed on Dannan 0.12.3 (venus, 1253 passed, 3 skipped, then the migration version case fixed:
+    163 of 163). TSan (neptune) halts on Dannan's TimeWait race, `TimeWait::poll` against `TimeWait::cancel`'s posted
+    handler on a multi-threaded io_context, from a call watchdog's stop, in
+    `StoreDistributedStore.PromptReplicationKeepsAtMost4096Retries`; Dannan's own, fixed by its self-strand in 0.13.0,
+    no 0.12.x patch (ruled). ASan stopped part-built on the hold. On 0.13.0: repin, then plain, ASan and TSan again,
+    the CHANGELOG, the tag on the maintainer's word. No suppression and no test excluded.
+  - Venus (corvus-venus) cannot run clang-19 TSan (47-bit VMA); neptune and jupiter can.
 - Open in D5's design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
   until a release call is offered.
 
