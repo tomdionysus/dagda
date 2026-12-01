@@ -10,9 +10,17 @@ Last updated: 2026-11-29. `COMPLETED.md` is the record.
 3. Then "Next" in order. **0.5.0 is the most-blocking item in the group** (the coordinator's critical-path pass, the
    maintainer's reprioritisation, 2026-11-24): seven projects wait on it.
 
-Work goes on `develop` or a feature branch from it, squashed onto `develop` as one commit when gated (plain, ASan,
-TSan). `main`, `develop` and every tag to `0.4.0` are pushed. Push only on the maintainer's "push". Nothing is running
-on the Pis unless the board says so (`claims_list`).
+Work goes on `develop` or a feature branch from it, squashed onto `develop` as one commit when gated. `main`,
+`develop` and every tag to `0.5.0` are pushed. Merge and push as needed; releases (tags, main) are the maintainer's.
+Nothing is running on the Pis unless the board says so (`claims_list`).
+
+Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
+- The full local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs only for a minor release (x.y.0), and
+  once. A finding is checked by the one configuration that found it, never by rerunning the matrix.
+- A patch release (x.y.z) or a branch gets a release build and the suite on the cluster. Its sanitizers run on hosted
+  CI (`ci.yml`: asan, tsan); nobody watches the run, and its result is read when it ends.
+- Move to a new Dannan only at a minor release, or for a fix it carries. A Dannan patch release never re-gates Dagda.
+- Long jobs run in the background with one wake-up at the end; the claim is released the moment the step ends.
 
 ## Where it stands
 
@@ -21,9 +29,11 @@ on the Pis unless the board says so (`claims_list`).
   by version; the cutover is the Macha session's and not Dagda's concern (the maintainer, 2026-11-20).
 - **0.5.0, tagged 2026-11-29** (main `13ae9ff`, on Dannan 0.12.2): D6 public, D5 head-backed leases in one space every
   node opens, majority commits, reads at a named head, the SimNodes fixture, the docs gate, the version and
-  CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). arm64 debs built from `deb/0.5.0` (the tag plus
-  `debian/control` naming `libdagda0.5.0`, which the release missed), in `tomcully-apt/incoming/dagda/0.5.0/` for the
-  maintainer; amd64 waits on pushing `deb/0.5.0` (asked).
+  CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Debs as plain 0.5.0 (the maintainer,
+  2026-12-01: no `+git` version in apt) from `deb/0.5.0`, the tag plus packaging only (`debian/control` naming
+  `libdagda0.5.0`, the shlibs minimum `>= 0.5.0`, `DAGDA_RELEASE` in `tools/build-deb.sh`): arm64 on jupiter against
+  Dannan 0.12.2, amd64 from the deb workflow against 0.12.3, each 1163 passed and 71 skipped of 1234, lintian clean;
+  in `tomcully-apt/incoming/dagda/0.5.0/` for the maintainer to sign. Macha 0.97.0 and Lugh 0.7.0 build against them.
 - **0.5.1 on `feature/audit-bugs`**, gating:
   - the audit's bugs (`TODO/2026-11-29-nanny-audit.md`, section D): a peer's trie diff bounded and checked; journal
     frames this version cannot read refuse the open; release and prune split into frames; trie frames split by bytes;
@@ -41,9 +51,11 @@ on the Pis unless the board says so (`claims_list`).
     163 of 163). TSan (neptune) halts on Dannan's TimeWait race, `TimeWait::poll` against `TimeWait::cancel`'s posted
     handler on a multi-threaded io_context, from a call watchdog's stop, in
     `StoreDistributedStore.PromptReplicationKeepsAtMost4096Retries`; Dannan's own, fixed by its self-strand in 0.13.0,
-    no 0.12.x patch (ruled). ASan stopped part-built on the hold. On 0.13.0: repin, then plain, ASan and TSan again,
-    the CHANGELOG, the tag on the maintainer's word. No suppression and no test excluded.
-  - Venus (corvus-venus) cannot run clang-19 TSan (47-bit VMA); neptune and jupiter can.
+    no 0.12.x patch (ruled). The fix is on Dannan's develop (16094de). Hosted CI's tsan on develop shows the same race
+    (run 46560268123). On 0.13.0 (a fix Dagda needs, so the move is allowed): repin, a release build and the suite on
+    the cluster, ASan and TSan on hosted CI read when they end (a patch release: no local matrix), the CHANGELOG, the
+    tag on the maintainer's word. No suppression and no test excluded.
+  - Venus (corvus-venus) cannot run clang-19 TSan (47-bit VMA), for a bug hunt that needs it locally.
 - Open in D5's design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
   until a release call is offered.
 
