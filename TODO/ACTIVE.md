@@ -51,8 +51,10 @@ on the Pis unless the board says so (`claims_list`).
    - The gate (plain, ASan, TSan on 0.12.1), the CHANGELOG, the tag on the maintainer's word, debs; report the tag to
      the coordinator and every waiting project.
 3. **After 0.5.0, in order** (changed 2026-11-24: caught-up before the AcceptorStore):
-   - **the caught-up signal**: per space, a query and a notice, three-valued (caught up, behind, alone), peers' heads
-     from a survey of the peers holding the space. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
+   - **the caught-up signal**, on `feature/caught-up`, design in `TODO/2026-12-01-caught-up.md` (sent to the group
+     2026-12-01): per space, a query and a watch on both edges, `{caught_up, peers_compared, behind, unheard}` (no
+     `alone`: the 2026-11-20 reshape); a majority space needs a majority of its holders covered, any other all of them
+     (the maintainer, 2026-12-01); incremental from a per-peer table refreshed only on events, no busy waits. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
      sessions (CONNACK, retained reads) and Louhi. **Ilmarinen requires it before it releases fetch** (the maintainer,
      2026-11-29), and depends on it staying **per space**: its repositories live in K tree-shaped shard spaces
      (`ilmarinen.repos.<n>`, K fixed at init, default 16, majority commits), and a fetch is gated on its shard alone.
