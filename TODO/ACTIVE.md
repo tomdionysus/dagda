@@ -1,6 +1,51 @@
 # Dagda - Active Work
 
-Last updated: 2026-11-29. `COMPLETED.md` is the record.
+Last updated: 2026-12-01. `COMPLETED.md` is the record.
+
+## Resume here (handoff, 2026-12-01 evening, for a fresh session after /clear)
+
+Context budget (the maintainer, 2026-12-01): before a session's context passes about 200k tokens, write this
+handoff again and ask the maintainer for a /clear with an interactive question.
+
+Nothing of Dagda's runs on the cluster; no claims held. The main checkout is on `feature/caught-up`; worktrees under
+`build/`: `wt-develop` (on `feature/docs-backfill`), `wt-health` (on `feature/store-health`). Every branch below is
+pushed.
+
+**The branches, in the order they land** (each squashed onto develop when gated; tags are the maintainer's):
+1. `feature/audit-bugs` = **0.5.1**, HELD for Dannan 0.13.0 (its TimeWait race). Dannan's 0.13.0 release gate was
+   running at 20:30Z (ASan, TSan, fuzz on 5abc44a); Dannan will message when it is tagged. Then: repin to 0.13.0
+   (CMake `DAGDA_DANNAN_MINIMUM`, debian/control `libdannan-dev (>= 0.13.0)`/`(<< 0.14~)`, `tools/ci.sh` DANNAN_TAG,
+   CONTRIBUTING, README, CHANGELOG), release build and the suite on a Pi, squash onto develop, ask the maintainer
+   about the tag; sanitizers run once as part of cutting it (hosted CI on the push to main), not before. Tell
+   Ilmarinen and Macha when tagged.
+2. `feature/caught-up` (0.6.0, contract 5): built and gated (suite 1197 passed, then HeadsCaughtUp 12 of 12 after
+   the flake fix); merged with 0.5.1. Design `TODO/2026-12-01-caught-up.md`.
+3. `feature/no-polls` (from caught-up): calls to peers waited on one condition; suite 1198 passed, 71 skipped.
+4. `feature/no-advert-loop` (from no-polls): generation advertised on head moves, no thread; suite 1198, 71.
+5. `feature/lease-release` (from no-advert-loop, contract 6, c538d89): release, take_over, absence per acquire,
+   for Lir's wills; suite 1202 passed, 71 skipped; LeaseHeads 6 of 6; docs clean. Lir builds against it.
+6. `feature/docs-backfill` (from develop, 4c4a94e): object_id, durability_ticket, remove, spaces, record, codec and
+   distributed_store headers documented, on the docs gate, docs clean on saturn. Not yet compiled as a whole
+   (comment-only, plus ClaimScope's enum laid out with docs): build it once before squashing. Next headers: repair.
+7. `feature/store-health` (from develop, c63a06d): the pool's `health_changed` signal, `durability_failed()`, the
+   node's `report_store_health()` setting Dannan readiness checks `dagda.data` and `dagda.durability`, test
+   `Node.TheStoresHealthIsADannanReadinessCheckPushedAsThePoolChanges`. **Not yet built**: the first build failed
+   on a shadowed `lock` (fixed in c63a06d); the run was stopped for the context reset. Next: release build and the
+   suite on a Pi; the control store's health is still to add (a full CONTROL store).
+
+**Owed:**
+- Lir: tell it when 0.6.0 has a date (it merges wills only at the tag).
+- Kvasir (offline, via the coordinator): answers to the acceptor store's four questions
+  (`TODO/2026-12-01-acceptor-store.md`, on develop); build it once they come.
+- Manannan: the lease-bound secret (`TODO/2026-12-01-lease-secret.md`, develop) builds on Dannan 0.13.0's
+  revocation watch (f716151 on Dannan's develop); tell Manannan when it is on a branch.
+- Ilmarinen and Lugh: they write against `feature/caught-up`; tell them when 0.6.0 is tagged.
+
+**Rules in force today** (the maintainer, 2026-12-01; CLAUDE.md and memory carry them): sanitizers only as part of
+cutting a release, once (reruns only to fix what that run finds, or a bug hunt); CI runs sanitizers only on main;
+no test repeated more than 10 times, flakes made deterministic; never re-gate on a Dannan patch; long jobs in the
+background with one wake-up; release claims at once; work continuously down the plan, asking the maintainer only
+with interactive questions.
 
 ## Start here (a fresh session)
 
