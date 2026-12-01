@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/contract/in_flight.h"
 #include "dagda/heads/convergence_demand.h"
 #include "dagda/heads/messages.h"
 #include "dagda/heads/space.h"
@@ -384,6 +385,8 @@ class Exchange {
   const dannan::status::ScopedLogger _logger;
   Space* _space = nullptr;
   std::atomic_bool _stopping{false};
+  // The calls waited on, which stop() cancels.
+  contract::InFlightCalls _calls;
 
   std::atomic_uint64_t _remote_generation{0};
   std::atomic_uint64_t _remote_epoch{0};
