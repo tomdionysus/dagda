@@ -543,6 +543,8 @@ TEST(Node, TheStoresHealthIsADannanReadinessCheckPushedAsThePoolChanges) {
   EXPECT_NE(check("dagda.data")->reason.find("no DATA backend is online"), std::string::npos) << check("dagda.data")->reason;
   ASSERT_TRUE(check("dagda.durability"));
   EXPECT_EQ(check("dagda.durability")->health, dannan::status::Health::ready);
+  ASSERT_TRUE(check("dagda.control"));
+  EXPECT_EQ(check("dagda.control")->health, dannan::status::Health::ready);
   EXPECT_EQ(a.context().readiness().health(), dannan::status::Health::not_ready);
 
   std::filesystem::create_directories(cluster.dir() / "later");

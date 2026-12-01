@@ -151,7 +151,18 @@ void Node::step(std::string_view what) {
 
 void Node::ready(const std::string& plane) { _context.readiness().ready(plane); }
 
-void Node::report_store_health() {
+void Node::report_control_health() {
+  if (!_control) return;
+  using dannan::status::Health;
+  auto& readiness = _context.readiness();
+  if (_control->space_refused())
+    readiness.set("dagda.control", Health::degraded,
+                  "the CONTROL store refused a put for room: " + std::to_string(_control->used()) + " of " + std::to_string(_control->limit()) + " bytes used");
+  else
+    readiness.set("dagda.control", Health::ready);
+}
+
+void Node::report_data_health() {
   if (!_data) return;
   using dannan::status::Health;
   auto& readiness = _context.readiness();
@@ -318,7 +329,7 @@ void Node::open() {
   pool.health_changed = [hold = _health, executor = _context.time().executor()] {
     boost::asio::post(executor, [hold] {
       dannan::contract::Lock held(hold->mutex);
-      if (hold->node) hold->node->report_store_health();
+      if (hold->node && hold->data) hold->node->report_data_health();
     });
   };
   if (_options.admission && _options.admission->device_pressure.slowdown_percent) pool.service_thresholds = _options.admission->device_pressure;
@@ -344,7 +355,11 @@ void Node::open() {
       if (_data->degraded())
         _logger.warn("node data storage degraded: no disk online of " + std::to_string(_options.pool.backends.size()) +
                      "; running without one until it returns");
-      report_store_health();
+      {
+        dannan::contract::Lock held(_health->mutex);
+        _health->data = true;
+        report_data_health();
+      }
       ready(plane_data);
     } catch (const std::exception& error) {
       // Told from this thread as it fails, not at the join (Macha's, local_state.cpp:127).
@@ -380,8 +395,19 @@ void Node::open() {
     startup_stage("control-storage");
     auto control = _options.control;
     control.sealing = scheme;
+    control.health_changed = [hold = _health, executor = _context.time().executor()] {
+      boost::asio::post(executor, [hold] {
+        dannan::contract::Lock held(hold->mutex);
+        if (hold->node && hold->control) hold->node->report_control_health();
+      });
+    };
     _control = store::open_control_store(_options.state, control, _options.key, _node_local, services("dagda.control"),
                                          ledger_cache_share(cache_bytes, LedgerShare::control_held));
+    {
+      dannan::contract::Lock held(_health->mutex);
+      _health->control = true;
+      report_control_health();
+    }
     ready(plane_control);
 
     step("open cache");
@@ -549,6 +575,8 @@ void Node::stop() {
   {
     dannan::contract::Lock lock(_health->mutex);
     _health->node = nullptr;
+    _health->data = false;
+    _health->control = false;
   }
   {
     dannan::contract::Lock lock(_maintenance_mutex);
