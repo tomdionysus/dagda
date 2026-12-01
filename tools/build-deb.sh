@@ -18,6 +18,11 @@
 # 0.4.1; where no tag is reachable (develop), the tree's version and the commit,
 # 0.4.0+git.gabc1234. Uncommitted changes add .dirty. DEB_BUILD_OPTIONS=nocheck skips the
 # tests. debian/control names the library's package for the CMake version.
+#
+# DAGDA_RELEASE=0.5.0 builds a release's packages from its deb/0.5.0 branch,
+# where a packaging fix lands after the tag: the version is the release's, and
+# the build is refused unless the tree differs from the tag only in packaging
+# (debian/, this script, .github/), so the code is exactly the tag's.
 
 set -eu
 
@@ -28,7 +33,18 @@ project=$(sed -nE 's/^project\(dagda VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CM
 
 # Release tags sit on main, which develop does not reach: a build where none is
 # reachable is the tree's version and the commit.
-if describe=$(git describe --tags --match '[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/null); then
+if [ -n "${DAGDA_RELEASE:-}" ]; then
+    if ! git rev-parse -q --verify "refs/tags/$DAGDA_RELEASE" >/dev/null; then
+        echo "build-deb.sh: there is no tag $DAGDA_RELEASE" >&2
+        exit 1
+    fi
+    if ! git diff --quiet "refs/tags/$DAGDA_RELEASE" -- . ':!debian' ':!tools/build-deb.sh' ':!.github'; then
+        echo "build-deb.sh: the tree differs from $DAGDA_RELEASE outside its packaging" >&2
+        exit 1
+    fi
+    describe="$DAGDA_RELEASE, packaged at $(git describe --tags --always)"
+    version=$DAGDA_RELEASE
+elif describe=$(git describe --tags --match '[0-9]*.[0-9]*.[0-9]*' --dirty 2>/dev/null); then
     version=$(echo "$describe" | sed -E 's/-([0-9]+)-g([0-9a-f]+)/+git\1.g\2/; s/-dirty$/.dirty/')
 else
     describe=$(git describe --always --dirty)
