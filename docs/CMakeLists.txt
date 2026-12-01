@@ -22,6 +22,7 @@ set(DAGDA_DOC_HEADERS
   lease/head_records.h
   lease/lease_space.h
   node.h
+  store/distributed_store.h
   store/durability_ticket.h
   store/object_id.h
   store/remove.h
