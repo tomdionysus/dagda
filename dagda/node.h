@@ -682,6 +682,11 @@ class Node {
   void open();
   void step(std::string_view what);
   void ready(const std::string& plane);
+  // The store's health as Dannan's readiness checks: "dagda.data" (no DATA backend online:
+  // not_ready; one offline or the pool full: degraded) and "dagda.durability" (a barrier
+  // failed in this process: degraded). Pushed when the pool says something changed and once
+  // the pool is open, never polled. Waits on the pool's locks.
+  void report_store_health();
   // NodeOptions::startup_stage, when given.
   void startup_stage(std::string_view stage);
   void arm_status();
@@ -773,6 +778,12 @@ class Node {
 
   // The status timer's hold on the node: cleared, under its lock, at stop.
   std::shared_ptr<StatusTimer> _status;
+  // The pool's health signal's hold on the node: a report posted as it stops finds nothing.
+  struct HealthHold {
+    dannan::contract::Mutex mutex;
+    Node* node DANNAN_GUARDED_BY(mutex) = nullptr;
+  };
+  std::shared_ptr<HealthHold> _health = std::make_shared<HealthHold>();
 
   // Lock order: _maintenance_mutex, then _providers_mutex, then
   // _gc_figures_mutex. A pass holds _maintenance_mutex across the devices
