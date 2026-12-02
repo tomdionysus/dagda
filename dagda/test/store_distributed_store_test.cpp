@@ -341,6 +341,8 @@ TEST(DistributedStore, ACallerMayCancelAndGoWhileItsFetchIsInFlight) {
 // how it ended, so a FUSE read answers EINTR, ETIMEDOUT or EIO as Macha's does and
 // never guesses from try_later.
 TEST(DistributedStore, AReadSaysHowItEnded) {
+  // Outlives the cluster: a held request may still be leaving it after it opens.
+  dannan::test::Gate gate;
   Cluster cluster;
   auto& writer = cluster.add("writer", options(2, 2));
   auto& peer = cluster.add("peer", options(2, 2));
@@ -388,7 +390,6 @@ TEST(DistributedStore, AReadSaysHowItEnded) {
 
   // Peers that hold the answer back past the caller's deadline: timed out.
   {
-    dannan::test::Gate gate;
     dannan::test::GateOpener opener(gate);
     writer.interpose(hold(message::get_object, gate));
     peer.interpose(hold(message::get_object, gate));
