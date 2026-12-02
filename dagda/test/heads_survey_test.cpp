@@ -1,0 +1,185 @@
+//
+// Dagda - The Distributed Object Store
+//
+// Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+// Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+//
+
+// Every survey of the peers' heads is bounded (the maintainer's decision, 2026-12-02): a peer
+// that takes the ask and never answers, as one cut off by a split does, costs a survey
+// ExchangeOptions::survey_call at most, for every caller of it: a converged read, maintenance
+// under the space's mutation lock, and a lease acquire's reads. Each case holds one peer's
+// answer to get_heads at a gate that never opens while it runs.
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <exception>
+#include <string>
+#include <thread>
+
+#include "dagda/context.h"
+#include "dagda/heads/exchange.h"
+#include "dagda/lease/keeper.h"
+#include "dagda/node.h"
+#include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/store.h"
+#include "dannan/test/fixtures/gate.h"
+
+namespace dagda {
+namespace {
+
+using namespace std::chrono_literals;
+using test::Cluster;
+using test::ClusterNode;
+using test::ClusterNodeOptions;
+using test::make_group;
+using test::neutral_mutation;
+using test::NeutralEditing;
+using test::wait_until;
+
+const std::string space_name = "test/survey";
+
+// What the contract gives a caller: no survey may hold one past it.
+constexpr auto contract_deadline = 10s;
+
+const heads::message::Numbers& numbers() {
+  static const heads::ExchangeOptions options;
+  return options.numbers;
+}
+
+heads::SpaceId space_of(ClusterNode& node) { return node.api().heads().id_of(space_name); }
+
+heads::Space& space_on(ClusterNode& node) { return *node.dagda_node().spaces()->find(space_of(node)); }
+
+heads::Exchange& exchange_on(ClusterNode& node) { return *node.dagda_node().spaces()->exchange(space_of(node)); }
+
+ClusterNodeOptions founder() {
+  ClusterNodeOptions out;
+  out.spaces = {test::founded_spec(space_name)};
+  out.exchange.write_copies = 1;
+  return out;
+}
+
+ClusterNodeOptions joiner() {
+  auto out = founder();
+  out.exchange.joiner = true;
+  return out;
+}
+
+void write_key(ClusterNode& node, const std::string& key) {
+  (void)space_on(node).mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys[key] = make_group(1); }));
+}
+
+bool holds_head_of(ClusterNode& node, ClusterNode& peer) { return space_on(node).replica().committed().hash == space_on(peer).replica().committed().hash; }
+
+bool catches_up(ClusterNode& node, ClusterNode& peer) {
+  return wait_until(
+      [&] {
+        try {
+          (void)space_on(node).converged();
+        } catch (const std::exception&) {
+        }
+        return holds_head_of(node, peer);
+      },
+      20s);
+}
+
+// `node` takes every ask for its heads and never answers it while the gate is shut.
+void never_answers_its_heads(ClusterNode& node, dannan::test::Gate& gate) {
+  node.interpose(
+      [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (type == numbers().get_heads) gate.enter_and_wait();
+        return std::nullopt;
+      });
+}
+
+// A, b and c hold the space at one head.
+struct Three {
+  Cluster cluster;
+  ClusterNode& a = cluster.add("a", founder());
+  ClusterNode& b = cluster.add("b", joiner());
+  ClusterNode& c = cluster.add("c", joiner());
+
+  bool start() {
+    cluster.start_all();
+    if (!cluster.converged()) return false;
+    write_key(a, "first");
+    return catches_up(b, a) && catches_up(c, a);
+  }
+};
+
+TEST(HeadsSurvey, AConvergedReadIsNotHeldByAPeerThatNeverAnswers) {
+  // Outlives the cluster: a held ask may still be leaving the gate after it opens.
+  dannan::test::Gate gate;
+  Three three;
+  ASSERT_TRUE(three.start());
+
+  dannan::test::GateOpener opener(gate);
+  never_answers_its_heads(three.c, gate);
+  const auto started = std::chrono::steady_clock::now();
+  const auto view = space_on(three.a).converged();
+  EXPECT_LT(std::chrono::steady_clock::now() - started, contract_deadline);
+  EXPECT_EQ(view.hash, space_on(three.a).replica().committed().hash);
+  EXPECT_GE(gate.entered(), 1u) << "c was never asked";
+}
+
+// The finding (2026-12-02): maintenance surveys under the space's mutation lock, so a commit
+// waited on the survey of a cut peer, and the node's stop on the maintenance thread.
+TEST(HeadsSurvey, MaintenanceSurveyingAPeerThatNeverAnswersHoldsNoCommitPastTheBound) {
+  dannan::test::Gate gate;
+  Three three;
+  ASSERT_TRUE(three.start());
+
+  dannan::test::GateOpener opener(gate);
+  never_answers_its_heads(three.c, gate);
+  const auto entered = gate.entered();
+  std::exception_ptr failed;
+  std::thread maintenance([&] {
+    try {
+      exchange_on(three.a).repair_once();
+    } catch (const std::exception&) {
+      failed = std::current_exception();
+    }
+  });
+  // Maintenance is now inside its survey, holding the mutation lock.
+  ASSERT_TRUE(gate.wait_for_entries(entered + 1, 10s));
+
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_NO_THROW(write_key(three.a, "during"));
+  EXPECT_LT(std::chrono::steady_clock::now() - started, contract_deadline);
+  maintenance.join();
+
+  const auto stopping = std::chrono::steady_clock::now();
+  three.a.stop();
+  EXPECT_LT(std::chrono::steady_clock::now() - stopping, contract_deadline);
+}
+
+TEST(HeadsSurvey, ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers) {
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  auto& c = cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // Every node holds the lease space before c stops answering.
+  for (auto* node : {&a, &b, &c}) (void)node->api().leases().read("test", "work");
+  ASSERT_TRUE(wait_until([&] {
+    for (auto* node : {&a, &b, &c})
+      if (!node->api().heads().current(node->api().heads().id_of("lease")).view) return false;
+    return true;
+  }));
+
+  dannan::test::GateOpener opener(gate);
+  never_answers_its_heads(c, gate);
+  const auto started = std::chrono::steady_clock::now();
+  const auto taken = a.api().leases().acquire("test", "work", contract_deadline);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, contract_deadline);
+  EXPECT_EQ(taken.outcome, lease::Acquisition::Outcome::taken) << lease::outcome_name(taken.outcome) << ": " << taken.why;
+  (void)b;
+}
+
+}  // namespace
+}  // namespace dagda
