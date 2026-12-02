@@ -171,6 +171,9 @@ struct MutationContext {
   TreeNodeStore& nodes;
   int64_t now_ns = 0;      ///< The node's wall clock at this attempt, in nanoseconds.
   const TreePause& pause;  ///< Called between steps of a long walk; what it throws goes through.
+  /// The node making the attempt. Not `dot.author`: a node's author id is never its node id
+  /// (it is a fresh id per author chain), so an owner that records who wrote names this.
+  NodeId node{};
 };
 
 /// What a commit brings in, as the owner reads it from its own change (Macha's

@@ -123,8 +123,9 @@ else()
   target_sources(dagda_tests PRIVATE fixtures/sync_count.cpp)
 endif()
 # The include-direction case reads the sources it checks; the migration's
-# runs the tool, which is built beside the tests.
-target_compile_definitions(dagda_tests PRIVATE DAGDA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" DAGDA_BINARY_DIR="${PROJECT_BINARY_DIR}")
+# runs the tool, which is built beside the tests, and checks the version it prints.
+target_compile_definitions(dagda_tests PRIVATE DAGDA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" DAGDA_BINARY_DIR="${PROJECT_BINARY_DIR}"
+                                               DAGDA_PROJECT_VERSION="${PROJECT_VERSION}")
 add_dependencies(dagda_tests dagda-migrate)
 # Dannan's ChildProcess fixture opens a pseudo-terminal through libutil on
 # Linux.

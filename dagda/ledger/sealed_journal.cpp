@@ -153,6 +153,11 @@ size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>
     if (!pread_all(fd, nonce, offset + 4) || !pread_all(fd, tag, offset + 16) || !pread_all(fd, ciphertext, offset + 32)) break;
     try {
       apply(dannan::identity::aes_gcm_open(_key->bytes(), nonce, tag, ciphertext, _aad));
+    } catch (const Refused& error) {
+      // Authenticated, so not a tear: what follows it may be claims, and is kept.
+      ::close(fd);
+      throw Refused(std::string(what) + " " + _path.string() + " holds a frame at offset " + std::to_string(offset) +
+                    " this version cannot read: " + error.what() + "; nothing was changed");
     } catch (const std::exception& error) {
       _logger.warn(std::string(what) + " recovered path=" + _path.string() + " offset=" + std::to_string(offset) + " reason=" + error.what());
       break;

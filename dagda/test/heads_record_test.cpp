@@ -11,6 +11,8 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <string>
 #include <vector>
 
 #include "dagda/heads/record.h"
@@ -189,6 +191,36 @@ TEST(HeadsRecord, SixtyFourMergeParentsPassAndSixtyFiveAreRefusedEverywhere) {
   EXPECT_EQ(replica->diagnostics().history_records, records + 1);
   EXPECT_FALSE(replica->history_contains(hash));
   EXPECT_TRUE(replica->history_contains(record.hash));
+}
+
+// A clock the decoder refuses is refused by the encoder too: a writer whose clock
+// holds too many origins fails its commit rather than making a head no node reads.
+TEST(HeadsRecord, AClockPastTheOriginBoundIsRefusedWriting) {
+  const auto clock_of = [](uint32_t origins) {
+    HeadClock clock;
+    for (uint32_t i = 0; i < origins; ++i) {
+      std::array<uint8_t, 16> bytes{};
+      for (int shift = 24, at = 0; shift >= 0; shift -= 8, ++at) bytes[static_cast<size_t>(at)] = static_cast<uint8_t>(i >> shift);
+      clock.emplace(NodeId{bytes}, 1);
+    }
+    return clock;
+  };
+
+  const auto allowed = clock_of(65536);
+  Writer writer;
+  encode_clock(writer, allowed);
+  const auto bytes = writer.take();
+  Reader reader(bytes);
+  EXPECT_EQ(decode_clock(reader), allowed);
+  reader.finish();
+
+  Writer over;
+  try {
+    encode_clock(over, clock_of(65537));
+    ADD_FAILURE() << "a clock of 65537 origins was encoded";
+  } catch (const std::runtime_error& error) {
+    EXPECT_NE(std::string(error.what()).find("65536"), std::string::npos) << error.what();
+  }
 }
 
 // H5's certificate codec, as Macha's decode refuses it.
