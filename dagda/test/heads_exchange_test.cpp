@@ -614,9 +614,12 @@ TEST(HeadsExchange, ATouchCommitsWhileAHolderIsAway) {
   (void)space_on(a).mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys["retained.bin"] = naming(0600); }));
   EXPECT_EQ(item_at(a, space_on(a).converged(), "retained.bin")->tag, 0600u);
   EXPECT_NE(replica_on(a).committed().hash, before.hash);
+  // A claim's dot is the commit's: keyed by a's author id, which is never its node id.
+  const auto author = replica_on(a).author_ids(a.id(), {}).front();
+  EXPECT_NE(author, a.id());
   const auto dot = [&](ClusterNode& node) {
     const auto claims = node.claims().claims(contract::RetentionClass::data, extent);
-    const auto found = claims.adds.find(a.id());
+    const auto found = claims.adds.find(author);
     return found == claims.adds.end() ? uint64_t{0} : found->second;
   };
   const auto touched = dot(a);

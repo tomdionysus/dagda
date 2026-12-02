@@ -259,41 +259,51 @@ void RetentionStore::create_locked() {
 }
 
 void RetentionStore::load_journal_locked() {
+  // A frame here has opened under the node-local key, so it is no crash's
+  // tear: one this version cannot read refuses the open, since dropping it
+  // and every later claim would let GC delete what is claimed (discipline 3).
+  const auto apply = [&](std::span<const uint8_t> plaintext) DANNAN_REQUIRES(_mutex) {
+    Reader reader(plaintext);
+    const auto op = reader.u8();
+    const auto raw_class = reader.u8();
+    if (!valid_class(raw_class)) throw DecodeError("bad retention object class");
+    const auto type = static_cast<RetentionClass>(raw_class);
+    const auto read_ids = [&](const char* what) {
+      const auto count = reader.u32();
+      if (count > 1'000'000) throw DecodeError(std::string("too many retention ") + what + " objects");
+      std::vector<ObjectId> ids;
+      ids.reserve(count);
+      for (uint32_t i = 0; i < count; ++i) ids.push_back(ObjectId{reader.fixed<32>()});
+      reader.finish();
+      return ids;
+    };
+    if (op == retention_format::op_add) {
+      RetentionDot dot;
+      dot.origin.bytes = reader.fixed<16>();
+      dot.sequence = reader.u64();
+      apply_add_locked(type, dot, read_ids("add"));
+    } else if (op == retention_format::op_release) {
+      const auto clocks = reader.u32();
+      if (clocks > 1'000'000) throw DecodeError("too many retention release clocks");
+      RetentionClock observed;
+      for (uint32_t i = 0; i < clocks; ++i) {
+        NodeId node{reader.fixed<16>()};
+        const auto sequence = reader.u64();
+        if (node == NodeId{} || !sequence || !observed.emplace(node, sequence).second) throw DecodeError("bad retention release clock");
+      }
+      (void)apply_release_locked(type, observed, read_ids("release"));
+    } else if (op == retention_format::op_prune) {
+      (void)apply_prune_locked(type, read_ids("prune"));
+    } else {
+      throw DecodeError("unknown retention journal operation " + std::to_string(op));
+    }
+  };
   (void)_journal.replay(
       [&](std::span<const uint8_t> plaintext) DANNAN_REQUIRES(_mutex) {
-        Reader reader(plaintext);
-        const auto op = reader.u8();
-        const auto raw_class = reader.u8();
-        if (!valid_class(raw_class)) throw DecodeError("bad retention object class");
-        const auto type = static_cast<RetentionClass>(raw_class);
-        const auto read_ids = [&](const char* what) {
-          const auto count = reader.u32();
-          if (count > 1'000'000) throw DecodeError(std::string("too many retention ") + what + " objects");
-          std::vector<ObjectId> ids;
-          ids.reserve(count);
-          for (uint32_t i = 0; i < count; ++i) ids.push_back(ObjectId{reader.fixed<32>()});
-          reader.finish();
-          return ids;
-        };
-        if (op == retention_format::op_add) {
-          RetentionDot dot;
-          dot.origin.bytes = reader.fixed<16>();
-          dot.sequence = reader.u64();
-          apply_add_locked(type, dot, read_ids("add"));
-        } else if (op == retention_format::op_release) {
-          const auto clocks = reader.u32();
-          if (clocks > 1'000'000) throw DecodeError("too many retention release clocks");
-          RetentionClock observed;
-          for (uint32_t i = 0; i < clocks; ++i) {
-            NodeId node{reader.fixed<16>()};
-            const auto sequence = reader.u64();
-            if (node == NodeId{} || !sequence || !observed.emplace(node, sequence).second) throw DecodeError("bad retention release clock");
-          }
-          (void)apply_release_locked(type, observed, read_ids("release"));
-        } else if (op == retention_format::op_prune) {
-          (void)apply_prune_locked(type, read_ids("prune"));
-        } else {
-          throw DecodeError("unknown retention journal operation");
+        try {
+          apply(plaintext);
+        } catch (const std::exception& error) {
+          throw SealedJournal::Refused(error.what());
         }
       },
       retention_format::max_read_frame, "retention journal");
@@ -410,9 +420,16 @@ size_t RetentionStore::release_unreferenced(RetentionClass type, const contract:
   });
   if (candidates.empty()) return 0;
 
-  _journal.append(retention_format::encode_release(type, encoded_clock, candidates));
-  const auto released = apply_release_locked(type, encoded_clock, std::move(candidates));
-  checkpoint_if_due_locked();
+  // In frames, as release_observed: one frame holds at most 4 MiB, and a
+  // budget is any size.
+  size_t released = 0;
+  for (size_t begin = 0; begin < candidates.size(); begin += retain_ids_per_frame) {
+    const auto end = std::min(candidates.size(), begin + retain_ids_per_frame);
+    std::vector<ObjectId> part(candidates.begin() + static_cast<std::ptrdiff_t>(begin), candidates.begin() + static_cast<std::ptrdiff_t>(end));
+    _journal.append(retention_format::encode_release(type, encoded_clock, part));
+    released += apply_release_locked(type, encoded_clock, std::move(part));
+    checkpoint_if_due_locked();
+  }
   return released;
 }
 
@@ -466,10 +483,15 @@ size_t RetentionStore::prune_unclaimed(RetentionClass type, const std::function<
   if (unclaimed.empty()) return 0;
 
   Lock lock(_mutex);
-  _journal.append(retention_format::encode_prune(type, unclaimed));
-  const auto removed = apply_prune_locked(type, std::move(unclaimed));
+  size_t removed = 0;
+  for (size_t begin = 0; begin < unclaimed.size(); begin += retain_ids_per_frame) {
+    const auto end = std::min(unclaimed.size(), begin + retain_ids_per_frame);
+    std::vector<ObjectId> part(unclaimed.begin() + static_cast<std::ptrdiff_t>(begin), unclaimed.begin() + static_cast<std::ptrdiff_t>(end));
+    _journal.append(retention_format::encode_prune(type, part));
+    removed += apply_prune_locked(type, std::move(part));
+    checkpoint_if_due_locked();
+  }
   if (class_for(type).trie->size() == 0) class_for(type).prune_after.reset();
-  checkpoint_if_due_locked();
   return removed;
 }
 

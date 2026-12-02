@@ -381,13 +381,15 @@ void Replica::load_author_locked(const NodeId& node, const HeadClock& head_clock
       throw std::runtime_error("metadata author file " + _author_path.string() + ": " + error.what());
     }
   } else {
-    // No record of what this node has authored. If a head says it has authored
-    // before, that record was lost: it may not continue the old author's sequence.
-    _author.id = head_clock.contains(node) ? NodeId::random() : node;
-    if (_author.id != node) {
-      _author.past.push_back(node);
-      _logger.warn("metadata author record missing; authoring as a new author");
-    }
+    // No record of what this node has authored: a new node, or one whose record was lost. The
+    // head read here cannot tell the two apart (commits made under the node id may sit only on
+    // peers not reachable now), so the node never continues under its node id: a fresh random
+    // author always, the node id kept among the past ones so its own earlier commits still rank
+    // (the maintainer, 2026-11-30). Continuing under the node id from sequence 1 could reissue a
+    // dot that exists elsewhere.
+    _author.id = NodeId::random();
+    _author.past.push_back(node);
+    if (head_clock.contains(node)) _logger.warn("metadata author record missing; authoring as a new author");
     _author_loaded = true;
     persist_author_locked();
   }

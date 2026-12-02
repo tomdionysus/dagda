@@ -14,6 +14,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 
 #include "dagda/domain/storage_key.h"
@@ -32,8 +33,10 @@ using Bytes = store::Bytes;
 // associated data; the file has no magic. An append is
 // written and fsynced before it returns. Replay reads frames in order and
 // stops at the first that is torn, short or will not open, or that the
-// caller refuses; the file is truncated there, so the next append follows
-// the last durable frame. Frames can also be appended unsynced, made durable
+// caller rejects; the file is truncated there, so the next append follows
+// the last durable frame. A frame that opens but that the caller refuses
+// with Refused is not truncated: the replay throws and the file is left as
+// it is (discipline 3). Frames can also be appended unsynced, made durable
 // together by sync(), and read back by offset: the object trie keeps its
 // nodes this way.
 //
@@ -49,11 +52,22 @@ class SealedJournal {
   SealedJournal(const SealedJournal&) = delete;
   SealedJournal& operator=(const SealedJournal&) = delete;
 
+  // What a replay's `apply` throws for a frame that opened, so is no crash's
+  // tear, but whose content this reader cannot accept: an unknown operation
+  // or a bound past its own, from a newer writer. Dropping it would drop
+  // every frame after it.
+  class Refused : public std::runtime_error {
+   public:
+    using std::runtime_error::runtime_error;
+  };
+
   // Calls `apply` with each durable frame's plaintext, oldest first. A frame
   // `apply` throws on ends the replay as a torn one does, and is logged with
-  // `what` and its offset. Frames up to `max_read_frame` bytes are read (an
-  // older writer may have written larger ones). Returns the frames applied.
-  // Throws std::runtime_error if the file cannot be read or truncated.
+  // `what` and its offset; one it throws Refused on ends it with Refused,
+  // naming `what`, the file, the offset and the reason, and nothing is
+  // truncated. Frames up to `max_read_frame` bytes are read (an older writer
+  // may have written larger ones). Returns the frames applied. Throws
+  // std::runtime_error if the file cannot be read or truncated.
   size_t replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what);
   // Throws std::runtime_error for a frame over max_frame (writing nothing)
   // or a failed write or sync.

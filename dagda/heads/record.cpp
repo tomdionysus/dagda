@@ -11,6 +11,7 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <string>
 
 namespace dagda::heads {
 namespace {
@@ -205,6 +206,9 @@ std::vector<Hash256> materialization_dependencies(const HistoryEntry& entry) {
 }
 
 void encode_clock(Writer& out, const HeadClock& clock) {
+  // What decode_clock refuses is refused here, so a commit fails on its writer.
+  if (clock.size() > clock_limit)
+    throw std::runtime_error("clock of " + std::to_string(clock.size()) + " origins past the bound of " + std::to_string(clock_limit));
   out.u32(static_cast<uint32_t>(clock.size()));
   for (const auto& [node, sequence] : clock) {
     out.fixed(node.bytes);

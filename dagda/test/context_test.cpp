@@ -42,9 +42,10 @@ TEST(Context, TheVersionCheckRefusesAMismatch) {
   auto& a = cluster.add("a");
   a.start();
   auto& api = a.api();
-  EXPECT_EQ(api.version(), 3u);
+  EXPECT_EQ(api.version(), 4u);
   EXPECT_EQ(api.version(), context_version);
   EXPECT_TRUE(api.check_version(2).accepted);
+  EXPECT_TRUE(api.check_version(3).accepted);
   const auto same = api.check_version(context_version);
   EXPECT_TRUE(same.accepted);
   EXPECT_TRUE(same.why.empty());
@@ -56,7 +57,7 @@ TEST(Context, TheVersionCheckRefusesAMismatch) {
   EXPECT_FALSE(other.accepted);
   EXPECT_EQ(other.built_against, context_version + 1);
   EXPECT_EQ(other.served, context_version);
-  EXPECT_NE(other.why.find("version 4 was asked for"), std::string::npos) << other.why;
+  EXPECT_NE(other.why.find("version 5 was asked for"), std::string::npos) << other.why;
   EXPECT_NO_THROW(api.require_version(context_version));
   EXPECT_NO_THROW(api.require_version(context_version_frozen));
   EXPECT_THROW(api.require_version(0), ContextVersionMismatch);
@@ -480,6 +481,87 @@ TEST(Context, RegistersOpenCommitReadAndConflictOnATwoNodeCluster) {
   const auto none = a.api().registers().get(unknown, "k", deadline);
   EXPECT_FALSE(none.finished);
   EXPECT_FALSE(none.why.empty());
+}
+
+// A hosted owner reads its own tree-shaped space through the contract (Ilmarinen, 2026-11-30, the
+// maintainer: 0.5.1): one key, and a page under a prefix, through the space's own node store, on
+// the spaces' thread and completed on the caller's executor, at the current view or at a named
+// head. The register map is the owner here, its tree passed as any owner passes its own.
+TEST(Context, AnOwnerReadsItsOwnTreeAtAViewOrANamedHead) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto deadline = std::chrono::milliseconds(10000);
+  const auto bytes = [](std::string_view text) { return store::Bytes(text.begin(), text.end()); };
+  auto options = Context::Registers::defaults();
+  options.hlc = &a.context().hlc();
+  const heads::RegisterMap owner(options);
+  const auto& tree = owner.tree();
+  const auto executor = a.context().time().executor();
+  const auto wait = [](auto& future) { return future.wait_for(std::chrono::seconds(30)) == std::future_status::ready; };
+
+  const auto opened = a.api().registers().open("test/owner-reads", Context::Registers::defaults(), deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  const auto space = opened.space;
+  ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, deadline).view);
+  ASSERT_TRUE(a.api()
+                  .registers()
+                  .commit(space,
+                          {heads::RegisterOp::put("p/1", bytes("a")), heads::RegisterOp::put("p/2", bytes("b")), heads::RegisterOp::put("q/1", bytes("c"))},
+                          deadline)
+                  .mutation.finished);
+
+  std::promise<HeadLookup<heads::Register>> looked;
+  auto looked_future = looked.get_future();
+  a.api().heads().lookup(tree, space, std::nullopt, "p/2", deadline, executor, [&](HeadLookup<heads::Register> read) { looked.set_value(std::move(read)); });
+  ASSERT_TRUE(wait(looked_future));
+  const auto found = looked_future.get();
+  ASSERT_TRUE(found.finished) << found.why;
+  ASSERT_TRUE(found.value);
+  EXPECT_EQ(found.value->value, bytes("b"));
+  const auto head = found.at;
+
+  std::promise<HeadListing<heads::Register>> listed;
+  auto listed_future = listed.get_future();
+  a.api().heads().list(tree, space, std::nullopt, "p/", {}, 100, deadline, executor,
+                       [&](HeadListing<heads::Register> read) { listed.set_value(std::move(read)); });
+  ASSERT_TRUE(wait(listed_future));
+  const auto page = listed_future.get();
+  ASSERT_TRUE(page.finished) << page.why;
+  ASSERT_EQ(page.page.items.size(), 2u);
+  EXPECT_EQ(page.page.items[0].first, "p/1");
+  EXPECT_EQ(page.page.items[1].first, "p/2");
+  EXPECT_EQ(page.page.stopped, dannan::sched::Stop::end);
+
+  // The space moves on; a read at the earlier head still answers what it held.
+  ASSERT_TRUE(a.api().registers().commit(space, {heads::RegisterOp::put("p/2", bytes("changed"))}, deadline).mutation.finished);
+  std::promise<HeadLookup<heads::Register>> then;
+  auto then_future = then.get_future();
+  a.api().heads().lookup(tree, space, head, "p/2", deadline, executor, [&](HeadLookup<heads::Register> read) { then.set_value(std::move(read)); });
+  ASSERT_TRUE(wait(then_future));
+  const auto earlier = then_future.get();
+  ASSERT_TRUE(earlier.finished) << earlier.why;
+  EXPECT_EQ(earlier.value->value, bytes("b"));
+  EXPECT_EQ(earlier.at, head);
+
+  // Absent keys and unknown spaces.
+  std::promise<HeadLookup<heads::Register>> absent;
+  auto absent_future = absent.get_future();
+  a.api().heads().lookup(tree, space, std::nullopt, "p/9", deadline, executor, [&](HeadLookup<heads::Register> read) { absent.set_value(std::move(read)); });
+  ASSERT_TRUE(wait(absent_future));
+  const auto none = absent_future.get();
+  EXPECT_TRUE(none.finished) << none.why;
+  EXPECT_FALSE(none.value);
+  heads::SpaceId unknown{};
+  unknown.bytes.fill(0x44);
+  std::promise<HeadLookup<heads::Register>> missing;
+  auto missing_future = missing.get_future();
+  a.api().heads().lookup(tree, unknown, std::nullopt, "p/1", deadline, executor, [&](HeadLookup<heads::Register> read) { missing.set_value(std::move(read)); });
+  ASSERT_TRUE(wait(missing_future));
+  const auto refused = missing_future.get();
+  EXPECT_FALSE(refused.finished);
+  EXPECT_FALSE(refused.why.empty());
 }
 
 // Get and list at a named head (Louhi, 2026-11-23: a host loads at one head and chains watch

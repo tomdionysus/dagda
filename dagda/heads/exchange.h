@@ -61,6 +61,10 @@ struct ExchangeOptions {
   // call is watched by write_stall instead, and an asynchronous one by nothing else.
   std::chrono::milliseconds call_deadline{std::chrono::minutes(5)};
   std::chrono::milliseconds call_no_progress{30000};
+  // A founder's survey of the peers' heads before it founds a space: each peer is given this
+  // long, all at once, so a peer cut off by a split delays the first commit into a new space by
+  // this, not by the call deadline. A joiner's survey is not bounded by it.
+  std::chrono::milliseconds founding_survey_call{2500};
   // dht.metadata_cache: a decoded view is reused this long with no notice (H31).
   std::chrono::milliseconds view_ttl{250};
   // How often the generation is advertised, beside each acceptance: Macha's heartbeat.
@@ -340,7 +344,10 @@ class Exchange {
   dannan::net::Message commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) DANNAN_EXCLUDES(_stalled_mutex);
   bool store_commit_on(const Peer& owner, const HistoryEntry& compact, const Record& record, FrameType frame, const TreePause& pause);
   bool accept_commit_on(const Peer& owner, const Acceptance& acceptance, FrameType frame);
-  std::vector<std::pair<Peer, Acceptance>> discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame);
+  // Every head the `nodes` hold. With `bound`, every peer is asked at once and given that long;
+  // without, each in turn by the call deadline.
+  std::vector<std::pair<Peer, Acceptance>> discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
+                                                                   std::optional<std::chrono::milliseconds> bound = std::nullopt);
   bool replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause);
   // The survey, the import, the fold of what stands (mgr:1127-1315), and the one head left.
   // A head no merge can be made with is set aside, so this never waits for one. Throws

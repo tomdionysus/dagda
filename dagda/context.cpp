@@ -454,7 +454,9 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   if (options.form.stamp == heads::StampKind::hlc && !options.hlc) options.hlc = &_node.dannan().hlc();
   std::shared_ptr<const heads::RegisterMap> map;
   try {
-    map = std::make_shared<const heads::RegisterMap>(std::move(options), *_node.options().wall);
+    // Both clocks the node's: a read's budget deadline is set on the node's time source, so the
+    // map checks it there (Dannan: a hosted system takes every clock from context.time()).
+    map = std::make_shared<const heads::RegisterMap>(std::move(options), *_node.options().wall, _node.dannan().time().source());
   } catch (const std::exception& error) {
     SpaceOpened refused;
     refused.why = error.what();
@@ -729,6 +731,44 @@ RegisterChanges Context::Registers::changed(const heads::SpaceId& space, heads::
     changed(space, before, after, std::move(prefix), std::move(from), operations, deadline, std::move(executor), std::move(done));
   });
 }
+
+void Context::Heads::read_tree(const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::chrono::milliseconds deadline,
+                               boost::asio::any_io_executor executor,
+                               std::function<void(const heads::Space&, const heads::SpaceView&, const heads::TreeNodeStore&)> read,
+                               std::function<void(TreeRead)> done) {
+  check_deadline(deadline);
+  TreeRead late;
+  late.why = "the deadline passed with the read still running";
+  TreeRead refused;
+  refused.why = _node.spaces() ? node_stopping : heads_off;
+  run_on_spaces<TreeRead>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
+                          [node = &_node, space, at, read = std::move(read)] {
+                            TreeRead out;
+                            auto* found = node->spaces()->find(space);
+                            if (!found) {
+                              out.why = space_not_open;
+                              return out;
+                            }
+                            try {
+                              const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
+                              if (!view) {
+                                out.why = "no head of this space is decoded here yet";
+                                return out;
+                              }
+                              const auto reader = found->reader();
+                              read(*found, *view, *reader);
+                              out.at = heads::HeadIdentity{view->generation, view->hash};
+                              out.finished = true;
+                            } catch (const std::exception& error) {
+                              out.why = error.what();
+                            }
+                            return out;
+                          });
+}
+
+std::optional<ObjectId> Context::Heads::tree_root(const heads::Space& space, const heads::SpaceView& view) { return space.fields(view).root; }
+
+const dannan::contract::TimeSource& Context::Heads::time_source() const { return _node.dannan().time().source(); }
 
 heads::Space* Context::Heads::find(const heads::SpaceId& space, std::string& why) const {
   auto* spaces = _node.spaces();

@@ -253,6 +253,25 @@ TEST(NodeLocalMaintenance, AScheduleMachaLeftIsHonoured) {
   EXPECT_TRUE(node.run_maintenance_once().local.scrub_ran);
 }
 
+// A corrupt date far in the future does not stop the scrub: it is read as due
+// within one interval at most (the audit, D10).
+TEST(NodeLocalMaintenance, AFarFutureScheduleIsCappedAtOneInterval) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  auto options = fast_link();
+  options.wall = &wall;
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  cluster.start_all();
+  node.stop();
+  const uint64_t interval_ms = 30ULL * 24 * 3600 * 1000;
+  std::ofstream(node.state() / "maintenance" / "scrub.next") << wall.unix_ms() + 1000 * interval_ms << "\n";
+  node.start();
+  EXPECT_LE(figure(node, "dagda.maintenance.scrub_due_unix_ms"), wall.unix_ms() + interval_ms);
+  EXPECT_FALSE(node.run_maintenance_once().local.scrub_ran);
+  wall.advance(std::chrono::milliseconds(interval_ms) + 1s);
+  EXPECT_TRUE(node.run_maintenance_once().local.scrub_ran);
+}
+
 // The verify finds a file gone behind the store, then rests for a day.
 TEST(NodeLocalMaintenance, TheVerifyFindsWhatWentAndThenRests) {
   Cluster cluster;

@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 
 #include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -148,6 +149,55 @@ TEST(LedgerSealedJournal, ADamagedOrRefusedFrameEndsTheReplayThere) {
   // Another key, or another journal's associated data, opens nothing.
   SealedJournal other_key(path, key_of(4), test_aad, 1U << 20, quiet_logger());
   EXPECT_TRUE(replay_all(other_key).empty());
+}
+
+// New (nanny audit D2, discipline 3): a frame that opens is no crash's tear.
+// One the reader refuses as content it cannot read fails the replay, naming
+// why, and the file is left whole, tail and all, so no frame after it is lost;
+// a torn tail with nothing refused is still truncated after the frames before it.
+TEST(LedgerSealedJournal, AFrameTheReaderCannotReadRefusesTheReplayAndTruncatesNothing) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  uint64_t third_frame_end = 0;
+  {
+    SealedJournal journal(path, key_of(6), test_aad, 1U << 20, quiet_logger());
+    for (int i = 0; i < 3; ++i) journal.append(frame_text(i));
+    third_frame_end = journal.bytes();
+    journal.append(frame_text(3));
+  }
+  // The fourth frame torn: a crash during its append.
+  std::filesystem::resize_file(path, third_frame_end + 9);
+  std::ifstream before_in(path, std::ios::binary);
+  const Bytes before{std::istreambuf_iterator<char>(before_in), {}};
+
+  SealedJournal refusing(path, key_of(6), test_aad, 1U << 20, quiet_logger());
+  std::vector<std::string> seen;
+  try {
+    refusing.replay(
+        [&](std::span<const uint8_t> plain) {
+          std::string text(plain.begin(), plain.end());
+          if (text == "frame-1") throw SealedJournal::Refused("unknown operation");
+          seen.push_back(std::move(text));
+        },
+        1U << 20, "test journal");
+    ADD_FAILURE() << "a refused frame let the replay finish";
+  } catch (const SealedJournal::Refused& error) {
+    const std::string message = error.what();
+    EXPECT_NE(message.find("test journal " + path.string()), std::string::npos) << message;
+    // The second frame, after the first's 32-byte header and 7-byte text.
+    EXPECT_NE(message.find("at offset 39 "), std::string::npos) << message;
+    EXPECT_NE(message.find("unknown operation"), std::string::npos) << message;
+  }
+  EXPECT_EQ(seen, std::vector<std::string>{"frame-0"});
+  std::ifstream after_in(path, std::ios::binary);
+  const Bytes after{std::istreambuf_iterator<char>(after_in), {}};
+  EXPECT_EQ(after, before) << "a refused frame changed the file";
+
+  // A reader that accepts every frame keeps the three whole ones and drops the tear.
+  SealedJournal accepting(path, key_of(6), test_aad, 1U << 20, quiet_logger());
+  EXPECT_EQ(replay_all(accepting), (std::vector<std::string>{"frame-0", "frame-1", "frame-2"}));
+  EXPECT_EQ(std::filesystem::file_size(path), third_frame_end);
+  EXPECT_EQ(accepting.bytes(), third_frame_end);
 }
 
 // Macha: test_a_reset_journal_is_empty_and_keeps_appending.

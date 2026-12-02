@@ -116,6 +116,12 @@ it would run as every-node under a replicas label. Its public constructor could 
 
 ## D. Missing bounds and checks (the opposite of nanny code: bugs, fixed as bugs)
 
+Status (2026-11-30): items 1 to 10 fixed on `feature/audit-bugs` for 0.5.1, each with a case; 11 noted, not fixed.
+Found while fixing them, and left for later: a hostile tree whose branches share child nodes can still make the
+unbounded `stats` and collector walks do exponential work; `encode_clock` does not refuse a zero sequence, which decode
+does; dagda/store/availability.cpp and control_objects.cpp still wait in Dannan's `call_and_wait`, which a stop does not
+cancel (the maintenance thread's survey, bounded by its call's no-progress window).
+
 1. ledger/trie_diff.cpp:45-85 (used by store/availability.cpp:57-98): a peer controls a trie diff's work, no
    budget on prefixes or rounds (a peer reporting a distinct hash and a high count in every slot fans the descent
    out 256 ways a level to depth 31); and a peer's records are never checked to lie under the prefix asked, so a

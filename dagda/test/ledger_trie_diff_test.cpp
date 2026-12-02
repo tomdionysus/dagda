@@ -17,10 +17,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <random>
+#include <span>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "dagda/ledger/object_trie.h"
@@ -141,6 +144,133 @@ TEST(LedgerTrieDiff, CostsWhatDiffersNotTheSize) {
   EXPECT_LE(cost.rounds, 3u);
   EXPECT_LE(cost.prefixes, 3u);
   EXPECT_LE(cost.records, 2 * ObjectTrie::leaf_max);
+}
+
+// A side that holds nothing.
+class EmptySource final : public TrieSource {
+ public:
+  ObjectTrie::Summary root() override { return {}; }
+  std::vector<ObjectTrie::Children> children(std::span<const ObjectTrie::Prefix> p) override { return std::vector<ObjectTrie::Children>(p.size()); }
+  std::vector<std::vector<ObjectTrie::Record>> records(std::span<const ObjectTrie::Prefix> p) override {
+    return std::vector<std::vector<ObjectTrie::Record>>(p.size());
+  }
+};
+
+// A peer claiming more than a leaf at the root, all of it under first byte 1,
+// and answering every records question with one record: `_id`, wherever it lies.
+class OneRecordSource final : public TrieSource {
+ public:
+  explicit OneRecordSource(ObjectId id) : _id(id) {}
+  ObjectTrie::Summary root() override { return {ObjectTrie::leaf_max + 1, hash_of(1)}; }
+  std::vector<ObjectTrie::Children> children(std::span<const ObjectTrie::Prefix> p) override {
+    std::vector<ObjectTrie::Children> out(p.size());
+    for (auto& children : out) children[1] = {1, hash_of(2)};
+    return out;
+  }
+  std::vector<std::vector<ObjectTrie::Record>> records(std::span<const ObjectTrie::Prefix> p) override {
+    const std::vector<ObjectTrie::Record> one{ObjectTrie::Record{_id, Bytes{}}};
+    return std::vector<std::vector<ObjectTrie::Record>>(p.size(), one);
+  }
+  static Hash256 hash_of(uint8_t byte) {
+    Hash256 out;
+    out.bytes.fill(byte);
+    return out;
+  }
+
+ private:
+  const ObjectId _id;
+};
+
+// A peer reporting a distinct subtree of many records in every slot of every
+// prefix: the descent fans out 256 ways a level.
+class FanOutSource final : public TrieSource {
+ public:
+  ObjectTrie::Summary root() override { return {uint64_t{1} << 40, OneRecordSource::hash_of(1)}; }
+  std::vector<ObjectTrie::Children> children(std::span<const ObjectTrie::Prefix> p) override {
+    asked += p.size();
+    std::vector<ObjectTrie::Children> out(p.size());
+    for (auto& children : out)
+      for (size_t slot = 0; slot < 256; ++slot) children[slot] = {uint64_t{1} << 30, OneRecordSource::hash_of(static_cast<uint8_t>(slot))};
+    return out;
+  }
+  std::vector<std::vector<ObjectTrie::Record>> records(std::span<const ObjectTrie::Prefix> p) override {
+    asked += p.size();
+    return std::vector<std::vector<ObjectTrie::Record>>(p.size());
+  }
+  size_t asked = 0;
+};
+
+// A record a peer answers must lie under the prefix it was asked about. One that
+// does is a difference; one that does not ends the diff, and nothing it said
+// counts as held: else a peer could claim any id this node lacks.
+TEST(LedgerTrieDiff, ARecordOutsideThePrefixAskedEndsTheDiff) {
+  std::vector<TrieDifference> seen;
+  const auto visit = [&](const TrieDifference& d) { seen.push_back(d); };
+  ObjectId under{};
+  under.bytes[0] = 1;
+  under.bytes[31] = 7;
+  {
+    EmptySource here;
+    OneRecordSource peer(under);
+    (void)diff_tries(here, peer, visit);
+    ASSERT_EQ(seen.size(), 1u);
+    EXPECT_EQ(seen.front().id, under);
+    EXPECT_FALSE(seen.front().left.has_value());
+  }
+  seen.clear();
+  ObjectId outside = under;
+  outside.bytes[0] = 2;
+  EmptySource here;
+  OneRecordSource peer(outside);
+  EXPECT_THROW((void)diff_tries(here, peer, visit), TrieDiffFailed);
+  EXPECT_TRUE(seen.empty());
+  // Either way round.
+  EXPECT_THROW((void)diff_tries(peer, here, visit), TrieDiffFailed);
+  EXPECT_TRUE(seen.empty());
+}
+
+// A peer that fans the descent out in every slot is stopped at the diff's budget
+// of prefixes, before it is asked past it, and the failure says why.
+TEST(LedgerTrieDiff, AFanOutStopsAtTheBudget) {
+  EmptySource here;
+  FanOutSource peer;
+  TrieDiffOptions options;
+  options.prefixes_max = 1000;
+  size_t visited = 0;
+  std::string why;
+  try {
+    (void)diff_tries(here, peer, [&](const TrieDifference&) { ++visited; }, {}, options);
+  } catch (const TrieDiffFailed& error) {
+    why = error.what();
+  }
+  EXPECT_NE(why.find("budget"), std::string::npos) << why;
+  // The root's children and the 256 below them: the next level, 65536, would pass it.
+  EXPECT_EQ(peer.asked, 257u);
+  EXPECT_LE(peer.asked, options.prefixes_max);
+  EXPECT_EQ(visited, 0u);
+  // The default is generous but stops a fan-out before its fourth level.
+  EXPECT_GE(TrieDiffOptions{}.prefixes_max, size_t{1} << 20);
+  EXPECT_LT(TrieDiffOptions{}.prefixes_max, size_t{1} + 256 + 65536 + 16777216);
+}
+
+// A peer that counts more than a leaf below a whole id would take the descent
+// past the id's last byte: the diff ends there.
+TEST(LedgerTrieDiff, ADescentPastAWholeIdEndsTheDiff) {
+  class DeepSource final : public TrieSource {
+   public:
+    ObjectTrie::Summary root() override { return {ObjectTrie::leaf_max + 1, OneRecordSource::hash_of(1)}; }
+    std::vector<ObjectTrie::Children> children(std::span<const ObjectTrie::Prefix> p) override {
+      std::vector<ObjectTrie::Children> out(p.size());
+      for (auto& children : out) children[0] = {ObjectTrie::leaf_max + 1, OneRecordSource::hash_of(2)};
+      return out;
+    }
+    std::vector<std::vector<ObjectTrie::Record>> records(std::span<const ObjectTrie::Prefix> p) override {
+      return std::vector<std::vector<ObjectTrie::Record>>(p.size());
+    }
+  };
+  EmptySource here;
+  DeepSource peer;
+  EXPECT_THROW((void)diff_tries(here, peer, [](const TrieDifference&) {}), TrieDiffFailed);
 }
 
 // Macha: test_records_not_held_are_what_no_held_trie_holds. What a wanted

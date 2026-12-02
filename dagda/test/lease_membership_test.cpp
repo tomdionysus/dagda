@@ -84,6 +84,9 @@ class RosterNodes final : public dannan::Nodes {
   // Dannan 0.9.0's pushed advert, which membership does not send.
   void advertise(const std::string&, std::optional<dannan::net::Bytes>, std::chrono::milliseconds, boost::asio::any_io_executor,
                  std::function<void(dannan::membership::Pushed)>) override {}
+  // Dannan 0.13.0's, a slow peer not waited for, which membership does not send either.
+  void advertise(const std::string&, std::optional<dannan::net::Bytes>, std::chrono::milliseconds, dannan::net::PeerBound, boost::asio::any_io_executor,
+                 std::function<void(dannan::membership::Pushed)>) override {}
   // Dannan 0.7.0's partition view and agreed roster, which membership does not read.
   dannan::membership::Partition partition() const override { return {}; }
   uint64_t watch_partition(boost::asio::any_io_executor, std::function<void(dannan::membership::Partition)>) override { return 0; }
