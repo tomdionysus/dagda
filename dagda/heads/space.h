@@ -361,9 +361,10 @@ struct SpaceSpec {
   /// by the space's id.
   std::string write_copies_advert;
   /// A commit here is acknowledged only once a majority of the active nodes hold it (the
-  /// maintainer, 2026-11-29: "Majority, opt-in"). mutate() then offers the new head to the
-  /// active peers in turn until a majority, this node counted, store and accept it, and throws
-  /// CommitNotReplicated if they do not; the commit stands here all the same, owed to the rest.
+  /// maintainer, 2026-11-29: "Majority, opt-in"). mutate() then offers the new head to every
+  /// active peer at once, each offer bounded by ExchangeOptions::majority_offer_call, until a
+  /// majority, this node counted, store and accept it, and throws CommitNotReplicated if they
+  /// do not; the commit stands here all the same, owed to the rest.
   /// Off: a commit is acknowledged once this node holds it, the further copies best effort.
   /// A node alone is its own majority; two nodes need both. For a record that must outlive
   /// the node that wrote it: a lease, a ref a client was told is pushed.

@@ -8,12 +8,16 @@
 #include "dagda/heads/exchange.h"
 
 #include <algorithm>
+#include <atomic>
 #include <boost/asio/strand.hpp>
+#include <condition_variable>
+#include <exception>
 #include <future>
 #include <limits>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 
 #include "dagda/contract/stopping.h"
 #include "dagda/store/messages.h"
@@ -37,6 +41,15 @@ constexpr auto unacceptable_cooldown = std::chrono::seconds(30);
 // The in-flight window of one history push: requests to one peer run in arrival order at
 // the receiver, so a few overlap latency and appends while bounding what a call holds.
 constexpr size_t transfer_window = 8;
+
+// The bound on one majority offer, which confirm() runs on a thread of its own: every call the
+// offer places ends by `deadline`, and is registered in `calls`, which confirm() stops once a
+// majority holds the commit without it. Unset on any other thread.
+struct OfferBound {
+  dannan::contract::TimePoint deadline;
+  contract::InFlightCalls* calls = nullptr;
+};
+thread_local const OfferBound* current_offer = nullptr;
 
 // A merge that cannot be made with what this node can reach now.
 struct MergeUnavailable : std::runtime_error {
@@ -251,12 +264,18 @@ Bytes Exchange::addressed(Bytes payload) const {
 Exchange::PendingCall Exchange::start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
                                            dannan::net::CallWatch watch) {
   if (_stopping.load(std::memory_order_acquire)) throw std::runtime_error("node is stopping; outbound calls are unavailable");
+  if (current_offer) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(current_offer->deadline - _time.now());
+    if (left <= std::chrono::milliseconds::zero()) throw std::runtime_error("the majority offer's bound has passed");
+    deadline = std::min(deadline, left);
+  }
   PendingCall pending;
   pending.wait = std::make_shared<contract::CallWait>();
   pending.handle = _context.routes().call(
       owner, type, std::move(payload), frame, deadline, _context.time().executor(),
       [wait = pending.wait](CallOutcome result) { wait->give(std::move(result)); }, watch);
   _calls.add(pending.handle, pending.wait);
+  if (current_offer) current_offer->calls->add(pending.handle, pending.wait);
   return pending;
 }
 
@@ -264,6 +283,7 @@ CallOutcome Exchange::wait_call(PendingCall& pending) {
   // Given by the call's completion, by its deadline, or by a stop at once: the wait polls nothing.
   auto outcome = pending.wait->wait();
   _calls.remove(pending.wait);
+  if (current_offer) current_offer->calls->remove(pending.wait);
   if (!outcome.reply && _stopping.load(std::memory_order_acquire)) throw std::runtime_error(_calls.stopping());
   return outcome;
 }
@@ -743,21 +763,55 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
   const auto acceptance = _space->replica().acceptance(record.hash);
   // Not accepted here: nothing to offer, and this node is not yet one of its holders.
   if (!acceptance) return {0, count};
-  size_t held = 1;
-  const TreePause pause = [] {};
-  auto& roster = _context.nodes();
-  for (const auto& owner : order_commit_replicas(active, me, [&roster](const NodeId& peer) { return roster.latency(peer); })) {
-    if (held >= needed) break;
+  if (needed <= 1) return {1, count};
+
+  // Every active peer is offered it at once, each offer on a thread of its own and bounded by
+  // majority_offer_call, and the first majority answers: a peer that takes an offer and never
+  // answers it holds the commit that long at most, whichever peer it is (Ilmarinen's finding,
+  // the maintainer's decision, 2026-12-02). The calls of the offers still running then are
+  // ended, as a stop ends them, so their threads join at once.
+  struct Tally {
+    dannan::contract::Mutex mutex;
+    std::condition_variable_any changed;
+    size_t held DANNAN_GUARDED_BY(mutex) = 1;
+    size_t finished DANNAN_GUARDED_BY(mutex) = 0;
+    std::exception_ptr stopping DANNAN_GUARDED_BY(mutex);
+  } tally;
+  contract::InFlightCalls offer_calls{"the majority was made without this offer; its call was cancelled"};
+  const OfferBound bound{_time.now() + _options.majority_offer_call, &offer_calls};
+  std::vector<std::jthread> offers;
+  offers.reserve(active.size());
+  for (const auto& owner : active) {
     if (owner.id == me) continue;
-    try {
-      if (replicate_accepted_head(owner, record, *acceptance, FrameType::control, pause)) ++held;
-    } catch (const MaintenanceStopping&) {
-      throw;
-    } catch (const std::exception& error) {
-      _logger.debug("metadata majority offer " + owner.host + " generation=" + std::to_string(record.generation) + ": " + error.what());
-    }
+    offers.emplace_back([this, owner, &record, &acceptance, &bound, &tally] {
+      current_offer = &bound;
+      bool took = false;
+      std::exception_ptr stopping;
+      try {
+        took = replicate_accepted_head(owner, record, *acceptance, FrameType::control, [] {});
+      } catch (const MaintenanceStopping&) {
+        stopping = std::current_exception();
+      } catch (const std::exception& error) {
+        _logger.debug("metadata majority offer " + owner.host + " generation=" + std::to_string(record.generation) + ": " + error.what());
+      }
+      current_offer = nullptr;
+      Lock lock(tally.mutex);
+      if (took) ++tally.held;
+      if (stopping && !tally.stopping) tally.stopping = stopping;
+      ++tally.finished;
+      tally.changed.notify_all();
+    });
   }
-  return {held, count};
+  const size_t asked = offers.size();
+  {
+    Lock lock(tally.mutex);
+    tally.changed.wait(lock.native(), [&]() DANNAN_REQUIRES(tally.mutex) { return tally.held >= needed || tally.finished == asked || tally.stopping; });
+  }
+  offer_calls.stop();
+  offers.clear();
+  Lock lock(tally.mutex);
+  if (tally.stopping) std::rethrow_exception(tally.stopping);
+  return {tally.held, count};
 }
 
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
