@@ -242,12 +242,13 @@ TEST(DistributedStore, WritesAndReadsTeachTheNetworkEstimate) {
 // replication cancelled". Macha's callers turn that into EINTR or a torrent's abort. The
 // evidence says it was cancelled (the store map, DistributedStore, gap 5).
 TEST(DistributedStore, ACancelledPutFailsEvenWhenACopyLanded) {
+  // Outlives the cluster: a held put may still be leaving the gate after it opens.
+  dannan::test::Gate gate;
   Cluster cluster;
   auto& writer = cluster.add("writer", options(2, 2));
   auto& peer = cluster.add("peer", options(2, 2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  dannan::test::Gate gate;
   peer.interpose(hold(message::put_object, gate));
   const auto cancel_soon = [](std::atomic_bool& flag) {
     return std::jthread([&flag] {
@@ -291,6 +292,8 @@ TEST(DistributedStore, ACancelledPutFailsEvenWhenACopyLanded) {
 // caller let it go; the cancel is honoured at the fetch, and the store lets the flag
 // go once its work is done.
 TEST(DistributedStore, ACallerMayCancelAndGoWhileItsFetchIsInFlight) {
+  // Outlives the cluster: a held fetch may still be leaving the gate after it opens.
+  dannan::test::Gate gate;
   Cluster cluster;
   auto& writer = cluster.add("writer", options(2, 2));
   auto& peer = cluster.add("peer", options(2, 2));
@@ -307,7 +310,6 @@ TEST(DistributedStore, ACallerMayCancelAndGoWhileItsFetchIsInFlight) {
   write.ack_level = Durability::replicated;
   ASSERT_TRUE(writer.store().write(id, data, write).met);
 
-  dannan::test::Gate gate;
   dannan::test::GateOpener opener(gate);
   writer.interpose(hold(message::get_object, gate));
   peer.interpose(hold(message::get_object, gate));
@@ -465,6 +467,8 @@ TEST(DistributedStore, AReadAsksAnActivePeerPlacementDoesNotName) {
 // :924-954 at f0597a4), so a publication's claim costs the slowest holder, not their sum
 // (the store map, retention gap 1). Both holders' claims are in flight together.
 TEST(DistributedStore, ClaimsGoToEveryHolderAtOnce) {
+  // Outlives the cluster: a held claim may still be leaving the gate after it opens.
+  dannan::test::Gate gate;
   Cluster cluster;
   auto& a = cluster.add("a", options(2, 2));
   auto& b = cluster.add("b", options(2, 2));
@@ -483,7 +487,6 @@ TEST(DistributedStore, ClaimsGoToEveryHolderAtOnce) {
   ASSERT_TRUE(a.data().has(id));
   ASSERT_TRUE(b.data().has(id));
 
-  dannan::test::Gate gate;
   dannan::test::GateOpener opener(gate);
   a.interpose(hold(message::retain_objects, gate));
   b.interpose(hold(message::retain_objects, gate));
@@ -592,8 +595,9 @@ TEST(DistributedStore, AConfigurationTheWireCannotCarryIsRefused) {
 // (test_a_file_touch_commits_while_a_holder_is_away): a write acknowledged at a
 // majority left the third holder to prompt replication, unclaimed for good.
 TEST(DistributedStore, AClaimPlacesAShortObjectOnEveryHolderItSeeksBeforeItClaims) {
-  Cluster cluster;
+  // Outlives the cluster: a held put may still be leaving the gate after it opens.
   dannan::test::Gate gate;
+  Cluster cluster;
   dannan::test::GateOpener opener(gate);
   auto& a = cluster.add("a", options(3, 3));
   auto& b = cluster.add("b", options(3, 3));
