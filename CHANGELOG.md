@@ -20,6 +20,12 @@ Added:
   `ExchangeOptions::caught_up_min_interval`; nothing blocks or polls. Guide: Caught up; example:
   `examples/caught_up.cpp`.
 
+Documented:
+
+- The API reference now covers `store/object_id.h`, `store/durability_ticket.h`, `store/remove.h`,
+  `store/distributed_store.h`, `heads/spaces.h`, `heads/record.h` and `heads/codec.h`, on the docs gate (Doxygen,
+  warnings as errors).
+
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 
 A patch on 0.5.0, on Dannan 0.13.0 (from 0.12.2: a new minor, `libdannan0.13`, which a host moves to with it, as
