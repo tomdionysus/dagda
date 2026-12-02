@@ -46,17 +46,17 @@ once 1 is fixed, before Ilmarinen relies on it.
 
 **4. Ilmarinen's second note:** after a majority commit, a fresh `caught_up` on another node answers true while that
 node's current view (Heads::lookup at none) does not yet hold the commit; a read at `answer.at` does. To judge: the
-view should follow a fresh true, or the caught-up guide says to read at `at`. Ilmarinen was told it is on the list.
+view should follow a fresh true, or the caught-up guide says to read at `at`. **The maintainer's decision
+(2026-12-02 evening): the view follows a true.** Before `caught_up` answers true, the node adopts the head it confirmed
+into its current view, so a read at none right after sees the commit. Test first, for 0.6.0; Ilmarinen told.
 
 **Pi trees** (scratch, safe to overwrite): jupiter `/root/dagda-health` (develop plus the convergence branch, built);
 saturn `/root/dagda-060` (Dannan 0.13.0 installed in `build-ci/dannan`, the majority branch built). Both on Dannan
 0.13.0. Shipping with `git archive | tar x` stamps the commit's time: touch the files that changed since the tree's
 last build, or extract with `tar xm`, or ninja skips them.
 
-**Waiting on the maintainer:** the annotated tag `0.5.1` on main 9f72886 (hosted CI green there: run 46795064296,
-asan, tsan, docs, check, coverage, release arm64 and x86-64, tidy), then its debs on `libdannan0.13`. Once it is
-tagged, tell Lir (its feature/retained merges at the tag; its list() finding is 0.5.1's 7e6bf4b), Manannan (it wants
-the debs), Ilmarinen and Macha.
+**0.5.1 tagged 2026-12-02** (annotated, on main 9f72886, the maintainer's word for this session to cut it). Lir
+and Ilmarinen told; Lir asked to pass it on to Manannan and Macha. Its debs on `libdannan0.13` are the maintainer's.
 
 **0.6.0 on develop so far** (Dannan 0.13.0, contract version 6): store health readiness checks (7dc0883), the
 caught-up signal (df94647), the docs backfill (6eb7da2), the lease-release chain and the majority offer (above).
@@ -124,7 +124,7 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 - **0.5.0, tagged 2026-11-29** (main `13ae9ff`, on Dannan 0.12.2): D6 registers, D5 head-backed leases, majority
   commits, reads at a named head, SimNodes, the docs gate. Debs published 2026-12-01. Macha 0.97.0 and Lugh 0.7.0
   build against them.
-- **0.5.1 on main 9f72886, waiting on the maintainer's tag** (Dannan 0.13.0): the audit's bounds, Ilmarinen's
+- **0.5.1, tagged 2026-12-02** (main 9f72886) (Dannan 0.13.0): the audit's bounds, Ilmarinen's
   findings, owner reads (contract 4), the TimeWait fix through Dannan 0.13.0. Gated on venus (1257 ran, 1185 passed,
   71 skipped) and hosted CI green on main. Record: `COMPLETED.md`, 2026-12-02.
 - **0.6.0 accumulating on develop** (see "Resume here").
