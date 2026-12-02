@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/contract/in_flight.h"
 #include "dagda/heads/caught_up.h"
 #include "dagda/heads/convergence_demand.h"
 #include "dagda/heads/messages.h"
@@ -323,8 +324,7 @@ class Exchange {
 
  private:
   struct PendingCall {
-    std::shared_ptr<std::promise<dannan::net::CallOutcome>> outcome;
-    std::future<dannan::net::CallOutcome> future;
+    std::shared_ptr<contract::CallWait> wait;
     std::shared_ptr<dannan::net::CallHandle> handle;
   };
 
@@ -393,6 +393,8 @@ class Exchange {
   const dannan::status::ScopedLogger _logger;
   Space* _space = nullptr;
   std::atomic_bool _stopping{false};
+  // The calls waited on, which stop() ends.
+  contract::InFlightCalls _calls{"node is stopping; a call to a peer was cancelled"};
 
   std::atomic_uint64_t _remote_generation{0};
   std::atomic_uint64_t _remote_epoch{0};

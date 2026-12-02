@@ -29,6 +29,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/horizon.h"
+#include "dagda/contract/in_flight.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/domain/domain.h"
 #include "dagda/ledger/availability.h"
@@ -545,7 +546,10 @@ class DistributedStore final : public ControlObjectSource {
   /// at once, and none is placed after. A node calls it before it stops what calls through the
   /// store from threads of its own (the head replicator's claims), so its stop never waits out
   /// a call to a peer that does not answer (law 4). Idempotent; thread-safe; waits on nothing.
-  void begin_stop() noexcept { _stopping.store(true, std::memory_order_release); }
+  void begin_stop() noexcept {
+    _stopping.store(true, std::memory_order_release);
+    _calls.stop();
+  }
 
   /// Writes. The blocking forms throw std::runtime_error for bytes that are
   /// not the id's ("object hash mismatch") or larger than an extent.
@@ -903,6 +907,8 @@ class DistributedStore final : public ControlObjectSource {
   uint64_t _watch = 0;
   /// Set as the store goes: a write in progress returns on what it has.
   std::atomic<bool> _stopping{false};
+  /// The calls to peers the store waits on, which the stop ends.
+  contract::InFlightCalls _calls{"the store is stopping; the call to the peer was cancelled"};
 
   /// The workers' queue. Lock order: taken with no other lock held.
   mutable dannan::contract::Mutex _jobs_mutex;
