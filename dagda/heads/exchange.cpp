@@ -8,12 +8,16 @@
 #include "dagda/heads/exchange.h"
 
 #include <algorithm>
+#include <atomic>
 #include <boost/asio/strand.hpp>
+#include <condition_variable>
+#include <exception>
 #include <future>
 #include <limits>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 
 #include "dagda/contract/stopping.h"
 #include "dagda/store/messages.h"
@@ -37,6 +41,15 @@ constexpr auto unacceptable_cooldown = std::chrono::seconds(30);
 // The in-flight window of one history push: requests to one peer run in arrival order at
 // the receiver, so a few overlap latency and appends while bounding what a call holds.
 constexpr size_t transfer_window = 8;
+
+// The bound on one majority offer, which confirm() runs on a thread of its own: every call the
+// offer starts ends by `deadline`, and one waited on ends at once when `over` is set, the
+// majority being made without it. Unset on any other thread.
+struct OfferBound {
+  dannan::contract::TimePoint deadline;
+  const std::atomic<bool>* over = nullptr;
+};
+thread_local const OfferBound* current_offer = nullptr;
 
 // A merge that cannot be made with what this node can reach now.
 struct MergeUnavailable : std::runtime_error {
@@ -191,6 +204,11 @@ Bytes Exchange::addressed(Bytes payload) const {
 Exchange::PendingCall Exchange::start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
                                            dannan::net::CallWatch watch) {
   if (_stopping.load(std::memory_order_acquire)) throw std::runtime_error("node is stopping; outbound calls are unavailable");
+  if (current_offer) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(current_offer->deadline - _time.now());
+    if (left <= std::chrono::milliseconds::zero()) throw std::runtime_error("the majority offer's bound has passed");
+    deadline = std::min(deadline, left);
+  }
   PendingCall pending;
   pending.outcome = std::make_shared<std::promise<CallOutcome>>();
   pending.future = pending.outcome->get_future();
@@ -200,13 +218,19 @@ Exchange::PendingCall Exchange::start_call(const Peer& owner, message::MessageTy
   return pending;
 }
 
-CallOutcome Exchange::wait_call(PendingCall& pending) {
-  while (pending.future.wait_for(call_poll) != std::future_status::ready) {
-    if (_stopping.load(std::memory_order_acquire)) {
-      pending.handle->cancel();
-      throw std::runtime_error("node is stopping; a call to a peer was cancelled");
-    }
+void Exchange::check_waiting(PendingCall& pending) const {
+  if (_stopping.load(std::memory_order_acquire)) {
+    pending.handle->cancel();
+    throw std::runtime_error("node is stopping; a call to a peer was cancelled");
   }
+  if (current_offer && current_offer->over->load(std::memory_order_acquire)) {
+    pending.handle->cancel();
+    throw std::runtime_error("the majority was made without this offer; its call was cancelled");
+  }
+}
+
+CallOutcome Exchange::wait_call(PendingCall& pending) {
+  while (pending.future.wait_for(call_poll) != std::future_status::ready) check_waiting(pending);
   return pending.future.get();
 }
 
@@ -257,16 +281,9 @@ bool Exchange::stalled(const NodeId& peer) const {
 Message Exchange::commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) {
   if (stalled(owner.id)) throw std::runtime_error("peer stalled on an earlier commit call");
   auto pending = start_call(owner, type, std::move(payload), frame, _options.call_deadline);
-  return wait_commit(owner, pending);
-}
-
-Message Exchange::wait_commit(const Peer& owner, PendingCall& pending) {
   const auto started = _time.now();
   while (pending.future.wait_for(call_poll) != std::future_status::ready) {
-    if (_stopping.load(std::memory_order_acquire)) {
-      pending.handle->cancel();
-      throw std::runtime_error("node is stopping; a call to a peer was cancelled");
-    }
+    check_waiting(pending);
     // A route that cannot say how long it has been idle is judged by how long the call
     // has taken.
     auto quiet = pending.handle->idle_for();
@@ -440,15 +457,13 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
   if (owner.id == self()) return local.history_contains(target);
   if (!local.history_contains(target) || stalled(owner.id)) return false;
 
-  // Part of a commit's offer, so watched as its commit calls are: a peer cut off costs
-  // write_stall once and is then passed over for dead_after, never the call deadline
-  // (Ilmarinen's finding, 2026-12-02: a majority commit waited on it past its caller's deadline).
   std::map<Hash256, bool> remote_presence;
   const auto remote_has = [&](const Hash256& hash) {
     if (const auto found = remote_presence.find(hash); found != remote_presence.end()) return found->second;
     bool present = false;
     try {
-      present = bool_of(owner, commit_call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame));
+      const auto reply = reply_of(call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame));
+      present = bool_of(owner, reply);
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
@@ -472,7 +487,6 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
 
   while (!stack.empty()) {
     if (pause) pause();
-    if (stalled(owner.id)) return false;
     const auto hash_now = stack.back().hash;
     if (planned.contains(hash_now) || remote_has(hash_now)) {
       active.erase(hash_now);
@@ -521,18 +535,12 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
     auto item = std::move(pending.front());
     pending.pop_front();
     try {
-      return bool_of(owner, wait_commit(owner, item.call)) || !item.required;
+      return bool_of(owner, reply_of(wait_call(item.call))) || !item.required;
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
-      return !item.required && !stalled(owner.id);
+      return !item.required;
     }
-  };
-  // The transfers still in flight are cancelled, not left to run out their deadline.
-  const auto give_up = [&] {
-    for (auto& item : pending)
-      if (item.call.handle) item.call.handle->cancel();
-    return false;
   };
   const auto note_depth = [&] {
     auto peak = _history_peak_in_flight.load(std::memory_order_relaxed);
@@ -550,12 +558,12 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
-      if (required) return give_up();
+      if (required) return false;
     }
-    if (pending.size() == transfer_window && !finish_oldest()) return give_up();
+    if (pending.size() == transfer_window && !finish_oldest()) return false;
   }
   while (!pending.empty())
-    if (!finish_oldest()) return give_up();
+    if (!finish_oldest()) return false;
   return true;
 }
 
@@ -703,21 +711,54 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
   const auto acceptance = _space->replica().acceptance(record.hash);
   // Not accepted here: nothing to offer, and this node is not yet one of its holders.
   if (!acceptance) return {0, count};
-  size_t held = 1;
-  const TreePause pause = [] {};
-  auto& roster = _context.nodes();
-  for (const auto& owner : order_commit_replicas(active, me, [&roster](const NodeId& peer) { return roster.latency(peer); })) {
-    if (held >= needed) break;
+  if (needed <= 1) return {1, count};
+
+  // Every active peer is offered it at once, each offer on a thread of its own and bounded by
+  // majority_offer_call, and the first majority answers: a peer that takes an offer and never
+  // answers it holds the commit that long at most, whichever peer it is (Ilmarinen's finding,
+  // the maintainer's decision, 2026-12-02). The offers still running then are cancelled.
+  struct Tally {
+    dannan::contract::Mutex mutex;
+    std::condition_variable_any changed;
+    size_t held DANNAN_GUARDED_BY(mutex) = 1;
+    size_t finished DANNAN_GUARDED_BY(mutex) = 0;
+    std::exception_ptr stopping DANNAN_GUARDED_BY(mutex);
+  } tally;
+  std::atomic<bool> over{false};
+  const OfferBound bound{_time.now() + _options.majority_offer_call, &over};
+  std::vector<std::jthread> offers;
+  offers.reserve(active.size());
+  for (const auto& owner : active) {
     if (owner.id == me) continue;
-    try {
-      if (replicate_accepted_head(owner, record, *acceptance, FrameType::control, pause)) ++held;
-    } catch (const MaintenanceStopping&) {
-      throw;
-    } catch (const std::exception& error) {
-      _logger.debug("metadata majority offer " + owner.host + " generation=" + std::to_string(record.generation) + ": " + error.what());
-    }
+    offers.emplace_back([this, owner, &record, &acceptance, &bound, &tally] {
+      current_offer = &bound;
+      bool took = false;
+      std::exception_ptr stopping;
+      try {
+        took = replicate_accepted_head(owner, record, *acceptance, FrameType::control, [] {});
+      } catch (const MaintenanceStopping&) {
+        stopping = std::current_exception();
+      } catch (const std::exception& error) {
+        _logger.debug("metadata majority offer " + owner.host + " generation=" + std::to_string(record.generation) + ": " + error.what());
+      }
+      current_offer = nullptr;
+      Lock lock(tally.mutex);
+      if (took) ++tally.held;
+      if (stopping && !tally.stopping) tally.stopping = stopping;
+      ++tally.finished;
+      tally.changed.notify_all();
+    });
   }
-  return {held, count};
+  const size_t asked = offers.size();
+  {
+    Lock lock(tally.mutex);
+    tally.changed.wait(lock.native(), [&]() DANNAN_REQUIRES(tally.mutex) { return tally.held >= needed || tally.finished == asked || tally.stopping; });
+  }
+  over.store(true, std::memory_order_release);
+  offers.clear();
+  Lock lock(tally.mutex);
+  if (tally.stopping) std::rethrow_exception(tally.stopping);
+  return {tally.held, count};
 }
 
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
