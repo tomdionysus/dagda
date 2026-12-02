@@ -361,6 +361,33 @@ TEST(HeadsCaughtUp, AMajorityCommitIsNotHeldByAPeerThatNeverAnswers) {
   }
 }
 
+// With every peer taking its offer and never answering, no majority can be made: the commit is
+// refused once the offers' bound has passed, not after the call deadline.
+TEST(HeadsCaughtUp, AMajorityCommitNoPeerAnswersIsRefusedWithinTheOfferBound) {
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  dannan::test::GateOpener opener(gate);
+  for (auto* held : {&b, &c})
+    held->interpose(
+        [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+          const auto& n = numbers();
+          if (type == n.has_history_entry || type == n.put_history_entry || type == n.put_commit || type == n.accept_commit) gate.enter_and_wait();
+          return std::nullopt;
+        });
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_THROW(write_key(a, "split"), heads::CommitNotReplicated);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, 20s);
+}
+
 TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
   Cluster cluster;
   auto& a = cluster.add("a", founder());
