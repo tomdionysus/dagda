@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/post.hpp>
 #include <chrono>
 #include <future>
 #include <mutex>
@@ -385,6 +386,65 @@ TEST(HeadsCaughtUp, ABurstOfNoticesAsksAPeerAtMostTwice) {
   for (int i = 0; i < 20; ++i) write_key(a, "burst" + std::to_string(i));
   ASSERT_TRUE(catches_up(b, a));
   EXPECT_LE(exchange_on(b).caught_up()->asks(), 2u);
+}
+
+// Lir's reconnect storm: a node dies and its clients reconnect elsewhere at once, each CONNECT a
+// fresh query on one space. The calls share the next refresh of each peer: N of them cost at most
+// two asks of that peer (the one in flight, which none joins, and the one after it), not N.
+TEST(HeadsCaughtUp, AStormOfFreshQueriesAsksAPeerAtMostTwice) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& x = cluster.add("x", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(x, a));
+  write_key(a, "session");
+  ASSERT_TRUE(catches_up(x, a));
+
+  constexpr size_t storm = 64;
+  const auto before = exchange_on(x).caught_up()->asks();
+  std::mutex mutex;
+  std::vector<CaughtUp> answers;
+  // Every call made in one handler, so none can see an earlier one's answer first.
+  boost::asio::post(x.context().time().executor(), [&] {
+    for (size_t i = 0; i < storm; ++i)
+      x.api().heads().caught_up(space_of(x), Freshness::fresh, 10s, x.context().time().executor(), [&](CaughtUp caught_up) {
+        std::lock_guard lock(mutex);
+        answers.push_back(std::move(caught_up));
+      });
+  });
+  ASSERT_TRUE(wait_until(
+      [&] {
+        std::lock_guard lock(mutex);
+        return answers.size() == storm;
+      },
+      20s));
+  std::lock_guard lock(mutex);
+  for (const auto& answer : answers) {
+    EXPECT_TRUE(answer.finished) << answer.why;
+    EXPECT_TRUE(answer.caught_up);
+  }
+  EXPECT_LE(exchange_on(x).caught_up()->asks() - before, 2u);
+}
+
+// ---- A node that does not hold the space ------------------------------------------
+
+// The contract's answer is defined, not left open (Lir's question): not finished, not caught
+// up, and a why. Never a silent true.
+TEST(HeadsCaughtUp, ANodeThatDoesNotHoldTheSpaceAnswersNotFinishedWithAWhy) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& outsider = cluster.add("outsider", ClusterNodeOptions{});
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  for (const auto freshness : {Freshness::table, Freshness::fresh}) {
+    const auto answer = ask(outsider, freshness, 1s);
+    EXPECT_FALSE(answer.finished);
+    EXPECT_FALSE(answer.caught_up);
+    EXPECT_FALSE(answer.why.empty());
+  }
 }
 
 // ---- The executor rule ------------------------------------------------------------
