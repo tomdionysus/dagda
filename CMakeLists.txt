@@ -36,8 +36,10 @@ option(DAGDA_BUILD_DOCS "Add the docs target: the API reference and guides, warn
 # 0.12.2: at its bound the transfer pool displaces smaller idle buffers for a returning one, so repair's
 # extents stay pooled and only frame buffers go back to glibc (StoreRepair.RepairHoldsNoMemoryOnceItsWindowDrains).
 # 0.12.3: no RSA; a node refuses a cluster CA or node certificate whose key is not ES256 or Ed25519.
+# 0.13.0 (a new minor, SONAME libdannan.so.0.13): TimeWait on its own strand, so a wait's poll and its cancel no
+# longer race on a multi-threaded io_context (TSan, StoreDistributedStore.PromptReplicationKeepsAtMost4096Retries).
 # One number for the build and the installed package's config, which a consumer meets (test/package).
-set(DAGDA_DANNAN_MINIMUM 0.12.3)
+set(DAGDA_DANNAN_MINIMUM 0.13.0)
 find_package(dannan ${DAGDA_DANNAN_MINIMUM} CONFIG REQUIRED)
 
 # Dannan's one sanitizer switch, honoured by name for Dagda's own targets (Dannan's docs/building.md): `address` (ASan

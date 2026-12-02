@@ -2,9 +2,12 @@
 
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 
-A patch on 0.5.0, on Dannan 0.12.3 (from 0.12.2, the same ABI): a node refuses a cluster CA or node certificate
-whose key is not ES256 or Ed25519, as Dannan dropped RSA; Dagda's own certificates were always ES256. The formats
-are unchanged. The contract is version 4, adding two reads;
+A patch on 0.5.0, on Dannan 0.13.0 (from 0.12.2: a new minor, `libdannan0.13`, which a host moves to with it, as
+one Dannan runs in a process). Dagda needs 0.13.0's TimeWait fix: a wait's poll raced its cancel on a
+multi-threaded io_context, seen by TSan from a call watchdog's stop. From Dannan 0.12.3, which it also carries, a node
+refuses a cluster CA or node certificate whose key is not ES256 or Ed25519, as Dannan dropped RSA; Dagda's own
+certificates were always ES256. Nothing Dagda calls changed with 0.13.0's lenient decoding or new defaults. The
+formats are unchanged. The contract is version 4, adding two reads;
 versions 1 to 4 are all served, so a host built against 1 to 3 runs unchanged. The SONAME is the whole
 version, so a host rebuilds against `libdagda0.5.1`.
 
