@@ -14,6 +14,7 @@ find_package(Doxygen 1.9 REQUIRED)
 
 set(DAGDA_DOC_HEADERS
   context.h
+  heads/caught_up.h
   heads/codec.h
   heads/record.h
   heads/register_map.h
@@ -33,6 +34,7 @@ set(DAGDA_DOC_GUIDES
   guide/registers.md
   guide/leases.md
   guide/simulation.md
+  guide/caught-up.md
   guide/namespaces.dox
 )
 

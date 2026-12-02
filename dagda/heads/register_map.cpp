@@ -302,8 +302,10 @@ class RegisterValues final : public TreeValues<Register> {
         if (count > RegisterMap::refs_max) throw DecodeError("register names too many objects");
         const ObjectId root{in.fixed<32>()};
         if (with_children) {
+          // The count bounds the read: a peer's sequence longer than it is refused
+          // before it is held.
           Bytes records;
-          children.read(root, records);
+          children.read(root, records, count);
           if (records.size() != count * sizeof(ObjectId::bytes)) throw DecodeError("register child sequence is not its count");
           Reader reader(records);
           while (reader.remaining()) value.refs.push_back(ObjectId{reader.fixed<32>()});
@@ -342,6 +344,7 @@ class RegisterValues final : public TreeValues<Register> {
         break;
       case refs_child:
         out.items = in.u64();
+        if (out.items > RegisterMap::refs_max) throw DecodeError("register names too many objects");
         out.child_root = ObjectId{in.fixed<32>()};
         break;
       default:
@@ -601,7 +604,9 @@ class RegisterMutation final : public Mutation {
         value.expires_ns = op.expires_ns;
       }
       value.stamp = stamp_now;
-      value.node = context.dot.author;
+      // The writing node's id, as the order is ruled ((stamp, node id), the maintainer,
+      // 2026-11-20), never the dot's author, which is a fresh id per author chain.
+      value.node = context.node;
       value.written_ns = context.now_ns;
       if (_written) _written->versions[op.key] = value.version();
       _delta.upsert[op.key] = std::move(value);

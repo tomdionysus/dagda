@@ -1,5 +1,74 @@
 # Changelog
 
+## Unreleased (0.6.0)
+
+Added:
+
+- **The store's health as Dannan readiness checks**, pushed when it changes and never polled: `dagda.data` (no
+  DATA backend online: not ready; one offline or the pool full: degraded), `dagda.durability` (a durability barrier
+  failed in this process: degraded) and `dagda.control` (degraded while the CONTROL store's last put was refused for
+  room, ready again on the next put that fits). The pool's `health_changed` signal and `durability_failed()`, and
+  `LocalStore::space_refused()`, carry them.
+- **The caught-up signal** (contract version 5; `TODO/2026-12-01-caught-up.md`, the maintainer's rulings of
+  2026-12-01): per space, `Context::Heads::caught_up` and `Context::Heads::watch_caught_up`, answering
+  `CaughtUp {caught_up, peers_compared, behind, unheard, at}`. A node is caught up when its committed head covers
+  its holding peers' heads; a majority space needs a majority of its active holders covered, this node counted, and
+  any other every one. `Freshness::table` answers from what the peers last reported, at once when none is stale;
+  `Freshness::fresh` asks every holder at the call and covers any head a majority accepted before it, read after
+  write across nodes. The watch posts both edges. It is built from the notices, adverts and roster events that
+  already arrive, kept only while watched or asked, one asynchronous ask per stale peer, coalesced and floored at
+  `ExchangeOptions::caught_up_min_interval`; nothing blocks or polls. Guide: Caught up; example:
+  `examples/caught_up.cpp`.
+
+## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
+
+A patch on 0.5.0, on Dannan 0.13.0 (from 0.12.2: a new minor, `libdannan0.13`, which a host moves to with it, as
+one Dannan runs in a process). Dagda needs 0.13.0's TimeWait fix: a wait's poll raced its cancel on a
+multi-threaded io_context, seen by TSan from a call watchdog's stop. From Dannan 0.12.3, which it also carries, a node
+refuses a cluster CA or node certificate whose key is not ES256 or Ed25519, as Dannan dropped RSA; Dagda's own
+certificates were always ES256. Nothing Dagda calls changed with 0.13.0's lenient decoding or new defaults. The
+formats are unchanged. The contract is version 4, adding two reads;
+versions 1 to 4 are all served, so a host built against 1 to 3 runs unchanged. The SONAME is the whole
+version, so a host rebuilds against `libdagda0.5.1`.
+
+Added (the maintainer, 2026-11-30, from a hosted system's ask):
+
+- **An owner reads its own tree** (contract version 4): `Context::Heads::lookup` (one key) and
+  `Context::Heads::list` (a page under a prefix, after a cursor, bounded by operations and the deadline), with the
+  owner's `Tree<Value>`, at the current view or at a named head. They read through the space's own node store, so
+  a node not held here is asked of a peer, on the spaces' thread, and complete on the caller's executor, never
+  inline, by the deadline. Before, an owner of a tree-shaped space could diff two heads (`changed`) but not read one.
+
+Fixed, from the 2026-11-29 audit of the tree (`TODO/2026-11-29-nanny-audit.md`, section D):
+
+- A peer's trie diff is checked and bounded: a record outside the prefix asked, or out of order, fails the diff
+  with that peer, so a peer can no longer claim to hold objects it lacks and hide them from repair; and the
+  prefixes one peer may make the node ask are budgeted (`AvailabilityOptions::diff`, 2^24 by default).
+- A journal frame that authenticates but that this version cannot read refuses the open, naming the file and the
+  offset, rather than truncating it and every claim after it. A torn or unauthenticated tail is still truncated.
+- A release, a prune or a claim of any size is split into frames or messages the format and the peers accept.
+- A register's child sequence is read no further than its count, its levels strictly descending; a clock with
+  more origins, or a tree key longer, than a reader accepts is refused when written.
+- A store configuration the format cannot read back is refused at construction: an extent larger than the wire
+  carries, or a pack threshold past the pack payload limit.
+- The epoch fence is bounded (`EpochFenceOptions::max_names`); a far-future `scrub.next` is capped at one interval.
+
+Fixed, from a hosted system's tests on the simulated cluster (2026-11-30):
+
+- A register map reads on the node's clock: `list` and `changed` stopped at once under an injected clock (the
+  SimNodes fixture, a stepped test clock), visiting no key.
+- The first commit into a new space under a split no longer waits on the peers cut off: a founding node asks its
+  peers for their heads all at once, each for `ExchangeOptions::founding_survey_call` (2.5 s). A joining node keeps
+  its complete survey.
+- A node stops promptly in a split: a stopping store cancels the calls it is waiting on, where a stop waited up to
+  the five-minute call deadline on a peer cut off.
+- A node with no author record (a new node, or one whose replica state was lost) authors its head commits under
+  a fresh random id, never its node id: continuing under the node id from sequence 1 could reissue a dot that
+  existed on peers it could not reach. Its node id stays among its past author ids.
+- A register's version names the node that wrote it, as the order is ruled ((stamp, node id)). It named the commit's
+  author, which was the node id only until a node's author chain rotated; with the fix above it never is.
+  `MutationContext::node` now gives an owner the writing node's id, apart from `dot.author`.
+
 ## 0.5.0: the register map, head-backed leases and majority commits, on Dannan 0.12.2
 
 A minor on Dannan 0.12.2 (from 0.11.1). The contract is version 3; versions 1 to 3 are all served,

@@ -1,6 +1,72 @@
 # Dagda - Active Work
 
-Last updated: 2026-11-29. `COMPLETED.md` is the record.
+Last updated: 2026-12-01. `COMPLETED.md` is the record.
+
+## Resume here (handoff, 2026-12-01 evening, for a fresh session after /clear)
+
+Context budget (the maintainer, 2026-12-01): before a session's context passes about 200k tokens, write this
+handoff again and ask the maintainer for a /clear with an interactive question.
+
+Nothing of Dagda's runs on the cluster; no claims held. The main checkout is on `feature/caught-up`; worktrees under
+`build/`: `wt-develop` (on `feature/docs-backfill`), `wt-health` (on `feature/store-health`). Every branch below is
+pushed.
+
+**The branches, in the order they land** (each squashed onto develop when gated; tags are the maintainer's):
+0. **0.5.1 gated and squashed onto develop (a152140, 2026-12-02)** on Dannan 0.13.0 (tagged by Dannan 2026-12-02):
+   venus, 1257 ran, 1185 passed, 71 skipped; the version case moved to minor 13 (3 of 3); a test double took 0.13.0's
+   `Nodes::advertise` with a PeerBound. main brought to it on the maintainer's word; CI needed zlib1g-dev for Dannan
+   0.13.0 (9f72886); hosted CI on main 9f72886 green (run 46795064296: asan, tsan, docs, check, coverage, release
+   arm64 and x86-64, tidy). **Waits on the maintainer's annotated tag 0.5.1 on 9f72886**, then debs. Then
+   tell Lir (its feature/retained waits; its list() finding is 0.5.1's 7e6bf4b), Manannan (wants debs on
+   libdannan0.13), Ilmarinen, Macha. The branches below were made from 0.5.1 on 0.12.x: each repins to 0.13.0 (the
+   version case and RosterNodes too) as it lands. Dannan's Boost 1.92.0 package comes with Dannan 0.14.0, not before.
+   The caught-up storm case was corrected (0b0bdc2: answers held, bound two per round trip) and is not yet rerun.
+1. (was) `feature/audit-bugs` = **0.5.1**, HELD for Dannan 0.13.0 (its TimeWait race). Dannan's 0.13.0 release gate was
+   running at 20:30Z (ASan, TSan, fuzz on 5abc44a); Dannan will message when it is tagged. Then: repin to 0.13.0
+   (CMake `DAGDA_DANNAN_MINIMUM`, debian/control `libdannan-dev (>= 0.13.0)`/`(<< 0.14~)`, `tools/ci.sh` DANNAN_TAG,
+   CONTRIBUTING, README, CHANGELOG), release build and the suite on a Pi, squash onto develop, ask the maintainer
+   about the tag; sanitizers run once as part of cutting it (hosted CI on the push to main), not before. Tell
+   Ilmarinen and Macha when tagged.
+2. `feature/caught-up` (0.6.0, contract 5): built and gated (suite 1197 passed, then HeadsCaughtUp 12 of 12 after
+   the flake fix); merged with 0.5.1. Design `TODO/2026-12-01-caught-up.md`.
+3. `feature/no-polls` (from caught-up): calls to peers waited on one condition; suite 1198 passed, 71 skipped.
+4. `feature/no-advert-loop` (from no-polls): generation advertised on head moves, no thread; suite 1198, 71.
+5. `feature/lease-release` (from no-advert-loop, contract 6, c538d89): release, take_over, absence per acquire,
+   for Lir's wills; suite 1202 passed, 71 skipped; LeaseHeads 6 of 6; docs clean. Lir builds against it.
+6. `feature/docs-backfill` (from develop, 4c4a94e): object_id, durability_ticket, remove, spaces, record, codec and
+   distributed_store headers documented, on the docs gate, docs clean on saturn. Not yet compiled as a whole
+   (comment-only, plus ClaimScope's enum laid out with docs): build it once before squashing. Next headers: repair.
+7. `feature/store-health` (from develop): the pool's `health_changed` signal, `durability_failed()`, Dannan
+   readiness checks `dagda.data`, `dagda.durability` and (32dca94) `dagda.control`, degraded while the CONTROL
+   store's last put was refused for room (`LocalStore::space_refused()`, told on both edges). c63a06d passed on
+   saturn (1235 ran, 1164 passed, 71 skipped) but carried a race: a pool report posted while the pool was still being
+   made read `_data`; 32dca94 fixes it (the health hold names which store is open). 32dca94's release build and
+   suite run on venus (`/root/dagda-health`). Tests `Node.TheStoresHealthIsADannanReadinessCheckPushedAsThePoolChanges`,
+   `StoreControlStore.AFullControlStoreTellsItsHealthOnBothEdges`.
+8. `feature/caught-up` 9196cca (Lir's three points, answered 2026-12-02): `HeadsCaughtUp.AStormOfFreshQueriesAsksAPeerAtMostTwice`
+   and `ANodeThatDoesNotHoldTheSpaceAnswersNotFinishedWithAWhy`, stated in `Context::Heads::caught_up`'s doc and the
+   design. Not yet run: build caught-up on a Pi and run `HeadsCaughtUp.*`; the branches after it take it by merge.
+
+**Owed:**
+- Lir: tell it when 0.6.0 has a date (it merges wills only at the tag).
+- Lir (2026-12-02, client ids on D6 registers): state the background convergence bound in
+  `docs/guide/registers.md` (a peer's advert or a heal's roster event leaves demand, the next maintenance pass,
+  `MaintenanceOptions::interval` 1 s, merges; a failed run is retried within `convergence_settle`/`convergence_max_delay`
+  of the next event, else `retry_backoff` 30 s doubling to 300 s), and add a SimNodes case with maintenance on: a
+  two-node heal whose loser's watch fires and `changed()` shows the winner. For 0.6.0's docs; Lir cites the bound only
+  once it is documented. Lir's sims had `SimStoreOptions::maintenance` off (the fixture's default), the cause of its
+  "only own writes" finding.
+- Kvasir (offline, via the coordinator): answers to the acceptor store's four questions
+  (`TODO/2026-12-01-acceptor-store.md`, on develop); build it once they come.
+- Manannan: the lease-bound secret (`TODO/2026-12-01-lease-secret.md`, develop) builds on Dannan 0.13.0's
+  revocation watch (f716151 on Dannan's develop); tell Manannan when it is on a branch.
+- Ilmarinen and Lugh: they write against `feature/caught-up`; tell them when 0.6.0 is tagged.
+
+**Rules in force today** (the maintainer, 2026-12-01; CLAUDE.md and memory carry them): sanitizers only as part of
+cutting a release, once (reruns only to fix what that run finds, or a bug hunt); CI runs sanitizers only on main;
+no test repeated more than 10 times, flakes made deterministic; never re-gate on a Dannan patch; long jobs in the
+background with one wake-up; release claims at once; work continuously down the plan, asking the maintainer only
+with interactive questions.
 
 ## Start here (a fresh session)
 
@@ -10,19 +76,55 @@ Last updated: 2026-11-29. `COMPLETED.md` is the record.
 3. Then "Next" in order. **0.5.0 is the most-blocking item in the group** (the coordinator's critical-path pass, the
    maintainer's reprioritisation, 2026-11-24): seven projects wait on it.
 
-Work goes on `develop` or a feature branch from it, squashed onto `develop` as one commit when gated (plain, ASan,
-TSan). `main`, `develop` and every tag to `0.4.0` are pushed. Push only on the maintainer's "push". Nothing is running
-on the Pis unless the board says so (`claims_list`).
+Work goes on `develop` or a feature branch from it, squashed onto `develop` as one commit when gated. `main`,
+`develop` and every tag to `0.5.0` are pushed. Merge and push as needed; releases (tags, main) are the maintainer's.
+Nothing is running on the Pis unless the board says so (`claims_list`).
+
+Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
+- The full local matrix (ASan, UBSan, TSan, fuzz, coverage, tidy, package) runs only for a minor release (x.y.0), and
+  once. A finding is checked by the one configuration that found it, never by rerunning the matrix.
+- A patch release (x.y.z) or a branch gets a release build and the suite on the cluster.
+- **Sanitizers: releases only, once per release** (the maintainer's order, 2026-12-01, corrected the same day). Only
+  as part of cutting a release; reruns only to fix what that run shows, and a bug hunt. Never a branch run, a
+  confirmation or a check. Hosted CI runs its sanitizers job only on the push to main that cuts a release (develop
+  5c48661), read when it ends, never watched.
+- Move to a new Dannan only at a minor release, or for a fix it carries. A Dannan patch release never re-gates Dagda.
+- Long jobs run in the background with one wake-up at the end; the claim is released the moment the step ends.
 
 ## Where it stands
 
 - **0.4.0, tagged 2026-11-23** (main `e90b0ba`, on Dannan 0.11.1): the glibc retention fixed through Dannan's buffer
   pool, repair's window under the pool's bound. Debs for arm64 and amd64 published by the maintainer. Macha keys on it
   by version; the cutover is the Macha session's and not Dagda's concern (the maintainer, 2026-11-20).
-- **0.5.0, tagged 2026-11-29** (main `13ae9ff`, on Dannan 0.12.2; debs once Dannan 0.12.2's are published): D6 public, D5
-  head-backed leases in one space every node opens, majority commits, reads at a named head, the SimNodes fixture,
-  the docs gate, the version and CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Next: 0.5.1, the audit's bug fixes
-  (`feature/audit-bugs`, plain suite green), once ASan and TSan pass.
+- **0.5.0, tagged 2026-11-29** (main `13ae9ff`, on Dannan 0.12.2): D6 public, D5 head-backed leases in one space every
+  node opens, majority commits, reads at a named head, the SimNodes fixture, the docs gate, the version and
+  CHANGELOG. Gated plain, ASan and TSan (`COMPLETED.md`, 2026-11-29). Debs as plain 0.5.0 (the maintainer,
+  2026-12-01: no `+git` version in apt) from `deb/0.5.0`, the tag plus packaging only (`debian/control` naming
+  `libdagda0.5.0`, the shlibs minimum `>= 0.5.0`, `DAGDA_RELEASE` in `tools/build-deb.sh`): arm64 on jupiter against
+  Dannan 0.12.2, amd64 from the deb workflow against 0.12.3, each 1163 passed and 71 skipped of 1234, lintian clean;
+  published by the maintainer to tomcully.com apt (2026-12-01). Macha 0.97.0 and Lugh 0.7.0 build against them.
+- **0.5.1 on `feature/audit-bugs`**, gating:
+  - the audit's bugs (`TODO/2026-11-29-nanny-audit.md`, section D): a peer's trie diff bounded and checked; journal
+    frames this version cannot read refuse the open; release and prune split into frames; trie frames split by bytes;
+    a register's child sequence read no further than its count; clocks and keys checked when written; store
+    configuration the format cannot read back refused; claims in batches; the epoch fence bounded; scrub.next capped;
+  - Ilmarinen's findings (2026-11-30), each judged a general hole and approved by the maintainer: a register map reads on
+    the node's clock (Dannan agrees: every clock from context.time()); a founder's survey bounded per peer
+    (`ExchangeOptions::founding_survey_call`, 2.5 s), so a split does not stall the first commit into a new space; a
+    stopping store cancels its calls, so a node stops promptly in a split (it waited up to five minutes);
+  - also: the dot fix (no author record: a fresh author id, never the node id) and a register's version naming its
+    writing node (`MutationContext::node`); owner reads, `Heads::lookup` and `Heads::list`, contract version 4
+    (Ilmarinen's ask, the maintainer's yes for 0.5.1); Dannan 0.12.3's floor; the version and package say 0.5.1;
+  - **HELD for Dannan 0.13.0 (the maintainer, 2026-12-01: "Hold 0.5.1 for 0.13.0", then "Stop us all and wait for
+    Dannan").** Plain passed on Dannan 0.12.3 (venus, 1253 passed, 3 skipped, then the migration version case fixed:
+    163 of 163). TSan (neptune) halts on Dannan's TimeWait race, `TimeWait::poll` against `TimeWait::cancel`'s posted
+    handler on a multi-threaded io_context, from a call watchdog's stop, in
+    `StoreDistributedStore.PromptReplicationKeepsAtMost4096Retries`; Dannan's own, fixed by its self-strand in 0.13.0,
+    no 0.12.x patch (ruled). The fix is on Dannan's develop (16094de). Hosted CI's tsan on develop shows the same race
+    (run 46560268123). On 0.13.0 (a fix Dagda needs, so the move is allowed): repin, a release build and the suite on
+    the cluster, the CHANGELOG, the tag on the maintainer's word, and its sanitizers once as part of cutting it (hosted
+    CI on the push to main). No suppression and no test excluded.
+  - Venus (corvus-venus) cannot run clang-19 TSan (47-bit VMA), for a bug hunt that needs it locally.
 - Open in D5's design (`TODO/2026-11-23-head-backed-leases.md`, case 5): a release names no epoch yet; unreachable
   until a release call is offered.
 
@@ -51,8 +153,24 @@ on the Pis unless the board says so (`claims_list`).
    - The gate (plain, ASan, TSan on 0.12.1), the CHANGELOG, the tag on the maintainer's word, debs; report the tag to
      the coordinator and every waiting project.
 3. **After 0.5.0, in order** (changed 2026-11-24: caught-up before the AcceptorStore):
-   - **the caught-up signal**: per space, a query and a notice, three-valued (caught up, behind, alone), peers' heads
-     from a survey of the peers holding the space. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
+   - **the caught-up signal**, on `feature/caught-up`, design in `TODO/2026-12-01-caught-up.md` (sent to the group
+     2026-12-01): per space, a query and a watch on both edges, `{caught_up, peers_compared, behind, unheard}` (no
+     `alone`: the 2026-11-20 reshape); a majority space needs a majority of its holders covered, any other all of them
+     (the maintainer, 2026-12-01); incremental from a per-peer table refreshed only on events, no busy waits; a fresh
+     query for read after write across nodes (Ilmarinen's finding, the maintainer's yes). **Built** (contract version
+     5, `dagda/heads/caught_up.{h,cpp}`, the guide, `examples/caught_up.cpp`): release build and suite on saturn on
+     Dannan 0.12.3, 1197 passed, 71 skipped, one failure that was the executor-rule case racing its own flag (fixed to
+     post to an io_context not yet run, then HeadsCaughtUp 12 of 12). Sanitizers with its release only. Squashed onto develop
+     after 0.5.1, which it builds on. `feature/no-polls` (from it): calls to peers waited on without polling, suite
+     1198 passed, 71 skipped; squashed after it. `feature/no-advert-loop` (from no-polls): the generation advertised
+     on each head move, no advert thread per space; suite 1198 passed, 71 skipped; squashed after no-polls.
+     `feature/lease-release` (from no-advert-loop; contract version 6; the maintainer's yes, 2026-12-01, for Lir's
+     client ids and wills): `Leases::release` (no holder at epoch + 1), `Leases::take_over` (a present holder, the
+     keeper's vacant()), an absence window per acquire; Lir's split case answered by registers, not leases (ruled).
+     Suite 1202 passed, 71 skipped; LeaseHeads 6 of 6; docs gate clean. Lir told. Squashed after no-advert-loop.
+   - **The docs backfill**, `feature/docs-backfill` from develop: store/object_id.h, durability_ticket.h, remove.h,
+     heads/spaces.h, record.h and codec.h documented and on the docs gate (clean on saturn). Next: the rest of the
+     store's contract types (distributed_store.h's WriteOptions and evidence), then repair. Unblocks Lugh P8.1's health check (the head of its P8 chain), Lir's
      sessions (CONNACK, retained reads) and Louhi. **Ilmarinen requires it before it releases fetch** (the maintainer,
      2026-11-29), and depends on it staying **per space**: its repositories live in K tree-shaped shard spaces
      (`ilmarinen.repos.<n>`, K fixed at init, default 16, majority commits), and a fetch is gated on its shard alone.

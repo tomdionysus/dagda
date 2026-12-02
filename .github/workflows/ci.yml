@@ -54,7 +54,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ clang clang-format cmake ninja-build git ca-certificates openssl \
-            libboost-dev libssl-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
+            libboost-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
             clang-tidy doxygen  # clang-tidy for tidy; doxygen for docs
 
       - uses: actions/checkout@v4
@@ -85,7 +85,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ clang clang-format cmake ninja-build git ca-certificates openssl \
-            libboost-dev libssl-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
+            libboost-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
             libclang-rt-19-dev clang-tidy llvm doxygen  # clang's sanitizer runtimes, for TSan; clang-tidy for tidy; llvm-symbolizer, so a sanitizer report names its frames; doxygen for docs
 
       - uses: actions/checkout@v4
@@ -108,7 +108,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ cmake ninja-build git ca-certificates openssl \
-            libboost-dev libssl-dev libyaml-cpp-dev libgtest-dev libgmock-dev lcov \
+            libboost-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev lcov \
             curl gnupg  # Codecov's uploader verifies its own signature
 
       - uses: actions/checkout@v4

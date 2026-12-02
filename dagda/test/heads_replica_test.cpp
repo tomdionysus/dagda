@@ -1052,23 +1052,42 @@ TEST(HeadsReplica, ACheckpointWithoutAcceptanceNeverSelfPromotes) {
   EXPECT_FALSE(reopened->acceptance(record.hash).has_value());
 }
 
-// test_an_author_sequence_never_regresses (SM:2231).
+// test_an_author_sequence_never_regresses (SM:2231). Macha's first author was the node id; Dagda's is
+// a fresh random id kept from the first reservation on (the maintainer, 2026-11-30: a node with no
+// author record never continues under its node id), and the property is Macha's: the sequence never
+// goes back, across a reopen too.
 TEST(HeadsReplica, AnAuthorSequenceNeverRegresses) {
   ReplicaBed bed;
   const auto node = NodeId::random();
   const auto other = NodeId::random();
+  NodeId author{};
   {
     auto replica = bed.open();
-    EXPECT_EQ(replica->reserve_mutation_dot(node, {}), (Dot{node, 1}));
+    const auto first = replica->reserve_mutation_dot(node, {});
+    author = first.author;
+    EXPECT_EQ(first.sequence, 1u);
     // A head that has seen further (merged from a peer) moves it on.
-    EXPECT_EQ(replica->reserve_mutation_dot(node, {{node, 5}, {other, 9}}), (Dot{node, 6}));
+    EXPECT_EQ(replica->reserve_mutation_dot(node, {{author, 5}, {other, 9}}), (Dot{author, 6}));
     // A head that has seen less does not move it back.
-    EXPECT_EQ(replica->reserve_mutation_dot(node, {{node, 2}}), (Dot{node, 7}));
+    EXPECT_EQ(replica->reserve_mutation_dot(node, {{author, 2}}), (Dot{author, 7}));
   }
   auto reopened = bed.open();
-  EXPECT_EQ(reopened->reserve_mutation_dot(node, {{node, 1}}), (Dot{node, 8}));
-  EXPECT_EQ(reopened->reserve_mutation_dot(node, {{node, 100}}), (Dot{node, 101}));
-  EXPECT_EQ(reopened->author_ids(node, {}), std::vector<NodeId>{node});
+  EXPECT_EQ(reopened->reserve_mutation_dot(node, {{author, 1}}), (Dot{author, 8}));
+  EXPECT_EQ(reopened->reserve_mutation_dot(node, {{author, 100}}), (Dot{author, 101}));
+  EXPECT_EQ(reopened->author_ids(node, {}), (std::vector<NodeId>{author, node}));
+}
+
+// A node whose author record is gone never continues under its node id, even when the head it reads
+// shows none of its earlier commits (they may sit only on peers it cannot reach), so it can never
+// reissue a dot that exists elsewhere (the maintainer, 2026-11-30).
+TEST(HeadsReplica, ANodeWithNoAuthorRecordNeverAuthorsAsItsNodeId) {
+  const auto node = NodeId::random();
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto first = replica->reserve_mutation_dot(node, {});
+  EXPECT_NE(first.author, node);
+  EXPECT_EQ(first.sequence, 1u);
+  EXPECT_EQ(replica->author_ids(node, {}), (std::vector<NodeId>{first.author, node}));
 }
 
 // test_a_broken_author_chain_starts_a_new_author (SM:2257).
@@ -1076,26 +1095,30 @@ TEST(HeadsReplica, ABrokenAuthorChainStartsANewAuthor) {
   ReplicaBed bed;
   const auto node = NodeId::random();
   NodeId second{};
+  NodeId author{};
   {
     auto replica = bed.open();
+    // The first author is a fresh id, never the node's (see AnAuthorSequenceNeverRegresses).
     const auto first = replica->reserve_mutation_dot(node, {});
+    author = first.author;
     replica->note_author_accepted(first);
-    const auto next = replica->reserve_mutation_dot(node, {{node, 1}});
-    EXPECT_EQ(next, (Dot{node, 2}));
+    const auto next = replica->reserve_mutation_dot(node, {{author, 1}});
+    EXPECT_EQ(next, (Dot{author, 2}));
     replica->note_author_accepted(next);
 
     // The head on offer carries only the first.
-    const auto fresh = replica->reserve_mutation_dot(node, {{node, 1}});
+    const auto fresh = replica->reserve_mutation_dot(node, {{author, 1}});
+    EXPECT_NE(fresh.author, author);
     EXPECT_NE(fresh.author, node);
     EXPECT_EQ(fresh.sequence, 1U);
     second = fresh.author;
-    EXPECT_EQ(replica->author_ids(node, {}), (std::vector<NodeId>{second, node}));
+    EXPECT_EQ(replica->author_ids(node, {}), (std::vector<NodeId>{second, author, node}));
     // The new author continues normally.
     replica->note_author_accepted(fresh);
-    EXPECT_EQ(replica->reserve_mutation_dot(node, {{node, 1}, {second, 1}}), (Dot{second, 2}));
+    EXPECT_EQ(replica->reserve_mutation_dot(node, {{author, 1}, {second, 1}}), (Dot{second, 2}));
   }
   auto reopened = bed.open();
-  EXPECT_EQ(reopened->author_ids(node, {}), (std::vector<NodeId>{second, node}));
+  EXPECT_EQ(reopened->author_ids(node, {}), (std::vector<NodeId>{second, author, node}));
   EXPECT_EQ(reopened->reserve_mutation_dot(node, {{second, 2}}), (Dot{second, 3}));
 }
 
@@ -2737,6 +2760,7 @@ TEST(HeadsReplica, MachasOdditiesStand) {
   const auto a = author(1);
   const auto b = author(2);
   const auto node = author(7);
+  NodeId first_author{};
   {
     auto replica = bed.open();
     ASSERT_TRUE(replica->store_commit(mine));
@@ -2757,15 +2781,18 @@ TEST(HeadsReplica, MachasOdditiesStand) {
 
     // R9: accepted lives in memory until the next reservation.
     const auto dot = replica->reserve_mutation_dot(node, {});
+    first_author = dot.author;
     replica->note_author_accepted(dot);
   }
   auto reopened = bed.open();
   // R8: a set-aside is this run's alone; a restart prefers the head again.
   EXPECT_EQ(reopened->committed().hash, theirs.hash);
   EXPECT_EQ(reopened->set_aside_generation(), 0U);
-  // R9: the crash lost `accepted`, so a head without the dot does not rotate.
+  // R9: the crash lost `accepted`, so a head without the dot does not rotate: the same author
+  // continues (a fresh id from its first reservation, never the node's, 2026-11-30).
   const auto dot = reopened->reserve_mutation_dot(node, {});
-  EXPECT_EQ(dot.author, node);
+  EXPECT_EQ(dot.author, first_author);
+  EXPECT_NE(dot.author, node);
   EXPECT_EQ(dot.sequence, 2U);
 }
 

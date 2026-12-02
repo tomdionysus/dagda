@@ -748,5 +748,43 @@ TEST(LedgerObjectTrie, JournalsMachasBytes) {
   EXPECT_EQ(hex(plain), journal_plaintext);
 }
 
+// A write of values near value_max is split by bytes as well as by count: no
+// frame passes the journal's 4 MiB, every frame lands, and the journal reopens
+// to the trie that wrote it.
+TEST(LedgerObjectTrie, AWriteOfLargeValuesSplitsIntoFramesUnderTheLimit) {
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(23);
+  const auto key = key_of(24);
+  ObjectTrie::Options options = small_options();
+  // Only when asked: everything stays in the journal.
+  options.checkpoint_bytes = 1ULL << 40;
+  std::map<ObjectId, Bytes> model;
+  std::vector<ObjectTrie::Change> batch;
+  // 1000 values of 16 KiB: about 16 MiB, far under the count split.
+  for (int i = 0; i < 1000; ++i) {
+    Bytes value(ObjectTrie::value_max);
+    for (auto& byte : value) byte = static_cast<uint8_t>(random());
+    batch.push_back({id_of(random), value});
+    model[batch.back().id] = value;
+  }
+  Hash256 hash{};
+  {
+    ObjectTrie trie(dir.path(), key, options, quiet_logger());
+    ASSERT_NO_THROW(trie.apply(batch));
+    EXPECT_EQ(trie.size(), model.size());
+    EXPECT_EQ(trie.stats().checkpoints, 0u);
+    hash = trie.root_hash();
+  }
+  const auto walk = ObjectTrie::read_only(dir.path(), *key, [](const ObjectId&, std::span<const uint8_t>) {});
+  EXPECT_FALSE(walk.journal_damaged);
+  EXPECT_EQ(walk.journal_tail_bytes, 0u);
+  // Each frame holds at most 4 MiB of changes of about 16 KiB each.
+  EXPECT_GE(walk.journal_frames, 4u);
+  EXPECT_EQ(walk.records, model.size());
+  ObjectTrie reopened(dir.path(), key, options, quiet_logger());
+  EXPECT_EQ(reopened.root_hash(), hash);
+  check_matches(reopened, model, random);
+}
+
 }  // namespace
 }  // namespace dagda::ledger

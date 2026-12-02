@@ -290,7 +290,12 @@ struct DistributedStoreOptions {
   size_t write_copies = 2;
   /// Nodes a CONTROL claim is sought on.
   size_t metadata_write_copies = 2;
-  size_t extent_size = 16 * 1024 * 1024;  ///< The largest object, in bytes: Macha's extent.
+  /// The node's one extent figure, the largest object in bytes: repair and the server take it
+  /// from here. At most message::max_object_bytes, the largest object the wire carries.
+  size_t extent_size = 16 * 1024 * 1024;
+  /// The ids one retain_objects carries; a larger claim goes in batches. At most
+  /// message::max_retain_batch, which every peer refuses past; lowered only by a test.
+  size_t retain_batch = message::max_retain_batch;
   /// A peer whose put has moved no byte for this long is spilled past.
   std::chrono::milliseconds write_stall{2500};
   /// The bound on a peer's put or fetch (Dannan's CallWatch): one that has sent no
@@ -535,6 +540,12 @@ class DistributedStore final : public ControlObjectSource {
   ~DistributedStore();
   DistributedStore(const DistributedStore&) = delete;
   DistributedStore& operator=(const DistributedStore&) = delete;
+
+  /// The store begins to stop: every call it is waiting on a peer for is cancelled and answered
+  /// at once, and none is placed after. A node calls it before it stops what calls through the
+  /// store from threads of its own (the head replicator's claims), so its stop never waits out
+  /// a call to a peer that does not answer (law 4). Idempotent; thread-safe; waits on nothing.
+  void begin_stop() noexcept { _stopping.store(true, std::memory_order_release); }
 
   /// Writes. The blocking forms throw std::runtime_error for bytes that are
   /// not the id's ("object hash mismatch") or larger than an extent.
@@ -799,6 +810,10 @@ class DistributedStore final : public ControlObjectSource {
   dannan::net::CallWatch peer_call_watch() const;
   /// A synchronous call other than a transfer: control_no_progress.
   dannan::net::CallWatch control_call_watch() const;
+  // Routes::call_and_wait that a stop cancels (begin_stop): answered by the deadline, or at once
+  // with a failure once the store is stopping.
+  dannan::net::CallOutcome call_and_wait(const dannan::membership::NodeRecord& target, dannan::net::MessageType type, dannan::net::Bytes payload,
+                                         dannan::sched::FrameType frame, std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {});
   void note_network(uint64_t bytes, std::chrono::steady_clock::duration elapsed);
   void trace_repair(const std::string& detail) const;
   void time_repair(const std::string& event) const;
@@ -849,8 +864,10 @@ class DistributedStore final : public ControlObjectSource {
   void queue_prompt_replication(const ObjectId& id);
   void prompt_replication_loop(std::stop_token stop);
 
+  // True when every id is claimed on `target`. A peer is sent retain_batch ids a
+  // message; `claimed`, when given, gathers the ids of every batch it acknowledged.
   bool retain_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids,
-                 const contract::RetentionDot& dot, const message::WritePrincipal& writer);
+                 const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr);
   bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out);
   std::map<ObjectId, std::vector<dannan::membership::NodeRecord>> select_present_batched(
       const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor);

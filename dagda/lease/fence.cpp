@@ -8,6 +8,7 @@
 #include "dagda/lease/fence.h"
 
 #include <algorithm>
+#include <stdexcept>
 
 namespace dagda::lease {
 
@@ -24,25 +25,53 @@ FenceDecision decide(uint64_t highest, uint64_t epoch) {
 
 FenceDecision fence(const std::optional<Lease>& known, uint64_t epoch) { return decide(known ? known->epoch : 0, epoch); }
 
+EpochFence::EpochFence(EpochFenceOptions options) : _max_names(options.max_names) {
+  if (!_max_names) throw std::invalid_argument("epoch fence max_names must be non-zero");
+}
+
+EpochFence::Entry& EpochFence::touch_locked(const std::string& name) {
+  const auto found = _highest.find(name);
+  if (found != _highest.end()) {
+    _recent.splice(_recent.begin(), _recent, found->second.recent);
+    return found->second;
+  }
+  // The least recent name is forgotten, as a restart forgets every name: an
+  // action under it is then judged as one under a lease never seen, and the
+  // floor rises again from the records this node holds.
+  if (_highest.size() >= _max_names) {
+    _highest.erase(_recent.back());
+    _recent.pop_back();
+  }
+  _recent.push_front(name);
+  auto& entry = _highest[name];
+  entry.recent = _recent.begin();
+  return entry;
+}
+
 FenceDecision EpochFence::admit(const std::string& name, uint64_t epoch) {
   Lock lock(_mutex);
-  auto& highest = _highest[name];
-  auto decision = decide(highest, epoch);
-  highest = decision.highest;
+  auto& entry = touch_locked(name);
+  auto decision = decide(entry.highest, epoch);
+  entry.highest = decision.highest;
   return decision;
 }
 
 void EpochFence::observe(const std::string& name, const Lease& lease) {
   Lock lock(_mutex);
-  auto& highest = _highest[name];
-  highest = std::max(highest, lease.epoch);
+  auto& entry = touch_locked(name);
+  entry.highest = std::max(entry.highest, lease.epoch);
 }
 
 std::optional<uint64_t> EpochFence::highest(const std::string& name) const {
   Lock lock(_mutex);
   const auto found = _highest.find(name);
   if (found == _highest.end()) return std::nullopt;
-  return found->second;
+  return found->second.highest;
+}
+
+size_t EpochFence::size() const {
+  Lock lock(_mutex);
+  return _highest.size();
 }
 
 }  // namespace dagda::lease
