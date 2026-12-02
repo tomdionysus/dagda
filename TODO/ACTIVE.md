@@ -14,7 +14,9 @@ pushed.
 **The branches, in the order they land** (each squashed onto develop when gated; tags are the maintainer's):
 0. **0.5.1 gated and squashed onto develop (a152140, 2026-12-02)** on Dannan 0.13.0 (tagged by Dannan 2026-12-02):
    venus, 1257 ran, 1185 passed, 71 skipped; the version case moved to minor 13 (3 of 3); a test double took 0.13.0's
-   `Nodes::advertise` with a PeerBound. Waits on the maintainer's tag (main, then hosted CI's sanitizers once). Then
+   `Nodes::advertise` with a PeerBound. main brought to it on the maintainer's word; CI needed zlib1g-dev for Dannan
+   0.13.0 (9f72886); hosted CI on main 9f72886 green (run 46795064296: asan, tsan, docs, check, coverage, release
+   arm64 and x86-64, tidy). **Waits on the maintainer's annotated tag 0.5.1 on 9f72886**, then debs. Then
    tell Lir (its feature/retained waits; its list() finding is 0.5.1's 7e6bf4b), Manannan (wants debs on
    libdannan0.13), Ilmarinen, Macha. The branches below were made from 0.5.1 on 0.12.x: each repins to 0.13.0 (the
    version case and RosterNodes too) as it lands. Dannan's Boost 1.92.0 package comes with Dannan 0.14.0, not before.
