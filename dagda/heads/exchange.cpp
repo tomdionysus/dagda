@@ -875,7 +875,7 @@ Record Exchange::read_group(const std::vector<Peer>& nodes, FrameType frame, con
     std::vector<Peer> owners;
   };
   std::map<Hash256, ObservedHead> observed;
-  for (auto& [owner, acceptance] : discover_accepted_heads(nodes, frame)) {
+  for (auto& [owner, acceptance] : discover_accepted_heads(nodes, frame, _options.survey_call)) {
     auto& head = observed[acceptance.hash];
     if (std::none_of(head.owners.begin(), head.owners.end(), [&](const Peer& value) { return value.id == owner.id; })) head.owners.push_back(owner);
     if (std::find(head.certificates.begin(), head.certificates.end(), acceptance) == head.certificates.end())

@@ -35,6 +35,13 @@ Fixed:
   it at once, each offer bounded by `ExchangeOptions::majority_offer_call` (2.5 s); the first majority answers and
   the offers still running are cancelled.
 
+- **No survey of the peers' heads is held by a peer that never answers** (the maintainer's decision, 2026-12-02).
+  A converged read, maintenance and a lease acquire's reads asked the peers one at a time, each bounded only by the
+  call deadline. Maintenance does so under the space's mutation lock, so under a split a commit on that space waited
+  on the cut peer: the caller's deadline answered, but the commit ran on, and the node's stop waited on the
+  maintenance thread. Every peer is now asked at once, each bounded by `ExchangeOptions::survey_call` (2.5 s); a peer
+  that misses it is surveyed again on the next pass.
+
 Documented:
 
 - The API reference now covers `store/object_id.h`, `store/durability_ticket.h`, `store/remove.h`,
