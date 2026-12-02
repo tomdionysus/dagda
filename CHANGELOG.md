@@ -10,6 +10,12 @@ Added:
   the caller's word, fencing the old holder; `acquire` takes an absence window for that lease in place of the node's
   ten minutes. All majority commits. Guide: Leases.
 
+- **The store's health as Dannan readiness checks**, pushed when it changes and never polled: `dagda.data` (no
+  DATA backend online: not ready; one offline or the pool full: degraded), `dagda.durability` (a durability barrier
+  failed in this process: degraded) and `dagda.control` (degraded while the CONTROL store's last put was refused for
+  room, ready again on the next put that fits). The pool's `health_changed` signal and `durability_failed()`, and
+  `LocalStore::space_refused()`, carry them.
+
 - **The caught-up signal** (contract version 5; `TODO/2026-12-01-caught-up.md`, the maintainer's rulings of
   2026-12-01): per space, `Context::Heads::caught_up` and `Context::Heads::watch_caught_up`, answering
   `CaughtUp {caught_up, peers_compared, behind, unheard, at}`. A node is caught up when its committed head covers

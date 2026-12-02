@@ -103,6 +103,10 @@ struct LocalStoreOptions {
   // record is written and the pack's writer lock let go, before the index
   // lock is taken again.
   std::function<void(const ObjectId&)> after_pack_append{};
+  // Told, from any thread and perhaps under the store's own locks, when space_refused()
+  // changes: a put refused for room, or the next put stored after one. It must not call
+  // into the store inline: post, and read space_refused() there. None: nobody is told.
+  std::function<void()> health_changed{};
 
   // Loose objects only, as the cache and some tests keep them.
   static LocalStoreOptions loose_only(uint64_t limit) {
@@ -353,6 +357,9 @@ class LocalStore final : public contract::ObjectStore {
 
   uint64_t used() const noexcept { return _used.load(std::memory_order_relaxed); }
   uint64_t limit() const noexcept { return _limit; }
+  // The last put was refused for room (the store's limit or the filesystem's reserve),
+  // and none has been stored since.
+  bool space_refused() const noexcept { return _space_refused.load(std::memory_order_acquire); }
   bool scan_complete() const noexcept { return _scan_complete.load(std::memory_order_acquire); }
   LocalStoreDiagnostics diagnostics() const noexcept;
 
@@ -462,6 +469,8 @@ class LocalStore final : public contract::ObjectStore {
   bool remove_locked(const ObjectId&, dannan::contract::Lock&) DANNAN_REQUIRES(_mutex) DANNAN_EXCLUDES(_pack_io_mutex);
   bool physical_space_available_locked(uint64_t need) const DANNAN_REQUIRES(_mutex);
   bool filesystem_space_available_for_reservations() const DANNAN_EXCLUDES(_mutex);
+  // Sets space_refused() and, when that changes it, tells health_changed.
+  void note_room(bool refused) const noexcept;
   static std::optional<LooseStamp> loose_stamp(const std::filesystem::path&);
   void remember_verified_loose_locked(const ObjectId&, const LooseStamp&) const DANNAN_REQUIRES(_mutex);
   void forget_verified_loose_locked(const ObjectId&) const DANNAN_REQUIRES(_mutex);
@@ -500,9 +509,11 @@ class LocalStore final : public contract::ObjectStore {
   // Object and pack file I/O; called only with _mutex released.
   LocalStoreFiles& _files;
   const std::function<void(const ObjectId&)> _after_pack_append;
+  const std::function<void()> _health_changed;
   ObjectLocks _object_locks;
 
   std::atomic<uint64_t> _used{0};
+  mutable std::atomic<bool> _space_refused{false};
   mutable std::atomic<uint64_t> _losses{0};
   // The index mutex: memory work only. A holder that reaches the device
   // releases it first.
