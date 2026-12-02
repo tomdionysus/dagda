@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
 #include <chrono>
@@ -558,11 +559,13 @@ TEST(HeadsCaughtUp, AnAnswerIsPostedNeverCalledInline) {
   a.start();
   (void)space_on(a).converged();
   // An executor nothing runs yet: an answer called inline would be here before run().
+  // The guard keeps run_one_for() waiting while the answer is still on the tracker's strand.
   boost::asio::io_context io;
+  auto guard = boost::asio::make_work_guard(io);
   bool answered = false;
   a.api().heads().caught_up(space_of(a), Freshness::table, 5s, io.get_executor(), [&](CaughtUp) { answered = true; });
   EXPECT_FALSE(answered);
-  io.run_for(10s);
+  (void)io.run_one_for(10s);
   EXPECT_TRUE(answered);
 }
 
