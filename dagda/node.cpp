@@ -151,6 +151,41 @@ void Node::step(std::string_view what) {
 
 void Node::ready(const std::string& plane) { _context.readiness().ready(plane); }
 
+void Node::report_control_health() {
+  if (!_control) return;
+  using dannan::status::Health;
+  auto& readiness = _context.readiness();
+  if (_control->space_refused())
+    readiness.set("dagda.control", Health::degraded,
+                  "the CONTROL store refused a put for room: " + std::to_string(_control->used()) + " of " + std::to_string(_control->limit()) + " bytes used");
+  else
+    readiness.set("dagda.control", Health::ready);
+}
+
+void Node::report_data_health() {
+  if (!_data) return;
+  using dannan::status::Health;
+  auto& readiness = _context.readiness();
+  if (_options.pool.backends.empty()) {
+    // An edge node hosts no extents: nothing to report.
+    readiness.clear("dagda.data");
+  } else if (_data->degraded()) {
+    readiness.set("dagda.data", Health::not_ready, "no DATA backend is online of " + std::to_string(_options.pool.backends.size()));
+  } else if (!_data->every_backend_online()) {
+    readiness.set(
+        "dagda.data", Health::degraded,
+        "a DATA backend is offline: " + std::to_string(_data->online_backends()) + " of " + std::to_string(_options.pool.backends.size()) + " online");
+  } else if (const auto limit = _data->limit(); limit && _data->used() >= limit) {
+    readiness.set("dagda.data", Health::degraded, "the DATA pool is full: " + std::to_string(_data->used()) + " of " + std::to_string(limit) + " bytes");
+  } else {
+    readiness.set("dagda.data", Health::ready);
+  }
+  if (_data->durability_failed())
+    readiness.set("dagda.durability", Health::degraded, "a durability barrier failed in this process: writes it had not made durable are put again");
+  else
+    readiness.set("dagda.durability", Health::ready);
+}
+
 void Node::startup_stage(std::string_view stage) {
   if (_options.startup_stage) _options.startup_stage(stage);
   if (_stop_requested.load(std::memory_order_acquire)) throw NodeRefused("the node was stopped while its store opened (at " + std::string(stage) + ")");
@@ -286,6 +321,17 @@ void Node::open() {
   pool.ledger_key = _node_local;
   pool.ledger_cache_bytes = ledger_cache_share(cache_bytes, LedgerShare::data_held);
   pool.lock_root = [this](const std::filesystem::path& root) { hold_root(root); };
+  {
+    dannan::contract::Lock held(_health->mutex);
+    _health->node = this;
+  }
+  // Posted, never run inline: the pool may be mid-operation when it tells.
+  pool.health_changed = [hold = _health, executor = _context.time().executor()] {
+    boost::asio::post(executor, [hold] {
+      dannan::contract::Lock held(hold->mutex);
+      if (hold->node && hold->data) hold->node->report_data_health();
+    });
+  };
   if (_options.admission && _options.admission->device_pressure.slowdown_percent) pool.service_thresholds = _options.admission->device_pressure;
   auto pool_services = services("dagda.pool");
   auto data_recovery = std::async(std::launch::async, [this, &pool, &pool_services, &self] {
@@ -309,6 +355,11 @@ void Node::open() {
       if (_data->degraded())
         _logger.warn("node data storage degraded: no disk online of " + std::to_string(_options.pool.backends.size()) +
                      "; running without one until it returns");
+      {
+        dannan::contract::Lock held(_health->mutex);
+        _health->data = true;
+        report_data_health();
+      }
       ready(plane_data);
     } catch (const std::exception& error) {
       // Told from this thread as it fails, not at the join (Macha's, local_state.cpp:127).
@@ -344,8 +395,19 @@ void Node::open() {
     startup_stage("control-storage");
     auto control = _options.control;
     control.sealing = scheme;
+    control.health_changed = [hold = _health, executor = _context.time().executor()] {
+      boost::asio::post(executor, [hold] {
+        dannan::contract::Lock held(hold->mutex);
+        if (hold->node && hold->control) hold->node->report_control_health();
+      });
+    };
     _control = store::open_control_store(_options.state, control, _options.key, _node_local, services("dagda.control"),
                                          ledger_cache_share(cache_bytes, LedgerShare::control_held));
+    {
+      dannan::contract::Lock held(_health->mutex);
+      _health->control = true;
+      report_control_health();
+    }
     ready(plane_control);
 
     step("open cache");
@@ -520,6 +582,12 @@ void Node::stop() {
   if (_opener.load(std::memory_order_acquire) != std::this_thread::get_id()) opening.lock();
   // The maintenance thread first: nothing it reaches has gone yet.
   stop_maintenance();
+  {
+    dannan::contract::Lock lock(_health->mutex);
+    _health->node = nullptr;
+    _health->data = false;
+    _health->control = false;
+  }
   {
     dannan::contract::Lock lock(_maintenance_mutex);
     _collector.reset();
