@@ -10,13 +10,16 @@
 # repository at the pinned tag. The gates of record run on the Pi cluster.
 name: CI
 
-# Push to develop, main and a feature branch, and never for notes alone: a feature branch or a
-# patch release gets its release build and suite on the Pis and its sanitizers here (the
-# maintainer's gate rules, 2026-12-01). The guides under docs/ are the docs step's, so they run
-# it. A newer push to the same ref cancels the run before it.
+# Push to develop and main only (a feature branch's gate runs on the Pis), and never for notes
+# alone. The guides under docs/ are the docs step's, so they run it. A newer push to the same ref
+# cancels the run before it.
+#
+# Sanitizers run only for a release, once (the maintainer's order of 2026-12-01: "Releases ONLY.
+# Once per release ONLY."): the sanitizers job runs on a push to main, where a release is cut,
+# and on nothing else.
 on:
   push:
-    branches: [develop, main, 'feature/**']
+    branches: [develop, main]
     paths-ignore: ['TODO/**']
   pull_request:
     paths-ignore: ['TODO/**']
@@ -40,11 +43,38 @@ jobs:
           - { step: check, arch: x86-64, runner: ubuntu-24.04 }
           - { step: release, arch: x86-64, runner: ubuntu-24.04 }
           - { step: release, arch: arm64, runner: ubuntu-24.04-arm }
-          - { step: asan, arch: x86-64, runner: ubuntu-24.04 }
-          - { step: tsan, arch: x86-64, runner: ubuntu-24.04 }
           - { step: tidy, arch: x86-64, runner: ubuntu-24.04 }
           # The documentation gate (the maintainer, 2026-11-23): Doxygen, warnings as errors.
           - { step: docs, arch: x86-64, runner: ubuntu-24.04 }
+    container:
+      image: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            g++ clang clang-format cmake ninja-build git ca-certificates openssl \
+            libboost-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
+            clang-tidy doxygen  # clang-tidy for tidy; doxygen for docs
+
+      - uses: actions/checkout@v4
+
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: ${{ matrix.step }}
+        run: tools/ci.sh ${{ matrix.step }}
+
+  # ASan with UBSan, and TSan: a release's, once, on the push to main that cuts it.
+  sanitizers:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    name: ${{ matrix.step }} (x86-64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        step: [asan, tsan]
     container:
       image: debian:trixie
       # LeakSanitizer needs ptrace to stop the process's threads.
@@ -55,7 +85,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ clang clang-format cmake ninja-build git ca-certificates openssl \
-            libboost-dev libssl-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
+            libboost-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev \
             libclang-rt-19-dev clang-tidy llvm doxygen  # clang's sanitizer runtimes, for TSan; clang-tidy for tidy; llvm-symbolizer, so a sanitizer report names its frames; doxygen for docs
 
       - uses: actions/checkout@v4
@@ -78,7 +108,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends \
             g++ cmake ninja-build git ca-certificates openssl \
-            libboost-dev libssl-dev libyaml-cpp-dev libgtest-dev libgmock-dev lcov \
+            libboost-dev libssl-dev zlib1g-dev libyaml-cpp-dev libgtest-dev libgmock-dev lcov \
             curl gnupg  # Codecov's uploader verifies its own signature
 
       - uses: actions/checkout@v4
