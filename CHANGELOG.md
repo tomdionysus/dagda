@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased (0.6.0)
+
+Added:
+
+- **The store's health as Dannan readiness checks**, pushed when it changes and never polled: `dagda.data` (no
+  DATA backend online: not ready; one offline or the pool full: degraded), `dagda.durability` (a durability barrier
+  failed in this process: degraded) and `dagda.control` (degraded while the CONTROL store's last put was refused for
+  room, ready again on the next put that fits). The pool's `health_changed` signal and `durability_failed()`, and
+  `LocalStore::space_refused()`, carry them.
+
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 
 A patch on 0.5.0, on Dannan 0.13.0 (from 0.12.2: a new minor, `libdannan0.13`, which a host moves to with it, as
