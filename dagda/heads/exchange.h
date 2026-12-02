@@ -67,6 +67,10 @@ struct ExchangeOptions {
   // long, all at once, so a peer cut off by a split delays the first commit into a new space by
   // this, not by the call deadline. A joiner's survey is not bounded by it.
   std::chrono::milliseconds founding_survey_call{2500};
+  // A majority commit's offer to one peer (confirm): every peer is offered it at once and each
+  // offer is given this long, so a peer that takes it and never answers holds the commit this
+  // long at most.
+  std::chrono::milliseconds majority_offer_call{2500};
   // The caught-up signal (CaughtUpTracker): one ask of a peer's heads is given this long, and a
   // peer is asked at most once per caught_up_min_interval on its notices.
   std::chrono::milliseconds caught_up_call{2500};
@@ -238,10 +242,11 @@ class Exchange {
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
   // A policy commit, published to the active set on the control frame (R2).
   PublishedCommit publish_to_active(const Record& record);
-  // `record`, accepted here, offered to the active peers in turn on the control frame until a
+  // `record`, accepted here, offered to every active peer at once on the control frame until a
   // majority of the active nodes, this one counted, hold it (SpaceSpec::majority): how many
   // held it, and how many were active. A peer that already holds it counts. Each offer is
-  // bounded by the call deadline; a peer that fails is passed over.
+  // bounded by majority_offer_call, and those still running once a majority holds it are
+  // cancelled; a peer that fails is passed over. Waits on the peers, majority_offer_call at most.
   std::pair<size_t, size_t> confirm(const Record& record);
   RemoteKnown remote_known() const noexcept;
   std::optional<std::string> scope_refusal(const NodeId& writer) const;

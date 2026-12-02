@@ -27,6 +27,14 @@ Added:
   `ExchangeOptions::caught_up_min_interval`; nothing blocks or polls. Guide: Caught up; example:
   `examples/caught_up.cpp`.
 
+Fixed:
+
+- **A majority commit is no longer held by a peer that takes its offer and never answers** (Ilmarinen's finding,
+  2026-12-02). The offers went to the peers one at a time, nearest first, each bounded only by the call deadline,
+  so a peer cut off by a split held the commit for minutes when it was asked first. Every active peer is now offered
+  it at once, each offer bounded by `ExchangeOptions::majority_offer_call` (2.5 s); the first majority answers and
+  the offers still running are cancelled.
+
 Documented:
 
 - The API reference now covers `store/object_id.h`, `store/durability_ticket.h`, `store/remove.h`,
