@@ -420,8 +420,8 @@ TEST(NodeReconfigure, AReloadRefusedForADuplicateBackendChangesNothing) {
 // Macha's reload touches only the pool's locks (local_state.cpp:189-193 at f0597a4):
 // a maintenance pass in progress does not hold it back (the store map, pool gap 4).
 TEST(NodeReconfigure, AReloadDoesNotWaitForAMaintenancePassInProgress) {
-  Cluster cluster;
   dannan::test::Gate gate;
+  Cluster cluster;
   dannan::test::GateOpener opener(gate);
   auto armed = std::make_shared<std::atomic<bool>>(false);
   auto options = fast_link();

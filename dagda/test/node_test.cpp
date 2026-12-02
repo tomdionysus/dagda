@@ -84,8 +84,8 @@ std::string refusal_of(ClusterNode& node) {
 // the pool's, control-storage, cache and retention on the open's (the store map,
 // pool gap 1).
 TEST(Node, TheDataPoolAndTheControlChainRecoverSideBySide) {
-  Cluster cluster;
   dannan::test::Gate gate;
+  Cluster cluster;
   dannan::test::GateOpener opener(gate);
   struct Heard {
     std::mutex mutex;
