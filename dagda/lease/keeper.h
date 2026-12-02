@@ -81,6 +81,16 @@ struct Acquisition {
 
 const char* outcome_name(Acquisition::Outcome outcome) noexcept;
 
+// What release() did, as evidence. `released`: the record as it stands is this node's release.
+// Otherwise `why` says why not: the lease was not this node's to release (it no longer stands), or
+// the write did not happen.
+struct Release {
+  bool released = false;
+  // The record as this node holds it afterwards.
+  std::optional<Lease> lease;
+  std::string why;
+};
+
 // Where lease records live: THE STEP-4 SEAM. A lease record is a key in a
 // head space the owner owns (`scope` names it), merged by lease::merge (as a
 // LeaseTable, lease_table.h, is). Step 4's head spaces implement this; until
@@ -113,14 +123,19 @@ class LeaseRecords {
 class LeaseKeeper {
  public:
   using Done = std::function<void(Acquisition)>;
+  using Released = std::function<void(Release)>;
 
   LeaseKeeper(const Membership& membership, const dannan::contract::TimeSource& time, const dannan::contract::WallClock& wall, LeaseOptions options = {});
 
   // Whether this node may take the lease `name` whose record is `current`:
   // a lease with no record is takeable; a lease held by an absent member is
   // takeable once the absence window has passed. `rank` is the owner's
-  // ranking of this node among the takers (0 first).
-  Decision decide(const std::string& name, const std::optional<Lease>& current, size_t rank = 0);
+  // ranking of this node among the takers (0 first). A released lease is takeable at once.
+  // `absence`, when given, is the window for this lease in place of the options' (a scope's own);
+  // absence counts from when the roster dropped the holder, so the wait after a silent holder is
+  // Dannan's dead_after and then the window.
+  Decision decide(const std::string& name, const std::optional<Lease>& current, size_t rank = 0,
+                  std::optional<std::chrono::milliseconds> absence = std::nullopt);
   // As decide(), when the owner itself says nobody is doing the work (Macha's
   // request awaiting a node): takeable whoever the record names.
   Decision vacant(const std::string& name, const std::optional<Lease>& current, size_t rank = 0);
@@ -136,12 +151,24 @@ class LeaseKeeper {
   // and decides by the record as it then stands. Completes on `executor`,
   // never inline, by `deadline`.
   void acquire(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
-               boost::asio::any_io_executor executor, Done done, size_t rank = 0);
+               boost::asio::any_io_executor executor, Done done, size_t rank = 0, std::optional<std::chrono::milliseconds> absence = std::nullopt);
+  // take_over(name, scope): takes the lease at epoch + 1 whoever holds it, on the caller's word
+  // that the holder's work has ended (vacant()); the old holder's standing() turns false, so the
+  // epoch fences anything it still does. Held here already: nothing written.
+  void take_over(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
+                 boost::asio::any_io_executor executor, Done done);
+  // release(name, scope, mine): the holder lets the lease go, writing no holder at epoch + 1, so
+  // the next taker anywhere takes it at once. Refused, nothing written, unless `mine` still stands.
+  void release(LeaseRecords& records, const std::string& scope, const std::string& name, const Lease& mine, std::chrono::milliseconds deadline,
+               boost::asio::any_io_executor executor, Released done);
 
   const LeaseOptions& options() const noexcept { return _options; }
 
  private:
   Decision takeable(const std::string& name, const std::optional<Lease>& current, size_t rank, std::string why);
+  // Joins a decision's claim, or answers why none was made.
+  void claim(LeaseRecords& records, const std::string& scope, const std::string& name, const std::optional<Lease>& current, Decision decision,
+             std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done);
   void forget(const std::string& name);
 
   const Membership& _membership;
