@@ -24,6 +24,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/domain/domain.h"
+#include "dagda/heads/caught_up.h"
 #include "dagda/heads/register_map.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
@@ -67,9 +68,10 @@ class Node;
 /// version it was built against (Context::check_version, Context::require_version):
 /// this one, the frozen one, or any between; anything else is refused. Each version
 /// only adds to the one before, so every version from the frozen one up is served:
-/// 1 (Macha's port), 2, 3 and 4. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
-/// Heads::list, an owner's reads of its own tree (0.5.1).
-inline constexpr uint32_t context_version = 4;
+/// 1 (Macha's port), 2, 3, 4 and 5. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
+/// Heads::list, an owner's reads of its own tree (0.5.1). 5: Heads::caught_up and
+/// Heads::watch_caught_up, the caught-up signal.
+inline constexpr uint32_t context_version = 5;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
 
@@ -204,6 +206,31 @@ struct HeadListing {
   dannan::sched::Page<std::pair<std::string, Value>, std::string> page;  ///< The entries, in key order.
   heads::HeadIdentity at;                                                ///< The head it was read at.
   std::string why;                                                       ///< Why not, or that the deadline passed.
+};
+
+/// Whether this node is caught up with its peers in one space (Context::Heads::caught_up). A host
+/// acts on `caught_up` alone; the rest is evidence for Status and audit. A peer's head is covered
+/// when it is this node's committed head, an ancestor of it, or held here with a clock the committed
+/// head's covers. A space with SpaceSpec::majority is caught up when this node and the holders it
+/// covers are a majority of the active holders, this node counted; any other when it covers every
+/// active holder. With no peer holding the space it is caught up, with `peers_compared` zero. A
+/// node-local space is always caught up.
+struct CaughtUp {
+  bool finished = false;                  ///< An answer could be had: the space is open here and the node is not stopping.
+  bool caught_up = false;                 ///< What a host acts on.
+  size_t peers_compared = 0;              ///< Holders whose heads were compared.
+  std::vector<heads::BehindPeer> behind;  ///< Every head a holder has that this node does not cover.
+  std::vector<heads::NodeId> unheard;     ///< Holders that did not answer (for a fresh answer, not since the call).
+  heads::HeadIdentity at;                 ///< This node's committed head, the one compared.
+  std::string why;                        ///< Why there is no answer: heads off, no such space open here, or stopping.
+};
+
+/// A watch on a space's caught-up signal. `watching`: it is in place, and `token` withdraws it
+/// (Context::Heads::unwatch_caught_up); otherwise `why` says why not.
+struct CaughtUpWatch {
+  bool watching = false;  ///< The watch is in place.
+  uint64_t token = 0;     ///< Passed to Context::Heads::unwatch_caught_up to withdraw it.
+  std::string why;        ///< Why not: heads off, or no such space open here.
 };
 
 /// What a register commit came to (D6): the mutation's evidence, and each key's new version
@@ -632,6 +659,27 @@ class Context {
           },
           [out, done = std::move(done)](TreeRead read) { done(finish(std::move(read), *out)); });
     }
+
+    /// Whether this node is caught up with its peers in `space` (contract version 5), posted to
+    /// `executor`, never inline, by `deadline`. heads::Freshness::table answers from what the peers
+    /// last reported, asking only those marked stale since, so with none stale it answers without
+    /// the network. heads::Freshness::fresh asks every holder at the call and promises read after
+    /// write across nodes: any head a majority of the holders accepted before the call is covered
+    /// here, or the answer is false at the deadline. A fresh query waits, by its deadline, for this
+    /// node to catch up. Fresh queries made together share each peer's next refresh: a storm of them
+    /// within one round trip asks a peer at most twice, and one over k round trips at most k + 1. A space not open on this node answers not finished and not
+    /// caught up, with a why; a node-local space, which has no peers, answers caught up. Throws
+    /// std::invalid_argument for a deadline that is not positive. Waits on nothing here.
+    void caught_up(const heads::SpaceId& space, heads::Freshness freshness, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                   std::function<void(CaughtUp)> done);
+    /// Posts to `executor`, never inline, where the space stands once its holders have been asked,
+    /// then each time `caught_up` changes, either way. While any watch stands the peers' heads are
+    /// kept, refreshed by their notices and adverts, so a table query answers at once. The executor
+    /// must outlive the watch. Waits on nothing.
+    CaughtUpWatch watch_caught_up(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(CaughtUp)> notice);
+    /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is posted for
+    /// the token after it returns. Waits on nothing.
+    void unwatch_caught_up(const heads::SpaceId& space, uint64_t token);
 
    private:
     friend class Context;
