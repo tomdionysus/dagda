@@ -45,8 +45,9 @@ const char* outcome_name(Acquisition::Outcome outcome) noexcept {
 LeaseKeeper::LeaseKeeper(const Membership& membership, const dannan::contract::TimeSource& time, const dannan::contract::WallClock& wall, LeaseOptions options)
     : _membership(membership), _time(time), _wall(wall), _options(options), _self(membership.self()) {}
 
-Decision LeaseKeeper::decide(const std::string& name, const std::optional<Lease>& current, size_t rank) {
+Decision LeaseKeeper::decide(const std::string& name, const std::optional<Lease>& current, size_t rank, std::optional<milliseconds> absence) {
   if (!current) return takeable(name, current, rank, "no holder");
+  if (released(*current)) return takeable(name, current, rank, "released at epoch " + std::to_string(current->epoch));
   if (current->holder == _self) {
     forget(name);
     return {Decision::Kind::held_here, std::nullopt, "held here at epoch " + std::to_string(current->epoch)};
@@ -57,9 +58,10 @@ Decision LeaseKeeper::decide(const std::string& name, const std::optional<Lease>
     return {Decision::Kind::held_elsewhere, std::nullopt, "held by member " + describe(*current)};
   }
   const auto away = duration_cast<milliseconds>(_time.now() - *absent);
-  if (away < _options.absence) {
+  const auto window = absence.value_or(_options.absence);
+  if (away < window) {
     forget(name);
-    return {Decision::Kind::held_elsewhere, std::nullopt, "held by " + describe(*current) + ", absent " + ms(away) + " of " + ms(_options.absence)};
+    return {Decision::Kind::held_elsewhere, std::nullopt, "held by " + describe(*current) + ", absent " + ms(away) + " of " + ms(window)};
   }
   return takeable(name, current, rank, "holder " + describe(*current) + " absent " + ms(away));
 }
@@ -97,11 +99,52 @@ Standing LeaseKeeper::standing(const Lease& mine, const std::optional<Lease>& cu
 Lease LeaseKeeper::next(const std::optional<Lease>& current) const { return Lease{_self, current ? current->epoch + 1 : 1, _wall.unix_ms()}; }
 
 void LeaseKeeper::acquire(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
-                          boost::asio::any_io_executor executor, Done done, size_t rank) {
+                          boost::asio::any_io_executor executor, Done done, size_t rank, std::optional<milliseconds> absence) {
   // Rank waits are kept per lease: the scope and name, apart.
   const auto key = scope + std::string(1, '\0') + name;
   const auto current = records.read(scope, name);
-  auto decision = decide(key, current, rank);
+  claim(records, scope, name, current, decide(key, current, rank, absence), deadline, std::move(executor), std::move(done));
+}
+
+void LeaseKeeper::take_over(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
+                            boost::asio::any_io_executor executor, Done done) {
+  const auto key = scope + std::string(1, '\0') + name;
+  const auto current = records.read(scope, name);
+  auto decision = current && current->holder == _self
+                      ? Decision{Decision::Kind::held_here, std::nullopt, "held here at epoch " + std::to_string(current->epoch)}
+                      : vacant(key, current);
+  claim(records, scope, name, current, std::move(decision), deadline, std::move(executor), std::move(done));
+}
+
+void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const std::string& name, const Lease& mine, std::chrono::milliseconds deadline,
+                          boost::asio::any_io_executor executor, Released done) {
+  const auto current = records.read(scope, name);
+  const auto stands = standing(mine, current);
+  if (!stands.holds) {
+    Release out;
+    out.lease = current;
+    out.why = "not this node's to release: " + stands.why;
+    boost::asio::post(executor, [done = std::move(done), out = std::move(out)]() mutable { done(std::move(out)); });
+    return;
+  }
+  const Lease proposed{NodeId{}, current->epoch + 1, _wall.unix_ms()};
+  records.join(scope, name, proposed, deadline, executor, [proposed, done = std::move(done)](LeaseRecords::Joined joined) {
+    Release out;
+    out.lease = joined.standing;
+    if (!joined.failure.empty()) {
+      out.why = "not written: " + joined.failure;
+    } else if (joined.standing && released(*joined.standing) && joined.standing->epoch == proposed.epoch) {
+      out.released = true;
+      out.why = "released at epoch " + std::to_string(proposed.epoch);
+    } else {
+      out.why = joined.standing ? "stands for " + describe(*joined.standing) : std::string("no record stands");
+    }
+    done(std::move(out));
+  });
+}
+
+void LeaseKeeper::claim(LeaseRecords& records, const std::string& scope, const std::string& name, const std::optional<Lease>& current, Decision decision,
+                        std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done) {
   if (decision.kind != Decision::Kind::take) {
     Acquisition out;
     out.lease = current;

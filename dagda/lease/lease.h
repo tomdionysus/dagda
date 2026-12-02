@@ -33,6 +33,11 @@ struct Lease {
   auto operator<=>(const Lease&) const = default;
 };
 
+// Whether a record says its holder let the lease go (a release): the zero node id, at the epoch
+// after the holder's, so it beats the holder's record and the next taker goes one past it. Its
+// form is any record's.
+inline bool released(const Lease& lease) noexcept { return lease.holder == NodeId{}; }
+
 // The lease order: the higher epoch; within an epoch the earlier claim; then
 // the lower node id. A strict order on distinct leases.
 bool beats(const Lease& x, const Lease& y) noexcept;

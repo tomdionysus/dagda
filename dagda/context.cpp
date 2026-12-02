@@ -264,15 +264,42 @@ std::vector<ObjectId> Context::Claims::retain_data_here(const std::vector<Object
 // ---- Leases -----------------------------------------------------------------
 
 void Context::Leases::acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
-                              Done done, size_t rank) {
+                              Done done, size_t rank, std::optional<std::chrono::milliseconds> absence) {
   check_deadline(deadline);
-  _node.lease_keeper().acquire(_node.lease_records(), scope, name, deadline, std::move(executor), std::move(done), rank);
+  _node.lease_keeper().acquire(_node.lease_records(), scope, name, deadline, std::move(executor), std::move(done), rank, absence);
 }
 
-lease::Acquisition Context::Leases::acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, size_t rank) {
+lease::Acquisition Context::Leases::acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, size_t rank,
+                                            std::optional<std::chrono::milliseconds> absence) {
+  check_deadline(deadline);
+  return await<lease::Acquisition>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done) {
+    acquire(scope, name, deadline, std::move(executor), std::move(done), rank, absence);
+  });
+}
+
+void Context::Leases::take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                Done done) {
+  check_deadline(deadline);
+  _node.lease_keeper().take_over(_node.lease_records(), scope, name, deadline, std::move(executor), std::move(done));
+}
+
+lease::Acquisition Context::Leases::take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
   return await<lease::Acquisition>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, Done done) { acquire(scope, name, deadline, std::move(executor), std::move(done), rank); });
+      _node, deadline, [&](boost::asio::any_io_executor executor, Done done) { take_over(scope, name, deadline, std::move(executor), std::move(done)); });
+}
+
+void Context::Leases::release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline,
+                              boost::asio::any_io_executor executor, Released done) {
+  check_deadline(deadline);
+  _node.lease_keeper().release(_node.lease_records(), scope, name, mine, deadline, std::move(executor), std::move(done));
+}
+
+lease::Release Context::Leases::release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<lease::Release>(_node, deadline, [&](boost::asio::any_io_executor executor, Released done) {
+    release(scope, name, mine, deadline, std::move(executor), std::move(done));
+  });
 }
 
 std::optional<lease::Lease> Context::Leases::read(const std::string& scope, const std::string& name) const { return _node.lease_records().read(scope, name); }

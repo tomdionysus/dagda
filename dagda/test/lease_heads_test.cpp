@@ -239,5 +239,49 @@ TEST(LeaseHeads, AClaimNoMajorityHoldsIsNotTakenUntilOneDoes) {
   EXPECT_TRUE(reads(b, "test", "work", taken.lease)) << "b never held the confirmed claim";
 }
 
+// Contract version 6 through the lease space: a holder's release lets another node take the
+// lease at once, its holder still present, and a take-over moves a present holder's lease and
+// fences it. Each a majority commit, as acquire's.
+TEST(LeaseHeads, AReleaseLetsAnotherNodeTakeAtOnceAndATakeOverMovesAPresentHolder) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  const auto held = a.api().leases().acquire("lir", "client-7", deadline);
+  ASSERT_EQ(held.outcome, Acquisition::Outcome::taken) << held.why;
+  ASSERT_TRUE(reads(b, "lir", "client-7", held.lease));
+  EXPECT_EQ(b.api().leases().acquire("lir", "client-7", deadline).outcome, Acquisition::Outcome::held_elsewhere);
+
+  // Not b's to release.
+  const auto refused = b.api().leases().release("lir", "client-7", lease::Lease{b.id(), held.lease->epoch, 1}, deadline);
+  EXPECT_FALSE(refused.released);
+
+  const auto let_go = a.api().leases().release("lir", "client-7", *held.lease, deadline);
+  ASSERT_TRUE(let_go.released) << let_go.why;
+  ASSERT_TRUE(let_go.lease && lease::released(*let_go.lease));
+  EXPECT_FALSE(a.api().leases().standing("lir", "client-7", *held.lease).holds);
+  ASSERT_TRUE(reads(b, "lir", "client-7", let_go.lease));
+
+  // a is present and no window has passed: the release alone lets b take it.
+  const auto taken = b.api().leases().acquire("lir", "client-7", deadline);
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  EXPECT_EQ(taken.lease->holder, b.id());
+  EXPECT_EQ(taken.lease->epoch, held.lease->epoch + 2);
+
+  // a takes it back from b, who is present: a take-over at the next epoch, b fenced.
+  ASSERT_TRUE(reads(a, "lir", "client-7", taken.lease));
+  const auto back = a.api().leases().take_over("lir", "client-7", deadline);
+  ASSERT_EQ(back.outcome, Acquisition::Outcome::taken) << back.why;
+  EXPECT_EQ(back.lease->holder, a.id());
+  EXPECT_EQ(back.lease->epoch, taken.lease->epoch + 1);
+  ASSERT_TRUE(reads(b, "lir", "client-7", back.lease));
+  EXPECT_FALSE(b.api().leases().standing("lir", "client-7", *taken.lease).holds);
+  lease::EpochFence fence;
+  fence.observe("client-7", *back.lease);
+  EXPECT_FALSE(fence.admit("client-7", taken.lease->epoch).admitted);
+}
+
 }  // namespace
 }  // namespace dagda
