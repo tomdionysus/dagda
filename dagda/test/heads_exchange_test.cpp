@@ -1054,7 +1054,6 @@ TEST(HeadsExchange, ADecodedViewsLifetimeRecoversAMissedNotice) {
   dannan::test::SteppedTime time;
   Cluster cluster;
   auto options_a = joined(1);
-  options_a.exchange.advert_interval = 1h;
   auto options_b = options_a;
   // Node two's decoded view lives by a clock the test steps.
   options_b.exchange.view_time = &time;
