@@ -306,5 +306,109 @@ TEST_F(LeaseKeeperTest, OneKeeperDecidesFromManyThreads) {
   EXPECT_EQ(takes.load(), 2000);
 }
 
+// ---- Release, take-over and a lease's own window (contract version 6) -------------
+
+Acquisition take_over(LeaseKeeper& keeper, LeaseRecords& records, const std::string& name, boost::asio::any_io_executor executor) {
+  auto promise = std::make_shared<std::promise<Acquisition>>();
+  auto future = promise->get_future();
+  keeper.take_over(records, "athena", name, 5s, std::move(executor), [promise](Acquisition out) { promise->set_value(std::move(out)); });
+  EXPECT_EQ(future.wait_for(10s), std::future_status::ready);
+  return future.get();
+}
+
+Release release(LeaseKeeper& keeper, LeaseRecords& records, const std::string& name, const Lease& mine, boost::asio::any_io_executor executor) {
+  auto promise = std::make_shared<std::promise<Release>>();
+  auto future = promise->get_future();
+  keeper.release(records, "athena", name, mine, 5s, std::move(executor), [promise](Release out) { promise->set_value(std::move(out)); });
+  EXPECT_EQ(future.wait_for(10s), std::future_status::ready);
+  return future.get();
+}
+
+// A released lease is anybody's at once, one epoch past the release, its holder present or not.
+TEST_F(LeaseKeeperTest, AReleasedLeaseIsTakenAtOnceAtTheNextEpoch) {
+  Node node_b(b, time, wall);
+  node_b.members.join(a);
+  const Lease let_go{NodeId{}, 5, wall.unix_ms()};
+  ASSERT_TRUE(released(let_go));
+  const auto decision = node_b.keeper.decide("sweep", let_go);
+  ASSERT_EQ(decision.kind, Decision::Kind::take) << decision.why;
+  EXPECT_EQ(decision.proposed, (Lease{b, 6, wall.unix_ms()}));
+}
+
+// Only the holder whose lease still stands lets it go; then another node takes it with no wait.
+TEST_F(LeaseKeeperTest, OnlyAStandingHolderReleasesAndTheNextTakerGoesAtOnce) {
+  Node node_a(a, time, wall);
+  Node node_b(b, time, wall);
+  node_a.members.join(b);
+  node_b.members.join(a);
+  MemoryLeaseRecords head;
+  boost::asio::thread_pool pool(1);
+
+  const auto held = dagda::test::acquire(node_a.keeper, head, "athena", "will/client-7", pool.get_executor());
+  ASSERT_EQ(held.outcome, Acquisition::Outcome::taken) << held.why;
+  const auto mine = *held.lease;
+
+  const auto refused = release(node_b.keeper, head, "will/client-7", Lease{b, mine.epoch, 1}, pool.get_executor());
+  EXPECT_FALSE(refused.released);
+  EXPECT_EQ(head.read("athena", "will/client-7"), mine);
+
+  const auto let_go = release(node_a.keeper, head, "will/client-7", mine, pool.get_executor());
+  ASSERT_TRUE(let_go.released) << let_go.why;
+  ASSERT_TRUE(let_go.lease && released(*let_go.lease));
+  EXPECT_EQ(let_go.lease->epoch, mine.epoch + 1);
+  EXPECT_FALSE(node_a.keeper.standing(mine, head.read("athena", "will/client-7")).holds);
+
+  // a is still present, and no window passes: the release is what lets b take it.
+  const auto taken = dagda::test::acquire(node_b.keeper, head, "athena", "will/client-7", pool.get_executor());
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  EXPECT_EQ(taken.lease->holder, b);
+  EXPECT_EQ(taken.lease->epoch, mine.epoch + 2);
+}
+
+// A take-over moves a present holder's lease at once, and the old holder is fenced by the epoch.
+TEST_F(LeaseKeeperTest, ATakeOverTakesAPresentHoldersLeaseAndFencesIt) {
+  Node node_a(a, time, wall);
+  Node node_b(b, time, wall);
+  node_a.members.join(b);
+  node_b.members.join(a);
+  MemoryLeaseRecords head;
+  EpochFence receiver;
+  boost::asio::thread_pool pool(1);
+
+  const auto held = dagda::test::acquire(node_a.keeper, head, "athena", "client-7", pool.get_executor());
+  ASSERT_EQ(held.outcome, Acquisition::Outcome::taken);
+  const auto old = *held.lease;
+  EXPECT_EQ(dagda::test::acquire(node_b.keeper, head, "athena", "client-7", pool.get_executor()).outcome, Acquisition::Outcome::held_elsewhere);
+
+  const auto taken = take_over(node_b.keeper, head, "client-7", pool.get_executor());
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  EXPECT_EQ(taken.lease->holder, b);
+  EXPECT_EQ(taken.lease->epoch, old.epoch + 1);
+  EXPECT_FALSE(node_a.keeper.standing(old, head.read("athena", "client-7")).holds);
+  EXPECT_TRUE(receiver.admit("client-7", taken.lease->epoch).admitted);
+  EXPECT_FALSE(receiver.admit("client-7", old.epoch).admitted);
+
+  // The holder's own take-over writes nothing.
+  const auto joins = head.joins();
+  EXPECT_EQ(take_over(node_b.keeper, head, "client-7", pool.get_executor()).outcome, Acquisition::Outcome::held);
+  EXPECT_EQ(head.joins(), joins);
+}
+
+// A lease asked for with its own window is taken after that window, not the node's ten minutes.
+TEST_F(LeaseKeeperTest, ALeaseCarriesItsOwnAbsenceWindow) {
+  Node node_b(b, time, wall);
+  node_b.members.join(a);
+  const Lease held{a, 2, wall.unix_ms()};
+  node_b.members.leave(a);
+  step(5s - 1ms);
+  EXPECT_EQ(node_b.keeper.decide("will", held, 0, 5s).kind, Decision::Kind::held_elsewhere);
+  step(1ms);
+  const auto decision = node_b.keeper.decide("will", held, 0, 5s);
+  ASSERT_EQ(decision.kind, Decision::Kind::take) << decision.why;
+  EXPECT_EQ(decision.proposed->epoch, 3u);
+  // Another lease without one keeps the node's window.
+  EXPECT_EQ(node_b.keeper.decide("sweep", held).kind, Decision::Kind::held_elsewhere);
+}
+
 }  // namespace
 }  // namespace dagda::lease
