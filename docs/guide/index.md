@@ -36,3 +36,4 @@ what happened, never as a bare yes or no.
 - @ref registers "Registers": the register map, its order, and reading at a head.
 - @ref leases "Leases": holding a name, epochs, and fencing writes with them.
 - @ref simulation "Testing on simulated nodes": the SimStore fixture.
+- @ref caught_up "Caught up": whether a node holds what its peers hold, watched or asked.

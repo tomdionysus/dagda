@@ -791,6 +791,66 @@ void Context::Heads::unwatch(const heads::SpaceId& space, uint64_t token) {
   if (auto* found = find(space, why)) found->unwatch(token);
 }
 
+namespace {
+
+CaughtUp caught_up_of(heads::CaughtUpReport report) {
+  CaughtUp out;
+  out.finished = report.why.empty();
+  out.caught_up = out.finished && report.caught_up;
+  out.peers_compared = report.peers_compared;
+  out.behind = std::move(report.behind);
+  out.unheard = std::move(report.unheard);
+  out.at = report.at;
+  out.why = std::move(report.why);
+  return out;
+}
+
+}  // namespace
+
+void Context::Heads::caught_up(const heads::SpaceId& space, heads::Freshness freshness, std::chrono::milliseconds deadline,
+                               boost::asio::any_io_executor executor, std::function<void(CaughtUp)> done) {
+  check_deadline(deadline);
+  CaughtUp out;
+  auto* found = find(space, out.why);
+  auto* exchange = found ? _node.spaces()->exchange(space) : nullptr;
+  if (exchange && exchange->caught_up()) {
+    exchange->caught_up()->query(freshness, deadline, std::move(executor),
+                                 [done = std::move(done)](heads::CaughtUpReport report) { done(caught_up_of(std::move(report))); });
+    return;
+  }
+  if (found) {
+    // A node-local space has no peers to be behind.
+    out.finished = true;
+    out.caught_up = true;
+    out.at = found->replica().committed_identity();
+  }
+  boost::asio::post(executor, [done = std::move(done), out = std::move(out)] { done(out); });
+}
+
+CaughtUpWatch Context::Heads::watch_caught_up(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(CaughtUp)> notice) {
+  CaughtUpWatch out;
+  auto* found = find(space, out.why);
+  if (!found) return out;
+  out.watching = true;
+  if (auto* exchange = _node.spaces()->exchange(space); exchange && exchange->caught_up()) {
+    out.token = exchange->caught_up()->watch(std::move(executor),
+                                             [notice = std::move(notice)](heads::CaughtUpReport report) { notice(caught_up_of(std::move(report))); });
+    return out;
+  }
+  CaughtUp alone;
+  alone.finished = true;
+  alone.caught_up = true;
+  alone.at = found->replica().committed_identity();
+  boost::asio::post(executor, [notice = std::move(notice), alone = std::move(alone)] { notice(alone); });
+  return out;
+}
+
+void Context::Heads::unwatch_caught_up(const heads::SpaceId& space, uint64_t token) {
+  auto* spaces = _node.spaces();
+  if (!spaces) return;
+  if (auto* exchange = spaces->exchange(space); exchange && exchange->caught_up()) exchange->caught_up()->unwatch(token);
+}
+
 HeadsEvidence Context::Heads::heads(const heads::SpaceId& space) const {
   HeadsEvidence out;
   auto* spaces = _node.spaces();
