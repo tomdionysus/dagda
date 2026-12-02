@@ -76,6 +76,9 @@ struct CaughtUpReport {
 /// (SpaceSpec::majority) is caught up when this node and the holders it covers are a majority of the
 /// active holders, this node counted; any other only when it covers every active holder.
 ///
+/// A true answer or notice moves the space's current view to the head it names (`at`) before it
+/// is posted, so a read at none right after sees what it covered (the maintainer, 2026-12-02).
+///
 /// Thread-safe. Every answer and notice is posted to the caller's executor, never called inline.
 /// Lock order: this tracker's mutex, then the replica's.
 class CaughtUpTracker {
@@ -181,6 +184,9 @@ class CaughtUpTracker {
   // watchers of a change.
   void settle_locked(std::optional<uint64_t> due = std::nullopt) DANNAN_REQUIRES(_mutex);
   bool settled_locked() const DANNAN_REQUIRES(_mutex);
+  // Posts `report` to `executor` through this tracker's strand, so answers and notices keep
+  // their order; a true first moves the space's view to the head it names, off this lock.
+  void post_locked(const boost::asio::any_io_executor& executor, Answer answer, CaughtUpReport report) DANNAN_REQUIRES(_mutex);
   // Points the comparison at the committed head as it stands, dropping what was compared before.
   void against_locked() DANNAN_REQUIRES(_mutex);
   bool covered_locked(const Acceptance& head) DANNAN_REQUIRES(_mutex);
