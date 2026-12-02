@@ -21,8 +21,12 @@
 #include <atomic>
 #include <boost/asio/io_context.hpp>
 #include <chrono>
+#include <functional>
 #include <future>
+#include <memory>
+#include <string>
 #include <thread>
+#include <vector>
 
 #include "dagda/ledger/collector.h"
 #include "dagda/ledger/unreferenced_since.h"
@@ -489,6 +493,96 @@ TEST(DistributedStore, ClaimsGoToEveryHolderAtOnce) {
   EXPECT_TRUE(claimed.get().empty());
   EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, id));
   EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, id));
+}
+
+// A peer refuses a retain_objects of more than max_retain_batch ids, so a larger claim
+// goes in batches of at most that, and the barrier counts every id (the audit, D6). The
+// batch is lowered here, as a million ids is too large for a case.
+TEST(DistributedStore, ALargeClaimReachesThePeersInBatches) {
+  constexpr size_t batch = 2;
+  constexpr size_t objects = 5;
+  auto claimer = options(2, 2);
+  claimer.hosts_extents = false;
+  claimer.store.retain_batch = batch;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(2, 2));
+  auto& b = cluster.add("b", options(2, 2));
+  auto& c = cluster.add("c", claimer);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  std::vector<ObjectId> ids;
+  for (size_t n = 0; n < objects; ++n) {
+    const auto data = pattern(16 * 1024, static_cast<uint8_t>(90 + n));
+    ids.push_back(object_id(data));
+    WriteOptions write;
+    write.ack_level = Durability::replicated;
+    ASSERT_TRUE(a.store().write(ids.back(), data, write).met);
+    ASSERT_TRUE(a.data().has(ids.back()));
+    ASSERT_TRUE(b.data().has(ids.back()));
+  }
+
+  struct Seen {
+    std::atomic<size_t> messages{0};
+    std::atomic<size_t> ids{0};
+    std::atomic<size_t> largest{0};
+  };
+  auto seen = std::make_shared<Seen>();
+  const auto count = [seen](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message& request) -> std::optional<Handled> {
+    if (type != message::retain_objects) return std::nullopt;
+    const auto size = message::decode_retain(request.payload).ids.size();
+    ++seen->messages;
+    seen->ids += size;
+    size_t largest = seen->largest.load();
+    while (size > largest && !seen->largest.compare_exchange_weak(largest, size)) {
+    }
+    return std::nullopt;
+  };
+  a.interpose(count);
+  b.interpose(count);
+  auto& observations = c.context().observations();
+  const auto ids_before = observations.counter("claim.data_barrier.ids").load();
+  const auto short_before = observations.counter("claim.data_barrier.under_claimed").load();
+  EXPECT_TRUE(c.store().retain_data(ids, {c.id(), 1}, {}).empty());
+  // Three batches to each holder, none past the batch, every id in one.
+  EXPECT_EQ(seen->messages.load(), 2 * ((objects + batch - 1) / batch));
+  EXPECT_EQ(seen->ids.load(), 2 * objects);
+  EXPECT_EQ(seen->largest.load(), batch);
+  EXPECT_EQ(observations.counter("claim.data_barrier.ids").load(), ids_before + objects);
+  EXPECT_EQ(observations.counter("claim.data_barrier.under_claimed").load(), short_before);
+  for (const auto& id : ids) {
+    EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, id));
+    EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, id));
+  }
+}
+
+// The wire carries objects of at most max_object_bytes, so an extent past it could be
+// written here and never sent: such a store is refused at construction, naming the
+// limit (the audit, D5). So is a retain batch the peers would refuse.
+TEST(DistributedStore, AConfigurationTheWireCannotCarryIsRefused) {
+  Cluster cluster;
+  const auto refusal = [&](const std::string& name, const std::function<void(DistributedStoreOptions&)>& change) {
+    ClusterNodeOptions node = options(1);
+    node.open_later = true;
+    change(node.store);
+    auto& refused = cluster.add(name, node);
+    refused.start();
+    std::string why;
+    try {
+      refused.dagda_node().open_store();
+    } catch (const std::exception& error) {
+      why = error.what();
+    }
+    refused.stop();
+    return why;
+  };
+  EXPECT_NE(refusal("extent", [](DistributedStoreOptions& store) { store.extent_size = message::max_object_bytes + 1; }).find("max_object_bytes of 134217728"),
+            std::string::npos);
+  EXPECT_NE(refusal("batch", [](DistributedStoreOptions& store) { store.retain_batch = message::max_retain_batch + 1; }).find("max_retain_batch of 1000000"),
+            std::string::npos);
+  EXPECT_NE(refusal("none", [](DistributedStoreOptions& store) { store.retain_batch = 0; }), "");
+  const DistributedStoreOptions defaults;
+  EXPECT_LE(defaults.extent_size, message::max_object_bytes);
+  EXPECT_EQ(defaults.retain_batch, message::max_retain_batch);
 }
 
 // Macha's barrier places an object found on fewer holders than write_copies again before

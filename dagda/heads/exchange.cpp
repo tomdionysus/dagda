@@ -683,19 +683,35 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
 
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
-std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame) {
+std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
+                                                                                     std::optional<std::chrono::milliseconds> bound) {
   std::vector<std::pair<Peer, Acceptance>> out;
+  const auto take = [&](const Peer& owner, CallOutcome outcome) {
+    const auto reply = reply_of(std::move(outcome));
+    if (reply.type != _options.numbers.heads_reply) return;
+    for (auto& head : decode_acceptance_set(reply.payload)) out.emplace_back(owner, std::move(head));
+  };
+  // Bounded: every peer asked at once, each given `bound`, so a peer cut off costs the survey that
+  // long at most rather than the call deadline each, one after another.
+  std::vector<std::pair<Peer, PendingCall>> asked;
   for (const auto& owner : nodes) {
     try {
-      std::vector<Acceptance> heads;
       if (owner.id == self()) {
-        heads = certificates();
+        for (auto& head : certificates()) out.emplace_back(owner, std::move(head));
+      } else if (bound) {
+        asked.emplace_back(owner, start_call(owner, _options.numbers.get_heads, addressed({}), frame, *bound, {}));
       } else {
-        const auto reply = reply_of(call(owner, _options.numbers.get_heads, addressed({}), frame));
-        if (reply.type != _options.numbers.heads_reply) continue;
-        heads = decode_acceptance_set(reply.payload);
+        take(owner, call(owner, _options.numbers.get_heads, addressed({}), frame));
       }
-      for (auto& head : heads) out.emplace_back(owner, std::move(head));
+    } catch (const MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception& error) {
+      _logger.debug("metadata head survey " + owner.host + ": " + error.what());
+    }
+  }
+  for (auto& [owner, pending] : asked) {
+    try {
+      take(owner, wait_call(pending));
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -979,8 +995,14 @@ Record Exchange::discover_or_form(const TreePause& pause) {
   const auto active = _context.nodes().active();
   if (_options.joiner && active.size() == 1) throw HeadsNotReady("metadata replica set forming: waiting for bootstrap peer");
 
-  // Import any post-genesis accepted commit, and siblings, through the ordinary path.
-  for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control))
+  // Import any post-genesis accepted commit, and siblings, through the ordinary path. A founder
+  // asks each peer for founding_survey_call at most: a peer cut off by a split stays active
+  // until dead_after, and the first commit into a new space must not wait it out. It may found
+  // without a slow peer's answer because every founder builds the one founding commit, so the
+  // two converge (R3); a joiner waits for its complete survey below, which keeps it from forming
+  // a space that exists elsewhere.
+  const auto bound = _options.joiner ? std::nullopt : std::optional<std::chrono::milliseconds>(_options.founding_survey_call);
+  for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control, bound))
     if (acceptance.generation > 1) return read_group(active, FrameType::control, pause);
 
   if (_options.joiner) {

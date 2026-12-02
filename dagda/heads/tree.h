@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -71,11 +72,15 @@ struct TreeLimits {
   size_t child_inline_max = 8;
   size_t child_target_fanout = 256;
   size_t child_max_fanout = 1024;
-  // The longest key a reader accepts. A writer does not check it.
+  // The longest key: a reader refuses one past it and a writer throws
+  // std::invalid_argument.
   size_t key_max_bytes = 8192;
 };
 
 using NodeMagic = std::array<uint8_t, 4>;
+
+// The parent level a walk starts from: above every level a node can hold.
+inline constexpr unsigned tree_any_level = 256;
 
 // What makes one owner's tree its own: a node of the wrong kind is a decode
 // failure, not a misread, and the domain strings separate the boundary tests so
@@ -170,10 +175,14 @@ class TreeChildReader {
  public:
   TreeChildReader(const TreeNodeStore& store, const TreeForm& form) noexcept : _store(store), _form(form) {}
   // Appends the sequence's records, whole and in order. Throws DecodeError if a
-  // node cannot be read or is not a node of the sequence.
-  void read(const ObjectId& root, Bytes& out) const;
+  // node cannot be read or is not a node of the sequence, if a node's level is not
+  // below its parent's, or once the sequence passes `max_records`; nothing past
+  // that bound is fetched. A value's count is its bound.
+  void read(const ObjectId& root, Bytes& out, uint64_t max_records = std::numeric_limits<uint64_t>::max()) const;
 
  private:
+  void read_node(const ObjectId& id, Bytes& out, uint64_t& budget, unsigned above) const;
+
   const TreeNodeStore& _store;
   const TreeForm& _form;
 };
@@ -357,8 +366,10 @@ class TreeShape {
   ObjectId build_spine(std::vector<Child> children, TreeNodeStore& store, bool keyed, size_t target, size_t maximum) const;
   void expand_spine_to(std::vector<SpineItem>& items, uint8_t level, const TreeNodeStore& store) const;
   void walk_stats(const ObjectId& id, const TreeNodeStore& store, TreeStats& stats, size_t depth) const;
-  void walk_child_stats(const ObjectId& id, const TreeNodeStore& store, TreeStats& stats) const;
-  void collect_child_sequence(const ObjectId& id, const TreeNodeStore& store, std::vector<ObjectId>& out) const;
+  // `above` is the parent's level (tree_any_level at a sequence's root): a child
+  // sequence's levels descend strictly, or the node is refused.
+  void walk_child_stats(const ObjectId& id, const TreeNodeStore& store, TreeStats& stats, unsigned above) const;
+  void collect_child_sequence(const ObjectId& id, const TreeNodeStore& store, std::vector<ObjectId>& out, unsigned above) const;
   void collect_all(const ObjectId& id, const TreeNodeStore& store, std::vector<ObjectId>& out, const TreePause& pause) const;
   void collect_changed(const ObjectId& after, const std::optional<ObjectId>& before, const TreeNodeStore& store, std::vector<ObjectId>& out,
                        const TreePause& pause) const;
@@ -786,7 +797,10 @@ class Tree : public TreeShape {
     std::vector<ObjectId> ids;
   };
 
+  // Every key a tree writes passes here: one its readers would refuse is refused.
   void encode_record(dannan::net::Writer& writer, const std::string& key, const Value& value, TreeNodeStore& store) const {
+    if (key.size() > _form.limits.key_max_bytes)
+      throw std::invalid_argument("tree key of " + std::to_string(key.size()) + " bytes past the bound of " + std::to_string(_form.limits.key_max_bytes));
     writer.string(key);
     TreeChildWriter children(store, _form, _values);
     _values.encode(writer, value, children);

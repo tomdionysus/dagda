@@ -40,9 +40,26 @@ void compare(const std::vector<ObjectTrie::Record>& left, const std::vector<Obje
   }
 }
 
+// Each answer's records lie under the prefix asked, in id order, one answer a
+// prefix: what compare() takes for granted. A record outside its prefix would
+// count as held an id the source was never asked about.
+void check_records(const std::vector<std::vector<ObjectTrie::Record>>& answers, std::span<const ObjectTrie::Prefix> asked, const char* side) {
+  if (answers.size() != asked.size()) throw TrieDiffFailed(std::string(side) + " answered a different number of prefixes than were asked");
+  for (size_t i = 0; i < asked.size(); ++i)
+    for (size_t j = 0; j < answers[i].size(); ++j) {
+      if (!asked[i].covers(answers[i][j].first)) throw TrieDiffFailed(std::string(side) + " answered a record outside the prefix asked");
+      if (j > 0 && !(answers[i][j - 1].first < answers[i][j].first)) throw TrieDiffFailed(std::string(side) + " answered records out of order");
+    }
+}
+
+void check_children(const std::vector<ObjectTrie::Children>& answers, std::span<const ObjectTrie::Prefix> asked, const char* side) {
+  if (answers.size() != asked.size()) throw TrieDiffFailed(std::string(side) + " answered a different number of prefixes than were asked");
+}
+
 }  // namespace
 
-TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function<void(const TrieDifference&)>& visit, const std::function<void()>& pause) {
+TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function<void(const TrieDifference&)>& visit, const std::function<void()>& pause,
+                        const TrieDiffOptions& options) {
   TrieDiffCost cost;
   const auto left_root = left.root();
   const auto right_root = right.root();
@@ -52,16 +69,27 @@ TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function
   const auto place = [&](const ObjectTrie::Prefix& prefix, const ObjectTrie::Summary& a, const ObjectTrie::Summary& b) {
     if (std::max(a.count, b.count) <= ObjectTrie::leaf_max)
       read.push_back(prefix);
+    else if (prefix.length >= 32)
+      // A whole id holds one record: a side claiming more would descend past the id.
+      throw TrieDiffFailed("a trie side counted more than a leaf below a whole id");
     else
       descend.push_back(prefix);
+  };
+  // Checked before a batch is asked, so a fan-out never asks past the budget.
+  const auto spend = [&](size_t prefixes) {
+    if (prefixes > options.prefixes_max - cost.prefixes)
+      throw TrieDiffFailed("trie diff would pass its budget of " + std::to_string(options.prefixes_max) + " prefixes");
+    ++cost.rounds;
+    cost.prefixes += prefixes;
   };
   place({}, left_root, right_root);
   while (!descend.empty() || !read.empty()) {
     if (!read.empty()) {
+      spend(read.size());
       const auto a = left.records(read);
       const auto b = right.records(read);
-      ++cost.rounds;
-      cost.prefixes += read.size();
+      check_records(a, read, "left");
+      check_records(b, read, "right");
       for (size_t i = 0; i < read.size(); ++i) {
         cost.records += a[i].size() + b[i].size();
         compare(a[i], b[i], visit);
@@ -71,10 +99,11 @@ TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function
     if (!descend.empty()) {
       const auto level = std::move(descend);
       descend.clear();
+      spend(level.size());
       const auto a = left.children(level);
       const auto b = right.children(level);
-      ++cost.rounds;
-      cost.prefixes += level.size();
+      check_children(a, level, "left");
+      check_children(b, level, "right");
       for (size_t i = 0; i < level.size(); ++i)
         for (size_t slot = 0; slot < 256; ++slot)
           if (a[i][slot] != b[i][slot]) place(level[i].child(static_cast<uint8_t>(slot)), a[i][slot], b[i][slot]);

@@ -12,6 +12,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <vector>
 
 #include "dagda/ledger/object_trie.h"
@@ -58,14 +59,40 @@ struct TrieDiffCost {
   size_t records = 0;
 };
 
+// The most prefixes one diff asks of each side by default. A peer's answers
+// steer the descent, and one reporting a difference in every slot would fan it
+// out 256 ways a level; this stops that before its fourth level (256^3 more),
+// while an honest diff, which asks at most about a prefix a level for each
+// record that differs, passes it with millions of differences.
+inline constexpr size_t trie_diff_prefixes_max = size_t{1} << 24;
+
+// What one diff may ask. The caller's (AvailabilityOptions carries the survey's).
+struct TrieDiffOptions {
+  // Prefixes asked of each side, children and records together (TrieDiffCost::prefixes).
+  size_t prefixes_max = trie_diff_prefixes_max;
+};
+
+// A diff a source's answers ended: an answer that breaks the protocol (a
+// record outside the prefix asked, records out of order, a count of answers
+// other than the prefixes asked), or a descent past the budget. The source
+// counts as one that could not answer, never as one that did.
+class TrieDiffFailed : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
 // Requirement L6. Every id whose record differs between the two sides, each
 // once, in no particular order. Descends a level at a time: each side is
 // asked once per level about every subtree whose summaries differ, and
 // records are read once neither side holds more than a leaf below a prefix.
 // Where the sides agree nothing below is read, so the cost follows the
 // difference, not the size. `pause`, if given, is called between rounds.
-// Waits on what the sources wait on; an exception from a source ends it.
-TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function<void(const TrieDifference&)>& visit, const std::function<void()>& pause = {});
+// Throws TrieDiffFailed, before asking or visiting anything more, for an
+// answer outside the protocol or for more than `options.prefixes_max`
+// prefixes; nothing from the round that broke it is visited. Waits on what
+// the sources wait on; an exception from a source ends it.
+TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function<void(const TrieDifference&)>& visit, const std::function<void()>& pause = {},
+                        const TrieDiffOptions& options = {});
 
 // The records of `wanted` whose ids none of `held` holds, in id order: one
 // pass over each in step, a page at a time. `pause`, if given, is called

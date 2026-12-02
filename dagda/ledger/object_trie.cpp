@@ -463,8 +463,15 @@ void ObjectTrie::apply_unjournaled(std::span<const Change> changes) { _root = mu
 void ObjectTrie::write(std::span<const Change> sorted_unique) {
   for (const auto& change : sorted_unique)
     if (change.value && change.value->size() > value_max) throw std::invalid_argument("object trie value too large");
-  for (size_t from = 0; from < sorted_unique.size(); from += changes_per_frame) {
-    const auto part = sorted_unique.subspan(from, std::min(changes_per_frame, sorted_unique.size() - from));
+  // Split by count and by bytes, so no frame passes max_frame: one that did would throw after the frames before it
+  // were synced, leaving the journal ahead of the trie. One change (at most value_max) always fits.
+  constexpr size_t frame_head = 1 + 4;
+  const auto encoded_size = [](const Change& change) { return size_t{32 + 1} + (change.value ? 4 + change.value->size() : 0); };
+  for (size_t from = 0, to = 0; from < sorted_unique.size(); from = to) {
+    size_t bytes = frame_head;
+    while (to < sorted_unique.size() && to - from < changes_per_frame && bytes + encoded_size(sorted_unique[to]) <= max_frame)
+      bytes += encoded_size(sorted_unique[to++]);
+    const auto part = sorted_unique.subspan(from, to - from);
     Writer writer;
     writer.u8(journal_version);
     writer.u32(static_cast<uint32_t>(part.size()));
