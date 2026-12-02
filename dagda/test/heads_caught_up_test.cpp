@@ -389,8 +389,10 @@ TEST(HeadsCaughtUp, ABurstOfNoticesAsksAPeerAtMostTwice) {
 }
 
 // Lir's reconnect storm: a node dies and its clients reconnect elsewhere at once, each CONNECT a
-// fresh query on one space. The calls share the next refresh of each peer: N of them cost at most
-// two asks of that peer (the one in flight, which none joins, and the one after it), not N.
+// fresh query on one space. The calls share the next refresh of each peer: N of them made within
+// one round trip cost at most two asks of that peer (the one in flight, which none joins, and the
+// one after it), not N; a storm spread over k round trips, at most k + 1. The peer's answer is held
+// while the storm is made, so it falls within one round trip whatever the machine's speed.
 TEST(HeadsCaughtUp, AStormOfFreshQueriesAsksAPeerAtMostTwice) {
   Cluster cluster;
   auto& a = cluster.add("a", founder());
@@ -402,18 +404,30 @@ TEST(HeadsCaughtUp, AStormOfFreshQueriesAsksAPeerAtMostTwice) {
   write_key(a, "session");
   ASSERT_TRUE(catches_up(x, a));
 
+  // a answers no ask for its heads until the storm has been made: a latch, not a sleep.
+  auto gate = std::make_shared<std::promise<void>>();
+  const auto opened = gate->get_future().share();
+  a.interpose(
+      [opened](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (type == numbers().get_heads) opened.wait();
+        return std::nullopt;
+      });
+
   constexpr size_t storm = 64;
   const auto before = exchange_on(x).caught_up()->asks();
   std::mutex mutex;
   std::vector<CaughtUp> answers;
-  // Every call made in one handler, so none can see an earlier one's answer first.
+  std::promise<void> made;
   boost::asio::post(x.context().time().executor(), [&] {
     for (size_t i = 0; i < storm; ++i)
       x.api().heads().caught_up(space_of(x), Freshness::fresh, 10s, x.context().time().executor(), [&](CaughtUp caught_up) {
         std::lock_guard lock(mutex);
         answers.push_back(std::move(caught_up));
       });
+    made.set_value();
   });
+  ASSERT_EQ(made.get_future().wait_for(10s), std::future_status::ready);
+  gate->set_value();
   ASSERT_TRUE(wait_until(
       [&] {
         std::lock_guard lock(mutex);
@@ -426,6 +440,7 @@ TEST(HeadsCaughtUp, AStormOfFreshQueriesAsksAPeerAtMostTwice) {
     EXPECT_TRUE(answer.caught_up);
   }
   EXPECT_LE(exchange_on(x).caught_up()->asks() - before, 2u);
+  a.interpose({});
 }
 
 // ---- A node that does not hold the space ------------------------------------------
