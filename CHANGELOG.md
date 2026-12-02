@@ -25,6 +25,10 @@ Documented:
 - The API reference now covers `store/object_id.h`, `store/durability_ticket.h`, `store/remove.h`,
   `store/distributed_store.h`, `heads/spaces.h`, `heads/record.h` and `heads/codec.h`, on the docs gate (Doxygen,
   warnings as errors).
+- The registers guide states how soon nodes converge without a host's read (Lir's question, 2026-12-02): a pass
+  of maintenance after a peer's advert or a roster event, a failed run retried within `convergence_settle` and at
+  most `convergence_max_delay` after the first event, else after `retry_backoff`. A SimNodes case heals a split
+  between two writers with maintenance on and checks the loser's watch and `changed()` show the winner.
 
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 
