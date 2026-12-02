@@ -191,7 +191,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     std::vector<ledger::TrieSource*> sources;
     for (const auto& host : hosts) sources.push_back(&tries.emplace_back(_context.routes(), host, _options.call, _options.call_no_progress));
     std::vector<ledger::PeerDiff> diffs;
-    next.survey = ledger::survey_by_diff(view.trie, *missing_here, inventory->lookup(contract::RetentionClass::data), sources, diffs, pause);
+    next.survey = ledger::survey_by_diff(view.trie, *missing_here, inventory->lookup(contract::RetentionClass::data), sources, diffs, pause, _options.diff);
     ledger::PeerLacks lacks;
     lacks.generation = inventory->generation();
     lacks.complete = true;
