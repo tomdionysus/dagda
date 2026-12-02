@@ -25,8 +25,9 @@ in `heads_caught_up_test.cpp` fails (c held: 392 s against a 20 s bound; b held 
 `Exchange::confirm` (`heads/exchange.cpp:685`) offers to peers one at a time in latency order, and an offer's history
 push uses `call()` with the 5 min call deadline. The branch also watches the history push with `write_stall`, as
 commit calls are; that did not change the result, because the stall watch judges by the route's idleness and a peer
-alive but not answering keeps its route busy. The real fix is a design choice put to the maintainer (offer to all
-peers at once and count the first majority, or bound each offer). Ilmarinen's test
+alive but not answering keeps its route busy. **The maintainer's decision (2026-12-02): both.** Offer to every
+active peer at once and count the first majority, and give each offer 2.5 s (an ExchangeOptions bound beside
+`founding_survey_call`), so no peer holds the commit longer. Ilmarinen's test
 (`ServeTest.APushIsAcknowledgedWithAnyOneNodeCutOff`) stays skipped until the commit; tell Ilmarinen when it lands.
 Related, not yet fixed: a lease acquire's converged reads (`lease/head_records.cpp:99`, `:135`) survey the peers
 unbounded through `read_group`, so a cut peer holds a lease past its deadline too.
