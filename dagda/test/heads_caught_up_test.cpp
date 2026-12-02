@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
 #include <chrono>
@@ -284,6 +285,33 @@ TEST(HeadsCaughtUp, AFreshAnswerCoversWhatAPeerAcceptedBeforeTheCall) {
   EXPECT_EQ(after.peers_compared, 1u);
 }
 
+// Ilmarinen's second note (2026-12-02): after a majority commit, a fresh true on another node
+// named a head its current view did not hold yet, so a read at none missed the commit. The
+// view follows a true (the maintainer's decision, 2026-12-02): a read right after sees `at`.
+TEST(HeadsCaughtUp, AFreshTrueMovesTheCurrentViewToWhatItCovered) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  for (const std::string key : {"second", "third"}) {
+    SCOPED_TRACE(key);
+    write_key(a, key);
+    const auto answer = ask(c, Freshness::fresh);
+    ASSERT_TRUE(answer.finished) << answer.why;
+    ASSERT_TRUE(answer.caught_up);
+    const auto view = space_on(c).current();
+    ASSERT_TRUE(view);
+    EXPECT_EQ(view->hash, answer.at.hash) << "a true named a head the current view does not show";
+    EXPECT_EQ(view->generation, answer.at.generation);
+  }
+}
+
 // A fresh answer waits, by its deadline, for this node to take the head a peer reported.
 TEST(HeadsCaughtUp, AFreshAnswerWaitsForThisNodeToCatchUp) {
   Cluster cluster;
@@ -531,11 +559,13 @@ TEST(HeadsCaughtUp, AnAnswerIsPostedNeverCalledInline) {
   a.start();
   (void)space_on(a).converged();
   // An executor nothing runs yet: an answer called inline would be here before run().
+  // The guard keeps run_one_for() waiting while the answer is still on the tracker's strand.
   boost::asio::io_context io;
+  auto guard = boost::asio::make_work_guard(io);
   bool answered = false;
   a.api().heads().caught_up(space_of(a), Freshness::table, 5s, io.get_executor(), [&](CaughtUp) { answered = true; });
   EXPECT_FALSE(answered);
-  io.run_for(10s);
+  (void)io.run_one_for(10s);
   EXPECT_TRUE(answered);
 }
 
