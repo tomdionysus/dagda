@@ -690,8 +690,10 @@ class Context {
     /// the network. heads::Freshness::fresh asks every holder at the call and promises read after
     /// write across nodes: any head a majority of the holders accepted before the call is covered
     /// here, or the answer is false at the deadline. A fresh query waits, by its deadline, for this
-    /// node to catch up. Throws std::invalid_argument for a deadline that is not positive. Waits on
-    /// nothing here.
+    /// node to catch up. Fresh queries made together share each peer's next refresh: a storm of them
+    /// within one round trip asks a peer at most twice, and one over k round trips at most k + 1. A space not open on this node answers not finished and not
+    /// caught up, with a why; a node-local space, which has no peers, answers caught up. Throws
+    /// std::invalid_argument for a deadline that is not positive. Waits on nothing here.
     void caught_up(const heads::SpaceId& space, heads::Freshness freshness, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                    std::function<void(CaughtUp)> done);
     /// Posts to `executor`, never inline, where the space stands once its holders have been asked,
