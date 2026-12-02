@@ -146,13 +146,30 @@ does, and the register map does not offer one.
 
 @include fenced_write.cpp
 
-## Not offered yet
+## Letting go, taking over, and a lease's own window
 
-- **No release call.** A lease ends only by its holder's absence. `LeaseRecords` has no release,
-  so a holder that has finished cannot hand the lease on early.
-- **Releases are an open design item** (`TODO/2026-11-23-head-backed-leases.md`, case 5). A
-  record's tombstone is a time (`removed_unix_ms`), not the epoch it released, so a release reads
-  as standing over any claim made before it. A stale holder's release, written after a takeover
-  it had not seen, would then hide the takeover. Nothing writes a release today, so this cannot
-  happen yet. Before a release call is offered, the tombstone will name the epoch it released and
-  stand only over that epoch or an older one.
+Contract version 6 adds three things a hosted system asked for, for work that moves at the speed
+of a client's connection rather than a node's absence (Lir's client ids and wills; the maintainer,
+2026-12-01).
+
+- **Release.** `Context::Leases::release(scope, name, mine)` lets a holder go when its work ends:
+  it writes no holder (the zero node id) at the epoch after its own, so the next `acquire` on any
+  node takes the lease at once, one epoch further on. It is refused, and writes nothing, unless
+  `mine` still stands. A release is an ordinary record in the lease order, not a tombstone: the
+  head-backed records refuse to commit a proposal that does not account for another holder's
+  lease at its epoch or above, and when a stale holder's release and a takeover at the same epoch
+  are both committed before either is seen, the lease order keeps one and the other's writer
+  learns it lost. At worst nobody holds the lease until the next `acquire`; never two at once.
+- **Take-over.** `Context::Leases::take_over(scope, name)` takes the lease at epoch + 1 whoever
+  holds it, present or not, on the caller's word that the holder's work has ended: for example,
+  after its call to the old holder ended the old connection. The old holder's `standing()` turns
+  false and the fence refuses its epoch, exactly as after a takeover on absence.
+- **A lease's own window.** `acquire(..., absence)` sets this lease's window in place of the
+  node's `LeaseOptions::absence`, for work that must move within seconds. Absence counts from when
+  Dannan's roster dropped the holder, so after a silent holder the wait is Dannan's `dead_after`
+  and then the window; a window below `dead_after` adds nothing.
+
+Each is a majority commit, as `acquire` is: a lease is taken, released or taken over only where a
+majority of the active nodes holds the record. A hosted system that must serve both sides of a
+split keeps that state in a register instead, which either side may write and the heal merges by
+(stamp, node id) (see @ref registers "Registers").

@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/contract/in_flight.h"
 #include "dagda/heads/caught_up.h"
 #include "dagda/heads/convergence_demand.h"
 #include "dagda/heads/messages.h"
@@ -72,8 +73,6 @@ struct ExchangeOptions {
   std::chrono::milliseconds caught_up_min_interval{100};
   // dht.metadata_cache: a decoded view is reused this long with no notice (H31).
   std::chrono::milliseconds view_ttl{250};
-  // How often the generation is advertised, beside each acceptance: Macha's heartbeat.
-  std::chrono::milliseconds advert_interval{5000};
   // maintenance.convergence_settle and .convergence_max_delay: after a failed run, when
   // a burst of events has settled, or at the latest, the run is retried.
   std::chrono::milliseconds convergence_settle{1000};
@@ -323,8 +322,7 @@ class Exchange {
 
  private:
   struct PendingCall {
-    std::shared_ptr<std::promise<dannan::net::CallOutcome>> outcome;
-    std::future<dannan::net::CallOutcome> future;
+    std::shared_ptr<contract::CallWait> wait;
     std::shared_ptr<dannan::net::CallHandle> handle;
   };
 
@@ -379,7 +377,6 @@ class Exchange {
   void notify_metadata();
   void observe_roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_roster_mutex);
   void replication_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
-  void advert_loop(std::stop_token stop);
   void absorb_events();
   void note_retry_trigger(dannan::contract::TimePoint now);
   std::optional<dannan::contract::TimePoint> retry_trigger_due() const;
@@ -393,6 +390,8 @@ class Exchange {
   const dannan::status::ScopedLogger _logger;
   Space* _space = nullptr;
   std::atomic_bool _stopping{false};
+  // The calls waited on, which stop() ends.
+  contract::InFlightCalls _calls{"node is stopping; a call to a peer was cancelled"};
 
   std::atomic_uint64_t _remote_generation{0};
   std::atomic_uint64_t _remote_epoch{0};
@@ -412,7 +411,9 @@ class Exchange {
   dannan::contract::Mutex _roster_mutex;
   std::map<NodeId, std::optional<uint64_t>> _peer_write_copies DANNAN_GUARDED_BY(_roster_mutex);
   uint64_t _roster_watch = 0;
-  // The watch's hold on this object, so a change posted as it stops finds nothing.
+  // The space's watch on its committed head, which advertises the generation.
+  uint64_t _moved_watch = 0;
+  // The watches' hold on this object, so a change posted as it stops finds nothing.
   struct RosterHold {
     dannan::contract::Mutex mutex;
     Exchange* exchange DANNAN_GUARDED_BY(mutex) = nullptr;
@@ -470,9 +471,6 @@ class Exchange {
 
   std::unique_ptr<CaughtUpTracker> _caught_up;
   std::jthread _replicator;
-  std::jthread _adverts;
-  std::condition_variable_any _adverts_wake;
-  std::mutex _adverts_wait;
 };
 
 }  // namespace dagda::heads

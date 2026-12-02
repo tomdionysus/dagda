@@ -17,6 +17,7 @@
 
 #include "dagda/contract/stopping.h"
 #include "dagda/store/messages.h"
+#include "dannan/contract/time_wait.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/membership/node_record.h"
@@ -31,7 +32,6 @@ using dannan::membership::NodeRecord;
 using dannan::net::CallOutcome;
 using dannan::net::Message;
 
-constexpr auto call_poll = std::chrono::milliseconds(20);
 // How long a peer's certificate this replica cannot accept is left alone.
 constexpr auto unacceptable_cooldown = std::chrono::seconds(30);
 // The in-flight window of one history push: requests to one peer run in arrival order at
@@ -56,6 +56,62 @@ Exchange::Services resolved(Exchange::Services services) {
   if (services.write_copies_advert.empty()) services.write_copies_advert = default_advert("write-copies", services.space);
   return services;
 }
+
+// Ends a call that moves no byte of its reply for `stall`, read on `time` (Macha's write stall).
+// One TimeWait at a time, armed for the moment the call would have been idle that long; bytes having
+// moved meanwhile, it is armed again for the rest. A route that cannot say how idle its call is is
+// judged by how long the call has taken.
+class StallWatch : public std::enable_shared_from_this<StallWatch> {
+ public:
+  // Stops the watch however the wait for the call ends, a throw included.
+  struct Ending {
+    StallWatch& watch;
+    ~Ending() { watch.stop(); }
+  };
+
+  StallWatch(std::shared_ptr<contract::CallWait> wait, std::shared_ptr<dannan::net::CallHandle> call, const dannan::contract::TimeSource& time,
+             boost::asio::any_io_executor executor, std::chrono::milliseconds stall)
+      : _given(std::move(wait)), _call(std::move(call)), _time(time), _executor(std::move(executor)), _stall(stall), _started(time.now()) {}
+
+  void arm(dannan::contract::TimePoint at) {
+    Lock lock(_mutex);
+    if (_stopped) return;
+    _wait = dannan::contract::TimeWait::start(_executor, _time, at, [self = shared_from_this()] { self->check(); });
+  }
+  void stop() {
+    std::shared_ptr<dannan::contract::TimeWait> wait;
+    {
+      Lock lock(_mutex);
+      _stopped = true;
+      wait = std::move(_wait);
+    }
+    if (wait) wait->cancel();
+  }
+  bool fired() const { return _fired.load(std::memory_order_acquire); }
+
+ private:
+  void check() {
+    if (_given->given()) return;
+    auto quiet = _call->idle_for();
+    if (quiet == std::chrono::milliseconds::max()) quiet = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - _started);
+    if (quiet < _stall) return arm(_time.now() + (_stall - quiet));
+    _fired.store(true, std::memory_order_release);
+    // Given here as well as cancelled: a simulated route's cancel is told only when its world steps.
+    _given->give(dannan::net::CallOutcome{std::nullopt, "peer made no progress on a commit call", {}});
+    _call->cancel();
+  }
+
+  const std::shared_ptr<contract::CallWait> _given;
+  const std::shared_ptr<dannan::net::CallHandle> _call;
+  const dannan::contract::TimeSource& _time;
+  const boost::asio::any_io_executor _executor;
+  const std::chrono::milliseconds _stall;
+  const dannan::contract::TimePoint _started;
+  std::atomic_bool _fired{false};
+  dannan::contract::Mutex _mutex;
+  bool _stopped DANNAN_GUARDED_BY(_mutex) = false;
+  std::shared_ptr<dannan::contract::TimeWait> _wait DANNAN_GUARDED_BY(_mutex);
+};
 
 }  // namespace
 
@@ -149,16 +205,25 @@ void Exchange::attach(Space& space) {
     Lock lock(hold->mutex);
     if (hold->exchange) hold->exchange->observe_roster(change);
   });
+  // The generation is advertised when it moves, and at no other time: an acceptance advertises it
+  // (accepted()), and so does any other move of the committed head (an import that prunes one),
+  // which the space's own watch tells. Dannan's gossip carries the advert; nothing re-sends it.
+  _moved_watch = space.watch(_context.time().executor(), [hold = _roster_hold](HeadMoved) {
+    Lock lock(hold->mutex);
+    if (hold->exchange) hold->exchange->advertise_generation(hold->exchange->_space->replica().generation());
+  });
   _replicator =
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.replicator", stop, [this, stop] { replication_loop(stop); }); });
-  _adverts = std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.adverts", stop, [this, stop] { advert_loop(stop); }); });
 }
 
 void Exchange::stop() {
   _stopping.store(true, std::memory_order_release);
   if (_caught_up) _caught_up->stop();
+  // Every call waited on is answered at once, as stopping: its waiter wakes on that.
+  _calls.stop();
   if (_roster_hold) {
     _context.nodes().unwatch(_roster_watch);
+    if (_space) _space->unwatch(_moved_watch);
     {
       Lock lock(_roster_hold->mutex);
       _roster_hold->exchange = nullptr;
@@ -172,11 +237,6 @@ void Exchange::stop() {
     }
     _owed_changed.notify_all();
     _replicator.join();
-  }
-  if (_adverts.joinable()) {
-    _adverts.request_stop();
-    _adverts_wake.notify_all();
-    _adverts.join();
   }
 }
 
@@ -192,22 +252,20 @@ Exchange::PendingCall Exchange::start_call(const Peer& owner, message::MessageTy
                                            dannan::net::CallWatch watch) {
   if (_stopping.load(std::memory_order_acquire)) throw std::runtime_error("node is stopping; outbound calls are unavailable");
   PendingCall pending;
-  pending.outcome = std::make_shared<std::promise<CallOutcome>>();
-  pending.future = pending.outcome->get_future();
+  pending.wait = std::make_shared<contract::CallWait>();
   pending.handle = _context.routes().call(
       owner, type, std::move(payload), frame, deadline, _context.time().executor(),
-      [outcome = pending.outcome](CallOutcome result) { outcome->set_value(std::move(result)); }, watch);
+      [wait = pending.wait](CallOutcome result) { wait->give(std::move(result)); }, watch);
+  _calls.add(pending.handle, pending.wait);
   return pending;
 }
 
 CallOutcome Exchange::wait_call(PendingCall& pending) {
-  while (pending.future.wait_for(call_poll) != std::future_status::ready) {
-    if (_stopping.load(std::memory_order_acquire)) {
-      pending.handle->cancel();
-      throw std::runtime_error("node is stopping; a call to a peer was cancelled");
-    }
-  }
-  return pending.future.get();
+  // Given by the call's completion, by its deadline, or by a stop at once: the wait polls nothing.
+  auto outcome = pending.wait->wait();
+  _calls.remove(pending.wait);
+  if (!outcome.reply && _stopping.load(std::memory_order_acquire)) throw std::runtime_error(_calls.stopping());
+  return outcome;
 }
 
 CallOutcome Exchange::call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) {
@@ -257,18 +315,13 @@ bool Exchange::stalled(const NodeId& peer) const {
 Message Exchange::commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) {
   if (stalled(owner.id)) throw std::runtime_error("peer stalled on an earlier commit call");
   auto pending = start_call(owner, type, std::move(payload), frame, _options.call_deadline);
-  const auto started = _time.now();
-  while (pending.future.wait_for(call_poll) != std::future_status::ready) {
-    if (_stopping.load(std::memory_order_acquire)) {
-      pending.handle->cancel();
-      throw std::runtime_error("node is stopping; a call to a peer was cancelled");
-    }
-    // A route that cannot say how long it has been idle is judged by how long the call
-    // has taken.
-    auto quiet = pending.handle->idle_for();
-    if (quiet == std::chrono::milliseconds::max()) quiet = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started);
-    if (quiet < _options.write_stall) continue;
-    pending.handle->cancel();
+  // One wait on the space's clock, at the moment the call would have been idle for write_stall,
+  // armed again only when bytes moved meanwhile: nothing polls, and a stepped clock decides it.
+  const auto watch = std::make_shared<StallWatch>(pending.wait, pending.handle, _time, _context.time().executor(), _options.write_stall);
+  watch->arm(_time.now() + _options.write_stall);
+  const StallWatch::Ending ending{*watch};
+  auto outcome = wait_call(pending);
+  if (watch->fired()) {
     {
       Lock lock(_stalled_mutex);
       _stalled_until[owner.id] = _time.now() + _options.dead_after;
@@ -277,7 +330,7 @@ Message Exchange::commit_call(const Peer& owner, message::MessageType type, Byte
                  "; not asked again for " + std::to_string(_options.dead_after.count()) + " ms");
     throw std::runtime_error("peer made no progress on a commit call");
   }
-  return reply_of(pending.future.get());
+  return reply_of(std::move(outcome));
 }
 
 // ---- History ----------------------------------------------------------------
@@ -1157,17 +1210,6 @@ void Exchange::observe_roster(const dannan::RosterChange& change) {
     if (_services.wake) _services.wake();
   }
   if (moved) notify_metadata();
-}
-
-void Exchange::advert_loop(std::stop_token stop) {
-  while (!stop.stop_requested()) {
-    {
-      std::unique_lock lock(_adverts_wait);
-      _adverts_wake.wait_for(lock, stop, _options.advert_interval, [] { return false; });
-    }
-    if (stop.stop_requested()) return;
-    advertise_generation(_space->replica().generation());
-  }
 }
 
 // ---- The replicator ---------------------------------------------------------
