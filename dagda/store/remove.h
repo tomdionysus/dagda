@@ -19,104 +19,98 @@
 #include "dannan/identity/node_id.h"
 #include "dannan/sched/work.h"
 
-// The instant delete (the maintainer, 2026-11-04 night, "Claims and space"): a caller
-// that has observed the claims on some DATA objects asks every node that may
-// hold them to release those claims and drop its copy at once. Safe across a
-// partition because a replica releases only the claims the caller's observed
-// clock dominates (the claims' observed-remove rule, ClaimStore::
-// release_observed) and keeps its copy while any other claim on it remains or
-// its current inventory refers to it. What is kept is named, node by node.
+// The instant delete (the maintainer, 2026-11-04 night, "Claims and space"): a caller that has
+// observed the claims on some DATA objects asks every node that may hold them to release those
+// claims and drop its copy at once. Safe across a partition because a replica releases only the
+// claims the caller's observed clock dominates (the claims' observed-remove rule,
+// ClaimStore::release_observed) and keeps its copy while any other claim on it remains or its
+// current inventory refers to it. What is kept is named, node by node.
 namespace dagda::store {
 
-// What one node did with one object.
+/// What one node did with one object in an instant delete.
 enum class RemoveState : uint8_t {
-  // Its copy was deleted now: no claim on it remained and its inventory did
-  // not refer to it.
+  /// Its copy was deleted now: no claim on it remained and its inventory did not refer to it.
   removed = 0,
-  // It held no copy; the claims the clock dominates were released and none
-  // remains.
+  /// It held no copy; the claims the clock dominates were released and none remains.
   absent = 1,
-  // A claim the caller's clock does not dominate remains (`claims` names
-  // each): the copy stays until the collector releases it against the
-  // owner's head.
+  /// A claim the caller's clock does not dominate remains (RemovedObject::claims names each): the
+  /// copy stays until the collector releases it against the owner's head.
   kept_by_claim = 2,
-  // The node's current inventory refers to it, is incomplete, or has not
-  // been published: the copy stays and the collector decides.
+  /// The node's current inventory refers to it, is incomplete, or has not been published: the copy
+  /// stays and the collector decides.
   kept_referenced = 3,
-  // The node refused the caller's scope and changed nothing.
+  /// The node refused the caller's scope and changed nothing.
   refused = 4,
-  // The node did not answer, or is a member of the object's replication set
-  // that is not present: nothing is known of its copy.
+  /// The node did not answer, or is a member of the object's replication set that is not present:
+  /// nothing is known of its copy.
   unreachable = 5,
 };
+/// The state's name, as Status and logs give it.
 const char* remove_state_name(RemoveState) noexcept;
 
+/// One object's fate on one node.
 struct RemovedObject {
-  ObjectId id{};
-  RemoveState state = RemoveState::unreachable;
-  // For kept_by_claim: the claims that remain, by origin and sequence.
-  std::vector<contract::RetentionDot> claims;
+  ObjectId id{};                                 ///< The object.
+  RemoveState state = RemoveState::unreachable;  ///< What the node did with it.
+  std::vector<contract::RetentionDot> claims;    ///< For kept_by_claim: the claims that remain, by origin and sequence.
 };
 
-// One node's answer. For refused, `why` is the scope source's reason and
-// `scope_generation` the generation of the scope data it read; for
-// unreachable, why no answer came.
+/// One node's answer. For refused, `why` is the scope source's reason and `scope_generation` the
+/// generation of the scope data it read; for unreachable, why no answer came.
 struct NodeRemoval {
-  dannan::identity::NodeId node{};
-  std::vector<RemovedObject> objects;
-  std::string why;
-  uint64_t scope_generation = 0;
+  dannan::identity::NodeId node{};     ///< The node.
+  std::vector<RemovedObject> objects;  ///< One entry per object, in id order.
+  std::string why;                     ///< Why it refused or did not answer; empty otherwise.
+  uint64_t scope_generation = 0;       ///< For refused: the generation of the scope data it read.
+  /// The entry for `id`; null when this node's answer does not name it.
   const RemovedObject* object(const ObjectId& id) const noexcept;
 };
 
-// What an instant delete did, on every node it concerns: every node present
-// (the local one first, then in id order), then the members of an object's
-// replication set that are not present. `finished`: it ran to its end before
-// the deadline; otherwise `why` says what stopped it, and a delete still
-// running may yet land on some nodes (asking again is harmless: the delete is
-// idempotent). Never a bare boolean.
+/// What an instant delete did, on every node it concerns: every node present (the local one first,
+/// then in id order), then the members of an object's replication set that are not present.
+/// `finished`: it ran to its end before the deadline; otherwise `why` says what stopped it, and a
+/// delete still running may yet land on some nodes (asking again is harmless: the delete is
+/// idempotent). Never a bare boolean.
 struct RemoveEvidence {
-  std::vector<ObjectId> sought;
-  bool finished = false;
-  std::string why;
-  std::vector<NodeRemoval> nodes;
+  std::vector<ObjectId> sought;    ///< The objects asked for.
+  bool finished = false;           ///< It ran to its end before the deadline.
+  std::string why;                 ///< What stopped it, or that the deadline passed.
+  std::vector<NodeRemoval> nodes;  ///< Each node's answer.
 
+  /// The answer of `node`; null when the evidence does not name it.
   const NodeRemoval* on(const dannan::identity::NodeId& node) const noexcept;
-  // The object's state on `node`; unreachable when the evidence does not name
-  // the pair.
+  /// The object's state on `node`; unreachable when the evidence does not name the pair.
   RemoveState state(const dannan::identity::NodeId& node, const ObjectId& id) const noexcept;
-  // Copies deleted by this call, over every node.
+  /// Copies deleted by this call, over every node.
   size_t removed() const noexcept;
 };
 
-// A node's answer as its replica gives it: refused (its scope check said no,
-// nothing changed), or one entry per object.
+/// A node's answer as its replica gives it: refused (its scope check said no, nothing changed), or
+/// one entry per object.
 struct ReplicaRemoval {
-  bool refused = false;
-  uint64_t scope_generation = 0;
-  std::string why;
-  std::vector<RemovedObject> objects;
+  bool refused = false;                ///< The scope check said no, and nothing changed.
+  uint64_t scope_generation = 0;       ///< The generation of the scope data the check read.
+  std::string why;                     ///< The scope source's reason, when refused.
+  std::vector<RemovedObject> objects;  ///< One entry per object, when not refused.
 };
 
-// What a replica works on: this node's DATA pool, its claims, the ledger
-// whose published inventory says what the owner's state refers to (none, or
-// none published: every copy is kept), and the cache, whose copy goes with
-// the pool's.
+/// What a replica works on: this node's DATA pool, its claims, the ledger whose published inventory
+/// says what the owner's state refers to (none, or none published: every copy is kept), and the
+/// cache, whose copy goes with the pool's.
 struct RemoveReplica {
-  StoragePool& data;
-  contract::ClaimStore& claims;
-  const contract::ObjectLedger* ledger = nullptr;
-  PersistentBlockCache* cache = nullptr;
+  StoragePool& data;                               ///< This node's DATA pool.
+  contract::ClaimStore& claims;                    ///< Its claims.
+  const contract::ObjectLedger* ledger = nullptr;  ///< Its published inventory; none keeps every copy.
+  PersistentBlockCache* cache = nullptr;           ///< The cache whose copy goes with the pool's; none for no cache.
 };
 
-// The replica's half, after its scope check: under each object's claim guard
-// (StoragePool::claim_locks), releases the DATA claims `observed` dominates,
-// then removes the local copy of each object no claim remains on and a
-// complete published inventory does not refer to; one entry per distinct id,
-// in id order.
-// Idempotent. Waits on the state device (the claims' journal) and the DATA
-// device; the caller holds the device's admission. Thread-safe.
+/// What remove_here() waits on: the state device (the claims' journal) and the DATA device.
 inline constexpr dannan::sched::Waits remove_here_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::data_device;
+/// The replica's half, after its scope check: under each object's claim guard
+/// (StoragePool::claim_locks), releases the DATA claims `observed` dominates, then removes the local
+/// copy of each object no claim remains on and a complete published inventory does not refer to;
+/// one entry per distinct id, in id order. Idempotent. Waits as remove_here_waits says; the caller
+/// holds the device's admission. Thread-safe.
 std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed);
 
 }  // namespace dagda::store
