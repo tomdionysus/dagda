@@ -2,23 +2,42 @@
 
 Last updated: 2026-12-02. `COMPLETED.md` is the record.
 
-## Resume here (handoff, 2026-12-02 midday, for a fresh session after /clear)
+## Resume here (handoff, 2026-12-02 afternoon, for a fresh session after /clear)
 
 Context budget (the maintainer, 2026-12-01): before a session's context passes about 200k tokens, write this
 handoff again and ask the maintainer for a /clear with an interactive question.
 
 The main checkout is on `develop`. Worktrees: `build/wt-lease` (on `feature/lease-release`), and `build/wt-032`, an
-old detached 0.3.2 release checkout that is safe to remove. Every branch is pushed.
+old detached 0.3.2 release checkout that is safe to remove. Nothing runs on the Pis; no claim is held.
 
-**Running when this was written:** `feature/lease-release` at 019cfd5 (no-polls, no-advert-loop and lease-release,
-with develop merged in), a release build and the suite on corvus-venus (`/root/dagda-cu2`), claim "main" on venus.
-Its result is in `build/lease-venus.log` (gtest's summary lines only). First thing: read that log; if the run has
-ended, release the venus claim (`claims_list` shows whether it is still held). If it passed, land the three in
-order onto develop as three squashes: `feature/no-polls`, then `feature/no-advert-loop`, then
-`feature/lease-release`. Each squash is the diff from the one before, and the CHANGELOG entries go under
-"Unreleased (0.6.0)". develop already has docs-backfill, which this run did not include. Merge develop into the
-branch first; the result needs no new gate, because the docs change touched comments only. If it failed, fix it
-test first.
+**1. The lease-release gate hung, in a test.** The venus run of `feature/lease-release` (019cfd5) hung 2h40m in
+`DistributedStore.AReadSaysHowItEnded`: its gate was block-scoped and destroyed right after opening, while a held
+get_object handler still had to reacquire the gate's mutex, so `~Cluster` waited forever to unbind the route
+(backtrace in `build/venus-hang-bt.txt`). Fixed on develop, 552ee56 (the gate outlives the cluster), not pushed.
+Next: merge develop into `feature/lease-release`, rerun the release build and suite on a Pi, then land the three
+squashes as planned (`feature/no-polls`, `feature/no-advert-loop`, `feature/lease-release`; CHANGELOG under
+"Unreleased (0.6.0)"). Other tests in `store_distributed_store_test.cpp` declare their Gate after the Cluster
+(lines about 250, 310, 485, 595, 847-907, 1442-1603, 1752) and carry the same hazard: a sweep to do, finding first.
+
+**2. Ilmarinen's finding: a majority commit is held by a peer that never answers its offer.** Branch
+`feature/majority-offer` (654e291, not pushed): the test `HeadsCaughtUp.AMajorityCommitIsNotHeldByAPeerThatNeverAnswers`
+in `heads_caught_up_test.cpp` fails (c held: 392 s against a 20 s bound; b held lands). Mechanism:
+`Exchange::confirm` (`heads/exchange.cpp:685`) offers to peers one at a time in latency order, and an offer's history
+push uses `call()` with the 5 min call deadline. The branch also watches the history push with `write_stall`, as
+commit calls are; that did not change the result, because the stall watch judges by the route's idleness and a peer
+alive but not answering keeps its route busy. The real fix is a design choice put to the maintainer (offer to all
+peers at once and count the first majority, or bound each offer). Ilmarinen's test
+(`ServeTest.APushIsAcknowledgedWithAnyOneNodeCutOff`) stays skipped until the commit; tell Ilmarinen when it lands.
+Related, not yet fixed: a lease acquire's converged reads (`lease/head_records.cpp:99`, `:135`) survey the peers
+unbounded through `read_group`, so a cut peer holds a lease past its deadline too.
+
+**3. SimStore: a tree-shaped majority space's first commit never answered**, with or without DATA backends, and its
+10 s contract deadline never fired in 600 s of pacing (the test text is in `build/sim_store_majority_split.cpp.txt`).
+A finding about the SimStore pacing or the contract's deadline: to investigate before Ilmarinen relies on it.
+
+**4. Ilmarinen's second note:** after a majority commit, a fresh `caught_up` on another node answers true while that
+node's current view (Heads::lookup at none) does not yet hold the commit; a read at `answer.at` does. To judge: the
+view should follow a fresh true, or the caught-up guide says to read at `at`. Ilmarinen was told it is on the list.
 
 **Waiting on the maintainer:** the annotated tag `0.5.1` on main 9f72886 (hosted CI green there: run 46795064296,
 asan, tsan, docs, check, coverage, release arm64 and x86-64, tidy), then its debs on `libdannan0.13`. Once it is
