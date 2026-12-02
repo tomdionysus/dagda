@@ -27,14 +27,26 @@ the Pis; no claim is held.
   at 4 and 5). The executor-rule case now holds a work guard (an answer crosses the strand before it is posted).
   Both commits gated together on saturn: 1284 ran, 1213 passed, 71 skipped; develop's tree equals the gated one.
 
-**1. Ilmarinen's finding on b2d6ca3 (2026-12-02 evening), to confirm against 006c4e2:**
-`ServeTest.APushIsAcknowledgedWithAnyOneNodeCutOff` (Ilmarinen, `ilmarinen/test/repo_serve_test.cpp`; SimRepositories,
-World seed 23, 3 SimNodes, max_delay_ms 10, keeps_backend, two shard spaces, 20 s deadline). For cut = 0, 1, 2 in
-turn, partition {cut} from the other two, commit one UpdateRef on (cut+1)%3, heal, converge. cut=2 (commit on node
-0, node 1 its only reachable peer; node 2 cut for the first time) ran its commit about 300 s, the call deadline.
-Its shape is finding 1 (maintenance's survey of the cut peer under the mutation lock), not yet proven to be it.
-Ilmarinen re-skipped its test naming b2d6ca3 and waits for a commit to pin: tell it 006c4e2 (or fc97bdc), and if
-the case still hangs there, take its seed and reproduce in SimNodes.
+**1. Finding, proven 2026-12-02 evening, waiting on the maintainer's choice: a message handler waits on the network.**
+Ilmarinen's `ServeTest.APushIsAcknowledgedWithAnyOneNodeCutOff` still fails on fc97bdc (cut=2: commit on node 0 runs
+to the 300 s call deadline; cut 0 and 1 pass; Ilmarinen's suite otherwise 431 ran, 429 passed). Dagda reproduces it:
+`SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (on `feature/convergence-bound`, c-commit after c6ed759;
+seed 23, 3 SimNodes, keeps_backend, maintenance on, cut 0/1/2 in turn on one world). Backtraces on saturn
+(`/root/dagda-060/build-ci/conv-bt.txt`, and a second one minutes later, identical): the SimNodes world's only
+delivery thread is inside a peer's handler, `Spaces::handle` (an incoming history push) -> `Replica::import_history`
+-> `apply_delta` -> `TreeShape::read_spine_node` -> `ControlTreeNodeStore::get` -> `ensure_control_local` ->
+`ControlObjectFetch::pull` -> `call_and_wait`: applying a pushed delta lacks a tree node and fetches it from a peer
+synchronously, in the handler. Under SimNodes nothing is delivered while it waits, so it waits its deadline; on a
+real cluster it holds an io thread, and a cut peer holds it the call deadline. Everything else waits behind it: the
+commit in `confirm`, its offers in `push_history_to_peer`. The heal case
+(`ASplitsTwoWritesConvergeByMaintenance...`) passes but takes 307 s, the same wait. Second, smaller, same law:
+maintenance's `read_group` imports history from every certificate witness (`import_history_from_peer` through the
+unbounded `call()`, `heads/exchange.cpp` read_group's history_sources loop) under the mutation lock; a cut witness
+holds it. Both break `docs/principles-and-laws.md:233` ("no function called from bounded work may hide an unbounded
+subordinate operation"). Proposed (asked of the maintainer): a handler's import reads local tree nodes only and
+refuses a push whose nodes are missing, with a named reason; the pusher already falls back to a full commit
+(`replicate_accepted_head` -> `store_commit_on`); and the witness imports are asked at once, each bounded by
+`survey_call`. Ilmarinen keeps its case skipped until a commit comes.
 
 **2. Lir's convergence bound** is written (`docs/guide/registers.md`, "How soon the nodes converge", and CHANGELOG)
 on `feature/convergence-bound` with the SimNodes heal case; it lands once finding 1 is fixed and the case passes.
@@ -51,7 +63,7 @@ view should follow a fresh true, or the caught-up guide says to read at `at`. **
 into its current view, so a read at none right after sees the commit. Test first, for 0.6.0; Ilmarinen told.
 
 **Pi trees** (scratch, safe to overwrite): jupiter `/root/dagda-health` (develop plus the convergence branch, built);
-saturn `/root/dagda-060` (Dannan 0.13.0 installed in `build-ci/dannan`, fc97bdc built). Both on Dannan
+saturn `/root/dagda-060` (Dannan 0.13.0 installed in `build-ci/dannan`, fc97bdc plus `feature/convergence-bound` built). Both on Dannan
 0.13.0. Shipping with `git archive | tar x` stamps the commit's time: touch the files that changed since the tree's
 last build, or extract with `tar xm`, or ninja skips them.
 
