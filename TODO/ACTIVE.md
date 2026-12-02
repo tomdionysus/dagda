@@ -27,11 +27,16 @@ pushed.
 6. `feature/docs-backfill` (from develop, 4c4a94e): object_id, durability_ticket, remove, spaces, record, codec and
    distributed_store headers documented, on the docs gate, docs clean on saturn. Not yet compiled as a whole
    (comment-only, plus ClaimScope's enum laid out with docs): build it once before squashing. Next headers: repair.
-7. `feature/store-health` (from develop, c63a06d): the pool's `health_changed` signal, `durability_failed()`, the
-   node's `report_store_health()` setting Dannan readiness checks `dagda.data` and `dagda.durability`, test
-   `Node.TheStoresHealthIsADannanReadinessCheckPushedAsThePoolChanges`. **Not yet built**: the first build failed
-   on a shadowed `lock` (fixed in c63a06d); the run was stopped for the context reset. Next: release build and the
-   suite on a Pi; the control store's health is still to add (a full CONTROL store).
+7. `feature/store-health` (from develop): the pool's `health_changed` signal, `durability_failed()`, Dannan
+   readiness checks `dagda.data`, `dagda.durability` and (32dca94) `dagda.control`, degraded while the CONTROL
+   store's last put was refused for room (`LocalStore::space_refused()`, told on both edges). c63a06d passed on
+   saturn (1235 ran, 1164 passed, 71 skipped) but carried a race: a pool report posted while the pool was still being
+   made read `_data`; 32dca94 fixes it (the health hold names which store is open). 32dca94's release build and
+   suite run on venus (`/root/dagda-health`). Tests `Node.TheStoresHealthIsADannanReadinessCheckPushedAsThePoolChanges`,
+   `StoreControlStore.AFullControlStoreTellsItsHealthOnBothEdges`.
+8. `feature/caught-up` 9196cca (Lir's three points, answered 2026-12-02): `HeadsCaughtUp.AStormOfFreshQueriesAsksAPeerAtMostTwice`
+   and `ANodeThatDoesNotHoldTheSpaceAnswersNotFinishedWithAWhy`, stated in `Context::Heads::caught_up`'s doc and the
+   design. Not yet run: build caught-up on a Pi and run `HeadsCaughtUp.*`; the branches after it take it by merge.
 
 **Owed:**
 - Lir: tell it when 0.6.0 has a date (it merges wills only at the tag).
