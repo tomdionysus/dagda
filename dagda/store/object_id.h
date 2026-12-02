@@ -16,16 +16,17 @@
 
 namespace dagda::store {
 
+/// Bytes, Dannan's: an object's plaintext, a payload, a key.
 using Bytes = dannan::identity::Bytes;
 
-// An object's name: the SHA-256 of its plaintext (requirement S1), Dannan's
-// Hash256 byte for byte, so ids, their order and their hex are Macha's.
+/// An object's name: the SHA-256 of its plaintext (requirement S1), Dannan's Hash256 byte for byte,
+/// so ids, their order and their hex are Macha's.
 using ObjectId = dannan::identity::Hash256;
 
-// Waits on nothing; thread-safe.
+/// The id of `plaintext`: its SHA-256. Waits on nothing; thread-safe.
 ObjectId object_id(std::span<const uint8_t> plaintext);
 
-// Sixty-four lowercase hex digits.
+/// The id as sixty-four lowercase hex digits.
 std::string to_string(const ObjectId& id);
 
 }  // namespace dagda::store
