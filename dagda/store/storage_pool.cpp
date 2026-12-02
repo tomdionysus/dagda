@@ -148,6 +148,7 @@ StoragePool::StoragePool(std::filesystem::path state, NodeId node, NodeId epoch,
       _role(options.role),
       _ledger_key(options.ledger_key),
       _lock_root(options.lock_root),
+      _health_changed(options.health_changed),
       _services(std::move(services)),
       _durability_batch_window(options.durability_batch_window),
       _pack_threshold(options.pack_threshold),
@@ -216,6 +217,7 @@ void StoragePool::record_durability_failure(uint64_t domain, uint64_t durable) {
   }
   _services.logger.error("storage durability barrier failed domain=" + std::to_string(domain) + " durable_generation=" + std::to_string(durable) +
                          ": what it had not made durable is never re-derived, only put again");
+  if (_health_changed) _health_changed();
   if (_state.empty()) return;
   try {
     std::filesystem::create_directories(_state);
@@ -224,6 +226,11 @@ void StoragePool::record_durability_failure(uint64_t domain, uint64_t durable) {
     // Held in memory for this process still; a restart without it would trust the cache.
     _services.logger.error("cannot record the durability failure under " + _state.string() + ": " + error.what());
   }
+}
+
+bool StoragePool::durability_failed() const {
+  Lock lock(_domain_mutex);
+  return std::any_of(_durability_failures.begin(), _durability_failures.end(), [&](const DurabilityFailure& failure) { return failure.epoch == _epoch; });
 }
 
 bool StoragePool::issued_past_failure(const DurabilityTicket& ticket) const {
@@ -285,6 +292,7 @@ void StoragePool::deactivate(const std::shared_ptr<Backend>& backend, const std:
   retired.reset();
   if (log) _services.logger.warn("storage backend offline " + path.string() + ": " + reason);
   if (was_online) _services.observations.event({_services.wall.unix_ms(), "backend_offline", {}, {{"path", path.string()}, {"reason", reason}}});
+  if (was_online && _health_changed) _health_changed();
 }
 
 bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
@@ -461,6 +469,7 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
                             " accounting=" + std::string(store->scan_complete() ? "ready" : "reconciling"));
       _services.observations.event(
           {_services.wall.unix_ms(), "backend_online", {{"elapsed_ms", static_cast<uint64_t>(elapsed.count())}}, {{"path", options.path.string()}}});
+      if (_health_changed) _health_changed();
     }
     return true;
   } catch (const std::exception& error) {
@@ -596,6 +605,8 @@ bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, st
       deactivate(backend, store, error.what());
     }
   }
+  // No backend took it: full, or none online.
+  if (_health_changed) _health_changed();
   return false;
 }
 
@@ -642,6 +653,8 @@ std::optional<DurabilityTicket> StoragePool::put_deferred_impl(const ObjectId& i
       deactivate(backend, store, error.what());
     }
   }
+  // No backend took it: full, or none online.
+  if (_health_changed) _health_changed();
   return std::nullopt;
 }
 

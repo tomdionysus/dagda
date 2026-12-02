@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <limits>
 #include <optional>
 
@@ -101,6 +102,32 @@ TEST(StoreControlStore, AControlReserveStopsAWriteBeforeTheDeviceIsFull) {
   const auto bytes = pattern(64 * 1024, 4);
   EXPECT_FALSE(control->put(object_id(bytes), bytes));
   EXPECT_FALSE(control->has(object_id(bytes)));
+}
+
+// A full CONTROL store says so (the store's health, beside the pool's): a put refused for
+// room sets space_refused() and tells health_changed once, a refusal after it tells
+// nothing new, and the next put stored clears it and tells once more. Both edges are
+// pushed; nothing is polled.
+TEST(StoreControlStore, AFullControlStoreTellsItsHealthOnBothEdges) {
+  StoreBed bed;
+  ControlStoreOptions options;
+  options.limit = 256 * 1024;
+  std::atomic<int> told{0};
+  options.health_changed = [&told] { told.fetch_add(1); };
+  auto control = open_control_store(bed.dir.path() / "state", options, bed.key, bed.node_local, bed.services());
+  EXPECT_FALSE(control->space_refused());
+
+  const auto large = pattern(512 * 1024, 5);
+  EXPECT_FALSE(control->put(object_id(large), large));
+  EXPECT_TRUE(control->space_refused());
+  EXPECT_EQ(told.load(), 1);
+  EXPECT_FALSE(control->put(object_id(large), large));
+  EXPECT_EQ(told.load(), 1);
+
+  const auto small = pattern(16 * 1024, 6);
+  ASSERT_TRUE(control->put(object_id(small), small));
+  EXPECT_FALSE(control->space_refused());
+  EXPECT_EQ(told.load(), 2);
 }
 
 }  // namespace

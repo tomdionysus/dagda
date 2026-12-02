@@ -76,6 +76,12 @@ struct StoragePoolOptions {
   // the reason. Never called for a path that is not a directory: a missing one is a
   // disk not mounted, and nothing is made in its place. None: nothing is locked.
   std::function<void(const std::filesystem::path&)> lock_root{};
+  // Told, from any thread and perhaps with the pool's own work under way, that its
+  // health may have changed: a backend came online or went offline, a put found no
+  // backend to take it, or a durability barrier failed. It must not call into the
+  // pool inline: post, and read degraded(), every_backend_online(), used(), limit()
+  // and durability_failed() there. None: nobody is told.
+  std::function<void()> health_changed{};
   // A test's device: called before each barrier's sync, and what it throws
   // fails the barrier as the device would. None in service.
   std::function<void()> before_sync{};
@@ -304,6 +310,9 @@ class StoragePool final : public contract::ObjectStore {
   // should, and says so rather than reporting itself ready (requirements
   // section 7).
   bool degraded() const;
+  // A durability barrier has failed in this process: what it had not made durable is
+  // put again, never re-derived, until a restart clears the device's cache.
+  bool durability_failed() const DANNAN_EXCLUDES(_domain_mutex);
   LocalStoreDiagnostics diagnostics() const;
 
   // Barriers made by the pool's durability domains since construction.
@@ -357,6 +366,7 @@ class StoragePool final : public contract::ObjectStore {
   const domain::Role _role;
   const std::shared_ptr<const domain::StorageKey> _ledger_key;
   const std::function<void(const std::filesystem::path&)> _lock_root;
+  const std::function<void()> _health_changed;
   const LocalStore::Services _services;
   const std::chrono::milliseconds _durability_batch_window;
   const size_t _pack_threshold;

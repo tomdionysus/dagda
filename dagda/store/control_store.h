@@ -9,6 +9,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 #include "dagda/domain/storage_key.h"
@@ -38,6 +39,9 @@ struct ControlStoreOptions {
   // The domain its objects are sealed for; v1 by default. The control store
   // is a member's: it opens what it holds.
   SealingScheme sealing{};
+  // LocalStoreOptions::health_changed: told when a put is refused for room, or the
+  // next is stored after one. None: nobody is told.
+  std::function<void()> health_changed{};
 };
 
 // Where the control store lives under `state`.
