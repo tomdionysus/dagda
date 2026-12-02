@@ -67,6 +67,11 @@ struct ExchangeOptions {
   // long, all at once, so a peer cut off by a split delays the first commit into a new space by
   // this, not by the call deadline. A joiner's survey is not bounded by it.
   std::chrono::milliseconds founding_survey_call{2500};
+  // Any other survey of the peers' heads (read_group: a converged read, maintenance under the
+  // space's mutation lock, a lease acquire's reads): every peer is asked at once and each is
+  // given this long, so a peer cut off by a split holds a survey this long at most. A peer
+  // that misses it is surveyed again on the next pass (the maintainer, 2026-12-02).
+  std::chrono::milliseconds survey_call{2500};
   // A majority commit's offer to one peer (confirm): every peer is offered it at once and each
   // offer is given this long, so a peer that takes it and never answers holds the commit this
   // long at most.
