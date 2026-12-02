@@ -257,6 +257,10 @@ bool Exchange::stalled(const NodeId& peer) const {
 Message Exchange::commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) {
   if (stalled(owner.id)) throw std::runtime_error("peer stalled on an earlier commit call");
   auto pending = start_call(owner, type, std::move(payload), frame, _options.call_deadline);
+  return wait_commit(owner, pending);
+}
+
+Message Exchange::wait_commit(const Peer& owner, PendingCall& pending) {
   const auto started = _time.now();
   while (pending.future.wait_for(call_poll) != std::future_status::ready) {
     if (_stopping.load(std::memory_order_acquire)) {
@@ -436,13 +440,15 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
   if (owner.id == self()) return local.history_contains(target);
   if (!local.history_contains(target) || stalled(owner.id)) return false;
 
+  // Part of a commit's offer, so watched as its commit calls are: a peer cut off costs
+  // write_stall once and is then passed over for dead_after, never the call deadline
+  // (Ilmarinen's finding, 2026-12-02: a majority commit waited on it past its caller's deadline).
   std::map<Hash256, bool> remote_presence;
   const auto remote_has = [&](const Hash256& hash) {
     if (const auto found = remote_presence.find(hash); found != remote_presence.end()) return found->second;
     bool present = false;
     try {
-      const auto reply = reply_of(call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame));
-      present = bool_of(owner, reply);
+      present = bool_of(owner, commit_call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame));
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
@@ -466,6 +472,7 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
 
   while (!stack.empty()) {
     if (pause) pause();
+    if (stalled(owner.id)) return false;
     const auto hash_now = stack.back().hash;
     if (planned.contains(hash_now) || remote_has(hash_now)) {
       active.erase(hash_now);
@@ -514,12 +521,18 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
     auto item = std::move(pending.front());
     pending.pop_front();
     try {
-      return bool_of(owner, reply_of(wait_call(item.call))) || !item.required;
+      return bool_of(owner, wait_commit(owner, item.call)) || !item.required;
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
-      return !item.required;
+      return !item.required && !stalled(owner.id);
     }
+  };
+  // The transfers still in flight are cancelled, not left to run out their deadline.
+  const auto give_up = [&] {
+    for (auto& item : pending)
+      if (item.call.handle) item.call.handle->cancel();
+    return false;
   };
   const auto note_depth = [&] {
     auto peak = _history_peak_in_flight.load(std::memory_order_relaxed);
@@ -537,12 +550,12 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
-      if (required) return false;
+      if (required) return give_up();
     }
-    if (pending.size() == transfer_window && !finish_oldest()) return false;
+    if (pending.size() == transfer_window && !finish_oldest()) return give_up();
   }
   while (!pending.empty())
-    if (!finish_oldest()) return false;
+    if (!finish_oldest()) return give_up();
   return true;
 }
 

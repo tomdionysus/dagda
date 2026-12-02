@@ -351,6 +351,9 @@ class Exchange {
   // A peer's commit call, waited for while it makes progress. Throws when the peer is
   // stalled or stalls.
   dannan::net::Message commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) DANNAN_EXCLUDES(_stalled_mutex);
+  // A commit call already started, waited for as commit_call waits: a peer quiet for
+  // write_stall is cancelled, marked stalled for dead_after, and the wait throws.
+  dannan::net::Message wait_commit(const Peer& owner, PendingCall& pending) DANNAN_EXCLUDES(_stalled_mutex);
   bool store_commit_on(const Peer& owner, const HistoryEntry& compact, const Record& record, FrameType frame, const TreePause& pause);
   bool accept_commit_on(const Peer& owner, const Acceptance& acceptance, FrameType frame);
   // Every head the `nodes` hold. With `bound`, every peer is asked at once and given that long;
