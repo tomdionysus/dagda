@@ -87,6 +87,16 @@ int64_t unix_ms_of(std::filesystem::file_time_type time) {
 
 }  // namespace
 
+void check_pack_options(size_t pack_threshold, size_t pack_target_size) {
+  if ((pack_threshold == 0) != (pack_target_size == 0)) throw std::invalid_argument("pack threshold and target size must both be zero or non-zero");
+  if (pack_threshold && pack_target_size < pack_threshold) throw std::invalid_argument("pack target size must be >= pack threshold");
+  // A record's payload is its object's size, so a packed object past the limit
+  // would be written and then read back as damage.
+  if (pack_threshold > local_format::pack_payload_safety_limit)
+    throw std::invalid_argument("pack threshold " + std::to_string(pack_threshold) + " is past the pack payload limit of " +
+                                std::to_string(local_format::pack_payload_safety_limit) + " bytes (local_format.h)");
+}
+
 LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, std::shared_ptr<const domain::StorageKey> key, Services services,
                        LocalStoreMode mode, std::shared_ptr<DurabilityDomain> durability_domain, LocalStoreFiles& files)
     : _root(std::move(root)),
@@ -115,8 +125,7 @@ LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, st
     throw std::invalid_argument(
         "a held ledger is sealed under the node-local key (LocalStoreOptions::ledger_key): a node without custody has none and cannot keep one");
   if (!_limit) throw std::invalid_argument("local store limit must be non-zero");
-  if ((_pack_threshold == 0) != (_pack_target_size == 0)) throw std::invalid_argument("pack threshold and target size must both be zero or non-zero");
-  if (_pack_threshold && _pack_target_size < _pack_threshold) throw std::invalid_argument("pack target size must be >= pack threshold");
+  check_pack_options(_pack_threshold, _pack_target_size);
 
   std::filesystem::create_directories(_objects);
   std::filesystem::create_directories(_packs);

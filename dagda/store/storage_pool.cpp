@@ -157,6 +157,9 @@ StoragePool::StoragePool(std::filesystem::path state, NodeId node, NodeId epoch,
       _service_monitor(_services.logger.child("pressure"), options.service_thresholds),
       _before_sync(options.before_sync) {
   if (_role == domain::Role::member && !_key) throw std::invalid_argument("storage pool needs a storage key");
+  // Refused here, not only by each backend's store: a backend that fails to
+  // open is taken offline, and the node would start with none.
+  check_pack_options(_pack_threshold, _pack_target_size);
   if (!_ledger_key)
     throw std::invalid_argument(
         "a pool's held ledgers are sealed under the node-local key (StoragePoolOptions::ledger_key): a node without custody cannot run a store");

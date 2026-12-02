@@ -15,10 +15,12 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <random>
 #include <set>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -232,6 +234,72 @@ TEST(LedgerAvailability, TheSurveyKeepsWhoHoldsWhatThisNodeLacks) {
   EXPECT_EQ(diffs[0].holds, holding(first));
   EXPECT_FALSE(diffs[1].answered);
   EXPECT_TRUE(diffs[1].holds.empty());
+}
+
+// A peer's trie that also claims `_claimed` in every records answer, in id
+// order, whatever prefix was asked.
+class ClaimingSource final : public TrieSource {
+ public:
+  ClaimingSource(ObjectTrie::Snapshot trie, ObjectId claimed) : _inner(std::move(trie)), _claimed(claimed) {}
+  ObjectTrie::Summary root() override { return _inner.root(); }
+  std::vector<ObjectTrie::Children> children(std::span<const ObjectTrie::Prefix> p) override { return _inner.children(p); }
+  std::vector<std::vector<ObjectTrie::Record>> records(std::span<const ObjectTrie::Prefix> p) override {
+    auto answers = _inner.records(p);
+    for (auto& records : answers) {
+      const auto at = std::lower_bound(records.begin(), records.end(), _claimed, [](const ObjectTrie::Record& r, const ObjectId& id) { return r.first < id; });
+      if (at == records.end() || at->first != _claimed) records.insert(at, ObjectTrie::Record{_claimed, Bytes{}});
+    }
+    return answers;
+  }
+
+ private:
+  SnapshotSource _inner;
+  const ObjectId _claimed;
+};
+
+// A peer claiming to hold an id outside the prefix it was asked about cannot
+// hide that id from repair: the diff with it fails, it counts as a peer that
+// could not answer, and the id is unknown, never held.
+TEST(LedgerAvailability, APeerClaimingAnIdOutsideThePrefixAskedHasNotAnswered) {
+  std::set<ObjectId> referenced;
+  for (uint32_t i = 0; i < 600; ++i) referenced.insert(numbered_id(i * 7919));
+  // Referenced, held by nobody, and under no prefix the diff reads.
+  const auto claimed = numbered_id(0xfffffff3);
+  referenced.insert(claimed);
+  std::set<ObjectId> mine;
+  size_t i = 0;
+  for (const auto& id : referenced)
+    if (id != claimed && i++ % 3 != 0) mine.insert(id);
+  std::set<ObjectId> theirs = mine;
+  theirs.insert(numbered_id(5));
+  std::vector<ObjectId> missing_here;
+  for (const auto& id : referenced)
+    if (!mine.contains(id)) missing_here.push_back(id);
+
+  dannan::test::TempDir dir;
+  auto here_trie = held_trie(dir.path() / "here", mine);
+  const auto here = std::make_shared<const TrieUnion>(std::vector{here_trie->snapshot()});
+  auto peer_trie = held_trie(dir.path() / "peer", theirs);
+  const std::vector<ObjectId> referenced_list(referenced.begin(), referenced.end());
+  std::vector<PeerDiff> diffs;
+
+  // Honest, the peer leaves it unavailable.
+  SnapshotSource honest(peer_trie->snapshot());
+  std::vector<TrieSource*> peers{&honest};
+  const auto truthful = survey_by_diff(here, missing_here, contract::IdLookup(referenced_list), peers, diffs);
+  ASSERT_TRUE(diffs[0].answered);
+  EXPECT_TRUE(truthful.is_unavailable(claimed));
+
+  ClaimingSource lying(peer_trie->snapshot(), claimed);
+  std::vector<TrieSource*> liars{&lying};
+  const auto survey = survey_by_diff(here, missing_here, contract::IdLookup(referenced_list), liars, diffs);
+  ASSERT_EQ(diffs.size(), 1u);
+  EXPECT_FALSE(diffs[0].answered);
+  EXPECT_NE(diffs[0].why.find("outside the prefix"), std::string::npos) << diffs[0].why;
+  EXPECT_TRUE(diffs[0].holds.empty());
+  EXPECT_EQ(survey.peers_failed, 1u);
+  EXPECT_TRUE(survey.is_unknown(claimed));
+  EXPECT_EQ(survey.unknown, missing_here);
 }
 
 // Macha: test_what_this_node_lacks_is_the_referenced_set_less_every_disk.

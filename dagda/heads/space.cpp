@@ -403,7 +403,7 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
     if (_spec.tree && !parent_fields.root) throw std::logic_error("metadata head carries no namespace tree");
     const auto reader = _services.read_nodes();
     const auto nodes = _services.commit_nodes();
-    const MutationContext context{current, parent_state, parent_fields, *dot, identity, *reader, *nodes, wall_ns(*_services.wall), pause};
+    const MutationContext context{current, parent_state, parent_fields, *dot, identity, *reader, *nodes, wall_ns(*_services.wall), pause, _services.self};
     const auto mutation = make(parent_state);
     mutation->edit(context);
     const auto edited = _spec.codec->head_fields(mutation->state());

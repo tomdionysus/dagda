@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <random>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -52,6 +53,31 @@ TEST(LeaseFence, AMergedTakeoverRaisesTheFloor) {
   // Observing an older record lowers nothing.
   fence.observe("sweep", Lease{node_of(1), 1, 100});
   EXPECT_EQ(fence.highest("sweep"), 2u);
+}
+
+// Names can come from peers, so the fence keeps a bounded number: past the
+// bound the least recently admitted or observed name goes, and is then known
+// as nothing is (the audit, D9).
+TEST(LeaseFence, PastItsBoundTheLeastRecentlySeenNameIsForgotten) {
+  EXPECT_GE(EpochFenceOptions{}.max_names, 65536u);
+  EpochFence fence(EpochFenceOptions{3});
+  EXPECT_TRUE(fence.admit("a", 5).admitted);
+  fence.observe("b", Lease{node_of(1), 6, 100});
+  EXPECT_TRUE(fence.admit("c", 7).admitted);
+  // "a" seen again: "b" is now the oldest.
+  EXPECT_TRUE(fence.admit("a", 5).admitted);
+  EXPECT_TRUE(fence.admit("d", 8).admitted);
+  EXPECT_EQ(fence.size(), 3u);
+  EXPECT_FALSE(fence.highest("b").has_value());
+  EXPECT_EQ(fence.highest("a"), 5u);
+  EXPECT_EQ(fence.highest("c"), 7u);
+  EXPECT_EQ(fence.highest("d"), 8u);
+  // The floors kept still refuse.
+  EXPECT_FALSE(fence.admit("a", 4).admitted);
+  fence.observe("e", Lease{node_of(1), 9, 100});
+  EXPECT_EQ(fence.size(), 3u);
+  EXPECT_FALSE(fence.highest("c").has_value());
+  EXPECT_THROW(EpochFence(EpochFenceOptions{0}), std::invalid_argument);
 }
 
 TEST(LeaseFence, ThePureCheckAgainstARecord) {

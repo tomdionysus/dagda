@@ -93,9 +93,11 @@ struct PeerHolds {
 // answering peer holds of it is available. The rest is unavailable when every
 // peer answered and unknown otherwise. `peers` gets one entry per source, in
 // order; a source that fails is not asked again in this survey. `pause`, if
-// given, is called between rounds.
+// given, is called between rounds. `diff` bounds each peer's diff: a peer past
+// its budget, or answering outside what was asked, fails as one that could not answer.
 AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, const std::vector<ObjectId>& missing_here, const contract::IdLookup& referenced,
-                                  std::span<TrieSource* const> sources, std::vector<PeerDiff>& peers, const std::function<void()>& pause = {});
+                                  std::span<TrieSource* const> sources, std::vector<PeerDiff>& peers, const std::function<void()>& pause = {},
+                                  const TrieDiffOptions& diff = {});
 
 // For a survey some peer could not finish: what `last` found held by no
 // reachable node stays so in `next`, less what this node now holds, and is no

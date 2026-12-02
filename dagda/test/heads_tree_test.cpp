@@ -954,5 +954,149 @@ TEST(HeadsTree, APauseThatStopsPassesThroughEveryLongWalk) {
   EXPECT_EQ(pauses, entries.size() - 1);
 }
 
+// Child-sequence nodes in the neutral form, as a peer may write them.
+Bytes child_leaf_node(size_t records, uint8_t seed) {
+  dannan::net::Writer writer;
+  writer.raw(test::neutral_form().child_leaf_magic);
+  writer.u32(static_cast<uint32_t>(records));
+  for (size_t i = 0; i < records; ++i) writer.raw(Bytes(test::neutral_ref_bytes, static_cast<uint8_t>(seed + i)));
+  return writer.take();
+}
+
+Bytes child_branch_node(uint8_t level, const std::vector<ObjectId>& children) {
+  dannan::net::Writer writer;
+  writer.raw(test::neutral_form().child_branch_magic);
+  writer.u8(level);
+  writer.u32(static_cast<uint32_t>(children.size()));
+  for (const auto& child : children) {
+    writer.fixed(child.bytes);
+    writer.u64(1);
+  }
+  return writer.take();
+}
+
+// Every node a read asks for.
+class Asking final : public TreeNodeStore {
+ public:
+  explicit Asking(const MemoryTreeNodeStore& inner) : _inner(inner) {}
+  ObjectId put(std::span<const uint8_t>) override { throw std::logic_error("read only"); }
+  std::optional<Bytes> get(const ObjectId& id) const override {
+    asked.push_back(id);
+    return _inner.get(id);
+  }
+  mutable std::vector<ObjectId> asked;
+
+ private:
+  const MemoryTreeNodeStore& _inner;
+};
+
+// A child sequence is read no further than the records its value expects: a peer's
+// sequence longer than that is a decode error, and the nodes past the bound are never
+// fetched, so no sequence can be made to exhaust a reader's memory.
+TEST(HeadsTree, AChildSequenceIsReadNoFurtherThanItsCount) {
+  const auto form = test::neutral_form();
+  MemoryTreeNodeStore store;
+  const auto first = store.put(child_leaf_node(3, 1));
+  const auto second = store.put(child_leaf_node(2, 10));
+  const auto third = store.put(child_leaf_node(2, 20));
+  const auto root = store.put(child_branch_node(1, {first, second, third}));
+
+  Asking asking(store);
+  const TreeChildReader reader(asking, form);
+  Bytes whole;
+  reader.read(root, whole, 7);
+  EXPECT_EQ(whole.size(), 7 * test::neutral_ref_bytes);
+  Bytes all;
+  reader.read(root, all);
+  EXPECT_EQ(all, whole);
+
+  // Four expected: the second leaf passes the bound and the third is never asked for.
+  asking.asked.clear();
+  Bytes bounded;
+  EXPECT_THROW(reader.read(root, bounded, 4), DecodeError);
+  EXPECT_EQ(std::count(asking.asked.begin(), asking.asked.end(), third), 0);
+  EXPECT_LE(bounded.size(), 4 * test::neutral_ref_bytes);
+  // A single leaf longer than its bound is refused before it is copied.
+  Bytes leaf;
+  EXPECT_THROW(reader.read(first, leaf, 2), DecodeError);
+  EXPECT_TRUE(leaf.empty());
+}
+
+// A child node's level is below its parent's: one at its parent's level or above is a
+// decode error, so a peer's node naming itself, or a chain of any depth, cannot exhaust
+// the stack of a reader, a census or the collector.
+TEST(HeadsTree, AChildNodeNotBelowItsParentIsRefused) {
+  const auto form = test::neutral_form();
+  const auto tree = neutral_tree();
+  MemoryTreeNodeStore store;
+  const auto leaf = store.put(child_leaf_node(2, 1));
+
+  // Level 1 under level 1: the records add up, the levels do not.
+  const auto lower = store.put(child_branch_node(1, {leaf}));
+  const auto same = store.put(child_branch_node(1, {lower}));
+  // Level 2 under level 1.
+  const auto higher = store.put(child_branch_node(2, {leaf}));
+  const auto under_higher = store.put(child_branch_node(1, {higher}));
+  // A branch at level 0, which only a leaf stands at.
+  const auto zero = store.put(child_branch_node(0, {leaf}));
+  // A node that names itself.
+  ObjectId cycle{};
+  cycle.bytes[0] = 0xc7;
+  store.put_at(cycle, child_branch_node(5, {cycle}));
+
+  const TreeChildReader reader(store, form);
+  Bytes fine;
+  reader.read(lower, fine, 2);
+  EXPECT_EQ(fine.size(), 2 * test::neutral_ref_bytes);
+  for (const auto& root : {same, under_higher, zero, cycle}) {
+    Bytes out;
+    EXPECT_THROW(reader.read(root, out, 2), DecodeError);
+    Bytes unbounded;
+    EXPECT_THROW(reader.read(root, unbounded), DecodeError);
+  }
+
+  // The census and the collector walk the same sequences and refuse them too.
+  NeutralItem item;
+  for (uint32_t i = 0; i < 12; ++i) {
+    NeutralRef ref;
+    ref.span = i + 1;
+    ref.id = fake_object(i);
+    item.refs.push_back(ref);
+  }
+  NeutralEntries entries;
+  entries["k"] = item;
+  MemoryTreeNodeStore built;
+  const auto root = tree.build(entries, built);
+  const auto references = tree.references(item);
+  // The sequence's root is the last node it puts.
+  ASSERT_FALSE(references.children.empty());
+  const auto sequence = references.children.back();
+  built.put_at(sequence, child_branch_node(3, {sequence}));
+  EXPECT_THROW((void)tree.stats(root, built), DecodeError);
+  std::vector<ObjectId> nodes;
+  EXPECT_THROW(tree.collect_nodes(root, built, nodes), DecodeError);
+  EXPECT_THROW((void)tree.read(root, built), DecodeError);
+}
+
+// The longest key is the writer's bound as it is the reader's: a key past it is refused
+// at the write, never made into a tree no reader opens.
+TEST(HeadsTree, AKeyPastTheBoundIsRefusedWriting) {
+  TreeLimits limits;
+  limits.key_max_bytes = 16;
+  const auto tree = neutral_tree(limits);
+  MemoryTreeNodeStore store;
+  NeutralEntries entries;
+  entries[std::string(16, 'k')] = make_item(1, 1);
+  const auto root = tree.build(entries, store);
+  EXPECT_EQ(tree.read(root, store), entries);
+
+  NeutralEntries over = entries;
+  over[std::string(17, 'k')] = make_item(2, 1);
+  EXPECT_THROW((void)tree.build(over, store), std::invalid_argument);
+  NeutralTree::Changes changes;
+  changes[std::string(17, 'k')] = make_item(2, 1);
+  EXPECT_THROW((void)tree.update(root, store, changes), std::invalid_argument);
+}
+
 }  // namespace
 }  // namespace dagda::heads
