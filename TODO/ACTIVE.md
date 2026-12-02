@@ -43,18 +43,20 @@ commit in `confirm`, its offers in `push_history_to_peer`. The heal case
 maintenance's `read_group` imports history from every certificate witness (`import_history_from_peer` through the
 unbounded `call()`, `heads/exchange.cpp` read_group's history_sources loop) under the mutation lock; a cut witness
 holds it. Both break `docs/principles-and-laws.md:233` ("no function called from bounded work may hide an unbounded
-subordinate operation"). Proposed (asked of the maintainer): a handler's import reads local tree nodes only and
-refuses a push whose nodes are missing, with a named reason; the pusher already falls back to a full commit
-(`replicate_accepted_head` -> `store_commit_on`); and the witness imports are asked at once, each bounded by
-`survey_call`. Ilmarinen keeps its case skipped until a commit comes.
+subordinate operation"). **The maintainer's decision (2026-12-02 evening): bound the fetch at 2.5 s** (not
+refuse-and-fall-back): the handler's tree-node fetch waits at most 2.5 s. The witness imports to be bounded the same
+way, asked at once (the survey's decision covers them). Test first: the SimStore case above, and the heal case's
+307 s must drop. Ilmarinen keeps its case skipped until a commit comes.
 
 **1b. Finding (Ilmarinen's live cluster on fc97bdc, 2026-12-02; confirmed by reading, not yet by test): a node
 that hears none of its peers answers caught up once they leave the roster.** `CaughtUpTracker::roster()`
 (`heads/caught_up.cpp:126`) erases a peer on `RosterChange::left` from `_peers` and from every pending query's
 holders, so after `dead_after` the holders are counted from the live roster, not the space's holders: with both
 peers gone, `decide(0, 0, ...)` is true (majority: 2*(0+1) > 0+1). Ilmarinen's design 4.5 rests on the opposite: a
-node cut off from the majority must not serve a fetch that could miss an acknowledged push. To decide with the
-maintainer: holders counted from the space's own record of who holds it (the certificate witnesses, or the members
+node cut off from the majority must not serve a fetch that could miss an acknowledged push. **ON HOLD (the maintainer,
+2026-12-02 evening):** the maintainer told Ilmarinen every write is accepted even on a lone node, which may reverse
+Ilmarinen's need; wait for Ilmarinen to confirm the shape, then check with the maintainer before building. The
+candidate: holders counted from the space's own record of who holds it (the certificate witnesses, or the members
 that ever answered), a holder that left counting as unheard. Test first in SimNodes: three nodes, a space on all,
 stop two, step past dead_after, fresh caught_up on the third must be false. Ilmarinen adds a skipped test of the
 same shape on feature/repo-store.
