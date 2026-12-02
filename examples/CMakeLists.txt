@@ -9,7 +9,7 @@
 # Each is a GoogleTest program on the installed fixtures (dagda::test_fixtures), as a hosted
 # system's own tests would be, and exits 0 only when what it shows happened.
 
-set(DAGDA_EXAMPLES registers leases fenced_write simulated)
+set(DAGDA_EXAMPLES registers leases fenced_write simulated caught_up)
 foreach(example ${DAGDA_EXAMPLES})
   add_executable(example_${example} ${example}.cpp)
   target_link_libraries(example_${example} PRIVATE dagda dagda_test_fixtures GTest::gtest_main dagda_warnings)

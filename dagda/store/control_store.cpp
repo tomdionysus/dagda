@@ -27,6 +27,7 @@ std::unique_ptr<LocalStore> open_control_store(const std::filesystem::path& stat
   local.ledger_cache_bytes = static_cast<size_t>(ledger_cache_bytes);
   local.ledger_key = std::move(ledger_key);
   local.sealing = options.sealing;
+  local.health_changed = options.health_changed;
   return std::make_unique<LocalStore>(control_store_path(state, options), local, std::move(key), std::move(services), LocalStoreMode::authoritative);
 }
 

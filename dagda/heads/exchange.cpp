@@ -120,6 +120,31 @@ void Exchange::attach(Space& space) {
     Lock lock(_roster_hold->mutex);
     _roster_hold->exchange = this;
   }
+  _caught_up = std::make_unique<CaughtUpTracker>(CaughtUpTracker::Services{
+      .context = _context,
+      .space = space,
+      .time = _time,
+      .ask =
+          [this](const NodeRecord& peer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CallOutcome)> done) {
+            return _context.routes().call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, deadline, std::move(executor), std::move(done),
+                                          {});
+          },
+      .heads_of =
+          [numbers = _options.numbers](const Message& reply) {
+            if (reply.type != numbers.heads_reply) throw std::runtime_error("not a heads reply");
+            return decode_acceptance_set(reply.payload);
+          },
+      .not_open =
+          [](const Message& reply) {
+            const auto refusal = dannan::net::refusal_of(reply);
+            return refusal && refusal->code == "space_not_open";
+          },
+      .generation_advert = _services.generation_advert,
+      .call_deadline = _options.caught_up_call,
+      .min_interval = _options.caught_up_min_interval,
+      .retry_first = std::chrono::milliseconds(1000),
+      .retry_most = std::chrono::milliseconds(30000),
+  });
   _roster_watch = nodes.watch(boost::asio::make_strand(_context.time().executor()), [hold = _roster_hold](dannan::RosterChange change) {
     Lock lock(hold->mutex);
     if (hold->exchange) hold->exchange->observe_roster(change);
@@ -131,6 +156,7 @@ void Exchange::attach(Space& space) {
 
 void Exchange::stop() {
   _stopping.store(true, std::memory_order_release);
+  if (_caught_up) _caught_up->stop();
   if (_roster_hold) {
     _context.nodes().unwatch(_roster_watch);
     {
@@ -683,19 +709,35 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
 
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
-std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame) {
+std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
+                                                                                     std::optional<std::chrono::milliseconds> bound) {
   std::vector<std::pair<Peer, Acceptance>> out;
+  const auto take = [&](const Peer& owner, CallOutcome outcome) {
+    const auto reply = reply_of(std::move(outcome));
+    if (reply.type != _options.numbers.heads_reply) return;
+    for (auto& head : decode_acceptance_set(reply.payload)) out.emplace_back(owner, std::move(head));
+  };
+  // Bounded: every peer asked at once, each given `bound`, so a peer cut off costs the survey that
+  // long at most rather than the call deadline each, one after another.
+  std::vector<std::pair<Peer, PendingCall>> asked;
   for (const auto& owner : nodes) {
     try {
-      std::vector<Acceptance> heads;
       if (owner.id == self()) {
-        heads = certificates();
+        for (auto& head : certificates()) out.emplace_back(owner, std::move(head));
+      } else if (bound) {
+        asked.emplace_back(owner, start_call(owner, _options.numbers.get_heads, addressed({}), frame, *bound, {}));
       } else {
-        const auto reply = reply_of(call(owner, _options.numbers.get_heads, addressed({}), frame));
-        if (reply.type != _options.numbers.heads_reply) continue;
-        heads = decode_acceptance_set(reply.payload);
+        take(owner, call(owner, _options.numbers.get_heads, addressed({}), frame));
       }
-      for (auto& head : heads) out.emplace_back(owner, std::move(head));
+    } catch (const MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception& error) {
+      _logger.debug("metadata head survey " + owner.host + ": " + error.what());
+    }
+  }
+  for (auto& [owner, pending] : asked) {
+    try {
+      take(owner, wait_call(pending));
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -979,8 +1021,14 @@ Record Exchange::discover_or_form(const TreePause& pause) {
   const auto active = _context.nodes().active();
   if (_options.joiner && active.size() == 1) throw HeadsNotReady("metadata replica set forming: waiting for bootstrap peer");
 
-  // Import any post-genesis accepted commit, and siblings, through the ordinary path.
-  for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control))
+  // Import any post-genesis accepted commit, and siblings, through the ordinary path. A founder
+  // asks each peer for founding_survey_call at most: a peer cut off by a split stays active
+  // until dead_after, and the first commit into a new space must not wait it out. It may found
+  // without a slow peer's answer because every founder builds the one founding commit, so the
+  // two converge (R3); a joiner waits for its complete survey below, which keeps it from forming
+  // a space that exists elsewhere.
+  const auto bound = _options.joiner ? std::nullopt : std::optional<std::chrono::milliseconds>(_options.founding_survey_call);
+  for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control, bound))
     if (acceptance.generation > 1) return read_group(active, FrameType::control, pause);
 
   if (_options.joiner) {
@@ -1053,7 +1101,8 @@ void Exchange::raise_remote(uint64_t generation) noexcept {
   }
 }
 
-void Exchange::note_notice(uint64_t generation) {
+void Exchange::note_notice(const NodeId& peer, uint64_t generation) {
+  if (_caught_up) _caught_up->peer_moved(peer);
   auto current = _remote_generation.load(std::memory_order_relaxed);
   while (current < generation && !_remote_generation.compare_exchange_weak(current, generation)) {
   }
@@ -1083,6 +1132,7 @@ std::optional<std::string> Exchange::scope_refusal(const NodeId& writer) const {
 }
 
 void Exchange::observe_roster(const dannan::RosterChange& change) {
+  if (_caught_up) _caught_up->roster(change);
   if (change.kind == dannan::RosterChange::Kind::left || change.node.id == self()) return;
   bool moved = false;
   if (const auto generation = change.node.advert_u64(_services.generation_advert)) {

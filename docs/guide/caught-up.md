@@ -1,0 +1,80 @@
+# Caught up {#caught_up}
+
+A node holding a head space can be behind its peers: it has just started, it was cut off, or a
+peer committed a moment ago and the commit has not arrived yet. Most reads do not mind. Some do:
+a sign-in that must not accept a revoked session, a uniqueness check before allocating a number,
+a fetch that must see the push a client made through another node. The caught-up signal says,
+per space, whether this node holds everything its peers hold.
+
+## What caught up means
+
+A node is caught up in a space when its committed head covers the heads of its peers that hold
+the space. A peer's head is covered when it is the committed head, an ancestor of it, or a head
+held here whose clock the committed head's clock covers: every mutation it holds is in the
+committed head too.
+
+Which peers count:
+
+- **Only holders.** A peer that has not opened the space answers that it is not open there. It is
+  not compared and holds nothing back.
+- **A majority space** (`SpaceSpec::majority`) is caught up when this node and the holders it
+  covers are a majority of the active holders, this node counted. A holder cut off by a split
+  counts against, so the majority side answers as soon as its peers do, and a minority side
+  answers false.
+- **Any other space** is caught up only when it covers every active holder. A holder that does not
+  answer holds the answer back until it answers or leaves the active set (Dannan's `dead_after`).
+- **No holder at all**: caught up, with `peers_compared` zero. There is no separate "alone"
+  value: a host acts on `caught_up` only, and the count is there for Status and audit.
+
+A node-local space has no peers and is always caught up.
+
+## The answer
+
+`dagda::CaughtUp` is evidence, not a boolean:
+
+- `caught_up`, what a host acts on;
+- `peers_compared`, how many holders were compared;
+- `behind`, each peer head this node does not cover, by peer;
+- `unheard`, the holders that did not answer;
+- `at`, the committed head compared.
+
+## Watching
+
+`Context::Heads::watch_caught_up` posts where the space stands once its holders have been asked,
+then each time `caught_up` changes, in either direction. Readiness follows it: an endpoint that
+must not serve a lagging view goes unready when the space falls behind and ready again when it
+catches up.
+
+@snippet caught_up.cpp watch
+
+## Asking
+
+`Context::Heads::caught_up` answers once, by a deadline, in one of two ways.
+
+- **`Freshness::table`** answers from what the peers last reported. Only a peer marked stale since
+  is asked again, so while a watch stands and nothing has moved it answers at once with no
+  network at all. It can miss a commit a peer made a moment ago, whose notice is still on its way.
+- **`Freshness::fresh`** asks every holder at the call. It promises read after write across nodes:
+  any head a majority of the holders accepted before the call is covered here, or the answer is
+  false at the deadline. It waits, by its deadline, for this node to catch up. It costs one round
+  trip to the holders, as the write's own acknowledgement does. Use it at the start of an
+  operation that must see another node's write: a fetch after a push, an allocation after another
+  node's.
+
+@snippet caught_up.cpp fresh
+
+## What it costs
+
+The signal is built from traffic that already flows, and nothing runs for a space nobody watches
+or asks about.
+
+- A table of the heads each holder last reported is kept only while a watch stands or a query is
+  waiting. It is compared with the committed head locally, so this node's own head moving costs no
+  network.
+- A peer is asked again only when an event says it moved: its notice, its generation advert
+  changing (which catches a dropped notice), or its joining. That is one asynchronous call to that
+  one peer, never to every peer. At most one is in flight per peer, notices arriving meanwhile
+  cause one more, and a peer is asked at most once per `ExchangeOptions::caught_up_min_interval`
+  (100 ms) on its notices.
+- No thread blocks and nothing polls. The only timer that runs without an event is the retry of a
+  holder that did not answer, on a doubling backoff from one second to thirty.

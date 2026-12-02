@@ -87,6 +87,16 @@ int64_t unix_ms_of(std::filesystem::file_time_type time) {
 
 }  // namespace
 
+void check_pack_options(size_t pack_threshold, size_t pack_target_size) {
+  if ((pack_threshold == 0) != (pack_target_size == 0)) throw std::invalid_argument("pack threshold and target size must both be zero or non-zero");
+  if (pack_threshold && pack_target_size < pack_threshold) throw std::invalid_argument("pack target size must be >= pack threshold");
+  // A record's payload is its object's size, so a packed object past the limit
+  // would be written and then read back as damage.
+  if (pack_threshold > local_format::pack_payload_safety_limit)
+    throw std::invalid_argument("pack threshold " + std::to_string(pack_threshold) + " is past the pack payload limit of " +
+                                std::to_string(local_format::pack_payload_safety_limit) + " bytes (local_format.h)");
+}
+
 LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, std::shared_ptr<const domain::StorageKey> key, Services services,
                        LocalStoreMode mode, std::shared_ptr<DurabilityDomain> durability_domain, LocalStoreFiles& files)
     : _root(std::move(root)),
@@ -108,14 +118,14 @@ LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, st
       _buffers(std::move(services.buffers)),
       _files(files),
       _after_pack_append(std::move(options.after_pack_append)),
+      _health_changed(std::move(options.health_changed)),
       _durability_domain(std::move(durability_domain)) {
   if (_role == domain::Role::member && !_key) throw std::invalid_argument("local store needs a storage key");
   if (!options.ledger_dir.empty() && !options.ledger_key)
     throw std::invalid_argument(
         "a held ledger is sealed under the node-local key (LocalStoreOptions::ledger_key): a node without custody has none and cannot keep one");
   if (!_limit) throw std::invalid_argument("local store limit must be non-zero");
-  if ((_pack_threshold == 0) != (_pack_target_size == 0)) throw std::invalid_argument("pack threshold and target size must both be zero or non-zero");
-  if (_pack_threshold && _pack_target_size < _pack_threshold) throw std::invalid_argument("pack target size must be >= pack threshold");
+  check_pack_options(_pack_threshold, _pack_target_size);
 
   std::filesystem::create_directories(_objects);
   std::filesystem::create_directories(_packs);
@@ -351,8 +361,16 @@ void LocalStore::reap_durable_generations_locked() {
 
 bool LocalStore::physical_space_available_locked(uint64_t need) const {
   const auto before = _used.load(std::memory_order_relaxed);
-  if (need > _limit || _reserved_write_bytes > _limit - need || before > _limit - need - _reserved_write_bytes) return false;
+  // Asked only by a put: false refuses it for room.
+  if (need > _limit || _reserved_write_bytes > _limit - need || before > _limit - need - _reserved_write_bytes) {
+    note_room(true);
+    return false;
+  }
   return true;
+}
+
+void LocalStore::note_room(bool refused) const noexcept {
+  if (_space_refused.exchange(refused, std::memory_order_acq_rel) != refused && _health_changed) _health_changed();
 }
 
 bool LocalStore::filesystem_space_available_for_reservations() const {
@@ -361,11 +379,12 @@ bool LocalStore::filesystem_space_available_for_reservations() const {
     Lock lock(_mutex);
     reserved = _reserved_write_bytes;
   }
+  // Asked only by a put: false refuses it for room.
   std::error_code error;
   const auto space = std::filesystem::space(_root, error);
-  if (error) return false;
-  if (reserved > space.available) return false;
-  return _reserve_free <= space.available - reserved;
+  const bool room = !error && reserved <= space.available && _reserve_free <= space.available - reserved;
+  if (!room) note_room(true);
+  return room;
 }
 
 std::optional<LocalStore::LooseStamp> LocalStore::loose_stamp(const std::filesystem::path& path) {
@@ -842,6 +861,7 @@ bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed
       _provisional_order.push_back({generation, id});
       reap_durable_generations_locked();
     }
+    note_room(false);
     return true;
   } catch (...) {
     if (reserved) {
@@ -902,6 +922,7 @@ bool LocalStore::put_packed_locked(const ObjectId& id, const SealedRecord& seale
     _provisional_order.push_back({generation, id});
     reap_durable_generations_locked();
   }
+  note_room(false);
   return true;
 }
 

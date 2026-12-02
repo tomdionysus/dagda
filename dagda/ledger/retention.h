@@ -110,7 +110,9 @@ class RetentionStore final : public contract::ClaimStore {
   // Opens or creates the claims under `state`/retention, replaying the log.
   // `cache_bytes` is shared by the two tries, three quarters to the DATA one.
   // Throws std::runtime_error for a state with an unmoved older checkpoint,
-  // or if the tries cannot be opened. Waits on the state device.
+  // or if the tries cannot be opened; SealedJournal::Refused, changing
+  // nothing, for a log frame that opens but this version cannot read (a newer
+  // writer's operation or bound). Waits on the state device.
   RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
                  size_t cache_bytes = 8ULL * 1024 * 1024);
 

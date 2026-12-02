@@ -454,7 +454,9 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   if (options.form.stamp == heads::StampKind::hlc && !options.hlc) options.hlc = &_node.dannan().hlc();
   std::shared_ptr<const heads::RegisterMap> map;
   try {
-    map = std::make_shared<const heads::RegisterMap>(std::move(options), *_node.options().wall);
+    // Both clocks the node's: a read's budget deadline is set on the node's time source, so the
+    // map checks it there (Dannan: a hosted system takes every clock from context.time()).
+    map = std::make_shared<const heads::RegisterMap>(std::move(options), *_node.options().wall, _node.dannan().time().source());
   } catch (const std::exception& error) {
     SpaceOpened refused;
     refused.why = error.what();
@@ -730,6 +732,44 @@ RegisterChanges Context::Registers::changed(const heads::SpaceId& space, heads::
   });
 }
 
+void Context::Heads::read_tree(const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::chrono::milliseconds deadline,
+                               boost::asio::any_io_executor executor,
+                               std::function<void(const heads::Space&, const heads::SpaceView&, const heads::TreeNodeStore&)> read,
+                               std::function<void(TreeRead)> done) {
+  check_deadline(deadline);
+  TreeRead late;
+  late.why = "the deadline passed with the read still running";
+  TreeRead refused;
+  refused.why = _node.spaces() ? node_stopping : heads_off;
+  run_on_spaces<TreeRead>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
+                          [node = &_node, space, at, read = std::move(read)] {
+                            TreeRead out;
+                            auto* found = node->spaces()->find(space);
+                            if (!found) {
+                              out.why = space_not_open;
+                              return out;
+                            }
+                            try {
+                              const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
+                              if (!view) {
+                                out.why = "no head of this space is decoded here yet";
+                                return out;
+                              }
+                              const auto reader = found->reader();
+                              read(*found, *view, *reader);
+                              out.at = heads::HeadIdentity{view->generation, view->hash};
+                              out.finished = true;
+                            } catch (const std::exception& error) {
+                              out.why = error.what();
+                            }
+                            return out;
+                          });
+}
+
+std::optional<ObjectId> Context::Heads::tree_root(const heads::Space& space, const heads::SpaceView& view) { return space.fields(view).root; }
+
+const dannan::contract::TimeSource& Context::Heads::time_source() const { return _node.dannan().time().source(); }
+
 heads::Space* Context::Heads::find(const heads::SpaceId& space, std::string& why) const {
   auto* spaces = _node.spaces();
   auto* found = spaces ? spaces->find(space) : nullptr;
@@ -749,6 +789,66 @@ HeadWatch Context::Heads::watch(const heads::SpaceId& space, boost::asio::any_io
 void Context::Heads::unwatch(const heads::SpaceId& space, uint64_t token) {
   std::string why;
   if (auto* found = find(space, why)) found->unwatch(token);
+}
+
+namespace {
+
+CaughtUp caught_up_of(heads::CaughtUpReport report) {
+  CaughtUp out;
+  out.finished = report.why.empty();
+  out.caught_up = out.finished && report.caught_up;
+  out.peers_compared = report.peers_compared;
+  out.behind = std::move(report.behind);
+  out.unheard = std::move(report.unheard);
+  out.at = report.at;
+  out.why = std::move(report.why);
+  return out;
+}
+
+}  // namespace
+
+void Context::Heads::caught_up(const heads::SpaceId& space, heads::Freshness freshness, std::chrono::milliseconds deadline,
+                               boost::asio::any_io_executor executor, std::function<void(CaughtUp)> done) {
+  check_deadline(deadline);
+  CaughtUp out;
+  auto* found = find(space, out.why);
+  auto* exchange = found ? _node.spaces()->exchange(space) : nullptr;
+  if (exchange && exchange->caught_up()) {
+    exchange->caught_up()->query(freshness, deadline, std::move(executor),
+                                 [done = std::move(done)](heads::CaughtUpReport report) { done(caught_up_of(std::move(report))); });
+    return;
+  }
+  if (found) {
+    // A node-local space has no peers to be behind.
+    out.finished = true;
+    out.caught_up = true;
+    out.at = found->replica().committed_identity();
+  }
+  boost::asio::post(executor, [done = std::move(done), out = std::move(out)] { done(out); });
+}
+
+CaughtUpWatch Context::Heads::watch_caught_up(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(CaughtUp)> notice) {
+  CaughtUpWatch out;
+  auto* found = find(space, out.why);
+  if (!found) return out;
+  out.watching = true;
+  if (auto* exchange = _node.spaces()->exchange(space); exchange && exchange->caught_up()) {
+    out.token = exchange->caught_up()->watch(std::move(executor),
+                                             [notice = std::move(notice)](heads::CaughtUpReport report) { notice(caught_up_of(std::move(report))); });
+    return out;
+  }
+  CaughtUp alone;
+  alone.finished = true;
+  alone.caught_up = true;
+  alone.at = found->replica().committed_identity();
+  boost::asio::post(executor, [notice = std::move(notice), alone = std::move(alone)] { notice(alone); });
+  return out;
+}
+
+void Context::Heads::unwatch_caught_up(const heads::SpaceId& space, uint64_t token) {
+  auto* spaces = _node.spaces();
+  if (!spaces) return;
+  if (auto* exchange = spaces->exchange(space); exchange && exchange->caught_up()) exchange->caught_up()->unwatch(token);
 }
 
 HeadsEvidence Context::Heads::heads(const heads::SpaceId& space) const {

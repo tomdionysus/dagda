@@ -523,6 +523,36 @@ TEST(Node, ABackendThatAppearsLaterComesOnlineHeldByThisNode) {
   a.stop();
 }
 
+// The store's health is Dannan's readiness check "dagda.data", pushed as the pool changes
+// (the special-roles audit, item 4): not_ready while no DATA backend is online, ready once one
+// comes online, with no poll in between. A durability check stands beside it, ready.
+TEST(Node, TheStoresHealthIsADannanReadinessCheckPushedAsThePoolChanges) {
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.data = cluster.dir() / "later";
+  options.create_backends = false;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto check = [&](const std::string& name) -> std::optional<dannan::status::CheckState> {
+    for (auto& state : a.context().readiness().checks())
+      if (state.name == name) return state;
+    return std::nullopt;
+  };
+  ASSERT_TRUE(check("dagda.data"));
+  EXPECT_EQ(check("dagda.data")->health, dannan::status::Health::not_ready);
+  EXPECT_NE(check("dagda.data")->reason.find("no DATA backend is online"), std::string::npos) << check("dagda.data")->reason;
+  ASSERT_TRUE(check("dagda.durability"));
+  EXPECT_EQ(check("dagda.durability")->health, dannan::status::Health::ready);
+  ASSERT_TRUE(check("dagda.control"));
+  EXPECT_EQ(check("dagda.control")->health, dannan::status::Health::ready);
+  EXPECT_EQ(a.context().readiness().health(), dannan::status::Health::not_ready);
+
+  std::filesystem::create_directories(cluster.dir() / "later");
+  a.data().refresh();
+  EXPECT_TRUE(test::wait_until([&] { return check("dagda.data") && check("dagda.data")->health == dannan::status::Health::ready; }));
+  a.stop();
+}
+
 // A path that cannot be made (beneath a file) is a disk not there either: the node
 // runs, degraded, rather than being refused (the store map, pool and local store, gap 2).
 TEST(Node, ABackendPathThatCannotBeCreatedLeavesTheNodeDegradedNotRefused) {
