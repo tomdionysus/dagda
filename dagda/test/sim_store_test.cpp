@@ -205,6 +205,74 @@ TEST(SimStore, ACommitOnOneSideOfASplitLands) {
   EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
 }
 
+// Two nodes that each wrote the same key under a split converge once it heals, by maintenance
+// alone, within the bound the registers guide states (a pass after the heal's roster event and
+// adverts; Lir's question, 2026-12-02): no host reads to pull it. The loser's watch posts the
+// merge, and changed() from the head it held shows the winner's value replacing its own.
+TEST(SimStore, ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner) {
+  World world(18);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+  const auto first = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("first"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(first && first->mutation.finished);
+  ASSERT_TRUE(reads(world, stores, 1, space, "k", bytes("first")));
+
+  nodes.network().partition({{0}, {1}});
+  const store::Bytes written[2] = {bytes("zero"), bytes("one")};
+  for (size_t i = 0; i < 2; ++i) {
+    const auto split = call<RegisterEvidence>(
+        world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put("k", written[i])}, deadline, executor, done); });
+    ASSERT_TRUE(split && split->mutation.finished) << (split ? split->mutation.why : "never answered");
+  }
+  // Each node follows the space from the head holding its own write.
+  std::vector<heads::HeadMoved> moves[2];
+  HeadWatch watches[2];
+  for (size_t i = 0; i < 2; ++i) {
+    const auto own = read(world, stores, i, space, "k");
+    ASSERT_TRUE(own && own->value == written[i]);
+    watches[i] = stores.api(i).heads().watch(space, world.io.get_executor(), [&moves, i](heads::HeadMoved move) { moves[i].push_back(move); });
+    ASSERT_TRUE(watches[i].watching) << watches[i].why;
+  }
+
+  nodes.network().heal();
+  // The heal's roster events and adverts leave demand; a pass (1 s) merges, a failed run is
+  // retried within the settle (1 s) and at most 10 s after the first event.
+  // Read at each node's current view only, which asks no peer, a tenth of a second of the world
+  // apart, for fifteen seconds of it.
+  std::optional<store::Bytes> agreed;
+  for (int step = 0; step < 150 && !agreed; ++step) {
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+    const auto zero = read(world, stores, 0, space, "k");
+    const auto one = read(world, stores, 1, space, "k");
+    if (zero && one && zero->value == one->value) agreed = zero->value;
+  }
+  ASSERT_TRUE(agreed) << "the two nodes never converged by maintenance";
+  ASSERT_TRUE(*agreed == written[0] || *agreed == written[1]);
+  const size_t loser = *agreed == written[0] ? 1 : 0;
+
+  ASSERT_TRUE(test::run_paced(world, [&] { return !moves[loser].empty(); })) << "the loser's watch never posted the merge";
+  const auto changes = call<RegisterChanges>(world, [&](auto executor, auto done) {
+    stores.api(loser).registers().changed(space, moves[loser].front().before, moves[loser].back().after, "", {}, 100, deadline, executor, done);
+  });
+  ASSERT_TRUE(changes && changes->finished) << (changes ? changes->why : "never answered");
+  ASSERT_EQ(changes->page.items.size(), 1u);
+  EXPECT_EQ(changes->page.items[0].key, "k");
+  ASSERT_TRUE(changes->page.items[0].before && changes->page.items[0].after);
+  EXPECT_EQ(changes->page.items[0].before->value, written[loser]);
+  EXPECT_EQ(changes->page.items[0].after->value, *agreed);
+  for (size_t i = 0; i < 2; ++i) stores.api(i).heads().unwatch(space, watches[i].token);
+}
+
 // The first commit in a new space, made under a split: what the space's founding asks of the
 // peers the roster still lists, before it has dropped the ones cut off, must not outlast a
 // caller's deadline. (Ilmarinen's finding, 2026-11-30: the commit hung to its 10 s deadline.)
