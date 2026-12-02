@@ -23,6 +23,7 @@
 #include <string_view>
 
 #include "dagda/context.h"
+#include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/sim_nodes.h"
 
 namespace dagda {
@@ -271,6 +272,56 @@ TEST(SimStore, ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWin
   EXPECT_EQ(changes->page.items[0].before->value, written[loser]);
   EXPECT_EQ(changes->page.items[0].after->value, *agreed);
   for (size_t i = 0; i < 2; ++i) stores.api(i).heads().unwatch(space, watches[i].token);
+}
+
+// A majority commit on the two-node side of a three-node split lands whichever node is cut off,
+// with maintenance on: the one reachable peer makes the majority, and neither the offer to the
+// peer cut off nor maintenance's survey of it holds the commit past its caller's deadline.
+// Ilmarinen's finding on b2d6ca3 (2026-12-02): cut 0, 1, 2 in turn in one world, each healed
+// before the next; with node 2 cut, a commit on node 0 ran about 300 s, the call deadline.
+TEST(SimStore, AMajorityCommitLandsWithAnyOneNodeCutOffInTurn) {
+  World world(23);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A tree-shaped space's nodes are objects: each store keeps DATA, as Ilmarinen's do.
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  auto spec = test::founded_spec("test/majority");
+  spec.majority = true;
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened = call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).heads().open(spec, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto commit = [&](size_t on, const std::string& key) {
+    return call<MutationEvidence>(world, [&](auto executor, auto done) {
+      stores.api(on).heads().mutate_delta(
+          space, test::neutral_mutation([key](test::NeutralEditing& editing) { editing.delta.upsert_keys[key] = test::make_group(1); }), deadline, executor,
+          done);
+    });
+  };
+  const auto first = commit(0, "first");
+  ASSERT_TRUE(first && first->finished) << (first ? first->why : "never answered");
+
+  for (size_t cut = 0; cut < 3; ++cut) {
+    SCOPED_TRACE("cut off: node " + std::to_string(cut));
+    const size_t on = (cut + 1) % 3;
+    nodes.network().partition({{cut}, {on, (cut + 2) % 3}});
+    const auto began = std::chrono::steady_clock::now();
+    const auto here = commit(on, "cut-" + std::to_string(cut));
+    const auto took = std::chrono::steady_clock::now() - began;
+    nodes.network().heal();
+    ASSERT_TRUE(here) << "on node " << on << ": never answered";
+    EXPECT_TRUE(here->finished) << "on node " << on << ": " << here->why;
+    EXPECT_LT(took, std::chrono::seconds(60)) << "on node " << on;
+    ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  }
 }
 
 // The first commit in a new space, made under a split: what the space's founding asks of the
