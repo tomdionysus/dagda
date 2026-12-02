@@ -2936,6 +2936,10 @@ bool DistributedStore::ensure_control_local(const ObjectId& id) {
   return _control_fetch.pull(id, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
 }
 
+bool DistributedStore::ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame) {
+  return _control_fetch.pull_within(id, bound, frame, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
+}
+
 bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vector<ObjectId>& ids, FrameType frame, ControlOffer& out) {
   // Ask the peer what it lacks before sending anything, so the cost scales
   // with what changed, not with the graph. A peer that cannot answer is sent

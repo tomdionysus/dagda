@@ -210,7 +210,18 @@ TEST(SimStore, ACommitOnOneSideOfASplitLands) {
 // alone, within the bound the registers guide states (a pass after the heal's roster event and
 // adverts; Lir's question, 2026-12-02): no host reads to pull it. The loser's watch posts the
 // merge, and changed() from the head it held shows the winner's value replacing its own.
+// A whole case's wall time, its teardown included: declared first, it is checked last, after the
+// nodes have stopped. A stop waits for maintenance, so a call maintenance makes to a peer cut off,
+// under the space's mutation lock, shows here (finding 1, 2026-12-02: about 300 s, the call
+// deadline, where every such call should be bounded at 2.5 s).
+struct TakesUnder {
+  std::chrono::seconds bound;
+  std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+  ~TakesUnder() { EXPECT_LT(std::chrono::steady_clock::now() - began, bound) << "the case, teardown included"; }
+};
+
 TEST(SimStore, ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner) {
+  const TakesUnder whole{std::chrono::seconds(120)};
   World world(18);
   NetworkFaults faults;
   faults.max_delay_ms = 10;
@@ -280,6 +291,7 @@ TEST(SimStore, ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWin
 // Ilmarinen's finding on b2d6ca3 (2026-12-02): cut 0, 1, 2 in turn in one world, each healed
 // before the next; with node 2 cut, a commit on node 0 ran about 300 s, the call deadline.
 TEST(SimStore, AMajorityCommitLandsWithAnyOneNodeCutOffInTurn) {
+  const TakesUnder whole{std::chrono::seconds(120)};
   World world(23);
   NetworkFaults faults;
   faults.max_delay_ms = 10;

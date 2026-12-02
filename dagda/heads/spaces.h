@@ -76,6 +76,22 @@ class NodeLocalClaimBarrier final : public ClaimBarrier {
   void retain_on_peers(const Dot&, const CommitClaims&) override {}
 };
 
+/// Where a replica's tree nodes come from when it lacks one: a peer's history push applied in its
+/// handler, or maintenance's import under a space's mutation lock. Every peer is asked at once and the
+/// whole fetch waits `bound` at most, so a peer that does not answer holds neither (the maintainer,
+/// 2026-12-02). A node not fetched in time fails the import, and the next pass asks again.
+class BoundedTreeNodeSource final : public store::ControlObjectSource {
+ public:
+  /// Fetches through `store`, each fetch `bound` at most.
+  BoundedTreeNodeSource(store::DistributedStore& store, std::chrono::milliseconds bound) : _store(store), _bound(bound) {}
+  /// True when the node is local on return.
+  bool ensure_control_local(const ObjectId& id) override { return _store.ensure_control_local_within(id, _bound, dannan::sched::FrameType::control); }
+
+ private:
+  store::DistributedStore& _store;
+  const std::chrono::milliseconds _bound;
+};
+
 /// The node's head spaces, at `state/heads/<space id in hex>/` under the node's state directory, and the one thread the Context's
 /// asynchronous forms run on: commits wait on devices and locks, which the io context's threads must
 /// not. Replay's node store writes every node it is given and fetches what it reads through the
@@ -169,6 +185,7 @@ class Spaces {
   const Services _services;
   StoreClaimBarrier _barrier;
   NodeLocalClaimBarrier _node_local_barrier;
+  BoundedTreeNodeSource _tree_source;
   dannan::sched::WaitGuard _guard;
   const dannan::status::ScopedLogger _logger;
 
