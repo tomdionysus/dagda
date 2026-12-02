@@ -7,8 +7,8 @@ Last updated: 2026-12-02. `COMPLETED.md` is the record.
 Context budget (the maintainer, 2026-12-01): before a session's context passes about 200k tokens, write this
 handoff again and ask the maintainer for a /clear with an interactive question.
 
-The main checkout is on `develop`. One worktree is left, `build/wt-lease` (on `feature/lease-release`); every branch is
-pushed.
+The main checkout is on `develop`. Worktrees: `build/wt-lease` (on `feature/lease-release`), and `build/wt-032`, an
+old detached 0.3.2 release checkout that is safe to remove. Every branch is pushed.
 
 **Running when this was written:** `feature/lease-release` at 019cfd5 (no-polls, no-advert-loop and lease-release,
 with develop merged in), a release build and the suite on corvus-venus (`/root/dagda-cu2`), claim "main" on venus.
