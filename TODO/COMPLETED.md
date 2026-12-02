@@ -3,6 +3,22 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-02 evening: the lease-release chain and the majority offer on develop
+
+- **Gate lifetime sweep** (34271b4): the venus hang (552ee56) had the same shape in four more tests of
+  `store_distributed_store_test.cpp` (ACancelledPutFailsEvenWhenACopyLanded, ACallerMayCancelAndGoWhileItsFetchIsInFlight,
+  ClaimsGoToEveryHolderAtOnce, AClaimPlacesAShortObjectOnEveryHolderItSeeksBeforeItClaims); each Gate now outlives its
+  Cluster, and two safe only by how their hooks fire (node_test.cpp, node_local_maintenance_test.cpp) were moved too.
+- **The lease-release chain**, squashed onto develop in order: 7290eb0 no-polls, 3c3c109 no advert loop, 2e1263a
+  lease release, take-over and absence window (contract 6). Jupiter: 1278 ran, 1207 passed, 71 skipped, none failed.
+  develop's tree after the three equals the gated `feature/lease-release` tree.
+- **The majority offer** (b2d6ca3; Ilmarinen's finding, the maintainer's decision): every active peer offered at once,
+  each offer bounded by `ExchangeOptions::majority_offer_call` (2.5 s) through a per-thread bound on the calls it
+  places, the rest ended through their own `InFlightCalls` once a majority holds it. Cases: b cut, c cut, both cut
+  (CommitNotReplicated within the bound). Saturn on Dannan 0.13.0: 1280 ran, 1209 passed, 71 skipped, none failed.
+- Found and proven, waiting on the maintainer: maintenance's repair survey holds a space's commits behind a cut peer
+  (`ACTIVE.md`, "Resume here", finding 1).
+
 ## 2026-12-02: 0.5.1 on main, waiting on the tag; store health, caught-up and the docs backfill on develop
 
 - **0.5.1** (a152140 on develop, main 9f72886): `feature/audit-bugs` repinned to Dannan 0.13.0 (its TimeWait fix):

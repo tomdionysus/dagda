@@ -2,66 +2,72 @@
 
 Last updated: 2026-12-02. `COMPLETED.md` is the record.
 
-## Resume here (handoff, 2026-12-02 afternoon, for a fresh session after /clear)
+## Resume here (handoff, 2026-12-02 evening, for a fresh session after /clear)
 
 Context budget (the maintainer, 2026-12-01): before a session's context passes about 200k tokens, write this
 handoff again and ask the maintainer for a /clear with an interactive question.
 
-The main checkout is on `develop`. Worktrees: `build/wt-lease` (on `feature/lease-release`), and `build/wt-032`, an
-old detached 0.3.2 release checkout that is safe to remove. Nothing runs on the Pis; no claim is held.
+The main checkout is on `develop` (b2d6ca3, pushed). Worktrees: `build/wt-conv` (on `feature/convergence-bound`),
+`build/wt-lease` and `build/wt-majority` (both landed, safe to remove), and `build/wt-032` (old 0.3.2 checkout, safe
+to remove). Nothing runs on the Pis; no claim is held.
 
-**1. The lease-release gate hung, in a test.** The venus run of `feature/lease-release` (019cfd5) hung 2h40m in
-`DistributedStore.AReadSaysHowItEnded`: its gate was block-scoped and destroyed right after opening, while a held
-get_object handler still had to reacquire the gate's mutex, so `~Cluster` waited forever to unbind the route
-(backtrace in `build/venus-hang-bt.txt`). Fixed on develop, 552ee56 (the gate outlives the cluster), not pushed.
-Next: merge develop into `feature/lease-release`, rerun the release build and suite on a Pi, then land the three
-squashes as planned (`feature/no-polls`, `feature/no-advert-loop`, `feature/lease-release`; CHANGELOG under
-"Unreleased (0.6.0)"). Other tests in `store_distributed_store_test.cpp` declare their Gate after the Cluster
-(lines about 250, 310, 485, 595, 847-907, 1442-1603, 1752) and carry the same hazard: a sweep to do, finding first.
+**Landed on develop today (2026-12-02 evening), each gated on a Pi:**
+- 34271b4 every test's Gate outlives its Cluster (a sweep found four more in `store_distributed_store_test.cpp` with
+  the hang's shape, plus two safe only by accident in `node_test.cpp` and `node_local_maintenance_test.cpp`);
+- 7290eb0 no-polls, 3c3c109 no advert loop, 2e1263a lease release and take-over (contract 6): the lease-release
+  chain, jupiter, 1278 ran, 1207 passed, 71 skipped; develop's tree equals the gated one;
+- b2d6ca3 the majority offer (the maintainer's decision: all at once, each bounded at 2.5 s by
+  `ExchangeOptions::majority_offer_call`, the rest cancelled once a majority holds it): saturn, 1280 ran, 1209
+  passed, 71 skipped. Ilmarinen told, and told it may unskip its test.
 
-**2. Ilmarinen's finding: a majority commit is held by a peer that never answers its offer.** Branch
-`feature/majority-offer` (654e291, not pushed): the test `HeadsCaughtUp.AMajorityCommitIsNotHeldByAPeerThatNeverAnswers`
-in `heads_caught_up_test.cpp` fails (c held: 392 s against a 20 s bound; b held lands). Mechanism:
-`Exchange::confirm` (`heads/exchange.cpp:685`) offers to peers one at a time in latency order, and an offer's history
-push uses `call()` with the 5 min call deadline. The branch also watches the history push with `write_stall`, as
-commit calls are; that did not change the result, because the stall watch judges by the route's idleness and a peer
-alive but not answering keeps its route busy. **The maintainer's decision (2026-12-02): both.** Offer to every
-active peer at once and count the first majority, and give each offer 2.5 s (an ExchangeOptions bound beside
-`founding_survey_call`), so no peer holds the commit longer. Ilmarinen's test
-(`ServeTest.APushIsAcknowledgedWithAnyOneNodeCutOff`) stays skipped until the commit; tell Ilmarinen when it lands.
-Related, not yet fixed: a lease acquire's converged reads (`lease/head_records.cpp:99`, `:135`) survey the peers
-unbounded through `read_group`, so a cut peer holds a lease past its deadline too.
+**1. Finding, proven, waiting on the maintainer's decision: maintenance holds a space's commits behind an unbounded
+survey of a cut peer.** `Exchange::repair_once` (`heads/exchange.cpp:1321`) takes the space's `_mutation_mutex` and,
+inside it, `read_group(active, ...)` surveys every active peer one at a time through `call()`, bounded only by the
+5 min call deadline. Under a split with maintenance on, a commit on that space waits on the mutex
+(`Space::commit_path`) until the survey gives up: the contract's 10 s deadline answers the caller, but the commit
+runs on, and the node's stop waits on the maintenance thread too. Backtraces on jupiter,
+`/root/dagda-health/conv-hang-bt2.txt` (thread 7 the commit in pthread_mutex_lock under commit_path, thread 4
+maintenance in wait_call under discover_accepted_heads <- read_group <- repair_once). Found by the new SimNodes case
+`SimStore.ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner` (on `feature/convergence-bound`, fails
+at its split commit, sim_store_test.cpp:235). The same unbounded survey is under a lease acquire's converged reads
+(`lease/head_records.cpp:99`, `:135`). Recommendation put to the maintainer: bound `read_group`'s survey as the
+founding survey is bounded (every peer asked at once, each for a survey bound of 2.5 s, `discover_accepted_heads`
+already takes one), for every caller; a peer that misses the bound is surveyed again on the next pass.
 
-**3. SimStore: a tree-shaped majority space's first commit never answered**, with or without DATA backends, and its
-10 s contract deadline never fired in 600 s of pacing (the test text is in `build/sim_store_majority_split.cpp.txt`).
-A finding about the SimStore pacing or the contract's deadline: to investigate before Ilmarinen relies on it.
+**2. Lir's convergence bound** is written (`docs/guide/registers.md`, "How soon the nodes converge", and CHANGELOG)
+on `feature/convergence-bound` with the SimNodes heal case; it lands once finding 1 is fixed and the case passes.
+Then tell Lir it may cite the bound.
+
+**3. SimStore: a tree-shaped majority space's first commit never answered** (the test text in
+`build/sim_store_majority_split.cpp.txt`). Likely finding 1 or the majority offer, both seen under a split: rerun it
+once 1 is fixed, before Ilmarinen relies on it.
 
 **4. Ilmarinen's second note:** after a majority commit, a fresh `caught_up` on another node answers true while that
 node's current view (Heads::lookup at none) does not yet hold the commit; a read at `answer.at` does. To judge: the
 view should follow a fresh true, or the caught-up guide says to read at `at`. Ilmarinen was told it is on the list.
+
+**Pi trees** (scratch, safe to overwrite): jupiter `/root/dagda-health` (develop plus the convergence branch, built);
+saturn `/root/dagda-060` (Dannan 0.13.0 installed in `build-ci/dannan`, the majority branch built). Both on Dannan
+0.13.0. Shipping with `git archive | tar x` stamps the commit's time: touch the files that changed since the tree's
+last build, or extract with `tar xm`, or ninja skips them.
 
 **Waiting on the maintainer:** the annotated tag `0.5.1` on main 9f72886 (hosted CI green there: run 46795064296,
 asan, tsan, docs, check, coverage, release arm64 and x86-64, tidy), then its debs on `libdannan0.13`. Once it is
 tagged, tell Lir (its feature/retained merges at the tag; its list() finding is 0.5.1's 7e6bf4b), Manannan (it wants
 the debs), Ilmarinen and Macha.
 
-**0.6.0 on develop so far** (Dannan 0.13.0, contract version 5; 6 when lease-release lands):
-- 7dc0883 store health as Dannan readiness checks `dagda.data`, `dagda.durability`, `dagda.control` (jupiter, 1259
-  ran, none failed);
-- df94647 the caught-up signal, with Lir's storm and non-holder cases (venus, 1271 ran, none failed);
-- 6eb7da2 the docs backfill: object_id, durability_ticket, remove, distributed_store, spaces, record and codec
-  headers (jupiter: docs clean, 1273 ran, 1202 passed, 71 skipped).
+**0.6.0 on develop so far** (Dannan 0.13.0, contract version 6): store health readiness checks (7dc0883), the
+caught-up signal (df94647), the docs backfill (6eb7da2), the lease-release chain and the majority offer (above).
 
 **Still to do for 0.6.0** (before its tag; sanitizers once, as part of cutting it):
-1. Land the lease-release chain (above).
-2. Lir's convergence bound (2026-12-02, see "Owed").
-3. A guide section for the store's readiness checks (the docs gate: no release without docs for all it adds).
-4. The version: CMake `project(VERSION 0.6.0)`, `debian/control` (`libdagda0.6.0`), CHANGELOG heading, the version
+1. Finding 1 (the maintainer's decision), then land `feature/convergence-bound`.
+2. A guide section for the store's readiness checks (the docs gate: no release without docs for all it adds).
+3. The version: CMake `project(VERSION 0.6.0)`, `debian/control` (`libdagda0.6.0`), CHANGELOG heading, the version
    case; then the full local matrix once (minor release), main on the maintainer's word, and the tag is the maintainer's.
 
 **Owed:**
-- Lir (2026-12-02, client ids on D6 registers): state the background convergence bound in `docs/guide/registers.md`,
-  and add a SimNodes case with maintenance on: a two-node heal whose loser's watch fires and whose `changed()` shows
+- Lir (2026-12-02, client ids on D6 registers; written on `feature/convergence-bound`, lands after finding 1): state
+  the background convergence bound in `docs/guide/registers.md`, and add a SimNodes case with maintenance on: a two-node heal whose loser's watch fires and whose `changed()` shows
   the winner. The bound: a peer's advert or a heal's roster event leaves demand, and the next maintenance pass
   (`MaintenanceOptions::interval`, 1 s) merges. A failed run is retried within `convergence_settle` (1 s) of the next
   event, and at most `convergence_max_delay` (10 s) after the first; with no new event it waits `retry_backoff`,
