@@ -334,7 +334,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   }
   if (type == n.notice) {
     const auto notice = message::addressed(payload, [](std::span<const uint8_t> bytes) { return message::decode_notice(bytes); });
-    if (auto* exchange = addressed_to(notice.space)) exchange->note_notice(notice.form);
+    if (auto* exchange = addressed_to(notice.space)) exchange->note_notice(peer.id, notice.form);
     return Handled::processed();
   }
   if (type == n.get_history_entry || type == n.get_history_record || type == n.has_history_entry) {

@@ -1338,7 +1338,7 @@ TEST(HeadsReconcile, ASameGenerationSiblingNoticeTriggersReconciliation) {
 
   // Node a already knows that generation, so the next notice's only news is a changed head set at
   // the same generation.
-  exchange_on(a).note_notice(left.record.generation);
+  exchange_on(a).note_notice(b.context().identity().id(), left.record.generation);
   ASSERT_TRUE(wait_until([&] { return exchange_on(a).remote_generation() == left.record.generation; }, 5s));
   const auto convergence_events = [](ClusterNode& node) {
     return node.context().events().count(node.context().events().kind("metadata")) + node.context().events().count(dannan::status::NodeEvents::membership);

@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/heads/caught_up.h"
 #include "dagda/heads/convergence_demand.h"
 #include "dagda/heads/messages.h"
 #include "dagda/heads/space.h"
@@ -65,6 +66,10 @@ struct ExchangeOptions {
   // long, all at once, so a peer cut off by a split delays the first commit into a new space by
   // this, not by the call deadline. A joiner's survey is not bounded by it.
   std::chrono::milliseconds founding_survey_call{2500};
+  // The caught-up signal (CaughtUpTracker): one ask of a peer's heads is given this long, and a
+  // peer is asked at most once per caught_up_min_interval on its notices.
+  std::chrono::milliseconds caught_up_call{2500};
+  std::chrono::milliseconds caught_up_min_interval{100};
   // dht.metadata_cache: a decoded view is reused this long with no notice (H31).
   std::chrono::milliseconds view_ttl{250};
   // How often the generation is advertised, beside each acceptance: Macha's heartbeat.
@@ -243,9 +248,13 @@ class Exchange {
   std::optional<std::string> scope_refusal(const NodeId& writer) const;
 
   // ---- A peer's request ----------------------------------------------------
-  // A notice of a head set moved: an equal generation may carry a sibling, and only one
+  // `peer`'s notice of a head set moved: an equal generation may carry a sibling, and only one
   // made stale by a strictly newer generation is ignored.
-  void note_notice(uint64_t generation);
+  void note_notice(const NodeId& peer, uint64_t generation);
+
+  // ---- The caught-up signal ------------------------------------------------
+  // This space's, once attached; nothing before.
+  CaughtUpTracker* caught_up() noexcept { return _caught_up.get(); }
 
   // ---- The replica's answers, remote's and known generations ---------------
   uint64_t remote_generation() const noexcept;
@@ -459,6 +468,7 @@ class Exchange {
   dannan::contract::TimePoint _retry_last{};
   bool _failed = false;
 
+  std::unique_ptr<CaughtUpTracker> _caught_up;
   std::jthread _replicator;
   std::jthread _adverts;
   std::condition_variable_any _adverts_wake;
