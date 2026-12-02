@@ -753,6 +753,9 @@ class DistributedStore final : public ControlObjectSource {
   ControlOffer offer_control(const std::vector<ObjectId>& ids);
   /// Makes a CONTROL object local, fetching it from a peer that holds it.
   bool ensure_control_local(const ObjectId& id) override;
+  /// The same, every peer asked at once at `frame` and the whole wait `bound` at most, for a caller
+  /// that must not wait on the network longer (a peer's history push applied in its handler).
+  bool ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame);
 
   /// What prompt replication has done since start.
   PromptReplicationStats prompt_replication_stats() const;

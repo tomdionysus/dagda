@@ -14,6 +14,7 @@
 #include "dagda/store/local_store.h"
 #include "dagda/store/object_id.h"
 #include "dannan/context.h"
+#include "dannan/sched/work.h"
 
 namespace dagda::store {
 
@@ -45,6 +46,11 @@ class ControlObjectFetch final : public ControlObjectSource {
 
   bool ensure_control_local(const ObjectId& id) override { return pull(id, {}); }
   bool pull(const ObjectId& id, const Observer& observe);
+  // The same object, asked of every active peer at once at `frame`, each given `bound`: the first
+  // copy that checks is kept and the other calls cancelled. Waits `bound` at most, whatever the
+  // peers do, so a message handler may call it: no bounded work hides an unbounded wait
+  // (docs/principles-and-laws.md, the end-to-end invariant).
+  bool pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
 
  private:
   dannan::Context& _context;

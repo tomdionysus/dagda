@@ -47,6 +47,16 @@ Fixed:
   current view, which a read at none uses, had not yet taken the commit. A true answer or notice now moves the view
   to `at` before it is posted (`heads::Space::follow`).
 
+- **A peer's history push no longer waits on the network in its handler** (Ilmarinen's cut=2 finding, the
+  maintainer's decision, 2026-12-02). Applying a pushed delta that lacked a tree node fetched it from the peers one
+  at a time, each bounded only by the metadata call deadline, inside the message handler: a cut peer held the
+  handler, and the commit and offers waiting behind it, for five minutes. A replica's missing tree node is now asked
+  of every peer at once and the fetch waits `ExchangeOptions::tree_node_call` (2.5 s) at most
+  (`DistributedStore::ensure_control_local_within`); a node not fetched in time fails that import, and the next
+  pass asks again. Maintenance's import of a head from its holders and its certificate's witnesses, also under the
+  space's mutation lock, asks them at once within `survey_call` and imports only from those that answered, each
+  call of the walk within `survey_call` too.
+
 Documented:
 
 - The API reference now covers `store/object_id.h`, `store/durability_ticket.h`, `store/remove.h`,

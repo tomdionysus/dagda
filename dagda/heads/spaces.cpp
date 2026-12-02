@@ -45,6 +45,7 @@ void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& clai
 Spaces::Spaces(Services services)
     : _services(std::move(services)),
       _barrier(_services.store, [this] { _services.context.events().notify(_services.claims_event); }),
+      _tree_source(_services.store, _services.exchange.tree_node_call),
       _guard(_services.context.logger("dagda.heads")),
       _logger(_services.context.logger("dagda.heads")),
       _thread([this](std::stop_token stop) { _services.context.threads().loop("dagda.heads", stop, [this, stop] { worker(stop); }); }) {
@@ -123,8 +124,12 @@ Space& Spaces::open(SpaceSpec spec) {
   auto& control = _services.control;
   auto& source = _services.store;
   // Replay writes nodes locally and replicates nothing: the commit reached its holders
-  // when made, and rebuilding a local head must not depend on peers.
-  replica.tree_store = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_replay(control, source)); };
+  // when made, and rebuilding a local head must not depend on peers. A node it lacks (a
+  // peer's pushed delta applied in the push's handler, or maintenance's import under the
+  // space's lock) is fetched within tree_node_call.
+  replica.tree_store = [&control, &bounded = _tree_source] {
+    return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_replay(control, bounded));
+  };
   replica.time = &_services.context.time().source();
   replica.logger = _logger;
 

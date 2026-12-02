@@ -7,7 +7,12 @@
 
 #include "dagda/store/control_objects.h"
 
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "dagda/store/messages.h"
 #include "dannan/net/message.h"
@@ -57,6 +62,89 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
     }
   }
   _logger.warn("control object unavailable id=" + to_string(id) + " peers_asked=" + std::to_string(asked) + " last_failure=" + last_failure);
+  return false;
+}
+
+namespace {
+
+// What the calls of one bounded pull give back: the first object that checks, or how many ended.
+struct Gathered {
+  std::mutex mutex;
+  std::condition_variable changed;
+  std::optional<Bytes> object;
+  std::chrono::steady_clock::duration elapsed{};
+  size_t ended = 0;
+  std::string last_failure = "no answer within the bound";
+};
+
+}  // namespace
+
+bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe) {
+  if (_control.valid(id)) return true;
+  const auto payload = message::encode_id(id);
+  const auto self = _context.identity().id();
+  const auto started = std::chrono::steady_clock::now();
+  auto gathered = std::make_shared<Gathered>();
+  std::vector<std::shared_ptr<dannan::net::CallHandle>> calls;
+  for (const auto& target : _context.nodes().active()) {
+    if (target.id == self) continue;
+    calls.push_back(_context.routes().call(target, message::get_control_object, payload, frame, bound, _context.time().executor(),
+                                           [gathered, id, host = target.host, started](dannan::net::CallOutcome outcome) {
+                                             std::string failure;
+                                             std::optional<Bytes> object;
+                                             if (!outcome.reply) {
+                                               failure = host + ": " + outcome.failure;
+                                             } else if (outcome.reply->type != message::control_object_reply) {
+                                               failure = host + ": " + (dannan::net::refusal_of(*outcome.reply) ? std::string("error") : "reply type");
+                                             } else {
+                                               try {
+                                                 auto decoded = message::decode_object(outcome.reply->payload);
+                                                 if (decoded.id == id && object_id(decoded.data) == id)
+                                                   object = std::move(decoded.data);
+                                                 else
+                                                   failure = host + ": integrity failure";
+                                               } catch (const std::exception& error) {
+                                                 failure = host + ": " + error.what();
+                                               }
+                                             }
+                                             {
+                                               std::lock_guard lock(gathered->mutex);
+                                               ++gathered->ended;
+                                               if (object && !gathered->object) {
+                                                 gathered->object = std::move(object);
+                                                 gathered->elapsed = std::chrono::steady_clock::now() - started;
+                                               } else if (!failure.empty()) {
+                                                 gathered->last_failure = failure;
+                                               }
+                                             }
+                                             gathered->changed.notify_all();
+                                           }));
+  }
+  if (calls.empty()) {
+    _logger.debug("control object unavailable id=" + to_string(id) + ": no active peer");
+    return false;
+  }
+  std::optional<Bytes> object;
+  std::chrono::steady_clock::duration elapsed{};
+  std::string last_failure;
+  {
+    // Each call's own deadline ends it, but its completion is posted to an executor that may not
+    // run while this thread waits (a simulated world's delivery thread is this one), so the wait
+    // holds its own bound too.
+    std::unique_lock lock(gathered->mutex);
+    gathered->changed.wait_until(lock, started + bound, [&] { return gathered->object || gathered->ended == calls.size(); });
+    object = gathered->object;
+    elapsed = gathered->elapsed;
+    last_failure = gathered->last_failure;
+  }
+  for (const auto& call : calls) call->cancel();
+  if (object) {
+    if (observe) observe(object->size(), elapsed);
+    if (_control.put(id, *object)) return true;
+    last_failure = "local control store put failed";
+  }
+  _logger.warn("control object unavailable id=" + to_string(id) + " peers_asked=" + std::to_string(calls.size()) +
+               " bound_ms=" + std::to_string(bound.count()) + " last_failure=" + last_failure);
   return false;
 }
 

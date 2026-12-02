@@ -76,6 +76,12 @@ struct ExchangeOptions {
   // offer is given this long, so a peer that takes it and never answers holds the commit this
   // long at most.
   std::chrono::milliseconds majority_offer_call{2500};
+  // A tree node a replica lacks while it applies history (a peer's push, in its handler, or
+  // maintenance's import under the space's mutation lock): every peer is asked at once and the
+  // fetch waits this long at most. A history entry maintenance imports from a head's holders and
+  // its certificate's witnesses is asked of them at once within survey_call, each call of the walk
+  // after it within survey_call too (the maintainer, 2026-12-02).
+  std::chrono::milliseconds tree_node_call{2500};
   // The caught-up signal (CaughtUpTracker): one ask of a peer's heads is given this long, and a
   // peer is asked at most once per caught_up_min_interval on its notices.
   std::chrono::milliseconds caught_up_call{2500};
@@ -352,7 +358,11 @@ class Exchange {
   bool bool_of(const Peer& owner, const dannan::net::Message& reply);
   void note_refusal(const Peer& owner, const dannan::net::Message& reply) DANNAN_EXCLUDES(_refusals_mutex);
 
-  bool import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause);
+  // With `bound`, each call of the walk is given that long rather than the call deadline.
+  bool import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause,
+                                std::optional<std::chrono::milliseconds> bound = std::nullopt);
+  // Of `sources`, those that answer for `hash`'s history entry within `bound`, all asked at once.
+  std::vector<Peer> history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound);
   bool push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause);
   HistoryEntry commit_history_entry(const Record& record, std::span<const uint8_t> delta = {}) const;
   std::vector<Hash256> record_parents(const Record& record) const;
