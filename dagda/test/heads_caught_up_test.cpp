@@ -26,6 +26,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/store.h"
+#include "dannan/test/fixtures/gate.h"
 
 namespace dagda {
 namespace {
@@ -325,6 +326,39 @@ TEST(HeadsCaughtUp, AMajoritySpaceAnswersWithoutAnUnheardMinority) {
   EXPECT_TRUE(answer.caught_up);
   ASSERT_EQ(answer.unheard.size(), 1u);
   EXPECT_EQ(answer.unheard.front(), b.id());
+}
+
+// A majority commit is offered past a holder that takes the offer and never answers, as one cut
+// off by a split does: whichever of the two peers it is, the other makes the majority and the
+// commit returns in a stall, not the exchange's call deadline (Ilmarinen's finding, 2026-12-02:
+// a shard space's commit ran to its caller's deadline when the peer cut off was asked first).
+TEST(HeadsCaughtUp, AMajorityCommitIsNotHeldByAPeerThatNeverAnswers) {
+  for (const std::string cut : {"b", "c"}) {
+    SCOPED_TRACE("never answers: " + cut);
+    // Outlives the cluster: a held offer may still be leaving the gate after it opens.
+    dannan::test::Gate gate;
+    Cluster cluster;
+    auto& a = cluster.add("a", founder(true));
+    auto& b = cluster.add("b", joiner(true));
+    auto& c = cluster.add("c", joiner(true));
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    write_key(a, "first");
+    ASSERT_TRUE(catches_up(b, a));
+    ASSERT_TRUE(catches_up(c, a));
+
+    dannan::test::GateOpener opener(gate);
+    auto& held = cut == "b" ? b : c;
+    held.interpose(
+        [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+          const auto& n = numbers();
+          if (type == n.has_history_entry || type == n.put_history_entry || type == n.put_commit || type == n.accept_commit) gate.enter_and_wait();
+          return std::nullopt;
+        });
+    const auto started = std::chrono::steady_clock::now();
+    EXPECT_NO_THROW(write_key(a, "split"));
+    EXPECT_LT(std::chrono::steady_clock::now() - started, 20s);
+  }
 }
 
 TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
