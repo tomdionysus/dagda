@@ -81,6 +81,17 @@ std::optional<SpaceView> Space::current(const dannan::sched::WorkContext& work) 
   return current();
 }
 
+void Space::follow(const HeadIdentity& at) {
+  {
+    Lock lock(_view_mutex);
+    if (_view_state && (_view_generation > at.generation || (_view_generation == at.generation && _view_hash == at.hash))) return;
+  }
+  const auto held = _replica->materialized(at.hash);
+  if (!held || held->record.generation != at.generation) return;
+  // cache_record never moves the view back, should a read have moved it past `at` meanwhile.
+  (void)cache_record(held->record, held->state);
+}
+
 SpaceView Space::local(const dannan::sched::WorkContext& work) {
   enter(work, local_waits, "heads::Space::local");
   return local();
