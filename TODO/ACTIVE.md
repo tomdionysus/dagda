@@ -49,6 +49,13 @@ pushed.
 
 **Owed:**
 - Lir: tell it when 0.6.0 has a date (it merges wills only at the tag).
+- Lir (2026-12-02, client ids on D6 registers): state the background convergence bound in
+  `docs/guide/registers.md` (a peer's advert or a heal's roster event leaves demand, the next maintenance pass,
+  `MaintenanceOptions::interval` 1 s, merges; a failed run is retried within `convergence_settle`/`convergence_max_delay`
+  of the next event, else `retry_backoff` 30 s doubling to 300 s), and add a SimNodes case with maintenance on: a
+  two-node heal whose loser's watch fires and `changed()` shows the winner. For 0.6.0's docs; Lir cites the bound only
+  once it is documented. Lir's sims had `SimStoreOptions::maintenance` off (the fixture's default), the cause of its
+  "only own writes" finding.
 - Kvasir (offline, via the coordinator): answers to the acceptor store's four questions
   (`TODO/2026-12-01-acceptor-store.md`, on develop); build it once they come.
 - Manannan: the lease-bound secret (`TODO/2026-12-01-lease-secret.md`, develop) builds on Dannan 0.13.0's
