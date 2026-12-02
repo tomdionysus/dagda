@@ -12,7 +12,14 @@ Nothing of Dagda's runs on the cluster; no claims held. The main checkout is on 
 pushed.
 
 **The branches, in the order they land** (each squashed onto develop when gated; tags are the maintainer's):
-1. `feature/audit-bugs` = **0.5.1**, HELD for Dannan 0.13.0 (its TimeWait race). Dannan's 0.13.0 release gate was
+0. **0.5.1 gated and squashed onto develop (a152140, 2026-12-02)** on Dannan 0.13.0 (tagged by Dannan 2026-12-02):
+   venus, 1257 ran, 1185 passed, 71 skipped; the version case moved to minor 13 (3 of 3); a test double took 0.13.0's
+   `Nodes::advertise` with a PeerBound. Waits on the maintainer's tag (main, then hosted CI's sanitizers once). Then
+   tell Lir (its feature/retained waits; its list() finding is 0.5.1's 7e6bf4b), Manannan (wants debs on
+   libdannan0.13), Ilmarinen, Macha. The branches below were made from 0.5.1 on 0.12.x: each repins to 0.13.0 (the
+   version case and RosterNodes too) as it lands. Dannan's Boost 1.92.0 package comes with Dannan 0.14.0, not before.
+   The caught-up storm case was corrected (0b0bdc2: answers held, bound two per round trip) and is not yet rerun.
+1. (was) `feature/audit-bugs` = **0.5.1**, HELD for Dannan 0.13.0 (its TimeWait race). Dannan's 0.13.0 release gate was
    running at 20:30Z (ASan, TSan, fuzz on 5abc44a); Dannan will message when it is tagged. Then: repin to 0.13.0
    (CMake `DAGDA_DANNAN_MINIMUM`, debian/control `libdannan-dev (>= 0.13.0)`/`(<< 0.14~)`, `tools/ci.sh` DANNAN_TAG,
    CONTRIBUTING, README, CHANGELOG), release build and the suite on a Pi, squash onto develop, ask the maintainer
