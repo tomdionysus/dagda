@@ -68,10 +68,11 @@ class Node;
 /// version it was built against (Context::check_version, Context::require_version):
 /// this one, the frozen one, or any between; anything else is refused. Each version
 /// only adds to the one before, so every version from the frozen one up is served:
-/// 1 (Macha's port), 2, 3, 4 and 5. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
+/// 1 (Macha's port), 2, 3, 4, 5 and 6. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
 /// Heads::list, an owner's reads of its own tree (0.5.1). 5: Heads::caught_up and
-/// Heads::watch_caught_up, the caught-up signal.
-inline constexpr uint32_t context_version = 5;
+/// Heads::watch_caught_up, the caught-up signal. 6: Leases::release, Leases::take_over and
+/// an absence window per acquire.
+inline constexpr uint32_t context_version = 6;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
 
@@ -462,16 +463,39 @@ class Context {
    public:
     /// An acquisition's completion, with what it came to.
     using Done = std::function<void(lease::Acquisition)>;
+    /// A release's completion, with what it came to.
+    using Released = std::function<void(lease::Release)>;
 
     /// The call itself takes locks; the head space's commit runs on the spaces' thread.
     static constexpr dannan::sched::Waits acquire_waits = dannan::sched::Waits::locks;
     /// Asks the node's lease keeper for the lease `name` in `scope`, `rank` passed to the
-    /// keeper, and completes on `executor` with the acquisition. Throws
-    /// std::invalid_argument for a deadline that is not positive.
+    /// keeper, and completes on `executor` with the acquisition. A released lease is taken at
+    /// once. `absence`, when given, is this lease's window in place of the node's
+    /// (LeaseOptions::absence; contract version 6): a holder absent that long may be taken from.
+    /// Absence counts from when Dannan's roster dropped the holder, so the wait after a silent
+    /// holder is Dannan's dead_after and then the window. Throws std::invalid_argument for a
+    /// deadline that is not positive.
     void acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done,
-                 size_t rank = 0);
+                 size_t rank = 0, std::optional<std::chrono::milliseconds> absence = std::nullopt);
     /// The same, waited for on this thread.
-    lease::Acquisition acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, size_t rank = 0);
+    lease::Acquisition acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, size_t rank = 0,
+                               std::optional<std::chrono::milliseconds> absence = std::nullopt);
+    /// Takes the lease at epoch + 1 whoever holds it, present or not, on the caller's word that
+    /// the holder's work has ended (contract version 6): the old holder's standing() turns false,
+    /// and the epoch fences what it still does. A majority commit, as acquire()'s. Held here
+    /// already: nothing written. Completes on `executor`; throws std::invalid_argument for a
+    /// deadline that is not positive.
+    void take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done);
+    /// The same, waited for on this thread.
+    lease::Acquisition take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline);
+    /// The holder lets the lease go (contract version 6): no holder is written at epoch + 1, so
+    /// the next acquire on any node takes it at once. Refused, nothing written, unless `mine`
+    /// still stands. A majority commit. Completes on `executor`; throws std::invalid_argument for
+    /// a deadline that is not positive.
+    void release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline,
+                 boost::asio::any_io_executor executor, Released done);
+    /// The same, waited for on this thread.
+    lease::Release release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline);
     /// The record as this node holds it; nothing when it holds none. Waits on nothing.
     std::optional<lease::Lease> read(const std::string& scope, const std::string& name) const;
     /// Whether `mine` still stands against the record this node holds, by the lease
