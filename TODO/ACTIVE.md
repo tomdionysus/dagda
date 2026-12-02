@@ -20,7 +20,7 @@ to remove). Nothing runs on the Pis; no claim is held.
   `ExchangeOptions::majority_offer_call`, the rest cancelled once a majority holds it): saturn, 1280 ran, 1209
   passed, 71 skipped. Ilmarinen told, and told it may unskip its test.
 
-**1. Finding, proven, waiting on the maintainer's decision: maintenance holds a space's commits behind an unbounded
+**1. Finding, proven, decided, next to build: maintenance holds a space's commits behind an unbounded
 survey of a cut peer.** `Exchange::repair_once` (`heads/exchange.cpp:1321`) takes the space's `_mutation_mutex` and,
 inside it, `read_group(active, ...)` surveys every active peer one at a time through `call()`, bounded only by the
 5 min call deadline. Under a split with maintenance on, a commit on that space waits on the mutex
@@ -30,9 +30,11 @@ runs on, and the node's stop waits on the maintenance thread too. Backtraces on 
 maintenance in wait_call under discover_accepted_heads <- read_group <- repair_once). Found by the new SimNodes case
 `SimStore.ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner` (on `feature/convergence-bound`, fails
 at its split commit, sim_store_test.cpp:235). The same unbounded survey is under a lease acquire's converged reads
-(`lease/head_records.cpp:99`, `:135`). Recommendation put to the maintainer: bound `read_group`'s survey as the
-founding survey is bounded (every peer asked at once, each for a survey bound of 2.5 s, `discover_accepted_heads`
-already takes one), for every caller; a peer that misses the bound is surveyed again on the next pass.
+(`lease/head_records.cpp:99`, `:135`). **The maintainer's decision (2026-12-02 evening): bound every survey.** `read_group` asks every peer at once,
+each for a survey bound of 2.5 s (an ExchangeOptions value beside `founding_survey_call`; `discover_accepted_heads`
+already takes one), for every caller: maintenance, converged reads, lease acquires. A peer that misses the bound is
+surveyed again on the next pass. Test first (the SimNodes case above, plus a cluster case: a commit under a split
+with maintenance on returns within its deadline and the node stops promptly), then tell Ilmarinen when it lands.
 
 **2. Lir's convergence bound** is written (`docs/guide/registers.md`, "How soon the nodes converge", and CHANGELOG)
 on `feature/convergence-bound` with the SimNodes heal case; it lands once finding 1 is fixed and the case passes.
@@ -60,7 +62,7 @@ the debs), Ilmarinen and Macha.
 caught-up signal (df94647), the docs backfill (6eb7da2), the lease-release chain and the majority offer (above).
 
 **Still to do for 0.6.0** (before its tag; sanitizers once, as part of cutting it):
-1. Finding 1 (the maintainer's decision), then land `feature/convergence-bound`.
+1. Finding 1 (decided: bound every survey), then land `feature/convergence-bound`.
 2. A guide section for the store's readiness checks (the docs gate: no release without docs for all it adds).
 3. The version: CMake `project(VERSION 0.6.0)`, `debian/control` (`libdagda0.6.0`), CHANGELOG heading, the version
    case; then the full local matrix once (minor release), main on the maintainer's word, and the tag is the maintainer's.
