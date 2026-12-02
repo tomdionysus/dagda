@@ -38,6 +38,10 @@ A node-local space has no peers and is always caught up.
 - `unheard`, the holders that did not answer;
 - `at`, the committed head compared.
 
+A true answer or notice moves the space's current view to `at` before it is posted, so a read
+with no head named (`lookup`, `list` and the rest at none) right after it sees everything the
+answer covered. A read at `at` sees the same head; the view may have moved past it since.
+
 ## Watching
 
 `Context::Heads::watch_caught_up` posts where the space stands once its holders have been asked,

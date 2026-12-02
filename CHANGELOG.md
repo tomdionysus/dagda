@@ -42,6 +42,11 @@ Fixed:
   maintenance thread. Every peer is now asked at once, each bounded by `ExchangeOptions::survey_call` (2.5 s); a peer
   that misses it is surveyed again on the next pass.
 
+- **A caught-up true moves the current view to the head it covered** (Ilmarinen's note, the maintainer's decision,
+  2026-12-02). After a majority commit, a fresh `caught_up` on another node could answer true while that node's
+  current view, which a read at none uses, had not yet taken the commit. A true answer or notice now moves the view
+  to `at` before it is posted (`heads::Space::follow`).
+
 Documented:
 
 - The API reference now covers `store/object_id.h`, `store/durability_ticket.h`, `store/remove.h`,

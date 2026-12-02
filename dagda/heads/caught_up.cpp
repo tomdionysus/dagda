@@ -95,7 +95,7 @@ uint64_t CaughtUpTracker::watch(boost::asio::any_io_executor executor, Answer no
   if (settled_locked()) {
     auto report = table_report_locked();
     _told = report.caught_up;
-    boost::asio::post(executor, [notice, report = std::move(report)] { notice(report); });
+    post_locked(executor, notice, std::move(report));
   }
   _watchers.emplace(token, Watcher{std::move(executor), std::move(notice)});
   return token;
@@ -441,17 +441,31 @@ void CaughtUpTracker::settle_locked(std::optional<uint64_t> due) {
       continue;
     }
     if (pending.deadline) pending.deadline->cancel();
-    boost::asio::post(pending.executor, [done = std::move(pending.done), report = std::move(*answer)] { done(report); });
+    post_locked(pending.executor, std::move(pending.done), std::move(*answer));
     at = _pending.erase(at);
   }
   if (!_watchers.empty() && settled_locked()) {
     auto report = table_report_locked();
     if (!_told || *_told != report.caught_up) {
       _told = report.caught_up;
-      for (const auto& [_, watcher] : _watchers) boost::asio::post(watcher.executor, [notice = watcher.notice, report] { notice(report); });
+      for (const auto& [_, watcher] : _watchers) post_locked(watcher.executor, watcher.notice, report);
     }
   }
   deactivate_if_idle_locked();
+}
+
+void CaughtUpTracker::post_locked(const boost::asio::any_io_executor& executor, Answer answer, CaughtUpReport report) {
+  boost::asio::post(_executor, [hold = _hold, executor, answer = std::move(answer), report = std::move(report)] {
+    if (report.caught_up)
+      through(hold, [&report](CaughtUpTracker& tracker) {
+        try {
+          tracker._services.space.follow(report.at);
+        } catch (const std::exception& error) {
+          tracker._logger.debug(std::string("caught-up view did not follow: ") + error.what());
+        }
+      });
+    boost::asio::post(executor, [answer, report] { answer(report); });
+  });
 }
 
 }  // namespace dagda::heads
