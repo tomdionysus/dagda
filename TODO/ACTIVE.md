@@ -201,6 +201,10 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   stack's goal, and Dagda was its blocker.
 - **0.6.0 tagged by this session** on the maintainer's answer ("Merge to main and tag"), main fast-forwarded; the
   debs through hosted CI's deb workflow, which the maintainer asked for ("We'll need the package too").
+- **0.6.0 is never published; 0.6.1 replaces it** (the maintainer, through the coordinator, then "Tag when green"):
+  0.6.0 plus only the two CI fixes, a patch gate (release build and the suite on the cluster, sanitizers left to
+  hosted CI unwatched). Why: Manannan will not ship on a majority write that can skip a healed peer, and its 0.5.0
+  debs wait on a Dagda 0.6.x in apt.
 - **Dannan 0.14.0 is Dagda's next release**, ahead of all else but live faults: the control-starvation fix changes
   installed types, so it is a Dannan minor on the stack's Boost 1.92.0, and Dagda's move is a minor (0.7.0).
 - **A history push's transfers are bounded by no progress at `survey_call`**, and a peer that answers nothing is set
