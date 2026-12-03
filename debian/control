@@ -5,9 +5,9 @@ Maintainer: tomdionysus <tomdionysus@users.noreply.github.com>
 Build-Depends:
  debhelper-compat (= 13),
  cmake,
- libdannan-dev (>= 0.13.0),
- libdannan-dev (<< 0.14~),
- libboost-dev (>= 1.83),
+ libdannan-dev (>= 0.14.0),
+ libdannan-dev (<< 0.15~),
+ dannan-boost1.92-dev (>= 1.92.0-1),
  libssl-dev,
  libgtest-dev <!nocheck>,
  libgmock-dev <!nocheck>,
@@ -38,8 +38,8 @@ Multi-Arch: same
 Section: libdevel
 Depends:
  libdagda0.6.1 (= ${binary:Version}),
- libdannan-dev (>= 0.13.0),
- libdannan-dev (<< 0.14~),
+ libdannan-dev (>= 0.14.0),
+ libdannan-dev (<< 0.15~),
  ${misc:Depends},
 Suggests:
  libgtest-dev,

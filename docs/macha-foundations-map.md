@@ -145,7 +145,7 @@ is the label `macha/storage/v1` and the AAD rule, both in Dagda.
 | Macha | Where it goes |
 |---|---|
 | `RetainedMemoryLedger`, `Lease`, `RetainedMemoryStats` | `dannan::sched::RetainedMemoryLedger` (`sched/retained_memory.h`); "viewer" reserve is "foreground" |
-| `MemoryOwner` (closed enum incl. `object_payload`, `durability`, `cache`, ...) | Dannan's open `MemoryOwner`: Dannan names `rpc_frame`; **Dagda's own** owners (`object_payload`, `durability`, `cache`) are numbered from `MemoryOwner::hosted_first` when 1c/1d need them |
+| `MemoryOwner` (closed enum incl. `object_payload`, `durability`, `cache`, ...) | Dannan's open `MemoryOwner`: Dannan names `rpc_frame` (control-lane reassembly) and, from 0.14.0, `bulk_frame` (data-lane reassembly); **Dagda's own** owners (`object_payload`, `durability`, `cache`) are numbered from `MemoryOwner::hosted_first` when 1c/1d need them |
 
 ### `src/write_behind.hpp`
 
