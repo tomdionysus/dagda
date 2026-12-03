@@ -72,7 +72,9 @@ struct ExchangeOptions {
   /// Any other survey of the peers' heads (read_group: a converged read, maintenance under the
   /// space's mutation lock, a lease acquire's reads): every peer is asked at once and each is
   /// given this long, so a peer cut off by a split holds a survey this long at most. A peer
-  /// that misses it is surveyed again on the next pass (the maintainer, 2026-12-02).
+  /// that misses it is surveyed again on the next pass (the maintainer, 2026-12-02). A history
+  /// push asks each entry within it, and each entry it sends ends when it moves no byte for it;
+  /// a peer that answers neither is set aside for dead_after.
   std::chrono::milliseconds survey_call{2500};
   /// A majority commit's offer to one peer (confirm): every peer is offered it at once and each
   /// offer is given this long, so a peer that takes it and never answers holds the commit this
@@ -251,6 +253,11 @@ class Exchange {
   /// repair_once offers heads only, and the peer's copies are protected by the head's inventory
   /// and the 30-day gates, as in Macha. A call in flight is cancelled. Idempotent.
   void stop() DANNAN_EXCLUDES(_owed_mutex);
+  /// The exchange begins to stop: every call to a peer waited on is answered at once, as stopping,
+  /// and none is placed after. A node calls it before it joins the threads that call through the
+  /// exchange (maintenance), so a peer that does not answer never holds the stop (law 4).
+  /// Idempotent; thread-safe; waits on nothing.
+  void begin_stop() noexcept;
 
   /// The space's name.
   const std::string& name() const noexcept { return _services.name; }
