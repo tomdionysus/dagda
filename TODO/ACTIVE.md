@@ -22,7 +22,11 @@ contract version 7; `docs/guide/objects.md`; CHANGELOG). Ilmarinen has the commi
   on a branch by 2026-12-05** (promised to Manannan: put by any member, open by the writer-lease holder only,
   rotation on a custodian's revocation, per `TODO/2026-12-01-lease-secret.md`), the implementation by 2026-12-10,
   each commit sent to Manannan; (5) the 0.6.0 version bump and release matrix, ready for the maintainer's tag
-  2026-12-11 (told to the coordinator; Manannan tags one day later). Dannan stays 0.13.x for 0.6.0 (told to
+  2026-12-11 (told to the coordinator; Manannan tags one day later).
+- **Superseded (the maintainer via the coordinator, 2026-12-03 evening): the lease-bound secret is OUT of 0.6.0**
+  and goes in the next release. 0.6.0 = finding 1 (with 1d), owed copies with the copy count, caught-up; tag as soon
+  as they are in. Revised date given: ready for the maintainer's tag 2026-12-06. Manannan told the secret follows
+  0.6.0 (the 2026-12-05 header promise is withdrawn; a new date once 0.6.0 is tagged). So step (4) moves after (5). Dannan stays 0.13.x for 0.6.0 (told to
   Dannan, Ilmarinen and the coordinator).
 - Working arrangement (the coordinator, 2026-12-03): talk to Ilmarinen and Manannan directly; message the
   coordinator only for a milestone, a blocker, a slipped date, or something the maintainer must do. Ilmarinen's
