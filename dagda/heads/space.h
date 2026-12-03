@@ -536,6 +536,12 @@ class Space {
   /// admit it, or why not. A head whose state cannot be had here is left to acceptance, which
   /// refuses it. Waits on what materializing it reads.
   std::optional<std::string> admit(const Hash256& hash, const NodeId& peer) const;
+  /// Brings here every tree node the head `hash` introduced over its parent (the whole tree
+  /// when the parent is not held), each asked of a peer through reader() when not held: a node
+  /// takes a peer's acceptance only holding them, so a head a majority accepted has its tree on
+  /// that majority (finding 1d, 2026-12-03). True when held, and for a space with no tree; false
+  /// when the head is not held here or a node could not be had. Waits as entries_waits.
+  bool hold_introduced(const Hash256& hash) const;
   /// Whether `view` holds the commit `dot` names (CommitOutcome::dot). The shared view moves
   /// forward by generation, not by cause: with several heads, current() and converged() can
   /// stand on a head that lacks a commit this node has already made, until a fold carries

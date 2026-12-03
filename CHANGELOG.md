@@ -8,9 +8,10 @@ Added:
   2026-12-03). A DATA write, at any level and for any hosted system, that ends with a member of its replication set
   holding no copy (dead, cut off, or failing its put) while a copy landed somewhere records the object in this
   node's owed-copies record (`ledger::OwedCopies`, `state/ledger/owed-copies.bin`, a sealed journal under the
-  node-local key) before it answers. A thread of its own, `dagda.owed-copies`, pays the debt: woken by the record, by
-  a node joining or coming back, and every `DistributedStoreOptions::owed_retry` (30 s), it copies the object to
-  each present member of its set that lacks it, and forgets it once every member holds it, or once it is gone
+  node-local key) before it answers. A thread of its own, `dagda.owed-copies`, pays the debt: woken by a node
+  joining or coming back, and every `DistributedStoreOptions::owed_retry` (30 s), never by the write itself (its
+  own calls may still be in flight, and prompt replication follows it), it copies the object to each present
+  member of its set that lacks it, and forgets it once every member holds it, or once it is gone
   everywhere. The record survives a restart, so an object written on a node alone reaches its peers when they
   return and is read after its writer goes. `Context::Objects::copies` asks every hosting node present at once,
   within its deadline, and answers who holds the object, who did not answer, which members are not present, how
@@ -76,6 +77,15 @@ Fixed:
   deferred answer), so the io thread that delivered it never waits on a tree-node fetch (the maintainer's decision,
   2026-12-03). One thread keeps a peer's pushes in the order they arrived; at a stop, what is still queued is
   refused and asked again by its peer.
+
+- **A node accepts a peer's head only holding the tree nodes it introduced** (finding 1d, 2026-12-03). A commit
+  offered as a whole body, the fallback when its delta cannot be pushed, carries only its tree's root: the peer
+  stored and accepted it holding none of the nodes the commit wrote, and was counted among its holders, so with
+  the committer cut off no node it could reach had them and the next commit there failed "tree node
+  unavailable". Before it answers an acceptance, a node now brings here every node the head introduced over its
+  parent (the whole tree when it lacks the parent), each fetched within `tree_node_call`, and answers no when one
+  cannot be had (`heads::Space::hold_introduced`). Every node of a tree is then on the majority of the commit that
+  wrote it, so any one node of three may go.
 
 Documented:
 
