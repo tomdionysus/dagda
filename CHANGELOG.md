@@ -59,6 +59,11 @@ Fixed:
   imports only from those that answered, each call of the walk within `survey_call` too; its history push asks the
   peer what it holds within `survey_call`, and a peer that does not answer ends the push and is set aside for
   `dead_after`, as a peer that stalls on a commit call is.
+  A history push, a commit offer and an acceptance are no longer applied in the message handler at all: each is
+  queued for the head spaces' own handler thread, `dagda.heads.handle`, and answered when it ends (Dannan's
+  deferred answer), so the io thread that delivered it never waits on a tree-node fetch (the maintainer's decision,
+  2026-12-03). One thread keeps a peer's pushes in the order they arrived; at a stop, what is still queued is
+  refused and asked again by its peer.
 
 Documented:
 

@@ -101,7 +101,11 @@ class BoundedTreeNodeSource final : public store::ControlObjectSource {
 /// What peers ask of a space comes in here and goes to its Exchange, whichever space the message's
 /// id names, and the handler bound for each type is told who asked.
 ///
-/// Thread-safe. Lock order: _mutex, then a space's; the queue's lock nests in nothing.
+/// A history push, a commit offer and an acceptance run on a thread of their own, `dagda.heads.handle`,
+/// and are answered when they end: applying one may fetch a tree node from a peer, which must not hold
+/// the io thread that delivered it.
+///
+/// Thread-safe. Lock order: _mutex, then a space's; the queues' locks nest in nothing.
 class Spaces {
  public:
   /// Every operation is thread-safe.
@@ -176,6 +180,14 @@ class Spaces {
  private:
   Space& open_node_local_locked(SpaceSpec spec, const SpaceId& id) DANNAN_REQUIRES(_mutex);
   void worker(std::stop_token stop) DANNAN_EXCLUDES(_queue_mutex);
+  // A peer's history push, commit offer or acceptance: queued for the handlers' thread and answered
+  // when it ends, since applying one may fetch a tree node from a peer (law 4: the io thread that
+  // delivered it never waits on the network). 503 once stopping.
+  dannan::net::Handled defer(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, dannan::net::Message request,
+                             dannan::net::Answer& answer) DANNAN_EXCLUDES(_handle_mutex);
+  void handle_worker(std::stop_token stop) DANNAN_EXCLUDES(_handle_mutex);
+  // Ends the handlers' thread: what is queued is refused (its Answer dropped), what runs is waited on.
+  void stop_handling() DANNAN_EXCLUDES(_handle_mutex);
   // What a peer's request does.
   dannan::net::Handled handle(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request);
   // The exchange a message's space id names, or the space that takes unaddressed ones.
@@ -208,6 +220,14 @@ class Spaces {
   std::deque<std::function<void()>> _queue DANNAN_GUARDED_BY(_queue_mutex);
   std::atomic_bool _stopping{false};
   std::jthread _thread;
+
+  // The handlers' thread: one, so a peer's pushes apply in the order they were delivered, and not
+  // the spaces' thread, which runs commits that wait on these peers' answers.
+  dannan::contract::Mutex _handle_mutex;
+  std::condition_variable_any _handle_changed;
+  std::deque<std::function<void()>> _handling DANNAN_GUARDED_BY(_handle_mutex);
+  bool _handle_stopping DANNAN_GUARDED_BY(_handle_mutex) = false;
+  std::jthread _handle_thread;
 };
 
 }  // namespace dagda::heads
