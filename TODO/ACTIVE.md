@@ -19,10 +19,9 @@ Lir may cite the convergence bound. Record: `COMPLETED.md`, 2026-12-03.
   (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan.
 - Working arrangement (the coordinator, 2026-12-03): talk to Ilmarinen and Manannan directly; message the
   coordinator only for a milestone, a blocker, or something the maintainer must do. Ilmarinen's findings come first.
-- **0.6.0 release, in progress:** version bump 495030a and the docs gate 29c7418 on develop (nine headers documented
-  and put on `DAGDA_DOC_HEADERS`; Doxygen clean). The matrix on 495030a (`/root/dagda-rc060` on each Pi): ASan+UBSan
-  on saturn, TSan on jupiter, coverage on venus, running; check passed locally; tidy, docs, release, fuzz (libFuzzer,
-  each target bounded) and package on neptune once Ilmarinen frees it. Then merge to main for the maintainer's tag.
+- **0.6.0 is ready for the maintainer's tag (2026-12-03):** develop 453d3ae, gated (matrix in `COMPLETED.md`,
+  2026-12-03). Waiting on the maintainer: merge develop to main, tag 0.6.0, the debs (Dannan 0.13.x's debs are
+  not on the Pis, so the package step is the maintainer's deb build, as for 0.5.x). Then the lease-bound secret.
 - **Finding (2026-12-03, from the docs pass; not fixed):** `StoragePool::diagnostics()`
   (`dagda/store/storage_pool.cpp:1401-1419`) sums every `LocalStoreDiagnostics` field but `seals`, so the pool
   always reports 0 seals. Small; after 0.6.0 unless asked.
