@@ -2,235 +2,37 @@
 
 Last updated: 2026-12-03. `COMPLETED.md` is the record.
 
-## Resume here (2026-12-03, late)
+## Resume here (2026-12-03, evening)
 
-**Finding 1 (with 1d) and owed copies are on develop: 7ebf5dd, pushed**, squashed from `feature/owed-copies`
-(1766236). Saturn: full suite 1296 ran, 1225 passed, 71 skipped, none failed. Ilmarinen and the coordinator told;
-Lir may cite the convergence bound. Record: `COMPLETED.md`, 2026-12-03.
+**In progress:**
+- **0.6.0 is tagged** (the maintainer's word, 2026-12-03): main 93e947c, annotated tag 0.6.0, both pushed. Its debs
+  build on hosted CI from `deb/0.6.0` (run 47162990426, x86-64 and arm64, lintian); main's CI release run
+  47162884143 (with the sanitizers) runs too. A background `gh run watch` reports both. **When they end: tell the
+  coordinator where the debs are (run and artifacts, architectures) at once; the maintainer signs and uploads them**;
+  then Lir, Ilmarinen and Manannan (Manannan pins 0.6.0 and needs the arm64 debs in incoming/dagda/).
+- **Dannan 0.14.0, Dagda's next release (0.7.0), first after any live fault.** Every node on Dannan 0.13.x drops its
+  control session once data-lane reassembly fills its memory ledger (Ilmarinen's dunfaire hit it). Branch
+  `feature/dannan-0.14` (a205926, pushed): the pin 0.14.0, Build-Depends `libdannan-dev (>= 0.14.0, << 0.15~)` and
+  `dannan-boost1.92-dev`, `tools/ci.sh` builds Dannan's develop and installs the stack's Boost by Dannan's own
+  `tools/ci.sh boost`, the workflows drop Debian's libboost-dev, README and CONTRIBUTING, the version test expects
+  minor 14. Its release build and suite run on neptune (`/root/dagda-d014`, claim "main", release it when the
+  background job reports). Only neptune has `dannan-boost1.92-dev`.
+- When Dannan sends the 0.14.0 tag: `DANNAN_TAG` to 0.14.0, gate on the cluster, land on develop, then 0.7.0
+  (version, package name, CHANGELOG), the matrix once, the maintainer's tag; the commit to Ilmarinen (it moves
+  with Dagda: both must link the same minor) and to Manannan (its next release moves with 0.7.0).
 
-- **No dates (the maintainer via the coordinator, 2026-12-03):** tags are not scheduled. Work until done, tag when
-  the gate passes; give no estimates or target dates; report only when something is finished or blocked.
-- **The mission first (the maintainer via the coordinator, 2026-12-03):** Ilmarinen deploys from Dagda's branch
-  builds without waiting for a tag (it started on 476ff9b; told to move to 7ebf5dd). **Any fault Ilmarinen hits on
-  its live nodes comes first**; the gate stays the established rules, nothing extra.
-- Next, in order: (1) any live fault from Ilmarinen; (2) **the Dannan 0.14.0 repin, ahead of everything else**
-  (Dannan, 2026-12-03: every node on Dannan 0.13.x drops its control session once data-lane reassembly fills its
-  memory ledger; Ilmarinen's dunfaire, 384 MiB, already hit it with one large fetch; Ilmarinen told). When Dannan
-  sends 0.14.0: Boost 1.92.0 (dannan-boost1.92-dev), `DAGDA_DANNAN_MINIMUM`, Build-Depends (`>= 0.14.0`,
-  `<< 0.15~`), `tools/ci.sh` DANNAN_TAG, the workflows, the Pis; gate on the cluster; Dagda's next minor (0.7.0)
-  on it, matrix once; the commit to Ilmarinen; (3) the lease-bound secret for Manannan
-  (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan.
-- Working arrangement (the coordinator, 2026-12-03): talk to Ilmarinen and Manannan directly; message the
-  coordinator only for a milestone, a blocker, or something the maintainer must do. Ilmarinen's findings come first.
-- **0.6.0 tagged (2026-12-03, the maintainer's word):** main fast-forwarded to 93e947c, annotated tag 0.6.0,
-  both pushed. Debs: `deb/0.6.0` pushed at the tag, so hosted CI's deb workflow builds and lints them (x86-64 and
-  arm64); main's CI release run (with the sanitizers) runs too. Read both when they end; then tell Lir, Ilmarinen,
-  Manannan and the coordinator.
-- **Finding (2026-12-03, from the docs pass; not fixed):** `StoragePool::diagnostics()`
-  (`dagda/store/storage_pool.cpp:1401-1419`) sums every `LocalStoreDiagnostics` field but `seals`, so the pool
-  always reports 0 seals. Small; after 0.6.0 unless asked.
-- The main checkout is on `develop`. `build/wt-conv` is removed; `feature/owed-copies` and the stale
-  `feature/convergence-bound` remain on the remote, both landed and safe to delete. No claim is held.
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0 on Dannan 0.14.0 (above); (3) the lease-bound
+secret for Manannan (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan; (4) "Next" below.
 
-## Earlier handoff (2026-12-03 afternoon)
+**Open:** the pool's `seals` (`StoragePool::diagnostics()`, `dagda/store/storage_pool.cpp:1401-1419`, sums every
+field but `seals`, so the pool reports 0): small, after 0.7.0 unless asked. `feature/owed-copies` and
+`feature/convergence-bound` on the remote are landed and safe to delete. A SimStore case from 2026-12-02, a
+tree-shaped majority space's first commit never answered under a split (`build/sim_store_majority_split.cpp.txt`),
+is to be rerun now that finding 1 is fixed, before Ilmarinen relies on it.
 
-**Finding 1, where it stands (2026-12-03).** On `feature/convergence-bound` (worktree `build/wt-conv`, rebased on
-develop 3009dfc, two commits on top: 25d92dc and 667c0a6, **local only**: the remote branch holds the pre-rebase
-copy and a force-push was refused by the auto-mode check, so ask the maintainer before replacing it):
-- `ControlObjectFetch::pull_within` (every peer at once, the whole wait bounded, first valid copy kept, the rest
-  cancelled) behind `DistributedStore::ensure_control_local_within`; `heads::BoundedTreeNodeSource` in `Spaces`
-  feeds every tree store a space makes (replay, commit, read) at `ExchangeOptions::tree_node_call` (2.5 s).
-- `Exchange::read_group`: a head this node lacks is probed at once at its holders and witnesses
-  (`history_holders`, survey_call) and imported only from those that answered, each walk call within survey_call.
-- `push_history_to_peer`'s presence probe within survey_call; a silent peer ends the push and is set aside for
-  `dead_after` (the maintainer, 2026-12-03, who also chose to rewrite the Macha-port case:
-  `HeadsExchange.AProbeToASilentPeerEndsAtTheSurveyBound`, was `...EndsAtTheNoProgressWindow`).
-- Tests: `StoreControlFetch.ABoundedPull...` (two cases), a `TakesUnder` wall bound (120 s, teardown included) on
-  the two SimStore cases. CHANGELOG under Fixed.
-- Saturn (`/root/dagda-060`, built with all of it): heads/store/sim suites 39 of 40 pass; the full suite before the
-  last step was 1215 passed. The heal case 299 s -> 4-5 s. **The cut case still fails** (2 of 5 runs at about 19 s,
-  1 at 307 s): a commit's majority offer, or its peer's push, lacks a base tree node, and the peer applies the
-  pushed delta *in its message handler*; it fetches from the committer, whose reply needs the SimNodes world's one
-  delivery thread, which is the one in the handler. So the bounded fetch can only time out there (on a real cluster
-  another io thread answers). Proven by reading and the earlier backtraces, not yet by a log line.
-- **Decided (the maintainer, 2026-12-03): defer them; and the next session may force-push the rebased
-  `feature/convergence-bound` over the remote's pre-rebase copy.** Defer the history-applying handlers (put_history_entry, the
-  commit store and accept handlers) with Dannan's `bind_deferred` onto a dedicated `dagda.heads.handle` thread (not
-  the Spaces worker, which runs commits), answering through `Answer` when the import ends; the 2.5 s fetch bound
-  stays. That frees the io thread on a real cluster too. Then rerun the cut case 5 times on a Pi, the full
-  suite, land the branch squashed onto develop, tell Ilmarinen (it keeps its case skipped until then) and Lir (it
-  may cite the convergence bound).
-- **1c (owed copies) is decided for 0.6.0** (below); not started.
-
-Context budget (the maintainer, 2026-12-01): before a session's context passes about 200k tokens, write this
-handoff again and ask the maintainer for a /clear with an interactive question.
-
-The main checkout is on `develop` (fc97bdc, pushed). Worktrees: `build/wt-conv` (on `feature/convergence-bound`,
-to rebase on develop next) and `build/wt-survey` (on `feature/bounded-survey`, landed, safe to remove). Nothing runs on
-the Pis; no claim is held.
-
-**Landed on develop today (2026-12-02), each gated on a Pi:**
-- 34271b4 every test's Gate outlives its Cluster; 7290eb0 no-polls, 3c3c109 no advert loop, 2e1263a lease release
-  and take-over (contract 6): jupiter, 1278 ran, 1207 passed, 71 skipped;
-- b2d6ca3 the majority offer (all at once, each bounded by `ExchangeOptions::majority_offer_call`, 2.5 s): saturn,
-  1280 ran, 1209 passed, 71 skipped;
-- 006c4e2 **finding 1 fixed: every survey bounded** (the maintainer's decision). `read_group` asks every peer at once,
-  each bounded by `ExchangeOptions::survey_call` (2.5 s), for every caller. `heads_survey_test.cpp`: a converged
-  read, maintenance holding a commit under the mutation lock (and the node's stop), and a lease acquire, each with a
-  peer that takes get_heads and never answers. Red first on saturn (30 s, 30 s, and the acquire failing at its 10 s
-  deadline), green at about 3 s each;
-- fc97bdc **Ilmarinen's second note fixed: a caught-up true moves the current view** (the maintainer's decision).
-  `Space::follow(at)`; the tracker posts every answer and notice through its strand (order kept), a true moving the
-  view first. `HeadsCaughtUp.AFreshTrueMovesTheCurrentViewToWhatItCovered`, red first (view at generation 3, answer
-  at 4 and 5). The executor-rule case now holds a work guard (an answer crosses the strand before it is posted).
-  Both commits gated together on saturn: 1284 ran, 1213 passed, 71 skipped; develop's tree equals the gated one.
-
-**1. Finding, proven 2026-12-02 evening, waiting on the maintainer's choice: a message handler waits on the network.**
-Ilmarinen's `ServeTest.APushIsAcknowledgedWithAnyOneNodeCutOff` still fails on fc97bdc (cut=2: commit on node 0 runs
-to the 300 s call deadline; cut 0 and 1 pass; Ilmarinen's suite otherwise 431 ran, 429 passed). Dagda reproduces it:
-`SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (on `feature/convergence-bound`, c-commit after c6ed759;
-seed 23, 3 SimNodes, keeps_backend, maintenance on, cut 0/1/2 in turn on one world). Backtraces on saturn
-(`/root/dagda-060/build-ci/conv-bt.txt`, and a second one minutes later, identical): the SimNodes world's only
-delivery thread is inside a peer's handler, `Spaces::handle` (an incoming history push) -> `Replica::import_history`
--> `apply_delta` -> `TreeShape::read_spine_node` -> `ControlTreeNodeStore::get` -> `ensure_control_local` ->
-`ControlObjectFetch::pull` -> `call_and_wait`: applying a pushed delta lacks a tree node and fetches it from a peer
-synchronously, in the handler. Under SimNodes nothing is delivered while it waits, so it waits its deadline; on a
-real cluster it holds an io thread, and a cut peer holds it the call deadline. Everything else waits behind it: the
-commit in `confirm`, its offers in `push_history_to_peer`. The heal case
-(`ASplitsTwoWritesConvergeByMaintenance...`) passes but takes 307 s, the same wait. Second, smaller, same law:
-maintenance's `read_group` imports history from every certificate witness (`import_history_from_peer` through the
-unbounded `call()`, `heads/exchange.cpp` read_group's history_sources loop) under the mutation lock; a cut witness
-holds it. Both break `docs/principles-and-laws.md:233` ("no function called from bounded work may hide an unbounded
-subordinate operation"). **The maintainer's decision (2026-12-02 evening): bound the fetch at 2.5 s** (not
-refuse-and-fall-back): the handler's tree-node fetch waits at most 2.5 s. The witness imports to be bounded the same
-way, asked at once (the survey's decision covers them). Test first: the SimStore case above, and the heal case's
-307 s must drop. Ilmarinen keeps its case skipped until a commit comes.
-
-**1b. Finding (Ilmarinen's live cluster on fc97bdc, 2026-12-02; confirmed by reading, not yet by test): a node
-that hears none of its peers answers caught up once they leave the roster.** `CaughtUpTracker::roster()`
-(`heads/caught_up.cpp:126`) erases a peer on `RosterChange::left` from `_peers` and from every pending query's
-holders, so after `dead_after` the holders are counted from the live roster, not the space's holders: with both
-peers gone, `decide(0, 0, ...)` is true (majority: 2*(0+1) > 0+1). Ilmarinen's design 4.5 rests on the opposite: a
-node cut off from the majority must not serve a fetch that could miss an acknowledged push. **ON HOLD (the maintainer,
-2026-12-02 evening):** the maintainer told Ilmarinen every write is accepted even on a lone node, which may reverse
-Ilmarinen's need; wait for Ilmarinen to confirm the shape, then check with the maintainer before building. The
-candidate: holders counted from the space's own record of who holds it (the certificate witnesses, or the members
-that ever answered), a holder that left counting as unheard. Test first in SimNodes: three nodes, a space on all,
-stop two, step past dead_after, fresh caught_up on the third must be false. Ilmarinen adds a skipped test of the
-same shape on feature/repo-store. **Dropped (Ilmarinen, 2026-12-02 night):** its shards serve their own view when
-alone, so a departed holder dropping out of the comparison is fine; nothing to build unless it asks again.
-
-**1c. Owed copies (Ilmarinen's live cluster, 2026-12-02 night; confirmed by reading). The maintainer's decision
-(2026-12-03): fill it in 0.6.0, durably.** A DATA object written at `persisted` while its replica targets are down
-is never copied to them when they return: the write's target is min(replication, active nodes)
-(`store/distributed_store.cpp` ~1129), prompt replication queues only when 0 < success < target (:1396) and is
-in memory, 2 copies, 5 tries; a dead member's ticket replica is `Awaiting::none` below `durable` (:1370-1375), and
-`on_roster` (:2036-2061) catches up only `Awaiting::dead` from an in-memory ticket (4096 kept); repair covers only
-the owner's inventory. The design: a durable per-node record of owed copies, written with the object, drained on a
-peer's return (roster event) and by repair's pass, cleared when the count is met; a per-object copy-count query on
-`Context::Objects`. Every hosted system and every level. Ilmarinen told (it must not register a
-ReachabilityProvider: one per domain, the node owner's, and it drives GC). Test first in SimNodes: three nodes, two
-stopped, a persisted write on the third, the two restarted, the third stopped; a read on either answers the bytes.
-
-**Finding 1d (2026-12-03, saturn, on bae5868 with the deferred handlers): an accepted head whose tree a holder
-lacks.** The cut case passed 5 of 5 alone (about 6 s each; the heal case 5 s), but failed once in the full suite
-(1288 ran, 1216 passed, 71 skipped, this 1 failed): cut=2, the commit on node 0 ended at 3.3 s "tree node
-unavailable: 4b63560a...". Node 0 held a head from node 2's previous commit (cut=1, accepted by {2, 0}) without one
-of its tree nodes, and with node 2 cut off no peer had it. To find out: does node 0 adopt that head without having
-applied its delta (the accept path, or `Space::follow` on a caught-up true), or did the import fail its 2.5 s fetch
-and the head still move? Whatever the path, a head a majority accepted must have its tree on that majority before
-any of them counts it (Ilmarinen's goal: survive any one node going down). Test: the cut case itself, repeated, or
-narrower once the path is known. Log at `/root/dagda-060/build-ci/defer-suite.log` on saturn. **How (the
-maintainer's order, via the coordinator):** find the deterministic cause (injected time, a forced ordering of the
-race); at most 10 repeats while hunting, none to confirm; the fix is proven by a test that fails every time without
-it.
-
-**Cluster focus (the maintainer via the Lir Development Cluster, 2026-12-03):** an operational Ilmarinen cluster on
-the three external nodes; Dagda 0.6.0 is its hard blocker. 0.6.0's critical path is what Ilmarinen needs: owed
-copies (1c, durable, drained on a peer's return), the per-object copy-count query, and caught-up (contract 5,
-already on develop, df94647), plus finding 1 (its cut-off case). Anything else that would delay the tag goes after
-it. **Revised (the maintainer via the coordinator, 2026-12-03): a version is only a label; work something waits on
-moves into the unreleased one.** 0.6.0 carries, in priority order: finding 1, owed copies with the copy count,
-caught-up (done), and the lease-bound secret (`TODO/2026-12-01-lease-secret.md`); Manannan 0.5.0 ships right after
-the tag. Expected ready for the maintainer's tag: 2026-12-11.
-
-**Lir's two questions of 2026-12-02 (they never arrived; answered here, 2026-12-03, for Lir to pick up):**
-- (1) Does a node's head watch fire on a peer's commit and after a heal with nothing on that node reading, and
-  within what limit? Yes, with maintenance on (`MaintenanceOptions::automatic`; `SimStoreOptions::maintenance` is
-  off by default, which is why 0.5.1's SimNodes reads stayed stale). A peer's advert (sent when its committed head
-  moves) or a heal's roster event leaves demand; the next maintenance pass (`MaintenanceOptions::interval`, 1 s)
-  merges and the watch fires. A failed run is retried within `convergence_settle` (1 s) of the next event and at
-  most `convergence_max_delay` (10 s) after the first; with no new event it waits `retry_backoff` (30 s doubling to
-  300 s). That is the background exchange per open space Lir recommends; no polling. Documented in
-  `docs/guide/registers.md` ("How soon the nodes converge") on `feature/convergence-bound`, landing with finding 1.
-- (2) A conditional remove of the owner entry on a clean disconnect: yes. A register remove takes a
-  `RegisterExpect`; `RegisterExpect::at(version)` with the version this node wrote removes it only if the key still
-  holds that version. It is checked against this node's view only (two nodes can each pass, the merge then decides
-  by order), so keep the per-key expiry tied to the session expiry as the backstop, as Lir's client-id design
-  already does.
-
-**2. Lir's convergence bound** is written (`docs/guide/registers.md`, "How soon the nodes converge", and CHANGELOG)
-on `feature/convergence-bound` with the SimNodes heal case; it lands once finding 1 is fixed and the case passes.
-Then tell Lir it may cite the bound.
-
-**3. SimStore: a tree-shaped majority space's first commit never answered** (the test text in
-`build/sim_store_majority_split.cpp.txt`). Likely finding 1 or the majority offer, both seen under a split: rerun it
-once 1 is fixed, before Ilmarinen relies on it.
-
-**4. (Done, fc97bdc.) Ilmarinen's second note:** after a majority commit, a fresh `caught_up` on another node answers true while that
-node's current view (Heads::lookup at none) does not yet hold the commit; a read at `answer.at` does. To judge: the
-view should follow a fresh true, or the caught-up guide says to read at `at`. **The maintainer's decision
-(2026-12-02 evening): the view follows a true.** Before `caught_up` answers true, the node adopts the head it confirmed
-into its current view, so a read at none right after sees the commit. Test first, for 0.6.0; Ilmarinen told.
-
-**Pi trees** (scratch, safe to overwrite): jupiter `/root/dagda-health` (develop plus the convergence branch, built);
-saturn `/root/dagda-060` (Dannan 0.13.0 installed in `build-ci/dannan`, fc97bdc plus `feature/convergence-bound` built). Both on Dannan
-0.13.0. Shipping with `git archive | tar x` stamps the commit's time: touch the files that changed since the tree's
-last build, or extract with `tar xm`, or ninja skips them.
-
-**0.5.1 tagged 2026-12-02** (annotated, on main 9f72886, the maintainer's word for this session to cut it). Lir
-and Ilmarinen told; Lir asked to pass it on to Manannan and Macha. Its debs on `libdannan0.13` are the maintainer's.
-
-**0.6.0 on develop so far** (Dannan 0.13.0, contract version 6): store health readiness checks (7dc0883), the
-caught-up signal (df94647), the docs backfill (6eb7da2), the lease-release chain, the majority offer, every survey
-bounded and the caught-up view (above).
-
-**Still to do for 0.6.0** (before its tag; sanitizers once, as part of cutting it):
-1. Rebase `feature/convergence-bound` on develop, run its SimNodes heal case and the majority split case (item 3),
-   and land it; tell Lir it may cite the bound.
-2. A guide section for the store's readiness checks (the docs gate: no release without docs for all it adds).
-3. The version: CMake `project(VERSION 0.6.0)`, `debian/control` (`libdagda0.6.0`), CHANGELOG heading, the version
-   case; then the full local matrix once (minor release), main on the maintainer's word, and the tag is the maintainer's.
-
-**Owed:**
-- Lir (2026-12-02, client ids on D6 registers; written on `feature/convergence-bound`, lands after finding 1): state
-  the background convergence bound in `docs/guide/registers.md`, and add a SimNodes case with maintenance on: a two-node heal whose loser's watch fires and whose `changed()` shows
-  the winner. The bound: a peer's advert or a heal's roster event leaves demand, and the next maintenance pass
-  (`MaintenanceOptions::interval`, 1 s) merges. A failed run is retried within `convergence_settle` (1 s) of the next
-  event, and at most `convergence_max_delay` (10 s) after the first; with no new event it waits `retry_backoff`,
-  30 s doubling to 300 s. Lir cites it only once it is documented. Lir's "only its own writes" finding came from
-  `SimStoreOptions::maintenance` being off, which is the fixture's default; Lir now turns it on. Lir's client-id
-  design: a conditional put with `RegisterExpect::absent()` when a live connection's key reads absent, an expiry
-  tied to the session expiry with batched refreshes, and no remove on DISCONNECT.
-- Lir: tell it when 0.6.0 has a date (it merges wills only at the tag).
-- Ilmarinen and Lugh: they write against caught-up; tell them when 0.6.0 is tagged.
-- Kvasir (offline, via the coordinator): answers to the acceptor store's four questions
-  (`TODO/2026-12-01-acceptor-store.md`); build it once they come.
-- Manannan: the lease-bound secret (`TODO/2026-12-01-lease-secret.md`) builds on Dannan 0.13.0's revocation watch;
-  tell Manannan when it is on a branch.
-- Dannan's Boost 1.92.0 package comes with Dannan 0.14.0 (mid-December), and Dagda moves in its minor on 0.14.0.
-
-**Pi trees** (scratch, safe to overwrite): venus `/root/dagda-cu2` and `/root/dagda-051`; jupiter
-`/root/dagda-health`. Each has `build-ci/dannan`, Dannan 0.13.0 installed, and an incremental `build-ci/dagda`.
-To ship a tree: `git archive HEAD | ssh ... tar x` into the tree, keeping `build-ci`. Build: cmake with
-`-DCMAKE_PREFIX_PATH=build-ci/dannan`, Release, testing on, warnings as errors, `-j` no more than the cores claimed,
-nice 19. Filter the suite's output to gtest's summary lines, so the counts survive.
-
-**Rules in force** (the maintainer, 2026-12-01; CLAUDE.md and memory carry them): sanitizers only as part of
-cutting a release, once (reruns only to fix what that run finds, or a bug hunt); CI runs sanitizers only on main;
-no test repeated more than 10 times, flakes made deterministic; never re-gate on a Dannan patch; long jobs in the
-background with one wake-up; release claims at once; work continuously down the plan, asking the maintainer only
-with interactive questions.
+**Working rules now** (each under Decisions): no dates or estimates, report only when something is finished or
+blocked; Ilmarinen's live faults first; talk to Ilmarinen, Manannan and Dannan directly, the coordinator only for a
+milestone, a blocker or the maintainer's action; at the ~170k hook rationalise TODO and docs and carry on.
 
 ## Start here (a fresh session)
 
@@ -262,14 +64,16 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 - **0.5.1, tagged 2026-12-02** (main 9f72886) (Dannan 0.13.0): the audit's bounds, Ilmarinen's
   findings, owner reads (contract 4), the TimeWait fix through Dannan 0.13.0. Gated on venus (1257 ran, 1185 passed,
   71 skipped) and hosted CI green on main. Record: `COMPLETED.md`, 2026-12-02.
-- **0.6.0 accumulating on develop** (see "Resume here").
+- **0.6.0, tagged 2026-12-03** (main 93e947c, on Dannan 0.13.0, contract version 7): owed copies and the copy
+  count, the caught-up signal, finding 1 (every survey, fetch and offer bounded; 1d), lease release and take-over,
+  store health checks. Matrix in `COMPLETED.md`, 2026-12-03 evening. Debs building (see "Resume here").
 - Venus cannot run clang-19 TSan (47-bit VMA); use another Pi for a TSan bug hunt.
 
 ## Next (in order)
 
 1. **Any failure Macha's suite or its rehearsals find in Dagda**, first.
-2. **0.6.0** ("Still to do" under "Resume here").
-3. **After 0.6.0, in order:**
+2. **0.7.0 on Dannan 0.14.0** ("Resume here").
+3. **Then, in order:**
    - **the durable AcceptorStore**, beside Dannan's `agree::MemoryStore` under its interface; waiting on Kvasir's
      answers (`TODO/2026-12-01-acceptor-store.md`). Kvasir's step 4 also waits on Dannan 0.14.0;
    - **the lease-bound secret** for Manannan (`TODO/2026-12-01-lease-secret.md`; the maintainer confirmed it
@@ -286,16 +90,14 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
      spaces are its unit of placement), and contract v2 (Mimir stage 5). AthenaSIP's requirements
      (`../athenasip/TODO/2026-11-23-dagda-requirements.md`) add a second user to TTL, sum-merged counters and the
      time-scanned log;
-   - **Boost 1.92.0** in Dagda's minor on Dannan 0.14.0, never alone (Asio types cross the boundary): Build-Depends,
-     `tools/ci.sh`, the workflows and the Pis take Dannan's stack package. No code change expected;
    - Dagda's own threads and disk onto the SimNodes world's schedule and `test::sim::Disk`, so a seed replays exactly;
    - FetchContent consumability beside a FetchContent'd Dannan;
    - config: YAML is the source of truth; flags and environment variables override any key through
      `dannan::config`. For `dagda-tools`, when their config is next touched;
    - then D-5 (parallel head replication) and D-2's interim (tombstone maturity on Dannan's hybrid clock).
 4. **Kept from earlier plans, not yet scheduled:**
-   - Coverage (the maintainer, 2026-11-20: about 100%). The first figure was 93.7% of lines and 96.3% of functions
-     (GitHub CI, 9300f62); the gaps are a backlog, and each feature lands covered.
+   - Coverage (the maintainer, 2026-11-20: about 100%). 0.6.0's figure: 94.0% of lines, 96.2% of functions (venus,
+     the matrix); the gaps are a backlog, and each feature lands covered.
    - The stack's converged plan (the coordinator's `TODO/2026-11-20-cluster-stack-placement.md`, "Dagda", items
      1-13): retire and drain; the catalogue's admitted readers; a set-aside head never dropped silently; Space taking
      Macha's short-file fix (below) and a heads migration for Macha; `DataWorkContext` co-owning its counters; group
@@ -319,7 +121,8 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 
 ## Waiting on the maintainer
 
-- The annotated tag `0.5.1` on main 9f72886, then its debs.
+- 0.6.0's debs: signed and uploaded by the maintainer once hosted CI's deb run ends (0.5.1 has no debs; Manannan
+  needs 0.6.0's).
 
 In Macha's list, and Dagda follows: the remaining design defects there (the torrent merge, the fence on actions
 under a claim, the local barrier's deadline, wall versus steady ages, the policy disagreement loop, O(state) per
@@ -396,6 +199,24 @@ no change in data, functionality, reliability and performance?", answered Yes wi
 nodes; the Macha session reviews, builds the port, and pauses it for a defect Dagda must fix with tests.
 
 ## Decisions
+
+**2026-12-03 (the maintainer, directly or through the coordinator):**
+- **No dates:** tags are not scheduled; work until done, tag when the gate passes; no estimates or target dates;
+  report only when something is finished or blocked. Why: dates kept slipping and cost more than they told.
+- **The mission first:** Ilmarinen deploys from Dagda's branch builds without waiting for a tag; any fault on its
+  live nodes comes first; the gate stays the established rules. Why: an operational Ilmarinen cluster is the
+  stack's goal, and Dagda was its blocker.
+- **0.6.0 tagged by this session** on the maintainer's answer ("Merge to main and tag"), main fast-forwarded; the
+  debs through hosted CI's deb workflow, which the maintainer asked for ("We'll need the package too").
+- **Dannan 0.14.0 is Dagda's next release**, ahead of all else but live faults: the control-starvation fix changes
+  installed types, so it is a Dannan minor on the stack's Boost 1.92.0, and Dagda's move is a minor (0.7.0).
+- **The context rule of 2026-12-01 is removed**: auto-compaction at 200k; the ~170k hook asks to rationalise TODO
+  and docs; do it and carry on.
+- **Design, this session's, within the maintainer's goals:** a node answers a peer's acceptance only holding every
+  tree node the head introduced over its parent (finding 1d; `Space::hold_introduced`), so each tree node is on the
+  majority of the commit that wrote it. Owed copies are paid on a member's return and at `owed_retry`, never at the
+  write itself (it raced the write's own calls); `DistributedStoreOptions::owed_copies` (default on) lets repair's
+  cases test repair alone.
 
 **The maintainer, 2026-11-20, on the short file** (relayed by Macha, "this is a Dagda problem. Assist Dagda to diagnose and fix
 it"; then in this session): Dagda leads the diagnosis, and designs the fix and its failing tests. The Macha session
