@@ -2,24 +2,34 @@
 
 Last updated: 2026-12-03. `COMPLETED.md` is the record.
 
-## Resume here (2026-12-03, evening)
+## Resume here (2026-12-03, late)
 
 **In progress:**
-- **0.6.0 is tagged** (the maintainer's word, 2026-12-03): main 93e947c, annotated tag 0.6.0, both pushed. Its debs
-  build on hosted CI from `deb/0.6.0` (run 47162990426, x86-64 and arm64, lintian); main's CI release run
-  47162884143 (with the sanitizers) runs too. A background `gh run watch` reports both. **When they end: tell the
-  coordinator where the debs are (run and artifacts, architectures) at once; the maintainer signs and uploads them**;
-  then Lir, Ilmarinen and Manannan (Manannan pins 0.6.0 and needs the arm64 debs in incoming/dagda/).
-- **Dannan 0.14.0, Dagda's next release (0.7.0), first after any live fault.** Every node on Dannan 0.13.x drops its
-  control session once data-lane reassembly fills its memory ledger (Ilmarinen's dunfaire hit it). Branch
-  `feature/dannan-0.14` (a205926, pushed): the pin 0.14.0, Build-Depends `libdannan-dev (>= 0.14.0, << 0.15~)` and
-  `dannan-boost1.92-dev`, `tools/ci.sh` builds Dannan's develop and installs the stack's Boost by Dannan's own
-  `tools/ci.sh boost`, the workflows drop Debian's libboost-dev, README and CONTRIBUTING, the version test expects
-  minor 14. Its release build and suite run on neptune (`/root/dagda-d014`, claim "main", release it when the
-  background job reports). Only neptune has `dannan-boost1.92-dev`.
-- When Dannan sends the 0.14.0 tag: `DANNAN_TAG` to 0.14.0, gate on the cluster, land on develop, then 0.7.0
-  (version, package name, CHANGELOG), the matrix once, the maintainer's tag; the commit to Ilmarinen (it moves
-  with Dagda: both must link the same minor) and to Manannan (its next release moves with 0.7.0).
+- **0.6.0 is tagged** (main 93e947c). Its debs are built: run 47162990426, artifacts deb-x86-64 and deb-arm64; the
+  coordinator has them and the maintainer signs and uploads. Still to tell Lir, Ilmarinen and Manannan (Manannan needs
+  arm64 in incoming/dagda/).
+- **Main's CI for 0.6.0 (run 47162884143) failed two SimStore cases** (log `build/ci-060/failed.log`); everything else
+  passed. Being fixed now; it blocks 0.7.0's gate. A 0.6.1 is the maintainer's call.
+  - release x86-64: `SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (sim_store_test.cpp:293). **Cause proven
+    by debug log on neptune (about 1 run in 10):** while node 1 is cut off, node 0's commit call to it stalls and
+    `Exchange::commit_call` (`dagda/heads/exchange.cpp:335-354`) marks it in `_stalled_until` for `dead_after` (2 s in
+    SimStore, 30 s by default). The test heals and commits within that window; `confirm()` offers it to node 1, whose
+    `commit_call` throws "peer stalled on an earlier commit call", so the majority is 1 of 2. The case's teardown then
+    also took 300 s (not reproduced on neptune, 0 in 10).
+  - tsan x86-64: `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (:223) never converged (:271), then a ~282 s
+    teardown. Likely the same mark; check after the fix.
+  - Fix to make (feature branch off develop, test first): clear a peer's stalled mark when the peer is seen back
+    (`Exchange::observe_roster`, `exchange.cpp:1299`, on a joined or changed event), so a healed peer is asked by
+    the next commit. The design's own words (`exchange.h:57-58`): "by then the roster has dropped it or it is
+    answering".
+- **Dannan 0.14.0, Dagda's 0.7.0**, after the fix. Every node on Dannan 0.13.x drops its control session once
+  data-lane reassembly fills its memory ledger (Ilmarinen's dunfaire hit it). Branch `feature/dannan-0.14` (a205926,
+  pushed): the pin 0.14.0, Build-Depends `libdannan-dev (>= 0.14.0, << 0.15~)` and `dannan-boost1.92-dev`,
+  `tools/ci.sh` builds Dannan's develop and installs the stack's Boost by Dannan's own `tools/ci.sh boost`, the
+  version test expects minor 14. Built on neptune (`/root/dagda-d014`; only neptune has `dannan-boost1.92-dev`).
+  When Dannan sends the 0.14.0 tag: `DANNAN_TAG` to 0.14.0, gate on the cluster, land on develop, then 0.7.0
+  (version, package name, CHANGELOG), the matrix once, the maintainer's tag; the commit to Ilmarinen (both must link
+  the same minor) and Manannan.
 
 **Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0 on Dannan 0.14.0 (above); (3) the lease-bound
 secret for Manannan (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan; (4) "Next" below.
@@ -66,7 +76,7 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
   71 skipped) and hosted CI green on main. Record: `COMPLETED.md`, 2026-12-02.
 - **0.6.0, tagged 2026-12-03** (main 93e947c, on Dannan 0.13.0, contract version 7): owed copies and the copy
   count, the caught-up signal, finding 1 (every survey, fetch and offer bounded; 1d), lease release and take-over,
-  store health checks. Matrix in `COMPLETED.md`, 2026-12-03 evening. Debs building (see "Resume here").
+  store health checks. Matrix in `COMPLETED.md`, 2026-12-03 evening. Debs built; main's hosted CI failed two SimStore cases ("Resume here").
 - Venus cannot run clang-19 TSan (47-bit VMA); use another Pi for a TSan bug hunt.
 
 ## Next (in order)
@@ -121,8 +131,7 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 
 ## Waiting on the maintainer
 
-- 0.6.0's debs: signed and uploaded by the maintainer once hosted CI's deb run ends (0.5.1 has no debs; Manannan
-  needs 0.6.0's).
+- 0.6.0's debs (run 47162990426): signed and uploaded by the maintainer.
 
 In Macha's list, and Dagda follows: the remaining design defects there (the torrent merge, the fence on actions
 under a claim, the local barrier's deadline, wall versus steady ages, the policy disagreement loop, O(state) per
