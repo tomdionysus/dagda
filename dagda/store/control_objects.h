@@ -18,38 +18,42 @@
 
 namespace dagda::store {
 
-// Brings a CONTROL object this node lacks into its control store.
+/// Brings a CONTROL object this node lacks into its control store.
 class ControlObjectSource {
  public:
   virtual ~ControlObjectSource() = default;
-  // True when the object is local on return.
+  /// True when the object is local on return.
   virtual bool ensure_control_local(const ObjectId& id) = 0;
 };
 
-// Pulls CONTROL objects from peers (requirement S29; Macha's
-// cluster/control_objects.*). They are head data, not DATA replicas: every
-// active peer is asked over CONTROL at speculative priority, so the search
-// never holds up health or a commit's own traffic and needs no DATA session,
-// and it takes no DATA credit (the control store is not on the DATA device).
-// What a peer sends is checked against the id before it is kept.
-//
-// Thread-safe. pull() waits on the peers, each for at most `per_peer` and less
-// when the call moves nothing for `watch`; never from one of the io context's
-// threads.
+/// Pulls CONTROL objects from peers (requirement S29; Macha's
+/// cluster/control_objects.*). They are head data, not DATA replicas: every
+/// active peer is asked over CONTROL at speculative priority, so the search
+/// never holds up health or a commit's own traffic and needs no DATA session,
+/// and it takes no DATA credit (the control store is not on the DATA device).
+/// What a peer sends is checked against the id before it is kept.
+///
+/// Thread-safe. pull() waits on the peers, each for at most `per_peer` and less
+/// when the call moves nothing for `watch`; never from one of the io context's
+/// threads.
 class ControlObjectFetch final : public ControlObjectSource {
  public:
-  // Told the bytes and duration of each object received.
+  /// Told the bytes and duration of each object received.
   using Observer = std::function<void(uint64_t bytes, std::chrono::steady_clock::duration)>;
 
+  /// Keeps what it pulls in `control`, which must outlive this.
   ControlObjectFetch(dannan::Context& context, LocalStore& control, std::chrono::milliseconds per_peer = std::chrono::seconds(30),
                      dannan::net::CallWatch watch = {});
 
+  /// pull() with no observer.
   bool ensure_control_local(const ObjectId& id) override { return pull(id, {}); }
+  /// Asks the active peers in turn until one sends a copy that checks, telling `observe` of it.
+  /// True when the object is local on return.
   bool pull(const ObjectId& id, const Observer& observe);
-  // The same object, asked of every active peer at once at `frame`, each given `bound`: the first
-  // copy that checks is kept and the other calls cancelled. Waits `bound` at most, whatever the
-  // peers do, so a message handler may call it: no bounded work hides an unbounded wait
-  // (docs/principles-and-laws.md, the end-to-end invariant).
+  /// The same object, asked of every active peer at once at `frame`, each given `bound`: the first
+  /// copy that checks is kept and the other calls cancelled. Waits `bound` at most, whatever the
+  /// peers do, so a message handler may call it: no bounded work hides an unbounded wait
+  /// (docs/principles-and-laws.md, the end-to-end invariant).
   bool pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
 
  private:

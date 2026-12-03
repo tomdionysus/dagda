@@ -54,12 +54,14 @@ class ObjectCorrupt final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-// An exclusive lock on a store's root (`.macha.lock`): Dannan's state lock
-// under the store's name, so two processes, or two nodes in one, never open
-// one store. Throws std::runtime_error if it is held.
+/// The lock file's name in a store's root.
 inline constexpr std::string_view storage_lock_name = ".macha.lock";
+/// An exclusive lock on a store's root (`.macha.lock`): Dannan's state lock
+/// under the store's name, so two processes, or two nodes in one, never open
+/// one store. Throws std::runtime_error if it is held.
 class StorageLock final : public dannan::identity::StateLock {
  public:
+  /// Takes the lock on `root`. Throws std::runtime_error if it is held.
   explicit StorageLock(const std::filesystem::path& root) : StateLock(root, storage_lock_name) {}
 };
 
@@ -70,45 +72,47 @@ enum class LocalStoreMode : uint8_t {
   ephemeral,
 };
 
-// What a local store is configured with: plain values a host's own config
-// reader fills (Macha's YAML keeps reading them), with Macha's defaults.
+/// What a local store is configured with: plain values a host's own config
+/// reader fills (Macha's YAML keeps reading them), with Macha's defaults.
 struct LocalStoreOptions {
-  // Bytes the store may hold; non-zero.
+  /// Bytes the store may hold; non-zero.
   uint64_t limit = 0;
-  // Free space kept on the filesystem; a put that would cross it is refused.
+  /// Free space kept on the filesystem; a put that would cross it is refused.
   uint64_t reserve_free = 0;
-  // Objects at or below the threshold are records in packs, the small-object
-  // path; larger ones are loose files. Both zero (no packs) or both set, the
-  // target at least the threshold (requirement S3).
+  /// Objects at or below the threshold are records in packs, the small-object
+  /// path; larger ones are loose files. Both zero (no packs) or both set, the
+  /// target at least the threshold (requirement S3).
   size_t pack_threshold = 1024 * 1024;
-  // Approximate: one record may push a pack slightly over.
+  /// The size a pack is filled to before the next is begun. Approximate: one
+  /// record may push a pack slightly over.
   size_t pack_target_size = 64 * 1024 * 1024;
-  // Where the store keeps its held ledger, on the state device; none keeps
-  // none, and the store walks its objects at every start.
+  /// Where the store keeps its held ledger, on the state device; none keeps
+  /// none, and the store walks its objects at every start.
   std::filesystem::path ledger_dir{};
+  /// The held ledger's cache, in bytes.
   size_t ledger_cache_bytes = 8ULL * 1024 * 1024;
-  // The domain objects are sealed for: the domain in the associated data
-  // (sealing.h); v1, Macha's, by default.
+  /// The domain objects are sealed for: the domain in the associated data
+  /// (sealing.h); v1, Macha's, by default.
   SealingScheme sealing{};
-  // This node's role in the store's domain (requirement D3). A blind store
-  // takes no storage key and holds ciphertext only: put_sealed, get_sealed
-  // and held_digest; put and get refuse.
+  /// This node's role in the store's domain (requirement D3). A blind store
+  /// takes no storage key and holds ciphertext only: put_sealed, get_sealed
+  /// and held_digest; put and get refuse.
   domain::Role role = domain::Role::member;
-  // The key the held ledger (on the state device) is sealed under: the
-  // node's node-local key (StorageKey::derive_node_local), whatever the
-  // role, never the domain's. Required with a ledger_dir: a node without
-  // custody has no such key and cannot keep a ledger.
+  /// The key the held ledger (on the state device) is sealed under: the
+  /// node's node-local key (StorageKey::derive_node_local), whatever the
+  /// role, never the domain's. Required with a ledger_dir: a node without
+  /// custody has no such key and cannot keep a ledger.
   std::shared_ptr<const domain::StorageKey> ledger_key{};
-  // A test's seam, empty otherwise: run on the appending thread once a pack
-  // record is written and the pack's writer lock let go, before the index
-  // lock is taken again.
+  /// A test's seam, empty otherwise: run on the appending thread once a pack
+  /// record is written and the pack's writer lock let go, before the index
+  /// lock is taken again.
   std::function<void(const ObjectId&)> after_pack_append{};
-  // Told, from any thread and perhaps under the store's own locks, when space_refused()
-  // changes: a put refused for room, or the next put stored after one. It must not call
-  // into the store inline: post, and read space_refused() there. None: nobody is told.
+  /// Told, from any thread and perhaps under the store's own locks, when space_refused()
+  /// changes: a put refused for room, or the next put stored after one. It must not call
+  /// into the store inline: post, and read space_refused() there. None: nobody is told.
   std::function<void()> health_changed{};
 
-  // Loose objects only, as the cache and some tests keep them.
+  /// Loose objects only, as the cache and some tests keep them.
   static LocalStoreOptions loose_only(uint64_t limit) {
     LocalStoreOptions options;
     options.limit = limit;
@@ -147,90 +151,98 @@ constexpr uint64_t ledger_cache_share(uint64_t total, LedgerShare share) noexcep
   return total - claims - references - control_held;
 }
 
+/// A local store's counters, as LocalStore::diagnostics() reads them.
 struct LocalStoreDiagnostics {
+  /// Puts of a loose object already held whose file still had the stamp it was
+  /// last checked with, so it was reaffirmed without a read.
   uint64_t loose_reaffirmation_fast_paths = 0;
+  /// Puts of a loose object already held whose file was read and opened to
+  /// reaffirm it.
   uint64_t loose_reaffirmation_full_validations = 0;
-  // Loose objects the start-up presence walk found (0 until it finishes).
+  /// Loose objects the start-up presence walk found (0 until it finishes).
   uint64_t presence_index_entries = 0;
-  // Pack recovery at the last open: torn tails discarded, unreadable spans
-  // skipped. Non-zero skipped figures mean lost objects, repaired from
-  // replicas.
+  /// Pack recovery at the last open: torn tails discarded, unreadable spans
+  /// skipped. Non-zero skipped figures mean lost objects, repaired from
+  /// replicas.
   uint64_t pack_recovery_truncated_tails = 0;
-  uint64_t pack_recovery_skipped_regions = 0;
-  uint64_t pack_recovery_skipped_bytes = 0;
-  // Every fsync the store issued itself (accounting checkpoints, a compacted
-  // pack and its directory); an object's durability is the domain's barrier,
-  // never one of these.
+  uint64_t pack_recovery_skipped_regions = 0;  ///< Unreadable spans skipped at the last open.
+  uint64_t pack_recovery_skipped_bytes = 0;    ///< Bytes in those spans.
+  /// Every fsync the store issued itself (accounting checkpoints, a compacted
+  /// pack and its directory); an object's durability is the domain's barrier,
+  /// never one of these.
   uint64_t own_syncs = 0;
-  // Objects sealed for a put: none for a put refused for room.
+  /// Objects sealed for a put: none for a put refused for room.
   uint64_t seals = 0;
 };
 
-// Objects in one directory tree on one device (requirements S1 to S9, S16 to
-// S18): loose files above the pack threshold, records in packs at or below
-// it, each sealed under the domain's storage key with the domain and the id
-// as the associated data (sealing.h), in the one layout's formats
-// (local_format.h, Macha's bytes but for the tag).
-//
-// The packs are replayed at every open, a torn tail truncated and a damaged
-// span skipped. Compaction is copy-on-write, one victim per call. A put is
-// strict (durable on return); put_deferred returns the generation to await;
-// a remove is lazily durable. Byte accounting keeps A/B checkpoints, so a
-// clean restart walks nothing and a dirty one reconciles while it admits
-// writes on the estimate. With a ledger directory, the held ledger is kept
-// current with every change and, once seeded, is has()'s answer.
-//
-// Lock order: an object's lock, then the pack stream's, then the index
-// mutex. The index mutex is memory work only: every device operation runs
-// with it released. Thread-safe unless an operation says otherwise.
+/// Objects in one directory tree on one device (requirements S1 to S9, S16 to
+/// S18): loose files above the pack threshold, records in packs at or below
+/// it, each sealed under the domain's storage key with the domain and the id
+/// as the associated data (sealing.h), in the one layout's formats
+/// (local_format.h, Macha's bytes but for the tag).
+///
+/// The packs are replayed at every open, a torn tail truncated and a damaged
+/// span skipped. Compaction is copy-on-write, one victim per call. A put is
+/// strict (durable on return); put_deferred returns the generation to await;
+/// a remove is lazily durable. Byte accounting keeps A/B checkpoints, so a
+/// clean restart walks nothing and a dirty one reconciles while it admits
+/// writes on the estimate. With a ledger directory, the held ledger is kept
+/// current with every change and, once seeded, is has()'s answer.
+///
+/// Lock order: an object's lock, then the pack stream's, then the index
+/// mutex. The index mutex is memory work only: every device operation runs
+/// with it released. Thread-safe unless an operation says otherwise.
 class LocalStore final : public contract::ObjectStore {
  public:
-  // What the store runs on, each one per node and injected.
+  /// What the store runs on, each one per node and injected.
   struct Services {
-    // The scan and the presence walk run here.
+    /// The scan and the presence walk run here.
     dannan::supervise::SupervisedThreads& threads;
-    // The default durability domain records its barriers here.
+    /// The default durability domain records its barriers here.
     dannan::status::Observations& observations;
-    // Ticked as the accounting scan walks, so a long reconciliation is
-    // progress, not a stall.
+    /// Ticked as the accounting scan walks, so a long reconciliation is
+    /// progress, not a stall.
     dannan::supervise::StartupProgress& progress;
+    /// The store's scoped logger.
     dannan::status::ScopedLogger logger;
-    // The default domain's batch window.
+    /// The default domain's batch window.
     const dannan::contract::TimeSource& time = dannan::contract::steady_time_source();
-    // Dates recorded on disk: a pack record's touched_ms, a loose object's
-    // modification time; and the ages compared against them.
+    /// Dates recorded on disk: a pack record's touched_ms, a loose object's
+    /// modification time; and the ages compared against them.
     const dannan::contract::WallClock& wall = dannan::contract::system_wall_clock();
-    // The node's transfer pool (Context::buffers): a put of bytes the store
-    // may not seal in place seals into one of its buffers and gives it back once
-    // written. None, and it allocates.
+    /// The node's transfer pool (Context::buffers): a put of bytes the store
+    /// may not seal in place seals into one of its buffers and gives it back once
+    /// written. None, and it allocates.
     std::shared_ptr<dannan::sched::BufferPool> buffers = {};
   };
 
+  /// A place in a walk of the held objects (next_object): packed ones first,
+  /// then loose. A default one starts at the beginning.
   struct Cursor {
-    std::optional<ObjectId> packed_after;
-    bool packed_done = false;
-    std::filesystem::recursive_directory_iterator iterator{};
-    bool loose_initialized = false;
+    std::optional<ObjectId> packed_after;                      ///< The last packed id returned; none before the first.
+    bool packed_done = false;                                  ///< The packed ids are done and the loose walk is under way.
+    std::filesystem::recursive_directory_iterator iterator{};  ///< The walk over the loose objects' directories.
+    bool loose_initialized = false;                            ///< The loose walk has been started.
   };
 
-  // A record as a member sealed it: the plaintext's size, the nonce, the tag
-  // and the ciphertext. What a blind store holds and what either role moves
-  // without opening.
+  /// A record as a member sealed it: the plaintext's size, the nonce, the tag
+  /// and the ciphertext. What a blind store holds and what either role moves
+  /// without opening.
   struct SealedObject {
-    uint64_t plain_size = 0;
-    std::array<uint8_t, 12> nonce{};
-    std::array<uint8_t, 16> tag{};
-    Bytes ciphertext;
-    bool operator==(const SealedObject&) const = default;
+    uint64_t plain_size = 0;                               ///< The plaintext's size.
+    std::array<uint8_t, 12> nonce{};                       ///< The nonce it was sealed with.
+    std::array<uint8_t, 16> tag{};                         ///< The authentication tag.
+    Bytes ciphertext;                                      ///< The ciphertext.
+    bool operator==(const SealedObject&) const = default;  ///< Equal when every field is.
   };
 
-  // Opens or creates the store at `root`. Without a domain an authoritative
-  // store makes its own over `root` (500 ms window); an ephemeral one keeps
-  // none. The key is the domain's; a blind store (options.role) takes none.
-  // Throws std::invalid_argument for options that do not hold together, and
-  // std::runtime_error if the packs or the accounting cannot be opened.
-  // Replays the packs, then starts the scan and the presence walk as the
-  // accounting and the ledger need them. Waits on the device.
+  /// Opens or creates the store at `root`. Without a domain an authoritative
+  /// store makes its own over `root` (500 ms window); an ephemeral one keeps
+  /// none. The key is the domain's; a blind store (options.role) takes none.
+  /// Throws std::invalid_argument for options that do not hold together, and
+  /// std::runtime_error if the packs or the accounting cannot be opened.
+  /// Replays the packs, then starts the scan and the presence walk as the
+  /// accounting and the ledger need them. Waits on the device.
   LocalStore(std::filesystem::path root, LocalStoreOptions options, std::shared_ptr<const domain::StorageKey> key, Services services,
              LocalStoreMode mode = LocalStoreMode::authoritative, std::shared_ptr<DurabilityDomain> durability_domain = {},
              LocalStoreFiles& files = posix_local_store_files());
@@ -240,133 +252,151 @@ class LocalStore final : public contract::ObjectStore {
   LocalStore(const LocalStore&) = delete;
   LocalStore& operator=(const LocalStore&) = delete;
 
+  /// This node's role in the store's domain (LocalStoreOptions::role).
   domain::Role role() const noexcept { return _role; }
+  /// The scheme objects are sealed under (LocalStoreOptions::sealing).
   const SealingScheme& sealing() const noexcept { return _sealing; }
 
-  // Strict: true once the object is durable here; false if admission refused
-  // it (capacity or reserve). Throws std::runtime_error for bytes that are
-  // not the id's ("object hash mismatch") or a device that failed, and
-  // std::logic_error on a blind store, which cannot seal.
+  /// Strict: true once the object is durable here; false if admission refused
+  /// it (capacity or reserve). Throws std::runtime_error for bytes that are
+  /// not the id's ("object hash mismatch") or a device that failed, and
+  /// std::logic_error on a blind store, which cannot seal.
   bool put(const ObjectId&, std::span<const uint8_t>);
-  // As put, durable once the returned generation is (0: already durable);
-  // nothing if admission refused it.
+  /// As put, durable once the returned generation is (0: already durable);
+  /// nothing if admission refused it.
   std::optional<uint64_t> put_deferred(const ObjectId&, std::span<const uint8_t>);
-  // As put and put_deferred, sealing the bytes where they lie, so a write costs
-  // no second buffer of the object's size. Stored: the bytes are spent, the
-  // ciphertext or, for an object held already, the plaintext untouched. Not
-  // stored, or a throw: they are the plaintext again, for another store to take.
+  /// As put and put_deferred, sealing the bytes where they lie, so a write costs
+  /// no second buffer of the object's size. Stored: the bytes are spent, the
+  /// ciphertext or, for an object held already, the plaintext untouched. Not
+  /// stored, or a throw: they are the plaintext again, for another store to take.
   bool put_in_place(const ObjectId&, std::span<uint8_t>);
+  /// As put_deferred, sealing the bytes where they lie (put_in_place).
   std::optional<uint64_t> put_deferred_in_place(const ObjectId&, std::span<uint8_t>);
-  // Stores a record a member sealed, as it is, under either role: strict,
-  // true once durable, false if admission refused it; true at once for an
-  // object already held. The id is taken to name the plaintext; a blind
-  // store cannot check it, and a member does not open it here. Throws
-  // std::invalid_argument for a record whose sizes disagree and
-  // std::runtime_error for a device that failed.
+  /// Stores a record a member sealed, as it is, under either role: strict,
+  /// true once durable, false if admission refused it; true at once for an
+  /// object already held. The id is taken to name the plaintext; a blind
+  /// store cannot check it, and a member does not open it here. Throws
+  /// std::invalid_argument for a record whose sizes disagree and
+  /// std::runtime_error for a device that failed.
   bool put_sealed(const ObjectId&, const SealedObject&);
-  // The record as held, unopened; nothing if not held. Either role. Throws
-  // std::runtime_error for a record that cannot be read.
+  /// The record as held, unopened; nothing if not held. Either role. Throws
+  /// std::runtime_error for a record that cannot be read.
   std::optional<SealedObject> get_sealed(const ObjectId&) const;
-  // The ciphertext digest of the record held (sealing.h, blind_digest):
-  // what a blind node compares with the digest a member bound to the id.
-  // Nothing if not held.
+  /// The ciphertext digest of the record held (sealing.h, blind_digest):
+  /// what a blind node compares with the digest a member bound to the id.
+  /// Nothing if not held.
   std::optional<dannan::identity::Hash256> held_digest(const ObjectId&) const;
+  /// Returns once `required_generation` is durable (put_deferred's answer); at
+  /// once for 0 or an ephemeral store. Waits on the durability domain.
   void durability_barrier(uint64_t required_generation, DurabilityUrgency = DurabilityUrgency::batchable);
-  // Everything this store has done, immediately.
+  /// Everything this store has done, immediately.
   void durability_barrier();
+  /// The newest generation the durability domain has made durable; 0 without one.
   uint64_t durable_generation() const;
+  /// The durability domain's identity, shared by the stores on one filesystem; 0
+  /// without one.
   uint64_t durability_domain_id() const noexcept;
 
-  // The plaintext, opened and checked against its id; nothing if not held.
-  // Throws ObjectIntegrityError or std::runtime_error for bytes that do not
-  // open, and std::logic_error on a blind store, which cannot open. Waits on
-  // the device under the object's lock.
+  /// The plaintext, opened and checked against its id; nothing if not held.
+  /// Throws ObjectIntegrityError or std::runtime_error for bytes that do not
+  /// open, and std::logic_error on a blind store, which cannot open. Waits on
+  /// the device under the object's lock.
   std::optional<Bytes> get(const ObjectId&) const;
-  // Where get_into opens an object: given its plaintext's size, a span of
-  // exactly that size in the caller's buffer. Called with no lock held.
+  /// Where get_into opens an object: given its plaintext's size, a span of
+  /// exactly that size in the caller's buffer. Called with no lock held.
   using Destination = std::function<std::span<uint8_t>(uint64_t size)>;
-  // As get, into the caller's buffer: the ciphertext is read there and opened
-  // in place, so a read costs one buffer of the object's size, not three.
-  // False if not held, the destination never asked. Throws as get, the
-  // destination's bytes then zeroed or unspecified, never the plaintext of
-  // anything that did not open to the id.
+  /// As get, into the caller's buffer: the ciphertext is read there and opened
+  /// in place, so a read costs one buffer of the object's size, not three.
+  /// False if not held, the destination never asked. Throws as get, the
+  /// destination's bytes then zeroed or unspecified, never the plaintext of
+  /// anything that did not open to the id.
   bool get_into(const ObjectId&, const Destination&) const;
-  // True once a put has installed the object; false while it is being
-  // written and after a remove. Once seeded or warm it waits only on the
-  // index mutex and the ledger and touches no DATA device; before then a miss
-  // is checked on disk under the object's lock and an empty file is pruned.
-  // Never verifies content: get() and valid() do.
+  /// True once a put has installed the object; false while it is being
+  /// written and after a remove. Once seeded or warm it waits only on the
+  /// index mutex and the ledger and touches no DATA device; before then a miss
+  /// is checked on disk under the object's lock and an empty file is pruned.
+  /// Never verifies content: get() and valid() do.
   bool has(const ObjectId&) const noexcept override;
-  // A member's copy reads back and opens to its id. A blind store's is a
-  // whole record whose ciphertext is the recorded size: what it can tell
-  // with no key (the digest check is the caller's, held_digest).
+  /// A member's copy reads back and opens to its id. A blind store's is a
+  /// whole record whose ciphertext is the recorded size: what it can tell
+  /// with no key (the digest check is the caller's, held_digest).
   bool valid(const ObjectId&) const noexcept;
-  // From the held ledger once seeded. Without a ledger, or before its seed,
-  // the identity is incomplete and `held` answers nothing.
+  /// From the held ledger once seeded. Without a ledger, or before its seed,
+  /// the identity is incomplete and `held` answers nothing.
   contract::HeldView held_view() const override;
-  // The view's removal count alone. Waits on nothing.
+  /// The view's removal count alone. Waits on nothing.
   uint64_t held_removals() const noexcept { return _ledger ? _ledger->removals() : 0; }
-  // Objects this store has stopped holding since it opened. Waits on nothing.
+  /// Objects this store has stopped holding since it opened. Waits on nothing.
   uint64_t losses() const noexcept { return _losses.load(std::memory_order_acquire); }
-  // Whether warm-up has finished and has() answers from the index alone.
+  /// Whether warm-up has finished and has() answers from the index alone.
   bool presence_authoritative() const DANNAN_EXCLUDES(_mutex);
 
-  // True if it held the object. A packed object gets a tombstone, a loose one
-  // is unlinked; neither waits for durability (requirement S17).
+  /// True if it held the object. A packed object gets a tombstone, a loose one
+  /// is unlinked; neither waits for durability (requirement S17).
   bool remove(const ObjectId&);
-  // Removes it only if untouched for at least `age` by the wall clock.
+  /// Removes it only if untouched for at least `age` by the wall clock.
   bool remove_if_older_than(const ObjectId&, std::chrono::milliseconds age);
+  /// Every id held, in one call; next_object() is the bounded walk.
   std::vector<ObjectId> list() const;
-  // The next held id after the cursor: packed ones first, in order, then the
-  // loose ones as the directory walk finds them. `exhausted` once done.
+  /// The next held id after the cursor: packed ones first, in order, then the
+  /// loose ones as the directory walk finds them. `exhausted` once done.
   std::optional<ObjectId> next_object(Cursor&, bool& exhausted) const;
 
-  // One slice of the check that the held ledger matches the disk: each of
-  // `directories` objects/xx/yy directories is listed and compared with the
-  // ledger's ids under that prefix. A file the ledger does not list is
-  // recorded held; a listed id with no file is recorded gone (a loss, unless
-  // it is packed). Complete once a pass over all 65,536 has wrapped; a
-  // restart resumes where it stopped. A no-op until the ledger is seeded.
-  // Single owner.
+  /// What one verify_step slice did.
   struct VerifyResult {
-    size_t directories = 0;
-    uint64_t recorded = 0;
-    uint64_t lost = 0;
-    bool complete = false;
+    size_t directories = 0;  ///< Directories listed and compared.
+    uint64_t recorded = 0;   ///< Files the ledger did not list, now recorded held.
+    uint64_t lost = 0;       ///< Listed ids with no file, now recorded gone.
+    bool complete = false;   ///< A pass over every directory has wrapped.
   };
+  /// One slice of the check that the held ledger matches the disk: each of
+  /// `directories` objects/xx/yy directories is listed and compared with the
+  /// ledger's ids under that prefix. A file the ledger does not list is
+  /// recorded held; a listed id with no file is recorded gone (a loss, unless
+  /// it is packed). Complete once a pass over all 65,536 has wrapped; a
+  /// restart resumes where it stopped. A no-op until the ledger is seeded.
+  /// Single owner.
   VerifyResult verify_step(size_t directories);
 
-  // Untouched for longer than `age` by the wall clock.
+  /// Untouched for longer than `age` by the wall clock.
   bool older_than(const ObjectId&, std::chrono::milliseconds age) const;
-  // The object's file: its pack if packed, else where its loose file is or
-  // would be.
+  /// The object's file: its pack if packed, else where its loose file is or
+  /// would be.
   std::filesystem::path object_path(const ObjectId&) const;
-  // Bytes on disk: a packed object's record, a loose object's file.
+  /// Bytes on disk: a packed object's record, a loose object's file.
   uint64_t stored_size(const ObjectId&) const;
-  // The object's plaintext size, from the pack index or the loose file's size,
-  // never a read; 0 when not held.
+  /// The object's plaintext size, from the pack index or the loose file's size,
+  /// never a read; 0 when not held.
   uint64_t payload_size(const ObjectId&) const;
+  /// When the object was last written or touched, by the wall clock, as a file
+  /// time: a packed record's touched_ms, a loose file's modification time.
   std::filesystem::file_time_type last_write(const ObjectId&) const;
-  // Marks the object used now: a touch record for a packed one, the
-  // modification time for a loose one.
+  /// Marks the object used now: a touch record for a packed one, the
+  /// modification time for a loose one.
   void touch(const ObjectId&);
+  /// Whether the object is held as a pack record rather than a loose file.
   bool is_packed(const ObjectId&) const;
-  // Rewrites the pack with the most dead bytes, if any. False if it could
-  // not finish (no room, stopped, or the old pack could not be unlinked).
+  /// Rewrites the pack with the most dead bytes, if any. False if it could
+  /// not finish (no room, stopped, or the old pack could not be unlinked).
   bool compact_packs(std::stop_token = {});
 
+  /// Bytes the store holds by its accounting (an estimate while a dirty
+  /// restart reconciles). Waits on nothing.
   uint64_t used() const noexcept { return _used.load(std::memory_order_relaxed); }
+  /// Bytes the store may hold (LocalStoreOptions::limit).
   uint64_t limit() const noexcept { return _limit; }
-  // The last put was refused for room (the store's limit or the filesystem's reserve),
-  // and none has been stored since.
+  /// The last put was refused for room (the store's limit or the filesystem's reserve),
+  /// and none has been stored since.
   bool space_refused() const noexcept { return _space_refused.load(std::memory_order_acquire); }
+  /// Whether the start-up accounting scan has finished. Waits on nothing.
   bool scan_complete() const noexcept { return _scan_complete.load(std::memory_order_acquire); }
+  /// The store's counters, as they stand.
   LocalStoreDiagnostics diagnostics() const noexcept;
 
-  // For a process that ends without this store's teardown (a forked child's
-  // simulated crash): waits for the start-up scan and the presence walk to end
-  // on their own, and joins them, so no finished thread is left unjoined. Asks
-  // nothing to stop and writes nothing. Single owner; not with the destructor.
+  /// For a process that ends without this store's teardown (a forked child's
+  /// simulated crash): waits for the start-up scan and the presence walk to end
+  /// on their own, and joins them, so no finished thread is left unjoined. Asks
+  /// nothing to stop and writes nothing. Single owner; not with the destructor.
   void join_background_threads();
 
  private:
