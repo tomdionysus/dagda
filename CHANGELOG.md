@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.1: a majority write no longer skips a healed peer, and a silent peer no longer holds a stop
+
+On Dannan 0.13.x. Contract version 7, unchanged. The library's package is `libdagda0.6.1`. 0.6.0 with two fixes
+found by its hosted CI, and nothing else.
+
+Fixed:
+
+- **A majority commit made soon after a heal skipped the healed peer.** A peer whose commit call had stalled stayed
+  set aside for `dead_after` even after the cut healed, so a commit in that window was offered only to the others and
+  could land without it. A majority offer now asks a peer set aside for a stall. Test:
+  `HeadsCaughtUp.AMajorityCommitIsOfferedToAPeerSetAsideForAStall`.
+- **A peer cut off in the middle of a history push held maintenance, and the node's stop, for `call_deadline`** (5
+  minutes), while maintenance held the space's mutation lock. Each entry a push sends now ends when it moves no data
+  for `survey_call`, and a peer that answers nothing is set aside for `dead_after`; a large entry still moving keeps
+  its full deadline. A node's stop answers the head exchanges' pending calls before it joins maintenance. Tests:
+  `HeadsExchange.AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound`,
+  `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`.
+
 ## 0.6.0: owed copies and the copy count, the caught-up signal, and no peer holds a commit past its bound
 
 On Dannan 0.13.x. Contract version 7. The library's package is `libdagda0.6.0`.
