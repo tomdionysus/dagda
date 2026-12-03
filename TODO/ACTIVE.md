@@ -8,23 +8,11 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
 - **0.6.0 is tagged** (main 93e947c). Its debs are built: run 47162990426, artifacts deb-x86-64 and deb-arm64; the
   coordinator has them and the maintainer signs and uploads. Still to tell Lir, Ilmarinen and Manannan (Manannan needs
   arm64 in incoming/dagda/).
-- **Main's CI for 0.6.0 (run 47162884143) failed two SimStore cases** (log `build/ci-060/failed.log`); everything else
-  passed. It blocks 0.7.0's gate. A 0.6.1 is the maintainer's call.
-  - release x86-64: `SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (sim_store_test.cpp:293). Cause 1
-    (proven): a commit within `dead_after` of a heal skipped the healed peer, stalled-marked by `commit_call`.
-    **Fixed on `feature/stalled-heal` (538ac11, pushed, not yet on develop):** a majority offer asks a peer set
-    aside only for a stall (`Exchange::set_aside`), test `HeadsCaughtUp.AMajorityCommitIsOfferedToAPeerSetAsideForAStall`
-    (failed before, passes after; HeadsCaughtUp 20/20 on venus; the cut case 28/30).
-  - Cause 2, open (the other 2 in 30): the case's teardown waits about 300 s. Proven: `Node::stop` joins the
-    maintenance thread first (`dagda/node.cpp:584-643`), which sits in `push_history_to_peer`'s `wait_call` on a
-    survey-bounded peer call whose deadline never fires; the exchanges' calls are stopped only after that join.
-    Ruled out: deadline bookings made off the world's thread (the fixture already posts them to the world,
-    `sim_nodes.h:338-345`). Being hunted on venus with a call trace and gdb (`build/hunt-teardown-venus.sh`, output
-    `/root/hunt2`). Fix in hand if the deadline loss stays unexplained: `Node::stop` answers the exchanges' pending
-    calls before joining maintenance (law 4; node.cpp's own "a peer that does not answer must not hold the stop").
-  - tsan x86-64: `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (:223) never converged (:271), then a ~282 s
-    teardown. Check after both fixes.
-- **Dannan 0.14.0, Dagda's 0.7.0**, after the fix. Every node on Dannan 0.13.x drops its control session once
+- **Main's CI for 0.6.0 (run 47162884143) failed two SimStore cases; both causes fixed on develop** (record:
+  `COMPLETED.md`, 2026-12-03 night). A 0.6.1 carrying them is the maintainer's call. Still to check: the tsan
+  case `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (:223, never converged, then a ~282 s teardown), by the
+  one configuration that found it (tsan, not on venus), or by 0.7.0's matrix.
+- **Dannan 0.14.0, Dagda's 0.7.0**, next; the fixes merge into `feature/dannan-0.14` first. Every node on Dannan 0.13.x drops its control session once
   data-lane reassembly fills its memory ledger (Ilmarinen's dunfaire hit it). Branch `feature/dannan-0.14` (a205926,
   pushed): the pin 0.14.0, Build-Depends `libdannan-dev (>= 0.14.0, << 0.15~)` and `dannan-boost1.92-dev`,
   `tools/ci.sh` builds Dannan's develop and installs the stack's Boost by Dannan's own `tools/ci.sh boost`, the
