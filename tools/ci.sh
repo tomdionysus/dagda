@@ -27,7 +27,8 @@
 set -eu
 
 STEP=${1:?usage: tools/ci.sh check|release|asan|tsan|coverage|tidy|docs}
-DANNAN_TAG=${DANNAN_TAG:-0.13.0}
+# Dannan's develop until 0.14.0 is tagged; the tag then, before Dagda's release is cut.
+DANNAN_TAG=${DANNAN_TAG:-develop}
 JOBS=${JOBS:-$(nproc)}
 ROOT=$(pwd)
 WORK=$ROOT/build-ci
@@ -37,6 +38,9 @@ dannan() { # build type, then extra cmake arguments
   shift
   rm -rf "$WORK/dannan-src" "$WORK/dannan-build"
   git clone --quiet --depth 1 --branch "$DANNAN_TAG" https://github.com/tomdionysus/dannan.git "$WORK/dannan-src"
+  # The stack's Boost, the version that Dannan pins, by Dannan's own step: installed unless it is already
+  # (dannan-boost<major.minor>-dev, under /opt/dannan; root or sudo).
+  "$WORK/dannan-src/tools/ci.sh" boost
   cmake -S "$WORK/dannan-src" -B "$WORK/dannan-build" -G Ninja -DCMAKE_BUILD_TYPE="$type" \
     -DDANNAN_BUILD_TESTING=OFF -DDANNAN_BUILD_TOOLS=OFF -DCMAKE_INSTALL_PREFIX="$WORK/dannan" "$@"
   cmake --build "$WORK/dannan-build" -j "$JOBS"
