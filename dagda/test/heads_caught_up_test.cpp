@@ -416,6 +416,44 @@ TEST(HeadsCaughtUp, AMajorityCommitNoPeerAnswersIsRefusedWithinTheOfferBound) {
   EXPECT_LT(std::chrono::steady_clock::now() - started, 20s);
 }
 
+// A peer set aside for stalling on a commit call is still offered the next majority commit: the
+// offers run at once, each within majority_offer_call, so asking it costs that bound at most, and
+// a peer back from a cut too short for the roster to drop it makes the majority again at once.
+// 0.6.0's hosted CI (SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn): a commit made
+// within dead_after of a heal skipped the healed peer and was held by one node of the two needed.
+TEST(HeadsCaughtUp, AMajorityCommitIsOfferedToAPeerSetAsideForAStall) {
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto stalls_fast = [](ClusterNodeOptions options) {
+    options.exchange.write_stall = 150ms;
+    return options;
+  };
+  auto& a = cluster.add("a", stalls_fast(founder(true)));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  dannan::test::GateOpener opener(gate);
+  for (auto* held : {&b, &c})
+    held->interpose(
+        [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+          const auto& n = numbers();
+          if (type == n.has_history_entry || type == n.put_history_entry || type == n.put_commit || type == n.accept_commit) gate.enter_and_wait();
+          return std::nullopt;
+        });
+  EXPECT_THROW(write_key(a, "cut"), heads::CommitNotReplicated);
+  ASSERT_TRUE(exchange_on(a).stalled(b.id()) || exchange_on(a).stalled(c.id())) << "no peer was set aside; the case proves nothing";
+
+  b.interpose({});
+  c.interpose({});
+  gate.open();
+  EXPECT_NO_THROW(write_key(a, "healed"));
+}
+
 TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
   Cluster cluster;
   auto& a = cluster.add("a", founder());

@@ -332,8 +332,15 @@ bool Exchange::stalled(const NodeId& peer) const {
   return false;
 }
 
+bool Exchange::set_aside(const NodeId& peer) const {
+  // A majority offer asks every active peer, marked or not: the offers run at once, each within
+  // majority_offer_call, so a peer still stalled costs that bound at most, and one back from a cut
+  // too short for the roster to drop it makes the majority again (0.6.0's hosted CI).
+  return !current_offer && stalled(peer);
+}
+
 Message Exchange::commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) {
-  if (stalled(owner.id)) throw std::runtime_error("peer stalled on an earlier commit call");
+  if (set_aside(owner.id)) throw std::runtime_error("peer stalled on an earlier commit call");
   auto pending = start_call(owner, type, std::move(payload), frame, _options.call_deadline);
   // One wait on the space's clock, at the moment the call would have been idle for write_stall,
   // armed again only when bytes moved meanwhile: nothing polls, and a stepped clock decides it.
@@ -541,7 +548,7 @@ size_t Exchange::repair_unreconstructable_heads(FrameType frame, const TreePause
 bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause) {
   auto& local = _space->replica();
   if (owner.id == self()) return local.history_contains(target);
-  if (!local.history_contains(target) || stalled(owner.id)) return false;
+  if (!local.history_contains(target) || set_aside(owner.id)) return false;
 
   // What the peer holds, each ask within survey_call: a peer that does not answer one, as one cut
   // off by a split does not, ends the push and is set aside as a stalled commit call's peer is, so
