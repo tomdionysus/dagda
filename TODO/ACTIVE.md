@@ -209,6 +209,12 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   debs through hosted CI's deb workflow, which the maintainer asked for ("We'll need the package too").
 - **Dannan 0.14.0 is Dagda's next release**, ahead of all else but live faults: the control-starvation fix changes
   installed types, so it is a Dannan minor on the stack's Boost 1.92.0, and Dagda's move is a minor (0.7.0).
+- **A history push's transfers are bounded by no progress at `survey_call`**, and a peer that answers nothing is set
+  aside for `dead_after`; **`Node::stop` answers the exchanges' calls before joining maintenance** (law 4). Why: a
+  peer cut off mid-push held maintenance, and with it the space's mutation lock and the stop, for `call_deadline`
+  (0.6.0's hosted CI). A large entry still moving keeps its full deadline.
+- **A majority offer asks a peer set aside only for a stall.** Why: the stalled mark outlived a heal and a commit
+  skipped the healed peer (0.6.0's hosted CI).
 - **The context rule of 2026-12-01 is removed**: auto-compaction at 200k; the ~170k hook asks to rationalise TODO
   and docs; do it and carry on.
 - **Design, this session's, within the maintainer's goals:** a node answers a peer's acceptance only holding every
