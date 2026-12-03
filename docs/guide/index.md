@@ -7,7 +7,8 @@ holds the store through its contract, `dagda::Context`.
 What it keeps:
 
 - **Objects**: immutable, content-addressed bytes, replicated to a durability level the writer
-  asks for, repaired when a copy is lost, and collected once nothing refers to them.
+  asks for, repaired when a copy is lost, and collected once nothing refers to them. See
+  @ref objects "Objects".
 - **Head spaces**: replicated state that changes. Every node holding a space merges concurrent
   changes the same way, so all of them reach the same head without a leader.
 - **Registers**: keyed records in a head space, each written last-writer-wins by a hybrid
@@ -33,6 +34,7 @@ what happened, never as a bare yes or no.
 
 ## Guides
 
+- @ref objects "Objects": where an object lives, the copies a write owes, and the copy count.
 - @ref registers "Registers": the register map, its order, and reading at a head.
 - @ref leases "Leases": holding a name, epochs, and fencing writes with them.
 - @ref simulation "Testing on simulated nodes": the SimStore fixture.

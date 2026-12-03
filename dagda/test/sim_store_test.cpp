@@ -390,5 +390,104 @@ TEST(SimStore, ANodeStopsPromptlyInTheMiddleOfASplit) {
   nodes.network().heal();
 }
 
+// Whether node `i` sees none of the others as present.
+bool alone(SimNodes& nodes, size_t i) {
+  const auto roster = nodes.node(i).context().nodes().active();
+  return std::none_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id != nodes.id(i); });
+}
+
+store::WriteEvidence write_persisted(World& world, test::SimStore& stores, size_t i, const store::Bytes& data) {
+  WriteOptions options;
+  options.ack_level = Durability::persisted;
+  const auto written =
+      call<store::WriteEvidence>(world, [&](auto executor, auto done) { stores.api(i).objects().write(data, options, deadline, executor, done); });
+  EXPECT_TRUE(written) << "the write never answered";
+  return written.value_or(store::WriteEvidence{});
+}
+
+std::optional<store::Bytes> read_object(World& world, test::SimStore& stores, size_t i, const ObjectId& id) {
+  const auto got = call<ReadResult>(world, [&](auto executor, auto done) { stores.api(i).objects().read(id, {}, deadline, executor, done); });
+  if (!got || !got->object) return std::nullopt;
+  return got->object->bytes;
+}
+
+// Owed copies (Ilmarinen's live cluster, the maintainer's decision, 2026-12-03): an object
+// written `persisted` on a node alone owes its set the copies it could not make, and pays them
+// when the members come back, so it is read after its writer goes. The copy count shows it.
+TEST(SimStore, AnObjectWrittenAloneIsCopiedWhenItsPeersReturnAndReadAfterItsWriterGoes) {
+  World world(31);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); })) << "node 2 never saw its peers go";
+  const auto data = bytes("a push taken by a node alone");
+  const auto written = write_persisted(world, stores, 2, data);
+  ASSERT_TRUE(written.met) << "the persisted write did not land here";
+  const auto id = written.id;
+  EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the write records the copies it owes";
+
+  nodes.start(0);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
+      << "the owed copies never reached the returning nodes";
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "the debt was never paid";
+
+  const auto count =
+      call<store::DistributedStore::CopyCount>(world, [&](auto executor, auto done) { stores.api(2).objects().copies(id, deadline, executor, done); });
+  ASSERT_TRUE(count);
+  EXPECT_EQ(count->wanted, 3u);
+  EXPECT_EQ(count->held, 3u);
+  EXPECT_TRUE(count->unanswered.empty());
+  EXPECT_TRUE(count->absent.empty());
+  EXPECT_FALSE(count->owed);
+
+  nodes.stop(2);
+  EXPECT_EQ(read_object(world, stores, 0, id), data) << "node 0 could not read it with its writer gone";
+  EXPECT_EQ(read_object(world, stores, 1, id), data) << "node 1 could not read it with its writer gone";
+}
+
+// The debt is durable: the writer restarts before its peers come back, and still pays it.
+TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
+  World world(32);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto data = bytes("owed across a restart");
+  const auto written = write_persisted(world, stores, 2, data);
+  ASSERT_TRUE(written.met);
+  const auto id = written.id;
+
+  nodes.stop(2);
+  nodes.start(2);
+  ASSERT_TRUE(stores.up(2));
+  EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the debt was lost in the restart";
+  nodes.start(0);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
+      << "the owed copies never reached the returning nodes";
+
+  nodes.stop(2);
+  EXPECT_EQ(read_object(world, stores, 0, id), data);
+}
+
 }  // namespace
 }  // namespace dagda

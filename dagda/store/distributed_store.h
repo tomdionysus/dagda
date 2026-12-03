@@ -33,6 +33,7 @@
 #include "dagda/contract/object_ledger.h"
 #include "dagda/domain/domain.h"
 #include "dagda/ledger/availability.h"
+#include "dagda/ledger/owed_copies.h"
 #include "dagda/store/control_objects.h"
 #include "dagda/store/data_work.h"
 #include "dagda/store/durability_ticket.h"
@@ -346,6 +347,8 @@ struct DistributedStoreOptions {
   size_t max_waiting_tickets = 1024 * 1024;  ///< Tickets kept that no caller has asked after.
   /// Prompt replication's first retry, doubling (Macha's 30 s).
   std::chrono::milliseconds prompt_retry{30000};
+  /// How often the owed copies are tried again with no node coming back to wake them.
+  std::chrono::milliseconds owed_retry{30000};
   /// Whether a prompt copy's read of the local object is admitted as speculative
   /// device work: it yields to a waiting foreground request and to device pressure,
   /// counts against the background ceiling and holds a device slot. Macha's takes
@@ -524,6 +527,25 @@ class DistributedStore final : public ControlObjectSource {
     /// this store moved and what the owner notes (an API request is a viewer), never
     /// every inbound request as Dannan's clocks count. None: the node's.
     dannan::status::ActivityClocks* activity = nullptr;
+    /// The record of the copies this node's writes still owe, drained on its own thread as
+    /// members come back. None: nothing is recorded, and only prompt replication and repair
+    /// follow a short write.
+    ledger::OwedCopies* owed = nullptr;
+  };
+
+  /// How many copies of an object the nodes present hold (the copy count, Ilmarinen's ask; the
+  /// maintainer's decision, 2026-12-03).
+  struct CopyCount {
+    ObjectId id{};  ///< The object asked of.
+    /// Copies the store keeps of it: its replication set's size, every hosting node known.
+    size_t wanted = 0;
+    /// Nodes that answered they hold it, this node included: `holders`' size.
+    size_t held = 0;
+    std::vector<dannan::identity::NodeId> holders;     ///< Who holds it, sorted.
+    std::vector<dannan::identity::NodeId> unanswered;  ///< Present hosting nodes that did not answer by the deadline, sorted.
+    std::vector<dannan::identity::NodeId> absent;      ///< Members of its set not present, so not asked, sorted.
+    /// This node records copies of it still owed (Stores::owed).
+    bool owed = false;
   };
 
   /// What prompt replication has done since start.
@@ -679,6 +701,14 @@ class DistributedStore final : public ControlObjectSource {
   WritePlacement write_placement(const ObjectId& id) const;
   /// The replication set over every hosting node known, dead ones included.
   std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id) const;
+  /// The copy count: every hosting node present asked at once whether it holds `id`, the whole
+  /// wait bounded by `deadline`. Waits on the network and the data device.
+  CopyCount copies(const ObjectId& id, std::chrono::milliseconds deadline);
+  /// The same on one of the store's workers, completing on `executor`; a store stopping answers
+  /// with nobody asked.
+  void copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done);
+  /// Objects whose copies this node still owes (Stores::owed); 0 without a record. Waits on nothing.
+  size_t owed_count() const;
   /// Whether `target` holds the object (has_object). Asks the peer.
   bool has_on(const dannan::membership::NodeRecord& target, const ObjectId& id);
   /// Whether `target` holds each object in a copy that reads back intact
@@ -870,6 +900,13 @@ class DistributedStore final : public ControlObjectSource {
   void local_writer_loop(std::stop_token stop);
   void queue_prompt_replication(const ObjectId& id);
   void prompt_replication_loop(std::stop_token stop);
+  // Records that `id` owes copies and wakes the drain; a failed record is logged.
+  void note_owed(const ObjectId& id);
+  void wake_owed() DANNAN_EXCLUDES(_owed_mutex);
+  // Copies the object to each present member of its set that lacks it. True when every
+  // member holds it, or it is gone everywhere: the debt is paid.
+  bool settle_owed(const ObjectId& id);
+  void owed_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
 
   // True when every id is claimed on `target`. A peer is sent retain_batch ids a
   // message; `claimed`, when given, gathers the ids of every batch it acknowledged.
@@ -890,6 +927,7 @@ class DistributedStore final : public ControlObjectSource {
   PersistentBlockCache& _cache;
   contract::ClaimStore& _claims;
   const contract::ObjectLedger* const _ledger;
+  ledger::OwedCopies* const _owed;
   const DistributedStoreOptions _options;
   const dannan::contract::TimeSource& _time;
   const dannan::identity::NodeId _self;
@@ -955,6 +993,14 @@ class DistributedStore final : public ControlObjectSource {
   /// every queued copy is settled.
   bool _local_copy_writing DANNAN_GUARDED_BY(_local_copy_mutex) = false;
   std::jthread _local_writer;
+
+  /// The owed copies' drain: one thread, woken by a debt, a node's return or owed_retry.
+  dannan::contract::Mutex _owed_mutex;
+  std::condition_variable_any _owed_wake;
+  bool _owed_due DANNAN_GUARDED_BY(_owed_mutex) = false;
+  std::atomic<uint64_t> _owed_copies{0};
+  std::atomic<uint64_t> _owed_paid{0};
+  std::jthread _owed_thread;
 };
 
 }  // namespace dagda::store

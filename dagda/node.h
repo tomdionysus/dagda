@@ -766,6 +766,8 @@ class Node {
   std::unique_ptr<ledger::RetentionStore> _claims;
   std::unique_ptr<ledger::RetentionLedger> _ledger;
   std::unique_ptr<ledger::ReferenceCounts> _references;
+  // Before the store, which drains it: it outlives the store.
+  std::unique_ptr<ledger::OwedCopies> _owed;
   std::unique_ptr<store::DistributedStore> _store;
   std::unique_ptr<heads::Spaces> _spaces;
   std::unique_ptr<store::AvailabilityService> _availability;

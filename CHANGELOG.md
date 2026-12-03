@@ -4,6 +4,18 @@
 
 Added:
 
+- **Owed copies and the copy count** (contract version 7; Ilmarinen's live cluster, the maintainer's decision,
+  2026-12-03). A DATA write, at any level and for any hosted system, that ends with a member of its replication set
+  holding no copy (dead, cut off, or failing its put) while a copy landed somewhere records the object in this
+  node's owed-copies record (`ledger::OwedCopies`, `state/ledger/owed-copies.bin`, a sealed journal under the
+  node-local key) before it answers. A thread of its own, `dagda.owed-copies`, pays the debt: woken by the record, by
+  a node joining or coming back, and every `DistributedStoreOptions::owed_retry` (30 s), it copies the object to
+  each present member of its set that lacks it, and forgets it once every member holds it, or once it is gone
+  everywhere. The record survives a restart, so an object written on a node alone reaches its peers when they
+  return and is read after its writer goes. `Context::Objects::copies` asks every hosting node present at once,
+  within its deadline, and answers who holds the object, who did not answer, which members are not present, how
+  many copies the store keeps, and whether this node still owes some. Guide: Objects, "Copies owed and counted".
+
 - **A lease's release, take-over and own window** (contract version 6; the maintainer, 2026-12-01, for Lir's client
   ids and wills): `Context::Leases::release` lets a standing holder go, writing no holder at the next epoch so the
   next acquire anywhere takes it at once; `Context::Leases::take_over` takes a present holder's lease at epoch + 1 on
