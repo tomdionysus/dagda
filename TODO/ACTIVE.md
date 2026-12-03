@@ -9,19 +9,21 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
   coordinator has them and the maintainer signs and uploads. Still to tell Lir, Ilmarinen and Manannan (Manannan needs
   arm64 in incoming/dagda/).
 - **Main's CI for 0.6.0 (run 47162884143) failed two SimStore cases** (log `build/ci-060/failed.log`); everything else
-  passed. Being fixed now; it blocks 0.7.0's gate. A 0.6.1 is the maintainer's call.
-  - release x86-64: `SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (sim_store_test.cpp:293). **Cause proven
-    by debug log on neptune (about 1 run in 10):** while node 1 is cut off, node 0's commit call to it stalls and
-    `Exchange::commit_call` (`dagda/heads/exchange.cpp:335-354`) marks it in `_stalled_until` for `dead_after` (2 s in
-    SimStore, 30 s by default). The test heals and commits within that window; `confirm()` offers it to node 1, whose
-    `commit_call` throws "peer stalled on an earlier commit call", so the majority is 1 of 2. The case's teardown then
-    also took 300 s (not reproduced on neptune, 0 in 10).
+  passed. It blocks 0.7.0's gate. A 0.6.1 is the maintainer's call.
+  - release x86-64: `SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (sim_store_test.cpp:293). Cause 1
+    (proven): a commit within `dead_after` of a heal skipped the healed peer, stalled-marked by `commit_call`.
+    **Fixed on `feature/stalled-heal` (538ac11, pushed, not yet on develop):** a majority offer asks a peer set
+    aside only for a stall (`Exchange::set_aside`), test `HeadsCaughtUp.AMajorityCommitIsOfferedToAPeerSetAsideForAStall`
+    (failed before, passes after; HeadsCaughtUp 20/20 on venus; the cut case 28/30).
+  - Cause 2, open (the other 2 in 30): the case's teardown waits about 300 s. Proven: `Node::stop` joins the
+    maintenance thread first (`dagda/node.cpp:584-643`), which sits in `push_history_to_peer`'s `wait_call` on a
+    survey-bounded peer call whose deadline never fires; the exchanges' calls are stopped only after that join.
+    Ruled out: deadline bookings made off the world's thread (the fixture already posts them to the world,
+    `sim_nodes.h:338-345`). Being hunted on venus with a call trace and gdb (`build/hunt-teardown-venus.sh`, output
+    `/root/hunt2`). Fix in hand if the deadline loss stays unexplained: `Node::stop` answers the exchanges' pending
+    calls before joining maintenance (law 4; node.cpp's own "a peer that does not answer must not hold the stop").
   - tsan x86-64: `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (:223) never converged (:271), then a ~282 s
-    teardown. Likely the same mark; check after the fix.
-  - Fix to make (feature branch off develop, test first): clear a peer's stalled mark when the peer is seen back
-    (`Exchange::observe_roster`, `exchange.cpp:1299`, on a joined or changed event), so a healed peer is asked by
-    the next commit. The design's own words (`exchange.h:57-58`): "by then the roster has dropped it or it is
-    answering".
+    teardown. Check after both fixes.
 - **Dannan 0.14.0, Dagda's 0.7.0**, after the fix. Every node on Dannan 0.13.x drops its control session once
   data-lane reassembly fills its memory ledger (Ilmarinen's dunfaire hit it). Branch `feature/dannan-0.14` (a205926,
   pushed): the pin 0.14.0, Build-Depends `libdannan-dev (>= 0.14.0, << 0.15~)` and `dannan-boost1.92-dev`,
