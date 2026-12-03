@@ -23,7 +23,8 @@ copy and a force-push was refused by the auto-mode check, so ask the maintainer 
   pushed delta *in its message handler*; it fetches from the committer, whose reply needs the SimNodes world's one
   delivery thread, which is the one in the handler. So the bounded fetch can only time out there (on a real cluster
   another io thread answers). Proven by reading and the earlier backtraces, not yet by a log line.
-- **Waiting on the maintainer (asked 2026-12-03):** defer the history-applying handlers (put_history_entry, the
+- **Decided (the maintainer, 2026-12-03): defer them; and the next session may force-push the rebased
+  `feature/convergence-bound` over the remote's pre-rebase copy.** Defer the history-applying handlers (put_history_entry, the
   commit store and accept handlers) with Dannan's `bind_deferred` onto a dedicated `dagda.heads.handle` thread (not
   the Spaces worker, which runs commits), answering through `Answer` when the import ends; the 2.5 s fetch bound
   stays. That frees the io thread on a real cluster too. Then rerun the cut case 5 times on a Pi, the full
