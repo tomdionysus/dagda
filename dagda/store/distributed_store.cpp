@@ -752,6 +752,7 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _cache(stores.cache),
       _claims(stores.claims),
       _ledger(stores.ledger),
+      _owed(stores.owed),
       _options(options),
       _time(context.time().source()),
       _self(context.identity().id()),
@@ -783,6 +784,14 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       [this](std::stop_token stop) { _context.threads().loop("dagda.prompt-replication", stop, [this, stop] { prompt_replication_loop(stop); }); });
   _local_writer =
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.local-copy-writer", stop, [this, stop] { local_writer_loop(stop); }); });
+  // A debt kept from before a restart is drained from the start.
+  if (_owed) {
+    {
+      Lock lock(_owed_mutex);
+      _owed_due = _owed->size() > 0;
+    }
+    _owed_thread = std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.owed-copies", stop, [this, stop] { owed_loop(stop); }); });
+  }
   _watch = _context.nodes().watch(_executor, [weak = std::weak_ptr<Shared>(_shared)](dannan::RosterChange change) {
     const auto shared = weak.lock();
     if (!shared) return;
@@ -824,6 +833,9 @@ DistributedStore::~DistributedStore() {
   _prompt_thread.request_stop();
   _prompt_wake.notify_all();
   if (_prompt_thread.joinable()) _prompt_thread.join();
+  _owed_thread.request_stop();
+  _owed_wake.notify_all();
+  if (_owed_thread.joinable()) _owed_thread.join();
 }
 
 // ---- Placement -------------------------------------------------------------
@@ -1140,6 +1152,8 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   const auto type = deferred ? message::put_object_deferred : message::put_object;
   size_t next_fallback = initial;
   size_t replacement_needed = 0;
+  // A member of the set that ended holding no copy, refusal aside: the object owes it one.
+  bool owes = false;
 
   const auto launch = [&](const NodeRecord& node) {
     size_t index = 0;
@@ -1377,6 +1391,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
           replica.evidence.state = ReplicaState::pending;
           replica.evidence.why = "owed to repair";
         }
+        if (replica.evidence.state == ReplicaState::pending && replica.awaiting != Awaiting::barrier) owes = true;
         record->replicas.push_back(std::move(replica));
       }
       for (const auto& call : run->calls) {
@@ -1394,6 +1409,9 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   }
 
   if (success > 0 && success < target) queue_prompt_replication(id);
+  // Recorded before the write answers, so a debt outlives this node's restart; the drain
+  // pays it as the members come back (owed_loop).
+  if (owes && success > 0) note_owed(id);
   // Macha's slow-write line (distributed_store.cpp:279-289 at 98b816d): a write of
   // half a second or more says where its time went.
   const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - write_started);
@@ -2035,6 +2053,8 @@ void DistributedStore::note_acknowledged(const ObjectId& id, const NodeId& node)
 
 void DistributedStore::on_roster(const dannan::RosterChange& change) {
   if (change.kind == dannan::RosterChange::Kind::left) return;
+  // A node back, or new: what is owed may now be paid.
+  if (_owed && _owed->size()) wake_owed();
   // A member a durable write found dead is back: its ticket brings it the
   // object.
   std::vector<std::shared_ptr<TicketRecord>> records;
@@ -2074,6 +2094,155 @@ void DistributedStore::catch_up(const ObjectId& id, const NodeRecord& node) {
   if (put_on(node, id, bytes->bytes, FrameType::speculative)) note_acknowledged(id, node.id);
 }
 
+// ---- Owed copies -----------------------------------------------------------
+
+void DistributedStore::note_owed(const ObjectId& id) {
+  if (!_owed) return;
+  // Recorded only: a member's return or the retry pays it. A pass now would race the write's
+  // own calls still in flight and prompt replication with second copies (the maintainer's 1c:
+  // drained on a peer's return and by the retry).
+  try {
+    (void)_owed->owe(id);
+  } catch (const std::exception& error) {
+    // The write stands; only its record is lost, and repair and prompt replication remain.
+    _logger.warn("owed copies: cannot record id=" + to_string(id) + ": " + error.what());
+  }
+}
+
+void DistributedStore::wake_owed() {
+  {
+    Lock lock(_owed_mutex);
+    _owed_due = true;
+  }
+  _owed_wake.notify_all();
+}
+
+size_t DistributedStore::owed_count() const { return _owed ? _owed->size() : 0; }
+
+bool DistributedStore::settle_owed(const ObjectId& id) {
+  std::set<NodeId> present;
+  for (const auto& node : _context.nodes().active()) present.insert(node.id);
+  ObjectData data;
+  bool looked = false;
+  bool settled = true;
+  for (const auto& member : replication_set(id)) {
+    if (_stopping.load(std::memory_order_acquire)) return false;
+    if (!present.contains(member.id) && member.id != _self) {
+      settled = false;
+      continue;
+    }
+    if (has_on(member, id)) continue;
+    if (!looked) {
+      looked = true;
+      data = read_local(_data, _context.buffers(), id);
+      if (!data) {
+        ReadOptions options;
+        options.frame = FrameType::speculative;
+        const auto found = read_impl(id, options);
+        // Gone everywhere: deleted, nothing left to copy.
+        if (found.answer == FetchAnswer::not_found) return true;
+        data = found.object;
+      }
+    }
+    if (!data) {
+      settled = false;
+      continue;
+    }
+    if (!put_on(member, id, data->bytes, FrameType::speculative)) {
+      settled = false;
+      continue;
+    }
+    _owed_copies.fetch_add(1, std::memory_order_relaxed);
+    note_acknowledged(id, member.id);
+  }
+  return settled;
+}
+
+void DistributedStore::owed_loop(std::stop_token stop) {
+  auto next_pass = _time.now();
+  while (!stop.stop_requested()) {
+    {
+      Lock lock(_owed_mutex);
+      // Woken by a debt, a node's return or the retry's time; the node's clock is checked
+      // at least each second, as prompt replication's is.
+      while (!stop.stop_requested() && !_owed_due && _time.now() < next_pass) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(next_pass - _time.now());
+        _owed_wake.wait_for(lock.native(), stop, std::clamp(left, std::chrono::milliseconds(1), std::chrono::milliseconds(1000)),
+                            [&]() DANNAN_REQUIRES(_owed_mutex) { return _owed_due; });
+      }
+      if (stop.stop_requested()) return;
+      _owed_due = false;
+    }
+    next_pass = _time.now() + _options.owed_retry;
+    for (const auto& id : _owed->owed()) {
+      if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
+      try {
+        if (settle_owed(id) && _owed->paid(id)) _owed_paid.fetch_add(1, std::memory_order_relaxed);
+      } catch (const std::exception& error) {
+        _logger.debug("owed copies id=" + to_string(id) + " error=" + error.what());
+      }
+    }
+  }
+}
+
+DistributedStore::CopyCount DistributedStore::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
+  CopyCount out;
+  out.id = id;
+  const auto set = replication_set(id);
+  out.wanted = set.size();
+  out.owed = _owed && _owed->contains(id);
+  const auto present = hosting(_context.nodes().active());
+  std::set<NodeId> asked;
+  std::vector<Request> requests;
+  std::vector<NodeId> targets;
+  if (_data.has(id)) out.holders.push_back(_self);
+  asked.insert(_self);
+  for (const auto& node : present) {
+    if (!asked.insert(node.id).second) continue;
+    requests.push_back({node, message::have_object, message::encode_id(id), FrameType::speculative});
+    targets.push_back(node.id);
+  }
+  // Every node present asked at once, the whole wait bounded by the deadline.
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), std::max<size_t>(1, targets.size()), deadline, {}, &_calls);
+  for (size_t i = 0; i < targets.size(); ++i) {
+    const auto& outcome = outcomes[i];
+    bool holds = false;
+    bool answered = false;
+    if (outcome.reply && outcome.reply->type == message::bool_reply) {
+      try {
+        holds = message::decode_bool(outcome.reply->payload);
+        answered = true;
+      } catch (const std::exception&) {
+      }
+    }
+    if (!answered)
+      out.unanswered.push_back(targets[i]);
+    else if (holds)
+      out.holders.push_back(targets[i]);
+  }
+  for (const auto& member : set)
+    if (!asked.contains(member.id)) out.absent.push_back(member.id);
+  std::sort(out.holders.begin(), out.holders.end());
+  std::sort(out.unanswered.begin(), out.unanswered.end());
+  std::sort(out.absent.begin(), out.absent.end());
+  out.held = out.holders.size();
+  return out;
+}
+
+void DistributedStore::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                              std::function<void(CopyCount)> done) {
+  auto shared = std::make_shared<std::function<void(CopyCount)>>(std::move(done));
+  const bool queued = submit([this, id, deadline, executor, shared] {
+    auto count = copies(id, deadline);
+    boost::asio::post(executor, [shared, count = std::move(count)]() mutable { (*shared)(std::move(count)); });
+  });
+  if (!queued) {
+    CopyCount none;
+    none.id = id;
+    boost::asio::post(executor, [shared, none]() mutable { (*shared)(std::move(none)); });
+  }
+}
+
 // ---- Prompt replication ----------------------------------------------------
 
 DistributedStore::PromptReplicationStats DistributedStore::prompt_replication_stats() const {
@@ -2089,7 +2258,10 @@ DistributedStore::PromptReplicationStats DistributedStore::prompt_replication_st
   return out;
 }
 
-void DistributedStore::time_advanced() { _prompt_wake.notify_all(); }
+void DistributedStore::time_advanced() {
+  _prompt_wake.notify_all();
+  _owed_wake.notify_all();
+}
 
 void DistributedStore::queue_prompt_replication(const ObjectId& id) {
   {
@@ -2934,6 +3106,10 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
 // The pull's transfers teach the network estimate, as Macha's (ds:2292-2295 at f0597a4).
 bool DistributedStore::ensure_control_local(const ObjectId& id) {
   return _control_fetch.pull(id, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
+}
+
+bool DistributedStore::ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame) {
+  return _control_fetch.pull_within(id, bound, frame, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
 }
 
 bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vector<ObjectId>& ids, FrameType frame, ControlOffer& out) {

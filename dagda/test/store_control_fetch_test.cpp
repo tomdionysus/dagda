@@ -21,6 +21,7 @@
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/store.h"
+#include "dannan/test/fixtures/gate.h"
 
 namespace dagda::store {
 namespace {
@@ -34,6 +35,7 @@ using test::Cluster;
 using test::ClusterNode;
 using test::ClusterNodeOptions;
 using test::pattern;
+using test::wait_until;
 
 // Dagda's reply types carry no name to log: a reply of another type is logged
 // by number where Macha's logged the name.
@@ -212,6 +214,72 @@ TEST(StoreControlFetch, FailsWhenTheStoreCannotTakeTheObject) {
   EXPECT_FALSE(asker.control().valid(id));
   const auto line = unavailable_line(asker);
   EXPECT_NE(line.find("last_failure=local control store put failed"), std::string::npos) << line;
+}
+
+// `node` takes every get_control_object and never answers it while the gate is shut, as a peer
+// cut off by a split does.
+void never_answers(ClusterNode& node, dannan::test::Gate& gate) {
+  node.interpose([&gate](MessageType type, const dannan::membership::NodeRecord&, const Message&) -> std::optional<Handled> {
+    if (type == message::get_control_object) gate.enter_and_wait();
+    return std::nullopt;
+  });
+}
+
+// The finding (2026-12-02): a peer's history push applied in its handler fetched a missing tree
+// node one peer after another, each for the call deadline, so a cut peer held the handler five
+// minutes. The bounded pull asks every peer at once, at the frame it is given, and keeps the copy
+// the holder sends, however long the other peer keeps its ask.
+TEST(StoreControlFetch, ABoundedPullTakesTheHoldersCopyWhileAnotherPeerNeverAnswers) {
+  const auto bytes = pattern(8192, 13);
+  const auto id = object_id(bytes);
+  // Outlives the cluster: a held ask may still be leaving the gate after it opens.
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& silent = cluster.add("silent");
+  auto& holder = cluster.add("holder");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(holder.control().put(id, bytes));
+  dannan::test::GateOpener opener(gate);
+  never_answers(silent, gate);
+
+  ControlObjectFetch fetch(asker.context(), asker.control());
+  std::vector<uint64_t> observed;
+  const auto started = std::chrono::steady_clock::now();
+  ASSERT_TRUE(fetch.pull_within(id, 2500ms, FrameType::control, [&](uint64_t size, std::chrono::steady_clock::duration) { observed.push_back(size); }));
+  EXPECT_LT(std::chrono::steady_clock::now() - started, 2500ms);
+  EXPECT_EQ(observed, std::vector<uint64_t>{bytes.size()});
+  EXPECT_EQ(asker.control().get(id), std::optional<Bytes>{bytes});
+  EXPECT_EQ(holder.calls_of(message::get_control_object), 1u);
+  EXPECT_EQ(holder.frames_of(message::get_control_object), std::set<FrameType>{FrameType::control});
+  EXPECT_TRUE(wait_until([&] { return gate.entered() >= 1; }, 10s)) << "the silent peer was never asked";
+}
+
+// With no peer answering, the bounded pull fails at its bound, not at the call deadline, and says
+// so once.
+TEST(StoreControlFetch, ABoundedPullFailsAtItsBoundWhenNoPeerAnswers) {
+  const auto id = object_id(pattern(4096, 14));
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& one = cluster.add("one");
+  auto& two = cluster.add("two");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::test::GateOpener opener(gate);
+  never_answers(one, gate);
+  never_answers(two, gate);
+
+  ControlObjectFetch fetch(asker.context(), asker.control());
+  const auto started = std::chrono::steady_clock::now();
+  EXPECT_FALSE(fetch.pull_within(id, 500ms, FrameType::control, {}));
+  const auto took = std::chrono::steady_clock::now() - started;
+  EXPECT_GE(took, 400ms);
+  EXPECT_LT(took, 5s);
+  EXPECT_FALSE(asker.control().valid(id));
+  const auto line = unavailable_line(asker);
+  EXPECT_NE(line.find("peers_asked=2 bound_ms=500"), std::string::npos) << line;
 }
 
 }  // namespace

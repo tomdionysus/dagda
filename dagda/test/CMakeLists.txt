@@ -58,6 +58,7 @@ add_executable(dagda_tests
   ledger_held_ledger_test.cpp
   ledger_horizon_builder_test.cpp
   ledger_object_trie_test.cpp
+  ledger_owed_copies_test.cpp
   ledger_reference_counts_test.cpp
   ledger_retention_test.cpp
   ledger_sealed_journal_test.cpp
