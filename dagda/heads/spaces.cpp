@@ -122,14 +122,13 @@ Space& Spaces::open(SpaceSpec spec) {
   replica.accept_pristine_genesis_authority = spec.accept_pristine_genesis_authority && !_services.exchange.joiner;
   replica.materialization_cache_limit_bytes = spec.materialization_cache_limit_bytes;
   auto& control = _services.control;
-  auto& source = _services.store;
-  // Replay writes nodes locally and replicates nothing: the commit reached its holders
-  // when made, and rebuilding a local head must not depend on peers. A node it lacks (a
-  // peer's pushed delta applied in the push's handler, or maintenance's import under the
-  // space's lock) is fetched within tree_node_call.
-  replica.tree_store = [&control, &bounded = _tree_source] {
-    return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_replay(control, bounded));
-  };
+  // A tree node any of the space's stores lacks is fetched within tree_node_call, every peer
+  // asked at once: a peer's pushed delta applied in the push's handler, maintenance's import
+  // under the space's lock, and a caller's commit or read, each bounded work (finding 1, the
+  // maintainer's decision, 2026-12-02). Replay writes nodes locally and replicates nothing: the
+  // commit reached its holders when made, and rebuilding a local head must not depend on peers.
+  auto& source = _tree_source;
+  replica.tree_store = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_replay(control, source)); };
   replica.time = &_services.context.time().source();
   replica.logger = _logger;
 

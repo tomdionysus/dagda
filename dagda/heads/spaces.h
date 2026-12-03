@@ -76,10 +76,11 @@ class NodeLocalClaimBarrier final : public ClaimBarrier {
   void retain_on_peers(const Dot&, const CommitClaims&) override {}
 };
 
-/// Where a replica's tree nodes come from when it lacks one: a peer's history push applied in its
-/// handler, or maintenance's import under a space's mutation lock. Every peer is asked at once and the
-/// whole fetch waits `bound` at most, so a peer that does not answer holds neither (the maintainer,
-/// 2026-12-02). A node not fetched in time fails the import, and the next pass asks again.
+/// Where a space's tree nodes come from when this node lacks one: a peer's history push applied in
+/// its handler, maintenance's import under a space's mutation lock, and a caller's commit or read.
+/// Every peer is asked at once and the whole fetch waits `bound` at most, so a peer that does not
+/// answer holds none of them (the maintainer, 2026-12-02). A node not fetched in time fails that
+/// import, commit or read, saying which node; the next pass, or the caller, asks again.
 class BoundedTreeNodeSource final : public store::ControlObjectSource {
  public:
   /// Fetches through `store`, each fetch `bound` at most.

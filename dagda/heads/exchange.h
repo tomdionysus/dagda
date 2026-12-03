@@ -76,8 +76,8 @@ struct ExchangeOptions {
   // offer is given this long, so a peer that takes it and never answers holds the commit this
   // long at most.
   std::chrono::milliseconds majority_offer_call{2500};
-  // A tree node a replica lacks while it applies history (a peer's push, in its handler, or
-  // maintenance's import under the space's mutation lock): every peer is asked at once and the
+  // A tree node this node lacks (a peer's push applied in its handler, maintenance's import under
+  // the space's mutation lock, a caller's commit or read): every peer is asked at once and the
   // fetch waits this long at most. A history entry maintenance imports from a head's holders and
   // its certificate's witnesses is asked of them at once within survey_call, each call of the walk
   // after it within survey_call too (the maintainer, 2026-12-02).

@@ -50,12 +50,15 @@ Fixed:
 - **A peer's history push no longer waits on the network in its handler** (Ilmarinen's cut=2 finding, the
   maintainer's decision, 2026-12-02). Applying a pushed delta that lacked a tree node fetched it from the peers one
   at a time, each bounded only by the metadata call deadline, inside the message handler: a cut peer held the
-  handler, and the commit and offers waiting behind it, for five minutes. A replica's missing tree node is now asked
-  of every peer at once and the fetch waits `ExchangeOptions::tree_node_call` (2.5 s) at most
-  (`DistributedStore::ensure_control_local_within`); a node not fetched in time fails that import, and the next
-  pass asks again. Maintenance's import of a head from its holders and its certificate's witnesses, also under the
-  space's mutation lock, asks them at once within `survey_call` and imports only from those that answered, each
-  call of the walk within `survey_call` too.
+  handler, and the commit and offers waiting behind it, for five minutes; a commit or read that lacked a node did
+  the same on the caller's work. A space's missing tree node, whoever needs it, is now asked of every peer at once
+  and the fetch waits `ExchangeOptions::tree_node_call` (2.5 s) at most
+  (`DistributedStore::ensure_control_local_within`); a node not fetched in time fails that import, commit or read,
+  and the next pass or the caller asks again. Maintenance's import of a head from its holders and its
+  certificate's witnesses, also under the space's mutation lock, asks them at once within `survey_call` and
+  imports only from those that answered, each call of the walk within `survey_call` too; its history push asks the
+  peer what it holds within `survey_call`, and a peer that does not answer ends the push and is set aside for
+  `dead_after`, as a peer that stalls on a commit call is.
 
 Documented:
 
