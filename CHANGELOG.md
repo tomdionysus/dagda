@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased (0.6.0)
+## 0.6.0: owed copies and the copy count, the caught-up signal, and no peer holds a commit past its bound
+
+On Dannan 0.13.x. Contract version 7. The library's package is `libdagda0.6.0`.
 
 Added:
 
