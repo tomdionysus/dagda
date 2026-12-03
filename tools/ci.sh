@@ -27,8 +27,7 @@
 set -eu
 
 STEP=${1:?usage: tools/ci.sh check|release|asan|tsan|coverage|tidy|docs}
-# Dannan's develop until 0.14.0 is tagged; the tag then, before Dagda's release is cut.
-DANNAN_TAG=${DANNAN_TAG:-develop}
+DANNAN_TAG=${DANNAN_TAG:-0.14.0}
 JOBS=${JOBS:-$(nproc)}
 ROOT=$(pwd)
 WORK=$ROOT/build-ci
