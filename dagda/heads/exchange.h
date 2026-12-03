@@ -55,7 +55,8 @@ struct ExchangeOptions {
   /// a mutation (R7). Advertised, and a peer's change of it is a membership event (H28).
   size_t write_copies = 2;
   /// A peer that made no progress on a commit call for this long is not asked again for
-  /// `dead_after`: by then the roster has dropped it or it is answering.
+  /// `dead_after`: by then the roster has dropped it or it is answering. A majority commit's
+  /// offer still asks it, within `majority_offer_call`, since a majority may need it.
   std::chrono::milliseconds write_stall{2500};
   std::chrono::milliseconds dead_after{30000};  ///< How long a stalled peer is not asked again.
   /// What bounds any other call to a peer: a metadata call in Macha's port (its
@@ -372,6 +373,9 @@ class Exchange {
 
   using Peer = dannan::membership::NodeRecord;
   using FrameType = dannan::sched::FrameType;
+
+  // Whether a commit call or history push skips `peer`: in its time out, unless a majority offer asks.
+  bool set_aside(const NodeId& peer) const DANNAN_EXCLUDES(_stalled_mutex);
 
   NodeId self() const;
   Bytes addressed(Bytes payload) const;
