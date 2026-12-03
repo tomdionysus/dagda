@@ -48,7 +48,8 @@ Spaces::Spaces(Services services)
       _tree_source(_services.store, _services.exchange.tree_node_call),
       _guard(_services.context.logger("dagda.heads")),
       _logger(_services.context.logger("dagda.heads")),
-      _thread([this](std::stop_token stop) { _services.context.threads().loop("dagda.heads", stop, [this, stop] { worker(stop); }); }) {
+      _thread([this](std::stop_token stop) { _services.context.threads().loop("dagda.heads", stop, [this, stop] { worker(stop); }); }),
+      _handle_thread([this](std::stop_token stop) { _services.context.threads().loop("dagda.heads.handle", stop, [this, stop] { handle_worker(stop); }); }) {
   if (_services.local_key) {
     const auto domain = domain::node_local_domain(_services.context.identity().id());
     Bytes aad;
@@ -69,6 +70,7 @@ void Spaces::stop() {
   }
   // Routes first, so no request reaches a space while its exchange stops.
   unbind_routes();
+  stop_handling();
   for (auto* exchange : exchanges()) exchange->stop();
   if (_thread.joinable()) {
     _thread.request_stop();
@@ -98,6 +100,58 @@ void Spaces::worker(std::stop_token stop) {
       _queue.pop_front();
     }
     job();
+  }
+}
+
+dannan::net::Handled Spaces::defer(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, dannan::net::Message request,
+                                   dannan::net::Answer& answer) {
+  {
+    Lock lock(_handle_mutex);
+    if (_handle_stopping) return dannan::net::Handled::failed(503, "stopping", "the node's head spaces are stopping");
+    // Shared, as std::function must be copyable; run once.
+    auto kept = std::make_shared<dannan::net::Answer>(std::move(answer));
+    _handling.push_back([this, peer, frame, request = std::move(request), kept]() {
+      dannan::net::Handled handled = dannan::net::Handled::unrecognised();
+      try {
+        handled = handle(peer, frame, request);
+      } catch (const std::exception& error) {
+        handled = dannan::net::Handled::failed(500, "internal", error.what());
+      }
+      if (handled.outcome() == dannan::net::Handled::Outcome::unrecognised) return kept->fail(501, "unrecognised", "no handler for this type");
+      (*kept)(handled.take_reply());
+    });
+  }
+  _handle_changed.notify_one();
+  return dannan::net::Handled::deferred();
+}
+
+void Spaces::handle_worker(std::stop_token stop) {
+  for (;;) {
+    std::function<void()> job;
+    {
+      Lock lock(_handle_mutex);
+      _handle_changed.wait(lock.native(), stop, [&]() DANNAN_REQUIRES(_handle_mutex) { return !_handling.empty(); });
+      if (_handling.empty()) return;
+      job = std::move(_handling.front());
+      _handling.pop_front();
+    }
+    job();
+  }
+}
+
+void Spaces::stop_handling() {
+  std::deque<std::function<void()>> refused;
+  {
+    Lock lock(_handle_mutex);
+    _handle_stopping = true;
+    refused.swap(_handling);
+  }
+  // Dropped outside the lock: each Answer dropped ungiven refuses its call (500 "abandoned").
+  refused.clear();
+  if (_handle_thread.joinable()) {
+    _handle_thread.request_stop();
+    _handle_changed.notify_all();
+    _handle_thread.join();
   }
 }
 
@@ -291,14 +345,17 @@ void Spaces::bind_routes() {
   const auto& n = _services.exchange.numbers;
   _bound = {n.put_history_entry, n.put_commit,   n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads, n.get_history_record, n.get_committed,
             n.get_current,       n.get_identity, n.notice};
-  for (const auto type : _bound)
-    _services.context.routes().bind(type,
-                                    [this](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request) {
-                                      if (_services.front) {
-                                        if (auto answer = _services.front(peer, frame, request)) return std::move(*answer);
-                                      }
-                                      return handle(peer, frame, request);
-                                    });
+  for (const auto type : _bound) {
+    const bool deferred = type == n.put_history_entry || type == n.put_commit || type == n.accept_commit;
+    _services.context.routes().bind_deferred(type, [this, deferred](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame,
+                                                                    dannan::net::Message request, dannan::net::Answer& answer) {
+      if (_services.front) {
+        if (auto answered = _services.front(peer, frame, request)) return std::move(*answered);
+      }
+      if (deferred) return defer(peer, frame, std::move(request), answer);
+      return handle(peer, frame, request);
+    });
+  }
 }
 
 void Spaces::unbind_routes() {
