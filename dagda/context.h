@@ -68,11 +68,11 @@ class Node;
 /// version it was built against (Context::check_version, Context::require_version):
 /// this one, the frozen one, or any between; anything else is refused. Each version
 /// only adds to the one before, so every version from the frozen one up is served:
-/// 1 (Macha's port), 2, 3, 4, 5 and 6. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
+/// 1 (Macha's port), 2, 3, 4, 5, 6 and 7. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
 /// Heads::list, an owner's reads of its own tree (0.5.1). 5: Heads::caught_up and
 /// Heads::watch_caught_up, the caught-up signal. 6: Leases::release, Leases::take_over and
-/// an absence window per acquire.
-inline constexpr uint32_t context_version = 6;
+/// an absence window per acquire. 7: Objects::copies, the copy count.
+inline constexpr uint32_t context_version = 7;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
 
@@ -378,6 +378,20 @@ class Context {
     /// The cluster's logical space and use, as Macha's statfs gives them
     /// (store::DistributedStore::logical_capacity). Waits on nothing.
     store::DistributedStore::LogicalCapacity logical_capacity() const;
+
+    /// A copy count's completion.
+    using CopiesDone = std::function<void(store::DistributedStore::CopyCount)>;
+    /// A copy count asks the network and reads this node's index.
+    static constexpr dannan::sched::Waits copies_waits = dannan::sched::Waits::data_device | dannan::sched::Waits::network;
+    /// How many copies of `id` the nodes present hold (contract version 7): every hosting node
+    /// present asked at once, the whole wait bounded by `deadline`; the count names who holds
+    /// it, who did not answer, which members of its set are not present, how many copies the
+    /// store keeps, and whether this node still owes copies of it, which it pays as the
+    /// members come back. Completes on `executor`. Throws std::invalid_argument for a deadline
+    /// that is not positive.
+    void copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done);
+    /// The same, waited for on this thread.
+    store::DistributedStore::CopyCount copies(const ObjectId& id, std::chrono::milliseconds deadline);
 
     /// A delete's completion, with its evidence.
     using RemoveDone = std::function<void(RemoveEvidence)>;

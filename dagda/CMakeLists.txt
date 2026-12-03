@@ -45,6 +45,7 @@ add_library(dagda SHARED
   ledger/held_ledger.cpp
   ledger/node_horizon_builder.cpp
   ledger/object_trie.cpp
+  ledger/owed_copies.cpp
   ledger/reference_counts.cpp
   ledger/retention.cpp
   ledger/retention_ledger.cpp

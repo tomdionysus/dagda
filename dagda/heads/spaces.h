@@ -76,6 +76,23 @@ class NodeLocalClaimBarrier final : public ClaimBarrier {
   void retain_on_peers(const Dot&, const CommitClaims&) override {}
 };
 
+/// Where a space's tree nodes come from when this node lacks one: a peer's history push applied in
+/// its handler, maintenance's import under a space's mutation lock, and a caller's commit or read.
+/// Every peer is asked at once and the whole fetch waits `bound` at most, so a peer that does not
+/// answer holds none of them (the maintainer, 2026-12-02). A node not fetched in time fails that
+/// import, commit or read, saying which node; the next pass, or the caller, asks again.
+class BoundedTreeNodeSource final : public store::ControlObjectSource {
+ public:
+  /// Fetches through `store`, each fetch `bound` at most.
+  BoundedTreeNodeSource(store::DistributedStore& store, std::chrono::milliseconds bound) : _store(store), _bound(bound) {}
+  /// True when the node is local on return.
+  bool ensure_control_local(const ObjectId& id) override { return _store.ensure_control_local_within(id, _bound, dannan::sched::FrameType::control); }
+
+ private:
+  store::DistributedStore& _store;
+  const std::chrono::milliseconds _bound;
+};
+
 /// The node's head spaces, at `state/heads/<space id in hex>/` under the node's state directory, and the one thread the Context's
 /// asynchronous forms run on: commits wait on devices and locks, which the io context's threads must
 /// not. Replay's node store writes every node it is given and fetches what it reads through the
@@ -84,7 +101,11 @@ class NodeLocalClaimBarrier final : public ClaimBarrier {
 /// What peers ask of a space comes in here and goes to its Exchange, whichever space the message's
 /// id names, and the handler bound for each type is told who asked.
 ///
-/// Thread-safe. Lock order: _mutex, then a space's; the queue's lock nests in nothing.
+/// A history push, a commit offer and an acceptance run on a thread of their own, `dagda.heads.handle`,
+/// and are answered when they end: applying one may fetch a tree node from a peer, which must not hold
+/// the io thread that delivered it.
+///
+/// Thread-safe. Lock order: _mutex, then a space's; the queues' locks nest in nothing.
 class Spaces {
  public:
   /// Every operation is thread-safe.
@@ -159,6 +180,14 @@ class Spaces {
  private:
   Space& open_node_local_locked(SpaceSpec spec, const SpaceId& id) DANNAN_REQUIRES(_mutex);
   void worker(std::stop_token stop) DANNAN_EXCLUDES(_queue_mutex);
+  // A peer's history push, commit offer or acceptance: queued for the handlers' thread and answered
+  // when it ends, since applying one may fetch a tree node from a peer (law 4: the io thread that
+  // delivered it never waits on the network). 503 once stopping.
+  dannan::net::Handled defer(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, dannan::net::Message request,
+                             dannan::net::Answer& answer) DANNAN_EXCLUDES(_handle_mutex);
+  void handle_worker(std::stop_token stop) DANNAN_EXCLUDES(_handle_mutex);
+  // Ends the handlers' thread: what is queued is refused (its Answer dropped), what runs is waited on.
+  void stop_handling() DANNAN_EXCLUDES(_handle_mutex);
   // What a peer's request does.
   dannan::net::Handled handle(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request);
   // The exchange a message's space id names, or the space that takes unaddressed ones.
@@ -169,6 +198,7 @@ class Spaces {
   const Services _services;
   StoreClaimBarrier _barrier;
   NodeLocalClaimBarrier _node_local_barrier;
+  BoundedTreeNodeSource _tree_source;
   dannan::sched::WaitGuard _guard;
   const dannan::status::ScopedLogger _logger;
 
@@ -190,6 +220,14 @@ class Spaces {
   std::deque<std::function<void()>> _queue DANNAN_GUARDED_BY(_queue_mutex);
   std::atomic_bool _stopping{false};
   std::jthread _thread;
+
+  // The handlers' thread: one, so a peer's pushes apply in the order they were delivered, and not
+  // the spaces' thread, which runs commits that wait on these peers' answers.
+  dannan::contract::Mutex _handle_mutex;
+  std::condition_variable_any _handle_changed;
+  std::deque<std::function<void()>> _handling DANNAN_GUARDED_BY(_handle_mutex);
+  bool _handle_stopping DANNAN_GUARDED_BY(_handle_mutex) = false;
+  std::jthread _handle_thread;
 };
 
 }  // namespace dagda::heads

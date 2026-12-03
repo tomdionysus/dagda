@@ -173,6 +173,37 @@ class WorldBoundTransport final : public dannan::net::Transport {
   const std::thread::id _world_thread;
 };
 
+/// A node's request handler whose answers are all given on the world's thread. A handler that
+/// answers by returning is answered there at once, as before; one that keeps its Answer and gives it
+/// later from another of Dagda's threads (the heads' handlers) has it posted to the world's io, since
+/// giving it touches the world's queue. The Answer the transport passed is always given here, so
+/// the wrapped handler's result is deferred.
+inline dannan::net::DeferringHandler answered_on_world(dannan::net::DeferringHandler serve, boost::asio::io_context& io, std::thread::id world_thread) {
+  if (!serve) return serve;
+  return [serve = std::move(serve), &io, world_thread](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, dannan::net::Message request,
+                                                       dannan::net::Answer& answer) {
+    using dannan::net::Handled;
+    auto held = std::make_shared<dannan::net::Answer>(std::move(answer));
+    auto bound = dannan::net::Answer::to(dannan::net::Reply([held, &io, world_thread](dannan::net::Message reply) {
+      if (std::this_thread::get_id() == world_thread) return (*held)(std::move(reply));
+      boost::asio::post(io, [held, reply = std::move(reply)]() mutable { (*held)(std::move(reply)); });
+    }));
+    Handled handled = Handled::unrecognised();
+    try {
+      handled = serve(peer, frame, std::move(request), bound);
+    } catch (const std::exception& error) {
+      handled = Handled::failed(500, "internal", error.what());
+    }
+    // Answered by returning: given now, so the `bound` dropped below gives nothing more.
+    if (handled.outcome() == Handled::Outcome::unrecognised) {
+      held->fail(501, "unrecognised", "no handler for this type");
+    } else if (handled.outcome() != Handled::Outcome::deferred) {
+      (*held)(handled.take_reply());
+    }
+    return Handled::deferred();
+  };
+}
+
 /// What SimStore opens each store with. Every store also has heads on, the known-answer storage
 /// key, and an exchange `dead_after` of 2 s; `configure` may change any of it.
 struct SimStoreOptions {
@@ -314,6 +345,7 @@ class SimStore {
         };
       if (auto transport = config.transport)
         config.transport = [&io, thread, transport](dannan::net::TransportHooks hooks) -> std::shared_ptr<dannan::net::Transport> {
+          hooks.serve = answered_on_world(std::move(hooks.serve), io, thread);
           return std::make_shared<WorldBoundTransport>(transport(std::move(hooks)), io, thread);
         };
     }

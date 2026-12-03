@@ -187,6 +187,17 @@ bool Context::Objects::has(const ObjectId& id) const { return _node.store().has(
 
 store::DistributedStore::LogicalCapacity Context::Objects::logical_capacity() const { return _node.store().logical_capacity(); }
 
+void Context::Objects::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done) {
+  check_deadline(deadline);
+  _node.store().copies(id, deadline, std::move(executor), std::move(done));
+}
+
+store::DistributedStore::CopyCount Context::Objects::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::DistributedStore::CopyCount>(
+      _node, deadline, [&](boost::asio::any_io_executor executor, CopiesDone done) { copies(id, deadline, std::move(executor), std::move(done)); });
+}
+
 void Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
                               boost::asio::any_io_executor executor, RemoveDone done) {
   check_deadline(deadline);
