@@ -50,15 +50,17 @@ which discipline it follows.
 ## Building and testing
 
 Dagda links an installed Dannan of the pinned minor, at least the pinned patch
-(`find_package(dannan 0.13.0 CONFIG)`; Dannan keeps its ABI across a minor's
+(`find_package(dannan 0.14.0 CONFIG)`; Dannan keeps its ABI across a minor's
 patches, and only within a minor). Once per checkout, build the pinned tag into
-`build/deps/`:
+`build/deps/`, after the stack's Boost (Dannan's `tools/ci.sh boost` installs
+`dannan-boost1.92-dev` where it is not already):
 
 ```
-git clone --branch 0.13.0 --depth 1 https://github.com/tomdionysus/dannan.git build/deps/dannan-0.13.0
-cmake -S build/deps/dannan-0.13.0 -B build/deps/dannan-0.13.0-build -DCMAKE_BUILD_TYPE=Release \
+git clone --branch 0.14.0 --depth 1 https://github.com/tomdionysus/dannan.git build/deps/dannan-0.14.0
+build/deps/dannan-0.14.0/tools/ci.sh boost
+cmake -S build/deps/dannan-0.14.0 -B build/deps/dannan-0.14.0-build -DCMAKE_BUILD_TYPE=Release \
   -DDANNAN_BUILD_TOOLS=OFF -DCMAKE_INSTALL_PREFIX=$PWD/build/deps/prefix
-cmake --build build/deps/dannan-0.13.0-build -j8 && cmake --install build/deps/dannan-0.13.0-build
+cmake --build build/deps/dannan-0.14.0-build -j8 && cmake --install build/deps/dannan-0.14.0-build
 ```
 
 A sanitizer build builds that Dannan with the same sanitizer, into a prefix of its own, and
@@ -75,8 +77,8 @@ cmake --build build -j8
 ./build/dagda_tests
 ```
 
-Add your Boost and OpenSSL prefixes to `CMAKE_PREFIX_PATH` where they are not on
-the default path. Run the test binary rather than `ctest`. GitHub CI
+Add your OpenSSL prefix to `CMAKE_PREFIX_PATH` where it is not on the default
+path; Dannan's package configuration finds the stack's Boost. Run the test binary rather than `ctest`. GitHub CI
 (`tools/ci.sh`) runs the format check, the Release suite on x86-64 and arm64,
 ASan/UBSan, TSan, clang-tidy and coverage on every push and pull request.
 Sanitizers also run before a release. Multi-node beds (`test/compose/`) are run
@@ -87,7 +89,7 @@ current behaviour.
 
 ## Dependencies
 
-Dannan, Boost (Asio) and OpenSSL, plus GoogleTest for the test build. Prefer
+Dannan, the stack's Boost 1.92.0 (Asio) and OpenSSL, plus GoogleTest for the test build. Prefer
 writing something by hand over adding a library, and say so if a dependency
 really is the right call.
 

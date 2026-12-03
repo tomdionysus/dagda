@@ -33,8 +33,9 @@ passed, and a read that finds nothing succeeds with an empty value.
 
 ## Install
 
-Dagda needs a C++20 compiler, CMake 3.24 or later, Boost 1.83 or newer (Asio), OpenSSL 3,
-and an installed Dannan of the pinned minor (`find_package(dannan 0.13.0 CONFIG)`);
+Dagda needs a C++20 compiler, CMake 3.24 or later, the stack's Boost 1.92.0 (Asio; the
+package `dannan-boost1.92-dev`, which installs it under `/opt/dannan/boost-1.92.0`), OpenSSL 3,
+and an installed Dannan of the pinned minor (`find_package(dannan 0.14.0 CONFIG)`);
 GoogleTest for the tests. Dannan is packaged for Debian 13; see
 [its README](https://github.com/tomdionysus/dannan#install).
 
@@ -48,9 +49,9 @@ cmake --build build -j8
 cmake --install build --prefix /opt/dagda
 ```
 
-Add your Boost and OpenSSL prefixes to `CMAKE_PREFIX_PATH` where they are not on the
-default path. Dannan, Dagda and the system that links them must be built against the same
-Boost.
+Dannan's package configuration finds the stack's Boost for Dagda. Add your OpenSSL prefix
+to `CMAKE_PREFIX_PATH` where it is not on the default path. Dannan, Dagda and the system that
+links them must be built against the same Boost.
 
 `cmake --install` installs the library, its headers, its CMake package, the in-process
 cluster test fixture and `dagda-migrate`. On Debian 13, `tools/build-deb.sh` builds the

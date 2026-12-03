@@ -895,10 +895,16 @@ TEST(DistributedStore, ConcurrentReadersShareOneFetchAndBuffer) {
   ASSERT_TRUE(peer.data().put(id, bytes));
   dannan::test::GateOpener opener(reply_gate);
   peer.interpose(hold(message::get_object, reply_gate));
+  // The reply's reassembly, charged to the lane it came on: rpc_frame on control, bulk_frame on a data lane (Dannan
+  // 0.14.0).
   const auto held = [&] {
     const auto stats = reader.node().memory().stats();
-    const auto found = stats.owner_bytes.find(dannan::sched::MemoryOwner::rpc_frame);
-    return found == stats.owner_bytes.end() ? uint64_t{0} : found->second;
+    uint64_t total = 0;
+    for (const auto owner : {dannan::sched::MemoryOwner::rpc_frame, dannan::sched::MemoryOwner::bulk_frame}) {
+      const auto found = stats.owner_bytes.find(owner);
+      if (found != stats.owner_bytes.end()) total += found->second;
+    }
+    return total;
   };
 
   ReadOptions read;
