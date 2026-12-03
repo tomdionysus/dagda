@@ -3,6 +3,47 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-03 night: 0.6.0's hosted CI failures fixed (feature/stalled-heal, squashed onto develop)
+
+Main's CI for 0.6.0 (run 47162884143) failed `SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (release
+x86-64) and a tsan SimStore case. Two causes, each proven before its fix, each with a test that failed first:
+- A commit within `dead_after` of a heal skipped the healed peer, still marked stalled by `commit_call`. A majority
+  offer now asks a peer set aside only for a stall (`Exchange::set_aside`). Test:
+  `HeadsCaughtUp.AMajorityCommitIsOfferedToAPeerSetAsideForAStall`.
+- The case's teardown waited about 300 s (2 runs in 30 on venus). A call trace and gdb on a hung run showed
+  maintenance in `push_history_to_peer` waiting on a `put_history_entry` to a peer cut off mid-push, bounded only by
+  `call_deadline` (5 minutes) while holding the space's mutation lock; `Node::stop` joined maintenance before
+  stopping the exchanges' calls. An off-thread deadline booking was ruled out (the fixture posts them to the world).
+  Fixed: each entry a push sends ends when it moves no byte for `survey_call`, and a peer that answers nothing is
+  set aside for `dead_after`; `Node::stop` calls `Exchange::begin_stop()` on every exchange before joining
+  maintenance (law 4). Tests: `HeadsExchange.AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound`,
+  `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`.
+- Gate (venus, Release, Dannan 0.13.0): full suite 1299 ran, 1228 passed, 71 skipped (the Macha fixtures), 0
+  failed. The cut case 30 runs looped with no hang. The tsan case is left to its own configuration.
+
+## 2026-12-03 evening: 0.6.0 tagged; Dannan 0.14.0 next
+
+- 0.6.0 tagged on the maintainer's answer: main fast-forwarded to 93e947c (453d3ae plus a TODO commit), annotated tag
+  0.6.0, pushed; `deb/0.6.0` pushed at the tag for hosted CI's deb workflow (the maintainer: "We'll need the package
+  too").
+- `feature/dannan-0.14` (a205926): Dagda on Dannan 0.14.0 and the stack's Boost 1.92.0, ready for Dannan's tag.
+- Archived from the plan's handoffs, answered for Lir on 2026-12-03:
+
+  **Lir's two questions of 2026-12-02 (they never arrived; answered here, 2026-12-03, for Lir to pick up):**
+  - (1) Does a node's head watch fire on a peer's commit and after a heal with nothing on that node reading, and
+    within what limit? Yes, with maintenance on (`MaintenanceOptions::automatic`; `SimStoreOptions::maintenance` is
+    off by default, which is why 0.5.1's SimNodes reads stayed stale). A peer's advert (sent when its committed head
+    moves) or a heal's roster event leaves demand; the next maintenance pass (`MaintenanceOptions::interval`, 1 s)
+    merges and the watch fires. A failed run is retried within `convergence_settle` (1 s) of the next event and at
+    most `convergence_max_delay` (10 s) after the first; with no new event it waits `retry_backoff` (30 s doubling to
+    300 s). That is the background exchange per open space Lir recommends; no polling. Documented in
+    `docs/guide/registers.md` ("How soon the nodes converge") on `feature/convergence-bound`, landing with finding 1.
+  - (2) A conditional remove of the owner entry on a clean disconnect: yes. A register remove takes a
+    `RegisterExpect`; `RegisterExpect::at(version)` with the version this node wrote removes it only if the key still
+    holds that version. It is checked against this node's view only (two nodes can each pass, the merge then decides
+    by order), so keep the per-key expiry tied to the session expiry as the backstop, as Lir's client-id design
+    already does.
+
 ## 2026-12-03 evening: 0.6.0 ready for its tag (develop 453d3ae)
 
 - 495030a the version (CMake, `libdagda0.6.0`, README, CHANGELOG); 29c7418 the docs gate: nine headers 0.6.0
