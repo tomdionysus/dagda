@@ -1,36 +1,26 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-02. `COMPLETED.md` is the record.
+Last updated: 2026-12-03. `COMPLETED.md` is the record.
 
-## Resume here (handoff, 2026-12-03 evening, for a fresh session after /clear)
+## Resume here (2026-12-03, late)
 
-**Branch `feature/owed-copies` (pushed, 476ff9b; worktree `build/wt-conv`)** = develop c98b1da + the convergence
-work (rebased; `feature/convergence-bound` on the remote is a stale pre-rebase copy, and a force-push was refused,
-so leave it and land from `feature/owed-copies`) + bae5868 (finding 1: put_history_entry, put_commit and
-accept_commit bound with `bind_deferred` and run on `Spaces`' `dagda.heads.handle` thread; the SimNodes fixture's
-`answered_on_world` posts a late answer to the world's io) + 476ff9b (owed copies: `ledger::OwedCopies`,
-`DistributedStore::note_owed/settle_owed/owed_loop/copies`, `Stores::owed`, `owed_retry`; `Context::Objects::copies`,
-contract version 7; `docs/guide/objects.md`; CHANGELOG). Ilmarinen has the commit and tests it on its cluster.
-- Gates so far: bae5868 on saturn: cut case 5 of 5 alone (about 6 s), heal case 5 s, full suite 1288 ran, 1216
-  passed, 71 skipped, 1 failed (the cut case: finding 1d below). 476ff9b on jupiter (`/root/dagda-health`):
-  LedgerOwedCopies 5 of 5, the two SimStore owed cases, Context and StoreDistributed suites green; **the full suite
-  was running at handoff** (`/root/dagda-health/build-ci/owed-suite.log`; jupiter claim "main" held: release it
-  once read).
-- Next, in order: (1) read the jupiter suite, release the claim; (2) finding 1d (below), test first; (3) land
-  `feature/owed-copies` squashed onto develop once 1d is fixed and a Pi suite is green, then tell Ilmarinen and the
-  coordinator, and Lir that it may cite the convergence bound; (4) the lease-bound secret: **its interface header
-  on a branch by 2026-12-05** (promised to Manannan: put by any member, open by the writer-lease holder only,
-  rotation on a custodian's revocation, per `TODO/2026-12-01-lease-secret.md`), the implementation by 2026-12-10,
-  each commit sent to Manannan; (5) the 0.6.0 version bump and release matrix, ready for the maintainer's tag
-  2026-12-11 (told to the coordinator; Manannan tags one day later).
-- **Superseded (the maintainer via the coordinator, 2026-12-03 evening): the lease-bound secret is OUT of 0.6.0**
-  and goes in the next release. 0.6.0 = finding 1 (with 1d), owed copies with the copy count, caught-up; tag as soon
-  as they are in. Revised date given: ready for the maintainer's tag 2026-12-06. Manannan told the secret follows
-  0.6.0 (the 2026-12-05 header promise is withdrawn; a new date once 0.6.0 is tagged). So step (4) moves after (5). Dannan stays 0.13.x for 0.6.0 (told to
-  Dannan, Ilmarinen and the coordinator).
+**Finding 1 (with 1d) and owed copies are on develop: 7ebf5dd, pushed**, squashed from `feature/owed-copies`
+(1766236). Saturn: full suite 1296 ran, 1225 passed, 71 skipped, none failed. Ilmarinen and the coordinator told;
+Lir may cite the convergence bound. Record: `COMPLETED.md`, 2026-12-03.
+
+- **No dates (the maintainer via the coordinator, 2026-12-03):** tags are not scheduled. Work until done, tag when
+  the gate passes; give no estimates or target dates; report only when something is finished or blocked.
+- **The mission first (the maintainer via the coordinator, 2026-12-03):** Ilmarinen deploys from Dagda's branch
+  builds without waiting for a tag (it started on 476ff9b; told to move to 7ebf5dd). **Any fault Ilmarinen hits on
+  its live nodes comes first**; the gate stays the established rules, nothing extra.
+- Next, in order: (1) any live fault from Ilmarinen; (2) the 0.6.0 version bump and the release matrix, once
+  (ASan, UBSan, TSan, fuzz, coverage, tidy, package), for the maintainer's tag; 0.6.0 = finding 1 (with 1d), owed
+  copies with the copy count, caught-up, on Dannan 0.13.x; (3) after the tag, the lease-bound secret for Manannan
+  (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan.
 - Working arrangement (the coordinator, 2026-12-03): talk to Ilmarinen and Manannan directly; message the
-  coordinator only for a milestone, a blocker, a slipped date, or something the maintainer must do. Ilmarinen's
-  findings come first in 0.6.0.
+  coordinator only for a milestone, a blocker, or something the maintainer must do. Ilmarinen's findings come first.
+- The main checkout is on `develop`. `build/wt-conv` is removed; `feature/owed-copies` and the stale
+  `feature/convergence-bound` remain on the remote, both landed and safe to delete. No claim is held.
 
 ## Earlier handoff (2026-12-03 afternoon)
 

@@ -3,6 +3,26 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-03: finding 1 closed (with 1d) and owed copies on develop
+
+- **7ebf5dd on develop**, squashed from `feature/owed-copies` (b62aade, e1b64b7, b3773ae, 43fa9a8, bae5868, 476ff9b,
+  1766236): every tree-node fetch bounded by `tree_node_call`, maintenance's witness imports and push probe by
+  `survey_call`; the history-applying handlers deferred onto `dagda.heads.handle`; owed copies
+  (`ledger::OwedCopies`, contract version 7) and `Context::Objects::copies`; the registers guide's convergence
+  bound with its SimNodes heal case.
+- **Finding 1d**: a commit offered as a whole body was accepted by a peer holding none of the tree nodes it wrote
+  (`Spaces::handle` imported the root's address only), so a majority holder lacked the tree. A node now answers an
+  acceptance only after `Space::hold_introduced` brings here every node the head introduced over its parent.
+  `HeadsReconcile.APeerThatAcceptsAWholeBodyHoldsTheNodesItIntroduced`: red on saturn (the node missing), green
+  with the fix; the cut-off-in-turn SimStore case passes.
+- **Owed copies, two corrections from the jupiter suite on 476ff9b** (1295 ran, 1220 passed, 71 skipped, 4 failed):
+  the debt was paid at the write itself, racing its own in-flight puts and prompt replication
+  (`DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` saw 2 puts); now paid on a member's return or at
+  `owed_retry`. Two repair cases saw the owed drain fill the returning node before repair could
+  (`StoreRepair.RepairConvergesAfterAPartitionHeals`, `ATicketReportsTheCopiesRepairMade`); they now run with
+  `DistributedStoreOptions::owed_copies = false` (new, default true) so they test repair alone.
+- Gate: saturn, full suite 1296 ran, 1225 passed, 71 skipped, none failed.
+
 ## 2026-12-02 evening: the lease-release chain and the majority offer on develop
 
 - **Gate lifetime sweep** (34271b4): the venus hang (552ee56) had the same shape in four more tests of
