@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.0: on Dannan 0.14.0 and the stack's Boost 1.92.0
+
+On Dannan 0.14.x. Contract version 7, unchanged. The library's package is `libdagda0.7.0`. 0.6.1's code on a new
+Dannan minor, and nothing else.
+
+Changed:
+
+- **Dannan 0.14.0** (`find_package(dannan 0.14.0 CONFIG)`; Debian `libdannan-dev (>= 0.14.0), (<< 0.15~)`). A data
+  lane's reassembly that fills the node's memory ledger now pauses that lane and leaves the reassembly reserve to the
+  control lane, so bulk transfers no longer drop a node's control session (Ilmarinen's live cluster). Dannan charges
+  a data lane's reassembly to `MemoryOwner::bulk_frame`, and control-lane reassembly to `rpc_frame`, as before.
+- **The stack's Boost 1.92.0**, from `dannan-boost1.92-dev` under `/opt/dannan/boost-1.92.0`, which Dannan's package
+  configuration finds for Dagda; Dagda names no Boost of its own. A system that links Dagda builds against the same
+  Boost.
+
 ## 0.6.1: a majority write no longer skips a healed peer, and a silent peer no longer holds a stop
 
 On Dannan 0.13.x. Contract version 7, unchanged. The library's package is `libdagda0.6.1`. 0.6.0 with two fixes
