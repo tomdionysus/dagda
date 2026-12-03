@@ -166,15 +166,16 @@ void Node::report_data_health() {
   if (!_data) return;
   using dannan::status::Health;
   auto& readiness = _context.readiness();
-  if (_options.pool.backends.empty()) {
+  // On the io, beside a reload: the count a reload keeps, not _options.
+  const auto backends = _data_backends.load(std::memory_order_relaxed);
+  if (backends == 0) {
     // An edge node hosts no extents: nothing to report.
     readiness.clear("dagda.data");
   } else if (_data->degraded()) {
-    readiness.set("dagda.data", Health::not_ready, "no DATA backend is online of " + std::to_string(_options.pool.backends.size()));
+    readiness.set("dagda.data", Health::not_ready, "no DATA backend is online of " + std::to_string(backends));
   } else if (!_data->every_backend_online()) {
-    readiness.set(
-        "dagda.data", Health::degraded,
-        "a DATA backend is offline: " + std::to_string(_data->online_backends()) + " of " + std::to_string(_options.pool.backends.size()) + " online");
+    readiness.set("dagda.data", Health::degraded,
+                  "a DATA backend is offline: " + std::to_string(_data->online_backends()) + " of " + std::to_string(backends) + " online");
   } else if (const auto limit = _data->limit(); limit && _data->used() >= limit) {
     readiness.set("dagda.data", Health::degraded, "the DATA pool is full: " + std::to_string(_data->used()) + " of " + std::to_string(limit) + " bytes");
   } else {
@@ -316,6 +317,7 @@ void Node::open() {
   // pool's thread touches only the pool; what reads it waits for its join below.
   step("open storage-pool");
   auto pool = _options.pool;
+  _data_backends.store(pool.backends.size(), std::memory_order_relaxed);
   pool.sealing = scheme;
   pool.role = _options.domain.role;
   pool.ledger_key = _node_local;
@@ -870,6 +872,7 @@ void Node::reconfigure(const NodeReload& reload) {
     std::erase_if(_reloadable_locks, [&](const auto& entry) { return !wanted.contains(entry.first); });
   }
   _options.pool.backends = reload.backends;
+  _data_backends.store(reload.backends.size(), std::memory_order_relaxed);
   _options.cache = reload.cache;
   _cache_max_blocks.store(reload.cache.max_blocks, std::memory_order_relaxed);
   _context.events().notify(dannan::status::NodeEvents::topology);
