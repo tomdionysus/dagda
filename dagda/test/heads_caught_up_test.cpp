@@ -554,14 +554,16 @@ TEST(HeadsCaughtUp, ANodeThatDoesNotHoldTheSpaceAnswersNotFinishedWithAWhy) {
 // ---- The executor rule ------------------------------------------------------------
 
 TEST(HeadsCaughtUp, AnAnswerIsPostedNeverCalledInline) {
+  // An executor nothing runs yet: an answer called inline would be here before run().
+  // The guard keeps run_one_for() waiting while the answer is still on the tracker's strand.
+  // Before the cluster, so it outlives the cluster's io threads: the post that runs the answer
+  // here is still signalling this context when run_one_for() returns (TSan, 0.6.0's matrix).
+  boost::asio::io_context io;
+  auto guard = boost::asio::make_work_guard(io);
   Cluster cluster;
   auto& a = cluster.add("a", founder());
   a.start();
   (void)space_on(a).converged();
-  // An executor nothing runs yet: an answer called inline would be here before run().
-  // The guard keeps run_one_for() waiting while the answer is still on the tracker's strand.
-  boost::asio::io_context io;
-  auto guard = boost::asio::make_work_guard(io);
   bool answered = false;
   a.api().heads().caught_up(space_of(a), Freshness::table, 5s, io.get_executor(), [&](CaughtUp) { answered = true; });
   EXPECT_FALSE(answered);
