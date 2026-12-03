@@ -805,10 +805,12 @@ class Node {
   dannan::status::NodeEvents::Kind _claims_event = 0;
 
   // Reloads, one at a time, beside any maintenance pass (Macha's reload touched only
-  // the pool's locks). The cache's configured size, which Status reads, is the one
-  // option a reload changes that anything reads after the open.
+  // the pool's locks). The cache's configured size, which Status reads, and the count of
+  // DATA backends, which the pool's health report reads on the io, are the options a
+  // reload changes that anything reads after the open: each kept here, never _options.
   dannan::contract::IoMutex _reload_mutex;
   std::atomic<uint64_t> _cache_max_blocks{0};
+  std::atomic<size_t> _data_backends{0};
 
   dannan::contract::IoMutex _maintenance_mutex;
   std::unique_ptr<ledger::UnreferencedSince> _data_sightings DANNAN_GUARDED_BY(_maintenance_mutex);
