@@ -140,7 +140,10 @@ of its tree nodes, and with node 2 cut off no peer had it. To find out: does nod
 applied its delta (the accept path, or `Space::follow` on a caught-up true), or did the import fail its 2.5 s fetch
 and the head still move? Whatever the path, a head a majority accepted must have its tree on that majority before
 any of them counts it (Ilmarinen's goal: survive any one node going down). Test: the cut case itself, repeated, or
-narrower once the path is known. Log at `/root/dagda-060/build-ci/defer-suite.log` on saturn.
+narrower once the path is known. Log at `/root/dagda-060/build-ci/defer-suite.log` on saturn. **How (the
+maintainer's order, via the coordinator):** find the deterministic cause (injected time, a forced ordering of the
+race); at most 10 repeats while hunting, none to confirm; the fix is proven by a test that fails every time without
+it.
 
 **Cluster focus (the maintainer via the Lir Development Cluster, 2026-12-03):** an operational Ilmarinen cluster on
 the three external nodes; Dagda 0.6.0 is its hard blocker. 0.6.0's critical path is what Ilmarinen needs: owed
