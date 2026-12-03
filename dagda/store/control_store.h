@@ -21,26 +21,28 @@
 // I/O pressure monitor and never enters the DATA credit arbiter.
 namespace dagda::store {
 
-// Macha's metadata_store settings (config.hpp:40-46), with its defaults.
+/// Macha's metadata_store settings (config.hpp:40-46), with its defaults.
 struct ControlStoreOptions {
-  // Empty means <state>/metadata-objects.
+  /// Empty means `<state>/metadata-objects`.
   std::filesystem::path path{};
-  // Ceiling for content-addressed control objects (namespace nodes,
-  // catalogue shards, tombstone batches).
+  /// Ceiling for content-addressed control objects (namespace nodes,
+  /// catalogue shards, tombstone batches).
   uint64_t limit = 4ULL * 1024 * 1024 * 1024;
-  // Free space kept on the filesystem, so a CONTROL put stops before the
-  // device is full and CONTROL stays writable after DATA's reserve has
-  // stopped DATA on a shared filesystem. Macha keeps none
-  // (local_state.cpp:134), which section 7 of the requirements lists as not
-  // to be reproduced; 256 MiB by default (the maintainer, 2026-11-04), configurable.
+  /// Free space kept on the filesystem, so a CONTROL put stops before the
+  /// device is full and CONTROL stays writable after DATA's reserve has
+  /// stopped DATA on a shared filesystem. Macha keeps none
+  /// (local_state.cpp:134), which section 7 of the requirements lists as not
+  /// to be reproduced; 256 MiB by default (the maintainer, 2026-11-04), configurable.
   uint64_t reserve_free = 256ULL * 1024 * 1024;
+  /// LocalStoreOptions::pack_threshold: objects at or below it are records in packs (1 MiB).
   size_t pack_threshold = 1024 * 1024;
+  /// LocalStoreOptions::pack_target_size: the size a pack is filled to, approximately (64 MiB).
   size_t pack_target_size = 64 * 1024 * 1024;
-  // The domain its objects are sealed for; v1 by default. The control store
-  // is a member's: it opens what it holds.
+  /// The domain its objects are sealed for; v1 by default. The control store
+  /// is a member's: it opens what it holds.
   SealingScheme sealing{};
-  // LocalStoreOptions::health_changed: told when a put is refused for room, or the
-  // next is stored after one. None: nobody is told.
+  /// LocalStoreOptions::health_changed: told when a put is refused for room, or the
+  /// next is stored after one. None: nobody is told.
   std::function<void()> health_changed{};
 };
 
