@@ -2,7 +2,34 @@
 
 Last updated: 2026-12-02. `COMPLETED.md` is the record.
 
-## Resume here (handoff, 2026-12-02 evening, for a fresh session after /clear)
+## Resume here (handoff, 2026-12-03 afternoon, for a fresh session after /clear)
+
+**Finding 1, where it stands (2026-12-03).** On `feature/convergence-bound` (worktree `build/wt-conv`, rebased on
+develop 3009dfc, two commits on top: 25d92dc and 667c0a6, **local only**: the remote branch holds the pre-rebase
+copy and a force-push was refused by the auto-mode check, so ask the maintainer before replacing it):
+- `ControlObjectFetch::pull_within` (every peer at once, the whole wait bounded, first valid copy kept, the rest
+  cancelled) behind `DistributedStore::ensure_control_local_within`; `heads::BoundedTreeNodeSource` in `Spaces`
+  feeds every tree store a space makes (replay, commit, read) at `ExchangeOptions::tree_node_call` (2.5 s).
+- `Exchange::read_group`: a head this node lacks is probed at once at its holders and witnesses
+  (`history_holders`, survey_call) and imported only from those that answered, each walk call within survey_call.
+- `push_history_to_peer`'s presence probe within survey_call; a silent peer ends the push and is set aside for
+  `dead_after` (the maintainer, 2026-12-03, who also chose to rewrite the Macha-port case:
+  `HeadsExchange.AProbeToASilentPeerEndsAtTheSurveyBound`, was `...EndsAtTheNoProgressWindow`).
+- Tests: `StoreControlFetch.ABoundedPull...` (two cases), a `TakesUnder` wall bound (120 s, teardown included) on
+  the two SimStore cases. CHANGELOG under Fixed.
+- Saturn (`/root/dagda-060`, built with all of it): heads/store/sim suites 39 of 40 pass; the full suite before the
+  last step was 1215 passed. The heal case 299 s -> 4-5 s. **The cut case still fails** (2 of 5 runs at about 19 s,
+  1 at 307 s): a commit's majority offer, or its peer's push, lacks a base tree node, and the peer applies the
+  pushed delta *in its message handler*; it fetches from the committer, whose reply needs the SimNodes world's one
+  delivery thread, which is the one in the handler. So the bounded fetch can only time out there (on a real cluster
+  another io thread answers). Proven by reading and the earlier backtraces, not yet by a log line.
+- **Waiting on the maintainer (asked 2026-12-03):** defer the history-applying handlers (put_history_entry, the
+  commit store and accept handlers) with Dannan's `bind_deferred` onto a dedicated `dagda.heads.handle` thread (not
+  the Spaces worker, which runs commits), answering through `Answer` when the import ends; the 2.5 s fetch bound
+  stays. That frees the io thread on a real cluster too. Then rerun the cut case 5 times on a Pi, the full
+  suite, land the branch squashed onto develop, tell Ilmarinen (it keeps its case skipped until then) and Lir (it
+  may cite the convergence bound).
+- **1c (owed copies) is decided for 0.6.0** (below); not started.
 
 Context budget (the maintainer, 2026-12-01): before a session's context passes about 200k tokens, write this
 handoff again and ask the maintainer for a /clear with an interactive question.
@@ -59,7 +86,20 @@ Ilmarinen's need; wait for Ilmarinen to confirm the shape, then check with the m
 candidate: holders counted from the space's own record of who holds it (the certificate witnesses, or the members
 that ever answered), a holder that left counting as unheard. Test first in SimNodes: three nodes, a space on all,
 stop two, step past dead_after, fresh caught_up on the third must be false. Ilmarinen adds a skipped test of the
-same shape on feature/repo-store.
+same shape on feature/repo-store. **Dropped (Ilmarinen, 2026-12-02 night):** its shards serve their own view when
+alone, so a departed holder dropping out of the comparison is fine; nothing to build unless it asks again.
+
+**1c. Owed copies (Ilmarinen's live cluster, 2026-12-02 night; confirmed by reading). The maintainer's decision
+(2026-12-03): fill it in 0.6.0, durably.** A DATA object written at `persisted` while its replica targets are down
+is never copied to them when they return: the write's target is min(replication, active nodes)
+(`store/distributed_store.cpp` ~1129), prompt replication queues only when 0 < success < target (:1396) and is
+in memory, 2 copies, 5 tries; a dead member's ticket replica is `Awaiting::none` below `durable` (:1370-1375), and
+`on_roster` (:2036-2061) catches up only `Awaiting::dead` from an in-memory ticket (4096 kept); repair covers only
+the owner's inventory. The design: a durable per-node record of owed copies, written with the object, drained on a
+peer's return (roster event) and by repair's pass, cleared when the count is met; a per-object copy-count query on
+`Context::Objects`. Every hosted system and every level. Ilmarinen told (it must not register a
+ReachabilityProvider: one per domain, the node owner's, and it drives GC). Test first in SimNodes: three nodes, two
+stopped, a persisted write on the third, the two restarted, the third stopped; a read on either answers the bytes.
 
 **2. Lir's convergence bound** is written (`docs/guide/registers.md`, "How soon the nodes converge", and CHANGELOG)
 on `feature/convergence-bound` with the SimNodes heal case; it lands once finding 1 is fixed and the case passes.
