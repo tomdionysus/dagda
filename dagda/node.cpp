@@ -458,7 +458,8 @@ void Node::open() {
   if (!store_options.repair_trace) store_options.repair_trace = _options.maintenance.trace;
   // The copies this node's writes still owe, kept across a restart (none without the
   // node-local key that seals it).
-  if (_node_local) _owed = std::make_unique<ledger::OwedCopies>(_options.state / "ledger" / "owed-copies.bin", _node_local, _context.logger("dagda.owed"));
+  if (_node_local && store_options.owed_copies)
+    _owed = std::make_unique<ledger::OwedCopies>(_options.state / "ledger" / "owed-copies.bin", _node_local, _context.logger("dagda.owed"));
   _store = std::make_unique<store::DistributedStore>(
       _context, store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(), _activity.get(), _owed.get()},
       store_options);

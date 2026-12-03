@@ -349,6 +349,10 @@ struct DistributedStoreOptions {
   std::chrono::milliseconds prompt_retry{30000};
   /// How often the owed copies are tried again with no node coming back to wake them.
   std::chrono::milliseconds owed_retry{30000};
+  /// Whether a short write records the copies it owes (the node opens no owed-copies record
+  /// when false): off leaves the object to prompt replication and repair alone, as a node
+  /// without its node-local key is. On for any node in service; off for a case of repair's.
+  bool owed_copies = true;
   /// Whether a prompt copy's read of the local object is admitted as speculative
   /// device work: it yields to a waiting foreground request and to device pressure,
   /// counts against the background ceiling and holds a device slot. Macha's takes

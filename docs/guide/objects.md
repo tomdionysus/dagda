@@ -24,7 +24,7 @@ A write that ends with a member of its set holding no copy, because the member w
 or failed its put, while a copy landed somewhere, records the object in this node's *owed copies*
 before it answers. The record is on disk under the node-local key, so it survives a restart. A
 thread of its own pays the debt: when a node joins or comes back, and every `owed_retry` (30 s)
-otherwise, it copies the object to each present member of its set that lacks it, and forgets it
+otherwise, but not at the write itself, whose own copies may still be on their way, it copies the object to each present member of its set that lacks it, and forgets it
 once every member holds it, or once it is gone everywhere (deleted). The set is worked out when
 the debt is paid, so a set that changed in the meantime is the one served.
 

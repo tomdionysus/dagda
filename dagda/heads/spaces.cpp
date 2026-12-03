@@ -391,6 +391,9 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
     // The owner's admission of a peer's head (D6's HLC): refused with its reason, which the
     // offering peer records and offers again later.
     if (const auto why = exchange->space().admit(acceptance.form.hash, peer.id)) return Handled::failed(409, "not_admitted", *why);
+    // A yes counts this node among the head's holders: it holds the tree the head introduced
+    // first, whatever body brought the record (finding 1d).
+    if (!exchange->space().hold_introduced(acceptance.form.hash)) return yes_no(false);
     return yes_no(exchange->space().accept(acceptance.form));
   }
   if (type == n.notice) {

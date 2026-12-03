@@ -107,6 +107,14 @@ ClusterNodeOptions options(size_t replication, size_t write_copies = 1, uint64_t
   return out;
 }
 
+// The same with no owed copies recorded: a member back from a write it missed is then
+// repair's to fill, as before 0.6.0, and the case sees what repair alone does.
+ClusterNodeOptions repair_alone(size_t replication, size_t write_copies = 1) {
+  auto out = options(replication, write_copies);
+  out.store.owed_copies = false;
+  return out;
+}
+
 // `count` distinct objects of `size` bytes held by `node`'s pool, sorted
 // (Macha's local_objects).
 std::vector<ObjectId> local_objects(ClusterNode& node, size_t count, size_t size, uint8_t salt) {
@@ -3616,9 +3624,9 @@ TEST(StoreRepair, TheServerRefusesInMachasCodes) {
 // and no walk of any store.
 TEST(StoreRepair, RepairConvergesAfterAPartitionHeals) {
   Cluster cluster;
-  auto& a = cluster.add("a", options(3, 2));
-  auto& b = cluster.add("b", options(3, 2));
-  auto& c = cluster.add("c", options(3, 2));
+  auto& a = cluster.add("a", repair_alone(3, 2));
+  auto& b = cluster.add("b", repair_alone(3, 2));
+  auto& c = cluster.add("c", repair_alone(3, 2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const auto c_id = c.id();
@@ -3657,9 +3665,9 @@ TEST(StoreRepair, RepairConvergesAfterAPartitionHeals) {
 // again, to a wait for it made before.
 TEST(StoreRepair, ATicketReportsTheCopiesRepairMade) {
   Cluster cluster;
-  auto& a = cluster.add("a", options(3, 2));
-  cluster.add("b", options(3, 2));
-  auto& c = cluster.add("c", options(3, 2));
+  auto& a = cluster.add("a", repair_alone(3, 2));
+  cluster.add("b", repair_alone(3, 2));
+  auto& c = cluster.add("c", repair_alone(3, 2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const auto c_id = c.id();

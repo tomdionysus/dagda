@@ -2098,8 +2098,11 @@ void DistributedStore::catch_up(const ObjectId& id, const NodeRecord& node) {
 
 void DistributedStore::note_owed(const ObjectId& id) {
   if (!_owed) return;
+  // Recorded only: a member's return or the retry pays it. A pass now would race the write's
+  // own calls still in flight and prompt replication with second copies (the maintainer's 1c:
+  // drained on a peer's return and by the retry).
   try {
-    if (_owed->owe(id)) wake_owed();
+    (void)_owed->owe(id);
   } catch (const std::exception& error) {
     // The write stands; only its record is lost, and repair and prompt replication remain.
     _logger.warn("owed copies: cannot record id=" + to_string(id) + ": " + error.what());
