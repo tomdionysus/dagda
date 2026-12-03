@@ -819,6 +819,90 @@ TEST(HeadsExchange, AProbeToASilentPeerEndsAtTheSurveyBound) {
   EXPECT_TRUE(exchange_on(a).stalled(b.id()));
 }
 
+// Leaves `peer` without the commits `author` makes from here: the peer refuses each one offered,
+// and the author refuses the peer's asks, so the peer cannot pull them either. A history push is
+// then the one way the peer comes to hold them.
+void cut_off_commits(ClusterNode& author, ClusterNode& peer) {
+  const auto& numbers = author.options().exchange.numbers;
+  const std::set<dannan::net::MessageType> offered{numbers.put_commit, numbers.accept_commit, numbers.put_history_entry};
+  peer.interpose(
+      [offered](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (offered.contains(type)) return dannan::net::Handled::failed(503, "refused", "the test's peer takes no commit");
+        return std::nullopt;
+      });
+  author.interpose([](dannan::net::MessageType, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    return dannan::net::Handled::failed(503, "refused", "the test's author answers its peer nothing");
+  });
+}
+
+// A history push is made under the space's mutation lock, as the probe before it is: a peer that
+// takes the push's entries and moves no byte of an answer ends it at survey_call, not at the call
+// deadline (5 minutes), and is set aside for dead_after. Found by SimStore's cut case (0.6.0's
+// hosted CI, 2026-12-03): a node cut off mid-push held maintenance, and so a stop, 300 s.
+TEST(HeadsExchange, AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound) {
+  dannan::test::SteppedTime time;
+  dannan::test::Gate silent;
+  Cluster cluster(std::chrono::hours(24));
+  dannan::test::GateOpener open_on_exit(silent);
+  auto stepped = joined(1);
+  stepped.time = &time;
+  stepped.exchange.call_no_progress = 60s;
+  auto& a = cluster.add("a", stepped);
+  auto& b = cluster.add("b", joined(1));
+  cluster.start_all();
+  ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
+  ASSERT_TRUE(writes(a, "warm"));
+  ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
+
+  cut_off_commits(a, b);
+  write_key(a, "missed");
+  ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
+  stall(b, a.options().exchange.numbers.put_history_entry, silent);
+  auto repaired = std::async(std::launch::async, [&] {
+    try {
+      exchange_on(a).repair_once();
+    } catch (const std::exception&) {
+      // A pass abandoned on the silent peer is fine; it retries.
+    }
+  });
+  dannan::test::GateOpener release(silent);
+  ASSERT_TRUE(silent.wait_for_entries(1, 15s));
+  // Past survey_call (2.5 s), far inside the 60 s window and the 5 minute deadline.
+  time.advance(3s);
+  EXPECT_EQ(repaired.wait_for(10s), std::future_status::ready) << "the push waited past the survey bound";
+  EXPECT_TRUE(exchange_on(a).stalled(b.id()));
+}
+
+// Law 4: a stop never waits out a call to a peer that does not answer. The maintenance thread is
+// joined first in a stop; a call it waits on is answered as stopping before that join, so a peer
+// that never answers maintenance does not hold the stop.
+TEST(HeadsExchange, AStopIsNotHeldByMaintenanceWaitingOnASilentPeer) {
+  dannan::test::Gate silent;
+  Cluster cluster;
+  dannan::test::GateOpener open_on_exit(silent);
+  auto options = live(1);
+  options.exchange.survey_call = std::chrono::hours(1);
+  options.exchange.call_no_progress = std::chrono::hours(1);
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", joined(1));
+  cluster.start_all();
+  ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
+  ASSERT_TRUE(writes(a, "warm"));
+  ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
+
+  cut_off_commits(a, b);
+  write_key(a, "missed");
+  // The replicator's offer of the missed head has ended, refused, so the probe held next is
+  // maintenance's.
+  ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
+  stall(b, a.options().exchange.numbers.has_history_entry, silent);
+  // Maintenance's repair is now pushing the missed commit to b, its probe held.
+  ASSERT_TRUE(silent.wait_for_entries(1, 15s));
+  auto stopped = std::async(std::launch::async, [&] { a.stop(); });
+  dannan::test::GateOpener release(silent);
+  EXPECT_EQ(stopped.wait_for(10s), std::future_status::ready) << "the stop waited on maintenance's call to a silent peer";
+}
+
 // Macha's test_a_commit_is_claimed_here_when_the_peer_never_answers_the_claim (RPC:5660). A
 // catalogue root in Macha's is the head's tree here: what a commit names and claims. wait_replicated
 // returning with the peer's claim unanswered is the store's own deadline on the claim.
