@@ -13,15 +13,19 @@ Lir may cite the convergence bound. Record: `COMPLETED.md`, 2026-12-03.
 - **The mission first (the maintainer via the coordinator, 2026-12-03):** Ilmarinen deploys from Dagda's branch
   builds without waiting for a tag (it started on 476ff9b; told to move to 7ebf5dd). **Any fault Ilmarinen hits on
   its live nodes comes first**; the gate stays the established rules, nothing extra.
-- Next, in order: (1) any live fault from Ilmarinen; (2) the 0.6.0 version bump and the release matrix, once
-  (ASan, UBSan, TSan, fuzz, coverage, tidy, package), for the maintainer's tag; 0.6.0 = finding 1 (with 1d), owed
-  copies with the copy count, caught-up, on Dannan 0.13.x; (3) after the tag, the lease-bound secret for Manannan
+- Next, in order: (1) any live fault from Ilmarinen; (2) **the Dannan 0.14.0 repin, ahead of everything else**
+  (Dannan, 2026-12-03: every node on Dannan 0.13.x drops its control session once data-lane reassembly fills its
+  memory ledger; Ilmarinen's dunfaire, 384 MiB, already hit it with one large fetch; Ilmarinen told). When Dannan
+  sends 0.14.0: Boost 1.92.0 (dannan-boost1.92-dev), `DAGDA_DANNAN_MINIMUM`, Build-Depends (`>= 0.14.0`,
+  `<< 0.15~`), `tools/ci.sh` DANNAN_TAG, the workflows, the Pis; gate on the cluster; Dagda's next minor (0.7.0)
+  on it, matrix once; the commit to Ilmarinen; (3) the lease-bound secret for Manannan
   (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan.
 - Working arrangement (the coordinator, 2026-12-03): talk to Ilmarinen and Manannan directly; message the
   coordinator only for a milestone, a blocker, or something the maintainer must do. Ilmarinen's findings come first.
-- **0.6.0 is ready for the maintainer's tag (2026-12-03):** develop 453d3ae, gated (matrix in `COMPLETED.md`,
-  2026-12-03). Waiting on the maintainer: merge develop to main, tag 0.6.0, the debs (Dannan 0.13.x's debs are
-  not on the Pis, so the package step is the maintainer's deb build, as for 0.5.x). Then the lease-bound secret.
+- **0.6.0 tagged (2026-12-03, the maintainer's word):** main fast-forwarded to 93e947c, annotated tag 0.6.0,
+  both pushed. Debs: `deb/0.6.0` pushed at the tag, so hosted CI's deb workflow builds and lints them (x86-64 and
+  arm64); main's CI release run (with the sanitizers) runs too. Read both when they end; then tell Lir, Ilmarinen,
+  Manannan and the coordinator.
 - **Finding (2026-12-03, from the docs pass; not fixed):** `StoragePool::diagnostics()`
   (`dagda/store/storage_pool.cpp:1401-1419`) sums every `LocalStoreDiagnostics` field but `seals`, so the pool
   always reports 0 seals. Small; after 0.6.0 unless asked.
