@@ -8,21 +8,11 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
 - **0.6.0 is tagged** (main 93e947c). Its debs are built: run 47162990426, artifacts deb-x86-64 and deb-arm64; the
   coordinator has them and the maintainer signs and uploads. Still to tell Lir, Ilmarinen and Manannan (Manannan needs
   arm64 in incoming/dagda/).
-- **Main's CI for 0.6.0 (run 47162884143) failed two SimStore cases** (log `build/ci-060/failed.log`); everything else
-  passed. Being fixed now; it blocks 0.7.0's gate. A 0.6.1 is the maintainer's call.
-  - release x86-64: `SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (sim_store_test.cpp:293). **Cause proven
-    by debug log on neptune (about 1 run in 10):** while node 1 is cut off, node 0's commit call to it stalls and
-    `Exchange::commit_call` (`dagda/heads/exchange.cpp:335-354`) marks it in `_stalled_until` for `dead_after` (2 s in
-    SimStore, 30 s by default). The test heals and commits within that window; `confirm()` offers it to node 1, whose
-    `commit_call` throws "peer stalled on an earlier commit call", so the majority is 1 of 2. The case's teardown then
-    also took 300 s (not reproduced on neptune, 0 in 10).
-  - tsan x86-64: `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (:223) never converged (:271), then a ~282 s
-    teardown. Likely the same mark; check after the fix.
-  - Fix to make (feature branch off develop, test first): clear a peer's stalled mark when the peer is seen back
-    (`Exchange::observe_roster`, `exchange.cpp:1299`, on a joined or changed event), so a healed peer is asked by
-    the next commit. The design's own words (`exchange.h:57-58`): "by then the roster has dropped it or it is
-    answering".
-- **Dannan 0.14.0, Dagda's 0.7.0**, after the fix. Every node on Dannan 0.13.x drops its control session once
+- **Main's CI for 0.6.0 (run 47162884143) failed two SimStore cases; both causes fixed on develop** (record:
+  `COMPLETED.md`, 2026-12-03 night). A 0.6.1 carrying them is the maintainer's call. Still to check: the tsan
+  case `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (:223, never converged, then a ~282 s teardown), by the
+  one configuration that found it (tsan, not on venus), or by 0.7.0's matrix.
+- **Dannan 0.14.0, Dagda's 0.7.0**, next; the fixes merge into `feature/dannan-0.14` first. Every node on Dannan 0.13.x drops its control session once
   data-lane reassembly fills its memory ledger (Ilmarinen's dunfaire hit it). Branch `feature/dannan-0.14` (a205926,
   pushed): the pin 0.14.0, Build-Depends `libdannan-dev (>= 0.14.0, << 0.15~)` and `dannan-boost1.92-dev`,
   `tools/ci.sh` builds Dannan's develop and installs the stack's Boost by Dannan's own `tools/ci.sh boost`, the
