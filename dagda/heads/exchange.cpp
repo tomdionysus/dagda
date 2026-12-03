@@ -229,6 +229,11 @@ void Exchange::attach(Space& space) {
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.replicator", stop, [this, stop] { replication_loop(stop); }); });
 }
 
+void Exchange::begin_stop() noexcept {
+  _stopping.store(true, std::memory_order_release);
+  _calls.stop();
+}
+
 void Exchange::stop() {
   _stopping.store(true, std::memory_order_release);
   if (_caught_up) _caught_up->stop();
@@ -556,6 +561,15 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
   // (the maintainer, 2026-12-02).
   std::map<Hash256, bool> remote_presence;
   bool unreachable = false;
+  const auto set_aside_unanswered = [&](std::string_view asked) {
+    unreachable = true;
+    {
+      Lock lock(_stalled_mutex);
+      _stalled_until[owner.id] = _time.now() + _options.dead_after;
+    }
+    _logger.warn("metadata history push: peer=" + owner.host + " did not answer " + std::string(asked) + " within " +
+                 std::to_string(_options.survey_call.count()) + " ms; not asked again for " + std::to_string(_options.dead_after.count()) + " ms");
+  };
   const auto remote_has = [&](const Hash256& hash) {
     if (unreachable) return false;
     if (const auto found = remote_presence.find(hash); found != remote_presence.end()) return found->second;
@@ -564,13 +578,7 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
       auto pending = start_call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame, _options.survey_call);
       auto outcome = wait_call(pending);
       if (!outcome.reply) {
-        unreachable = true;
-        {
-          Lock lock(_stalled_mutex);
-          _stalled_until[owner.id] = _time.now() + _options.dead_after;
-        }
-        _logger.warn("metadata history push: peer=" + owner.host + " did not answer within " + std::to_string(_options.survey_call.count()) +
-                     " ms; not asked again for " + std::to_string(_options.dead_after.count()) + " ms");
+        set_aside_unanswered("an ask");
         return false;
       }
       present = bool_of(owner, *outcome.reply);
@@ -643,11 +651,20 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
   std::deque<PendingTransfer> pending;
   _history_transfers.fetch_add(1, std::memory_order_relaxed);
 
+  // Each entry is sent within the call deadline, and ends sooner when it moves no byte for
+  // survey_call: a large entry still moving goes on, and a peer that answers nothing, as one cut
+  // off mid-push does not, ends the push and is set aside as above (found by SimStore's cut case,
+  // 2026-12-03: such a push held maintenance, and the space's mutation lock, the 5 minute deadline).
   const auto finish_oldest = [&] {
     auto item = std::move(pending.front());
     pending.pop_front();
     try {
-      return bool_of(owner, reply_of(wait_call(item.call))) || !item.required;
+      auto outcome = wait_call(item.call);
+      if (!outcome.reply) {
+        set_aside_unanswered("an entry");
+        return false;
+      }
+      return bool_of(owner, *outcome.reply) || !item.required;
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
@@ -663,8 +680,8 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
   for (auto& [entry, required] : transfer) {
     if (pause) pause();
     try {
-      pending.push_back(
-          {required, start_call(owner, _options.numbers.put_history_entry, addressed(encode_history_entry(entry)), frame, _options.call_deadline)});
+      pending.push_back({required, start_call(owner, _options.numbers.put_history_entry, addressed(encode_history_entry(entry)), frame, _options.call_deadline,
+                                              dannan::net::CallWatch{_options.survey_call, std::nullopt})});
       _history_entries_submitted.fetch_add(1, std::memory_order_relaxed);
       note_depth();
     } catch (const MaintenanceStopping&) {

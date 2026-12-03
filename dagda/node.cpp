@@ -587,7 +587,11 @@ void Node::stop() {
   _stop_requested.store(true, std::memory_order_release);
   std::unique_lock opening(_open_mutex, std::defer_lock);
   if (_opener.load(std::memory_order_acquire) != std::this_thread::get_id()) opening.lock();
-  // The maintenance thread first: nothing it reaches has gone yet.
+  // The maintenance thread first: nothing it reaches has gone yet. Its calls to peers through the
+  // head exchanges are answered as stopping before it is joined, so a peer that does not answer
+  // holds neither it nor the stop (law 4).
+  if (_spaces)
+    for (auto* exchange : _spaces->exchanges()) exchange->begin_stop();
   stop_maintenance();
   {
     dannan::contract::Lock lock(_health->mutex);
