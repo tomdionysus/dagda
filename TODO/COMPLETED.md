@@ -3,6 +3,18 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-03 night: 0.6.1 tagged; 0.7.0 (Dannan 0.14.0) on develop
+
+- 0.6.1 on the maintainer's ruling (through the coordinator, confirmed directly: "Tag when green"): 0.6.0 plus only
+  the two CI fixes (develop held no other code), `libdagda0.6.1`, CHANGELOG. Gate (venus, release, Dannan 0.13.0):
+  1299 ran, 1228 passed, 71 skipped, 0 failed. Main fast-forwarded to 833e9ea, annotated tag 0.6.1, `deb/0.6.1`
+  pushed. 0.6.0's debs were unstaged from incoming: 0.6.0 is never published.
+- Dannan 0.14.0 tagged (3883f9d): `feature/dannan-0.14` pinned (5de47d5). Its gate (neptune, release) failed one case,
+  `DistributedStore.ConcurrentReadersShareOneFetchAndBuffer` (held 0 of 524288 bytes): proven as Dannan 0.14.0
+  charging a data lane's reassembly to the new `MemoryOwner::bulk_frame`; the test read only `rpc_frame`. The test
+  sums both (4e744f0), 3 of 3; with it 1299 ran, 1228 passed, 71 skipped. Squashed onto develop (3f20c9d), then
+  0.7.0's version (4a0fc67).
+
 ## 2026-12-03 night: 0.6.0's hosted CI failures fixed (feature/stalled-heal, squashed onto develop)
 
 Main's CI for 0.6.0 (run 47162884143) failed `SimStore.AMajorityCommitLandsWithAnyOneNodeCutOffInTurn` (release

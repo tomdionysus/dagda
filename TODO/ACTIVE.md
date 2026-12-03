@@ -5,23 +5,17 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
 ## Resume here (2026-12-03, late)
 
 **In progress:**
-- **0.6.0 is tagged** (main 93e947c). Its debs are built: run 47162990426, artifacts deb-x86-64 and deb-arm64; the
-  coordinator has them and the maintainer signs and uploads. Still to tell Lir, Ilmarinen and Manannan (Manannan needs
-  arm64 in incoming/dagda/).
-- **Main's CI for 0.6.0 (run 47162884143) failed two SimStore cases; both causes fixed on develop** (record:
-  `COMPLETED.md`, 2026-12-03 night). A 0.6.1 carrying them is the maintainer's call. Still to check: the tsan
-  case `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (:223, never converged, then a ~282 s teardown), by the
-  one configuration that found it (tsan, not on venus), or by 0.7.0's matrix.
-- **Dannan 0.14.0, Dagda's 0.7.0**, next; the fixes merge into `feature/dannan-0.14` first. Every node on Dannan 0.13.x drops its control session once
-  data-lane reassembly fills its memory ledger (Ilmarinen's dunfaire hit it). Branch `feature/dannan-0.14` (a205926,
-  pushed): the pin 0.14.0, Build-Depends `libdannan-dev (>= 0.14.0, << 0.15~)` and `dannan-boost1.92-dev`,
-  `tools/ci.sh` builds Dannan's develop and installs the stack's Boost by Dannan's own `tools/ci.sh boost`, the
-  version test expects minor 14. Built on neptune (`/root/dagda-d014`; only neptune has `dannan-boost1.92-dev`).
-  When Dannan sends the 0.14.0 tag: `DANNAN_TAG` to 0.14.0, gate on the cluster, land on develop, then 0.7.0
-  (version, package name, CHANGELOG), the matrix once, the maintainer's tag; the commit to Ilmarinen (both must link
-  the same minor) and Manannan.
+- **0.6.1 tagged** (main 833e9ea, the maintainer's ruling; 0.6.0 is never published). Its debs build in hosted CI's
+  deb run 47218294222 (`deb/0.6.1`); when done they go to `../tomcully-apt/incoming/dagda/0.6.1/`, then the
+  coordinator and Manannan are told, naming `libdagda0.6.1`. The maintainer runs `release.sh dagda 0.6.1`.
+- **0.7.0 on develop** (4a0fc67: Dannan 0.14.0, the stack's Boost, `libdagda0.7.0`; Ilmarinen told). Branch gate
+  (neptune, release): 1299 ran, 1228 passed, 71 skipped, after one test fix (Dannan 0.14.0 charges data-lane
+  reassembly to `bulk_frame`). **The matrix, once, running on 4a0fc67** (`/root/dagda-070` on each Pi): ASan+UBSan
+  saturn, TSan jupiter (also checks the SimStore split case main's 0.6.0 tsan job failed), coverage venus, tidy and
+  docs neptune; check passed locally. Fuzz on venus after coverage. Then main, the tag (the maintainer's), and the
+  debs.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0 on Dannan 0.14.0 (above); (3) the lease-bound
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0 (above); (3) the lease-bound
 secret for Manannan (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan; (4) "Next" below.
 
 **Open:** the pool's `seals` (`StoragePool::diagnostics()`, `dagda/store/storage_pool.cpp:1401-1419`, sums every
