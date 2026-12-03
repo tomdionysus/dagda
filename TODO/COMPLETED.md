@@ -3,6 +3,29 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-03 evening: 0.6.0 tagged; Dannan 0.14.0 next
+
+- 0.6.0 tagged on the maintainer's answer: main fast-forwarded to 93e947c (453d3ae plus a TODO commit), annotated tag
+  0.6.0, pushed; `deb/0.6.0` pushed at the tag for hosted CI's deb workflow (the maintainer: "We'll need the package
+  too").
+- `feature/dannan-0.14` (a205926): Dagda on Dannan 0.14.0 and the stack's Boost 1.92.0, ready for Dannan's tag.
+- Archived from the plan's handoffs, answered for Lir on 2026-12-03:
+
+  **Lir's two questions of 2026-12-02 (they never arrived; answered here, 2026-12-03, for Lir to pick up):**
+  - (1) Does a node's head watch fire on a peer's commit and after a heal with nothing on that node reading, and
+    within what limit? Yes, with maintenance on (`MaintenanceOptions::automatic`; `SimStoreOptions::maintenance` is
+    off by default, which is why 0.5.1's SimNodes reads stayed stale). A peer's advert (sent when its committed head
+    moves) or a heal's roster event leaves demand; the next maintenance pass (`MaintenanceOptions::interval`, 1 s)
+    merges and the watch fires. A failed run is retried within `convergence_settle` (1 s) of the next event and at
+    most `convergence_max_delay` (10 s) after the first; with no new event it waits `retry_backoff` (30 s doubling to
+    300 s). That is the background exchange per open space Lir recommends; no polling. Documented in
+    `docs/guide/registers.md` ("How soon the nodes converge") on `feature/convergence-bound`, landing with finding 1.
+  - (2) A conditional remove of the owner entry on a clean disconnect: yes. A register remove takes a
+    `RegisterExpect`; `RegisterExpect::at(version)` with the version this node wrote removes it only if the key still
+    holds that version. It is checked against this node's view only (two nodes can each pass, the merge then decides
+    by order), so keep the per-key expiry tied to the session expiry as the backstop, as Lir's client-id design
+    already does.
+
 ## 2026-12-03 evening: 0.6.0 ready for its tag (develop 453d3ae)
 
 - 495030a the version (CMake, `libdagda0.6.0`, README, CHANGELOG); 29c7418 the docs gate: nine headers 0.6.0
