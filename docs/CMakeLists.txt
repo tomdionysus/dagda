@@ -14,19 +14,28 @@ find_package(Doxygen 1.9 REQUIRED)
 
 set(DAGDA_DOC_HEADERS
   context.h
+  contract/in_flight.h
   heads/caught_up.h
   heads/codec.h
+  heads/exchange.h
   heads/record.h
   heads/register_map.h
   heads/space.h
   heads/spaces.h
   lease/head_records.h
+  lease/keeper.h
+  lease/lease.h
   lease/lease_space.h
+  ledger/owed_copies.h
   node.h
+  store/control_objects.h
+  store/control_store.h
   store/distributed_store.h
   store/durability_ticket.h
+  store/local_store.h
   store/object_id.h
   store/remove.h
+  store/storage_pool.h
   test/fixtures/sim_nodes.h
 )
 set(DAGDA_DOC_GUIDES

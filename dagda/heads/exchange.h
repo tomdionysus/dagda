@@ -43,297 +43,325 @@
 
 namespace dagda::heads {
 
-// What a node's head spaces exchange under: Macha's config at 9a08846 by default, the
-// names beside each its keys, so a facade fills them (second cutover 8c.2, 8c.3).
+/// What a node's head spaces exchange under: Macha's config at 9a08846 by default, the
+/// names beside each its keys, so a facade fills them (second cutover 8c.2, 8c.3).
 struct ExchangeOptions {
+  /// The message numbers the exchange's calls go out under.
   message::Numbers numbers;
-  // A pristine node with bootstrap peers configured: it never holds genesis as authority
-  // and never forms a space alone. A founder: none configured. Macha's `bootstrap`.
+  /// A pristine node with bootstrap peers configured: it never holds genesis as authority
+  /// and never forms a space alone. A founder: none configured. Macha's `bootstrap`.
   bool joiner = false;
-  // dht.metadata_write_copies: what a merge, a founding and a policy commit seek, never
-  // a mutation (R7). Advertised, and a peer's change of it is a membership event (H28).
+  /// dht.metadata_write_copies: what a merge, a founding and a policy commit seek, never
+  /// a mutation (R7). Advertised, and a peer's change of it is a membership event (H28).
   size_t write_copies = 2;
-  // A peer that made no progress on a commit call for this long is not asked again for
-  // `dead_after`: by then the roster has dropped it or it is answering.
+  /// A peer that made no progress on a commit call for this long is not asked again for
+  /// `dead_after`: by then the roster has dropped it or it is answering.
   std::chrono::milliseconds write_stall{2500};
-  std::chrono::milliseconds dead_after{30000};
-  // What bounds any other call to a peer: a metadata call in Macha's port (its
-  // call_deadline.hpp, the maintainer 2026-11-11). One it waits on synchronously ends sooner when
-  // it moves no byte for call_no_progress (control_no_progress_deadline); a commit
-  // call is watched by write_stall instead, and an asynchronous one by nothing else.
+  std::chrono::milliseconds dead_after{30000};  ///< How long a stalled peer is not asked again.
+  /// What bounds any other call to a peer: a metadata call in Macha's port (its
+  /// call_deadline.hpp, the maintainer 2026-11-11). One it waits on synchronously ends sooner when
+  /// it moves no byte for call_no_progress (control_no_progress_deadline); a commit
+  /// call is watched by write_stall instead, and an asynchronous one by nothing else.
   std::chrono::milliseconds call_deadline{std::chrono::minutes(5)};
-  std::chrono::milliseconds call_no_progress{30000};
-  // A founder's survey of the peers' heads before it founds a space: each peer is given this
-  // long, all at once, so a peer cut off by a split delays the first commit into a new space by
-  // this, not by the call deadline. A joiner's survey is not bounded by it.
+  std::chrono::milliseconds call_no_progress{30000};  ///< A synchronous call that moves no byte this long ends.
+  /// A founder's survey of the peers' heads before it founds a space: each peer is given this
+  /// long, all at once, so a peer cut off by a split delays the first commit into a new space by
+  /// this, not by the call deadline. A joiner's survey is not bounded by it.
   std::chrono::milliseconds founding_survey_call{2500};
-  // Any other survey of the peers' heads (read_group: a converged read, maintenance under the
-  // space's mutation lock, a lease acquire's reads): every peer is asked at once and each is
-  // given this long, so a peer cut off by a split holds a survey this long at most. A peer
-  // that misses it is surveyed again on the next pass (the maintainer, 2026-12-02).
+  /// Any other survey of the peers' heads (read_group: a converged read, maintenance under the
+  /// space's mutation lock, a lease acquire's reads): every peer is asked at once and each is
+  /// given this long, so a peer cut off by a split holds a survey this long at most. A peer
+  /// that misses it is surveyed again on the next pass (the maintainer, 2026-12-02).
   std::chrono::milliseconds survey_call{2500};
-  // A majority commit's offer to one peer (confirm): every peer is offered it at once and each
-  // offer is given this long, so a peer that takes it and never answers holds the commit this
-  // long at most.
+  /// A majority commit's offer to one peer (confirm): every peer is offered it at once and each
+  /// offer is given this long, so a peer that takes it and never answers holds the commit this
+  /// long at most.
   std::chrono::milliseconds majority_offer_call{2500};
-  // A tree node this node lacks (a peer's push applied in its handler, maintenance's import under
-  // the space's mutation lock, a caller's commit or read): every peer is asked at once and the
-  // fetch waits this long at most. A history entry maintenance imports from a head's holders and
-  // its certificate's witnesses is asked of them at once within survey_call, each call of the walk
-  // after it within survey_call too (the maintainer, 2026-12-02).
+  /// A tree node this node lacks (a peer's push applied in its handler, maintenance's import under
+  /// the space's mutation lock, a caller's commit or read): every peer is asked at once and the
+  /// fetch waits this long at most. A history entry maintenance imports from a head's holders and
+  /// its certificate's witnesses is asked of them at once within survey_call, each call of the walk
+  /// after it within survey_call too (the maintainer, 2026-12-02).
   std::chrono::milliseconds tree_node_call{2500};
-  // The caught-up signal (CaughtUpTracker): one ask of a peer's heads is given this long, and a
-  // peer is asked at most once per caught_up_min_interval on its notices.
+  /// The caught-up signal (CaughtUpTracker): one ask of a peer's heads is given this long, and a
+  /// peer is asked at most once per caught_up_min_interval on its notices.
   std::chrono::milliseconds caught_up_call{2500};
-  std::chrono::milliseconds caught_up_min_interval{100};
-  // dht.metadata_cache: a decoded view is reused this long with no notice (H31).
+  std::chrono::milliseconds caught_up_min_interval{100};  ///< The least time between two asks of one peer.
+  /// dht.metadata_cache: a decoded view is reused this long with no notice (H31).
   std::chrono::milliseconds view_ttl{250};
-  // maintenance.convergence_settle and .convergence_max_delay: after a failed run, when
-  // a burst of events has settled, or at the latest, the run is retried.
+  /// maintenance.convergence_settle and .convergence_max_delay: after a failed run, when
+  /// a burst of events has settled, or at the latest, the run is retried.
   std::chrono::milliseconds convergence_settle{1000};
-  std::chrono::milliseconds convergence_max_delay{10000};
-  // The wait after a failed run, doubling to the most: maintenance_background_interval
-  // and no_progress_backoff.
+  std::chrono::milliseconds convergence_max_delay{10000};  ///< The latest a failed run is retried.
+  /// The wait after a failed run, doubling to the most: maintenance_background_interval
+  /// and no_progress_backoff.
   std::chrono::milliseconds retry_backoff{30000};
-  std::chrono::milliseconds retry_backoff_most{300000};
-  // History truncation's thresholds. No key on either side.
+  std::chrono::milliseconds retry_backoff_most{300000};  ///< The most the backoff doubles to.
+  /// History truncation's thresholds. No key on either side.
   size_t truncate_records = 256;
-  uint64_t truncate_bytes = 64ULL * 1024 * 1024;
-  // Flagged heads one pass of head repair takes.
+  uint64_t truncate_bytes = 64ULL * 1024 * 1024;  ///< History truncation's byte threshold.
+  /// Flagged heads one pass of head repair takes.
   size_t repair_heads_per_pass = 64;
-  // What the decoded view's lifetime is measured by; none: the replica's clock.
+  /// What the decoded view's lifetime is measured by; none: the replica's clock.
   const dannan::contract::TimeSource* view_time = nullptr;
-  // A commit's claims; none: the store's, as a commit brings them in.
+  /// A commit's claims; none: the store's, as a commit brings them in.
   ClaimBarrier* claims = nullptr;
-  // Told each stage a metadata-repair run enters, on the thread running it, and allowed
-  // to throw: Macha's maintenance_stage_hook, "metadata-repair-begin" among them.
+  /// Told each stage a metadata-repair run enters, on the thread running it, and allowed
+  /// to throw: Macha's maintenance_stage_hook, "metadata-repair-begin" among them.
   std::function<void(std::string_view)> stage;
 };
 
-// `replicas`, local first, then by measured latency, then the rest in their given order:
-// the order a publish asks them in (H4).
+/// `replicas`, local first, then by measured latency, then the rest in their given order:
+/// the order a publish asks them in (H4).
 std::vector<dannan::membership::NodeRecord> order_commit_replicas(std::vector<dannan::membership::NodeRecord> replicas, const NodeId& local,
                                                                   const std::function<std::optional<std::chrono::milliseconds>(const NodeId&)>& latency);
 
-// Whether a space's head may be written here now. Every known node is capable, and any
-// node may accept a mutation alone.
+/// Whether a space's head may be written here now. Every known node is capable, and any
+/// node may accept a mutation alone.
 enum class Availability : uint8_t { unavailable, read_only, writable };
+/// The availability's name, as Status shows it.
 const char* availability_name(Availability availability) noexcept;
 
-// Macha's MetadataClusterStatus: what Status shows. Refreshed by the repair owner.
+/// Macha's MetadataClusterStatus: what Status shows. Refreshed by the repair owner.
 struct ExchangeStatus {
-  uint64_t generation = 0;
-  uint64_t observed_unix_ms = 0;
-  uint32_t replicas = 0;
-  uint32_t replicas_online = 0;
-  uint32_t write_replicas_required = 0;
-  Availability availability = Availability::unavailable;
-  bool stable = false;
-  bool write_available = false;
-  uint64_t head_holders = 0;
-  uint64_t head_present = 0;
+  uint64_t generation = 0;                                ///< The head's generation as last observed.
+  uint64_t observed_unix_ms = 0;                          ///< When it was observed, in Unix milliseconds.
+  uint32_t replicas = 0;                                  ///< The nodes that hold the space.
+  uint32_t replicas_online = 0;                           ///< Of those, the ones online.
+  uint32_t write_replicas_required = 0;                   ///< The copies a write seeks.
+  Availability availability = Availability::unavailable;  ///< Whether the head may be written here.
+  bool stable = false;                                    ///< Whether the last validation passed.
+  bool write_available = false;                           ///< Whether a write can be taken now.
+  uint64_t head_holders = 0;                              ///< Of the active nodes repair last offered the head, those that took it.
+  uint64_t head_present = 0;                              ///< The active nodes repair last offered the head.
 };
 
+/// What history transfers have done since start.
 struct TransferDiagnostics {
-  uint64_t transfers = 0;
-  uint64_t entries_submitted = 0;
-  uint64_t peak_in_flight = 0;
+  uint64_t transfers = 0;          ///< History transfers made.
+  uint64_t entries_submitted = 0;  ///< History entries sent in them.
+  uint64_t peak_in_flight = 0;     ///< The most entries in flight at once.
 };
 
+/// What the fold of several heads has done since start.
 struct ReconcileDiagnostics {
-  uint64_t merges = 0;
-  uint64_t conflicts_created = 0;
-  uint64_t conflicts_superseded = 0;
-  uint64_t set_aside = 0;
+  uint64_t merges = 0;                ///< Merges made.
+  uint64_t conflicts_created = 0;     ///< Conflicts a merge recorded.
+  uint64_t conflicts_superseded = 0;  ///< Conflicts a later merge superseded.
+  uint64_t set_aside = 0;             ///< Heads no merge could be made with, set aside.
 };
 
-// One peer's refusal, as it said it: the scope check's words and generation.
+/// One peer's refusal, as it said it: the scope check's words and generation.
 struct PeerRefusal {
-  NodeId peer{};
-  std::string why;
+  NodeId peer{};    ///< The peer that refused.
+  std::string why;  ///< Its words.
 };
 
-// A commit as a publish left it: who holds it, who accepted it, who refused and why.
+/// A commit as a publish left it: who holds it, who accepted it, who refused and why.
 struct PublishedCommit {
-  Record record;
-  Acceptance acceptance;
-  std::vector<NodeId> stored_on;
-  std::vector<NodeId> accepted_on;
-  std::vector<PeerRefusal> refused;
+  Record record;                     ///< The commit.
+  Acceptance acceptance;             ///< Its acceptance here.
+  std::vector<NodeId> stored_on;     ///< The nodes that stored it.
+  std::vector<NodeId> accepted_on;   ///< The nodes that accepted it.
+  std::vector<PeerRefusal> refused;  ///< The peers that refused it, and why.
 };
 
-// What one turn of metadata repair did.
+/// What one turn of metadata repair did.
 struct RepairTurn {
-  // Demand stands, or stands again.
+  /// Demand stands, or stands again.
   bool dirty = false;
-  // It got as far as a run.
+  /// It got as far as a run.
   bool ran = false;
-  // The run did not complete.
+  /// The run did not complete.
   bool failed = false;
-  // A virgin follower or a settling founder, waiting: the node goes on with what does
-  // not depend on the head.
+  /// A virgin follower or a settling founder, waiting: the node goes on with what does
+  /// not depend on the head.
   bool waited = false;
-  // The run failed with recovery required or no head yet: nothing else in the pass may
-  // proceed (maintenance.cpp:514-517). Macha rethrows; this is that, as evidence.
+  /// The run failed with recovery required or no head yet: nothing else in the pass may
+  /// proceed (maintenance.cpp:514-517). Macha rethrows; this is that, as evidence.
   bool hold_pass = false;
-  std::string why;
+  std::string why;  ///< Why the run failed or waited; empty otherwise.
 };
 
-// One space's exchange with its peers: Macha's MetadataManager at 9a08846 from here out
-// (import, push, publish, survey, founding, the fold of several heads, repair, the
-// replicator) and MetadataServer (what a peer's request does, the adverts and notices), and
-// the metadata half of its maintenance loop. Over an owner's Codec and Merge and with no
-// owner's type.
-//
-// Thread-safe, except that repair_turn() has one owner, the node's maintenance thread.
-// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
-// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
-// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
-// a publish, as Macha's does (the plan's D6), and the reconciliation's, across a merge's.
+/// One space's exchange with its peers: Macha's MetadataManager at 9a08846 from here out
+/// (import, push, publish, survey, founding, the fold of several heads, repair, the
+/// replicator) and MetadataServer (what a peer's request does, the adverts and notices), and
+/// the metadata half of its maintenance loop. Over an owner's Codec and Merge and with no
+/// owner's type.
+///
+/// Thread-safe, except that repair_turn() has one owner, the node's maintenance thread.
+/// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
+/// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
+/// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
+/// a publish, as Macha's does (the plan's D6), and the reconciliation's, across a merge's.
 class Exchange {
  public:
+  /// Thread-safe, but for repair_turn()'s one owner.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
-  // The survey, the import, the publish and the repair all wait on each peer in turn,
-  // each call within its deadline.
-  // A merge among it: its claims check DATA presence, and it waits for another reconciler.
+  /// The survey, the import, the publish and the repair all wait on each peer in turn,
+  /// each call within its deadline.
+  /// A merge among it: its claims check DATA presence, and it waits for another reconciler.
   static constexpr dannan::sched::Waits repair_waits = dannan::sched::local_waits | dannan::sched::Waits::data_device | dannan::sched::Waits::network;
+  /// Head repair: the peers, with no merge among it.
   static constexpr dannan::sched::Waits head_repair_waits = dannan::sched::local_waits | dannan::sched::Waits::network;
+  /// Truncation: this node alone.
   static constexpr dannan::sched::Waits truncate_waits = dannan::sched::local_waits;
-  // A wait of the caller's own, on the replicator.
+  /// A wait of the caller's own, on the replicator.
   static constexpr dannan::sched::Waits wait_replicated_waits = dannan::sched::Waits::locks;
+  /// Status waits on nothing.
   static constexpr dannan::sched::Waits status_waits = dannan::sched::Waits::none;
 
+  /// What an exchange runs on.
   struct Services {
-    dannan::Context& context;
-    ExchangeOptions options;
-    SpaceId space{};
-    std::string name;
-    // This space's messages carry no space id: the one an owner's peers expect.
+    dannan::Context& context;  ///< The node's context.
+    ExchangeOptions options;   ///< What the exchange runs under.
+    SpaceId space{};           ///< The space exchanged.
+    std::string name;          ///< The space's name, for logs and Status.
+    /// This space's messages carry no space id: the one an owner's peers expect.
     bool unaddressed = false;
-    // The adverts, under their names; none: Dagda's own under the space's id.
+    /// The adverts, under their names; none: Dagda's own under the space's id.
     std::string generation_advert;
-    std::string write_copies_advert;
-    // What the peers' share of a commit's claims goes through.
+    std::string write_copies_advert;  ///< The write-copies advert's name; none: Dagda's own.
+    /// What the peers' share of a commit's claims goes through.
     ClaimBarrier* claims = nullptr;
-    // Dates a set-aside head; its wait is `garbage_grace`.
+    /// Dates a set-aside head; its wait is `garbage_grace`.
     const dannan::contract::WallClock* wall = nullptr;
-    std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
-    // What repair's turns are timed by: the node's maintenance clock.
+    std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};  ///< How long a set-aside head is kept.
+    /// What repair's turns are timed by: the node's maintenance clock.
     const dannan::contract::TimeSource* time = nullptr;
-    dannan::status::NodeEvents::Kind metadata_event = 0;
-    // Told, on any thread and with nothing held, that a turn may be due.
+    dannan::status::NodeEvents::Kind metadata_event = 0;  ///< The node event a head set moved raises.
+    /// Told, on any thread and with nothing held, that a turn may be due.
     std::function<void()> wake;
-    // The node's check on what a caller's work may wait on.
+    /// The node's check on what a caller's work may wait on.
     dannan::sched::WaitGuard* guard = nullptr;
   };
 
+  /// An exchange over `services`, idle until attach().
   explicit Exchange(Services services);
   ~Exchange();
   Exchange(const Exchange&) = delete;
   Exchange& operator=(const Exchange&) = delete;
 
-  // Starts the replicator, the adverts and the roster watch over `space`, which outlives
-  // this. Once.
+  /// Starts the replicator, the adverts and the roster watch over `space`, which outlives
+  /// this. Once.
   void attach(Space& space);
-  // Ends them. What is owed stays owed: the commits are accepted here and repair offers their
-  // heads after a restart. Nothing restores a claim record that did not reach a peer:
-  // repair_once offers heads only, and the peer's copies are protected by the head's inventory
-  // and the 30-day gates, as in Macha. A call in flight is cancelled. Idempotent.
+  /// Ends them. What is owed stays owed: the commits are accepted here and repair offers their
+  /// heads after a restart. Nothing restores a claim record that did not reach a peer:
+  /// repair_once offers heads only, and the peer's copies are protected by the head's inventory
+  /// and the 30-day gates, as in Macha. A call in flight is cancelled. Idempotent.
   void stop() DANNAN_EXCLUDES(_owed_mutex);
 
+  /// The space's name.
   const std::string& name() const noexcept { return _services.name; }
+  /// The space's id.
   const SpaceId& space_id() const noexcept { return _services.space; }
+  /// Whether this space's messages carry no space id.
   bool unaddressed() const noexcept { return _services.unaddressed; }
+  /// The space attached.
   Space& space() noexcept { return *_space; }
 
   // ---- The seams a Space runs on ------------------------------------------
-  // What a read or a mutation with no usable head stands on: Macha's read_record_base.
+  /// What a read or a mutation with no usable head stands on: Macha's read_record_base.
   Record read_base();
-  // A commit accepted here: the adverts, and a notice when the head set moved.
+  /// A commit accepted here: the adverts, and a notice when the head set moved.
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
-  // A policy commit, published to the active set on the control frame (R2).
+  /// A policy commit, published to the active set on the control frame (R2).
   PublishedCommit publish_to_active(const Record& record);
-  // `record`, accepted here, offered to every active peer at once on the control frame until a
-  // majority of the active nodes, this one counted, hold it (SpaceSpec::majority): how many
-  // held it, and how many were active. A peer that already holds it counts. Each offer is
-  // bounded by majority_offer_call, and those still running once a majority holds it are
-  // cancelled; a peer that fails is passed over. Waits on the peers, majority_offer_call at most.
+  /// `record`, accepted here, offered to every active peer at once on the control frame until a
+  /// majority of the active nodes, this one counted, hold it (SpaceSpec::majority): how many
+  /// held it, and how many were active. A peer that already holds it counts. Each offer is
+  /// bounded by majority_offer_call, and those still running once a majority holds it are
+  /// cancelled; a peer that fails is passed over. Waits on the peers, majority_offer_call at most.
   std::pair<size_t, size_t> confirm(const Record& record);
+  /// What this node knows of the peers' heads, for the space's reads.
   RemoteKnown remote_known() const noexcept;
+  /// Nothing, or why `writer` may not commit to this space as the peers see it.
   std::optional<std::string> scope_refusal(const NodeId& writer) const;
 
   // ---- A peer's request ----------------------------------------------------
-  // `peer`'s notice of a head set moved: an equal generation may carry a sibling, and only one
-  // made stale by a strictly newer generation is ignored.
+  /// `peer`'s notice of a head set moved: an equal generation may carry a sibling, and only one
+  /// made stale by a strictly newer generation is ignored.
   void note_notice(const NodeId& peer, uint64_t generation);
 
   // ---- The caught-up signal ------------------------------------------------
-  // This space's, once attached; nothing before.
+  /// This space's, once attached; nothing before.
   CaughtUpTracker* caught_up() noexcept { return _caught_up.get(); }
 
   // ---- The replica's answers, remote's and known generations ---------------
+  /// The highest generation a peer has advertised or announced.
   uint64_t remote_generation() const noexcept;
+  /// The highest generation known here, this node's own or a peer's.
   uint64_t known_generation() const;
+  /// Moves each time the remote generation rises.
   uint64_t remote_epoch() const noexcept { return _remote_epoch.load(std::memory_order_acquire); }
+  /// How many times this node announced that its head set moved.
   uint64_t announcements() const noexcept { return _announcements.load(std::memory_order_relaxed); }
-  // The heads, as the exchange's own survey asks of this node.
+  /// The heads, as the exchange's own survey asks of this node.
   std::vector<Acceptance> certificates() const;
 
   // ---- Publish -------------------------------------------------------------
-  // Stores `record` on `nodes`, nearest first, until the write copies hold it, this node
-  // being the first and required, and accepts it on each, its ancestry pushed first. A
-  // peer's failure is recorded and does not fail it. Throws when this node cannot.
+  /// Stores `record` on `nodes`, nearest first, until the write copies hold it, this node
+  /// being the first and required, and accepts it on each, its ancestry pushed first. A
+  /// peer's failure is recorded and does not fail it. Throws when this node cannot.
   PublishedCommit publish_commit(const std::vector<dannan::membership::NodeRecord>& nodes, const Record& record, std::span<const uint8_t> delta,
                                  dannan::sched::FrameType frame, const TreePause& pause = {});
 
   // ---- Repair --------------------------------------------------------------
-  // Macha's repair_once: selects a head under the space's mutation lock, then offers it
-  // to every node present without. Throws HeadsNotReady when it cannot, and what `pause`
-  // throws.
+  /// Macha's repair_once: selects a head under the space's mutation lock, then offers it
+  /// to every node present without. Throws HeadsNotReady when it cannot, and what `pause`
+  /// throws.
   void repair_once(const TreePause& pause = {});
+  /// repair_once, its waits checked against `work`'s (repair_waits).
   void repair_once(const dannan::sched::WorkContext& work, const TreePause& pause = {});
-  // Each head flagged unreconstructable, fetched whole from a peer and re-anchored. How
-  // many were. A peer's failure moves on to the next.
+  /// Each head flagged unreconstructable, fetched whole from a peer and re-anchored. How
+  /// many were. A peer's failure moves on to the next.
   size_t repair_unreconstructable_heads(dannan::sched::FrameType frame, const TreePause& pause = {});
+  /// repair_unreconstructable_heads, its waits checked against `work`'s (head_repair_waits).
   size_t repair_unreconstructable_heads(const dannan::sched::WorkContext& work, dannan::sched::FrameType frame, const TreePause& pause = {});
-  // Expires what was set aside past the grace, then re-roots history past the thresholds.
-  // Under the space's mutation lock, so a commit waits for it.
+  /// Expires what was set aside past the grace, then re-roots history past the thresholds.
+  /// Under the space's mutation lock, so a commit waits for it.
   void truncate_history(size_t record_threshold, uint64_t byte_threshold);
+  /// truncate_history at the options' thresholds.
   void truncate_history();
+  /// truncate_history at the options' thresholds, its waits checked against `work`'s (truncate_waits).
   void truncate_history(const dannan::sched::WorkContext& work);
-  // One turn of the maintenance loop's metadata half, Macha's maintenance.cpp:344-542:
-  // events absorbed, then a run if demand stands and it is due. `forced` ignores the
-  // settle and the backoff, as run_maintenance_once does. Throws only what a stop throws.
+  /// One turn of the maintenance loop's metadata half, Macha's maintenance.cpp:344-542:
+  /// events absorbed, then a run if demand stands and it is due. `forced` ignores the
+  /// settle and the backoff, as run_maintenance_once does. Throws only what a stop throws.
   RepairTurn repair_turn(std::stop_token stop, bool forced = false);
-  // When a turn next has anything to do, with demand standing.
+  /// When a turn next has anything to do, with demand standing.
   std::optional<dannan::contract::TimePoint> turn_due() const;
 
   // ---- The replicator ------------------------------------------------------
-  // Commits accepted here that the replicator has not yet offered.
+  /// Commits accepted here that the replicator has not yet offered.
   size_t replication_pending() const DANNAN_EXCLUDES(_owed_mutex);
-  // False on timeout.
+  /// Waits until the replicator has offered what is owed. False on timeout.
   bool wait_replicated(std::chrono::milliseconds timeout) DANNAN_EXCLUDES(_owed_mutex);
-  // The space's seam: a commit is owed.
+  /// The space's seam: a commit is owed.
   void wake_replicator() DANNAN_EXCLUDES(_owed_mutex);
 
   // ---- What Status shows ---------------------------------------------------
+  /// The replica's last validation, and why it failed if it did, for Status.
   void note_validation(bool validated, std::string_view reason = {});
+  /// What Status shows, as last refreshed.
   ExchangeStatus status() const noexcept;
+  /// The convergence demand's counters.
   ConvergenceDemandDiagnostics demand() const noexcept { return _demand.diagnostics(); }
+  /// What history transfers have done since start.
   TransferDiagnostics transfers() const noexcept {
     return {_history_transfers.load(std::memory_order_relaxed), _history_entries_submitted.load(std::memory_order_relaxed),
             _history_peak_in_flight.load(std::memory_order_relaxed)};
   }
-  // What the fold has done since start.
+  /// What the fold has done since start.
   ReconcileDiagnostics reconciliations() const noexcept {
     return {_reconciliations.load(std::memory_order_relaxed), _conflicts_created.load(std::memory_order_relaxed),
             _conflicts_superseded.load(std::memory_order_relaxed), _heads_set_aside.load(std::memory_order_relaxed)};
   }
-  // The refusals peers gave this node last, one per peer.
+  /// The refusals peers gave this node last, one per peer.
   std::vector<PeerRefusal> refusals() const DANNAN_EXCLUDES(_refusals_mutex);
-  // Whether `peer` is in its time out from commit calls.
+  /// Whether `peer` is in its time out from commit calls.
   bool stalled(const NodeId& peer) const DANNAN_EXCLUDES(_stalled_mutex);
-  // The turn's demand, for an owner whose own event wants a run.
+  /// The turn's demand, for an owner whose own event wants a run.
   void request_demand();
 
  private:

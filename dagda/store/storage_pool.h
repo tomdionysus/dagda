@@ -37,53 +37,55 @@
 
 namespace dagda::store {
 
-// One DATA backend: Macha's storage.data entry (config.hpp:23-30).
+/// One DATA backend: Macha's storage.data entry (config.hpp:23-30).
 struct StorageBackendOptions {
+  /// The backend's root directory, on its own disk.
   std::filesystem::path path{};
-  // Most authoritative DATA bytes; control objects never count.
+  /// Most authoritative DATA bytes; control objects never count.
   uint64_t limit = 0;
-  // Free space kept for the OS, control state and crash recovery; DATA
-  // admission stops before crossing it.
+  /// Free space kept for the OS, control state and crash recovery; DATA
+  /// admission stops before crossing it.
   uint64_t reserve_free = 0;
 };
 
-// What a pool is configured with, Macha's defaults: packs at or below 1 MiB
-// in 64 MiB packs (storage.packing), a 500 ms durability window, and the DATA
-// backends' share of a 64 MiB ledger cache, divided among them.
+/// What a pool is configured with, Macha's defaults: packs at or below 1 MiB
+/// in 64 MiB packs (storage.packing), a 500 ms durability window, and the DATA
+/// backends' share of a 64 MiB ledger cache, divided among them.
 struct StoragePoolOptions {
-  std::vector<StorageBackendOptions> backends{};
-  std::chrono::milliseconds durability_batch_window{500};
-  size_t pack_threshold = 1024 * 1024;
-  size_t pack_target_size = 64 * 1024 * 1024;
+  std::vector<StorageBackendOptions> backends{};           ///< The DATA backends, one per disk.
+  std::chrono::milliseconds durability_batch_window{500};  ///< How long a durability domain gathers barriers into one sync.
+  size_t pack_threshold = 1024 * 1024;                     ///< LocalStoreOptions::pack_threshold, for every backend.
+  size_t pack_target_size = 64 * 1024 * 1024;              ///< LocalStoreOptions::pack_target_size, for every backend.
+  /// The ledger cache the backends share, divided equally among them.
   uint64_t ledger_cache_bytes = ledger_cache_share(default_ledger_cache_bytes, LedgerShare::data_held);
-  // The pool's domain, as its backends are sealed and marked; v1 (Macha's)
-  // by default. A backend made for one domain is refused by a pool of
-  // another.
+  /// The pool's domain, as its backends are sealed and marked; v1 (Macha's)
+  /// by default. A backend made for one domain is refused by a pool of
+  /// another.
   SealingScheme sealing{};
-  // This node's role in the domain: a blind pool takes no storage key.
+  /// This node's role in the domain: a blind pool takes no storage key.
   domain::Role role = domain::Role::member;
-  // The key every backend's held ledger is sealed under: the node-local key
-  // (StorageKey::derive_node_local), whatever the role, never the domain's.
-  // Required: a node without custody cannot run a pool.
+  /// The key every backend's held ledger is sealed under: the node-local key
+  /// (StorageKey::derive_node_local), whatever the role, never the domain's.
+  /// Required: a node without custody cannot run a pool.
   std::shared_ptr<const domain::StorageKey> ledger_key{};
-  // What the service monitor counts as a slow device, set before any operation it
-  // could observe.
+  /// What the service monitor counts as a slow device, set before any operation it
+  /// could observe.
   DiskServiceThresholds service_thresholds{};
-  // Called each time a backend's path is found to be a directory, before anything
-  // on it is read or written: the owner locks the root there (a node holds each
-  // root's StorageLock), so a disk mounted after start is held from the moment it
-  // comes online. Throws if another holds it, which leaves the backend offline with
-  // the reason. Never called for a path that is not a directory: a missing one is a
-  // disk not mounted, and nothing is made in its place. None: nothing is locked.
+  /// Called each time a backend's path is found to be a directory, before anything
+  /// on it is read or written: the owner locks the root there (a node holds each
+  /// root's StorageLock), so a disk mounted after start is held from the moment it
+  /// comes online. Throws if another holds it, which leaves the backend offline with
+  /// the reason. Never called for a path that is not a directory: a missing one is a
+  /// disk not mounted, and nothing is made in its place. None: nothing is locked.
   std::function<void(const std::filesystem::path&)> lock_root{};
-  // Told, from any thread and perhaps with the pool's own work under way, that its
-  // health may have changed: a backend came online or went offline, a put found no
-  // backend to take it, or a durability barrier failed. It must not call into the
-  // pool inline: post, and read degraded(), every_backend_online(), used(), limit()
-  // and durability_failed() there. None: nobody is told.
+  /// Told, from any thread and perhaps with the pool's own work under way, that its
+  /// health may have changed: a backend came online or went offline, a put found no
+  /// backend to take it, or a durability barrier failed. It must not call into the
+  /// pool inline: post, and read degraded(), every_backend_online(), used(), limit()
+  /// and durability_failed() there. None: nobody is told.
   std::function<void()> health_changed{};
-  // A test's device: called before each barrier's sync, and what it throws
-  // fails the barrier as the device would. None in service.
+  /// A test's device: called before each barrier's sync, and what it throws
+  /// fails the barrier as the device would. None in service.
   std::function<void()> before_sync{};
 };
 
@@ -124,205 +126,225 @@ class StaleDurabilityTicket : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-// DATA over several backends, each a LocalStore on its own disk with its own
-// limit and reserve (requirements S10, S12 to S15, L4). An object ranks the
-// backends by capacity placement under the store's scheme (placement.h,
-// Macha's salts), each backend named by its disk's identity token and
-// weighted by its limit; a put goes to the first that takes it, so a refused
-// put falls through to the next, and a backend that throws is taken offline.
-// Rebalance moves each object onto its preferred backend.
-//
-// A backend is a directory holding a marker (backend_marker_text, above),
-// mirrored under <state>/backend-identities/. A disk of another node, the
-// wrong disk in a known place, a disk of another domain, a layout v18 disk
-// (Macha's: refused with a reason naming dagda-migrate, nothing on it
-// changed), or a non-empty unmarked directory is refused and stays offline;
-// an empty one is adopted. A member proves its key against the marker's
-// check; on a disk a blind node adopted there is no check, so the member
-// probes instead: it opens held records (up to eight) and the backend comes
-// online as a member's only if one opens, else it stays offline with the
-// reason and nothing is discarded. Until a backend's key has been checked
-// one way or the other, a copy that does not open is reported, never
-// removed. Backends on one filesystem share a durability domain. A
-// backend's incarnation is a counter, new each time it comes online, so a
-// ticket outlives neither its process nor its disk.
-//
-// Lock order: the pool's lock, then a backend's, then the domain lock. All
-// three guard memory only: no device operation runs under any of them.
-// Thread-safe, apart from the maintenance steps (each has one owner).
+/// DATA over several backends, each a LocalStore on its own disk with its own
+/// limit and reserve (requirements S10, S12 to S15, L4). An object ranks the
+/// backends by capacity placement under the store's scheme (placement.h,
+/// Macha's salts), each backend named by its disk's identity token and
+/// weighted by its limit; a put goes to the first that takes it, so a refused
+/// put falls through to the next, and a backend that throws is taken offline.
+/// Rebalance moves each object onto its preferred backend.
+///
+/// A backend is a directory holding a marker (backend_marker_text, above),
+/// mirrored under `<state>/backend-identities/`. A disk of another node, the
+/// wrong disk in a known place, a disk of another domain, a layout v18 disk
+/// (Macha's: refused with a reason naming dagda-migrate, nothing on it
+/// changed), or a non-empty unmarked directory is refused and stays offline;
+/// an empty one is adopted. A member proves its key against the marker's
+/// check; on a disk a blind node adopted there is no check, so the member
+/// probes instead: it opens held records (up to eight) and the backend comes
+/// online as a member's only if one opens, else it stays offline with the
+/// reason and nothing is discarded. Until a backend's key has been checked
+/// one way or the other, a copy that does not open is reported, never
+/// removed. Backends on one filesystem share a durability domain. A
+/// backend's incarnation is a counter, new each time it comes online, so a
+/// ticket outlives neither its process nor its disk.
+///
+/// Lock order: the pool's lock, then a backend's, then the domain lock. All
+/// three guard memory only: no device operation runs under any of them.
+/// Thread-safe, apart from the maintenance steps (each has one owner).
 class StoragePool final : public contract::ObjectStore {
   struct Backend;
 
  public:
-  // Persistent traversal of the objects the backends hold. Maintenance owns
-  // one cursor per class and advances it a bounded number of objects a slice.
+  /// Persistent traversal of the objects the backends hold. Maintenance owns
+  /// one cursor per class and advances it a bounded number of objects a slice.
   struct Cursor {
-    size_t backend_index = 0;
-    size_t completed_backends = 0;
-    size_t backend_count = 0;
-    std::shared_ptr<LocalStore> store;
-    LocalStore::Cursor local;
+    size_t backend_index = 0;           ///< The backend being walked.
+    size_t completed_backends = 0;      ///< Backends walked to the end in this pass.
+    size_t backend_count = 0;           ///< Backends the pass began with.
+    std::shared_ptr<LocalStore> store;  ///< The store being walked, kept open for the walk.
+    LocalStore::Cursor local;           ///< The place in that store's walk.
   };
 
+  /// What one maintenance slice did.
   struct MaintenanceResult {
-    uint64_t bytes = 0;
-    size_t objects = 0;
-    bool complete = false;
-    bool yielded = false;
-    bool deferred = false;
+    uint64_t bytes = 0;     ///< Bytes read or moved.
+    size_t objects = 0;     ///< Objects visited.
+    bool complete = false;  ///< The slice finished a pass.
+    bool yielded = false;   ///< The slice stopped early because should_yield asked.
+    bool deferred = false;  ///< The pass put something off (a grace or a claim), so a later pass is owed.
   };
 
-  // Whether an object is claimed here: the seam step 2's claims attach to. A
-  // copy with any local claim is untouchable (requirement L21).
+  /// Whether an object is claimed here: the seam step 2's claims attach to. A
+  /// copy with any local claim is untouchable (requirement L21).
   using ClaimCheck = std::function<bool(const ObjectId&)>;
 
-  // `node` is this node's identity, written into every backend's marker;
-  // `epoch` its process's durability epoch, which every ticket carries. Each
-  // backend keeps its held ledger under <state>/ledger/data-<token>. Opens
-  // every backend it can; one that cannot be opened is offline, never an
-  // error. Throws std::invalid_argument for two backends at one path, for a
-  // member pool with no key, or a pool with no ledger key. Waits on the
-  // devices.
+  /// `node` is this node's identity, written into every backend's marker;
+  /// `epoch` its process's durability epoch, which every ticket carries. Each
+  /// backend keeps its held ledger under `<state>/ledger/data-<token>`. Opens
+  /// every backend it can; one that cannot be opened is offline, never an
+  /// error. Throws std::invalid_argument for two backends at one path, for a
+  /// member pool with no key, or a pool with no ledger key. Waits on the
+  /// devices.
   StoragePool(std::filesystem::path state, dannan::identity::NodeId node, dannan::identity::NodeId epoch, StoragePoolOptions options,
               std::shared_ptr<const domain::StorageKey> key, LocalStore::Services services);
   ~StoragePool();
   StoragePool(const StoragePool&) = delete;
   StoragePool& operator=(const StoragePool&) = delete;
 
-  // Takes the backends as configured now: a new one is added offline, a
-  // changed limit or reserve reopens it, a removed one goes offline. Opens
-  // nothing: refresh() does. Throws std::invalid_argument for two backends at
-  // one path. Waits on the stores it lets go.
+  /// Takes the backends as configured now: a new one is added offline, a
+  /// changed limit or reserve reopens it, a removed one goes offline. Opens
+  /// nothing: refresh() does. Throws std::invalid_argument for two backends at
+  /// one path. Waits on the stores it lets go.
   void reconfigure(const std::vector<StorageBackendOptions>& backends);
-  // Brings every configured backend it can online, and takes one whose disk
-  // has gone offline. Waits on the devices.
+  /// Brings every configured backend it can online, and takes one whose disk
+  /// has gone offline. Waits on the devices.
   void refresh();
 
-  // Service time of this pool's DATA devices, fed by every put and get and by
-  // maintenance's reads, and consulted by DATA admission.
+  /// Service time of this pool's DATA devices, fed by every put and get and by
+  /// maintenance's reads, and consulted by DATA admission.
   DiskServiceMonitor& service_monitor() noexcept { return _service_monitor; }
+  /// The service monitor, to read.
   const DiskServiceMonitor& service_monitor() const noexcept { return _service_monitor; }
+  /// Sets what the service monitor counts as a slow device.
   void configure_service_monitor(DiskServiceMonitor::Thresholds thresholds) noexcept { _service_monitor.configure(thresholds); }
 
+  /// This node's role in the pool's domain (StoragePoolOptions::role).
   domain::Role role() const noexcept { return _role; }
+  /// The scheme the backends are sealed and marked under (StoragePoolOptions::sealing).
   const SealingScheme& sealing() const noexcept { return _sealing; }
 
-  // Strict: true once durable on the first backend that took it; false if
-  // none would. A put of an object already held reaffirms its age. Throws
-  // std::logic_error on a blind pool, which cannot seal.
+  /// Strict: true once durable on the first backend that took it; false if
+  /// none would. A put of an object already held reaffirms its age. Throws
+  /// std::logic_error on a blind pool, which cannot seal.
   bool put(const ObjectId& id, std::span<const uint8_t> data);
-  // Provisional: the ticket to await, from the backend that took it; nothing
-  // if none would.
+  /// Provisional: the ticket to await, from the backend that took it; nothing
+  /// if none would.
   std::optional<DurabilityTicket> put_deferred(const ObjectId& id, std::span<const uint8_t> data);
-  // As put and put_deferred, sealing the bytes where they lie
-  // (LocalStore::put_in_place): a backend that does not take them hands them
-  // back as plaintext for the next. Stored, they are spent. A deferred put whose
-  // backend went away or reopened while it wrote has spent them on that backend
-  // and gives no ticket, where put_deferred would try the next.
+  /// As put and put_deferred, sealing the bytes where they lie
+  /// (LocalStore::put_in_place): a backend that does not take them hands them
+  /// back as plaintext for the next. Stored, they are spent. A deferred put whose
+  /// backend went away or reopened while it wrote has spent them on that backend
+  /// and gives no ticket, where put_deferred would try the next.
   bool put_in_place(const ObjectId& id, std::span<uint8_t> data);
+  /// As put_deferred, sealing the bytes where they lie (put_in_place).
   std::optional<DurabilityTicket> put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data);
-  // A record a member sealed, stored as it is on the first backend that
-  // takes it (LocalStore::put_sealed); either role. Throws
-  // std::invalid_argument for a record whose sizes disagree.
+  /// A record a member sealed, stored as it is on the first backend that
+  /// takes it (LocalStore::put_sealed); either role. Throws
+  /// std::invalid_argument for a record whose sizes disagree.
   bool put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed);
-  // The record as held, unopened, from the first online backend holding it;
-  // and its ciphertext digest. Either role.
+  /// The record as held, unopened, from the first online backend holding it.
+  /// Either role.
   std::optional<LocalStore::SealedObject> get_sealed(const ObjectId& id) const;
+  /// The ciphertext digest of that record (LocalStore::held_digest). Either role.
   std::optional<dannan::identity::Hash256> held_digest(const ObjectId& id) const;
-  // The object's plaintext size on the first online backend holding it, from
-  // its index or its file's size, never a read; 0 when none holds it.
+  /// The object's plaintext size on the first online backend holding it, from
+  /// its index or its file's size, never a read; 0 when none holds it.
   uint64_t payload_size(const ObjectId& id) const;
-  // Returns once the ticket's generation is durable. Throws
-  // StaleDurabilityTicket if it names another process, or a domain or
-  // incarnation no longer online; std::invalid_argument for an invalid one;
-  // and rethrows a failed barrier, taking that backend offline.
+  /// Returns once the ticket's generation is durable. Throws
+  /// StaleDurabilityTicket if it names another process, or a domain or
+  /// incarnation no longer online; std::invalid_argument for an invalid one;
+  /// and rethrows a failed barrier, taking that backend offline.
   void durability_barrier(const DurabilityTicket& ticket, DurabilityUrgency urgency = DurabilityUrgency::batchable);
+  /// Whether the ticket's generation is durable already, without waiting; false
+  /// for a ticket of another process or a backend incarnation no longer online.
   bool durability_covered(const DurabilityTicket& ticket) const;
-  // A ticket for an object already held, whose earlier ticket (`stale`, when
-  // known) died with its process or backend incarnation, or whose barrier
-  // failed. Nothing, the object to be put again, when `stale` was issued past
-  // a failed barrier (durability_failures_name), or when no online backend
-  // holds a copy that reads back: a member's opens to its id, so a record whose
-  // header survived a power cut without its payload is not taken for one. The
-  // holding backend is then flushed, so present implies durable; a latched
-  // failure makes that throw, and the next backend is asked. A blind backend
-  // can check only that the whole record is there.
+  /// A ticket for an object already held, whose earlier ticket (`stale`, when
+  /// known) died with its process or backend incarnation, or whose barrier
+  /// failed. Nothing, the object to be put again, when `stale` was issued past
+  /// a failed barrier (durability_failures_name), or when no online backend
+  /// holds a copy that reads back: a member's opens to its id, so a record whose
+  /// header survived a power cut without its payload is not taken for one. The
+  /// holding backend is then flushed, so present implies durable; a latched
+  /// failure makes that throw, and the next backend is asked. A blind backend
+  /// can check only that the whole record is there.
   std::optional<DurabilityTicket> reassert_durable(const ObjectId& id, const std::optional<DurabilityTicket>& stale = std::nullopt);
-  // Reads in rank order. A copy that does not open is an object failure, not
-  // a backend's: it is removed (where the backend's key check has passed)
-  // and the next backend asked. Throws std::logic_error on a blind pool,
-  // which cannot open.
+  /// Reads in rank order. A copy that does not open is an object failure, not
+  /// a backend's: it is removed (where the backend's key check has passed)
+  /// and the next backend asked. Throws std::logic_error on a blind pool,
+  /// which cannot open.
   std::optional<Bytes> get(const ObjectId& id) const;
-  // As get, into the caller's buffer (LocalStore::get_into): one buffer of the
-  // object's size for the whole read. The destination is asked again for each
-  // backend's copy after one that did not open; the size it returns is the
-  // object's. Its size, or nothing if no backend online holds it.
+  /// As get, into the caller's buffer (LocalStore::get_into): one buffer of the
+  /// object's size for the whole read. The destination is asked again for each
+  /// backend's copy after one that did not open; the size it returns is the
+  /// object's. Its size, or nothing if no backend online holds it.
   std::optional<uint64_t> get_into(const ObjectId& id, const LocalStore::Destination& into) const;
+  /// Whether an online backend holds the object (LocalStore::has).
   bool has(const ObjectId& id) const override;
-  // The union of every online backend's held trie, its identity the union's
-  // root; incomplete while an online backend is being seeded. The removals
-  // never fall, even as disks go and return.
+  /// The union of every online backend's held trie, its identity the union's
+  /// root; incomplete while an online backend is being seeded. The removals
+  /// never fall, even as disks go and return.
   contract::HeldView held_view() const override;
+  /// Whether an online backend holds a copy that reads back (LocalStore::valid).
   bool valid(const ObjectId& id) const;
-  // From every online backend that holds it.
+  /// From every online backend that holds it.
   bool remove(const ObjectId& id);
+  /// Every id the online backends hold, once each. A full scan: next_object()
+  /// is the bounded walk.
   std::vector<ObjectId> list() const;
+  /// How many times list() has scanned every backend. Waits on nothing.
   uint64_t full_list_scans() const noexcept { return _full_list_scans.load(std::memory_order_relaxed); }
+  /// The next held id after the cursor, backend by backend; `pass_complete`
+  /// once every backend has been walked.
   std::optional<ObjectId> next_object(Cursor& cursor, bool& pass_complete) const;
+  /// Untouched for longer than `age` by the wall clock (LocalStore::older_than).
   bool older_than(const ObjectId& id, std::chrono::milliseconds age) const;
 
-  // One bounded slice of moving objects onto their preferred backend. A copy
-  // elsewhere goes only once the preferred backend holds a valid one. Reads
-  // nothing with fewer than two backends online. Single owner.
+  /// One bounded slice of moving objects onto their preferred backend. A copy
+  /// elsewhere goes only once the preferred backend holds a valid one. Reads
+  /// nothing with fewer than two backends online. Single owner.
   MaintenanceResult rebalance_step(uint64_t budget_bytes, size_t operation_budget, const std::function<bool()>& should_yield = {});
-  // One bounded slice of reading every object; one that does not open is
-  // removed, where the backend's key check has passed. Single owner.
+  /// One bounded slice of reading every object; one that does not open is
+  /// removed, where the backend's key check has passed. Single owner.
   MaintenanceResult scrub_step(uint64_t budget_bytes, size_t operation_budget, const std::function<bool()>& should_yield = {});
-  // One bounded slice of the DATA sweep. `live` and `protected_ids` are
-  // sorted and unique. An unreferenced object goes only once older than
-  // `orphan_grace` (so a put not yet committed cannot race its commit), only
-  // if `claimed` says it is unclaimed both before the slice decides and again
-  // just before the irreversible delete, and, given `sightings`, only once
-  // this node has seen it unreferenced and unclaimed for `unreferenced_grace`
-  // at `now_unix_ms` on its own clock. Single owner.
+  /// One bounded slice of the DATA sweep. `live` and `protected_ids` are
+  /// sorted and unique. An unreferenced object goes only once older than
+  /// `orphan_grace` (so a put not yet committed cannot race its commit), only
+  /// if `claimed` says it is unclaimed both before the slice decides and again
+  /// just before the irreversible delete, and, given `sightings`, only once
+  /// this node has seen it unreferenced and unclaimed for `unreferenced_grace`
+  /// at `now_unix_ms` on its own clock. Single owner.
   MaintenanceResult gc_step(const contract::IdLookup& live, const std::vector<ObjectId>& protected_ids, std::chrono::milliseconds orphan_grace,
                             size_t operation_budget, const std::function<bool()>& should_yield = {}, const ClaimCheck& claimed = {},
                             ledger::UnreferencedSince* sightings = nullptr, uint64_t now_unix_ms = 0,
                             std::chrono::milliseconds unreferenced_grace = std::chrono::milliseconds(0));
 
-  // A complete rebalance pass, for tests and explicit callers. Single owner.
+  /// A complete rebalance pass, for tests and explicit callers. Single owner.
   uint64_t rebalance_once(uint64_t budget_bytes = 0);
-  // Reclaims dead pack records incrementally: at most one pack per backend a
-  // call, bounding temporary disk use. A failure keeps the backend online.
+  /// Reclaims dead pack records incrementally: at most one pack per backend a
+  /// call, bounding temporary disk use. A failure keeps the backend online.
   size_t compact_packs(std::stop_token stop = {});
-  // LocalStore::verify_step on every online backend, summed; complete once
-  // every backend's pass is.
+  /// LocalStore::verify_step on every online backend, summed; complete once
+  /// every backend's pass is.
   LocalStore::VerifyResult verify_step(size_t directories);
 
+  /// Bytes the online backends hold, summed.
   uint64_t used() const;
-  // The configured limits of the backends whose identity is known.
+  /// The configured limits of the backends whose identity is known.
   uint64_t limit() const;
+  /// How many backends are online now. Waits on nothing.
   size_t online_backends() const noexcept { return _online_backends.load(std::memory_order_relaxed); }
-  // Whether every configured backend is online now: only then is an object
-  // get() did not find known not to be here.
+  /// Whether every configured backend is online now: only then is an object
+  /// get() did not find known not to be here.
   bool every_backend_online() const;
-  // Backends are configured and none is online: the plane holds nothing it
-  // should, and says so rather than reporting itself ready (requirements
-  // section 7).
+  /// Backends are configured and none is online: the plane holds nothing it
+  /// should, and says so rather than reporting itself ready (requirements
+  /// section 7).
   bool degraded() const;
-  // A durability barrier has failed in this process: what it had not made durable is
-  // put again, never re-derived, until a restart clears the device's cache.
+  /// A durability barrier has failed in this process: what it had not made durable is
+  /// put again, never re-derived, until a restart clears the device's cache.
   bool durability_failed() const DANNAN_EXCLUDES(_domain_mutex);
+  /// The online backends' counters, summed (all but seals).
   LocalStoreDiagnostics diagnostics() const;
 
-  // Barriers made by the pool's durability domains since construction.
+  /// Barriers made by the pool's durability domains since construction.
   uint64_t physical_barriers() const;
-  // The domains re-read the time source: for one that moves other than with
-  // the steady clock (a test's stepped time).
+  /// The domains re-read the time source: for one that moves other than with
+  /// the steady clock (a test's stepped time).
   void time_advanced();
 
-  // The guard a claim on this pool's objects and an instant delete of them
-  // hold (object_lock.h).
+  /// The guard a claim on this pool's objects and an instant delete of them
+  /// hold (object_lock.h).
   ClaimLocks& claim_locks() const noexcept { return _claim_locks; }
 
  private:
