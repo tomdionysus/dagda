@@ -3,6 +3,25 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-03 evening: 0.6.0 ready for its tag (develop 453d3ae)
+
+- 495030a the version (CMake, `libdagda0.6.0`, README, CHANGELOG); 29c7418 the docs gate: nine headers 0.6.0
+  adds or changes documented and on `DAGDA_DOC_HEADERS` (contract/in_flight, heads/exchange, lease/keeper,
+  lease/lease, ledger/owed_copies, store/control_objects, store/control_store, store/local_store,
+  store/storage_pool).
+- The matrix, once, on 495030a: check (local) passed; ASan+UBSan (saturn) 1296 ran, 1225 passed, 71 skipped, no
+  report; coverage (venus) 1296 ran, 1225 passed, 94.0% of lines, 96.2% of functions; release (neptune) 1296 ran,
+  1225 passed; tidy (neptune) no finding; docs (neptune) clean; fuzz (venus, libFuzzer, clang) six targets 300 s
+  each, no crash, leak or timeout (434k to 2.8M runs each). Package: left to the maintainer's deb build (the Pis
+  carry Dannan 0.11.1's debs).
+- TSan (jupiter, clang 19) found two, each fixed and rerun on that configuration only: f790244 the caught-up
+  executor case's io_context destroyed while a cluster io thread still signalled it (test only); 453d3ae
+  `Node::report_data_health` read `_options.pool.backends` on the io while a live reload rewrote it
+  (NodeReconfigure.BackendsAndCacheFollowALiveReload; new in 0.6.0, never shipped): it reads `_data_backends`, an
+  atomic a reload keeps. Rerun: 1294 ran, 1223 passed, 71 skipped, no report; the two deadlock-detector cases 2 of
+  2.
+- Branch gate on 453d3ae (saturn, release build): 1296 ran, 1225 passed, 71 skipped, none failed.
+
 ## 2026-12-03: finding 1 closed (with 1d) and owed copies on develop
 
 - **7ebf5dd on develop**, squashed from `feature/owed-copies` (b62aade, e1b64b7, b3773ae, 43fa9a8, bae5868, 476ff9b,
