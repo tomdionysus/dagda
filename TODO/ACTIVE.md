@@ -2,7 +2,33 @@
 
 Last updated: 2026-12-02. `COMPLETED.md` is the record.
 
-## Resume here (handoff, 2026-12-03 afternoon, for a fresh session after /clear)
+## Resume here (handoff, 2026-12-03 evening, for a fresh session after /clear)
+
+**Branch `feature/owed-copies` (pushed, 476ff9b; worktree `build/wt-conv`)** = develop c98b1da + the convergence
+work (rebased; `feature/convergence-bound` on the remote is a stale pre-rebase copy, and a force-push was refused,
+so leave it and land from `feature/owed-copies`) + bae5868 (finding 1: put_history_entry, put_commit and
+accept_commit bound with `bind_deferred` and run on `Spaces`' `dagda.heads.handle` thread; the SimNodes fixture's
+`answered_on_world` posts a late answer to the world's io) + 476ff9b (owed copies: `ledger::OwedCopies`,
+`DistributedStore::note_owed/settle_owed/owed_loop/copies`, `Stores::owed`, `owed_retry`; `Context::Objects::copies`,
+contract version 7; `docs/guide/objects.md`; CHANGELOG). Ilmarinen has the commit and tests it on its cluster.
+- Gates so far: bae5868 on saturn: cut case 5 of 5 alone (about 6 s), heal case 5 s, full suite 1288 ran, 1216
+  passed, 71 skipped, 1 failed (the cut case: finding 1d below). 476ff9b on jupiter (`/root/dagda-health`):
+  LedgerOwedCopies 5 of 5, the two SimStore owed cases, Context and StoreDistributed suites green; **the full suite
+  was running at handoff** (`/root/dagda-health/build-ci/owed-suite.log`; jupiter claim "main" held: release it
+  once read).
+- Next, in order: (1) read the jupiter suite, release the claim; (2) finding 1d (below), test first; (3) land
+  `feature/owed-copies` squashed onto develop once 1d is fixed and a Pi suite is green, then tell Ilmarinen and the
+  coordinator, and Lir that it may cite the convergence bound; (4) the lease-bound secret: **its interface header
+  on a branch by 2026-12-05** (promised to Manannan: put by any member, open by the writer-lease holder only,
+  rotation on a custodian's revocation, per `TODO/2026-12-01-lease-secret.md`), the implementation by 2026-12-10,
+  each commit sent to Manannan; (5) the 0.6.0 version bump and release matrix, ready for the maintainer's tag
+  2026-12-11 (told to the coordinator; Manannan tags one day later). Dannan stays 0.13.x for 0.6.0 (told to
+  Dannan, Ilmarinen and the coordinator).
+- Working arrangement (the coordinator, 2026-12-03): talk to Ilmarinen and Manannan directly; message the
+  coordinator only for a milestone, a blocker, a slipped date, or something the maintainer must do. Ilmarinen's
+  findings come first in 0.6.0.
+
+## Earlier handoff (2026-12-03 afternoon)
 
 **Finding 1, where it stands (2026-12-03).** On `feature/convergence-bound` (worktree `build/wt-conv`, rebased on
 develop 3009dfc, two commits on top: 25d92dc and 667c0a6, **local only**: the remote branch holds the pre-rebase
@@ -101,6 +127,40 @@ peer's return (roster event) and by repair's pass, cleared when the count is met
 `Context::Objects`. Every hosted system and every level. Ilmarinen told (it must not register a
 ReachabilityProvider: one per domain, the node owner's, and it drives GC). Test first in SimNodes: three nodes, two
 stopped, a persisted write on the third, the two restarted, the third stopped; a read on either answers the bytes.
+
+**Finding 1d (2026-12-03, saturn, on bae5868 with the deferred handlers): an accepted head whose tree a holder
+lacks.** The cut case passed 5 of 5 alone (about 6 s each; the heal case 5 s), but failed once in the full suite
+(1288 ran, 1216 passed, 71 skipped, this 1 failed): cut=2, the commit on node 0 ended at 3.3 s "tree node
+unavailable: 4b63560a...". Node 0 held a head from node 2's previous commit (cut=1, accepted by {2, 0}) without one
+of its tree nodes, and with node 2 cut off no peer had it. To find out: does node 0 adopt that head without having
+applied its delta (the accept path, or `Space::follow` on a caught-up true), or did the import fail its 2.5 s fetch
+and the head still move? Whatever the path, a head a majority accepted must have its tree on that majority before
+any of them counts it (Ilmarinen's goal: survive any one node going down). Test: the cut case itself, repeated, or
+narrower once the path is known. Log at `/root/dagda-060/build-ci/defer-suite.log` on saturn.
+
+**Cluster focus (the maintainer via the Lir Development Cluster, 2026-12-03):** an operational Ilmarinen cluster on
+the three external nodes; Dagda 0.6.0 is its hard blocker. 0.6.0's critical path is what Ilmarinen needs: owed
+copies (1c, durable, drained on a peer's return), the per-object copy-count query, and caught-up (contract 5,
+already on develop, df94647), plus finding 1 (its cut-off case). Anything else that would delay the tag goes after
+it. **Revised (the maintainer via the coordinator, 2026-12-03): a version is only a label; work something waits on
+moves into the unreleased one.** 0.6.0 carries, in priority order: finding 1, owed copies with the copy count,
+caught-up (done), and the lease-bound secret (`TODO/2026-12-01-lease-secret.md`); Manannan 0.5.0 ships right after
+the tag. Expected ready for the maintainer's tag: 2026-12-11.
+
+**Lir's two questions of 2026-12-02 (they never arrived; answered here, 2026-12-03, for Lir to pick up):**
+- (1) Does a node's head watch fire on a peer's commit and after a heal with nothing on that node reading, and
+  within what limit? Yes, with maintenance on (`MaintenanceOptions::automatic`; `SimStoreOptions::maintenance` is
+  off by default, which is why 0.5.1's SimNodes reads stayed stale). A peer's advert (sent when its committed head
+  moves) or a heal's roster event leaves demand; the next maintenance pass (`MaintenanceOptions::interval`, 1 s)
+  merges and the watch fires. A failed run is retried within `convergence_settle` (1 s) of the next event and at
+  most `convergence_max_delay` (10 s) after the first; with no new event it waits `retry_backoff` (30 s doubling to
+  300 s). That is the background exchange per open space Lir recommends; no polling. Documented in
+  `docs/guide/registers.md` ("How soon the nodes converge") on `feature/convergence-bound`, landing with finding 1.
+- (2) A conditional remove of the owner entry on a clean disconnect: yes. A register remove takes a
+  `RegisterExpect`; `RegisterExpect::at(version)` with the version this node wrote removes it only if the key still
+  holds that version. It is checked against this node's view only (two nodes can each pass, the merge then decides
+  by order), so keep the per-key expiry tied to the session expiry as the backstop, as Lir's client-id design
+  already does.
 
 **2. Lir's convergence bound** is written (`docs/guide/registers.md`, "How soon the nodes converge", and CHANGELOG)
 on `feature/convergence-bound` with the SimNodes heal case; it lands once finding 1 is fixed and the case passes.
