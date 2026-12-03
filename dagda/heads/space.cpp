@@ -578,6 +578,29 @@ std::optional<std::string> Space::admit(const Hash256& hash, const NodeId& peer)
   return _spec.admit(*state, peer);
 }
 
+bool Space::hold_introduced(const Hash256& hash) const {
+  if (!_spec.tree) return true;
+  try {
+    const auto held = _replica->materialized(hash);
+    if (!held) return false;
+    const auto root = _spec.codec->head_fields(held->state).root;
+    if (!root) return true;
+    std::optional<ObjectId> before;
+    if (held->record.generation > 1 && held->record.previous != Hash256{})
+      if (const auto parent = _replica->materialized(held->record.previous)) before = _spec.codec->head_fields(parent->state).root;
+    const auto reader = _services.read_nodes();
+    std::vector<ObjectId> introduced;
+    _spec.tree->collect_changes(before, *root, *reader, introduced);
+    // The walk reads what it descends through; a node it names without reading is asked for too.
+    return std::all_of(introduced.begin(), introduced.end(), [&](const ObjectId& id) { return reader->get(id).has_value(); });
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception& error) {
+    _logger.debug("metadata head's tree not held: " + std::string(error.what()));
+    return false;
+  }
+}
+
 bool Space::accept(const Acceptance& acceptance) {
   const auto before = _replica->committed_identity();
   bool heads_changed = false;

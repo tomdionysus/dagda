@@ -23,6 +23,7 @@
 #include <string_view>
 
 #include "dagda/context.h"
+#include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/sim_nodes.h"
 
 namespace dagda {
@@ -205,6 +206,136 @@ TEST(SimStore, ACommitOnOneSideOfASplitLands) {
   EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
 }
 
+// Two nodes that each wrote the same key under a split converge once it heals, by maintenance
+// alone, within the bound the registers guide states (a pass after the heal's roster event and
+// adverts; Lir's question, 2026-12-02): no host reads to pull it. The loser's watch posts the
+// merge, and changed() from the head it held shows the winner's value replacing its own.
+// A whole case's wall time, its teardown included: declared first, it is checked last, after the
+// nodes have stopped. A stop waits for maintenance, so a call maintenance makes to a peer cut off,
+// under the space's mutation lock, shows here (finding 1, 2026-12-02: about 300 s, the call
+// deadline, where every such call should be bounded at 2.5 s).
+struct TakesUnder {
+  std::chrono::seconds bound;
+  std::chrono::steady_clock::time_point began = std::chrono::steady_clock::now();
+  ~TakesUnder() { EXPECT_LT(std::chrono::steady_clock::now() - began, bound) << "the case, teardown included"; }
+};
+
+TEST(SimStore, ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner) {
+  const TakesUnder whole{std::chrono::seconds(120)};
+  World world(18);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+  const auto first = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("first"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(first && first->mutation.finished);
+  ASSERT_TRUE(reads(world, stores, 1, space, "k", bytes("first")));
+
+  nodes.network().partition({{0}, {1}});
+  const store::Bytes written[2] = {bytes("zero"), bytes("one")};
+  for (size_t i = 0; i < 2; ++i) {
+    const auto split = call<RegisterEvidence>(
+        world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put("k", written[i])}, deadline, executor, done); });
+    ASSERT_TRUE(split && split->mutation.finished) << (split ? split->mutation.why : "never answered");
+  }
+  // Each node follows the space from the head holding its own write.
+  std::vector<heads::HeadMoved> moves[2];
+  HeadWatch watches[2];
+  for (size_t i = 0; i < 2; ++i) {
+    const auto own = read(world, stores, i, space, "k");
+    ASSERT_TRUE(own && own->value == written[i]);
+    watches[i] = stores.api(i).heads().watch(space, world.io.get_executor(), [&moves, i](heads::HeadMoved move) { moves[i].push_back(move); });
+    ASSERT_TRUE(watches[i].watching) << watches[i].why;
+  }
+
+  nodes.network().heal();
+  // The heal's roster events and adverts leave demand; a pass (1 s) merges, a failed run is
+  // retried within the settle (1 s) and at most 10 s after the first event.
+  // Read at each node's current view only, which asks no peer, a tenth of a second of the world
+  // apart, for fifteen seconds of it.
+  std::optional<store::Bytes> agreed;
+  for (int step = 0; step < 150 && !agreed; ++step) {
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+    const auto zero = read(world, stores, 0, space, "k");
+    const auto one = read(world, stores, 1, space, "k");
+    if (zero && one && zero->value == one->value) agreed = zero->value;
+  }
+  ASSERT_TRUE(agreed) << "the two nodes never converged by maintenance";
+  ASSERT_TRUE(*agreed == written[0] || *agreed == written[1]);
+  const size_t loser = *agreed == written[0] ? 1 : 0;
+
+  ASSERT_TRUE(test::run_paced(world, [&] { return !moves[loser].empty(); })) << "the loser's watch never posted the merge";
+  const auto changes = call<RegisterChanges>(world, [&](auto executor, auto done) {
+    stores.api(loser).registers().changed(space, moves[loser].front().before, moves[loser].back().after, "", {}, 100, deadline, executor, done);
+  });
+  ASSERT_TRUE(changes && changes->finished) << (changes ? changes->why : "never answered");
+  ASSERT_EQ(changes->page.items.size(), 1u);
+  EXPECT_EQ(changes->page.items[0].key, "k");
+  ASSERT_TRUE(changes->page.items[0].before && changes->page.items[0].after);
+  EXPECT_EQ(changes->page.items[0].before->value, written[loser]);
+  EXPECT_EQ(changes->page.items[0].after->value, *agreed);
+  for (size_t i = 0; i < 2; ++i) stores.api(i).heads().unwatch(space, watches[i].token);
+}
+
+// A majority commit on the two-node side of a three-node split lands whichever node is cut off,
+// with maintenance on: the one reachable peer makes the majority, and neither the offer to the
+// peer cut off nor maintenance's survey of it holds the commit past its caller's deadline.
+// Ilmarinen's finding on b2d6ca3 (2026-12-02): cut 0, 1, 2 in turn in one world, each healed
+// before the next; with node 2 cut, a commit on node 0 ran about 300 s, the call deadline.
+TEST(SimStore, AMajorityCommitLandsWithAnyOneNodeCutOffInTurn) {
+  const TakesUnder whole{std::chrono::seconds(120)};
+  World world(23);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A tree-shaped space's nodes are objects: each store keeps DATA, as Ilmarinen's do.
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  auto spec = test::founded_spec("test/majority");
+  spec.majority = true;
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened = call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).heads().open(spec, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto commit = [&](size_t on, const std::string& key) {
+    return call<MutationEvidence>(world, [&](auto executor, auto done) {
+      stores.api(on).heads().mutate_delta(
+          space, test::neutral_mutation([key](test::NeutralEditing& editing) { editing.delta.upsert_keys[key] = test::make_group(1); }), deadline, executor,
+          done);
+    });
+  };
+  const auto first = commit(0, "first");
+  ASSERT_TRUE(first && first->finished) << (first ? first->why : "never answered");
+
+  for (size_t cut = 0; cut < 3; ++cut) {
+    SCOPED_TRACE("cut off: node " + std::to_string(cut));
+    const size_t on = (cut + 1) % 3;
+    nodes.network().partition({{cut}, {on, (cut + 2) % 3}});
+    const auto began = std::chrono::steady_clock::now();
+    const auto here = commit(on, "cut-" + std::to_string(cut));
+    const auto took = std::chrono::steady_clock::now() - began;
+    nodes.network().heal();
+    ASSERT_TRUE(here) << "on node " << on << ": never answered";
+    EXPECT_TRUE(here->finished) << "on node " << on << ": " << here->why;
+    EXPECT_LT(took, std::chrono::seconds(60)) << "on node " << on;
+    ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  }
+}
+
 // The first commit in a new space, made under a split: what the space's founding asks of the
 // peers the roster still lists, before it has dropped the ones cut off, must not outlast a
 // caller's deadline. (Ilmarinen's finding, 2026-11-30: the commit hung to its 10 s deadline.)
@@ -257,6 +388,105 @@ TEST(SimStore, ANodeStopsPromptlyInTheMiddleOfASplit) {
   const auto took = std::chrono::steady_clock::now() - began;
   EXPECT_LT(took, std::chrono::seconds(15)) << "the stop waited " << std::chrono::duration_cast<std::chrono::seconds>(took).count() << " s on a peer cut off";
   nodes.network().heal();
+}
+
+// Whether node `i` sees none of the others as present.
+bool alone(SimNodes& nodes, size_t i) {
+  const auto roster = nodes.node(i).context().nodes().active();
+  return std::none_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id != nodes.id(i); });
+}
+
+store::WriteEvidence write_persisted(World& world, test::SimStore& stores, size_t i, const store::Bytes& data) {
+  WriteOptions options;
+  options.ack_level = Durability::persisted;
+  const auto written =
+      call<store::WriteEvidence>(world, [&](auto executor, auto done) { stores.api(i).objects().write(data, options, deadline, executor, done); });
+  EXPECT_TRUE(written) << "the write never answered";
+  return written.value_or(store::WriteEvidence{});
+}
+
+std::optional<store::Bytes> read_object(World& world, test::SimStore& stores, size_t i, const ObjectId& id) {
+  const auto got = call<ReadResult>(world, [&](auto executor, auto done) { stores.api(i).objects().read(id, {}, deadline, executor, done); });
+  if (!got || !got->object) return std::nullopt;
+  return got->object->bytes;
+}
+
+// Owed copies (Ilmarinen's live cluster, the maintainer's decision, 2026-12-03): an object
+// written `persisted` on a node alone owes its set the copies it could not make, and pays them
+// when the members come back, so it is read after its writer goes. The copy count shows it.
+TEST(SimStore, AnObjectWrittenAloneIsCopiedWhenItsPeersReturnAndReadAfterItsWriterGoes) {
+  World world(31);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); })) << "node 2 never saw its peers go";
+  const auto data = bytes("a push taken by a node alone");
+  const auto written = write_persisted(world, stores, 2, data);
+  ASSERT_TRUE(written.met) << "the persisted write did not land here";
+  const auto id = written.id;
+  EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the write records the copies it owes";
+
+  nodes.start(0);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
+      << "the owed copies never reached the returning nodes";
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "the debt was never paid";
+
+  const auto count =
+      call<store::DistributedStore::CopyCount>(world, [&](auto executor, auto done) { stores.api(2).objects().copies(id, deadline, executor, done); });
+  ASSERT_TRUE(count);
+  EXPECT_EQ(count->wanted, 3u);
+  EXPECT_EQ(count->held, 3u);
+  EXPECT_TRUE(count->unanswered.empty());
+  EXPECT_TRUE(count->absent.empty());
+  EXPECT_FALSE(count->owed);
+
+  nodes.stop(2);
+  EXPECT_EQ(read_object(world, stores, 0, id), data) << "node 0 could not read it with its writer gone";
+  EXPECT_EQ(read_object(world, stores, 1, id), data) << "node 1 could not read it with its writer gone";
+}
+
+// The debt is durable: the writer restarts before its peers come back, and still pays it.
+TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
+  World world(32);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto data = bytes("owed across a restart");
+  const auto written = write_persisted(world, stores, 2, data);
+  ASSERT_TRUE(written.met);
+  const auto id = written.id;
+
+  nodes.stop(2);
+  nodes.start(2);
+  ASSERT_TRUE(stores.up(2));
+  EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the debt was lost in the restart";
+  nodes.start(0);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
+      << "the owed copies never reached the returning nodes";
+
+  nodes.stop(2);
+  EXPECT_EQ(read_object(world, stores, 0, id), data);
 }
 
 }  // namespace

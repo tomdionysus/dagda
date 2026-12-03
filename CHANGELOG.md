@@ -4,6 +4,19 @@
 
 Added:
 
+- **Owed copies and the copy count** (contract version 7; Ilmarinen's live cluster, the maintainer's decision,
+  2026-12-03). A DATA write, at any level and for any hosted system, that ends with a member of its replication set
+  holding no copy (dead, cut off, or failing its put) while a copy landed somewhere records the object in this
+  node's owed-copies record (`ledger::OwedCopies`, `state/ledger/owed-copies.bin`, a sealed journal under the
+  node-local key) before it answers. A thread of its own, `dagda.owed-copies`, pays the debt: woken by a node
+  joining or coming back, and every `DistributedStoreOptions::owed_retry` (30 s), never by the write itself (its
+  own calls may still be in flight, and prompt replication follows it), it copies the object to each present
+  member of its set that lacks it, and forgets it once every member holds it, or once it is gone
+  everywhere. The record survives a restart, so an object written on a node alone reaches its peers when they
+  return and is read after its writer goes. `Context::Objects::copies` asks every hosting node present at once,
+  within its deadline, and answers who holds the object, who did not answer, which members are not present, how
+  many copies the store keeps, and whether this node still owes some. Guide: Objects, "Copies owed and counted".
+
 - **A lease's release, take-over and own window** (contract version 6; the maintainer, 2026-12-01, for Lir's client
   ids and wills): `Context::Leases::release` lets a standing holder go, writing no holder at the next epoch so the
   next acquire anywhere takes it at once; `Context::Leases::take_over` takes a present holder's lease at epoch + 1 on
@@ -47,11 +60,42 @@ Fixed:
   current view, which a read at none uses, had not yet taken the commit. A true answer or notice now moves the view
   to `at` before it is posted (`heads::Space::follow`).
 
+- **A peer's history push no longer waits on the network in its handler** (Ilmarinen's cut=2 finding, the
+  maintainer's decision, 2026-12-02). Applying a pushed delta that lacked a tree node fetched it from the peers one
+  at a time, each bounded only by the metadata call deadline, inside the message handler: a cut peer held the
+  handler, and the commit and offers waiting behind it, for five minutes; a commit or read that lacked a node did
+  the same on the caller's work. A space's missing tree node, whoever needs it, is now asked of every peer at once
+  and the fetch waits `ExchangeOptions::tree_node_call` (2.5 s) at most
+  (`DistributedStore::ensure_control_local_within`); a node not fetched in time fails that import, commit or read,
+  and the next pass or the caller asks again. Maintenance's import of a head from its holders and its
+  certificate's witnesses, also under the space's mutation lock, asks them at once within `survey_call` and
+  imports only from those that answered, each call of the walk within `survey_call` too; its history push asks the
+  peer what it holds within `survey_call`, and a peer that does not answer ends the push and is set aside for
+  `dead_after`, as a peer that stalls on a commit call is.
+  A history push, a commit offer and an acceptance are no longer applied in the message handler at all: each is
+  queued for the head spaces' own handler thread, `dagda.heads.handle`, and answered when it ends (Dannan's
+  deferred answer), so the io thread that delivered it never waits on a tree-node fetch (the maintainer's decision,
+  2026-12-03). One thread keeps a peer's pushes in the order they arrived; at a stop, what is still queued is
+  refused and asked again by its peer.
+
+- **A node accepts a peer's head only holding the tree nodes it introduced** (finding 1d, 2026-12-03). A commit
+  offered as a whole body, the fallback when its delta cannot be pushed, carries only its tree's root: the peer
+  stored and accepted it holding none of the nodes the commit wrote, and was counted among its holders, so with
+  the committer cut off no node it could reach had them and the next commit there failed "tree node
+  unavailable". Before it answers an acceptance, a node now brings here every node the head introduced over its
+  parent (the whole tree when it lacks the parent), each fetched within `tree_node_call`, and answers no when one
+  cannot be had (`heads::Space::hold_introduced`). Every node of a tree is then on the majority of the commit that
+  wrote it, so any one node of three may go.
+
 Documented:
 
 - The API reference now covers `store/object_id.h`, `store/durability_ticket.h`, `store/remove.h`,
   `store/distributed_store.h`, `heads/spaces.h`, `heads/record.h` and `heads/codec.h`, on the docs gate (Doxygen,
   warnings as errors).
+- The registers guide states how soon nodes converge without a host's read (Lir's question, 2026-12-02): a pass
+  of maintenance after a peer's advert or a roster event, a failed run retried within `convergence_settle` and at
+  most `convergence_max_delay` after the first event, else after `retry_backoff`. A SimNodes case heals a split
+  between two writers with maintenance on and checks the loser's watch and `changed()` show the winner.
 
 ## 0.5.1: bounds on what peers and disks hand a node, and three holes the registers found
 

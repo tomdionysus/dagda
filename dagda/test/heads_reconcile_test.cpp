@@ -521,6 +521,37 @@ TEST(HeadsReconcile, AHeadHoldingNoTreeIsSetAside) {
   EXPECT_EQ(exchange_on(node).reconciliations().merges, 0u);
 }
 
+// Finding 1d (2026-12-03): a peer that answers yes to a commit holds the tree nodes the commit
+// introduced, so a head a majority accepted has its tree on that majority (Ilmarinen's goal: any
+// one node may go down). A commit offered as a whole body, the fallback when its delta cannot be
+// pushed, carries only the root's address: the peer stored and accepted it holding none of them,
+// and with the committer cut off no node it could reach had them.
+TEST(HeadsReconcile, APeerThatAcceptsAWholeBodyHoldsTheNodesItIntroduced) {
+  Cluster cluster;
+  auto& a = cluster.add("a", joined(2));
+  auto& b = cluster.add("b", joined(2));
+  cluster.start_all();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(writes(a, "base"));
+  ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
+  const auto base = replica_on(a).committed();
+  ASSERT_TRUE(replica_on(b).materialized(base.hash));
+
+  // Written on a alone, as a commit writes them.
+  auto nodes = heads::ControlTreeNodeStore::for_commit(a.control(), a.store());
+  const auto branch = neutral_branch(base, *decoded(base), new_dot(), {{"whole", make_group(7)}}, {}, nodes);
+  std::vector<ObjectId> introduced;
+  neutral_tree().collect_changes(decoded(base)->root, *branch.head.root, nodes, introduced);
+  ASSERT_FALSE(introduced.empty());
+  for (const auto& id : introduced) ASSERT_FALSE(b.control().has(id));
+
+  // No delta: each holder is sent the whole record.
+  const auto published = exchange_on(a).publish_commit(a.context().nodes().active(), branch.record, {}, dannan::sched::FrameType::control);
+  ASSERT_EQ(published.accepted_on.size(), 2u);
+  ASSERT_TRUE(std::find(published.accepted_on.begin(), published.accepted_on.end(), b.id()) != published.accepted_on.end());
+  for (const auto& id : introduced) EXPECT_TRUE(b.control().has(id)) << store::to_string(id);
+}
+
 // Macha's test_history_is_not_truncated_while_two_heads_are_held (RPC:6378), every assertion: S6's
 // half, a read merging the two, is what lets the one head become the root.
 TEST(HeadsReconcile, HistoryIsNotTruncatedWhileTwoHeadsAreHeld) {

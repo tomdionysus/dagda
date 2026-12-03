@@ -355,7 +355,33 @@ Message Exchange::commit_call(const Peer& owner, message::MessageType type, Byte
 
 // ---- History ----------------------------------------------------------------
 
-bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause) {
+std::vector<Exchange::Peer> Exchange::history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound) {
+  std::vector<std::pair<Peer, PendingCall>> asked;
+  for (const auto& owner : sources) {
+    if (owner.id == self()) continue;
+    try {
+      asked.emplace_back(owner, start_call(owner, _options.numbers.get_history_entry, addressed(message::encode_hash(hash)), frame, bound));
+    } catch (const MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception& error) {
+      _logger.debug("metadata history holder " + owner.host + ": " + error.what());
+    }
+  }
+  std::vector<Peer> holders;
+  for (auto& [owner, pending] : asked) {
+    try {
+      if (reply_of(wait_call(pending)).type == _options.numbers.history_entry_reply) holders.push_back(owner);
+    } catch (const MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception& error) {
+      _logger.debug("metadata history holder " + owner.host + ": " + error.what());
+    }
+  }
+  return holders;
+}
+
+bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause,
+                                        std::optional<std::chrono::milliseconds> bound) {
   auto& local = _space->replica();
   if (local.history_contains(target)) {
     // A peer's full checkpoint may lack an older part of its ancestry, so a hole below a
@@ -383,7 +409,7 @@ bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target
         if (entry->previous != Hash256{}) parents.push_back(entry->previous);
         for (const auto& parent : parents) {
           if (!local.history_contains(parent)) {
-            (void)import_history_from_peer(owner, parent, frame, pause);
+            (void)import_history_from_peer(owner, parent, frame, pause, bound);
             if (!remains_rootless()) return true;
           }
           if (local.history_contains(parent)) pending.push_back(parent);
@@ -415,7 +441,15 @@ bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target
     }
     if (!task.loaded) {
       try {
-        auto reply = reply_of(call(owner, _options.numbers.get_history_entry, addressed(message::encode_hash(task.hash)), frame));
+        const auto payload = addressed(message::encode_hash(task.hash));
+        CallOutcome outcome;
+        if (bound) {
+          auto pending = start_call(owner, _options.numbers.get_history_entry, payload, frame, *bound);
+          outcome = wait_call(pending);
+        } else {
+          outcome = call(owner, _options.numbers.get_history_entry, payload, frame);
+        }
+        auto reply = reply_of(std::move(outcome));
         if (reply.type != _options.numbers.history_entry_reply) throw std::runtime_error("metadata history entry unavailable");
         task.entry = decode_history_entry(reply.payload);
         if (task.entry.hash != task.hash) throw std::runtime_error("metadata history reply identity mismatch");
@@ -509,13 +543,30 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
   if (owner.id == self()) return local.history_contains(target);
   if (!local.history_contains(target) || stalled(owner.id)) return false;
 
+  // What the peer holds, each ask within survey_call: a peer that does not answer one, as one cut
+  // off by a split does not, ends the push and is set aside as a stalled commit call's peer is, so
+  // maintenance holds the space's mutation lock that long once rather than the call deadline
+  // (the maintainer, 2026-12-02).
   std::map<Hash256, bool> remote_presence;
+  bool unreachable = false;
   const auto remote_has = [&](const Hash256& hash) {
+    if (unreachable) return false;
     if (const auto found = remote_presence.find(hash); found != remote_presence.end()) return found->second;
     bool present = false;
     try {
-      const auto reply = reply_of(call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame));
-      present = bool_of(owner, reply);
+      auto pending = start_call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame, _options.survey_call);
+      auto outcome = wait_call(pending);
+      if (!outcome.reply) {
+        unreachable = true;
+        {
+          Lock lock(_stalled_mutex);
+          _stalled_until[owner.id] = _time.now() + _options.dead_after;
+        }
+        _logger.warn("metadata history push: peer=" + owner.host + " did not answer within " + std::to_string(_options.survey_call.count()) +
+                     " ms; not asked again for " + std::to_string(_options.dead_after.count()) + " ms");
+        return false;
+      }
+      present = bool_of(owner, *outcome.reply);
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
@@ -539,6 +590,7 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
 
   while (!stack.empty()) {
     if (pause) pause();
+    if (unreachable) return false;
     const auto hash_now = stack.back().hash;
     if (planned.contains(hash_now) || remote_has(hash_now)) {
       active.erase(hash_now);
@@ -575,6 +627,7 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
     active.erase(hash_now);
     stack.pop_back();
   }
+  if (unreachable) return false;
 
   struct PendingTransfer {
     bool required = false;
@@ -902,9 +955,14 @@ Record Exchange::read_group(const std::vector<Peer>& nodes, FrameType frame, con
       }
     }
     bool imported = local.history_contains(hash);
+    // A head this node lacks is asked of its holders and witnesses at once, each within
+    // survey_call, and imported only from those that answered: a witness cut off holds the
+    // survey (and the mutation lock maintenance holds over it) that long once, not the call
+    // deadline each (the maintainer, 2026-12-02).
+    if (!imported) history_sources = history_holders(history_sources, hash, frame, _options.survey_call);
     for (const auto& owner : history_sources) {
       if (owner.id == self()) continue;
-      imported = import_history_from_peer(owner, hash, frame, pause) || imported;
+      imported = import_history_from_peer(owner, hash, frame, pause, _options.survey_call) || imported;
     }
     if (!imported) continue;
     // The owner's admission of a peer's head (D6's HLC), judged against the peer that holds it:
@@ -935,7 +993,7 @@ Record Exchange::read_group(const std::vector<Peer>& nodes, FrameType frame, con
       // This certificate may expose a second head whose history this node lacks; revisit
       // it so the rootless healer fetches the missing records now.
       for (const auto& owner : history_sources)
-        if (owner.id != self()) (void)import_history_from_peer(owner, hash, frame, pause);
+        if (owner.id != self()) (void)import_history_from_peer(owner, hash, frame, pause, _options.survey_call);
     }
   }
 

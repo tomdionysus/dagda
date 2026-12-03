@@ -196,6 +196,27 @@ its stamps and takes it. The other node then reads the same register with the sa
 
 @snippet registers.cpp peer
 
+### How soon the nodes converge
+
+A commit offered as it is made reaches the peers that answer then. A peer that missed it, one
+cut off by a split or one that heals into the space with commits of its own, is brought level
+by the node's maintenance, never by a host's poll. The bound, with the default options:
+
+- A peer's advert of a newer generation, or a roster event (a node joining, leaving or coming
+  back), leaves demand on the space. The next maintenance pass (`MaintenanceOptions::interval`,
+  1 s) runs it: the heads are surveyed, the two branches merged by the space's merge, and the
+  merged head committed and offered. A healed pair is level within a pass of the heal.
+- A run that fails (a peer not answering, a merge that cannot yet be made) is retried once the
+  events after it settle (`ExchangeOptions::convergence_settle`, 1 s after the last), and at
+  most `ExchangeOptions::convergence_max_delay` (10 s) after the first of them.
+- With no new event, a failed run waits `ExchangeOptions::retry_backoff` (30 s), doubling to
+  `ExchangeOptions::retry_backoff_most` (300 s).
+
+The merged head moves each node's committed head, so a host's watch posts it and `changed()`
+from the head the host loaded at shows the winner. Maintenance must run for any of this: a test
+fixture with it off (`SimStoreOptions::maintenance`, off by default) sees only its own writes
+and those offered to it as they were made.
+
 ## What Context::registers() offers
 
 `Context::Registers` is the contract's part for register spaces (contract version 3):

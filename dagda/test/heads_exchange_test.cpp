@@ -782,10 +782,11 @@ TEST(HeadsExchange, RepairStalledOnASilentPeerDoesNotBlockLocalWrites) {
   EXPECT_TRUE(converged);
 }
 
-// Macha's port (`call_deadline.hpp`, the maintainer 2026-11-11): a metadata call names five minutes,
-// and one waited on synchronously ends sooner when it makes no progress for the window.
-// Repair's probe to a silent peer ends at the window, not at the 30 s it was.
-TEST(HeadsExchange, AProbeToASilentPeerEndsAtTheNoProgressWindow) {
+// Macha's port (`call_deadline.hpp`, the maintainer 2026-11-11) ended repair's probe to a silent
+// peer at the no-progress window. Superseded (finding 1, the maintainer 2026-12-03): the probe is
+// sent under the space's mutation lock, so it ends at survey_call, whatever the window, and the
+// peer is set aside for dead_after: the pass asks it nothing more and ends.
+TEST(HeadsExchange, AProbeToASilentPeerEndsAtTheSurveyBound) {
   dannan::test::SteppedTime time;
   dannan::test::Gate silent;
   Cluster cluster(std::chrono::hours(24));
@@ -811,17 +812,11 @@ TEST(HeadsExchange, AProbeToASilentPeerEndsAtTheNoProgressWindow) {
   // Opens the gate before the future waits on its thread, so a failure ends the test.
   dannan::test::GateOpener release(silent);
   ASSERT_TRUE(silent.wait_for_entries(1, 15s));
-  // Each probe the pass sends the peer is held, so the first one ending shows as the
-  // pass going on to the next, or ending.
-  const auto first_ended = [&](std::chrono::seconds within) {
-    return silent.wait_for_entries(2, within) || repaired.wait_for(0s) == std::future_status::ready;
-  };
-  time.advance(31s);
-  EXPECT_FALSE(first_ended(2s));
-  // Past the window however late the call noted its request sent, and inside the
-  // five-minute deadline.
-  time.advance(61s);
-  EXPECT_TRUE(first_ended(30s));
+  // Past survey_call (2.5 s), far inside the 60 s window.
+  time.advance(3s);
+  EXPECT_EQ(repaired.wait_for(10s), std::future_status::ready) << "the pass waited past the survey bound";
+  EXPECT_EQ(silent.entered(), 1u) << "the silent peer was asked again in the same pass";
+  EXPECT_TRUE(exchange_on(a).stalled(b.id()));
 }
 
 // Macha's test_a_commit_is_claimed_here_when_the_peer_never_answers_the_claim (RPC:5660). A
