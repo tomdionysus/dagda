@@ -5,9 +5,9 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-// Domain keys on a cluster (step 6): each node's wrap advert travels with
-// its record, a peer verifies it under the cluster's CA, wraps a domain key
-// to it, and the member opens it; each node's node-local domain is its own.
+// Domain keys on a cluster (step 6, wrap/2): each node's wrap advert travels with
+// its record and names its key, a peer wraps a domain key to it, and the member
+// opens it; each node's node-local domain is its own.
 
 #include <gtest/gtest.h>
 
@@ -21,6 +21,8 @@
 #include "dagda/store/sealing.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/store.h"
+#include "dannan/crypto/algorithm.h"
+#include "dannan/crypto/openssl/adapters.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 
@@ -40,48 +42,44 @@ std::optional<dannan::membership::NodeRecord> record_of(ClusterNode& observer, c
   return std::nullopt;
 }
 
-TEST(DomainClusterKeys, AWrapAdvertIsVerifiedByAPeerAndADomainKeyWrappedToIt) {
+TEST(DomainClusterKeys, AWrapAdvertReachesAPeerAndADomainKeyIsWrappedToIt) {
   Cluster cluster;
   auto& a = cluster.add("a");
   auto& b = cluster.add("b");
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  // B's advert reaches A with B's record.
+  const auto& suite = cluster.crypto().suite;
+  // B's advert reaches A with B's record, and names B's key.
   ASSERT_TRUE(wait_until([&] {
     const auto record = record_of(a, b.id());
     return record && record->advert(wrap_advert).has_value();
   }));
-  const auto now = a.context().time().unix_ms();
-  const auto b_record = record_of(a, b.id()).value();
-  const auto checked = verify_wrap_advert(b_record, cluster.ca().certificate(), now, a.context().identity().revocations());
-  ASSERT_TRUE(checked.ok) << checked.why;
-  EXPECT_TRUE(checked.issuer_checked);
-  EXPECT_EQ(hex(checked.public_key), hex(b.wrap_key().public_key()));
-  // Another cluster's CA does not vouch for it.
-  const auto stranger = dannan::identity::CertificateAuthority::create("another cluster", now - 60000);
-  EXPECT_FALSE(verify_wrap_advert(b_record, stranger.certificate(), now).ok);
+  const auto read = read_wrap_advert(record_of(a, b.id()).value(), suite);
+  ASSERT_TRUE(read.advert.has_value()) << read.why;
+  EXPECT_TRUE(wrap_key_matches(suite, *read.advert, b.wrap_key().public_key()));
+  EXPECT_FALSE(wrap_key_matches(suite, *read.advert, a.wrap_key().public_key()));
 
-  // A wraps a domain key to B; B opens it with A's advert.
+  // A wraps a domain key to B; B opens it under A's identity key. The identity signer stands in
+  // for the node's until Dannan's identity is on the Suite (its step 2).
+  dannan::crypto::openssl::EvpSigner signer(dannan::crypto::algorithm::ed25519, cluster.crypto().entropy);
+  const auto a_identity = signer.generate();
+  const auto a_public = signer.public_key(a_identity);
+  const WrapSigner sign = [&](std::span<const uint8_t> message) { return signer.sign(a_identity, message); };
   const StorageKey key(dannan::identity::Secret::random(32));
   const auto domain = DomainId::parse("00112233445566778899aabbccddeeff").value();
-  const auto wrapped = wrap(key, domain, a.id(), a.wrap_key(), b.id(), checked.public_key);
+  const auto wrapped = wrap(suite, key, domain, a.id(), sign, b.id(), b.wrap_key().public_key());
   const auto bytes = encode_wrapped_key(wrapped);
-  ASSERT_TRUE(wait_until([&] {
-    const auto record = record_of(b, a.id());
-    return record && record->advert(wrap_advert).has_value();
-  }));
-  const auto a_checked = verify_wrap_advert(record_of(b, a.id()).value(), cluster.ca().certificate(), now);
-  ASSERT_TRUE(a_checked.ok) << a_checked.why;
-  const auto opened = unwrap(decode_wrapped_key(bytes), b.wrap_key(), a_checked.public_key);
+  const auto opened = unwrap(suite, decode_wrapped_key(bytes, suite.kem.id()), b.wrap_key(), a_public);
   EXPECT_EQ(hex(opened.bytes()), hex(key.bytes()));
   // Not for a third node's wrap key.
   auto& c = cluster.add("c");
   c.start();
-  EXPECT_THROW((void)unwrap(wrapped, c.wrap_key(), a_checked.public_key), std::runtime_error);
-  // The keys survive a restart: the same custody, the same advert.
+  EXPECT_THROW((void)unwrap(suite, wrapped, c.wrap_key(), a_public), std::runtime_error);
+  // The keys survive a restart: the same custody, the same key and advert.
   const auto before = hex(b.wrap_key().public_key());
   b.restart();
   EXPECT_EQ(hex(b.wrap_key().public_key()), before);
+  EXPECT_EQ(hex(unwrap(suite, wrapped, b.wrap_key(), a_public).bytes()), hex(key.bytes()));
 }
 
 // A node's node-local domain: its key from its custody, the same each

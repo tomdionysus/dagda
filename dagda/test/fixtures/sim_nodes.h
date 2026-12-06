@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "dagda/node.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/identity/argon2.h"
 #include "dannan/identity/certificate.h"
@@ -365,7 +366,7 @@ class SimStore {
     void build(size_t i, dannan::Node& node) {
       if (stores.size() <= i) stores.resize(i + 1);
       if (options.keeps_backend) std::filesystem::create_directories(paths.at(i) / "data");
-      stores[i] = std::make_unique<dagda::Node>(node.context(), node_options(i), dagda::Node::OpenLater{});
+      stores[i] = std::make_unique<dagda::Node>(node.context(), crypto.suite, node_options(i), dagda::Node::OpenLater{});
     }
 
     void open(size_t i, bool lost) {
@@ -400,6 +401,8 @@ class SimStore {
     dannan::identity::CertificateAuthority ca = authority();
     uint64_t serial = 0;
     std::vector<std::filesystem::path> paths;
+    // The crypto ports every store is given; before the stores, so it outlives them.
+    CryptoRoot crypto;
     std::vector<std::unique_ptr<dagda::Node>> stores;
   };
 

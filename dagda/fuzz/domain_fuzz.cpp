@@ -5,13 +5,11 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-// A domain's bytes from other nodes (domain/wrap.h): a wrapped domain key, decoded
+// A domain's bytes from other nodes (domain/wrap.h, wrap/2): a wrapped domain key, decoded
 // (net::DecodeError) and unwrapped (std::runtime_error), and a node record's wrap
-// advert, decoded and checked, which answers and never throws. And a domain id as
+// advert, read and matched, which answers and never throws. And a domain id as
 // text, which parses to nothing on anything else.
 
-#include <algorithm>
-#include <array>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -21,9 +19,10 @@
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/wrap.h"
 #include "dagda/fuzz/samples.h"
+#include "dannan/crypto/algorithm.h"
+#include "dannan/crypto/openssl/adapters.h"
 #include "dannan/fuzz/fuzz.h"
-#include "dannan/identity/certificate.h"
-#include "dannan/identity/signing.h"
+#include "dannan/identity/secure_memory.h"
 #include "dannan/membership/node_record.h"
 
 namespace dagda::fuzz {
@@ -33,24 +32,25 @@ using dannan::fuzz::Registration;
 using dannan::net::Bytes;
 using dannan::net::DecodeError;
 
-constexpr uint64_t issued_unix_ms = 1'800'000'000'000;
-constexpr uint64_t checked_unix_ms = issued_unix_ms + 60'000;
 constexpr uint8_t advertiser = 3;
 
-domain::WrapKey wrap_key(uint8_t fill) {
-  std::array<uint8_t, 32> seed{};
-  seed.fill(fill);
-  return domain::WrapKey::from_private(dannan::identity::Secret(std::span<const uint8_t>(seed)));
-}
-
-// Two nodes' wrap keys, and a cluster whose CA certified the advertiser: made once,
-// since each is a key generation.
+// The fuzz target's root: the stack's algorithms, two nodes' wrap keys from fixed seeds, and the
+// wrapper's identity key. Made once, since each is a key generation.
 struct WrapFixture {
-  domain::WrapKey wrapper = wrap_key(0x11);
-  domain::WrapKey member = wrap_key(0x22);
-  dannan::identity::CertificateAuthority ca = dannan::identity::CertificateAuthority::create("fuzz", issued_unix_ms);
-  dannan::identity::SigningKey node_key = dannan::identity::SigningKey::generate(dannan::identity::SigningAlgorithm::es256);
-  dannan::identity::Certificate certificate = ca.issue(sample_node(advertiser), node_key.public_key(), 7, issued_unix_ms);
+  dannan::crypto::openssl::SystemEntropy entropy;
+  dannan::crypto::openssl::EvpKem kem{dannan::crypto::algorithm::x25519_ml_kem_768, entropy};
+  dannan::crypto::openssl::EvpHkdf kdf{dannan::crypto::algorithm::sha384};
+  dannan::crypto::openssl::EvpAead aead{dannan::crypto::algorithm::aes_256_gcm};
+  dannan::crypto::openssl::EvpSigner signer{dannan::crypto::algorithm::ed25519, entropy};
+  dannan::crypto::openssl::EvpVerifier verifier{dannan::crypto::algorithm::ed25519};
+  dannan::crypto::openssl::EvpHash hash{dannan::crypto::algorithm::sha384};
+  domain::WrapSuite suite{kem, kdf, aead, entropy, verifier, hash};
+  domain::WrapKey wrapper = key_of(0x11);
+  domain::WrapKey member = key_of(0x22);
+  dannan::identity::Secret identity = signer.generate();
+  Bytes identity_public = signer.public_key(identity);
+
+  domain::WrapKey key_of(uint8_t fill) const { return domain::WrapKey::from_seed(kem, dannan::identity::Secret(Bytes(kem.seed_size(), fill))); }
 };
 
 const WrapFixture& wrap_fixture() {
@@ -63,9 +63,9 @@ const Registration wrapped_key(
     [](std::span<const uint8_t> data) {
       const auto& fixture = wrap_fixture();
       try {
-        const auto wrapped = domain::decode_wrapped_key(data);
+        const auto wrapped = domain::decode_wrapped_key(data, fixture.kem.id());
         try {
-          (void)domain::unwrap(wrapped, fixture.member, fixture.wrapper.public_key());
+          (void)domain::unwrap(fixture.suite, wrapped, fixture.member, fixture.identity_public);
         } catch (const std::runtime_error&) {
         }
       } catch (const DecodeError&) {
@@ -73,33 +73,25 @@ const Registration wrapped_key(
     },
     [] {
       const auto& fixture = wrap_fixture();
-      std::array<uint8_t, 12> nonce{};
-      nonce.fill(9);
-      const auto wrapped = domain::wrap(sample_key(), domain::domain_v1, sample_node(1), fixture.wrapper, sample_node(2), fixture.member.public_key(),
-                                        std::span<const uint8_t, 12>(nonce));
+      const domain::WrapSigner sign = [&](std::span<const uint8_t> message) { return fixture.signer.sign(fixture.identity, message); };
+      const auto wrapped = domain::wrap(fixture.suite, sample_key(), domain::domain_v1, sample_node(1), sign, sample_node(2), fixture.member.public_key());
       return std::vector<Bytes>{domain::encode_wrapped_key(wrapped)};
     });
 
-// The advert as a peer's record carries it, checked with the cluster's CA and without.
+// The advert as a peer's record carries it, read under the root's suite and checked against a key.
 const Registration wrap_advert_record(
     "domain_wrap_advert",
     [](std::span<const uint8_t> data) {
       const auto& fixture = wrap_fixture();
-      (void)domain::decode_wrap_advert(data);
       dannan::membership::NodeRecord peer;
       peer.id = sample_node(advertiser);
       peer.adverts[domain::wrap_advert] = Bytes(data.begin(), data.end());
-      (void)domain::verify_wrap_advert(peer, fixture.ca.certificate(), checked_unix_ms);
-      (void)domain::verify_wrap_advert(peer, std::nullopt, checked_unix_ms);
+      const auto read = domain::read_wrap_advert(peer, fixture.suite);
+      if (read.advert) (void)domain::wrap_key_matches(fixture.suite, *read.advert, fixture.wrapper.public_key());
     },
     [] {
       const auto& fixture = wrap_fixture();
-      domain::WrapAdvert advert;
-      const auto public_key = fixture.wrapper.public_key();
-      std::copy(public_key.begin(), public_key.end(), advert.public_key.begin());
-      advert.signature = fixture.node_key.sign(domain::wrap_advert_message(sample_node(advertiser), public_key));
-      advert.certificate = fixture.certificate.der();
-      return std::vector<Bytes>{domain::encode_wrap_advert(advert)};
+      return std::vector<Bytes>{domain::encode_wrap_advert(domain::wrap_advert_of(fixture.suite, fixture.wrapper))};
     });
 
 const Registration domain_id(
