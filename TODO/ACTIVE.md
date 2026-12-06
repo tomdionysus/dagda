@@ -5,15 +5,14 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
 ## Resume here (2026-12-03, late)
 
 **In progress:**
-- **0.6.1 tagged** (main 833e9ea, the maintainer's ruling; 0.6.0 is never published). Its debs build in hosted CI's
-  deb run 47218294222 (`deb/0.6.1`); when done they go to `../tomcully-apt/incoming/dagda/0.6.1/`, then the
-  coordinator and Manannan are told, naming `libdagda0.6.1`. The maintainer runs `release.sh dagda 0.6.1`.
-- **0.7.0 on develop** (4a0fc67: Dannan 0.14.0, the stack's Boost, `libdagda0.7.0`; Ilmarinen told). Branch gate
-  (neptune, release): 1299 ran, 1228 passed, 71 skipped, after one test fix (Dannan 0.14.0 charges data-lane
-  reassembly to `bulk_frame`). **The matrix, once, running on 4a0fc67** (`/root/dagda-070` on each Pi): ASan+UBSan
-  saturn, TSan jupiter (also checks the SimStore split case main's 0.6.0 tsan job failed), coverage venus, tidy and
-  docs neptune; check passed locally. Fuzz on venus after coverage. Then main, the tag (the maintainer's), and the
-  debs.
+- **0.6.1 tagged** (main 833e9ea; 0.6.0 is never published); its debs are staged in
+  `../tomcully-apt/incoming/dagda/0.6.1/`. Waiting on the maintainer: `release.sh dagda 0.6.1`.
+- **0.7.0 on develop** (4a0fc67: Dannan 0.14.0, the stack's Boost, `libdagda0.7.0`; Ilmarinen repins after its lazy
+  index deploy). **Its matrix passed** (`COMPLETED.md`). Waiting on the maintainer: main and the tag; then
+  `deb/0.7.0`, the debs staged, Ilmarinen, Manannan, Lir and Dannan told.
+- **The IoC audit** (the maintainer's new rule, `~/.claude/CLAUDE.md`, through the coordinator): audit now, no code
+  changes, one short report to the coordinator; fixes after the mission. Dagda's `CLAUDE.md` line "The only process
+  global is the io context" contradicts the rule and goes with the fixes.
 
 **Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0 (above); (3) the lease-bound
 secret for Manannan (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan; (4) "Next" below.
