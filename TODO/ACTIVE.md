@@ -23,7 +23,11 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
   never a Secret) and `Kem::derive(seed)` (the wrap key from custody: 96 bytes for X25519MLKEM768). Waiting on the
   ports on Dannan's develop; Dagda's move is its next minor. The coordinator accepted the order (2026-12-06):
   wrap/2 hybrid, then the advert's ML-DSA-65, then HKDF-SHA384 and HMAC-SHA384. **Item (4), layout v20, is with
-  the maintainer: do not start it until the coordinator relays his answer.** IoC items 2-6, 8 and 9 are fixed in the
+  the maintainer.** His ruling (2026-12-06, relayed): every SHA-256 in Dagda moves to SHA-384 (object ids and
+  content addresses, domain ids, head records and trees, the trie, blind digests, local formats, manifests) as layout
+  v20, with a v19-to-v20 migration built like v18-to-v19; the hash behind Dannan's Hash port, chosen in Node; v18
+  legacy reads unchanged; after items (1)-(3). **The v20 plan goes to the coordinator before any building**
+  (`TODO/2026-12-06-layout-v20.md`). IoC items 2-6, 8 and 9 are fixed in the
   lease-secret step; the rest after the mission.
 - **IoC rule** (`~/.claude/CLAUDE.md`, 2026-12-04): the audit went to the coordinator on 2026-12-06 (12 items,
   largest the file writes in about 25 files; no IoC check test yet, so port Lugh's). Fixes come after the mission, except
