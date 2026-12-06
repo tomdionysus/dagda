@@ -13,8 +13,9 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   without the step. Gate green (neptune 1299/1228/71, hosted run 47611976288). After the tag (main fast-forwards to
   0f97a22): push `deb/0.7.1`, stage the debs, `release.sh -n`, tell Ilmarinen, Manannan, Lir, Dannan.
 - **Read leases right-sized, on develop (905408b), in the next release** (`COMPLETED.md`, 2026-12-06). MemoryOwner
-  split (agreed with Ilmarinen): Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16; Dannan asked
-  to record the ranges.
+  split (agreed with Ilmarinen): Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16. Dannan records the
+  ranges as named constants in `dannan/sched/retained_memory.h` with 0.15.0; on the move to 0.15.0,
+  `object_payload_owner` takes Dannan's constant.
 - **Hole: a CONTROL object written while its node is alone never reaches the others** (Ilmarinen's check 7,
   2026-12-06; waits on the maintainer through the coordinator). `Control::offer` reaches only active nodes and
   records nothing; `retain_control` (`store/distributed_store.cpp:3205-3260`) claims only on nodes active at the
