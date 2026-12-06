@@ -12,12 +12,9 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   go before the write (the write's own push probes the same message). Proved on jupiter: 5/5 with a 3 s pause, fails
   without the step. Gate green (neptune 1299/1228/71, hosted run 47611976288). After the tag (main fast-forwards to
   0f97a22): push `deb/0.7.1`, stage the debs, `release.sh -n`, tell Ilmarinen, Manannan, Lir, Dannan.
-- **Read leases are extent-sized** (Ilmarinen, 2026-12-06; every hosted system that keeps an `ObjectBuffer`).
-  `DistributedStore::read` (`store/distributed_store.cpp:2447-2478`) holds `read_memory`'s `extent_size` lease (16 MiB)
-  on the buffer for a local or cache hit whatever the object's size. Fix, test first, in the next release after
-  0.7.1: once the size is known, `reserve` a payload-sized lease and drop the extent lease (Dannan's Lease has no
-  shrink); check the remote path's charge too. Ilmarinen copies and drops meanwhile; tell it when it lands. MemoryOwner split (agreed with Ilmarinen):
-  Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16; Dannan asked to record the ranges.
+- **Read leases right-sized, on develop (905408b), in the next release** (`COMPLETED.md`, 2026-12-06). MemoryOwner
+  split (agreed with Ilmarinen): Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16; Dannan asked
+  to record the ranges.
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
   `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
@@ -30,8 +27,7 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission. Dagda's `CLAUDE.md` line
   "The only process global is the io context" goes with the fixes.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.1 to the tag and its debs; (3) the read-lease fix;
-then the crypto steps once Dannan's adapters land, then v20; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.1 to the tag and its debs; (3) the crypto steps once Dannan's adapters land, then v20; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
 hybrid KEM from the start); (5) "Next" below.
 
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
