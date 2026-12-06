@@ -40,6 +40,13 @@ owed copies, which nothing blocks, released as 0.8.0 on Dannan 0.14.0 with the r
 boundary, released as 0.9.0 on Dannan 0.15.0; (5) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
 hybrid KEM from the start); (6) "Next" below.
 
+**Skips are a finding (2026-12-06, the coordinator asked):** the 71 skips are 68 Macha-fixture cases
+(`DAGDA_MACHA_FIXTURES`, the 30 MB set only this Mac has) and 3 permission-fault cases that skip as root (NodeSeams x2,
+StoreRepair x1). All pass when allowed: 131 of 131 in the fixture suites on neptune with the set copied over, and the 3
+as nobody in a private mount namespace (`unshare -m`, tmpfs over /root so the compiled-in test-tmp is reachable). The
+Pi gate from 0.8.0's matrix on copies the set and runs the 3 unprivileged, so its count has no skips. Later (IoC): the
+3 fail through the file-system port's fake, not chmod.
+
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
 branches `patch-0.7.1` (in tag 0.7.1), `feature/owed-copies` (7ebf5dd), `feature/convergence-bound` and
 `feature/stalled-heal` (c566cb3, 34dc3a9) are landed; `patch-0.6.1` is already gone. Deleting them was refused by
