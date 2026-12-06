@@ -354,7 +354,6 @@ class SimStore {
     NodeOptions node_options(size_t i) {
       NodeOptions out;
       out.state = paths.at(i) / "dagda";
-      out.key = known_answer_key();
       if (options.keeps_backend) out.pool.backends.push_back({out.state.parent_path() / "data", options.limit, 0});
       out.heads = true;
       out.maintenance.automatic = options.maintenance;
@@ -366,7 +365,7 @@ class SimStore {
     void build(size_t i, dannan::Node& node) {
       if (stores.size() <= i) stores.resize(i + 1);
       if (options.keeps_backend) std::filesystem::create_directories(paths.at(i) / "data");
-      stores[i] = std::make_unique<dagda::Node>(node.context(), crypto.suite, node_options(i), dagda::Node::OpenLater{});
+      stores[i] = std::make_unique<dagda::Node>(node.context(), crypto.suite, known_answer_key(), node_options(i), dagda::Node::OpenLater{});
     }
 
     void open(size_t i, bool lost) {

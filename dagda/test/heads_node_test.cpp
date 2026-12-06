@@ -505,7 +505,7 @@ TEST(NodeHeads, ARestartReplaysThroughTheControlStoreAndTheSeedRecovers) {
   const auto seed_file = a.options().cache.path / "metadata" / (dannan::encoding::hex(id.bytes) + ".meta");
   EXPECT_TRUE(std::filesystem::exists(seed_file));
   // Each commit that moves the committed record is remembered as it happens.
-  heads::CacheSeed seed(a.cache(), a.dagda_node().options().key, a.dagda_node().options().domain.id, test::neutral_seed_magic, test::quiet_logger());
+  heads::CacheSeed seed(a.cache(), test::known_answer_key(), a.dagda_node().options().domain.id, test::neutral_seed_magic, test::quiet_logger());
   const auto remembered = seed.load(id);
   ASSERT_TRUE(remembered);
   EXPECT_EQ(remembered->hash, head.hash);

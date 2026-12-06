@@ -13,7 +13,6 @@
 #include <string_view>
 
 #include "dannan/context.h"
-#include "dannan/identity/cluster_key.h"
 #include "dannan/identity/key_custody.h"
 #include "dannan/identity/secure_memory.h"
 
@@ -21,9 +20,15 @@ namespace dagda::domain {
 
 // Domain v1 is Macha's one domain, every node a member (requirement D1). Its
 // storage key is derived exactly as Macha derives it, so Macha's objects open
-// under it once their tags are migrated: HKDF-SHA256 over the cluster master
+// under it once their tags are migrated: HKDF-SHA256 over the v1 cluster master
 // (the SHA-256 of the cluster key file, trailing CR and LF removed), no salt,
-// this label.
+// this label, 32 bytes. Only the composition root makes it, from the key file
+// loaded as version 1 (SHA-256 and HKDF-SHA256, dannan::identity::cluster_key_v1):
+//
+//   StorageKey(v1.derive(storage_key_label_v1, 32))
+//
+// The v2 key (SHA-384) would give another key and the store could not open its
+// data, so nothing here takes a ClusterKey.
 inline constexpr std::string_view storage_key_label_v1 = "macha/storage/v1";
 
 // A node's node-local key (requirement D4) is derived from its key custody
@@ -38,10 +43,6 @@ inline constexpr std::string_view node_local_label = "dagda/node-local/1";
 // Move-only; read-only once made, so any thread may read it.
 class StorageKey {
  public:
-  // Domain v1's key from the cluster key. Throws std::runtime_error if the
-  // secure pages cannot be mapped. Waits on nothing.
-  static StorageKey derive_v1(const dannan::identity::ClusterKey& cluster);
-
   // This node's node-local key, from its custody; nothing on a node without
   // custody (it is reported absent, never made up). Waits on nothing.
   static std::optional<StorageKey> derive_node_local(const dannan::Identity& identity);

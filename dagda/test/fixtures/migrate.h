@@ -41,6 +41,7 @@
 #include "dagda/store/sealing.h"
 #include "dagda/store/state_layout.h"
 #include "dagda/store/storage_pool.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/legacy_v18.h"
 #include "dagda/test/fixtures/store.h"
@@ -134,9 +135,10 @@ inline dannan::identity::KeySource custody_source() {
       dannan::identity::Argon2Costs{1024, 1, 1});
 }
 
-inline dannan::identity::ClusterKey cluster_key_from(const std::filesystem::path& file, std::string_view contents = cluster_key_text) {
+// Writes a cluster key file and gives domain v1's storage key from it, as a root makes it.
+inline std::shared_ptr<const domain::StorageKey> cluster_key_from(const std::filesystem::path& file, std::string_view contents = cluster_key_text) {
   std::ofstream(file, std::ios::binary) << contents;
-  return dannan::identity::load_cluster_key(file);
+  return shared_storage_key_v1(file);
 }
 
 // A v18 state built from the known answers and more: a backend with loose
@@ -237,14 +239,15 @@ struct V18State {
     ledger.seed([ids] { return ids; });
   }
 
-  dannan::identity::ClusterKey cluster() const { return dannan::identity::load_cluster_key(cluster_key_file); }
+  // Domain v1's storage key from the cluster key file as it is now.
+  std::shared_ptr<const domain::StorageKey> file_key() const { return shared_storage_key_v1(cluster_key_file); }
   dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source()); }
   std::shared_ptr<const domain::StorageKey> node_local() const {
     return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody()));
   }
   MigrationReport migrate(MigrationOptions options = {}) const {
     options.cache = cache;
-    return migrate::migrate_state(state, {backend}, cluster(), custody(), options);
+    return migrate::migrate_state(state, {backend}, file_key(), custody(), options);
   }
   // Every file under the node, digested.
   std::map<std::filesystem::path, std::string> digest() const { return legacy::tree_digest(root); }

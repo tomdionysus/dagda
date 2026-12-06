@@ -57,7 +57,11 @@
 #include <thread>
 #include <vector>
 
+#include "dannan/crypto/algorithm.h"
+#include "dannan/crypto/openssl/adapters.h"
+#include "dannan/identity/cluster_key.h"
 #include "dannan/node.h"
+#include "dannan/storage/file_system.h"
 
 namespace {
 
@@ -277,7 +281,11 @@ struct Running {
     std::filesystem::create_directories(options.state / "dannan");
     dannan::NodeConfig config;
     config.state_path = options.state / "dannan";
-    config.key = dannan::identity::load_cluster_key(options.key);
+    // The cluster key as Dannan's root loads it: version 2, SHA-384 and HKDF-SHA384.
+    const dannan::crypto::openssl::EvpHash sha384(dannan::crypto::algorithm::sha384);
+    config.key = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), options.key, sha384,
+                                                    std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha384),
+                                                    dannan::identity::cluster_key_v2);
     config.listen_host = "127.0.0.1";
     config.advertise_host = "127.0.0.1";
     config.port = options.port;

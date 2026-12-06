@@ -216,14 +216,15 @@ struct MigrationOptions {
 
 // Migrates the node's state directory and its DATA backends in place, as
 // described above: the backends' objects, the control store's and the
-// cache's, then every ledger under `state`, then the markers. `cluster`
-// gives domain v1's key (StorageKey::derive_v1); `custody` the node-local
+// cache's, then every ledger under `state`, then the markers. `domain_key`
+// is domain v1's key (StorageKey::v1, from the v1 cluster key); `custody` the node-local
 // key (StorageKey::derive_node_local). Takes every store's lock, so a
 // running node is refused. Throws MigrationRefused as described above, and
 // std::runtime_error for a device that failed. Waits on the devices; single
 // owner.
 MigrationReport migrate_state(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                              const dannan::identity::ClusterKey& cluster, const dannan::identity::KeyCustody& custody, const MigrationOptions& options = {});
+                              std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                              const MigrationOptions& options = {});
 
 // The way back, so a node can return to Macha 0.92.x: the same derivation and
 // order the other way (v19 tags to v18, ledgers to the domain key, sightings to
@@ -236,7 +237,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
 // so a crash can only be finished by running it again. Waits on the devices;
 // single owner.
 MigrationReport migrate_state_back(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                                   const dannan::identity::ClusterKey& cluster, const dannan::identity::KeyCustody& custody,
+                                   std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
                                    const MigrationOptions& options = {});
 
 // Under the state while a run that moves records from their headers is under way: where

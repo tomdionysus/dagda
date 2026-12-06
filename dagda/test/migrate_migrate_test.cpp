@@ -427,7 +427,7 @@ TEST(MigrateBack, ThereAndBackLeavesTheObjectsAndMarkersAsTheyWere) {
   EXPECT_NE(store_files(), before);
   MigrationOptions options;
   options.cache = v18.cache;
-  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options);
+  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
   EXPECT_TRUE(report.reverse);
   EXPECT_EQ(report.loose_migrated, 8u);
   EXPECT_EQ(report.pack_records_migrated, 5u);
@@ -437,7 +437,7 @@ TEST(MigrateBack, ThereAndBackLeavesTheObjectsAndMarkersAsTheyWere) {
   EXPECT_EQ(store_files(), before);
   EXPECT_EQ(hex(legacy::read_file(loose_path(v18.backend / "objects", v18.known))), loose_v18_hex);
   // Done already: every record looked at, nothing moved.
-  const auto again = migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options);
+  const auto again = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
   EXPECT_EQ(again.loose_migrated + again.pack_records_migrated + again.ledgers_migrated + again.markers_rewritten, 0u);
   EXPECT_EQ(again.loose_already, 8u);
   EXPECT_EQ(store_files(), before);
@@ -468,7 +468,7 @@ TEST(MigrateBack, ARunThatStoppedIsFinishedByASecondRun) {
     EXPECT_EQ(read_text(v18.state / "storage-layout"), "dagda-state-layout-going-forward\n");
     MigrationOptions back;
     back.cache = v18.cache;
-    const auto report = migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), back);
+    const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), back);
     EXPECT_EQ(report.loose_migrated, 3u);
     EXPECT_EQ(report.loose_already, 5u);
     EXPECT_EQ(read_text(v18.backend / ".macha.backend"), backend_marker);
@@ -485,10 +485,10 @@ TEST(MigrateBack, ARunThatStoppedIsFinishedByASecondRun) {
     MigrationOptions options;
     options.cache = v18.cache;
     options.after_step = stopping_after(3, seen);
-    EXPECT_THROW((void)migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options), Stop);
+    EXPECT_THROW((void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options), Stop);
     EXPECT_NE(read_text(v18.state / "storage-layout"), "macha-state-layout-v18\n");
     options.after_step = {};
-    const auto report = migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options);
+    const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
     EXPECT_EQ(report.loose_already, 3u);
     EXPECT_EQ(report.loose_migrated, 5u);
     EXPECT_EQ(read_text(v18.state / "storage-layout"), "macha-state-layout-v18\n");
@@ -510,7 +510,7 @@ TEST(MigrateState, ALooseObjectKeepsItsTouchedTime) {
   EXPECT_EQ(std::filesystem::last_write_time(file), long_ago);
   MigrationOptions options;
   options.cache = v18.cache;
-  (void)migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options);
+  (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
   EXPECT_EQ(std::filesystem::last_write_time(file), long_ago);
 }
 
@@ -535,14 +535,14 @@ TEST(MigrateBack, RefusalsAndADryRunWriteNothing) {
   refused([&] { (void)migrate_state_back(v18.state, {v18.backend}, wrong, v18.custody(), options); }, "wrong cluster key");
   auto other = options;
   other.node = filled(0x01);
-  refused([&] { (void)migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), other); }, "belongs to node");
+  refused([&] { (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), other); }, "belongs to node");
   {
     store::StorageLock held(v18.backend);
-    refused([&] { (void)migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options); }, "is in use");
+    refused([&] { (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options); }, "is in use");
   }
   auto dry = options;
   dry.dry_run = true;
-  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.cluster(), v18.custody(), dry);
+  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), dry);
   EXPECT_EQ(report.loose_migrated, 8u);
   EXPECT_EQ(report.bytes_written, 0u);
   EXPECT_EQ(v18.digest(), before);
@@ -596,18 +596,18 @@ TEST(MigrateState, AWrongKeyAndAnUnrecognisedDiskAreRefusedBeforeAnyWrite) {
   EXPECT_NE(why.find("wrong cluster key"), std::string::npos) << why;
   EXPECT_NE(why.find("opens none of the first 8 records"), std::string::npos) << why;
 
-  why = refused([&] { migrate_state(v18.state, {v18.backend, scratch / "nowhere"}, v18.cluster(), v18.custody(), options); });
+  why = refused([&] { migrate_state(v18.state, {v18.backend, scratch / "nowhere"}, v18.file_key(), v18.custody(), options); });
   EXPECT_NE(why.find("nowhere"), std::string::npos) << why;
   const auto unmarked = scratch / "unmarked";
   std::filesystem::create_directories(unmarked);
-  why = refused([&] { migrate_state(v18.state, {v18.backend, unmarked}, v18.cluster(), v18.custody(), options); });
+  why = refused([&] { migrate_state(v18.state, {v18.backend, unmarked}, v18.file_key(), v18.custody(), options); });
   EXPECT_NE(why.find("has no .macha.backend marker"), std::string::npos) << why;
-  why = refused([&] { migrate_state(scratch / "no-state", {v18.backend}, v18.cluster(), v18.custody(), options); });
+  why = refused([&] { migrate_state(scratch / "no-state", {v18.backend}, v18.file_key(), v18.custody(), options); });
   EXPECT_NE(why.find("not a directory"), std::string::npos) << why;
   {
     // In use: the backend's lock held, as a running node holds it.
     store::StorageLock held(v18.backend);
-    why = refused([&] { migrate_state(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options); });
+    why = refused([&] { migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options); });
     EXPECT_NE(why.find("is in use"), std::string::npos) << why;
   }
   // Other states: no marker, another layout, another domain's v19.
@@ -616,12 +616,12 @@ TEST(MigrateState, AWrongKeyAndAnUnrecognisedDiskAreRefusedBeforeAnyWrite) {
     const auto other = scratch / "other-state";
     std::filesystem::create_directories(other);
     std::ofstream(other / "storage-layout", std::ios::binary) << text;
-    why = refused([&] { migrate_state(other, {}, v18.cluster(), v18.custody(), {}); });
+    why = refused([&] { migrate_state(other, {}, v18.file_key(), v18.custody(), {}); });
     EXPECT_NE(why.find(expect), std::string::npos) << why;
     std::filesystem::remove_all(other);
   }
   std::filesystem::create_directories(scratch / "bare");
-  why = refused([&] { migrate_state(scratch / "bare", {}, v18.cluster(), v18.custody(), {}); });
+  why = refused([&] { migrate_state(scratch / "bare", {}, v18.file_key(), v18.custody(), {}); });
   EXPECT_NE(why.find("no storage-layout marker"), std::string::npos) << why;
   EXPECT_EQ(read_text(v18.state / "storage-layout"), "macha-state-layout-v18\n");
 }
@@ -680,7 +680,7 @@ TEST(MigrateState, ACrashMidWayLeavesADiskASecondRunFinishes) {
       options.after_step = [](const MigrationReport& so_far) {
         if (so_far.loose_migrated + so_far.pack_records_migrated >= 3) test::child_exit(0);
       };
-      (void)migrate_state(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options);
+      (void)migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
       test::child_exit(21);
     } catch (...) {
       test::child_exit(22);
@@ -738,7 +738,7 @@ TEST(MigrateState, ACrashBetweenLedgersIsResumed) {
       options.after_step = [](const MigrationReport& so_far) {
         if (so_far.ledgers_migrated >= 3) test::child_exit(0);
       };
-      (void)migrate_state(v18.state, {v18.backend}, v18.cluster(), v18.custody(), options);
+      (void)migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
       test::child_exit(21);
     } catch (...) {
       test::child_exit(22);

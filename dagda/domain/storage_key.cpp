@@ -14,11 +14,6 @@
 
 namespace dagda::domain {
 
-StorageKey StorageKey::derive_v1(const dannan::identity::ClusterKey& cluster) {
-  const std::span label(reinterpret_cast<const uint8_t*>(storage_key_label_v1.data()), storage_key_label_v1.size());
-  return StorageKey(dannan::identity::hkdf_sha256_secret(cluster.master, {}, label));
-}
-
 std::optional<StorageKey> StorageKey::derive_node_local(const dannan::Identity& identity) {
   if (!identity.has_custody()) return std::nullopt;
   return StorageKey(identity.derive_local(node_local_label));

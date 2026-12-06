@@ -7,9 +7,15 @@
 
 #pragma once
 
+#include <filesystem>
+#include <memory>
+
+#include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
+#include "dannan/identity/cluster_key.h"
+#include "dannan/storage/file_system.h"
 
 namespace dagda::test {
 
@@ -30,5 +36,31 @@ struct CryptoRoot {
   CryptoRoot(const CryptoRoot&) = delete;
   CryptoRoot& operator=(const CryptoRoot&) = delete;
 };
+
+// The cluster key file at `path` as a root loads it for Dannan: version 2 (SHA-384, HKDF-SHA384).
+inline dannan::identity::ClusterKey load_cluster_key(const std::filesystem::path& path) {
+  const dannan::crypto::openssl::EvpHash hash(dannan::crypto::algorithm::sha384);
+  return dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), path, hash,
+                                            std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha384),
+                                            dannan::identity::cluster_key_v2);
+}
+
+// The same file loaded as version 1 (SHA-256, HKDF-SHA256), 0.14's and Macha's.
+inline dannan::identity::ClusterKey load_cluster_key_v1(const std::filesystem::path& path) {
+  const dannan::crypto::openssl::EvpHash hash(dannan::crypto::algorithm::sha256);
+  return dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), path, hash,
+                                            std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
+                                            dannan::identity::cluster_key_v1);
+}
+
+// Domain v1's storage key from the file, as a root makes it: loaded as version 1, then derived
+// under storage_key_label_v1.
+inline domain::StorageKey storage_key_v1(const std::filesystem::path& path) {
+  return domain::StorageKey(load_cluster_key_v1(path).derive(domain::storage_key_label_v1, 32));
+}
+
+inline std::shared_ptr<const domain::StorageKey> shared_storage_key_v1(const std::filesystem::path& path) {
+  return std::make_shared<const domain::StorageKey>(storage_key_v1(path));
+}
 
 }  // namespace dagda::test

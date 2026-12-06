@@ -85,11 +85,18 @@ crypto::openssl::EvpVerifier verifier(crypto::algorithm::ed25519);  // the node 
 crypto::openssl::EvpHash hash(crypto::algorithm::sha384);
 const dagda::domain::WrapSuite wrap{kem, kdf, aead, entropy, verifier, hash};
 
+// Domain v1's storage key: the cluster key file loaded as version 1 (SHA-256, HKDF-SHA256),
+// beside the version 2 key Dannan takes, so data sealed under it still opens.
+crypto::openssl::EvpHash sha256(crypto::algorithm::sha256);
+const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), key_path, sha256,
+                                                   std::make_shared<const crypto::openssl::EvpHkdf>(crypto::algorithm::sha256),
+                                                   dannan::identity::cluster_key_v1);
+auto storage_key = std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
+
 dagda::NodeOptions options;
 options.state = state_path / "dagda";
-options.key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_v1(cluster_key));
 options.pool.backends.push_back({data_path, limit_bytes, reserve_bytes});
-dagda::Node node(dannan_node.context(), wrap, options);  // registers Dagda's message types
+dagda::Node node(dannan_node.context(), wrap, storage_key, options);  // registers Dagda's message types
 dannan_node.start();
 // node.wrap_keys().fetch(peer, ...) asks a peer for the key its dagda.wrap advert names, checks it against
 // the advert's digest and keeps it; a domain key is wrapped to that key.

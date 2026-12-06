@@ -711,7 +711,7 @@ void remove_temporaries(const std::filesystem::path& state, const std::vector<st
 // metadata alone. From the first write to the last the marker says so, which
 // Macha and the store both refuse; a second run finishes from it without reading
 // the disks again.
-void migrate_heads_alone(const std::filesystem::path& state, const std::filesystem::path& layout_marker, const dannan::identity::ClusterKey& cluster,
+void migrate_heads_alone(const std::filesystem::path& state, const std::filesystem::path& layout_marker, std::shared_ptr<const domain::StorageKey> domain_key,
                          const dannan::identity::KeyCustody& custody, const MigrationOptions& options, MigrationReport& report) {
   std::vector<std::unique_ptr<store::StorageLock>> locks;
   const auto lock = [&](const std::filesystem::path& root) {
@@ -724,7 +724,6 @@ void migrate_heads_alone(const std::filesystem::path& state, const std::filesyst
   std::error_code ec;
   lock(state);
   if (!options.cache.empty() && std::filesystem::is_directory(options.cache, ec)) lock(options.cache);
-  const auto domain_key = domain::StorageKey::derive_v1(cluster);
   const auto node_local = domain::StorageKey::derive_node_local(custody);
   {
     MigrationOptions quiet = options;
@@ -732,12 +731,12 @@ void migrate_heads_alone(const std::filesystem::path& state, const std::filesyst
     quiet.after_step = {};
     quiet.say = {};
     MigrationReport scratch;
-    migrate_heads_metadata(state, domain_key, node_local, quiet, scratch, true);
+    migrate_heads_metadata(state, *domain_key, node_local, quiet, scratch, true);
   }
   say(options, "state " + state.string() + ": nothing refused");
   remove_temporaries(state, {}, options);
   if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, std::string(store::state_layout_going_forward_heads) + "\n");
-  migrate_heads_metadata(state, domain_key, node_local, options, report, false);
+  migrate_heads_metadata(state, *domain_key, node_local, options, report, false);
   if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, store::state_layout_marker(store::SealingScheme::v19(domain::domain_v1)) + "\n");
   ++report.markers_rewritten;
   say(options, "marker " + layout_marker.string());
@@ -1065,7 +1064,8 @@ std::string MigrationReport::summary() const {
 }
 
 MigrationReport migrate_state(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                              const dannan::identity::ClusterKey& cluster, const dannan::identity::KeyCustody& custody, const MigrationOptions& options) {
+                              std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                              const MigrationOptions& options) {
   MigrationReport report;
   report.dry_run = options.dry_run;
   const store::SealingScheme to = store::SealingScheme::v19(domain::domain_v1);
@@ -1088,7 +1088,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
     // The metadata's pass, which the later stage asks for and a stopped one
     // finishes whatever it is asked.
     if (heads_stopped || (options.heads && heads_metadata_pending(state, options.cache, options.space_name))) {
-      migrate_heads_alone(state, layout_marker, cluster, custody, options, report);
+      migrate_heads_alone(state, layout_marker, domain_key, custody, options, report);
       say(options, report.summary());
       return report;
     }
@@ -1145,7 +1145,6 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   if (have_control) lock(control);
   if (have_cache) lock(options.cache);
 
-  const auto domain_key = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(cluster));
   const auto node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody));
 
   // Every refusal before the first write: the node id, the key, what the
@@ -1271,14 +1270,14 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
 }
 
 MigrationReport migrate_state_back(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                                   const dannan::identity::ClusterKey& cluster, const dannan::identity::KeyCustody& custody, const MigrationOptions& given) {
+                                   std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                                   const MigrationOptions& given) {
   MigrationOptions options = given;
   options.reverse = true;
   MigrationReport report;
   report.dry_run = options.dry_run;
   report.reverse = true;
   const store::SealingScheme v19 = store::SealingScheme::v19(domain::domain_v1);
-  const auto domain_key = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(cluster));
   const auto node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody));
 
   std::error_code ec;
