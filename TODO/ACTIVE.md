@@ -9,13 +9,14 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   CONTROL owed copies (contract 8, 987035d) and the read-lease fix (905408b), on Dannan 0.14.0. The Pi steps run with
   Macha's fixtures copied over (`DAGDA_MACHA_FIXTURES`, the set from `../macha/build/macha-fixtures` less
   `state-macnessa`; neptune holds a copy at `/root/macha-fixtures-check`) so `tools/ci.sh` fails on any skip, and run
-  the 3 permission cases as nobody (626f74e). The new `unprivileged()` path is being proven by the Release step on jupiter. Then
+  the 3 permission cases as nobody (626f74e). Release passed on jupiter (1303 ran, 1300 passed, the 3 permission
+  cases skipped as root and then passed unprivileged; 9 DISABLED); ASan+UBSan is running there. Then
   the result to the coordinator; the tag is the maintainer's. Ilmarinen's check 7 runs against develop.
 - **P0, post-quantum crypto: wrap/2** on `feature/wrap2` (pushed, 9adc7d9, rebased on develop 3b26d71), design
   `TODO/2026-12-06-wrap2.md`, against Dannan `feature/crypto-ports` (f90b703, fakes fa4c75f). Committed: the hybrid
   wrap, `domain::WrapSuite` by Node's constructor, `test::CryptoRoot`, the advert by digest, the fuzz target, README
   and CHANGELOG ("Next minor"). Built on venus against that branch: 1305 tests, 1233 passed, 71 skipped (no
-  fixture set there), 1 failed, the flake below, now fixed. Next: the key-fetch request (key and certificate over
+  fixture set there), 1 failed, the flake below, now fixed. In hand: the key-fetch request (key and certificate over
   Dannan's per-node path, checked by `wrap_key_matches`), which Manannan's lease secret uses; then the advert on
   ML-DSA-65 (after Dannan's identity step 2), then layout v20 as contract 9 (`TODO/2026-12-06-layout-v20.md`).
   Released as 0.9.0 on Dannan 0.15.0.
