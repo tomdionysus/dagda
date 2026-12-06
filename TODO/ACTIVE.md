@@ -9,13 +9,16 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   CONTROL owed copies (contract 8, 987035d) and the read-lease fix (905408b), on Dannan 0.14.0. The Pi steps run with
   Macha's fixtures copied over (`DAGDA_MACHA_FIXTURES`, the set from `../macha/build/macha-fixtures` less
   `state-macnessa`; neptune holds a copy at `/root/macha-fixtures-check`) so `tools/ci.sh` fails on any skip, and run
-  the 3 permission cases as nobody (626f74e). The new `unprivileged()` path is unproven on a Pi until this run. Then
+  the 3 permission cases as nobody (626f74e). The new `unprivileged()` path is being proven by the Release step on jupiter. Then
   the result to the coordinator; the tag is the maintainer's. Ilmarinen's check 7 runs against develop.
-- **P0, post-quantum crypto: wrap/2** on `feature/wrap2` (off develop, nothing on it yet), design
-  `TODO/2026-12-06-wrap2.md`, test first, against Dannan `feature/crypto-ports` (99c17eb, which has the KEM and
-  signer adapters f90b703; copies of the headers in `build/dannan-*.txt`). Needs a Dannan build of that branch on a
-  Pi as the prefix. Then the advert on ML-DSA-65 (after Dannan's identity step 2), then layout v20 as contract 9
-  (`TODO/2026-12-06-layout-v20.md`). Released as 0.9.0 on Dannan 0.15.0. Milestones to the coordinator.
+- **P0, post-quantum crypto: wrap/2** on `feature/wrap2` (off develop), design `TODO/2026-12-06-wrap2.md`, against
+  Dannan `feature/crypto-ports` (99c17eb; header copies in `build/dannan-*.txt`). Written, uncommitted, not yet
+  compiled: `dagda/domain/wrap.{h,cpp}` (WrapSuite of port references; advert = KEM id + hash id + SHA-384 digest,
+  key fetched from the node) and `dagda/test/domain_wrap_test.cpp`. Still to move: `domain_cluster_keys_test`,
+  `fuzz/domain_fuzz`, `node.{h,cpp}` (Node takes the WrapSuite by constructor; Dannan's step (4) commit gives Node
+  its Ports), `test/fixtures/cluster.h`, `node_seams_test`; then the key-fetch request over Dannan's per-node path.
+  Needs a Dannan build of that branch on a Pi as the prefix. Then the advert on ML-DSA-65 (after Dannan's identity
+  step 2), then layout v20 as contract 9 (`TODO/2026-12-06-layout-v20.md`). Released as 0.9.0 on Dannan 0.15.0.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; no IoC check test yet, port
   Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission, with the 3 permission
   cases moved onto the file-system port's fake. Dagda's `CLAUDE.md` line "The only process global is the io
@@ -247,6 +250,13 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   like v18-to-v19; the hash behind Dannan's Hash port, chosen in Node; Macha v18 reads stay SHA-256; after the wrap,
   the advert signature and HKDF/HMAC. The plan goes to the coordinator before any building. Why: P0's 256-bit
   strength, and every Dagda store in the stack moves.
+- **The wrap advert names the key by digest; peers fetch the key from the node** (settled with Dannan): `dagda.wrap`
+  is the KEM id, the hash id and the SHA-384 digest, unsigned; the key and certificate come over Dannan's per-node
+  request path, whose handshake authenticates the node, checked against the digest. Why: a record caps an advert at
+  1024 bytes, the hybrid key alone is 1216, a record is not signed by its node, and about 7 KB in every record would
+  cost every hosted system. The wrap record keeps its signature, since it travels through the store.
+- **Node takes its crypto ports by constructor** (Dannan): a `WrapSuite` of references, filled by the root from the
+  Suite it gives Dannan; no `Context::crypto()`. Why: a Context that hands out the Suite is a service locator.
 - **The IoC rule**, audited now and fixed after the mission, except where a step rewrites the code (the lease-secret
   step takes items 2-6, 8 and 9). Why: the maintainer's order, "audit now, fix after".
 
