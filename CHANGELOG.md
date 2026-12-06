@@ -32,6 +32,14 @@ Fixed:
   `DistributedStore.KeptBuffersOfSmallObjectsHoldTheirSizeNotAnExtent`, and
   `AReadHoldsItsClassMemoryUntilTheLastReaderLetsGo` now expects the buffer's size.
 
+Testing:
+
+- **The gate of record skips nothing.** Earlier gates on the build machines reported 71 skips: 68 cases that read Macha's
+  real state, whose fixtures were not there, and 3 that fault a directory through its permissions, which root
+  ignores. All 71 pass when they can run. `tools/ci.sh` now fails a step run with `DAGDA_MACHA_FIXTURES` that skips
+  any case, and runs the 3 permission cases again as `nobody` when the suite ran as root, in GitHub CI as well.
+  GitHub CI never gets Macha's fixtures, so those cases still skip there.
+
 ## 0.7.1: the stop test no longer races maintenance's backoff
 
 On Dannan 0.14.x. Contract version 7, unchanged. The library's package is `libdagda0.7.1`. 0.7.0 with one test
