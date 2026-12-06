@@ -23,9 +23,10 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   storage key's HKDF folded into v20; two phases, prepare online then cut offline, or a fresh cluster; contract 8
   with the frozen floor raised; which ids Manannan and Ilmarinen keep in their own data). Answered (2026-12-06):
   the storage key's HKDF folds into v20, yes; contract 8 with the floor raised, yes; two phases or a fresh cluster
-  with re-ingest waits on Ilmarinen's and Manannan's answers, then the maintainer (Ilmarinen's data is mostly GitHub
-  copies, so re-ingest may win). **Build nothing for v20 until then.** Dannan is asked for a `Hash384` value type
-  (rule 3). Meanwhile: crypto items 1, 2, 4 and 5 (the coordinator's numbering of the inventory) on Dannan's ports.
+  with re-ingest: the maintainer ruled "Migrate in place", so the plan's two phases stand, with
+  `Objects::migrated_id(old)` offered in the prepare phase for Ilmarinen and Manannan to rewrite their own ids. Dannan
+  adds `identity::Hash384` in 0.15.0 (it will send the commit). **Order: crypto items 1, 2, 4 and 5 of the inventory
+  first (the wrap, its advert signature, HKDF, the backend key check), then v20.** Milestones to the coordinator.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; largest the direct file writes in
   about 25 files; no IoC check test yet, port Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step, which
   rewrites those files; the rest after the mission. Dagda's `CLAUDE.md` line "The only process global is the io
@@ -216,6 +217,9 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   the root, classical kept as adapters and RSA never selected; ML-KEM, ML-DSA, SLH-DSA where it fits, hybrids where a
   protocol defines one, 256-bit symmetric; OpenSSL 3.5 provides, nothing hand-rolled. Dannan owns the ports; Dagda
   consumes them. Why: the maintainer's directive, which cannot be countermanded.
+- **v20 migrates in place** (the maintainer, "Migrate in place"): prepare online in a last v19 minor, cut offline
+  at Dannan 0.15.0's restart; the storage key's HKDF folds into v20; contract 8 with the frozen floor raised;
+  hosted systems rewrite their stored ids through `Objects::migrated_id`. Why: Ilmarinen's live data, one rewrite.
 - **Every SHA-256 in Dagda moves to SHA-384 as layout v20** (object ids and content addresses, domain ids, head
   records and trees, the trie, blind digests, local formats, migration manifests), with a v19-to-v20 migration built
   like v18-to-v19; the hash behind Dannan's Hash port, chosen in Node; Macha v18 reads stay SHA-256; after the wrap,
