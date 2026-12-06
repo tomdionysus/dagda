@@ -30,7 +30,9 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   AES-256-GCM, the record signed by the wrapper's identity key) and the advert on ML-DSA-65, on Dannan's ports; then
   v20**, which also takes the backend key check (item 5, folded). Consumer ids: rewritten after the cut through a kept
   map (the plan, "Consumer ids"). Milestones to the coordinator. wrap/2's design is sketched; it compiles once
-  Dannan's adapters land.
+  Dannan's KEM and signer adapters land. On feature/crypto-ports now: `identity::Digest48` (992babd,
+  `dannan/identity/crypto.h`) and the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm
+  ids by named constant only (the hash ids moved to 0xF02x).
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; largest the direct file writes in
   about 25 files; no IoC check test yet, port Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step, which
   rewrites those files; the rest after the mission. Dagda's `CLAUDE.md` line "The only process global is the io
