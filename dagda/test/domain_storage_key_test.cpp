@@ -68,6 +68,17 @@ TEST(DomainStorageKey, AVersionTwoKeyGivesAnotherKey) {
   EXPECT_NE(hex(v2.derive(storage_key_label_v1, 32).reveal()), hex(test::storage_key_v1(path).bytes()));
 }
 
+// Layout v20's storage key (TODO/2026-12-06-layout-v20.md, "The store key"): HKDF-SHA384 over
+// the v2 master (the SHA-384 of the file), no salt, storage_key_label_v2, 32 bytes. Computed
+// outside the code from the design and pinned with Dannan (ClusterKeyTest.StoreKeysMoveToTheseV2Keys).
+TEST(DomainStorageKey, MatchesDannansVersionTwoKnownAnswer) {
+  dannan::test::TempDir dir;
+  const auto v2 = test::load_cluster_key(written(dir, "known answer secret\n"));
+  const StorageKey key(v2.derive(storage_key_label_v2, 32));
+  EXPECT_EQ(hex(key.bytes()), "eec8742b28a0085f318af3a72c787ab9e6b076d336e2cdb30ccde7a0e7304abc");
+  EXPECT_NE(hex(key.bytes()), hex(test::storage_key_v1(dir.path() / "cluster.key").bytes()));
+}
+
 // The labels Dannan derives its own keys under are not Macha's: its auth key
 // and cluster id differ from Macha's, so neither may stand in for anything
 // Macha wrote. The storage key is the only one the store's bytes depend on.
