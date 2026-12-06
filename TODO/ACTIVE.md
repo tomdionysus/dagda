@@ -34,8 +34,8 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 **Next, in order** (sent to the coordinator): (1) any live fault from Ilmarinen; (2) 0.7.1's debs staged; (3) CONTROL
 owed copies, which nothing blocks, released as 0.8.0 on Dannan 0.14.0 with the read-lease fix; (4) the crypto steps
 (wrap/2, the advert, then v20) the moment Dannan's KEM and signer adapters land, pre-empting (3) at a commit
-boundary, released as 0.9.0 on Dannan 0.15.0; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
-hybrid KEM from the start); (5) "Next" below.
+boundary, released as 0.9.0 on Dannan 0.15.0; (5) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
+hybrid KEM from the start); (6) "Next" below.
 
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
 branches `feature/owed-copies`, `feature/convergence-bound`, `feature/stalled-heal` and `patch-0.6.1` are landed and
