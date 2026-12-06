@@ -15,6 +15,15 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 - **Read leases right-sized, on develop (905408b), in the next release** (`COMPLETED.md`, 2026-12-06). MemoryOwner
   split (agreed with Ilmarinen): Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16; Dannan asked
   to record the ranges.
+- **Hole: a CONTROL object written while its node is alone never reaches the others** (Ilmarinen's check 7,
+  2026-12-06; waits on the maintainer through the coordinator). `Control::offer` reaches only active nodes and
+  records nothing; `retain_control` (`store/distributed_store.cpp:3205-3260`) claims only on nodes active at the
+  time and reports success on the local claim alone; repair restores only what a node itself claims
+  (`store/repair.cpp:35`); owed copies (`settle_owed`, `:2122`) are DATA only; there is no CONTROL copy count. The
+  comment at `:3241-3243` ("background control repair fans out later") is wrong. Recommended: CONTROL debts in
+  `OwedCopies` (a claim or offer short of its scope owes the rest, paid to members as they return, under the same
+  dot) and a CONTROL copy count, test first; a contract minor. Not one project's ask: any hosted system's bare
+  control put is single-copy after a lone write.
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
   `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
