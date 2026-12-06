@@ -74,3 +74,11 @@ frame's AAD (the v19 rule), as the head replica's own journal is (`heads/sealed_
 - An authenticated frame this version cannot read refuses the open, naming the file and offset.
 - Lost state: not ready until `caught_up()`.
 - Dannan's agreement suite, run against `DurableStore` in place of `MemoryStore`, passes unchanged.
+
+## Ath's answers (2026-12-06)
+
+Ath (a POSIX filesystem on Dannan and Dagda, `../ath`) is a second user: every filesystem's metadata is acceptor
+state, so it must survive a whole-cluster restart. Values are an inode, hundreds of bytes to a few KiB, except
+directory shards, which change by deltas and which Ath bounds by splitting; the write rate is every metadata
+operation, so group commit is required; `value(since)` is not needed yet; one store per space on the state device.
+The 4 KiB small-value bound fits.
