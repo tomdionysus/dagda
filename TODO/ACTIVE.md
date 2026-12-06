@@ -5,47 +5,33 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.7.0's debs are blocked** (coordinator told). Hosted deb run 47606989181 failed on both arches on one test,
-  `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` (`test/heads_exchange_test.cpp:900`, the probe of the
-  silent peer never arrives in 15 s); main CI 47606983813's release jobs failed too (logs once the run ends). It passed
-  on the Pi gate. Find the cause test first; the fix is 0.7.1, tagged by the maintainer, then its debs staged and
-  Ilmarinen, Manannan, Lir and Dannan told. The coordinator: the cause goes to it before the fix; never raise the
-  15 s or loosen the test. 0.6.1 is published (live index; Manannan 0.5.0 depends on it).
-- **P0, post-quantum crypto** (the maintainer, 2026-12-06; outranks all but a live fault). Dagda consumes Dannan
-  0.15.0's ports (design `../dannan` TODO/2026-12-06-crypto-ports.md on feature/crypto-ports; headers at cca2988,
-  `dannan/crypto/{algorithm,ports,certificates,suite}.h` and `dannan/ports.h`; adapters to follow). Dagda's two gaps
-  are in: `Aead::seal_into`/`open_into` and `Kem::derive(seed)` (96-byte seed for X25519MLKEM768). Dannan 0.15.0 is
-  handshake v3 only (a cluster restarts together) and OpenSSL 3.5 minimum; Node takes one ports struct from the root.
-  The order, accepted by the coordinator: (1) the domain-key wrap (`domain/wrap.*`) to X25519MLKEM768, wrap/2, key
-  from custody by `Kem::derive`; (2) the wrap advert's signature to ML-DSA-65; (3) HKDF and HMAC to SHA-384;
-  (4) **layout v20**: every SHA-256 to SHA-384 (the maintainer's ruling, Decisions). Dagda's move is its next minor,
-  once the ports are on Dannan's develop (Dannan says when).
-- **The v20 plan** (`TODO/2026-12-06-layout-v20.md`, f4d7b31) went to the coordinator with four questions (the
-  storage key's HKDF folded into v20; two phases, prepare online then cut offline, or a fresh cluster; contract 8
-  with the frozen floor raised; which ids Manannan and Ilmarinen keep in their own data). Answered (2026-12-06):
-  the storage key's HKDF folds into v20, yes; contract 8 with the floor raised, yes; two phases or a fresh cluster
-  with re-ingest: the maintainer ruled "Migrate in place", so the plan's two phases stand, with
-  `Objects::migrated_id(old)` offered in the prepare phase for Ilmarinen and Manannan to rewrite their own ids. Dannan
-  adds `identity::Digest48` in 0.15.0 (it will send the commit). **Order: wrap/2 (X25519MLKEM768, HKDF-SHA384,
-  AES-256-GCM, the record signed by the wrapper's identity key) and the advert on ML-DSA-65, on Dannan's ports; then
-  v20**, which also takes the backend key check (item 5, folded). Consumer ids: rewritten after the cut through a kept
-  map (the plan, "Consumer ids"). Milestones to the coordinator. wrap/2's design is sketched; it compiles once
-  Dannan's KEM and signer adapters land. On feature/crypto-ports now: `identity::Digest48` (992babd,
-  `dannan/identity/crypto.h`) and the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm
-  ids by named constant only (the hash ids moved to 0xF02x).
-- **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; largest the direct file writes in
-  about 25 files; no IoC check test yet, port Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step, which
-  rewrites those files; the rest after the mission. Dagda's `CLAUDE.md` line "The only process global is the io
-  context" goes with the fixes.
+- **0.7.0's debs are blocked** (coordinator told) on one test, `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`
+  (`test/heads_exchange_test.cpp:900`: the silent peer's probe never arrives in 15 s). It failed on both arches in deb
+  run 47606989181, on x86-64 in develop run 47218791837 (4a0fc67, 2026-12-03, before 0.7.0, so not Dannan 0.14.0's
+  doing), and passed on the Pi gate and in develop run 47608889012 (6f8cab8, with the diagnostic; 1.5 s on both
+  arches). So it is intermittent on hosted runners. Find the cause from the code (the diagnostic prints a's view of b
+  when it next fails); send it to the coordinator before the fix; fix test first as 0.7.1, tagged by the maintainer,
+  debs staged, Ilmarinen, Manannan, Lir and Dannan told. Never raise the 15 s or loosen the test.
+- **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
+  (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
+  `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
+  by named constant only. Waiting on its KEM and signer adapters. Order: wrap/2 (X25519MLKEM768 key from custody by
+  `Kem::derive`, HKDF-SHA384, AES-256-GCM, the record signed by the wrapper's identity key; no wrap/1 path), then the
+  advert on ML-DSA-65, then **layout v20** (`TODO/2026-12-06-layout-v20.md`, questions answered there; takes the
+  storage key's HKDF and the backend key check). Dagda's move to 0.15.0 is its next minor. Milestones to the
+  coordinator.
+- **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; no IoC check test yet, port
+  Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission. Dagda's `CLAUDE.md` line
+  "The only process global is the io context" goes with the fixes.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0's deb test failure, as 0.7.1; (3) the crypto steps
-once Dannan's ports land, then v20; (5) the lease-bound secret for Manannan
-(`TODO/2026-12-01-lease-secret.md`, its wrap on the hybrid KEM from the start); (6) "Next" below.
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0's test failure, as 0.7.1; (3) the crypto steps once
+Dannan's adapters land, then v20; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
+hybrid KEM from the start); (5) "Next" below.
 
-**Open:** the pool's `seals` (`StoragePool::diagnostics()`, `dagda/store/storage_pool.cpp:1401-1419` sums every field
-but `seals`). The remote branches `feature/owed-copies`, `feature/convergence-bound`, `feature/stalled-heal` and
-`patch-0.6.1` are landed and safe to delete. The SimStore majority-split case
-(`build/sim_store_majority_split.cpp.txt`) is to be rerun before Ilmarinen relies on it.
+**Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
+branches `feature/owed-copies`, `feature/convergence-bound`, `feature/stalled-heal` and `patch-0.6.1` are landed and
+safe to delete. The SimStore majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before
+Ilmarinen relies on it.
 
 **Working rules now** (each under Decisions): no dates or estimates, report only when finished or blocked; Ilmarinen's
 live faults first; talk to Ilmarinen, Manannan and Dannan directly, the coordinator only for a milestone, a blocker
@@ -139,7 +125,7 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 
 ## Waiting on the maintainer
 
-- `release.sh dagda 0.6.1` and, once staged, `release.sh dagda 0.7.0`.
+- `release.sh dagda 0.7.1` once 0.7.1 is tagged and staged (0.6.1 is published; 0.7.0's debs are never built).
 
 In Macha's list, and Dagda follows: the remaining design defects there (the torrent merge, the fence on actions
 under a claim, the local barrier's deadline, wall versus steady ages, the policy disagreement loop, O(state) per
