@@ -78,7 +78,10 @@ frame's AAD (the v19 rule), as the head replica's own journal is (`heads/sealed_
 ## Ath's answers (2026-12-06)
 
 Ath (a POSIX filesystem on Dannan and Dagda, `../ath`) is a second user: every filesystem's metadata is acceptor
-state, so it must survive a whole-cluster restart. Values are an inode, hundreds of bytes to a few KiB, except
-directory shards, which change by deltas and which Ath bounds by splitting; the write rate is every metadata
-operation, so group commit is required; `value(since)` is not needed yet; one store per space on the state device.
-The 4 KiB small-value bound fits.
+state, so it must survive a whole-cluster restart. Values are directory shards holding inodes inline, tens to a few
+hundred KiB, split by size well under 1 MiB, changed by deltas; the write rate is every metadata operation, so group
+commit is required; `value(since)` is not needed yet; one store per space on the state device. So most of Ath's
+values lie past the 4 KiB small-value bound: reads of them touch the file, and delta chains need folding before they
+grow long (the checkpoint does it; a per-name chain bound may be needed as well). How Ath's claims and reachability
+work (a domain per filesystem with Ath as provider, register-map refs, or providers unioned) waits on the
+maintainer's ruling.
