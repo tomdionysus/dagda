@@ -7,12 +7,21 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
 **In progress:**
 - **0.6.1 tagged** (main 833e9ea; 0.6.0 is never published); its debs are staged in
   `../tomcully-apt/incoming/dagda/0.6.1/`. Waiting on the maintainer: `release.sh dagda 0.6.1`.
-- **0.7.0 on develop** (4a0fc67: Dannan 0.14.0, the stack's Boost, `libdagda0.7.0`; Ilmarinen repins after its lazy
-  index deploy). **Its matrix passed** (`COMPLETED.md`). Waiting on the maintainer: main and the tag; then
-  `deb/0.7.0`, the debs staged, Ilmarinen, Manannan, Lir and Dannan told.
-- **The IoC audit** (the maintainer's new rule, `~/.claude/CLAUDE.md`, through the coordinator): audit now, no code
-  changes, one short report to the coordinator; fixes after the mission. Dagda's `CLAUDE.md` line "The only process
-  global is the io context" contradicts the rule and goes with the fixes.
+- **0.7.0 tagged** (main 06bae9c, the maintainer's yes; its matrix passed, `COMPLETED.md`). Its debs build on
+  `deb/0.7.0` (hosted run 47606989181); then staged in `incoming/dagda/0.7.0/`, and Ilmarinen, Manannan, Lir, Dannan
+  and the coordinator told (`libdagda0.7.0`). The maintainer runs `release.sh dagda 0.7.0`.
+- **P0, post-quantum crypto** (the maintainer, 2026-12-06, through the coordinator; outranks all, the mission
+  included): every algorithm behind ports, adapters chosen in the root; ML-KEM, ML-DSA, SLH-DSA, hybrids where
+  defined, 256-bit symmetric; existing classical code kept as adapters, RSA never selected. Dannan owns the ports
+  and sends their design; Dagda consumes them. The inventory went to the coordinator on 2026-12-06. In order:
+  (1) the X25519 domain-key wrap (`domain/wrap.*`) to hybrid ML-KEM-768, versioned wrap/2; (2) the wrap advert's
+  signature, which follows Dannan's certificates (ML-DSA); (3) HKDF and HMAC to SHA-384; (4) the SHA-256 content
+  addresses, ids, records, trie and formats: a layout v20 with a migration, scope the maintainer's ruling. AES-256-GCM
+  stays, behind the AEAD port. Waiting on Dannan's port design.
+- **IoC rule** (`~/.claude/CLAUDE.md`, 2026-12-04): the audit went to the coordinator on 2026-12-06 (12 items,
+  largest the file writes in about 25 files; no IoC check test yet, so port Lugh's). Fixes come after the mission, except
+  where a step rewrites the code anyway (the lease-secret head space goes through heads/spaces, space, replica and
+  exchange). Dagda's `CLAUDE.md` line "The only process global is the io context" goes with the fixes.
 
 **Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0 (above); (3) the lease-bound
 secret for Manannan (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan; (4) "Next" below.
