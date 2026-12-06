@@ -17,7 +17,11 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
   (1) the X25519 domain-key wrap (`domain/wrap.*`) to hybrid ML-KEM-768, versioned wrap/2; (2) the wrap advert's
   signature, which follows Dannan's certificates (ML-DSA); (3) HKDF and HMAC to SHA-384; (4) the SHA-256 content
   addresses, ids, records, trie and formats: a layout v20 with a migration, scope the maintainer's ruling. AES-256-GCM
-  stays, behind the AEAD port. Waiting on Dannan's port design.
+  stays, behind the AEAD port. Dannan's design: `../dannan` TODO/2026-12-06-crypto-ports.md (feature/crypto-ports,
+  8e2cece), Dannan 0.15.0, handshake v3 only (a cluster restarts together), OpenSSL 3.5 minimum, one ports struct
+  from the root. Dagda's two gaps accepted there: `Aead::seal_into`/`open_into` (in place, detached tag, plaintext
+  never a Secret) and `Kem::derive(seed)` (the wrap key from custody: 96 bytes for X25519MLKEM768). Waiting on the
+  ports on Dannan's develop; Dagda's move is its next minor.
 - **IoC rule** (`~/.claude/CLAUDE.md`, 2026-12-04): the audit went to the coordinator on 2026-12-06 (12 items,
   largest the file writes in about 25 files; no IoC check test yet, so port Lugh's). Fixes come after the mission, except
   where a step rewrites the code anyway (the lease-secret head space goes through heads/spaces, space, replica and
