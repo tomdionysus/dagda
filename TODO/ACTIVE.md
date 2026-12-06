@@ -26,7 +26,7 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   the storage key's HKDF folds into v20, yes; contract 8 with the floor raised, yes; two phases or a fresh cluster
   with re-ingest: the maintainer ruled "Migrate in place", so the plan's two phases stand, with
   `Objects::migrated_id(old)` offered in the prepare phase for Ilmarinen and Manannan to rewrite their own ids. Dannan
-  adds `identity::Hash384` in 0.15.0 (it will send the commit). **Order: wrap/2 (X25519MLKEM768, HKDF-SHA384,
+  adds `identity::Digest48` in 0.15.0 (it will send the commit). **Order: wrap/2 (X25519MLKEM768, HKDF-SHA384,
   AES-256-GCM, the record signed by the wrapper's identity key) and the advert on ML-DSA-65, on Dannan's ports; then
   v20**, which also takes the backend key check (item 5, folded). Consumer ids: rewritten after the cut through a kept
   map (the plan, "Consumer ids"). Milestones to the coordinator. wrap/2's design is sketched; it compiles once
