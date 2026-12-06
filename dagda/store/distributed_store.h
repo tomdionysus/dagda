@@ -205,11 +205,10 @@ struct WriteOptions {
 };
 
 /// Dagda's owner on the node's retained-memory budget for object bytes a read or
-/// a queued copy holds (Macha's MemoryOwner::object_payload). Dannan numbers its
-/// own below hosted_first, which its unowned reserve() charges; Dagda's start
-/// after it.
-inline constexpr dannan::sched::MemoryOwner object_payload_owner =
-    static_cast<dannan::sched::MemoryOwner>(static_cast<uint16_t>(dannan::sched::MemoryOwner::hosted_first) + 1);
+/// a queued copy holds (Macha's MemoryOwner::object_payload): the first of the
+/// range Dannan gives Dagda (dagda_owners_first to dagda_owners_last), which a
+/// static_assert there keeps apart from every other hosted system's.
+inline constexpr dannan::sched::MemoryOwner object_payload_owner = static_cast<dannan::sched::MemoryOwner>(dannan::sched::dagda_owners_first);
 
 /// An object as read, and the memory its bytes hold (a reply's retained
 /// frame, or the reader's class of the node's budget) until the last reader
