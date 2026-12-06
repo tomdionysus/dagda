@@ -84,6 +84,14 @@ ASan/UBSan, TSan, clang-tidy and coverage on every push and pull request.
 Sanitizers also run before a release. Multi-node beds (`test/compose/`) are run
 by hand, never in the per-commit gate.
 
+A gate of record skips nothing. The cases that read Macha's real state (`Macha093*`,
+`Macha0934*`, `Heads*Fixture`, `HeadsReplicaBytes`, `HeadsTreeState`, `HeadsConformance`,
+`MigrateHeadsTool`) skip unless `DAGDA_MACHA_FIXTURES` names Macha's fixture set, which
+never goes to GitHub, so they skip there; the maintainer's own gate sets it, and then
+`tools/ci.sh` fails on any skip. Three cases fault a directory through its permissions,
+which root ignores: as root they skip in the suite, and `tools/ci.sh` runs them again as
+`nobody`. A skip count above 0 in a gate of record is a failure, not a note.
+
 Write tests from the design, the laws and the function inventory, not from the
 current behaviour.
 

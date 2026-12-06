@@ -9,7 +9,10 @@
 # public repository at the tag Dagda pins (DANNAN_TAG), built and installed into
 # a prefix of its own, library only, under the same compiler and sanitizer as the
 # step: DANNAN_SANITIZE, Dannan's one switch, which Dagda honours by the same name.
-# Macha's fixtures are not on GitHub, so the cases that read them skip.
+# Macha's fixtures are not on GitHub and never go there, so the cases that read them skip on
+# GitHub. The Pi gate of record copies them over and sets DAGDA_MACHA_FIXTURES, and then any
+# skip fails the step. The three permission cases run a second time as nobody when the suite
+# ran as root (unprivileged(), below), on GitHub and the Pis alike. Coverage leaves them out.
 #
 #   tools/ci.sh check     the header block on every source file, and clang-format
 #   tools/ci.sh release   GCC Release, warnings as errors, the whole suite
@@ -64,8 +67,61 @@ instrumented() { # a sanitizer's symbol prefix: both libraries the suite loads m
   done
 }
 
+# The cases that fault a directory through its permissions, which root ignores, so they skip as
+# root: run again as nobody (the coordinator, 2026-12-06), until they fault through the file-system
+# port's fake instead (the IoC queue).
+permission_cases="NodeSeams.AStopInsideTheClaimsCompactionWaitsForItsEndThenComesThrough:NodeSeams.AStopBetweenBackendsComesThroughAndTheNextRunFinishes:StoreRepair.ARootQuestionWhileHoldingsSeedIsRefused"
+
+# Runs its arguments (an env prefix and the command) in the build tree. With Macha's fixtures
+# (DAGDA_MACHA_FIXTURES, the Pi gate of record) a skip is a failure, but for the permission cases
+# as root, which unprivileged() runs.
 suite() {
-  (cd "$WORK/dagda" && "$@" ./dagda_tests)
+  log="$WORK/suite.log"
+  { (cd "$WORK/dagda" && "$@"); echo $? >"$WORK/suite.status"; } 2>&1 | tee "$log"
+  status=$(cat "$WORK/suite.status")
+  [ "$status" = 0 ] || exit "$status"
+  [ -n "${DAGDA_MACHA_FIXTURES:-}" ] || return 0
+  skipped=$(grep '^\[  SKIPPED \] [A-Za-z]' "$log" | awk '{print $4}' | sort -u | grep -v -x -F "$(echo "$permission_cases" | tr ':' '\n')" || true)
+  if [ -n "$skipped" ]; then
+    echo "skipped in the gate of record, a failure:" >&2
+    echo "$skipped" >&2
+    exit 1
+  fi
+}
+
+# The permission cases as nobody, when the suite ran as root: an env prefix as suite() takes.
+# The scratch root Dannan's fixture compiled in (the build tree's test-tmp) is lent to nobody.
+# Where an ancestor of the build tree is closed to nobody (the Pis' /root), a private mount
+# namespace opens it: a tmpfs over it, and the one entry on the way bound back from the original.
+unprivileged() {
+  [ "$(id -u)" = 0 ] || return 0
+  as_nobody="setpriv --reuid=nobody --regid=nogroup --clear-groups"
+  scratch="$WORK/dagda/test-tmp"
+  mkdir -p "$scratch"
+  closed=""
+  next=""
+  dir=""
+  for part in $(echo "$scratch" | tr '/' ' '); do
+    if [ -n "$closed" ]; then
+      next=$part
+      break
+    fi
+    dir="$dir/$part"
+    $as_nobody test -x "$dir" || closed=$dir
+  done
+  run="cd $WORK/dagda && $as_nobody env TMPDIR=$scratch $* ./dagda_tests --gtest_filter=$permission_cases"
+  owner=$(stat -c %u:%g "$scratch")
+  chown nobody:nogroup "$scratch"
+  status=0
+  if [ -z "$closed" ]; then
+    sh -c "$run" || status=$?
+  else
+    hold=$(mktemp -d)
+    unshare -m sh -c "mount --bind $closed $hold && mount -t tmpfs -o mode=755 tmpfs $closed && mkdir $closed/$next && mount --bind $hold/$next $closed/$next && $run" || status=$?
+    rmdir "$hold"
+  fi
+  chown "$owner" "$scratch"
+  [ "$status" = 0 ] || exit "$status"
 }
 
 mkdir -p "$WORK"
@@ -84,7 +140,8 @@ case "$STEP" in
   release)
     dannan Release
     dagda Release
-    suite
+    suite ./dagda_tests
+    unprivileged
     ;;
   asan)
     # Every library a sanitizer build links is built with that sanitizer (the
@@ -94,7 +151,10 @@ case "$STEP" in
     # 14 known warnings of every ASan gate), so warnings are not errors here.
     dagda RelWithDebInfo -DDAGDA_WARNINGS_AS_ERRORS=OFF -DDANNAN_SANITIZE=address
     instrumented __asan_
-    suite env ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+    sanitizers="ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1"
+    # shellcheck disable=SC2086
+    suite env $sanitizers ./dagda_tests
+    unprivileged "$sanitizers"
     ;;
   tsan)
     clang="-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++"
@@ -109,8 +169,9 @@ case "$STEP" in
     # Dannan's suppressions, the stack's one list (proven false positives, each with its
     # reason): Boost.Asio's executor reference count, whose acquire is a fence TSan cannot see.
     supp="$WORK/dannan-src/dannan/test/tsan-suppressions.txt"
-    suite env TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$supp" sh -c "./dagda_tests --gtest_filter=-$two"
-    suite env TSAN_OPTIONS="halt_on_error=1:detect_deadlocks=0:suppressions=$supp" sh -c "./dagda_tests --gtest_filter=$two"
+    suite env TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$supp" ./dagda_tests --gtest_filter=-$two
+    suite env TSAN_OPTIONS="halt_on_error=1:detect_deadlocks=0:suppressions=$supp" ./dagda_tests --gtest_filter=$two
+    unprivileged "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:suppressions=$supp"
     ;;
   tidy)
     # Argument order is unspecified, so a value moved into one argument and read in
@@ -135,7 +196,7 @@ case "$STEP" in
     dagda Debug -DDAGDA_WARNINGS_AS_ERRORS=OFF -DCMAKE_CXX_FLAGS=--coverage -DCMAKE_EXE_LINKER_FLAGS=--coverage \
       -DCMAKE_SHARED_LINKER_FLAGS=--coverage
     find "$WORK/dagda" -name '*.gcda' -delete
-    suite
+    suite ./dagda_tests
     ignore=inconsistent,inconsistent,mismatch,negative,unused
     lcov --quiet --capture --directory "$WORK/dagda" --ignore-errors "$ignore" --output-file "$WORK/all.info"
     lcov --quiet --extract "$WORK/all.info" "$ROOT/dagda/*" --ignore-errors "$ignore" --output-file "$WORK/library.info"
