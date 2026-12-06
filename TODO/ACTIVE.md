@@ -5,11 +5,12 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.6.1 and 0.7.0 tagged** (0.6.0 is never published). 0.6.1's debs are staged in
-  `../tomcully-apt/incoming/dagda/0.6.1/`. 0.7.0 (main 06bae9c, on Dannan 0.14.0): debs build on `deb/0.7.0` (hosted
-  run 47606989181, one background wake-up). Then download to `build/debs-070`, copy to `incoming/dagda/0.7.0/`, dry-run
-  `release.sh -n dagda 0.7.0`, and tell the coordinator (asked to hear the moment they are staged), Ilmarinen,
-  Manannan, Lir and Dannan (`libdagda0.7.0`). The maintainer runs `release.sh dagda 0.6.1` and `release.sh dagda 0.7.0`.
+- **0.7.0's debs are blocked** (coordinator told). Hosted deb run 47606989181 failed on both arches on one test,
+  `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` (`test/heads_exchange_test.cpp:900`, the probe of the
+  silent peer never arrives in 15 s); main CI 47606983813's release jobs failed too (logs once the run ends). It passed
+  on the Pi gate. Find the cause test first; the fix is 0.7.1, tagged by the maintainer, then its debs staged and
+  Ilmarinen, Manannan, Lir and Dannan told. The coordinator: the cause goes to it before the fix; never raise the
+  15 s or loosen the test. 0.6.1 is published (live index; Manannan 0.5.0 depends on it).
 - **P0, post-quantum crypto** (the maintainer, 2026-12-06; outranks all but a live fault). Dagda consumes Dannan
   0.15.0's ports (design `../dannan` TODO/2026-12-06-crypto-ports.md on feature/crypto-ports; headers at cca2988,
   `dannan/crypto/{algorithm,ports,certificates,suite}.h` and `dannan/ports.h`; adapters to follow). Dagda's two gaps
@@ -25,15 +26,18 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   the storage key's HKDF folds into v20, yes; contract 8 with the floor raised, yes; two phases or a fresh cluster
   with re-ingest: the maintainer ruled "Migrate in place", so the plan's two phases stand, with
   `Objects::migrated_id(old)` offered in the prepare phase for Ilmarinen and Manannan to rewrite their own ids. Dannan
-  adds `identity::Hash384` in 0.15.0 (it will send the commit). **Order: crypto items 1, 2, 4 and 5 of the inventory
-  first (the wrap, its advert signature, HKDF, the backend key check), then v20.** Milestones to the coordinator.
+  adds `identity::Hash384` in 0.15.0 (it will send the commit). **Order: wrap/2 (X25519MLKEM768, HKDF-SHA384,
+  AES-256-GCM, the record signed by the wrapper's identity key) and the advert on ML-DSA-65, on Dannan's ports; then
+  v20**, which also takes the backend key check (item 5, folded). Consumer ids: rewritten after the cut through a kept
+  map (the plan, "Consumer ids"). Milestones to the coordinator. wrap/2's design is sketched; it compiles once
+  Dannan's adapters land.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; largest the direct file writes in
   about 25 files; no IoC check test yet, port Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step, which
   rewrites those files; the rest after the mission. Dagda's `CLAUDE.md` line "The only process global is the io
   context" goes with the fixes.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) stage 0.7.0's debs; (3) the v20 plan to the coordinator;
-(4) the crypto steps once Dannan's ports land; (5) the lease-bound secret for Manannan
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0's deb test failure, as 0.7.1; (3) the crypto steps
+once Dannan's ports land, then v20; (5) the lease-bound secret for Manannan
 (`TODO/2026-12-01-lease-secret.md`, its wrap on the hybrid KEM from the start); (6) "Next" below.
 
 **Open:** the pool's `seals` (`StoragePool::diagnostics()`, `dagda/store/storage_pool.cpp:1401-1419` sums every field
@@ -220,6 +224,11 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
 - **v20 migrates in place** (the maintainer, "Migrate in place"): prepare online in a last v19 minor, cut offline
   at Dannan 0.15.0's restart; the storage key's HKDF folds into v20; contract 8 with the frozen floor raised;
   hosted systems rewrite their stored ids through `Objects::migrated_id`. Why: Ilmarinen's live data, one rewrite.
+- **Consumers rewrite their ids after the cut** (the coordinator's option (a), settled with Ilmarinen): nothing written
+  in prepare; the map kept after the cut until each consumer's `migration_done()`; claims migrate through it. Why: an
+  object written in prepare gets a v19 id the cut re-hashes.
+- **The backend key check (item 5) folds into v20.** Why (the coordinator): HMAC-SHA256 is already quantum-safe, and
+  v20 rewrites every marker anyway, so doing it first would rewrite them twice.
 - **Every SHA-256 in Dagda moves to SHA-384 as layout v20** (object ids and content addresses, domain ids, head
   records and trees, the trie, blind digests, local formats, migration manifests), with a v19-to-v20 migration built
   like v18-to-v19; the hash behind Dannan's Hash port, chosen in Node; Macha v18 reads stay SHA-256; after the wrap,
