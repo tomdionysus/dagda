@@ -19,9 +19,10 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   from custody by `Kem::derive`; (2) the wrap advert's signature to ML-DSA-65; (3) HKDF and HMAC to SHA-384;
   (4) **layout v20**: every SHA-256 to SHA-384 (the maintainer's ruling, Decisions). Dagda's move is its next minor,
   once the ports are on Dannan's develop (Dannan says when).
-- **The v20 plan** (`TODO/2026-12-06-layout-v20.md`): a read-only survey of every hash on disk and on the wire is
-  running; from it, the plan (disk, wire, migration, what Manannan's and Ilmarinen's stores do) goes to the
-  coordinator **before anything is built**.
+- **The v20 plan** (`TODO/2026-12-06-layout-v20.md`, f4d7b31) went to the coordinator with four questions (the
+  storage key's HKDF folded into v20; two phases, prepare online then cut offline, or a fresh cluster; contract 8
+  with the frozen floor raised; which ids Manannan and Ilmarinen keep in their own data). **Nothing is built until
+  the coordinator answers.** Dannan is asked for a `Hash384` value type (rule 3).
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; largest the direct file writes in
   about 25 files; no IoC check test yet, port Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step, which
   rewrites those files; the rest after the mission. Dagda's `CLAUDE.md` line "The only process global is the io
