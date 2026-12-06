@@ -28,6 +28,12 @@ Added:
   `dagda.wrap_key_reply` (776). Tests: `DomainClusterKeys.APeersWrapKeyIsFetchedFromItCheckedAndKeptByDigest`,
   `DomainClusterKeys.AWrapKeyRequestCarryingBytesIsRefused`, `DomainWrapKeys.AWrapKeyReplyIsTheKemIdThenTheKey`; fuzz
   target `domain_wrap_key_reply`.
+- **Layout v20's storage key label**, `domain::storage_key_label_v2` ("dagda/storage/2"): the key the v20 cut
+  re-seals the store under, `StorageKey(v2.derive(storage_key_label_v2, 32))`, pinned to Dannan's known answer
+  (`DomainStorageKey.MatchesDannansVersionTwoKnownAnswer`).
+- **A WARN at startup while the store is on the bridge key**: a v19 store is sealed under a key from the SHA-256
+  cluster master, and the node says so once per store, naming `dagda-migrate --to-v20`
+  (`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`).
 
 ## Unreleased
 

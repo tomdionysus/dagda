@@ -231,6 +231,10 @@ void Node::prepare() {
 
 void Node::open() {
   const auto scheme = store::SealingScheme::v19(_options.domain.id);
+  // The bridge (layout v20's design, "The store key"): until the cut, the store is sealed
+  // under a key from the cluster key's SHA-256 master.
+  _logger.warn("store " + _options.state.string() + " is layout v" + std::to_string(store::layout_version) +
+               ", sealed under the bridge key from the SHA-256 cluster master; dagda-migrate --to-v20 moves it to the v2 key");
 
   // The state first: its lock, then nothing else on it until its layout is
   // accepted. A v18 backend is refused here too, before anything is written.
