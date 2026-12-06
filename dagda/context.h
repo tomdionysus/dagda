@@ -68,11 +68,13 @@ class Node;
 /// version it was built against (Context::check_version, Context::require_version):
 /// this one, the frozen one, or any between; anything else is refused. Each version
 /// only adds to the one before, so every version from the frozen one up is served:
-/// 1 (Macha's port), 2, 3, 4, 5, 6 and 7. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
+/// 1 (Macha's port), 2, 3, 4, 5, 6, 7 and 8. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
 /// Heads::list, an owner's reads of its own tree (0.5.1). 5: Heads::caught_up and
 /// Heads::watch_caught_up, the caught-up signal. 6: Leases::release, Leases::take_over and
-/// an absence window per acquire. 7: Objects::copies, the copy count.
-inline constexpr uint32_t context_version = 7;
+/// an absence window per acquire. 7: Objects::copies, the copy count. 8: CONTROL owed
+/// copies (a CONTROL offer or claim short of its scope owes the rest, paid as nodes return)
+/// and Control::copies, the CONTROL copy count.
+inline constexpr uint32_t context_version = 8;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
 
@@ -922,8 +924,25 @@ class Context {
     /// held here, false when no peer could supply it.
     bool ensure_local(const ObjectId& id);
     /// Offered to every active node that lacks them, writing no claim: only when
-    /// every one is held here. The result says what the offer came to.
+    /// every one is held here. The result says what the offer came to. From contract
+    /// version 8, an offer that reaches fewer than every node known owes the rest,
+    /// durably, and pays it as they return; so does Claims::retain(control) that
+    /// claims on fewer nodes than its scope seeks, under the same dot.
     store::ControlOffer offer(const std::vector<ObjectId>& ids);
+
+    /// A CONTROL copy count's completion.
+    using CopiesDone = std::function<void(store::DistributedStore::CopyCount)>;
+    /// A CONTROL copy count asks the network and reads this node's control store.
+    static constexpr dannan::sched::Waits copies_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::network;
+    /// How many nodes hold the CONTROL object `id` (contract version 8): every node present
+    /// asked at once, the whole wait bounded by `deadline`. `wanted` is every node known
+    /// (an offer reaches each); the count names who holds it, who did not answer, which
+    /// nodes known are not present, and whether this node still owes CONTROL copies of it.
+    /// Completes on `executor`, never inline. Throws std::invalid_argument for a deadline
+    /// that is not positive.
+    void copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done);
+    /// The same, waited for on this thread.
+    store::DistributedStore::CopyCount copies(const ObjectId& id, std::chrono::milliseconds deadline);
 
    private:
     friend class Context;

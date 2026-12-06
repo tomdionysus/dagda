@@ -11,10 +11,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <set>
+#include <span>
+#include <tuple>
 #include <vector>
 
+#include "dagda/contract/claim_store.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/ledger/sealed_journal.h"
 #include "dagda/store/object_id.h"
@@ -22,6 +26,35 @@
 #include "dannan/status/log.h"
 
 namespace dagda::ledger {
+
+/// A CONTROL object's owed copies (the maintainer's decision, 2026-12-06, Ilmarinen's check 7):
+/// an offer that reached fewer than every node known, or a claim that reached fewer than its
+/// scope sought. Its key is the id, the kind and the dot; an offer has no dot.
+struct ControlDebt {
+  /// What is owed.
+  enum class Kind : uint8_t {
+    /// The object, to every node known that does not hold it.
+    offer = 1,
+    /// The object and the claim under `dot`, until `sought` nodes hold it.
+    claim = 2,
+  };
+  /// The object.
+  store::ObjectId id{};
+  /// What is owed.
+  Kind kind = Kind::offer;
+  /// The claim's dot; zero for an offer.
+  contract::RetentionDot dot{};
+  /// The nodes a claim seeks to hold it, the writer's own copy included; `every_node` for
+  /// every node known. Unused for an offer.
+  uint32_t sought = 0;
+  /// The claim's writer, as the store encodes it, opaque here; empty for an offer.
+  std::vector<uint8_t> writer;
+
+  /// A claim that seeks every node known, as a scope of every_node does.
+  static constexpr uint32_t every_node = UINT32_MAX;
+  /// Ordered by id, kind and dot first.
+  auto operator<=>(const ControlDebt&) const = default;
+};
 
 /// The objects whose copies this node still owes: a DATA write that ended with a member of
 /// its replication set holding no copy (dead, cut off, or failing its put) is recorded here
@@ -32,8 +65,12 @@ namespace dagda::ledger {
 /// not kept: they are the object's set when the debt is drained, so a set that changed since
 /// is the one served.
 ///
-/// Thread-safe. owe() and paid() wait on the state device when they change something;
-/// owed(), contains() and size() wait on nothing.
+/// CONTROL debts (ControlDebt) share the journal and are kept apart from the DATA debts: an
+/// id can owe both. Their frames are variable-length, so a node older than 0.8.0 refuses a
+/// journal holding one.
+///
+/// Thread-safe. owe(), paid(), owe_control() and paid_control() wait on the state device when
+/// they change something; the reads wait on nothing.
 class OwedCopies {
  public:
   /// The journal's associated data: what it is, and its version.
@@ -63,9 +100,33 @@ class OwedCopies {
   /// Frames in the journal now, for tests of its compaction.
   size_t frames() const DANNAN_EXCLUDES(_mutex);
 
+  /// Records the CONTROL debts not already recorded, durably before it returns, with one sync
+  /// for them all; how many it recorded. A debt is already recorded when one of its id, kind
+  /// and dot is. Throws std::invalid_argument for a writer longer than `max_writer`, and
+  /// std::runtime_error when the write fails.
+  size_t owe_control(const std::vector<ControlDebt>& debts) DANNAN_EXCLUDES(_mutex);
+  /// The debt of `debt`'s id, kind and dot is paid, or can no longer be: forgotten, durably.
+  /// False when there was none. Throws std::runtime_error when the write fails.
+  bool paid_control(const ControlDebt& debt) DANNAN_EXCLUDES(_mutex);
+  /// Every CONTROL debt, ordered by id, kind and dot.
+  std::vector<ControlDebt> owed_control() const DANNAN_EXCLUDES(_mutex);
+  /// Whether `id` owes any CONTROL copies.
+  bool control_contains(const store::ObjectId& id) const DANNAN_EXCLUDES(_mutex);
+  /// How many CONTROL debts are held.
+  size_t control_size() const DANNAN_EXCLUDES(_mutex);
+
+  /// The longest writer a CONTROL debt keeps: an encoded principal of an id and a prefix of
+  /// 4096 bytes each, with their kind and lengths.
+  static constexpr size_t max_writer = 1 + 4 + 4096 + 4 + 4096;
+
  private:
+  using ControlKey = std::tuple<store::ObjectId, ControlDebt::Kind, contract::RetentionDot>;
+  static ControlKey key_of(const ControlDebt& debt) { return {debt.id, debt.kind, debt.dot}; }
+
   void append(uint8_t op, const store::ObjectId& id) DANNAN_REQUIRES(_mutex);
   void compact() DANNAN_REQUIRES(_mutex);
+  void apply(std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex);
+  size_t held() const DANNAN_REQUIRES(_mutex) { return _owed.size() + _control.size(); }
 
   const std::filesystem::path _path;
   const std::shared_ptr<const domain::StorageKey> _key;
@@ -73,6 +134,7 @@ class OwedCopies {
   mutable dannan::contract::Mutex _mutex;
   std::unique_ptr<SealedJournal> _journal DANNAN_GUARDED_BY(_mutex);
   std::set<store::ObjectId> _owed DANNAN_GUARDED_BY(_mutex);
+  std::map<ControlKey, ControlDebt> _control DANNAN_GUARDED_BY(_mutex);
   size_t _frames DANNAN_GUARDED_BY(_mutex) = 0;
 };
 

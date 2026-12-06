@@ -965,6 +965,17 @@ bool Context::Control::ensure_local(const ObjectId& id) { return _node.store().e
 
 store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids) { return _node.store().offer_control(ids); }
 
+void Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done) {
+  check_deadline(deadline);
+  _node.store().control_copies(id, deadline, std::move(executor), std::move(done));
+}
+
+store::DistributedStore::CopyCount Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::DistributedStore::CopyCount>(
+      _node, deadline, [&](boost::asio::any_io_executor executor, CopiesDone done) { copies(id, deadline, std::move(executor), std::move(done)); });
+}
+
 // ---- Devices ----------------------------------------------------------------
 
 std::optional<store::DataAdmission> Context::Devices::admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,

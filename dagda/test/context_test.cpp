@@ -42,13 +42,14 @@ TEST(Context, TheVersionCheckRefusesAMismatch) {
   auto& a = cluster.add("a");
   a.start();
   auto& api = a.api();
-  EXPECT_EQ(api.version(), 7u);
+  EXPECT_EQ(api.version(), 8u);
   EXPECT_EQ(api.version(), context_version);
   EXPECT_TRUE(api.check_version(2).accepted);
   EXPECT_TRUE(api.check_version(3).accepted);
   EXPECT_TRUE(api.check_version(4).accepted);
   EXPECT_TRUE(api.check_version(5).accepted);
   EXPECT_TRUE(api.check_version(6).accepted);
+  EXPECT_TRUE(api.check_version(7).accepted);
   const auto same = api.check_version(context_version);
   EXPECT_TRUE(same.accepted);
   EXPECT_TRUE(same.why.empty());
@@ -60,7 +61,7 @@ TEST(Context, TheVersionCheckRefusesAMismatch) {
   EXPECT_FALSE(other.accepted);
   EXPECT_EQ(other.built_against, context_version + 1);
   EXPECT_EQ(other.served, context_version);
-  EXPECT_NE(other.why.find("version 8 was asked for"), std::string::npos) << other.why;
+  EXPECT_NE(other.why.find("version 9 was asked for"), std::string::npos) << other.why;
   EXPECT_NO_THROW(api.require_version(context_version));
   EXPECT_NO_THROW(api.require_version(context_version_frozen));
   EXPECT_THROW(api.require_version(0), ContextVersionMismatch);

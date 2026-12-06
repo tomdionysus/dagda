@@ -455,6 +455,60 @@ TEST(SimStore, AnObjectWrittenAloneIsCopiedWhenItsPeersReturnAndReadAfterItsWrit
   EXPECT_EQ(read_object(world, stores, 1, id), data) << "node 1 could not read it with its writer gone";
 }
 
+// CONTROL owed copies (the maintainer's decision, 2026-12-06, Ilmarinen's check 7; contract 8): a
+// CONTROL object offered and claimed on every node by a node alone owes the rest, and pays it,
+// object and claim under the same dot, as the nodes come back; the CONTROL copy count shows it.
+TEST(SimStore, AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyReturn) {
+  World world(33);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); })) << "node 2 never saw its peers go";
+  const auto data = bytes("a head space's node, written by a node alone");
+  const auto id = store::object_id(data);
+  ASSERT_TRUE(stores.api(2).control().put(id, data));
+  // Alone, the offer asks no peer.
+  (void)stores.api(2).control().offer({id});
+  const contract::RetentionDot dot{nodes.id(2), 1};
+  const auto claimed = call<ClaimEvidence>(world, [&](auto executor, auto done) {
+    stores.api(2).claims().retain(contract::RetentionClass::control, {id}, dot, WriteScope{}, deadline, executor, done, Context::Claims::Scope::every_node);
+  });
+  ASSERT_TRUE(claimed) << "the claim never answered";
+  EXPECT_TRUE(stores.api(2).claims().retained(contract::RetentionClass::control, id));
+  EXPECT_GT(stores.node(2).store().control_owed_count(), 0u) << "the offer and the claim record what they owe";
+
+  nodes.start(0);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] {
+    for (size_t i = 0; i < 2; ++i)
+      if (!stores.api(i).control().has(id) || !stores.api(i).claims().retained(contract::RetentionClass::control, id)) return false;
+    return true;
+  })) << "the owed object or claim never reached the returning nodes";
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().control_owed_count() == 0; })) << "the debt was never paid";
+
+  const auto count =
+      call<store::DistributedStore::CopyCount>(world, [&](auto executor, auto done) { stores.api(2).control().copies(id, deadline, executor, done); });
+  ASSERT_TRUE(count);
+  EXPECT_EQ(count->wanted, 3u);
+  EXPECT_EQ(count->held, 3u);
+  EXPECT_TRUE(count->unanswered.empty());
+  EXPECT_TRUE(count->absent.empty());
+  EXPECT_FALSE(count->owed);
+
+  nodes.stop(2);
+  EXPECT_EQ(stores.api(0).control().get(id), data);
+  EXPECT_EQ(stores.api(1).control().get(id), data);
+}
+
 // The debt is durable: the writer restarts before its peers come back, and still pays it.
 TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
   World world(32);

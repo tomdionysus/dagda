@@ -48,3 +48,25 @@ if (count.held < count.wanted && !count.absent.empty()) {
   // Short because members are down: this node pays the debt when they return.
 }
 ```
+
+### CONTROL objects (contract version 8)
+
+CONTROL objects are owed the same way. `Context::Control::offer` that reaches fewer than every node
+known, and `Context::Claims::retain(control, ...)` of scope `everywhere` or `every_node` that claims
+on fewer nodes than it seeks, record the rest in the same journal before they return. The same
+thread pays it as nodes come back: the object offered to every node known, and the claim made under
+the same dot and writer until as many nodes hold it as the scope sought. A debt whose object this
+node no longer holds and cannot fetch is forgotten. A claim of scope `here` owes nothing.
+
+`Context::Control::copies` counts a CONTROL object as `Objects::copies` counts a DATA one, with
+`wanted` every node known, since an offer reaches each:
+
+```cpp
+const auto count = context.control().copies(id, std::chrono::seconds(5));
+if (count.owed) {
+  // Some node known lacks it or its claim: paid when that node returns.
+}
+```
+
+A node older than 0.8.0 refuses an owed-copies journal holding a CONTROL debt: let
+`control_owed_count()` reach 0 before downgrading.
