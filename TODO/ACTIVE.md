@@ -221,6 +221,10 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   the root, classical kept as adapters and RSA never selected; ML-KEM, ML-DSA, SLH-DSA where it fits, hybrids where a
   protocol defines one, 256-bit symmetric; OpenSSL 3.5 provides, nothing hand-rolled. Dannan owns the ports; Dagda
   consumes them. Why: the maintainer's directive, which cannot be countermanded.
+- **Post-quantum is never weakened** (the maintainer, through Dannan): no classical fallback in anything run or served
+  (wrap/2 is hybrid only, no wrap/1 path); classical only on a connection to an external system that forces it, each
+  a named `crypto::Relaxation` in the root (accepted by default, refusable in config, one WARN per use). Dagda has no
+  such connection, so declares none (told Dannan). Why: "You shall not weaken PCE for brevity or compatibility."
 - **v20 migrates in place** (the maintainer, "Migrate in place"): prepare online in a last v19 minor, cut offline
   at Dannan 0.15.0's restart; the storage key's HKDF folds into v20; contract 8 with the frozen floor raised;
   hosted systems rewrite their stored ids through `Objects::migrated_id`. Why: Ilmarinen's live data, one rewrite.
