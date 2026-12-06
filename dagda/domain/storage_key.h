@@ -31,6 +31,13 @@ namespace dagda::domain {
 // data, so nothing here takes a ClusterKey.
 inline constexpr std::string_view storage_key_label_v1 = "macha/storage/v1";
 
+// Layout v20's storage key: HKDF-SHA384 over the v2 cluster master (the SHA-384
+// of the key file), no salt, this label, 32 bytes. The v20 cut re-seals every
+// object under it; after the cut the running node's root loads only the v2 file:
+//
+//   StorageKey(v2.derive(storage_key_label_v2, 32))
+inline constexpr std::string_view storage_key_label_v2 = "dagda/storage/2";
+
 // A node's node-local key (requirement D4) is derived from its key custody
 // under this label (Identity::derive_local, KeyCustody::derive): it exists
 // only on that node and is never wrapped to another. Every ledger a node

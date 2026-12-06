@@ -147,6 +147,17 @@ TEST(NodeSeams, ANodeGivenNoStorageKeyIsRefused) {
   EXPECT_NE(why.find("no key for domain"), std::string::npos) << why;
 }
 
+// The bridge (TODO/2026-12-06-layout-v20.md, "The store key"): a v19 store is sealed under
+// a key from the SHA-256 master, so the node says so once at startup, at WARN, and names
+// the way off it, once per store.
+TEST(NodeSeams, AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration) {
+  Cluster cluster;
+  auto& node = cluster.add("node");
+  cluster.start_all();
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "dagda-migrate --to-v20"), 1u) << node.log().text();
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "layout v19"), 1u) << node.log().text();
+}
+
 // With a certificate the same advert, naming the node's own key.
 TEST(NodeSeams, ANodeWithACertificateAdvertisesItsWrapKeyByDigest) {
   Cluster cluster;
