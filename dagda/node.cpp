@@ -98,9 +98,12 @@ struct Node::StatusTimer {
   }
 };
 
-Node::Node(dannan::Context& context, NodeOptions options) : Node(context, std::move(options), OpenLater{}) { open_store(); }
+Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options) : Node(context, crypto, std::move(options), OpenLater{}) {
+  open_store();
+}
 
-Node::Node(dannan::Context& context, NodeOptions options, OpenLater) : _context(context), _options(std::move(options)), _logger(context.logger("dagda.node")) {
+Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options, OpenLater)
+    : _context(context), _crypto(crypto), _options(std::move(options)), _logger(context.logger("dagda.node")) {
   refusing([this] { prepare(); });
 }
 
@@ -295,11 +298,11 @@ void Node::open() {
   } catch (const std::exception& error) {
     throw NodeRefused(error.what());
   }
-  _wrap = domain::WrapKey::derive(_context.identity());
+  _wrap = domain::WrapKey::derive(_context.identity(), _crypto);
   if (!_wrap) throw NodeRefused("this node has no key custody, so no wrap key: a store needs custody");
-  // The advert is signed by the certificate's key, so a node with none (Macha's,
-  // under its cluster key) publishes none. A peer reads that as "no wrap advert".
-  if (_context.identity().certificate()) domain::advertise_wrap_key(_context, *_wrap);
+  // The advert names the key by its digest; a peer fetches the key from this node over a session
+  // that authenticates it (TODO/2026-12-06-wrap2.md), so every node publishes it.
+  domain::advertise_wrap_key(_context, _crypto, *_wrap);
 
   const auto services = [&](std::string scope) {
     auto& progress = _options.startup_progress ? *_options.startup_progress : _progress;

@@ -378,7 +378,7 @@ TEST(Node, RegistersDagdasMessageTypesBeforeTheDannanNodeStarts) {
   auto& b = cluster.add("b", other);
   const auto second_store = [&] {
     try {
-      Node second(a.context(), b.node_options());
+      Node second(a.context(), cluster.crypto().suite, b.node_options());
       ADD_FAILURE() << "a second store opened on one Dannan node";
     } catch (const NodeRefused& refused) {
       return std::string(refused.what());

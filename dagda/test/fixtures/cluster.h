@@ -51,6 +51,7 @@
 #include "dagda/store/repair.h"
 #include "dagda/store/storage_pool.h"
 #include "dagda/store/storage_server.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/contract/thread_safety.h"
@@ -282,7 +283,7 @@ class ClusterNode {
   dagda::NodeOptions node_options();
   // What the node logged, every level.
   RecordingSink& log() { return *_sink; }
-  // The node's keys from its custody (step 6): its wrap key, advertised on
+  // The node's keys from its custody (step 6): its wrap key, advertised by digest on
   // its record at start, and its node-local domain key.
   const domain::WrapKey& wrap_key() const { return _dagda->wrap_key(); }
   domain::StorageKey node_local_key() { return domain::StorageKey::require_node_local(context().identity()); }
@@ -362,6 +363,8 @@ class Cluster {
       if (!node->running()) node->start();
   }
   std::vector<std::unique_ptr<ClusterNode>>& nodes() { return _nodes; }
+  // The crypto ports every node of the cluster is given, from the tests' root.
+  CryptoRoot& crypto() { return _crypto; }
   ClusterNode& operator[](size_t i) { return *_nodes.at(i); }
 
   // Every running node sees every running node active, each hosting node
@@ -468,6 +471,8 @@ class Cluster {
   dannan::identity::ClusterKey _key;
   dannan::identity::CertificateAuthority _ca;
   const std::chrono::milliseconds _dead_after;
+  // Before the io and the nodes, so it outlives both.
+  CryptoRoot _crypto;
   ClusterIo _io;
   std::vector<std::unique_ptr<ClusterNode>> _nodes;
 };
@@ -600,9 +605,9 @@ inline void ClusterNode::open() {
   _id = _node->context().identity().id();
   try {
     if (_options.open_later)
-      _dagda = std::make_unique<dagda::Node>(_node->context(), node_options(), dagda::Node::OpenLater{});
+      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, node_options(), dagda::Node::OpenLater{});
     else
-      _dagda = std::make_unique<dagda::Node>(_node->context(), node_options());
+      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, node_options());
   } catch (...) {
     _node->stop();
     _node.reset();

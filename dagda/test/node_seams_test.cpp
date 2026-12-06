@@ -70,12 +70,13 @@ TEST(NodeSeams, AStoreOpensInTheStateDirectoryItsHostShares) {
   EXPECT_EQ(node.data().get(id), std::optional<store::Bytes>{bytes});
 }
 
-// Custody and no certificate, as a Macha node under its cluster key has: the
-// advert is signed by a certificate's key, so there is none to publish, and the
-// node opens without it. The cluster fixture always issues a certificate, so this
-// builds its Dannan node by hand.
-TEST(NodeSeams, ANodeWithoutACertificateOpensAndAdvertisesNoWrapKey) {
+// Custody and no certificate, as a Macha node under its cluster key has: the advert
+// names the key by its digest and needs no certificate, so the node publishes it as any
+// node does (wrap/2). The cluster fixture always issues a certificate, so this builds
+// its Dannan node by hand.
+TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
   dannan::test::TempDir dir;
+  test::CryptoRoot crypto;
   test::ClusterIo io;
   std::ofstream(dir.path() / "cluster.key") << "seams test";
   const auto source = dannan::identity::KeySource::typed_passphrase(
@@ -105,26 +106,27 @@ TEST(NodeSeams, ANodeWithoutACertificateOpensAndAdvertisesNoWrapKey) {
   std::filesystem::create_directories(dir.path() / "data");
   options.pool.backends.push_back({dir.path() / "data", 64ULL * 1024 * 1024, 0});
   options.maintenance.automatic = false;
-  Node node(host.context(), options);
+  Node node(host.context(), crypto.suite, options);
   EXPECT_TRUE(node.running());
   const auto self = host.context().nodes().self();
-  EXPECT_FALSE(self.advert(domain::wrap_advert).has_value());
-  EXPECT_EQ(domain::verify_wrap_advert(self, std::nullopt, 0).why, "no wrap advert");
-  // The key itself is custody's, and is still there for what wraps with it.
-  EXPECT_TRUE(std::ranges::equal(node.wrap_key().public_key(), domain::WrapKey::derive(host.context().identity())->public_key()));
+  const auto read = domain::read_wrap_advert(self, crypto.suite);
+  ASSERT_TRUE(read.advert.has_value()) << read.why;
+  EXPECT_TRUE(domain::wrap_key_matches(crypto.suite, *read.advert, node.wrap_key().public_key()));
+  // The key itself is custody's, through the root's KEM.
+  EXPECT_TRUE(std::ranges::equal(node.wrap_key().public_key(), domain::WrapKey::derive(host.context().identity(), crypto.suite)->public_key()));
   // The store's own adverts are as they are on any node.
   EXPECT_TRUE(self.advert(store::extents_advert).has_value());
   node.stop();
 }
 
-// With a certificate the node still publishes it, and it verifies.
-TEST(NodeSeams, ANodeWithACertificateStillAdvertisesItsWrapKey) {
+// With a certificate the same advert, naming the node's own key.
+TEST(NodeSeams, ANodeWithACertificateAdvertisesItsWrapKeyByDigest) {
   Cluster cluster;
   auto& node = cluster.add("node");
   cluster.start_all();
-  const auto now = node.context().time().unix_ms();
-  const auto checked = domain::verify_wrap_advert(node.context().nodes().self(), cluster.ca().certificate(), now);
-  EXPECT_TRUE(checked.ok) << checked.why;
+  const auto read = domain::read_wrap_advert(node.context().nodes().self(), cluster.crypto().suite);
+  ASSERT_TRUE(read.advert.has_value()) << read.why;
+  EXPECT_TRUE(domain::wrap_key_matches(cluster.crypto().suite, *read.advert, node.wrap_key().public_key()));
 }
 
 // Macha's refresh takes its pass's now, so a fixture's manual clock moves the
@@ -511,6 +513,7 @@ class WatchingSink final : public dannan::status::LogSink {
 // A node on a Dannan node built here, for what the cluster fixture does not carry.
 struct HandBuiltNode {
   dannan::test::TempDir dir;
+  test::CryptoRoot crypto;
   test::ClusterIo io;
   std::shared_ptr<WatchingSink> sink = std::make_shared<WatchingSink>();
   std::function<void(NodeOptions&)> configure;
@@ -552,7 +555,7 @@ struct HandBuiltNode {
     options.pool.backends.push_back({data(), 64ULL * 1024 * 1024, 0});
     options.maintenance.automatic = false;
     if (configure) configure(options);
-    node = std::make_unique<Node>(host->context(), options);
+    node = std::make_unique<Node>(host->context(), crypto.suite, options);
   }
   void close() {
     if (node) node->stop();

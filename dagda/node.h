@@ -428,7 +428,10 @@ class Node {
   /// readiness planes (data_storage, control_storage, cache, retention, and
   /// metadata unless NodeOptions::heads is off). A refusal is also logged and
   /// marked failed on readiness, and the node is stopped before it is thrown.
-  Node(dannan::Context& context, NodeOptions options);
+  ///
+  /// `crypto` is the ports the node's key wrap uses (domain::WrapSuite), chosen by the owner's
+  /// root, the same adapters it gives Dannan; each outlives the node.
+  Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options);
 
   /// In two parts, for an owner whose node must answer peers and Status while the
   /// store recovers, as Macha's does (service.cpp:582-586): this constructor checks
@@ -440,7 +443,7 @@ class Node {
   /// refused, the node is stopped. open_store() twice throws std::logic_error.
   struct OpenLater {};
   /// Prepares the node and opens nothing, as OpenLater says.
-  Node(dannan::Context& context, NodeOptions options, OpenLater);
+  Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options, OpenLater);
   /// Opens the store, as OpenLater says. Waits on the devices; not on an io thread.
   /// A stop() from another thread meanwhile ends it refused at its next startup stage.
   void open_store();
@@ -494,7 +497,7 @@ class Node {
   /// store notes and what the owner notes through Context::activity() (an API request is
   /// a viewer present), never Dannan's inbound traffic. Valid while running().
   dannan::status::ActivityClocks& activity() noexcept { return *_activity; }
-  /// The node's wrap key, derived from its custody. Valid while running().
+  /// The node's wrap key, derived from its custody through the root's KEM. Valid while running().
   const domain::WrapKey& wrap_key() const noexcept { return *_wrap; }
   /// The lease keeper, over Dannan's roster. Valid while running().
   lease::LeaseKeeper& lease_keeper() noexcept { return *_keeper; }
@@ -727,6 +730,7 @@ class Node {
   void persist_scrub_due() DANNAN_REQUIRES(_maintenance_mutex);
 
   dannan::Context& _context;
+  const domain::WrapSuite _crypto;
   // The DATA pool is opening: a refusal now is Macha's data storage recovery failing.
   bool _opening_data = false;
   // A plane has told its failure as it failed: the refusal does not tell it again.

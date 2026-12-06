@@ -1,5 +1,18 @@
 # Changelog
 
+## Next minor (0.9.0, unreleased; on `feature/wrap2`)
+
+Changed:
+
+- **The domain key wrap is post-quantum (wrap/2).** A domain key is wrapped to a member by the hybrid KEM
+  X25519MLKEM768, the shared secret through HKDF-SHA384 into an AES-256-GCM key, the record signed by the wrapper's
+  identity key. The wrap key pair is the KEM's, derived from a node-local seed. Every algorithm is a port of
+  Dannan's (`dannan/crypto/ports.h`), and the program's root picks them: **`dagda::Node` takes a
+  `domain::WrapSuite`** (KEM, KDF, AEAD, entropy, identity verifier and hash, by reference) as its second
+  constructor argument. The `dagda.wrap` advert names the key by KEM id, hash id and SHA-384 digest, and every node
+  advertises, certificate or not. wrap/1 records and adverts are refused; there is no compatibility path (the
+  maintainer's 2026-11-04 ruling).
+
 ## Unreleased
 
 Contract version 8.
