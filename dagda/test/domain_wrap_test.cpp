@@ -23,6 +23,7 @@
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
 #include "dagda/domain/wrap_keys.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dannan/crypto/openssl/adapters.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/argon2.h"
@@ -317,7 +318,7 @@ TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
   boost::asio::io_context io;
   dannan::test::TempDir dir;
   std::ofstream(dir.path() / "cluster.key") << "wrap test";
-  const auto cluster = dannan::identity::load_cluster_key(dir.path() / "cluster.key");
+  const auto cluster = test::load_cluster_key(dir.path() / "cluster.key");
   const auto source = dannan::identity::KeySource::typed_passphrase(
       [] {
         const std::string p = "node";

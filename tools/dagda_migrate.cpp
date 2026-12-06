@@ -52,15 +52,20 @@
 #include <cstdlib>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "dagda/domain/storage_key.h"
 #include "dagda/migrate/manifest.h"
 #include "dagda/migrate/migrate.h"
 #include "dagda/version.h"
+#include "dannan/crypto/algorithm.h"
+#include "dannan/crypto/openssl/adapters.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/key_custody.h"
 #include "dannan/identity/node_identity.h"
+#include "dannan/storage/file_system.h"
 
 namespace {
 
@@ -192,7 +197,13 @@ int main(int argc, char** argv) {
     if (arguments.options.contains("compare-before") || arguments.options.contains("compare-after")) return compare(arguments);
     const std::filesystem::path state = need(arguments, "state");
     const std::filesystem::path node_state = need(arguments, "node-state");
-    const auto cluster = dannan::identity::load_cluster_key(need(arguments, "cluster-key"));
+    // The composition root: domain v1's storage key from the cluster key file loaded as
+    // version 1 (SHA-256, HKDF-SHA256), as Macha's node and Dagda's root make it.
+    const dannan::crypto::openssl::EvpHash sha256(dannan::crypto::algorithm::sha256);
+    const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), need(arguments, "cluster-key"), sha256,
+                                                       std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
+                                                       dannan::identity::cluster_key_v1);
+    const auto cluster = std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
     const auto custody = dannan::identity::KeyCustody::open(node_state, key_source(arguments));
     dagda::migrate::MigrationOptions options;
     if (arguments.options.contains("control")) options.control = arguments.options.at("control");

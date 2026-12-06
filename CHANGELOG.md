@@ -12,6 +12,12 @@ Changed:
   constructor argument. The `dagda.wrap` advert names the key by KEM id, hash id and SHA-384 digest, and every node
   advertises, certificate or not. wrap/1 records and adverts are refused; there is no compatibility path (the
   maintainer's 2026-11-04 ruling).
+- **The storage key is the root's, by constructor (cluster key v2).** Dannan's cluster key is now version 2
+  (SHA-384, HKDF-SHA384); domain v1's storage key is made by the program's root from the same file loaded as version
+  1 (`dannan::identity::cluster_key_v1`), so data sealed under it still opens. **`dagda::Node` takes the
+  `std::shared_ptr<const domain::StorageKey>` as its third constructor argument**, and refuses a null one;
+  `NodeOptions::key` and `StorageKey::derive_v1` are gone. `migrate_state`, `migrate_state_back`,
+  `migrate_heads_alone` and `write_manifest` take the storage key, not a `ClusterKey`.
 
 Added:
 

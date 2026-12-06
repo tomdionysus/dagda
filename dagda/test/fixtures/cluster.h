@@ -332,21 +332,16 @@ class Cluster {
   explicit Cluster(std::chrono::milliseconds dead_after = std::chrono::milliseconds(1500))
       : _temp(std::in_place),
         _root(_temp->path()),
+        _key(written_key(_root)),
         _ca(dannan::identity::CertificateAuthority::create("dagda test cluster", dannan::contract::system_wall_clock().unix_ms() - 60000)),
-        _dead_after(dead_after) {
-    std::ofstream(_root / "cluster.key") << "dagda cluster test";
-    _key = dannan::identity::load_cluster_key(_root / "cluster.key");
-  }
+        _dead_after(dead_after) {}
   // Over `kept`, made if missing and never removed: what one process wrote, another
   // opens again (the harness's recovery workload). The cluster key and the storage key
   // are the same in every cluster, so a node reopens what its earlier self wrote. Its CA
   // is kept there too (`ca.key`, `ca.pem`), so a process given a copy of those two files,
   // on this machine or another, runs nodes of the same cluster.
-  Cluster(std::filesystem::path kept, std::chrono::milliseconds dead_after) : _root(std::move(kept)), _ca(kept_ca(_root)), _dead_after(dead_after) {
-    std::filesystem::create_directories(_root);
-    std::ofstream(_root / "cluster.key") << "dagda cluster test";
-    _key = dannan::identity::load_cluster_key(_root / "cluster.key");
-  }
+  Cluster(std::filesystem::path kept, std::chrono::milliseconds dead_after)
+      : _root(std::move(kept)), _key(written_key(_root)), _ca(kept_ca(_root)), _dead_after(dead_after) {}
   ~Cluster() {
     // Every node stops before the io context it runs on.
     for (auto& node : _nodes) node->stop();
@@ -446,6 +441,13 @@ class Cluster {
   }
 
  private:
+  // The cluster key file under `root`, written as an operator would, then loaded as the root does.
+  static dannan::identity::ClusterKey written_key(const std::filesystem::path& root) {
+    std::filesystem::create_directories(root);
+    std::ofstream(root / "cluster.key") << "dagda cluster test";
+    return load_cluster_key(root / "cluster.key");
+  }
+
   // The CA under `root`: read if both its files are there, else made and written.
   static dannan::identity::CertificateAuthority kept_ca(const std::filesystem::path& root) {
     std::filesystem::create_directories(root);
@@ -489,7 +491,6 @@ inline ClusterNode::ClusterNode(Cluster& cluster, std::string name, ClusterNodeO
 inline dagda::NodeOptions ClusterNode::node_options() {
   dagda::NodeOptions out;
   out.state = state();
-  out.key = known_answer_key();
   if (_options.hosts_extents || _options.keeps_backend) out.pool.backends.push_back({backend(), _options.limit, 0});
   out.pool.durability_batch_window = _options.durability_window;
   for (const auto& more : _options.more_backends) out.pool.backends.push_back({more, _options.limit, 0});
@@ -605,9 +606,9 @@ inline void ClusterNode::open() {
   _id = _node->context().identity().id();
   try {
     if (_options.open_later)
-      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, node_options(), dagda::Node::OpenLater{});
+      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, known_answer_key(), node_options(), dagda::Node::OpenLater{});
     else
-      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, node_options());
+      _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, known_answer_key(), node_options());
   } catch (...) {
     _node->stop();
     _node.reset();

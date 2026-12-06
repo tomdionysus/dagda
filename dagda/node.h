@@ -286,13 +286,10 @@ struct NodeOptions {
   /// operator ruling, 2026-11-13: one state directory, Macha's state_path).
   /// Required: empty, the node is refused.
   std::filesystem::path state;
-  /// The domain this node's store holds and its key; until the catalogue
-  /// (step 4) a node holds one domain, v1 (Macha's), whose key is
-  /// StorageKey::derive_v1 of the cluster key. A member's key is required, and
-  /// a node of any role but member is refused until the catalogue.
+  /// The domain this node's store holds; until the catalogue (step 4) a node
+  /// holds one domain, v1 (Macha's), whose key the node's constructor takes. A
+  /// node of any role but member is refused until the catalogue.
   domain::Domain domain = domain::domain_v1_descriptor();
-  /// The domain's storage key, shared with the parts that seal under it. Required.
-  std::shared_ptr<const domain::StorageKey> key;
   /// The domain's wait (the maintainer, 2026-11-04 night: settable per domain): an
   /// unreferenced, unclaimed object goes only once this node has seen it so
   /// for this long on its own clock, and a retirement is collectable this
@@ -431,8 +428,11 @@ class Node {
   /// marked failed on readiness, and the node is stopped before it is thrown.
   ///
   /// `crypto` is the ports the node's key wrap uses (domain::WrapSuite), chosen by the owner's
-  /// root, the same adapters it gives Dannan; each outlives the node.
-  Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options);
+  /// root, the same adapters it gives Dannan; each outlives the node. `key` is the domain's
+  /// storage key, shared with the parts that seal under it; the root makes it from the cluster
+  /// key file loaded as version 1 (domain::storage_key_label_v1). Required: null, the node is
+  /// refused.
+  Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options);
 
   /// In two parts, for an owner whose node must answer peers and Status while the
   /// store recovers, as Macha's does (service.cpp:582-586): this constructor checks
@@ -444,7 +444,7 @@ class Node {
   /// refused, the node is stopped. open_store() twice throws std::logic_error.
   struct OpenLater {};
   /// Prepares the node and opens nothing, as OpenLater says.
-  Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options, OpenLater);
+  Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options, OpenLater);
   /// Opens the store, as OpenLater says. Waits on the devices; not on an io thread.
   /// A stop() from another thread meanwhile ends it refused at its next startup stage.
   void open_store();
@@ -744,6 +744,7 @@ class Node {
   std::mutex _open_mutex;
   std::atomic<std::thread::id> _opener{};
   std::atomic<bool> _stop_requested{false};
+  const std::shared_ptr<const domain::StorageKey> _key;
   NodeOptions _options;
   const dannan::status::ScopedLogger _logger;
   dannan::supervise::StartupProgress _progress;

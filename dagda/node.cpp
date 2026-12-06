@@ -98,12 +98,13 @@ struct Node::StatusTimer {
   }
 };
 
-Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options) : Node(context, crypto, std::move(options), OpenLater{}) {
+Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options)
+    : Node(context, crypto, std::move(key), std::move(options), OpenLater{}) {
   open_store();
 }
 
-Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, NodeOptions options, OpenLater)
-    : _context(context), _crypto(crypto), _options(std::move(options)), _logger(context.logger("dagda.node")) {
+Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options, OpenLater)
+    : _context(context), _crypto(crypto), _key(std::move(key)), _options(std::move(options)), _logger(context.logger("dagda.node")) {
   refusing([this] { prepare(); });
 }
 
@@ -213,7 +214,7 @@ void Node::prepare() {
   if (_options.domain.role != domain::Role::member)
     throw NodeRefused("a blind node's store waits on the catalogue (step 4): domain " + domain::to_string(_options.domain.id) + " is " +
                       domain::role_name(_options.domain.role) + " here");
-  if (!_options.key) throw NodeRefused("no key for domain " + domain::to_string(_options.domain.id) + ", of which this node is a member");
+  if (!_key) throw NodeRefused("no key for domain " + domain::to_string(_options.domain.id) + ", of which this node is a member");
 
   // Before the node starts, so a hosted system cannot forget it (C5).
   step("open message-types");
@@ -344,7 +345,7 @@ void Node::open() {
   auto data_recovery = std::async(std::launch::async, [this, &pool, &pool_services, &self] {
     try {
       startup_stage("data-storage");
-      _data = std::make_unique<store::StoragePool>(_options.state, self.id(), self.durability_epoch(), pool, _options.key, pool_services);
+      _data = std::make_unique<store::StoragePool>(_options.state, self.id(), self.durability_epoch(), pool, _key, pool_services);
       // A pool whose every backend is offline holds nothing it should: ready, but
       // degraded, and it says so (the maintainer, 2026-11-05), so a node whose only disk is
       // offline does not crash-loop on its startup timeout.
@@ -408,7 +409,7 @@ void Node::open() {
         if (hold->node && hold->control) hold->node->report_control_health();
       });
     };
-    _control = store::open_control_store(_options.state, control, _options.key, _node_local, services("dagda.control"),
+    _control = store::open_control_store(_options.state, control, _key, _node_local, services("dagda.control"),
                                          ledger_cache_share(cache_bytes, LedgerShare::control_held));
     {
       dannan::contract::Lock held(_health->mutex);
@@ -422,7 +423,7 @@ void Node::open() {
     auto cache = _options.cache;
     cache.sealing = scheme;
     if (cache_disabled) cache.path.clear();
-    _cache = std::make_unique<store::PersistentBlockCache>(cache, _options.key, services("dagda.cache"));
+    _cache = std::make_unique<store::PersistentBlockCache>(cache, _key, services("dagda.cache"));
     _cache_max_blocks.store(_options.cache.max_blocks, std::memory_order_relaxed);
     ready(plane_cache);
 
@@ -487,7 +488,7 @@ void Node::open() {
       front = [this](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request) {
         return _options.front(peer, frame, request);
       };
-    _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{_context, *_control, *_store, *_cache, _options.key, _node_local, _options.domain.id,
+    _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{_context, *_control, *_store, *_cache, _key, _node_local, _options.domain.id,
                                                                       _options.state, _options.wall, std::move(exchange), _options.garbage_grace, &pass_time(),
                                                                       std::move(front), [this] { wake_maintenance(); }, _metadata_event, _claims_event});
     for (auto spec : _options.spaces) {

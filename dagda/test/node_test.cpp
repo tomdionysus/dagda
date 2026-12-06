@@ -339,7 +339,7 @@ TEST(Node, TheStorageLockRefusesASecondNodeAndTheMigration) {
   const auto custody = dannan::identity::KeyCustody::open(scratch / "custody", Cluster::custody_source());
   const auto backend_before = test::legacy::tree_digest(a.backend());
   try {
-    (void)migrate::migrate_state(scratch / "state", {a.backend()}, cluster.key(), custody);
+    (void)migrate::migrate_state(scratch / "state", {a.backend()}, test::known_answer_key(), custody);
     ADD_FAILURE() << "the migration ran under a running node";
   } catch (const migrate::MigrationRefused& refused) {
     why = refused.what();
@@ -378,7 +378,7 @@ TEST(Node, RegistersDagdasMessageTypesBeforeTheDannanNodeStarts) {
   auto& b = cluster.add("b", other);
   const auto second_store = [&] {
     try {
-      Node second(a.context(), cluster.crypto().suite, b.node_options());
+      Node second(a.context(), cluster.crypto().suite, test::known_answer_key(), b.node_options());
       ADD_FAILURE() << "a second store opened on one Dannan node";
     } catch (const NodeRefused& refused) {
       return std::string(refused.what());

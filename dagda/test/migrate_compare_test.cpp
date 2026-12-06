@@ -85,7 +85,7 @@ struct Bed {
   }
 
   ManifestSummary pass(const std::string& name, ManifestOptions options) const {
-    return write_manifest(manifests / name, v18.state, v18.cluster(), v18.custody(), options);
+    return write_manifest(manifests / name, v18.state, v18.file_key(), v18.custody(), options);
   }
   ManifestSummary pass(const std::string& name) const { return pass(name, pass_options()); }
 
@@ -909,7 +909,7 @@ TEST(MigrateComparePass, AManifestInsideAStoreOrOverAnotherIsRefused) {
   const auto options = bed.pass_options();
   const auto refused = [&](const std::filesystem::path& where) {
     try {
-      (void)write_manifest(where, bed.v18.state, bed.v18.cluster(), bed.v18.custody(), options);
+      (void)write_manifest(where, bed.v18.state, bed.v18.file_key(), bed.v18.custody(), options);
       ADD_FAILURE() << "not refused: " << where;
     } catch (const MigrationRefused& error) {
       EXPECT_NE(std::string(error.what()).find(where.string()), std::string::npos) << error.what();
@@ -964,7 +964,7 @@ TEST(MigrateCompare, ThereAndBackComparesEqualUnderLayoutV18) {
   (void)bed.v18.migrate();
   MigrationOptions back;
   back.cache = bed.v18.cache;
-  (void)migrate_state_back(bed.v18.state, {bed.v18.backend}, bed.v18.cluster(), bed.v18.custody(), back);
+  (void)migrate_state_back(bed.v18.state, {bed.v18.backend}, bed.v18.file_key(), bed.v18.custody(), back);
   (void)bed.pass("back");
   ComparisonOptions same;
   same.after_layout = 18;

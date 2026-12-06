@@ -40,6 +40,7 @@
 #include "dagda/heads/sealed_file.h"
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/store.h"
@@ -315,7 +316,7 @@ std::shared_ptr<const domain::StorageKey> fixture_key() {
     std::ofstream key(dir.path() / "cluster.key", std::ios::binary);
     key << "macha-fixture-cluster-key\n";
   }
-  return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(dannan::identity::load_cluster_key(dir.path() / "cluster.key")));
+  return test::shared_storage_key_v1(dir.path() / "cluster.key");
 }
 
 const std::filesystem::path checked_in = std::filesystem::path(DAGDA_SOURCE_DIR) / "dagda/test/data/replica-0.93.4";

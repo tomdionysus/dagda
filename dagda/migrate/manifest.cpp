@@ -597,12 +597,12 @@ std::optional<Resumed> read_partial(const std::filesystem::path& partial, const 
 
 class Pass {
  public:
-  Pass(const std::filesystem::path& state, const dannan::identity::ClusterKey& cluster, const dannan::identity::KeyCustody& custody,
+  Pass(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
        const ManifestOptions& options, ManifestSummary& summary)
       : _state(state),
         _options(options),
         _summary(summary),
-        _domain_key(std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(cluster))),
+        _domain_key(std::move(domain_key)),
         _node_local(std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody))),
         _scheme(store::SealingScheme::v19(domain::domain_v1)) {
     _limits.workers = options.workers ? options.workers : pipeline_workers();
@@ -1580,10 +1580,10 @@ std::string ManifestSummary::summary() const {
   return out.str();
 }
 
-ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state, const dannan::identity::ClusterKey& cluster,
+ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> domain_key,
                                const dannan::identity::KeyCustody& custody, const ManifestOptions& options) {
   ManifestSummary summary;
-  Pass pass(state, cluster, custody, options, summary);
+  Pass pass(state, std::move(domain_key), custody, options, summary);
   pass.run(manifest);
   return summary;
 }

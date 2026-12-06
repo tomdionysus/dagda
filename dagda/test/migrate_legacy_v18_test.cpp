@@ -24,6 +24,7 @@
 #include "dagda/migrate/legacy_v18.h"
 #include "dagda/store/object_id.h"
 #include "dagda/store/sealing.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/legacy_v18.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
@@ -51,10 +52,15 @@ Bytes pattern(size_t n, uint8_t salt = 0) {
   return out;
 }
 
+// A key file as an operator writes one, loaded as version 1, as Macha's and a root's storage key take it.
 dannan::identity::ClusterKey cluster_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
   const auto path = dir.path() / "cluster.key";
   std::ofstream(path, std::ios::binary) << contents;
-  return dannan::identity::load_cluster_key(path);
+  return test::load_cluster_key_v1(path);
+}
+
+domain::StorageKey storage_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
+  return domain::StorageKey(cluster_key(dir, contents).derive(domain::storage_key_label_v1, 32));
 }
 
 constexpr std::string_view plaintext = "An object Macha sealed under its own id.";
@@ -67,7 +73,7 @@ constexpr char tag_hex[] = "6f6aa83135d5e163f1b04d0c9ec0758c";
 // and the id checked.
 TEST(MigrateLegacyV18, OpensWhatMachaSealed) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto id = store::object_id(bytes_of(plaintext));
   ASSERT_EQ(store::to_string(id), object_hex);
   const auto nonce = unhex(nonce_hex);
@@ -84,7 +90,7 @@ TEST(MigrateLegacyV18, OpensWhatMachaSealed) {
 // associated data.
 TEST(MigrateLegacyV18, SealsMachasBytesUnderTheSameNonce) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto id = store::object_id(bytes_of(plaintext));
   const auto nonce = unhex(nonce_hex);
   std::array<uint8_t, 12> fixed{};
@@ -98,7 +104,7 @@ TEST(MigrateLegacyV18, SealsMachasBytesUnderTheSameNonce) {
 // is authenticated.
 TEST(MigrateLegacyV18, AnotherIdDoesNotOpen) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(1000, 4);
   const auto id = store::object_id(plain);
   const auto sealed = test::legacy::seal_v18(key, id, plain);
@@ -114,7 +120,7 @@ TEST(MigrateLegacyV18, AnotherIdDoesNotOpen) {
 // Authentic v18 bytes that are not the object recorded are refused.
 TEST(MigrateLegacyV18, OpenChecksTheSizeAndTheId) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(1000, 5);
   const auto id = store::object_id(plain);
   const auto sealed = test::legacy::seal_v18(key, id, plain);
@@ -127,7 +133,7 @@ TEST(MigrateLegacyV18, OpenChecksTheSizeAndTheId) {
 // Macha: TheEmptyObjectSealsToATagAlone, its v18 tag.
 TEST(MigrateLegacyV18, TheEmptyObjectSealsToATagAlone) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto id = store::object_id({});
   const auto nonce = unhex(nonce_hex);
   std::array<uint8_t, 12> fixed{};
