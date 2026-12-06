@@ -897,7 +897,10 @@ TEST(HeadsExchange, AStopIsNotHeldByMaintenanceWaitingOnASilentPeer) {
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
   stall(b, a.options().exchange.numbers.has_history_entry, silent);
   // Maintenance's repair is now pushing the missed commit to b, its probe held.
-  ASSERT_TRUE(silent.wait_for_entries(1, 15s));
+  ASSERT_TRUE(silent.wait_for_entries(1, 15s)) << "b active on a: " << (a.context().nodes().directly_reachable(b.id()) ? "reachable" : "unreachable")
+                                               << ", a's active " << a.context().nodes().active().size()
+                                               << ", b stalled on a: " << (exchange_on(a).stalled(b.id()) ? "yes" : "no") << "\n"
+                                               << convergence_of(a, b);
   auto stopped = std::async(std::launch::async, [&] { a.stop(); });
   dannan::test::GateOpener release(silent);
   EXPECT_EQ(stopped.wait_for(10s), std::future_status::ready) << "the stop waited on maintenance's call to a silent peer";
