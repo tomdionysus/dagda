@@ -3,6 +3,20 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-06: 0.7.1 ready to tag
+
+- 0.7.0's deb run (47606989181) failed `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` on both
+  arches. Cause (sent to the coordinator before the fix, accepted): the test raced maintenance's doubling retry
+  backoff (30 s first) on a real clock. Proved on jupiter: a 3 s pause before the gate failed 2 of 2, the probe 58 s
+  later. Fix (2de7087): a's clock is `SteppedTime`, stepped past `retry_backoff_most` once the gate is in place;
+  5 of 5 with the pause, fails without the step. 0.7.1 (0f97a22, `libdagda0.7.1`, CHANGELOG) on `patch-0.7.1` from
+  main 06bae9c; merged to develop (c998aab).
+- Gate: neptune, Release, Dannan 0.14.0: 1299 ran, 1228 passed, 71 skipped, 0 failed (the stop test 347 ms). Hosted
+  CI on develop c998aab (run 47611976288): release x86-64 and arm64, check, coverage, tidy, docs, all green.
+- A first suite run went by mistake to jupiter's 0.7.0 TSan tree and halted at TSan's deadlock-detector limit in
+  `AControlGraphLargerThanTheConnectionBudgetStillPublishes` (one of the two cases 0.7.0's matrix ran apart); stopped,
+  not counted, no finding.
+
 ## 2026-12-03 night: 0.6.1 tagged; 0.7.0 (Dannan 0.14.0) on develop
 
 - 0.6.1 on the maintainer's ruling (through the coordinator, confirmed directly: "Tag when green"): 0.6.0 plus only

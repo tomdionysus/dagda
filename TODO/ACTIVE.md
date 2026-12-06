@@ -5,13 +5,13 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.7.1, gating** (branch `patch-0.7.1` from main 06bae9c: 2de7087 the test fix, 0f97a22 the version; merged to
+- **0.7.1, gated, waiting on the maintainer's tag through the coordinator** (`COMPLETED.md`, 2026-12-06; branch `patch-0.7.1` from main 06bae9c: 2de7087 the test fix, 0f97a22 the version; merged to
   develop c998aab). Cause, accepted by the coordinator: `AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` raced
   maintenance's doubling retry backoff (30 s first); on a real clock the gate had to be in place about 1 s after the
   write. The fix steps a's clock (`SteppedTime`) past `retry_backoff_most` once the gate is in place; the gate cannot
   go before the write (the write's own push probes the same message). Proved on jupiter: 5/5 with a 3 s pause, fails
-  without the step. Waiting on the jupiter full suite and develop run 47611976288; then tell the coordinator it is
-  ready to tag. After the tag: push `deb/0.7.1`, stage the debs, `release.sh -n`, tell Ilmarinen, Manannan, Lir, Dannan.
+  without the step. Gate green (neptune 1299/1228/71, hosted run 47611976288). After the tag (main fast-forwards to
+  0f97a22): push `deb/0.7.1`, stage the debs, `release.sh -n`, tell Ilmarinen, Manannan, Lir, Dannan.
 - **Read leases are extent-sized** (Ilmarinen, 2026-12-06; every hosted system that keeps an `ObjectBuffer`).
   `DistributedStore::read` (`store/distributed_store.cpp:2447-2478`) holds `read_memory`'s `extent_size` lease (16 MiB)
   on the buffer for a local or cache hit whatever the object's size. Fix, test first, in the next release after
