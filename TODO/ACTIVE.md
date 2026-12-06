@@ -5,53 +5,52 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.8.0's matrix, once** (check, Release, ASan+UBSan, TSan, coverage, tidy, docs, package), on develop c5919c8:
-  CONTROL owed copies (contract 8, 987035d) and the read-lease fix (905408b), on Dannan 0.14.0. The Pi steps run with
-  Macha's fixtures copied over (`DAGDA_MACHA_FIXTURES`, the set from `../macha/build/macha-fixtures` less
-  `state-macnessa`; neptune holds a copy at `/root/macha-fixtures-check`) so `tools/ci.sh` fails on any skip, and run
-  the 3 permission cases as nobody (626f74e). Release passed on jupiter (1303 ran, 1300 passed, the 3 permission
-  cases skipped as root and then passed unprivileged; 9 DISABLED); ASan+UBSan passed there the same way (1303 ran,
-  1300 passed, the 3 then passed unprivileged, no sanitizer report). Left: TSan (not on venus), coverage, tidy,
-  docs, check, package. Then
-  the result to the coordinator; the tag is the maintainer's. Ilmarinen's check 7 runs against develop.
-- **P0, post-quantum crypto: wrap/2** on `feature/wrap2` (pushed, 9adc7d9, rebased on develop 3b26d71), design
-  `TODO/2026-12-06-wrap2.md`, against Dannan `feature/crypto-ports` (f90b703, fakes fa4c75f). Committed: the hybrid
-  wrap, `domain::WrapSuite` by Node's constructor, `test::CryptoRoot`, the advert by digest, the fuzz target, README
-  and CHANGELOG ("Next minor"). Built on venus against that branch: 1305 tests, 1233 passed, 71 skipped (no
-  fixture set there), 1 failed, the flake below, now fixed. In hand, written and uncommitted: the key fetch
-  (`dagda/domain/wrap_keys.h`, `Node::wrap_keys()`, messages 775/776; the key over Dannan's per-node path, checked
-  by `wrap_key_matches`, kept by digest; the certificate is the handshake's), with 2 cluster tests, a codec test and
-  a fuzz target; waiting for venus's cores (queued) to build and run, then commit and push. Manannan's lease secret
-  uses it. Then the advert on
-  ML-DSA-65 (after Dannan's identity step 2), then layout v20 as contract 9 (`TODO/2026-12-06-layout-v20.md`), and
-  hidden symbols with an export check and abidiff (Decisions, "Shared libraries").
-  Released as 0.9.0 on Dannan 0.15.0.
-- **Flake found and fixed (develop 3b26d71):** `HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents` failed 5
-  in 10 on venus on develop (6 in 10 on wrap/2): the test stepped the clock once past the settle, and a trigger seen
-  after that step restarted the settle from the stepped now with nothing moving the clock again
-  (`dagda/heads/exchange.cpp:1571-1579`, correct behaviour). The wait now keeps stepping, capped at 3 s against the
-  30 s backoff: 20 in 20. 0.8.0's matrix runs on c5919c8, which still has the old test; it passed in Release. Whether
-  0.8.0 is cut from 3b26d71 (a test-only change) is for the coordinator to relay.
+- **0.8.0's matrix, once**, on develop c5919c8 (contract 8, Dannan 0.14.0), Pi steps with Macha's fixtures
+  (`DAGDA_MACHA_FIXTURES=/root/macha-fixtures`; any skip beyond the 3 permission cases fails, and those 3 rerun as
+  nobody). Passed on jupiter: Release and ASan+UBSan (each 1303 ran, 1300 passed, the 3 passed unprivileged).
+  Running: TSan on jupiter (`/root/dagda-080`, log `/root/dagda-080-tsan.log`; never on venus, 47-bit VMA). Left:
+  coverage, tidy, docs, check, package. Then the result to the coordinator, asking whether 0.8.0 is cut from
+  develop 3b26d71 (the test-only flake fix to `HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents`). The tag
+  is the maintainer's.
+- **P0, wrap/2** on `feature/wrap2` (pushed to origin at 57c9eb8; design `TODO/2026-12-06-wrap2.md`), against Dannan
+  `feature/crypto-ports` 39012a9. Committed: the hybrid wrap, `domain::WrapSuite`, `test::CryptoRoot`, the advert by
+  digest, and the key fetch (eedb927, `dagda/domain/wrap_keys.h`, messages 775/776; gated on jupiter: 1308 ran, 1303
+  passed, the 3 permission cases skipped as root; 2 test-side failures fixed, their 40 tests passed). Uncommitted:
+  `object_payload_owner` on Dannan's `dagda_owners_first` (`dagda/store/distributed_store.h`), to build on a Pi
+  after TSan and commit on its own. Then: the advert on ML-DSA-65 (after Dannan's identity step 2); the cluster key
+  v2 below; layout v20 as contract 9 (`TODO/2026-12-06-layout-v20.md`); hidden symbols, the export check and
+  abidiff. Released as 0.9.0 on Dannan 0.15.0.
+- **Cluster key v2, on the move to Dannan 0.15.0** (crypto-ports step 2a, Lir's ruling relayed by Dannan
+  2026-12-06; starts when Dannan says 2a is pushed): the v2 `ClusterKey` has `master()` (a Secret, SHA-384 of the
+  file) and `derive(label, size)` through the root's Kdf. `StorageKey::derive_v1(const ClusterKey&)`
+  (`dagda/domain/storage_key.h:43`; 19 files: migrate, fixtures, tests) goes; the root, `dagda-migrate` and the
+  fixtures load a v1 key beside the v2 from the same file (`load_cluster_key(files, path, EvpHash(sha256),
+  make_shared<EvpHkdf>(sha256), cluster_key_v1)`) and build `StorageKey(v1.derive(storage_key_label_v1, 32))`, so a
+  v2 key cannot reach it. Pin in `domain_storage_key_test`: a file "known answer secret\n" gives
+  v1.derive("macha/storage/v1", 32) = 57632772427dd7afc4b4523f54d127611d6f3bc1d1611897957ef88d23c1cb21.
+  `NodeOptions::key` (`dagda/node.h:295`, a null-able shared_ptr) becomes a constructor argument required by type;
+  only the root unwraps the config key, throwing `ConfigError("dagda store: cluster.key is required")`.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; no IoC check test yet, port
   Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission, with the 3 permission
   cases moved onto the file-system port's fake. Dagda's `CLAUDE.md` line "The only process global is the io
   context" goes with the fixes.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.8.0's matrix; (3) wrap/2, the advert, v20 (0.9.0);
-(4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the hybrid KEM from the start);
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.8.0's matrix; (3) wrap/2 to 0.9.0 as above;
+(4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the hybrid KEM and the fetch);
 (5) "Next" below.
 
-**Open:** Ath's piece names against v20 (2026-12-06): the maintainer ruled Ath names a piece by the plain SHA-256
-of its bytes, so Macha's data objects are Ath's pieces unchanged; v20 makes the ObjectId SHA-384. Recommended to
-Ath: keep SHA-256 as Ath's own name, mapped to an opaque ObjectId; Ath takes it to the maintainer. The pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`); the SimStore
-majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before Ilmarinen relies on it; on the
-move to Dannan 0.15.0, `object_payload_owner` (`dagda/store/distributed_store.h:211`) takes Dannan's
-`dannan::sched::dagda_owners_first` (`retained_memory.h`, landed on crypto-ports 2c15381; Dagda owns + 1 to + 15,
-Ilmarinen from + 16, a static_assert between): on wrap/2 once its pin moves to 2c15381 or later, as its own commit.
+**Waiting on others:** Ilmarinen, the forge token file (`/Users/tom/.claude/git.tomcully.com/dagda.token`; until it
+exists nothing is pushed to `forge`); Dannan, crypto-ports step 2a and identity step 2; the maintainer, under
+"Waiting on the maintainer".
+
+**Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`); the SimStore
+majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before Ilmarinen relies on it.
+Cleanup when done: neptune's `/root/macha-fixtures-check`; venus's `/root/dagda-dev`, `/root/dagda-wrap2`,
+`/root/node.cpp.keep`; jupiter's `/root/dagda-wrap2` once wrap/2 lands.
 
 **Working rules now** (each under Decisions): no dates or estimates, report only when finished or blocked; Ilmarinen's
-live faults first; talk to Ilmarinen, Manannan and Dannan directly, the coordinator only for a milestone, a blocker
-or the maintainer's action; at the ~170k hook rationalise TODO and docs and carry on.
+live faults first; talk to Ilmarinen, Manannan, Dannan, Macha, Ath and Aonbharr directly, the coordinator only for a
+milestone, a blocker or the maintainer's action; at the ~170k hook rationalise TODO and docs and carry on.
 
 ## Start here (a fresh session)
 
@@ -292,6 +291,10 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   patch against the previous tag, and the SONAME, package and CMake compatibility moved to major.minor
   (SameMinorVersion), all at 0.9.0 (the coordinator accepted this plan). Until then the exact-version SONAME stands.
   Today: shared, SONAME the whole version, ExactVersion, default visibility, no ABI check.
+- **v20 goes ahead unchanged for Ath** (the maintainer chose option (a), through Ath, 2026-12-06): Ath's piece name
+  stays the plain SHA-256 of its bytes, kept in Ath's extent map beside the opaque Dagda ObjectId it is read by; Ath
+  never assumes an ObjectId's length or form (Ath 8dac285). Why: Ath's naming ruling and v20's SHA-384 ids both
+  stand without exempting anything from P0.
 - **Every push also goes to git.tomcully.com** (the maintainer, confirmed to this session 2026-12-06): remote `forge`,
   `git push forge --all && git push forge --tags` after each push to origin, never force or `--mirror`; the token
   file comes from Ilmarinen. Why: the maintainer keeps a copy of every repository and branch there.

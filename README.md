@@ -91,6 +91,8 @@ options.key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::S
 options.pool.backends.push_back({data_path, limit_bytes, reserve_bytes});
 dagda::Node node(dannan_node.context(), wrap, options);  // registers Dagda's message types
 dannan_node.start();
+// node.wrap_keys().fetch(peer, ...) asks a peer for the key its dagda.wrap advert names, checks it against
+// the advert's digest and keeps it; a domain key is wrapped to that key.
 
 auto& store = node.context();
 store.require_version(dagda::context_version);
