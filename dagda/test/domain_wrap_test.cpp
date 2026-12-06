@@ -22,6 +22,7 @@
 
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/domain/wrap_keys.h"
 #include "dannan/crypto/openssl/adapters.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/argon2.h"
@@ -356,6 +357,26 @@ TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
   const auto read = read_wrap_advert(a.context().nodes().self(), root.suite);
   ASSERT_TRUE(read.advert.has_value()) << read.why;
   EXPECT_TRUE(wrap_key_matches(root.suite, *read.advert, wrap_key->public_key()));
+}
+
+// The fetch's reply (wrap_keys.h): the KEM id as a u16, then the public key as a blob. Built by
+// hand from the design, so a change of either is seen here.
+TEST(DomainWrapKeys, AWrapKeyReplyIsTheKemIdThenTheKey) {
+  const message::WrapKeyReply reply{0x11ec, Bytes{1, 2, 3}};
+  const auto bytes = message::encode_wrap_key_reply(reply);
+  EXPECT_EQ(hex(bytes),
+            "11ec"
+            "00000003"
+            "010203");
+  EXPECT_EQ(message::decode_wrap_key_reply(bytes), reply);
+  // Truncated, longer, or a key past the bound: refused.
+  EXPECT_THROW((void)message::decode_wrap_key_reply(std::span(bytes).first(bytes.size() - 1)), dannan::net::DecodeError);
+  auto longer = bytes;
+  longer.push_back(0);
+  EXPECT_THROW((void)message::decode_wrap_key_reply(longer), dannan::net::DecodeError);
+  const message::WrapKeyReply huge{0x11ec, Bytes(4097, 7)};
+  EXPECT_THROW((void)message::decode_wrap_key_reply(message::encode_wrap_key_reply(huge)), dannan::net::DecodeError);
+  EXPECT_THROW((void)message::decode_wrap_key_reply(Bytes{}), dannan::net::DecodeError);
 }
 
 }  // namespace

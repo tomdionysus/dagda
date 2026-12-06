@@ -219,6 +219,7 @@ void Node::prepare() {
   step("open message-types");
   try {
     store::message::register_types(_context.routes());
+    domain::message::register_wrap_types(_context.routes());
     if (_options.heads) heads::message::register_types(_context.routes(), _options.exchange.numbers);
   } catch (const std::invalid_argument& error) {
     throw NodeRefused(std::string("Dagda's message types are registered already, so a store runs on this Dannan node: ") + error.what());
@@ -303,6 +304,7 @@ void Node::open() {
   // The advert names the key by its digest; a peer fetches the key from this node over a session
   // that authenticates it (TODO/2026-12-06-wrap2.md), so every node publishes it.
   domain::advertise_wrap_key(_context, _crypto, *_wrap);
+  _wrap_keys = std::make_unique<domain::WrapKeys>(_context, _crypto, *_wrap);
 
   const auto services = [&](std::string scope) {
     auto& progress = _options.startup_progress ? *_options.startup_progress : _progress;
@@ -653,6 +655,7 @@ void Node::stop() {
   close("admission", _credit);
   close("storage-pool", _data);
   _node_local.reset();
+  close("wrap-keys", _wrap_keys);
   close("node-local-key", _wrap);
   if (!_locks.empty()) {
     {

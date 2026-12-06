@@ -13,6 +13,16 @@ Changed:
   advertises, certificate or not. wrap/1 records and adverts are refused; there is no compatibility path (the
   maintainer's 2026-11-04 ruling).
 
+Added:
+
+- **A peer's wrap key, fetched from the node** (`domain::WrapKeys`, `Node::wrap_keys()`). `fetch(peer, deadline,
+  executor, done)` asks the node for the key its advert names, over the session Dannan's handshake authenticated,
+  checks it against the advertised digest, and keeps it by digest; it gives the key with the certificate Dannan's
+  handshake proved for the node, or why there is none. New message types `dagda.get_wrap_key` (775) and
+  `dagda.wrap_key_reply` (776). Tests: `DomainClusterKeys.APeersWrapKeyIsFetchedFromItCheckedAndKeptByDigest`,
+  `DomainClusterKeys.AWrapKeyRequestCarryingBytesIsRefused`, `DomainWrapKeys.AWrapKeyReplyIsTheKemIdThenTheKey`; fuzz
+  target `domain_wrap_key_reply`.
+
 ## Unreleased
 
 Contract version 8.
