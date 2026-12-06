@@ -2054,7 +2054,7 @@ void DistributedStore::note_acknowledged(const ObjectId& id, const NodeId& node)
 void DistributedStore::on_roster(const dannan::RosterChange& change) {
   if (change.kind == dannan::RosterChange::Kind::left) return;
   // A node back, or new: what is owed may now be paid.
-  if (_owed && _owed->size()) wake_owed();
+  if (_owed && (_owed->size() || _owed->control_size())) wake_owed();
   // A member a durable write found dead is back: its ticket brings it the
   // object.
   std::vector<std::shared_ptr<TicketRecord>> records;
@@ -2182,6 +2182,118 @@ void DistributedStore::owed_loop(std::stop_token stop) {
         _logger.debug("owed copies id=" + to_string(id) + " error=" + error.what());
       }
     }
+    if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
+    settle_control_owed(stop);
+  }
+}
+
+void DistributedStore::note_control_owed(const std::vector<ledger::ControlDebt>& debts) {
+  if (!_owed || debts.empty()) return;
+  try {
+    (void)_owed->owe_control(debts);
+  } catch (const std::exception& error) {
+    // The offer or claim stands as far as it reached; only the record of the rest is lost.
+    _logger.warn("owed copies: cannot record " + std::to_string(debts.size()) + " CONTROL debts: " + error.what());
+  }
+}
+
+void DistributedStore::settle_control_owed(const std::stop_token& stop) {
+  const auto debts = _owed->owed_control();
+  if (debts.empty()) return;
+  const auto stopping = [&] { return stop.stop_requested() || _stopping.load(std::memory_order_acquire); };
+  const auto forget = [&](const ledger::ControlDebt& debt) {
+    try {
+      (void)_owed->paid_control(debt);
+    } catch (const std::exception& error) {
+      _logger.debug("owed copies CONTROL id=" + to_string(debt.id) + " error=" + error.what());
+    }
+  };
+  const auto roster = _context.nodes().roster();
+  const auto active = _context.nodes().active();
+  std::set<NodeId> present;
+  for (const auto& node : active) present.insert(node.id);
+  const bool all_present = std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) { return node.id == _self || present.contains(node.id); });
+
+  // What this node no longer holds and cannot fetch is gone: nothing is left to copy.
+  std::map<ObjectId, bool> local;
+  const auto held = [&](const ObjectId& id) {
+    const auto [found, fresh] = local.try_emplace(id, false);
+    if (fresh) found->second = _control.has(id) || ensure_control_local(id);
+    return found->second;
+  };
+
+  std::vector<ledger::ControlDebt> offers;
+  std::map<std::tuple<contract::RetentionDot, uint32_t, std::vector<uint8_t>>, std::vector<ledger::ControlDebt>> claims;
+  for (const auto& debt : debts) {
+    if (stopping()) return;
+    if (!held(debt.id)) {
+      forget(debt);
+      continue;
+    }
+    if (debt.kind == ledger::ControlDebt::Kind::offer)
+      offers.push_back(debt);
+    else
+      claims[{debt.dot, debt.sought, debt.writer}].push_back(debt);
+  }
+  const auto ids_of = [](const std::vector<ledger::ControlDebt>& group) {
+    std::vector<ObjectId> ids;
+    for (const auto& debt : group) ids.push_back(debt.id);
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    return ids;
+  };
+
+  // The offers: paid once every node known holds them.
+  if (!offers.empty()) {
+    const auto ids = ids_of(offers);
+    bool settled = all_present;
+    for (const auto& node : active) {
+      if (stopping()) return;
+      if (node.id == _self) continue;
+      ControlOffer sent;
+      try {
+        if (!offer_control_on(node, ids, FrameType::speculative, sent)) settled = false;
+      } catch (const std::exception& error) {
+        _logger.debug("owed CONTROL offer peer=" + node.host + " error=" + error.what());
+        settled = false;
+      }
+    }
+    if (settled)
+      for (const auto& debt : offers) forget(debt);
+  }
+
+  // The claims: each group claimed, nearest first, until its target holds it, as the commit
+  // would have. A claim already held is acknowledged again, so it counts.
+  const auto ordered = dannan::placement::order_commit_replicas(active, _self, [this](const NodeId& peer) { return _context.nodes().latency(peer); });
+  for (const auto& [key, group] : claims) {
+    if (stopping()) return;
+    const auto& [dot, sought, encoded] = key;
+    message::WritePrincipal writer;
+    try {
+      dannan::net::Reader reader(encoded);
+      writer = message::decode_principal(reader);
+      reader.finish();
+    } catch (const std::exception& error) {
+      _logger.warn("owed copies: a CONTROL claim's writer cannot be read, forgotten: " + std::string(error.what()));
+      for (const auto& debt : group) forget(debt);
+      continue;
+    }
+    const auto ids = ids_of(group);
+    const size_t target = sought == ledger::ControlDebt::every_node ? roster.size() : std::min<size_t>(sought, roster.size());
+    size_t retained = 0;
+    for (const auto& candidate : ordered) {
+      if (stopping()) return;
+      try {
+        ControlOffer sent;
+        if (candidate.id != _self && !offer_control_on(candidate, ids, FrameType::speculative, sent)) continue;
+        if (retain_on(candidate, contract::RetentionClass::control, ids, dot, writer)) ++retained;
+      } catch (const std::exception& error) {
+        _logger.debug("owed CONTROL claim peer=" + candidate.host + " error=" + error.what());
+      }
+      if (retained >= target) break;
+    }
+    if (retained >= target)
+      for (const auto& debt : group) forget(debt);
   }
 }
 
@@ -2231,9 +2343,61 @@ DistributedStore::CopyCount DistributedStore::copies(const ObjectId& id, std::ch
 
 void DistributedStore::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                               std::function<void(CopyCount)> done) {
+  send_copies(id, deadline, std::move(executor), std::move(done), false);
+}
+
+DistributedStore::CopyCount DistributedStore::control_copies(const ObjectId& id, std::chrono::milliseconds deadline) {
+  CopyCount out;
+  out.id = id;
+  const auto roster = _context.nodes().roster();
+  out.wanted = roster.size();
+  out.owed = _owed && _owed->control_contains(id);
+  std::set<NodeId> asked{_self};
+  if (_control.has(id)) out.holders.push_back(_self);
+  std::vector<Request> requests;
+  std::vector<NodeId> targets;
+  for (const auto& node : _context.nodes().active()) {
+    if (!asked.insert(node.id).second) continue;
+    requests.push_back({node, message::have_control_objects, message::encode_ids(std::span<const ObjectId>(&id, 1)), FrameType::control});
+    targets.push_back(node.id);
+  }
+  // Every node present asked at once, the whole wait bounded by the deadline.
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), std::max<size_t>(1, targets.size()), deadline, {}, &_calls);
+  for (size_t i = 0; i < targets.size(); ++i) {
+    const auto& outcome = outcomes[i];
+    std::optional<bool> holds;
+    if (outcome.reply && outcome.reply->type == message::have_control_objects_reply) {
+      try {
+        holds = message::decode_presence(outcome.reply->payload, 1).front();
+      } catch (const std::exception&) {
+      }
+    }
+    if (!holds)
+      out.unanswered.push_back(targets[i]);
+    else if (*holds)
+      out.holders.push_back(targets[i]);
+  }
+  for (const auto& member : roster)
+    if (!asked.contains(member.id)) out.absent.push_back(member.id);
+  std::sort(out.holders.begin(), out.holders.end());
+  std::sort(out.unanswered.begin(), out.unanswered.end());
+  std::sort(out.absent.begin(), out.absent.end());
+  out.held = out.holders.size();
+  return out;
+}
+
+void DistributedStore::control_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                      std::function<void(CopyCount)> done) {
+  send_copies(id, deadline, std::move(executor), std::move(done), true);
+}
+
+size_t DistributedStore::control_owed_count() const { return _owed ? _owed->control_size() : 0; }
+
+void DistributedStore::send_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                   std::function<void(CopyCount)> done, bool control) {
   auto shared = std::make_shared<std::function<void(CopyCount)>>(std::move(done));
-  const bool queued = submit([this, id, deadline, executor, shared] {
-    auto count = copies(id, deadline);
+  const bool queued = submit([this, id, deadline, executor, shared, control] {
+    auto count = control ? control_copies(id, deadline) : copies(id, deadline);
     boost::asio::post(executor, [shared, count = std::move(count)]() mutable { (*shared)(std::move(count)); });
   });
   if (!queued) {
@@ -3199,6 +3363,18 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input)
       _logger.debug("CONTROL offer peer=" + target.host + " error=" + error.what());
     }
   }
+  // Short of every node known (away, cut off, or failing its puts): the rest is owed, and paid
+  // as they return (contract 8).
+  if (!ids.empty() && out.held_by < _context.nodes().roster().size()) {
+    std::vector<ledger::ControlDebt> debts;
+    for (const auto& id : ids) {
+      ledger::ControlDebt debt;
+      debt.id = id;
+      debt.kind = ledger::ControlDebt::Kind::offer;
+      debts.push_back(std::move(debt));
+    }
+    note_control_owed(debts);
+  }
   return out;
 }
 
@@ -3238,9 +3414,9 @@ bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const 
     ControlOffer sent;
     return offer_control_on(target, ids, FrameType::control, sent);
   };
-  // A commit claims on a few nodes, not on the membership; background
-  // control repair fans out later. The local claim is the one that must
-  // hold.
+  // A commit claims on a few nodes, not on the membership: what it falls short of its scope
+  // is owed, under the same dot, and paid as members return (contract 8). The local claim is
+  // the one that must hold.
   size_t retained = 0;
   size_t tried = 0;
   bool local_retained = false;
@@ -3252,6 +3428,25 @@ bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const 
       local_retained = local_retained || candidate.id == _self;
     }
     if (retained >= sought) break;
+  }
+  if (scope != ClaimScope::here) {
+    const auto known = _context.nodes().roster().size();
+    if (retained < std::min(sought, known)) {
+      dannan::net::Writer encoded;
+      message::encode_principal(encoded, writer);
+      const auto bytes = encoded.take();
+      std::vector<ledger::ControlDebt> debts;
+      for (const auto& id : ids) {
+        ledger::ControlDebt debt;
+        debt.id = id;
+        debt.kind = ledger::ControlDebt::Kind::claim;
+        debt.dot = dot;
+        debt.sought = sought == std::numeric_limits<size_t>::max() ? ledger::ControlDebt::every_node : static_cast<uint32_t>(sought);
+        debt.writer.assign(bytes.begin(), bytes.end());
+        debts.push_back(std::move(debt));
+      }
+      note_control_owed(debts);
+    }
   }
   if (const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(); total >= 250)
     _logger.debug("CONTROL retention claim objects=" + std::to_string(ids.size()) + " sought=" + std::to_string(sought) + " tried=" + std::to_string(tried) +

@@ -3,6 +3,21 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-06: CONTROL owed copies on develop (contract 8); 0.7.1 published
+
+- The hole (Ilmarinen's check 7): `Control::offer` and `retain_control` reached only the nodes active at the time and
+  recorded no shortfall, and owed copies were DATA only. Now an offer short of `roster()` owes an offer debt, and a
+  claim of scope other than `here` that retains fewer than min(sought, roster) owes a claim debt (dot, sought,
+  writer), both in the owed-copies journal (ops 3 and 4). `settle_control_owed`, from `owed_loop` and on a roster
+  change, pays them as nodes return under the same dot and writer, and forgets a debt whose object cannot be made
+  local. `Context::Control::copies` counts a CONTROL object; `context_version` 8. A node older than 0.8.0 refuses a
+  journal with CONTROL frames (CHANGELOG, `docs/guide/objects.md`). GCC 14 -O3's `-Wfree-nonheap-object` on the frame
+  builder fixed by writing the frame in place.
+- Tests first: `SimStore.AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyReturn` (World 33) and two
+  ledger CONTROL cases. Gate: neptune, Release, Dannan 0.14.0: 1303 ran, 1232 passed, 71 skipped (Macha real-state
+  fixtures), 0 failed, 9 disabled.
+- 0.7.1 published by the maintainer on Dannan 0.14.0; seen from neptune for arm64 and amd64.
+
 ## 2026-12-06: 0.7.1 ready to tag
 
 - 0.7.0's deb run (47606989181) failed `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` on both

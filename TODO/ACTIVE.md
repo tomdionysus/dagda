@@ -5,10 +5,8 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.7.1 tagged** (the maintainer, through the coordinator: "Tag and push 0.7.1"): main fast-forwarded to 0f97a22,
-  annotated tag 0.7.1, both pushed; `deb/0.7.1` pushed, hosted run 47665078847 building the debs. Next: stage them in
-  `../tomcully-apt/incoming/dagda/0.7.1/`, `release.sh -n`, tell the coordinator, then Ilmarinen, Manannan, Lir and
-  Dannan.
+- **0.7.1 published** by the maintainer (2026-12-06), on Dannan 0.14.0; checked from neptune in a private apt state:
+  libdagda0.7.1, libdagda-dev, dagda-tools and the dbgsym at 0.7.1 for arm64 and amd64, on libdannan0.14 0.14.0.
 - **Read leases right-sized, on develop (905408b), in the next release** (`COMPLETED.md`, 2026-12-06). MemoryOwner
   split (agreed with Ilmarinen): Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16. Dannan records the
   ranges as named constants in `dannan/sched/retained_memory.h` with 0.15.0; on the move to 0.15.0,
@@ -19,10 +17,15 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   copies (`settle_owed`, `:2122`) are DATA only; no CONTROL copy count; the comment at `:3241-3243` is wrong. The
   design: a claim or offer short of its scope owes the rest, paid to members as they return under the same dot; a
   CONTROL copy count beside `Objects::copies`. Test first; contract version 8 (v20 moves to 9). Tell Ilmarinen when it lands.
+  **Landed on develop** (`COMPLETED.md`, 2026-12-06; 1303 ran, 1232 passed, 71 skipped). Ilmarinen told. 0.8.0
+  (this with the read-lease fix, on Dannan 0.14.0) needs its matrix once, then the maintainer's tag.
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
-  `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
-  by named constant only. Waiting on its KEM and signer adapters. Order: wrap/2 (X25519MLKEM768 key from custody by
+  `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92), and now the
+  KEM and signer adapters (f90b703, Crypto.*:CryptoOpenssl.* 40/40 on jupiter): `EvpKem` (ML-KEM-768, X25519,
+  X25519MLKEM768), `EvpSigner`/`EvpVerifier` (ML-DSA, SLH-DSA, Ed25519, Ed448, ECDSA P-256/P-384, RSA verify only),
+  Argon2id, all in `dannan/crypto/openssl/adapters.h`, each taking `Entropy&`. Algorithm ids by named constant only.
+  Unblocked: wrap/2 (design `TODO/2026-12-06-wrap2.md`) starts once the CONTROL owed copies gate in flight ends. Order: wrap/2 (X25519MLKEM768 key from custody by
   `Kem::derive`, HKDF-SHA384, AES-256-GCM, the record signed by the wrapper's identity key; no wrap/1 path), then the
   advert on ML-DSA-65, then **layout v20** (`TODO/2026-12-06-layout-v20.md`, questions answered there; takes the
   storage key's HKDF and the backend key check). Dagda's move to 0.15.0 is its next minor. Milestones to the
@@ -38,8 +41,9 @@ boundary, released as 0.9.0 on Dannan 0.15.0; (5) the lease-bound secret for Man
 hybrid KEM from the start); (6) "Next" below.
 
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
-branches `feature/owed-copies`, `feature/convergence-bound`, `feature/stalled-heal` and `patch-0.6.1` are landed and
-safe to delete. The SimStore majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before
+branches `patch-0.7.1` (in tag 0.7.1), `feature/owed-copies` (7ebf5dd), `feature/convergence-bound` and
+`feature/stalled-heal` (c566cb3, 34dc3a9) are landed; `patch-0.6.1` is already gone. Deleting them was refused by
+the session's permissions: the maintainer's, with `git push origin --delete ...`. The SimStore majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before
 Ilmarinen relies on it.
 
 **Working rules now** (each under Decisions): no dates or estimates, report only when finished or blocked; Ilmarinen's

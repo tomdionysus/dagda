@@ -714,6 +714,18 @@ class DistributedStore final : public ControlObjectSource {
   void copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done);
   /// Objects whose copies this node still owes (Stores::owed); 0 without a record. Waits on nothing.
   size_t owed_count() const;
+  /// The CONTROL copy count (contract 8; the maintainer's decision, 2026-12-06): every node
+  /// present asked at once whether it holds the CONTROL object `id`, the whole wait bounded by
+  /// `deadline`. `wanted` is every node known, since an offer reaches each; `absent` those not
+  /// present; `owed` that this node records a CONTROL debt for it. Waits on the network and
+  /// the state device.
+  CopyCount control_copies(const ObjectId& id, std::chrono::milliseconds deadline);
+  /// The same on one of the store's workers, completing on `executor`; a store stopping answers
+  /// with nobody asked.
+  void control_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done);
+  /// CONTROL debts this node still records (an offer or a claim short of its scope); 0 without
+  /// a record. Waits on nothing.
+  size_t control_owed_count() const;
   /// Whether `target` holds the object (has_object). Asks the peer.
   bool has_on(const dannan::membership::NodeRecord& target, const ObjectId& id);
   /// Whether `target` holds each object in a copy that reads back intact
@@ -911,7 +923,15 @@ class DistributedStore final : public ControlObjectSource {
   // Copies the object to each present member of its set that lacks it. True when every
   // member holds it, or it is gone everywhere: the debt is paid.
   bool settle_owed(const ObjectId& id);
+  // Records CONTROL debts; a failed record is logged, and the write it follows stands.
+  void note_control_owed(const std::vector<ledger::ControlDebt>& debts);
+  // One pass over the CONTROL debts: the offers sent together to every node known, the claims
+  // grouped by dot, writer and sought, each group claimed until its target holds it. A debt
+  // whose object can no longer be made local is gone, and forgotten.
+  void settle_control_owed(const std::stop_token& stop);
   void owed_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
+  void send_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done,
+                   bool control);
 
   // True when every id is claimed on `target`. A peer is sent retain_batch ids a
   // message; `claimed`, when given, gathers the ids of every batch it acknowledged.
