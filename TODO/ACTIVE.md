@@ -23,7 +23,8 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   comment at `:3241-3243` ("background control repair fans out later") is wrong. Recommended: CONTROL debts in
   `OwedCopies` (a claim or offer short of its scope owes the rest, paid to members as they return, under the same
   dot) and a CONTROL copy count, test first; a contract minor. Not one project's ask: any hosted system's bare
-  control put is single-copy after a lone write.
+  control put is single-copy after a lone write. Tell Ilmarinen the decision and which contract minor carries it
+  (it registers no reachability provider yet, so nothing of its is collected meanwhile).
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
   `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
