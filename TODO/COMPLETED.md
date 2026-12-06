@@ -16,6 +16,11 @@ shipped and the gate counts.
 - A first suite run went by mistake to jupiter's 0.7.0 TSan tree and halted at TSan's deadlock-detector limit in
   `AControlGraphLargerThanTheConnectionBudgetStillPublishes` (one of the two cases 0.7.0's matrix ran apart); stopped,
   not counted, no finding.
+- Read leases right-sized (905408b, develop; Ilmarinen's finding): a read from the node's own copy or its runtime
+  cache now keeps a lease of its buffer's capacity once the size is known, taken before the extent lease goes
+  (refused, the extent stays). Test first: `KeptBuffersOfSmallObjectsHoldTheirSizeNotAnExtent` (new) and
+  `AReadHoldsItsClassMemoryUntilTheLastReaderLetsGo` (now expects the buffer's size) failed at 16777216 bytes per
+  buffer, then passed 3 of 3. Gate: neptune, Release, Dannan 0.14.0: 1300 ran, 1229 passed, 71 skipped.
 
 ## 2026-12-03 night: 0.6.1 tagged; 0.7.0 (Dannan 0.14.0) on develop
 
