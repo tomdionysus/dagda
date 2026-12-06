@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.1: the stop test no longer races maintenance's backoff
+
+On Dannan 0.14.x. Contract version 7, unchanged. The library's package is `libdagda0.7.1`. 0.7.0 with one test
+fixed, and nothing else; the library's code is 0.7.0's. 0.7.0's packages were never built: its hosted package run
+failed on this test.
+
+Fixed:
+
+- **`HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` raced maintenance's retry backoff.** A repair
+  of a peer that refuses the commit fails, and the next is due a doubling backoff later (`retry_backoff`, 30 s at
+  first). The test gated the peer's probe after the write on a real clock, so the gate had to be in place within
+  about a second of the write; on a slow runner it was not, and the next probe came a minute later, past the test's
+  15 s. Proved on a Pi by a 3 s pause before the gate (2 of 2 failed, the probe arriving 58 s later). The test now
+  steps the node's clock past the longest backoff once the gate is in place, so the next repair's probe is the one
+  held, whatever the runner's speed; the 15 s and every assertion are unchanged. The store's behaviour is as
+  designed: repair to a refusing peer is retried with a doubling backoff.
+
 ## 0.7.0: on Dannan 0.14.0 and the stack's Boost 1.92.0
 
 On Dannan 0.14.x. Contract version 7, unchanged. The library's package is `libdagda0.7.0`. 0.6.1's code on a new
