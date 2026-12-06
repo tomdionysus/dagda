@@ -21,8 +21,11 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   once the ports are on Dannan's develop (Dannan says when).
 - **The v20 plan** (`TODO/2026-12-06-layout-v20.md`, f4d7b31) went to the coordinator with four questions (the
   storage key's HKDF folded into v20; two phases, prepare online then cut offline, or a fresh cluster; contract 8
-  with the frozen floor raised; which ids Manannan and Ilmarinen keep in their own data). **Nothing is built until
-  the coordinator answers.** Dannan is asked for a `Hash384` value type (rule 3).
+  with the frozen floor raised; which ids Manannan and Ilmarinen keep in their own data). Answered (2026-12-06):
+  the storage key's HKDF folds into v20, yes; contract 8 with the floor raised, yes; two phases or a fresh cluster
+  with re-ingest waits on Ilmarinen's and Manannan's answers, then the maintainer (Ilmarinen's data is mostly GitHub
+  copies, so re-ingest may win). **Build nothing for v20 until then.** Dannan is asked for a `Hash384` value type
+  (rule 3). Meanwhile: crypto items 1, 2, 4 and 5 (the coordinator's numbering of the inventory) on Dannan's ports.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; largest the direct file writes in
   about 25 files; no IoC check test yet, port Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step, which
   rewrites those files; the rest after the mission. Dagda's `CLAUDE.md` line "The only process global is the io
