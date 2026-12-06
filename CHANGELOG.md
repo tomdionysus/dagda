@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **A kept read buffer held an extent of the node's memory whatever its size.** A read from the node's own copy or
+  its runtime cache leased `extent_size` (16 MiB) before it knew the object's size, and the buffer kept that lease to
+  its last reader; a hosted system keeping buffers of small objects filled the node's retained memory with nothing
+  reclaimable (Ilmarinen's piece cache). Once the size is known the buffer now keeps a lease of its capacity, taken
+  before the extent is let go; refused, the extent stays. Test:
+  `DistributedStore.KeptBuffersOfSmallObjectsHoldTheirSizeNotAnExtent`, and
+  `AReadHoldsItsClassMemoryUntilTheLastReaderLetsGo` now expects the buffer's size.
+
 ## 0.7.1: the stop test no longer races maintenance's backoff
 
 On Dannan 0.14.x. Contract version 7, unchanged. The library's package is `libdagda0.7.1`. 0.7.0 with one test

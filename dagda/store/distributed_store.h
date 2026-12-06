@@ -213,7 +213,8 @@ inline constexpr dannan::sched::MemoryOwner object_payload_owner =
 
 /// An object as read, and the memory its bytes hold (a reply's retained
 /// frame, or the reader's class of the node's budget) until the last reader
-/// lets it go.
+/// lets it go. A read leases an extent before it knows the size, and the buffer
+/// keeps a lease of its own capacity, so a buffer kept holds what its bytes take.
 struct ObjectBuffer {
   Bytes bytes;                                       ///< The object's plaintext.
   dannan::net::MemoryHold memory;                    ///< The reply frame's hold on the node's memory, when it came from a peer.
