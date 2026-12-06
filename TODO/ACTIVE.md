@@ -21,7 +21,10 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
   8e2cece), Dannan 0.15.0, handshake v3 only (a cluster restarts together), OpenSSL 3.5 minimum, one ports struct
   from the root. Dagda's two gaps accepted there: `Aead::seal_into`/`open_into` (in place, detached tag, plaintext
   never a Secret) and `Kem::derive(seed)` (the wrap key from custody: 96 bytes for X25519MLKEM768). Waiting on the
-  ports on Dannan's develop; Dagda's move is its next minor.
+  ports on Dannan's develop; Dagda's move is its next minor. The coordinator accepted the order (2026-12-06):
+  wrap/2 hybrid, then the advert's ML-DSA-65, then HKDF-SHA384 and HMAC-SHA384. **Item (4), layout v20, is with
+  the maintainer: do not start it until the coordinator relays his answer.** IoC items 2-6, 8 and 9 are fixed in the
+  lease-secret step; the rest after the mission.
 - **IoC rule** (`~/.claude/CLAUDE.md`, 2026-12-04): the audit went to the coordinator on 2026-12-06 (12 items,
   largest the file writes in about 25 files; no IoC check test yet, so port Lugh's). Fixes come after the mission, except
   where a step rewrites the code anyway (the lease-secret head space goes through heads/spaces, space, replica and
