@@ -18,7 +18,7 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   active at the time and record no shortfall; repair restores only what a node claims (`store/repair.cpp:35`); owed
   copies (`settle_owed`, `:2122`) are DATA only; no CONTROL copy count; the comment at `:3241-3243` is wrong. The
   design: a claim or offer short of its scope owes the rest, paid to members as they return under the same dot; a
-  CONTROL copy count beside `Objects::copies`. Test first; contract version 8. Tell Ilmarinen when it lands.
+  CONTROL copy count beside `Objects::copies`. Test first; contract version 8 (v20 moves to 9). Tell Ilmarinen when it lands.
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
   `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
@@ -218,6 +218,11 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
 - **CONTROL owed copies, as designed**: a CONTROL claim or offer short of its scope owes the rest, paid as members
   return under the same dot, with a CONTROL copy count; test first, a contract minor after 0.7.1. Why: a CONTROL
   object written alone was single-copy for ever, for every hosted system (Ilmarinen's check 7).
+- **Contract 8 is CONTROL owed copies and the CONTROL copy count; v20 moves to 9.** Why: the contract version is one
+  integer with no minors (`context.h:67-75`); a hosted system that relies on the CONTROL count must be refused by a
+  library without it, and only a new number does that. Answering CONTROL ids through `Objects::copies` under 7
+  would give a 0.7.x library's silent zero instead. v20 is a plan with nothing built against it, so its renumber is
+  text only. The coordinator preferred a minor of 7 and left the choice to this session.
 - **Order**: CONTROL owed copies first because nothing blocks them; P0 crypto pre-empts them the moment Dannan's
   adapters land. Why: P0 outranks all but a live fault, but it is waiting, and idling helps nobody.
 - **0.7.0 tagged by this session** on the maintainer's answer ("Merge to main and tag"); main fast-forwarded to 06bae9c.
@@ -233,7 +238,7 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   a named `crypto::Relaxation` in the root (accepted by default, refusable in config, one WARN per use). Dagda has no
   such connection, so declares none (told Dannan). Why: "You shall not weaken PCE for brevity or compatibility."
 - **v20 migrates in place** (the maintainer, "Migrate in place"): prepare online in a last v19 minor, cut offline
-  at Dannan 0.15.0's restart; the storage key's HKDF folds into v20; contract 8 with the frozen floor raised;
+  at Dannan 0.15.0's restart; the storage key's HKDF folds into v20; contract 9 (was 8, renumbered 2026-12-06) with the frozen floor raised;
   hosted systems rewrite their stored ids through `Objects::migrated_id`. Why: Ilmarinen's live data, one rewrite.
 - **Consumers rewrite their ids after the cut** (the coordinator's option (a), settled with Ilmarinen): nothing written
   in prepare; the map kept after the cut until each consumer's `migration_done()`; claims migrate through it. Why: an
