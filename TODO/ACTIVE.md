@@ -5,27 +5,20 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.7.1, gated, waiting on the maintainer's tag through the coordinator** (`COMPLETED.md`, 2026-12-06; branch `patch-0.7.1` from main 06bae9c: 2de7087 the test fix, 0f97a22 the version; merged to
-  develop c998aab). Cause, accepted by the coordinator: `AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` raced
-  maintenance's doubling retry backoff (30 s first); on a real clock the gate had to be in place about 1 s after the
-  write. The fix steps a's clock (`SteppedTime`) past `retry_backoff_most` once the gate is in place; the gate cannot
-  go before the write (the write's own push probes the same message). Proved on jupiter: 5/5 with a 3 s pause, fails
-  without the step. Gate green (neptune 1299/1228/71, hosted run 47611976288). After the tag (main fast-forwards to
-  0f97a22): push `deb/0.7.1`, stage the debs, `release.sh -n`, tell Ilmarinen, Manannan, Lir, Dannan.
+- **0.7.1 tagged** (the maintainer, through the coordinator: "Tag and push 0.7.1"): main fast-forwarded to 0f97a22,
+  annotated tag 0.7.1, both pushed; `deb/0.7.1` pushed, hosted run 47665078847 building the debs. Next: stage them in
+  `../tomcully-apt/incoming/dagda/0.7.1/`, `release.sh -n`, tell the coordinator, then Ilmarinen, Manannan, Lir and
+  Dannan.
 - **Read leases right-sized, on develop (905408b), in the next release** (`COMPLETED.md`, 2026-12-06). MemoryOwner
   split (agreed with Ilmarinen): Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16. Dannan records the
   ranges as named constants in `dannan/sched/retained_memory.h` with 0.15.0; on the move to 0.15.0,
   `object_payload_owner` takes Dannan's constant.
-- **Hole: a CONTROL object written while its node is alone never reaches the others** (Ilmarinen's check 7,
-  2026-12-06; waits on the maintainer through the coordinator). `Control::offer` reaches only active nodes and
-  records nothing; `retain_control` (`store/distributed_store.cpp:3205-3260`) claims only on nodes active at the
-  time and reports success on the local claim alone; repair restores only what a node itself claims
-  (`store/repair.cpp:35`); owed copies (`settle_owed`, `:2122`) are DATA only; there is no CONTROL copy count. The
-  comment at `:3241-3243` ("background control repair fans out later") is wrong. Recommended: CONTROL debts in
-  `OwedCopies` (a claim or offer short of its scope owes the rest, paid to members as they return, under the same
-  dot) and a CONTROL copy count, test first; a contract minor. Not one project's ask: any hosted system's bare
-  control put is single-copy after a lone write. Tell Ilmarinen the decision and which contract minor carries it
-  (it registers no reachability provider yet, so nothing of its is collected meanwhile).
+- **CONTROL owed copies, accepted** (the maintainer, through the coordinator, 2026-12-06; Ilmarinen's check 7 waits
+  on it). The hole: `Control::offer` and `retain_control` (`store/distributed_store.cpp:3205-3260`) reach only nodes
+  active at the time and record no shortfall; repair restores only what a node claims (`store/repair.cpp:35`); owed
+  copies (`settle_owed`, `:2122`) are DATA only; no CONTROL copy count; the comment at `:3241-3243` is wrong. The
+  design: a claim or offer short of its scope owes the rest, paid to members as they return under the same dot; a
+  CONTROL copy count beside `Objects::copies`. Test first; contract version 8. Tell Ilmarinen when it lands.
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
   `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
@@ -38,7 +31,10 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission. Dagda's `CLAUDE.md` line
   "The only process global is the io context" goes with the fixes.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.1 to the tag and its debs; (3) the crypto steps once Dannan's adapters land, then v20; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
+**Next, in order** (sent to the coordinator): (1) any live fault from Ilmarinen; (2) 0.7.1's debs staged; (3) CONTROL
+owed copies, which nothing blocks, released as 0.8.0 on Dannan 0.14.0 with the read-lease fix; (4) the crypto steps
+(wrap/2, the advert, then v20) the moment Dannan's KEM and signer adapters land, pre-empting (3) at a commit
+boundary, released as 0.9.0 on Dannan 0.15.0; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
 hybrid KEM from the start); (5) "Next" below.
 
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
@@ -218,6 +214,12 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
 ## Decisions
 
 **2026-12-06 (the maintainer, directly or through the coordinator):**
+- **0.7.1 tagged by this session** on the maintainer's word through the coordinator ("Tag and push 0.7.1").
+- **CONTROL owed copies, as designed**: a CONTROL claim or offer short of its scope owes the rest, paid as members
+  return under the same dot, with a CONTROL copy count; test first, a contract minor after 0.7.1. Why: a CONTROL
+  object written alone was single-copy for ever, for every hosted system (Ilmarinen's check 7).
+- **Order**: CONTROL owed copies first because nothing blocks them; P0 crypto pre-empts them the moment Dannan's
+  adapters land. Why: P0 outranks all but a live fault, but it is waiting, and idling helps nobody.
 - **0.7.0 tagged by this session** on the maintainer's answer ("Merge to main and tag"); main fast-forwarded to 06bae9c.
 - **A test that races a backoff steps an injected clock, never a longer real wait** (the coordinator, on 0.7.1): the
   cause goes to the coordinator before the fix, the 15 s and the assertions stay; 0.7.1's tag is the maintainer's,
