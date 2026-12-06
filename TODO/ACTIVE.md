@@ -5,53 +5,30 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.7.1 published** by the maintainer (2026-12-06), on Dannan 0.14.0; checked from neptune in a private apt state:
-  libdagda0.7.1, libdagda-dev, dagda-tools and the dbgsym at 0.7.1 for arm64 and amd64, on libdannan0.14 0.14.0.
-- **Read leases right-sized, on develop (905408b), in the next release** (`COMPLETED.md`, 2026-12-06). MemoryOwner
-  split (agreed with Ilmarinen): Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16. Dannan records the
-  ranges as named constants in `dannan/sched/retained_memory.h` with 0.15.0; on the move to 0.15.0,
-  `object_payload_owner` takes Dannan's constant.
-- **CONTROL owed copies, accepted** (the maintainer, through the coordinator, 2026-12-06; Ilmarinen's check 7 waits
-  on it). The hole: `Control::offer` and `retain_control` (`store/distributed_store.cpp:3205-3260`) reach only nodes
-  active at the time and record no shortfall; repair restores only what a node claims (`store/repair.cpp:35`); owed
-  copies (`settle_owed`, `:2122`) are DATA only; no CONTROL copy count; the comment at `:3241-3243` is wrong. The
-  design: a claim or offer short of its scope owes the rest, paid to members as they return under the same dot; a
-  CONTROL copy count beside `Objects::copies`. Test first; contract version 8 (v20 moves to 9). Tell Ilmarinen when it lands.
-  **Landed on develop** (`COMPLETED.md`, 2026-12-06; 1303 ran, 1232 passed, 71 skipped). Ilmarinen told. 0.8.0
-  (this with the read-lease fix, on Dannan 0.14.0) needs its matrix once, then the maintainer's tag.
-- **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
-  (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
-  `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92), and now the
-  KEM and signer adapters (f90b703, Crypto.*:CryptoOpenssl.* 40/40 on jupiter): `EvpKem` (ML-KEM-768, X25519,
-  X25519MLKEM768), `EvpSigner`/`EvpVerifier` (ML-DSA, SLH-DSA, Ed25519, Ed448, ECDSA P-256/P-384, RSA verify only),
-  Argon2id, all in `dannan/crypto/openssl/adapters.h`, each taking `Entropy&`. Algorithm ids by named constant only.
-  Unblocked: wrap/2 (design `TODO/2026-12-06-wrap2.md`) starts once the CONTROL owed copies gate in flight ends. Order: wrap/2 (X25519MLKEM768 key from custody by
-  `Kem::derive`, HKDF-SHA384, AES-256-GCM, the record signed by the wrapper's identity key; no wrap/1 path), then the
-  advert on ML-DSA-65, then **layout v20** (`TODO/2026-12-06-layout-v20.md`, questions answered there; takes the
-  storage key's HKDF and the backend key check). Dagda's move to 0.15.0 is its next minor. Milestones to the
-  coordinator.
+- **0.8.0's matrix, once** (check, Release, ASan+UBSan, TSan, coverage, tidy, docs, package), on develop c5919c8:
+  CONTROL owed copies (contract 8, 987035d) and the read-lease fix (905408b), on Dannan 0.14.0. The Pi steps run with
+  Macha's fixtures copied over (`DAGDA_MACHA_FIXTURES`, the set from `../macha/build/macha-fixtures` less
+  `state-macnessa`; neptune holds a copy at `/root/macha-fixtures-check`) so `tools/ci.sh` fails on any skip, and run
+  the 3 permission cases as nobody (626f74e). The new `unprivileged()` path is unproven on a Pi until this run. Then
+  the result to the coordinator; the tag is the maintainer's. Ilmarinen's check 7 runs against develop.
+- **P0, post-quantum crypto: wrap/2** on `feature/wrap2` (off develop, nothing on it yet), design
+  `TODO/2026-12-06-wrap2.md`, test first, against Dannan `feature/crypto-ports` (99c17eb, which has the KEM and
+  signer adapters f90b703; copies of the headers in `build/dannan-*.txt`). Needs a Dannan build of that branch on a
+  Pi as the prefix. Then the advert on ML-DSA-65 (after Dannan's identity step 2), then layout v20 as contract 9
+  (`TODO/2026-12-06-layout-v20.md`). Released as 0.9.0 on Dannan 0.15.0. Milestones to the coordinator.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; no IoC check test yet, port
-  Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission. Dagda's `CLAUDE.md` line
-  "The only process global is the io context" goes with the fixes.
+  Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission, with the 3 permission
+  cases moved onto the file-system port's fake. Dagda's `CLAUDE.md` line "The only process global is the io
+  context" goes with the fixes.
 
-**Next, in order** (sent to the coordinator): (1) any live fault from Ilmarinen; (2) 0.7.1's debs staged; (3) CONTROL
-owed copies, which nothing blocks, released as 0.8.0 on Dannan 0.14.0 with the read-lease fix; (4) the crypto steps
-(wrap/2, the advert, then v20) the moment Dannan's KEM and signer adapters land, pre-empting (3) at a commit
-boundary, released as 0.9.0 on Dannan 0.15.0; (5) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
-hybrid KEM from the start); (6) "Next" below.
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.8.0's matrix; (3) wrap/2, the advert, v20 (0.9.0);
+(4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the hybrid KEM from the start);
+(5) "Next" below.
 
-**Skips are a finding (2026-12-06, the coordinator asked):** the 71 skips are 68 Macha-fixture cases
-(`DAGDA_MACHA_FIXTURES`, the 30 MB set only this Mac has) and 3 permission-fault cases that skip as root (NodeSeams x2,
-StoreRepair x1). All pass when allowed: 131 of 131 in the fixture suites on neptune with the set copied over, and the 3
-as nobody in a private mount namespace (`unshare -m`, tmpfs over /root so the compiled-in test-tmp is reachable). The
-Pi gate from 0.8.0's matrix on copies the set and runs the 3 unprivileged, so its count has no skips. Later (IoC): the
-3 fail through the file-system port's fake, not chmod.
-
-**Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
-branches `patch-0.7.1` (in tag 0.7.1), `feature/owed-copies` (7ebf5dd), `feature/convergence-bound` and
-`feature/stalled-heal` (c566cb3, 34dc3a9) are landed; `patch-0.6.1` is already gone. Deleting them was refused by
-the session's permissions: the maintainer's, with `git push origin --delete ...`. The SimStore majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before
-Ilmarinen relies on it.
+**Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`); the SimStore
+majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before Ilmarinen relies on it; on the
+move to Dannan 0.15.0, `object_payload_owner` takes Dannan's MemoryOwner constant (Dagda owns `hosted_first` + 1 to
++ 15, Ilmarinen from + 16).
 
 **Working rules now** (each under Decisions): no dates or estimates, report only when finished or blocked; Ilmarinen's
 live faults first; talk to Ilmarinen, Manannan and Dannan directly, the coordinator only for a milestone, a blocker
@@ -92,6 +69,8 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 - **0.6.1, tagged 2026-12-03** (main 833e9ea): 0.6.0 with the SimStore test fix; replaces it. Debs staged.
 - **0.7.0, tagged 2026-12-06** (main 06bae9c, on Dannan 0.14.0 and Boost 1.92.0): matrix in `COMPLETED.md`. Its
   debs were never built (the stop test failed the deb run); 0.7.1 replaces it.
+- **0.7.1, published 2026-12-06** (0.7.0 with the stop test fixed): libdagda0.7.1, libdagda-dev, dagda-tools for
+  arm64 and amd64, on libdannan0.14 0.14.0, seen in apt from neptune.
 - Venus cannot run clang-19 TSan (47-bit VMA); use another Pi for a TSan bug hunt.
 
 ## Next (in order)
@@ -146,7 +125,9 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 
 ## Waiting on the maintainer
 
-- `release.sh dagda 0.7.1` once 0.7.1 is tagged and staged (0.6.1 is published; 0.7.0's debs are never built).
+- Deleting the landed remote branches (refused by this session's permissions): `git push origin --delete patch-0.7.1
+  feature/owed-copies feature/convergence-bound feature/stalled-heal`.
+- 0.8.0's tag, once its matrix passes.
 
 In Macha's list, and Dagda follows: the remaining design defects there (the torrent merge, the fence on actions
 under a claim, the local barrier's deadline, wall versus steady ages, the policy disagreement loop, O(state) per
@@ -225,6 +206,11 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
 ## Decisions
 
 **2026-12-06 (the maintainer, directly or through the coordinator):**
+- **A gate of record skips nothing** (the coordinator, 2026-12-06). The Pi gate copies Macha's fixtures and sets
+  `DAGDA_MACHA_FIXTURES`; its count is the one of record; the set never goes to hosted CI. The 3 permission cases run
+  again as nobody when the suite ran as root, on the Pis and in hosted CI, until they fail through the file-system
+  port's fake (IoC queue). Why: 71 skips hid cases that could run; all 71 pass when allowed. `tools/ci.sh` fails a
+  fixture run on any skip; a skip count above 0 on the Pi gate is a failure.
 - **0.7.1 tagged by this session** on the maintainer's word through the coordinator ("Tag and push 0.7.1").
 - **CONTROL owed copies, as designed**: a CONTROL claim or offer short of its scope owes the rest, paid as members
   return under the same dot, with a CONTROL copy count; test first, a contract minor after 0.7.1. Why: a CONTROL
