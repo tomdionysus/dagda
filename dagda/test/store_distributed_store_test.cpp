@@ -1009,10 +1009,11 @@ TEST(DistributedStore, ARuntimeCacheKeepsAPlaybackFetch) {
   EXPECT_EQ(peer.calls_of(message::get_object), gets);
 }
 
-// A read holds an extent of its class's retained memory from before it reads until
-// the last reader lets its buffer go, as Macha's (distributed_store.cpp:1744-1767 at
-// f0597a4; the store map, cache gap 1 and distributed store gap 6): many readers
-// cannot pass the node's memory. Short of it, the read waits under its deadline.
+// A read holds an extent of its class's retained memory from before it reads, and
+// from when the object's size is known what its buffer holds, until the last reader
+// lets the buffer go, as Macha's (distributed_store.cpp:1744-1767 at f0597a4; the
+// store map, cache gap 1 and distributed store gap 6): many readers cannot pass the
+// node's memory. Short of it, the read waits under its deadline.
 TEST(DistributedStore, AReadHoldsItsClassMemoryUntilTheLastReaderLetsGo) {
   Cluster cluster;
   auto& node = cluster.add("node", options(1));
@@ -1035,7 +1036,8 @@ TEST(DistributedStore, AReadHoldsItsClassMemoryUntilTheLastReaderLetsGo) {
     const auto read = node.store().read(id, playback);
     ASSERT_NE(read.object, nullptr);
     auto shared = read.object;
-    EXPECT_EQ(owned(), extent);
+    EXPECT_EQ(owned(), read.object->bytes.capacity());
+    EXPECT_LT(owned(), extent);
   }
   EXPECT_EQ(owned(), 0u);
 
@@ -1064,6 +1066,57 @@ TEST(DistributedStore, AReadHoldsItsClassMemoryUntilTheLastReaderLetsGo) {
   EXPECT_EQ(waiting.get().end, ReadEnd::cancelled);
   held.clear();
   EXPECT_NE(node.store().read(id, loading).object, nullptr);
+}
+
+// Buffers a hosted system keeps hold what their bytes take, not an extent each
+// (Ilmarinen's piece cache, 2026-12-06: 43 kept buffers of small pieces held 726 of
+// 768 MiB and starved foreground reads). Read from the node's own copy and from the
+// runtime cache alike.
+TEST(DistributedStore, KeptBuffersOfSmallObjectsHoldTheirSizeNotAnExtent) {
+  Cluster cluster;
+  auto& node = cluster.add("node", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  node.cache().reconfigure({cluster.dir() / "node" / "cache", 8, true});
+  ASSERT_TRUE(node.cache().enabled());
+  auto& budget = node.context().budget();
+  const auto owned = [&] {
+    const auto stats = budget.stats();
+    const auto found = stats.owner_bytes.find(object_payload_owner);
+    return found == stats.owner_bytes.end() ? uint64_t{0} : found->second;
+  };
+  const uint64_t extent = options(1).store.extent_size;
+  constexpr int kept_count = 8;
+  ReadOptions playback;
+  playback.frame = FrameType::foreground;
+  std::vector<ObjectData> kept;
+  uint64_t capacities = 0;
+  for (int i = 0; i < kept_count; ++i) {
+    const auto bytes = pattern(4096 + i, static_cast<uint8_t>(40 + i));
+    const auto id = object_id(bytes);
+    // Half from the node's own copy, half from its runtime cache.
+    const bool local = i % 2 == 0;
+    if (local) {
+      ASSERT_TRUE(node.data().put(id, bytes));
+    } else {
+      ASSERT_TRUE(node.cache().put(id, bytes));
+    }
+    const auto read = node.store().read(id, playback);
+    ASSERT_NE(read.object, nullptr);
+    EXPECT_EQ(read.source, local ? ReadSource::local : ReadSource::cache);
+    EXPECT_EQ(read.object->bytes, bytes);
+    EXPECT_EQ(read.object->lease.bytes(), read.object->bytes.capacity());
+    EXPECT_LE(read.object->bytes.capacity(), 2 * bytes.size());
+    capacities += read.object->bytes.capacity();
+    kept.push_back(read.object);
+  }
+  // A cache hit queues a copy into the node's own store, charged to the same owner
+  // while queued: settled first, so what is left is the kept buffers.
+  node.store().wait_local_copies_settled();
+  EXPECT_EQ(owned(), capacities);
+  EXPECT_LT(owned(), extent);
+  kept.clear();
+  EXPECT_EQ(owned(), 0u);
 }
 
 // An opportunistic copy is held in speculative memory while queued, and dropped when

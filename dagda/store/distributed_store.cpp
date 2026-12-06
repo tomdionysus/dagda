@@ -2441,6 +2441,18 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   const auto until = _time.now() + options.deadline;
   const auto past_deadline = [&] { return own_deadline && _time.now() >= until; };
   const auto wait = [&] { return own_deadline ? std::optional(std::chrono::ceil<std::chrono::milliseconds>(until - _time.now())) : no_caller_deadline; };
+  // Once the size is known, the extent leased before the read gives way to what the
+  // buffer holds (its capacity), so a buffer a hosted system keeps holds its own size
+  // (Ilmarinen, 2026-12-06). The smaller lease is taken first and the extent let go
+  // after; refused, the extent stays, which over-counts but never under-counts.
+  const auto right_size = [&](dannan::sched::RetainedMemoryLedger::Lease& lease, uint64_t held) {
+    if (held >= lease.bytes()) return;
+    if (held == 0) {
+      lease = {};
+      return;
+    }
+    if (auto smaller = _context.budget().reserve(dannan::sched::work_class(options.frame), object_payload_owner, held)) lease = std::move(*smaller);
+  };
   std::shared_ptr<ObjectBuffer> local;
   std::optional<dannan::sched::RetainedMemoryLedger::Lease> local_memory;
   {
@@ -2457,6 +2469,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     if (interactive) _activity.note(options.frame, local->bytes.size());
     said("owned", local->bytes.size(), true);
     local->lease = std::move(*local_memory);
+    right_size(local->lease, local->bytes.capacity());
     return {std::move(local), ReadSource::local, _self, FetchAnswer::ok};
   }
   local_memory.reset();
@@ -2475,6 +2488,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     if (interactive) _activity.note(options.frame, cached->size());
     if (should_own(id)) enqueue_local_copy(id, *cached, true);
     said("cache", cached->size(), true);
+    right_size(*cache_memory, cached->capacity());
     return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok};
   }
   cache_memory.reset();
