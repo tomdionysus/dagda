@@ -25,6 +25,7 @@
 #include "dagda/domain/storage_key.h"
 #include "dagda/store/object_id.h"
 #include "dagda/store/sealing.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/crypto.h"
@@ -52,10 +53,15 @@ Bytes pattern(size_t n, uint8_t salt = 0) {
   return out;
 }
 
+// A key file as an operator writes one, loaded as version 1, as Macha's and a root's storage key take it.
 dannan::identity::ClusterKey cluster_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
   const auto path = dir.path() / "cluster.key";
   std::ofstream(path, std::ios::binary) << contents;
-  return dannan::identity::load_cluster_key(path);
+  return test::load_cluster_key_v1(path);
+}
+
+domain::StorageKey storage_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
+  return domain::StorageKey(cluster_key(dir, contents).derive(domain::storage_key_label_v1, 32));
 }
 
 // The known-answer object, under domain v1's key and nonce 00..0b: its v18
@@ -74,7 +80,7 @@ const SealingScheme v1 = SealingScheme::v19(domain::domain_v1);
 // id checked.
 TEST(StoreSealing, OpensTheKnownAnswerUnderDomainV1) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto id = object_id(bytes_of(plaintext));
   ASSERT_EQ(to_string(id), object_hex);
   const auto nonce = unhex(nonce_hex);
@@ -91,7 +97,7 @@ TEST(StoreSealing, OpensTheKnownAnswerUnderDomainV1) {
 // see the associated data; only the tag is the domain's.
 TEST(StoreSealing, SealsTheKnownAnswerUnderTheSameNonce) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto id = object_id(bytes_of(plaintext));
   const auto nonce = unhex(nonce_hex);
   const auto sealed = dannan::identity::aes_gcm_seal(key.bytes(), std::span<const uint8_t, 12>(nonce.data(), 12), bytes_of(plaintext), v1.associated_data(id));
@@ -104,7 +110,7 @@ TEST(StoreSealing, SealsTheKnownAnswerUnderTheSameNonce) {
 // ciphertext, a fresh nonce, and a tag over the domain and the id.
 TEST(StoreSealing, SealObjectIsAesGcmWithTheDomainAndIdAsAssociatedData) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(4096, 3);
   const auto id = object_id(plain);
   const auto first = seal_object(key, v1, id, plain);
@@ -120,7 +126,7 @@ TEST(StoreSealing, SealObjectIsAesGcmWithTheDomainAndIdAsAssociatedData) {
 // authenticated.
 TEST(StoreSealing, AnotherIdDoesNotOpen) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(1000, 4);
   const auto id = object_id(plain);
   const auto sealed = seal_object(key, v1, id, plain);
@@ -134,7 +140,7 @@ TEST(StoreSealing, AnotherIdDoesNotOpen) {
 // size than recorded, or a plaintext that is not the id's.
 TEST(StoreSealing, OpenChecksTheSizeAndTheId) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(1000, 5);
   const auto id = object_id(plain);
   const auto sealed = seal_object(key, v1, id, plain);
@@ -151,7 +157,7 @@ TEST(StoreSealing, OpenChecksTheSizeAndTheId) {
 // size and the id checked as open_object checks them.
 TEST(StoreSealing, InPlaceSealsAndOpensWhereTheBytesLie) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(4096, 8);
   const auto id = object_id(plain);
   auto bytes = plain;
@@ -175,7 +181,7 @@ TEST(StoreSealing, InPlaceSealsAndOpensWhereTheBytesLie) {
 // of another size than recorded is refused untouched.
 TEST(StoreSealing, InPlaceRefusesWhatOpenObjectRefuses) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(1000, 9);
   const auto id = object_id(plain);
   const auto sealed = seal_object(key, v1, id, plain);
@@ -199,8 +205,8 @@ TEST(StoreSealing, InPlaceRefusesWhatOpenObjectRefuses) {
 // Another domain's key opens nothing.
 TEST(StoreSealing, AnotherKeyDoesNotOpen) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
-  const auto other = domain::StorageKey::derive_v1(cluster_key(dir, "another cluster"));
+  const auto key = storage_key(dir);
+  const auto other = storage_key(dir, "another cluster");
   const auto plain = pattern(64, 7);
   const auto id = object_id(plain);
   const auto sealed = seal_object(key, v1, id, plain);
@@ -214,19 +220,19 @@ TEST(StoreSealing, AnotherKeyDoesNotOpen) {
 TEST(StoreSealing, MachaCodecAndCryptoSealOpenAndRefuseAFlippedBit) {
   dannan::test::TempDir dir;
   const auto keys = cluster_key(dir, "macha test cluster key\n");
-  const auto storage = domain::StorageKey::derive_v1(keys);
+  const domain::StorageKey storage(keys.derive(domain::storage_key_label_v1, 32));
   auto plain = pattern(65537);
-  auto sealed = dannan::identity::aes_gcm_seal(storage.bytes(), plain, keys.cluster_id);
-  auto opened = dannan::identity::aes_gcm_open(storage.bytes(), sealed.nonce, sealed.tag, sealed.ciphertext, keys.cluster_id);
+  auto sealed = dannan::identity::aes_gcm_seal(storage.bytes(), plain, keys.cluster_id());
+  auto opened = dannan::identity::aes_gcm_open(storage.bytes(), sealed.nonce, sealed.tag, sealed.ciphertext, keys.cluster_id());
   EXPECT_EQ(opened, plain);
 
   // An empty plaintext with AAD seals to an empty ciphertext, not one sized
   // by the AAD.
   Bytes empty;
   Bytes aad{1, 2, 3, 4, 5};
-  auto empty_sealed = dannan::identity::aes_gcm_seal(keys.auth, empty, aad);
+  auto empty_sealed = dannan::identity::aes_gcm_seal(storage.bytes(), empty, aad);
   EXPECT_TRUE(empty_sealed.ciphertext.empty());
-  EXPECT_TRUE(dannan::identity::aes_gcm_open(keys.auth, empty_sealed.nonce, empty_sealed.tag, empty_sealed.ciphertext, aad).empty());
+  EXPECT_TRUE(dannan::identity::aes_gcm_open(storage.bytes(), empty_sealed.nonce, empty_sealed.tag, empty_sealed.ciphertext, aad).empty());
 
   auto alice = dannan::identity::x25519_generate();
   auto bob = dannan::identity::x25519_generate();
@@ -237,7 +243,7 @@ TEST(StoreSealing, MachaCodecAndCryptoSealOpenAndRefuseAFlippedBit) {
   sealed.ciphertext[0] ^= 1;
   bool rejected = false;
   try {
-    (void)dannan::identity::aes_gcm_open(storage.bytes(), sealed.nonce, sealed.tag, sealed.ciphertext, keys.cluster_id);
+    (void)dannan::identity::aes_gcm_open(storage.bytes(), sealed.nonce, sealed.tag, sealed.ciphertext, keys.cluster_id());
   } catch (...) {
     rejected = true;
   }
@@ -248,7 +254,7 @@ TEST(StoreSealing, MachaCodecAndCryptoSealOpenAndRefuseAFlippedBit) {
 // id alone.
 TEST(StoreSealing, TheEmptyObjectSealsToATagAlone) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto id = object_id({});
   const auto nonce = unhex(nonce_hex);
   const auto sealed = dannan::identity::aes_gcm_seal(key.bytes(), std::span<const uint8_t, 12>(nonce.data(), 12), Bytes{}, v1.associated_data(id));
@@ -271,7 +277,7 @@ constexpr char v19_tag_hex[] = "d17467ebe8e66d7404b39ffbb2e67868";
 // domain, and from Macha's over the id alone.
 TEST(StoreSealing, TheAssociatedDataBindsTheDomain) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto id = object_id(bytes_of(plaintext));
   const auto domain = domain::DomainId::parse(domain_hex).value();
   const auto scheme = SealingScheme::v19(domain);
@@ -297,7 +303,7 @@ TEST(StoreSealing, TheAssociatedDataBindsTheDomain) {
 // object moved to another domain, or to another id, does not open.
 TEST(StoreSealing, AnObjectMovedToAnotherDomainOrIdDoesNotOpen) {
   dannan::test::TempDir dir;
-  const auto key = domain::StorageKey::derive_v1(cluster_key(dir));
+  const auto key = storage_key(dir);
   const auto plain = pattern(3000, 9);
   const auto id = object_id(plain);
   const auto domain = domain::DomainId::parse(domain_hex).value();

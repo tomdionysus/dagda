@@ -89,7 +89,7 @@ TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
   (void)dannan::identity::KeyCustody::create(dannan_state, source);
   dannan::NodeConfig config;
   config.state_path = dannan_state;
-  config.key = dannan::identity::load_cluster_key(dir.path() / "cluster.key");
+  config.key = test::load_cluster_key(dir.path() / "cluster.key");
   config.listen_host = "127.0.0.1";
   config.advertise_host = "127.0.0.1";
   config.port = 0;
@@ -101,12 +101,11 @@ TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
 
   NodeOptions options;
   options.state = dir.path() / "state";
-  options.key = test::known_answer_key();
   // A disk mounted there: a node never makes a backend's directory.
   std::filesystem::create_directories(dir.path() / "data");
   options.pool.backends.push_back({dir.path() / "data", 64ULL * 1024 * 1024, 0});
   options.maintenance.automatic = false;
-  Node node(host.context(), crypto.suite, options);
+  Node node(host.context(), crypto.suite, test::known_answer_key(), options);
   EXPECT_TRUE(node.running());
   const auto self = host.context().nodes().self();
   const auto read = domain::read_wrap_advert(self, crypto.suite);
@@ -117,6 +116,35 @@ TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
   // The store's own adverts are as they are on any node.
   EXPECT_TRUE(self.advert(store::extents_advert).has_value());
   node.stop();
+}
+
+// The storage key is the root's to give: a node handed none is refused, saying so, and
+// never makes one up (cluster key v2: nothing here derives it from Dannan's key).
+TEST(NodeSeams, ANodeGivenNoStorageKeyIsRefused) {
+  dannan::test::TempDir dir;
+  test::CryptoRoot crypto;
+  test::ClusterIo io;
+  std::ofstream(dir.path() / "cluster.key") << "seams test";
+  dannan::NodeConfig config;
+  config.state_path = dir.path() / "node";
+  config.key = test::load_cluster_key(dir.path() / "cluster.key");
+  config.listen_host = "127.0.0.1";
+  config.advertise_host = "127.0.0.1";
+  config.port = 0;
+  config.version = "dagda-test";
+  config.log = std::make_shared<test::RecordingSink>();
+  dannan::Node host(io.context, config);
+  NodeOptions options;
+  options.state = dir.path() / "state";
+  options.maintenance.automatic = false;
+  std::string why;
+  try {
+    Node node(host.context(), crypto.suite, nullptr, options);
+    ADD_FAILURE() << "a node opened with no storage key";
+  } catch (const NodeRefused& refused) {
+    why = refused.what();
+  }
+  EXPECT_NE(why.find("no key for domain"), std::string::npos) << why;
 }
 
 // With a certificate the same advert, naming the node's own key.
@@ -539,7 +567,7 @@ struct HandBuiltNode {
     if (!dannan::identity::KeyCustody::exists(dir.path() / "node")) (void)dannan::identity::KeyCustody::create(dir.path() / "node", source);
     dannan::NodeConfig config;
     config.state_path = dir.path() / "node";
-    config.key = dannan::identity::load_cluster_key(dir.path() / "cluster.key");
+    config.key = test::load_cluster_key(dir.path() / "cluster.key");
     config.listen_host = "127.0.0.1";
     config.advertise_host = "127.0.0.1";
     config.port = 0;
@@ -549,13 +577,12 @@ struct HandBuiltNode {
     host = std::make_unique<dannan::Node>(io.context, config);
     NodeOptions options;
     options.state = state();
-    options.key = test::known_answer_key();
     // A disk mounted there: a node never makes a backend's directory.
     std::filesystem::create_directories(data());
     options.pool.backends.push_back({data(), 64ULL * 1024 * 1024, 0});
     options.maintenance.automatic = false;
     if (configure) configure(options);
-    node = std::make_unique<Node>(host->context(), crypto.suite, options);
+    node = std::make_unique<Node>(host->context(), crypto.suite, test::known_answer_key(), options);
   }
   void close() {
     if (node) node->stop();

@@ -39,6 +39,7 @@
 #include "dagda/heads/tree.h"
 #include "dagda/migrate/legacy_v18.h"
 #include "dagda/store/local_format.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/json.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
@@ -434,7 +435,7 @@ std::map<ObjectId, Bytes> open_sealed_store(const std::filesystem::path& root) {
     std::ofstream key(dir.path() / "cluster.key", std::ios::binary);
     key << "macha-fixture-cluster-key\n";
   }
-  const auto storage = domain::StorageKey::derive_v1(dannan::identity::load_cluster_key(dir.path() / "cluster.key"));
+  const auto storage = test::storage_key_v1(dir.path() / "cluster.key");
   std::map<ObjectId, Bytes> out;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "packs")) {
     if (!entry.is_regular_file()) continue;

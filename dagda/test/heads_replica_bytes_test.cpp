@@ -44,6 +44,7 @@
 #include "dagda/domain/storage_key.h"
 #include "dagda/heads/replica.h"
 #include "dagda/heads/space.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
@@ -79,7 +80,7 @@ std::shared_ptr<const domain::StorageKey> fixture_key() {
     std::ofstream key(dir.path() / "cluster.key", std::ios::binary);
     key << "macha-fixture-cluster-key\n";
   }
-  return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(dannan::identity::load_cluster_key(dir.path() / "cluster.key")));
+  return test::shared_storage_key_v1(dir.path() / "cluster.key");
 }
 
 Bytes read_file(const std::filesystem::path& path) {

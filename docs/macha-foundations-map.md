@@ -59,7 +59,7 @@ is the label `macha/storage/v1` and the AAD rule, both in Dagda.
 
 | Macha | Where it goes |
 |---|---|
-| `ClusterKeys`, `load_cluster_keys` | `dannan::identity::ClusterKey`, `load_cluster_key` (`identity/cluster_key.h`); `.storage` becomes `dagda::domain::StorageKey::derive_v1` (`dagda/domain/storage_key.h`), held in Dannan's `Secret` |
+| `ClusterKeys`, `load_cluster_keys` | `dannan::identity::ClusterKey`, `load_cluster_key` (`identity/cluster_key.h`); the file is loaded as version 1 (`cluster_key_v1`) and `.storage` becomes `dagda::domain::StorageKey(v1.derive(storage_key_label_v1, 32))`, made by the root (`dagda/domain/storage_key.h`), held in Dannan's `Secret` |
 | `SealedData` | `dannan::identity::SealedData` |
 | `Sha256Hasher`, `sha256`, `hmac_sha256`, `hkdf_sha256` | `dannan::identity::*` (`identity/crypto.h`); `hkdf_sha256_secret` for keys |
 | `object_id` | `dagda::store::object_id` (Dagda's own, over Dannan's `sha256`) |
@@ -165,7 +165,7 @@ is the label `macha/storage/v1` and the AAD rule, both in Dagda.
 | Macha | Dagda |
 |---|---|
 | `ObjectId`, `object_id` | `dagda/store/object_id.{h,cpp}` |
-| `ClusterKeys::storage` | `dagda/domain/storage_key.{h,cpp}` (`StorageKey::derive_v1`) |
+| `ClusterKeys::storage` | `dagda/domain/storage_key.{h,cpp}` (`StorageKey`, from `storage_key_label_v1`) |
 | the seal and open at `local_store.cpp:830`, `:910-911`, `:1091`, `:1257-1258`, `:1337-1338` | `dagda/store/sealing.{h,cpp}` (`seal_object`, `open_object`, `ObjectIntegrityError`) |
 | `storage/presence_index.{hpp,cpp}` | `dagda/store/presence_index.{h,cpp}`, unchanged |
 | `storage/durability_domain.{hpp,cpp}` | `dagda/store/durability_domain.{h,cpp}`: takes `SupervisedThreads`, `Observations` and a `TimeSource` instead of process globals; the batch window runs on the injected time (`time_advanced()` wakes the worker for a stepped source); the destructor's stop can no longer be missed (stop-token waits); constructor errors are `std::invalid_argument` |

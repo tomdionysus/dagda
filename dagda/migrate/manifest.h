@@ -158,7 +158,7 @@ struct ManifestSummary {
 // a store a node holds open, a manifest inside any store or that exists, a key
 // that opens none of the first records found. Throws std::runtime_error for a
 // device that failed. Waits on the devices; single owner.
-ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state, const dannan::identity::ClusterKey& cluster,
+ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> domain_key,
                                const dannan::identity::KeyCustody& custody, const ManifestOptions& options);
 
 // ---- The comparison ---------------------------------------------------------
