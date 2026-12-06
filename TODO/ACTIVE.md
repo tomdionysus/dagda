@@ -12,16 +12,14 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   Left: coverage, tidy, docs, check, package (claim first, then start: a refused claim starts nothing). Then the
   result to the coordinator, asking whether 0.8.0 is cut from develop 3b26d71 (the test-only flake fix to
   `HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents`). The tag is the maintainer's.
-- **P0, wrap/2** on `feature/wrap2` (pushed at f1e494e; design `TODO/2026-12-06-wrap2.md`), against Dannan
+- **P0, wrap/2** on `feature/wrap2` (pushed at 04a817e; design `TODO/2026-12-06-wrap2.md`), against Dannan
   `feature/crypto-ports`. Committed: the hybrid wrap, `domain::WrapSuite`, `test::CryptoRoot`, the advert by digest,
-  the key fetch (eedb927). **Uncommitted, gating on saturn** (Release, `DANNAN_TAG=feature/crypto-ports`, log
-  `/root/dagda-wrap2-release.log`): the cluster key v2 change (`StorageKey` by `shared_ptr`, Node's third argument,
-  refused when null, `NodeSeams.ANodeGivenNoStorageKeyIsRefused`; the root loads the file as v1 for domain v1's key,
-  `test::storage_key_v1` in `dagda/test/fixtures/crypto.h`; the v1 pin 5763...cb21; `dagda-migrate`, the bench,
-  README, CHANGELOG) with the v20 plan's "The store key" section, as one commit; `object_payload_owner`
-  (`dagda/store/distributed_store.h`) as its own. Then tell Dannan. Then: the advert on ML-DSA-65 (after Dannan's
-  identity step 2); the bridge WARN; layout v20 as contract 9 with the re-key (v2 pin test first, then a post-cut
-  node starting with no v1 key); hidden symbols, the export check, abidiff. Released as 0.9.0 on Dannan 0.15.0.
+  the key fetch (eedb927); the cluster key v2 change (6d73852: domain v1's `StorageKey` made by the root from the
+  file loaded as v1, taken by `shared_ptr` and refused when null; the v1 pin 5763...cb21) and `object_payload_owner`
+  (04a817e), gated on saturn (1310 ran, 1307 passed, the 3 permission cases passed unprivileged); Dannan told.
+  Next: the advert on ML-DSA-65 (after Dannan's identity step 2); the bridge WARN; layout v20 as contract 9 with
+  the re-key (v2 pin test first, then a post-cut node starting with no v1 key); hidden symbols, the export check,
+  abidiff. Released as 0.9.0 on Dannan 0.15.0.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; no IoC check test yet, port
   Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission, with the 3 permission
   cases moved onto the file-system port's fake. Dagda's `CLAUDE.md` line "The only process global is the io
