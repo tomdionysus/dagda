@@ -876,11 +876,19 @@ TEST(HeadsExchange, AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound) {
 // Law 4: a stop never waits out a call to a peer that does not answer. The maintenance thread is
 // joined first in a stop; a call it waits on is answered as stopping before that join, so a peer
 // that never answers maintenance does not hold the stop.
+//
+// a's clock is stepped. A repair of b fails while b refuses the commit, and the next is due a
+// doubling backoff later (30 s at first), so on a real clock the gate had to be in place within
+// about a second of the write or the probe came a minute later (0.7.0's hosted runs). On the
+// stepped clock no retry falls due until the step, which covers the longest backoff. The gate
+// cannot go in before the write: the write's own push to b probes the same message.
 TEST(HeadsExchange, AStopIsNotHeldByMaintenanceWaitingOnASilentPeer) {
+  dannan::test::SteppedTime time;
   dannan::test::Gate silent;
-  Cluster cluster;
+  Cluster cluster(std::chrono::hours(24));
   dannan::test::GateOpener open_on_exit(silent);
   auto options = live(1);
+  options.time = &time;
   options.exchange.survey_call = std::chrono::hours(1);
   options.exchange.call_no_progress = std::chrono::hours(1);
   auto& a = cluster.add("a", options);
@@ -896,6 +904,7 @@ TEST(HeadsExchange, AStopIsNotHeldByMaintenanceWaitingOnASilentPeer) {
   // maintenance's.
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
   stall(b, a.options().exchange.numbers.has_history_entry, silent);
+  time.advance(a.options().exchange.retry_backoff_most + 1s);
   // Maintenance's repair is now pushing the missed commit to b, its probe held.
   ASSERT_TRUE(silent.wait_for_entries(1, 15s)) << "b active on a: " << (a.context().nodes().directly_reachable(b.id()) ? "reachable" : "unreachable")
                                                << ", a's active " << a.context().nodes().active().size()
