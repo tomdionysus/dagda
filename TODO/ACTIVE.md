@@ -21,7 +21,8 @@ Last updated: 2026-12-03. `COMPLETED.md` is the record.
   8e2cece), Dannan 0.15.0, handshake v3 only (a cluster restarts together), OpenSSL 3.5 minimum, one ports struct
   from the root. Dagda's two gaps accepted there: `Aead::seal_into`/`open_into` (in place, detached tag, plaintext
   never a Secret) and `Kem::derive(seed)` (the wrap key from custody: 96 bytes for X25519MLKEM768). Waiting on the
-  ports on Dannan's develop; Dagda's move is its next minor. The coordinator accepted the order (2026-12-06):
+  ports on Dannan's develop; Dagda's move is its next minor. The port headers (interfaces only) are on Dannan's
+  feature/crypto-ports at cca2988: `dannan/crypto/{algorithm,ports,certificates,suite}.h`, `dannan/ports.h`. The coordinator accepted the order (2026-12-06):
   wrap/2 hybrid, then the advert's ML-DSA-65, then HKDF-SHA384 and HMAC-SHA384. **Item (4), layout v20, is with
   the maintainer.** His ruling (2026-12-06, relayed): every SHA-256 in Dagda moves to SHA-384 (object ids and
   content addresses, domain ids, head records and trees, the trie, blind digests, local formats, manifests) as layout
