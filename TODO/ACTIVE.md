@@ -5,13 +5,18 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.7.0's debs are blocked** (coordinator told) on one test, `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`
-  (`test/heads_exchange_test.cpp:900`: the silent peer's probe never arrives in 15 s). It failed on both arches in deb
-  run 47606989181, on x86-64 in develop run 47218791837 (4a0fc67, 2026-12-03, before 0.7.0, so not Dannan 0.14.0's
-  doing), and passed on the Pi gate and in develop run 47608889012 (6f8cab8, with the diagnostic; 1.5 s on both
-  arches). So it is intermittent on hosted runners. Find the cause from the code (the diagnostic prints a's view of b
-  when it next fails); send it to the coordinator before the fix; fix test first as 0.7.1, tagged by the maintainer,
-  debs staged, Ilmarinen, Manannan, Lir and Dannan told. Never raise the 15 s or loosen the test.
+- **0.7.1, gating** (branch `patch-0.7.1` from main 06bae9c: 2de7087 the test fix, 0f97a22 the version; merged to
+  develop c998aab). Cause, accepted by the coordinator: `AStopIsNotHeldByMaintenanceWaitingOnASilentPeer` raced
+  maintenance's doubling retry backoff (30 s first); on a real clock the gate had to be in place about 1 s after the
+  write. The fix steps a's clock (`SteppedTime`) past `retry_backoff_most` once the gate is in place; the gate cannot
+  go before the write (the write's own push probes the same message). Proved on jupiter: 5/5 with a 3 s pause, fails
+  without the step. Waiting on the jupiter full suite and develop run 47611976288; then tell the coordinator it is
+  ready to tag. After the tag: push `deb/0.7.1`, stage the debs, `release.sh -n`, tell Ilmarinen, Manannan, Lir, Dannan.
+- **Read leases are extent-sized** (Ilmarinen, 2026-12-06; every hosted system that keeps an `ObjectBuffer`).
+  `DistributedStore::read` (`store/distributed_store.cpp:2447-2478`) holds `read_memory`'s `extent_size` lease (16 MiB)
+  on the buffer for a local or cache hit whatever the object's size. Fix, test first, in the next release after
+  0.7.1: once the size is known, `reserve` a payload-sized lease and drop the extent lease (Dannan's Lease has no
+  shrink); check the remote path's charge too. Ilmarinen copies and drops meanwhile; tell it when it lands.
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
   `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
@@ -24,8 +29,8 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step; the rest after the mission. Dagda's `CLAUDE.md` line
   "The only process global is the io context" goes with the fixes.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0's test failure, as 0.7.1; (3) the crypto steps once
-Dannan's adapters land, then v20; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
+**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.1 to the tag and its debs; (3) the read-lease fix;
+then the crypto steps once Dannan's adapters land, then v20; (4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the
 hybrid KEM from the start); (5) "Next" below.
 
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`). The remote
@@ -70,7 +75,8 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 - **0.6.0, tagged 2026-12-03** (main 93e947c, on Dannan 0.13.0, contract version 7): owed copies and the copy
   count, the caught-up signal, finding 1, lease release and take-over, store health checks. Never published.
 - **0.6.1, tagged 2026-12-03** (main 833e9ea): 0.6.0 with the SimStore test fix; replaces it. Debs staged.
-- **0.7.0, tagged 2026-12-06** (main 06bae9c, on Dannan 0.14.0 and Boost 1.92.0): matrix in `COMPLETED.md`.
+- **0.7.0, tagged 2026-12-06** (main 06bae9c, on Dannan 0.14.0 and Boost 1.92.0): matrix in `COMPLETED.md`. Its
+  debs were never built (the stop test failed the deb run); 0.7.1 replaces it.
 - Venus cannot run clang-19 TSan (47-bit VMA); use another Pi for a TSan bug hunt.
 
 ## Next (in order)
@@ -205,6 +211,9 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
 
 **2026-12-06 (the maintainer, directly or through the coordinator):**
 - **0.7.0 tagged by this session** on the maintainer's answer ("Merge to main and tag"); main fast-forwarded to 06bae9c.
+- **A test that races a backoff steps an injected clock, never a longer real wait** (the coordinator, on 0.7.1): the
+  cause goes to the coordinator before the fix, the 15 s and the assertions stay; 0.7.1's tag is the maintainer's,
+  through the coordinator. Why: a cause fix, not a mask, and maintenance's clock is injected (no IoC breach).
 - **P0, post-quantum crypto, outranks everything but a live fault:** every algorithm behind ports, adapters chosen in
   the root, classical kept as adapters and RSA never selected; ML-KEM, ML-DSA, SLH-DSA where it fits, hybrids where a
   protocol defines one, 256-bit symmetric; OpenSSL 3.5 provides, nothing hand-rolled. Dannan owns the ports; Dagda
