@@ -14,6 +14,15 @@ shipped and the gate counts.
   charging a data lane's reassembly to the new `MemoryOwner::bulk_frame`; the test read only `rpc_frame`. The test
   sums both (4e744f0), 3 of 3; with it 1299 ran, 1228 passed, 71 skipped. Squashed onto develop (3f20c9d), then
   0.7.0's version (4a0fc67).
+- 0.6.1's debs (hosted CI run 47218294222, from tag 0.6.1) staged in `incoming/dagda/0.6.1/`, ten packages, amd64
+  and arm64, `release.sh -n` clean; the coordinator and Manannan told (`libdagda0.6.1`).
+- 0.7.0's matrix, once, on 4a0fc67, all green: check (local) passed; ASan+UBSan (saturn) 1299 ran, 1228 passed, 71
+  skipped, no report; TSan (jupiter, clang 19) 1297 ran, 1226 passed, 71 skipped, no report, the two
+  deadlock-detector cases 2 of 2, and `SimStore.ASplitsTwoWritesConvergeByMaintenance...` (main's 0.6.0 tsan
+  failure) passed in 2.7 s, which closes it; coverage (venus) 1299 ran, 1228 passed, 94.0% of lines, 96.2% of
+  functions; tidy (neptune) no finding; docs (neptune) clean; fuzz (venus, libFuzzer, clang 19) six targets 300 s
+  each, no crash, leak or timeout (440k to 2.8M runs each). Release: the branch gate on neptune above. Package: the
+  deb workflow at the tag.
 
 ## 2026-12-03 night: 0.6.0's hosted CI failures fixed (feature/stalled-heal, squashed onto develop)
 
