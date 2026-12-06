@@ -16,7 +16,8 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   `DistributedStore::read` (`store/distributed_store.cpp:2447-2478`) holds `read_memory`'s `extent_size` lease (16 MiB)
   on the buffer for a local or cache hit whatever the object's size. Fix, test first, in the next release after
   0.7.1: once the size is known, `reserve` a payload-sized lease and drop the extent lease (Dannan's Lease has no
-  shrink); check the remote path's charge too. Ilmarinen copies and drops meanwhile; tell it when it lands.
+  shrink); check the remote path's charge too. Ilmarinen copies and drops meanwhile; tell it when it lands. MemoryOwner split (agreed with Ilmarinen):
+  Dagda owns `hosted_first` + 1 to + 15 (uses + 1), Ilmarinen from + 16; Dannan asked to record the ranges.
 - **P0, post-quantum crypto** (outranks all but a live fault; Decisions). Dagda consumes Dannan 0.15.0's ports
   (`../dannan` TODO/2026-12-06-crypto-ports.md, feature/crypto-ports). On that branch: the port headers (cca2988),
   `identity::Digest48` (992babd), the OpenSSL adapters for entropy, hash, HMAC, HKDF and AEAD (158dd92). Algorithm ids
