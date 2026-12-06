@@ -29,6 +29,7 @@
 #include "dagda/domain/domain.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/domain/wrap_keys.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/lease/head_records.h"
@@ -499,6 +500,8 @@ class Node {
   dannan::status::ActivityClocks& activity() noexcept { return *_activity; }
   /// The node's wrap key, derived from its custody through the root's KEM. Valid while running().
   const domain::WrapKey& wrap_key() const noexcept { return *_wrap; }
+  /// Peers' wrap keys, fetched from each node and checked against its advert. Valid while running().
+  domain::WrapKeys& wrap_keys() noexcept { return *_wrap_keys; }
   /// The lease keeper, over Dannan's roster. Valid while running().
   lease::LeaseKeeper& lease_keeper() noexcept { return *_keeper; }
   /// Where leases are recorded. In the node's head spaces, so every node holding a scope
@@ -761,6 +764,8 @@ class Node {
   std::set<std::filesystem::path> _wanted_roots DANNAN_GUARDED_BY(_root_locks_mutex);
   std::shared_ptr<const domain::StorageKey> _node_local;
   std::optional<domain::WrapKey> _wrap;
+  // Serves the wrap key and fetches peers'; gone before the key it serves.
+  std::unique_ptr<domain::WrapKeys> _wrap_keys;
   std::unique_ptr<store::StoragePool> _data;
   std::unique_ptr<store::DataResourceArbiter> _credit;
   std::unique_ptr<store::IoReserve> _io;

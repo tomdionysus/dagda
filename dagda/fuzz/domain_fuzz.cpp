@@ -18,6 +18,7 @@
 
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/domain/wrap_keys.h"
 #include "dagda/fuzz/samples.h"
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
@@ -92,6 +93,24 @@ const Registration wrap_advert_record(
     [] {
       const auto& fixture = wrap_fixture();
       return std::vector<Bytes>{domain::encode_wrap_advert(domain::wrap_advert_of(fixture.suite, fixture.wrapper))};
+    });
+
+// A fetched wrap key's reply (domain/wrap_keys.h), decoded and checked against the advert it was
+// asked under, as the fetch does.
+const Registration wrap_key_reply(
+    "domain_wrap_key_reply",
+    [](std::span<const uint8_t> data) {
+      const auto& fixture = wrap_fixture();
+      try {
+        const auto reply = domain::message::decode_wrap_key_reply(data);
+        (void)domain::wrap_key_matches(fixture.suite, domain::wrap_advert_of(fixture.suite, fixture.wrapper), reply.public_key);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] {
+      const auto& fixture = wrap_fixture();
+      const auto key = fixture.wrapper.public_key();
+      return std::vector<Bytes>{domain::message::encode_wrap_key_reply({fixture.kem.id(), Bytes(key.begin(), key.end())})};
     });
 
 const Registration domain_id(

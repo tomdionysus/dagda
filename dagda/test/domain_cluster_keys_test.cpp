@@ -11,12 +11,17 @@
 
 #include <gtest/gtest.h>
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/thread_pool.hpp>
 #include <chrono>
+#include <future>
 #include <optional>
+#include <string>
 
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/domain/wrap_keys.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/sealing.h"
 #include "dagda/test/fixtures/cluster.h"
@@ -80,6 +85,89 @@ TEST(DomainClusterKeys, AWrapAdvertReachesAPeerAndADomainKeyIsWrappedToIt) {
   b.restart();
   EXPECT_EQ(hex(b.wrap_key().public_key()), before);
   EXPECT_EQ(hex(unwrap(suite, wrapped, b.wrap_key(), a_public).bytes()), hex(key.bytes()));
+}
+
+// The fetch (TODO/2026-12-06-wrap2.md, "The advert"): A asks B for the key B's advert names, over
+// the session Dannan's handshake authenticated, and checks it against the digest. The certificate
+// is the handshake's. A second fetch is answered from the cache, and every answer is posted to the
+// caller's executor, the cached one too.
+TEST(DomainClusterKeys, APeersWrapKeyIsFetchedFromItCheckedAndKeptByDigest) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] {
+    const auto record = record_of(a, b.id());
+    return record && record->advert(wrap_advert).has_value();
+  }));
+  const auto peer = record_of(a, b.id()).value();
+  auto& keys = a.dagda_node().wrap_keys();
+  EXPECT_EQ(keys.cached(), 0u);
+
+  boost::asio::thread_pool pool(1);
+  const auto fetch = [&](const dannan::membership::NodeRecord& record) {
+    std::promise<WrapKeyFetch> promise;
+    auto future = promise.get_future();
+    keys.fetch(record, 5s, pool.get_executor(), [&promise](WrapKeyFetch fetched) { promise.set_value(std::move(fetched)); });
+    EXPECT_EQ(future.wait_for(10s), std::future_status::ready);
+    return future.get();
+  };
+  const auto first = fetch(peer);
+  ASSERT_TRUE(first.key.has_value()) << first.why;
+  EXPECT_FALSE(first.cached);
+  EXPECT_EQ(first.key->node, b.id());
+  EXPECT_EQ(hex(first.key->public_key), hex(b.wrap_key().public_key()));
+  EXPECT_TRUE(wrap_key_matches(cluster.crypto().suite, first.key->advert, first.key->public_key));
+  ASSERT_TRUE(first.key->certificate.has_value());
+  EXPECT_EQ(first.key->certificate->node_id(), b.id());
+  EXPECT_EQ(keys.cached(), 1u);
+
+  // From the cache, and still posted: nothing runs until the executor does.
+  boost::asio::io_context held;
+  std::optional<WrapKeyFetch> second;
+  keys.fetch(peer, 5s, held.get_executor(), [&](WrapKeyFetch fetched) { second = std::move(fetched); });
+  EXPECT_FALSE(second.has_value());
+  held.run();
+  ASSERT_TRUE(second.has_value());
+  ASSERT_TRUE(second->key.has_value()) << second->why;
+  EXPECT_TRUE(second->cached);
+  EXPECT_EQ(hex(second->key->public_key), hex(b.wrap_key().public_key()));
+  EXPECT_EQ(keys.cached(), 1u);
+
+  // A record with no advert, or one naming another key: nothing is fetched or kept.
+  auto bare = peer;
+  bare.adverts.erase(wrap_advert);
+  const auto none = fetch(bare);
+  EXPECT_FALSE(none.key.has_value());
+  EXPECT_EQ(none.why, "no wrap advert");
+  auto forged = peer;
+  forged.adverts[wrap_advert] = encode_wrap_advert(wrap_advert_of(cluster.crypto().suite, a.wrap_key()));
+  const auto refused = fetch(forged);
+  EXPECT_FALSE(refused.key.has_value());
+  EXPECT_NE(refused.why.find("not the one its advert names"), std::string::npos) << refused.why;
+  EXPECT_EQ(keys.cached(), 1u);
+  pool.join();
+}
+
+// The request carries nothing, and a node refuses one that carries anything; the answer is the
+// node's own key in the reply's form.
+TEST(DomainClusterKeys, AWrapKeyRequestCarryingBytesIsRefused) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto peer = record_of(a, b.id()).value();
+  const auto outcome = a.context().routes().call_and_wait(peer, message::get_wrap_key, Bytes{1}, dannan::sched::FrameType::control, 5s);
+  ASSERT_TRUE(outcome.reply.has_value()) << outcome.failure;
+  const auto refusal = dannan::net::refusal_of(*outcome.reply);
+  ASSERT_TRUE(refusal.has_value());
+  EXPECT_EQ(refusal->status, 400);
+  const auto answered = a.context().routes().call_and_wait(peer, message::get_wrap_key, Bytes{}, dannan::sched::FrameType::control, 5s);
+  ASSERT_TRUE(answered.reply.has_value()) << answered.failure;
+  ASSERT_EQ(answered.reply->type, message::wrap_key_reply);
+  EXPECT_EQ(hex(message::decode_wrap_key_reply(answered.reply->payload).public_key), hex(b.wrap_key().public_key()));
 }
 
 // A node's node-local domain: its key from its custody, the same each
