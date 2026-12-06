@@ -9,7 +9,9 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   (`DAGDA_MACHA_FIXTURES=/root/macha-fixtures`; any skip beyond the 3 permission cases fails, and those 3 rerun as
   nobody). Passed on jupiter: Release and ASan+UBSan (each 1303 ran, 1300 passed, the 3 passed unprivileged); TSan
   (1301 ran, 1298 passed, the 3 passed as nobody, the two lock-heavy cases 2 of 2, no ThreadSanitizer warnings).
-  Left: coverage, tidy, docs, check, package (claim first, then start: a refused claim starts nothing). Then the
+  Coverage on neptune: 1303 ran, 1300 passed, the 3 skipped by design; 94.0% of lines, 96.1% of functions. Tidy
+  running on neptune (`/root/dagda-080-tidy.log`, in `/root/dagda-080`). Left: docs, check, package (claim first,
+  then start: a refused claim starts nothing). Then the
   result to the coordinator, asking whether 0.8.0 is cut from develop 3b26d71 (the test-only flake fix to
   `HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents`). The tag is the maintainer's.
 - **P0, wrap/2** on `feature/wrap2` (pushed at 04a817e; design `TODO/2026-12-06-wrap2.md`), against Dannan
@@ -48,8 +50,9 @@ exists nothing is pushed to `forge`); Dannan, identity step 2; the maintainer, u
 
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`); the SimStore
 majority-split case (`build/sim_store_majority_split.cpp.txt`) is to be rerun before Ilmarinen relies on it.
-Cleanup when done: neptune's `/root/macha-fixtures-check`; venus's `/root/dagda-dev`, `/root/dagda-wrap2`,
-`/root/node.cpp.keep`; jupiter's `/root/dagda-wrap2` and saturn's `/root/dagda-wrap2` once wrap/2 lands.
+Cleanup when done: neptune's `/root/macha-fixtures-check`, `/root/dagda-080`, `/root/dagda-c5919c8.tar.gz` once
+0.8.0 is tagged; venus's `/root/dagda-dev`, `/root/dagda-wrap2`, `/root/node.cpp.keep`; jupiter's and saturn's
+`/root/dagda-wrap2` (and saturn's `/root/bridge-tests.tar`) once wrap/2 lands.
 
 **Working rules now** (each under Decisions): no dates or estimates, report only when finished or blocked; Ilmarinen's
 live faults first; talk to Ilmarinen, Manannan, Dannan, Macha, Ath and Aonbharr directly, the coordinator only for a
