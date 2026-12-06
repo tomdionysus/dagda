@@ -478,17 +478,26 @@ TEST(HeadsExchange, FailedConvergenceRetriesOncePerBurstOfEvents) {
   EXPECT_LE(after_burst, 2);
 
   // After the last change the retry runs once the settle has passed, not when the 30 s
-  // backoff ends.
+  // backoff ends. A trigger the pass notices after the first step (a membership event, b's
+  // generation advert) restarts the settle from the stepped now, as a change within the burst
+  // should, so the clock keeps stepping; it stops at 3 s, so the retry cannot be the backoff's.
   failing.store(false);
   ASSERT_TRUE(exchange_on(b).wait_replicated(10s));
   const auto head = replica_on(b).committed();
   clock.advance(1s + 1ms);
+  auto stepped = 1s + 1ms;
   EXPECT_TRUE(wait_until(
       [&] {
         const auto d1 = exchange_on(a).demand();
-        return !d1.scheduled && replica_on(a).committed().hash == head.hash;
+        if (!d1.scheduled && replica_on(a).committed().hash == head.hash) return true;
+        if (stepped < 3s) {
+          clock.advance(10ms);
+          stepped += 10ms;
+        }
+        return false;
       },
       10s));
+  EXPECT_LT(stepped, options_a.exchange.retry_backoff);
   EXPECT_EQ(failed.load(), after_burst);
 }
 
