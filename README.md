@@ -68,17 +68,28 @@ target_link_libraries(my_system PRIVATE dagda::dagda)
 ```
 
 Open a `dagda::Node` on your Dannan node before that node starts, and use its
-`dagda::Context`:
+`dagda::Context`. Your program's root picks the algorithms: it builds Dannan's crypto
+adapters and hands the node the ports its key wrap uses, the same ones it gives Dannan:
 
 ```cpp
 #include "dagda/context.h"
 #include "dagda/node.h"
+#include "dannan/crypto/openssl/adapters.h"
+
+namespace crypto = dannan::crypto;
+crypto::openssl::SystemEntropy entropy;
+crypto::openssl::EvpKem kem(crypto::algorithm::x25519_ml_kem_768, entropy);
+crypto::openssl::EvpHkdf kdf(crypto::algorithm::sha384);
+crypto::openssl::EvpAead aead(crypto::algorithm::aes_256_gcm);
+crypto::openssl::EvpVerifier verifier(crypto::algorithm::ed25519);  // the node identity's algorithm
+crypto::openssl::EvpHash hash(crypto::algorithm::sha384);
+const dagda::domain::WrapSuite wrap{kem, kdf, aead, entropy, verifier, hash};
 
 dagda::NodeOptions options;
 options.state = state_path / "dagda";
 options.key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_v1(cluster_key));
 options.pool.backends.push_back({data_path, limit_bytes, reserve_bytes});
-dagda::Node node(dannan_node.context(), options);  // registers Dagda's message types
+dagda::Node node(dannan_node.context(), wrap, options);  // registers Dagda's message types
 dannan_node.start();
 
 auto& store = node.context();

@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -18,120 +19,129 @@
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/storage_key.h"
 #include "dannan/context.h"
-#include "dannan/identity/certificate.h"
-#include "dannan/identity/crypto.h"
+#include "dannan/crypto/ports.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/identity/secure_memory.h"
 #include "dannan/membership/node_record.h"
 
-// Key wrap (the maintainer, 2026-11-04 evening): a node certificate's key is a signing
-// key, so each node derives an X25519 wrap key from its custody, publishes
-// the public half as a Dagda advert signed with its certificate key, and a
-// domain key is sealed to each member under HKDF of the X25519 shared secret
-// with AES-GCM, the domain and the member bound in the associated data.
+// Key wrap 2 (TODO/2026-12-06-wrap2.md; the maintainer's P0, 2026-12-06): each node derives a KEM
+// key pair from its custody; a wrapper encapsulates to a member's public key, seals the domain key
+// under a key derived from the shared secret, binds the domain, both nodes and the encapsulation in
+// the associated data, and signs the record with its identity key. Every algorithm comes in
+// through the ports, chosen by the root; nothing here names one.
 namespace dagda::domain {
 
 using Bytes = std::vector<uint8_t>;
+using dannan::crypto::AlgorithmId;
 
-// The custody label the wrap key is derived under; also the label the
-// advert's signature and the wrap's associated data start with.
-inline constexpr std::string_view wrap_label = "dagda/wrap/1";
-// The HKDF info the sealing key is derived under.
-inline constexpr std::string_view wrap_sealing_info = "dagda/domain-wrap/1";
-// The advert on the node record carrying the signed public half.
+// The custody label the wrap key is derived under; also the label the record's associated data
+// starts with.
+inline constexpr std::string_view wrap_label = "dagda/wrap/2";
+// The KDF info a custody secret is expanded under into the KEM's seed.
+inline constexpr std::string_view wrap_seed_info = "dagda/wrap/2/seed";
+// The KDF info the sealing key is derived under, before the domain and both node ids.
+inline constexpr std::string_view wrap_sealing_info = "dagda/domain-wrap/2";
+// The advert on the node record naming the wrap key by its digest.
 inline constexpr const char* wrap_advert = "dagda.wrap";
 
-// This node's X25519 wrap key: the private half in secure memory, clamped
-// as X25519 requires; the public half derived from it. Move-only; read-only
+// The ports a wrap uses, held by the caller (Node, from Dannan's Suite). The verifier checks the
+// wrapper's identity signature; the hash names a public key in the advert.
+struct WrapSuite {
+  const dannan::crypto::Kem& kem;
+  const dannan::crypto::Kdf& kdf;
+  const dannan::crypto::Aead& aead;
+  dannan::crypto::Entropy& entropy;
+  const dannan::crypto::Verifier& verifier;
+  const dannan::crypto::Hash& hash;
+};
+
+// Signs a message with the wrapper's identity key.
+using WrapSigner = std::function<Bytes(std::span<const uint8_t>)>;
+
+// This node's wrap key: a KEM key pair, the private half in secure memory. Move-only; read-only
 // once made, so any thread may read it.
 class WrapKey {
  public:
-  // From the node's custody under wrap_label; nothing without custody.
-  // Waits on nothing.
-  static std::optional<WrapKey> derive(const dannan::Identity& identity);
-  // From 32 bytes of private key, clamped here. Throws std::invalid_argument
-  // for another size.
-  static WrapKey from_private(dannan::identity::Secret seed);
+  // From the node's custody under wrap_label, expanded by the suite's KDF to the KEM's seed;
+  // nothing without custody. Waits on nothing.
+  static std::optional<WrapKey> derive(const dannan::Identity& identity, const WrapSuite& suite);
+  // From a seed of the KEM's seed size. Throws std::invalid_argument for another size.
+  static WrapKey from_seed(const dannan::crypto::Kem& kem, const dannan::identity::Secret& seed);
 
-  std::span<const uint8_t, 32> public_key() const noexcept { return _public; }
-  // X25519 with a peer's public half. Waits on nothing.
-  std::array<uint8_t, 32> shared(std::span<const uint8_t, 32> peer_public) const;
+  AlgorithmId kem() const noexcept { return _kem; }
+  std::span<const uint8_t> public_key() const noexcept { return _pair.public_key; }
+  // The shared secret of an encapsulation to this key; nothing for one that is not the KEM's.
+  std::optional<dannan::identity::Secret> decapsulate(const dannan::crypto::Kem& kem, std::span<const uint8_t> encapsulation) const;
 
  private:
-  explicit WrapKey(dannan::identity::Secret clamped);
+  WrapKey(AlgorithmId kem, dannan::crypto::KemKeyPair pair) : _kem(kem), _pair(std::move(pair)) {}
 
-  dannan::identity::Secret _private;
-  std::array<uint8_t, 32> _public{};
+  AlgorithmId _kem;
+  dannan::crypto::KemKeyPair _pair;
 };
 
-// A domain key sealed to one member by one wrapper: AES-256-GCM of the 32
-// key bytes under HKDF-SHA256(X25519(wrapper private, member public), no
-// salt, wrap_sealing_info), with associated data wrap_label || domain id ||
-// member id || wrapper id, so a record cannot be passed off under another
-// domain, to another member or from another wrapper.
+// A domain key sealed to one member by one wrapper. The sealing key is the KDF of the KEM's shared
+// secret, no salt, info wrap_sealing_info || domain || member || wrapper; the associated data is
+// wrap_label || domain || member || wrapper || encapsulation; the signature is the wrapper's
+// identity key over the associated data || nonce || tag || ciphertext.
 struct WrappedKey {
   dannan::identity::NodeId wrapper;
   dannan::identity::NodeId member;
   DomainId domain{};
-  std::array<uint8_t, 12> nonce{};
-  std::array<uint8_t, 16> tag{};
+  AlgorithmId kem = 0;
+  Bytes encapsulation;
+  Bytes nonce;
+  Bytes tag;
   Bytes ciphertext;
+  Bytes signature;
   bool operator==(const WrappedKey&) const = default;
 };
 
 // The associated data of a wrap.
-Bytes wrap_associated_data(const DomainId& domain, const dannan::identity::NodeId& member, const dannan::identity::NodeId& wrapper);
-// Seals `key` to `member` under a fresh nonce. Throws std::runtime_error if
-// the cipher fails. Waits on nothing; thread-safe.
-WrappedKey wrap(const StorageKey& key, const DomainId& domain, const dannan::identity::NodeId& wrapper, const WrapKey& wrapper_key,
-                const dannan::identity::NodeId& member, std::span<const uint8_t, 32> member_public);
-// As above under the nonce given: to reproduce a known answer in a test.
-WrappedKey wrap(const StorageKey& key, const DomainId& domain, const dannan::identity::NodeId& wrapper, const WrapKey& wrapper_key,
-                const dannan::identity::NodeId& member, std::span<const uint8_t, 32> member_public, std::span<const uint8_t, 12> nonce);
-// Opens what wrap sealed, on the member, with the wrapper's public half from
-// its advert. The key lands in secure memory. Throws std::runtime_error when
-// authentication fails. Waits on nothing; thread-safe.
-StorageKey unwrap(const WrappedKey& wrapped, const WrapKey& member_key, std::span<const uint8_t, 32> wrapper_public);
+Bytes wrap_associated_data(const DomainId& domain, const dannan::identity::NodeId& member, const dannan::identity::NodeId& wrapper,
+                           std::span<const uint8_t> encapsulation);
+// What the wrapper signs.
+Bytes wrap_signed_message(const WrappedKey& wrapped);
+// Seals `key` to `member`, encapsulating to `member_public` under a fresh nonce from the suite's
+// entropy, and signs it with `sign`. Throws std::invalid_argument when `member_public` is not a
+// key of the suite's KEM. Waits on nothing; thread-safe as the ports are.
+WrappedKey wrap(const WrapSuite& suite, const StorageKey& key, const DomainId& domain, const dannan::identity::NodeId& wrapper, const WrapSigner& sign,
+                const dannan::identity::NodeId& member, std::span<const uint8_t> member_public);
+// Opens what wrap sealed, on the member: the signature is checked under `wrapper_identity_key`
+// (the wrapper's identity public key, from its certificate) before anything is decapsulated. The
+// key lands in secure memory. Throws std::runtime_error, saying why, for another KEM, a signature
+// that does not verify, or a record that does not open. Waits on nothing; thread-safe.
+StorageKey unwrap(const WrapSuite& suite, const WrappedKey& wrapped, const WrapKey& member_key, std::span<const uint8_t> wrapper_identity_key);
 
-// Dagda's own bytes: wrapper, member, domain, nonce, tag, then the ciphertext
-// as a blob. Decoding throws dannan::net::DecodeError.
+// Dagda's own bytes: wrapper, member, domain, the KEM id (u16), then the encapsulation, nonce, tag,
+// ciphertext and signature as blobs. Decoding throws dannan::net::DecodeError, also for a KEM id
+// other than `kem`.
 Bytes encode_wrapped_key(const WrappedKey& wrapped);
-WrappedKey decode_wrapped_key(std::span<const uint8_t> bytes);
+WrappedKey decode_wrapped_key(std::span<const uint8_t> bytes, AlgorithmId kem);
 
-// The advert: the public half, a signature by the node's certificate key
-// over wrap_label || node id || public half, and the node's certificate
-// (DER), by which a peer checks the signer. The certificate travels in the
-// advert because one advert goes to every node, including those that have
-// never met this one, for which Nodes::certificate has nothing.
+// The advert names the wrap key, which is too large for a node record (TODO/2026-12-06-wrap2.md,
+// "The advert"): the KEM id, the hash's id and the digest of the public key. A peer fetches the key
+// from the node itself, over a session that authenticates it, and checks it against the digest.
 struct WrapAdvert {
-  std::array<uint8_t, 32> public_key{};
-  Bytes signature;
-  Bytes certificate;
+  AlgorithmId kem = 0;
+  AlgorithmId hash = 0;
+  Bytes digest;
   bool operator==(const WrapAdvert&) const = default;
 };
-Bytes wrap_advert_message(const dannan::identity::NodeId& node, std::span<const uint8_t, 32> public_key);
+WrapAdvert wrap_advert_of(const WrapSuite& suite, const WrapKey& key);
 Bytes encode_wrap_advert(const WrapAdvert& advert);
 // Nothing for bytes that are not an advert.
 std::optional<WrapAdvert> decode_wrap_advert(std::span<const uint8_t> bytes);
-// Signs and publishes this node's advert (Nodes::advertise). Throws
-// std::logic_error on a node without custody or a certificate. Waits on
-// nothing.
-void advertise_wrap_key(dannan::Context& context, const WrapKey& key);
-
-// What checking a peer's advert found. With the cluster's CA the
-// certificate is checked as a node certificate of this cluster
-// (check_node_certificate) and against the revocations given; without it the
-// issuer goes unchecked and `issuer_checked` says so: the signature then
-// proves only that the advert's certificate and public half belong together
-// and name the peer.
+// Publishes this node's advert (Nodes::advertise). Waits on nothing.
+void advertise_wrap_key(dannan::Context& context, const WrapSuite& suite, const WrapKey& key);
+// A peer's advert, or why there is none usable: missing, unreadable, or another KEM or hash than
+// the suite's.
 struct WrapAdvertCheck {
-  bool ok = false;
-  bool issuer_checked = false;
+  std::optional<WrapAdvert> advert;
   std::string why;
-  std::array<uint8_t, 32> public_key{};
 };
-// `now_unix_ms` is the receiver's clock. Waits on nothing; thread-safe.
-WrapAdvertCheck verify_wrap_advert(const dannan::membership::NodeRecord& peer, const std::optional<dannan::identity::Certificate>& ca, uint64_t now_unix_ms,
-                                   const std::vector<dannan::identity::Revocation>& revocations = {});
+WrapAdvertCheck read_wrap_advert(const dannan::membership::NodeRecord& peer, const WrapSuite& suite);
+// Whether a public key fetched from the node is the one its advert names, in constant time.
+bool wrap_key_matches(const WrapSuite& suite, const WrapAdvert& advert, std::span<const uint8_t> public_key);
 
 }  // namespace dagda::domain

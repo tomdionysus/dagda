@@ -7,11 +7,10 @@
 
 #include "dagda/domain/wrap.h"
 
-#include <algorithm>
 #include <stdexcept>
 #include <utility>
 
-#include "dannan/identity/signing.h"
+#include "dannan/identity/crypto.h"
 #include "dannan/net/codec.h"
 
 namespace dagda::domain {
@@ -22,77 +21,105 @@ using dannan::identity::Secret;
 using dannan::net::Reader;
 using dannan::net::Writer;
 
+// The bounds a decoder holds a record to: past the largest of the stack's KEMs, AEADs and
+// signatures (SLH-DSA-SHA2-256s signs in 29792 bytes).
+constexpr size_t max_encapsulation = 4096;
+constexpr size_t max_nonce = 64;
+constexpr size_t max_tag = 64;
+constexpr size_t max_ciphertext = 1024;
+constexpr size_t max_signature = 32768;
+constexpr size_t max_digest = 128;
+
 std::span<const uint8_t> text(std::string_view value) { return {reinterpret_cast<const uint8_t*>(value.data()), value.size()}; }
 
-// The sealing key of a wrap, in secure memory; the shared secret is wiped
-// once it is derived from.
-Secret sealing_key(const WrapKey& own, std::span<const uint8_t, 32> peer_public) {
-  auto shared = own.shared(peer_public);
-  auto key = dannan::identity::hkdf_sha256_secret(shared, {}, text(wrap_sealing_info));
-  dannan::identity::cleanse(shared);
-  return key;
-}
-
-std::span<const uint8_t, 32> key_span(const Secret& secret) { return std::span<const uint8_t, 32>(secret.reveal().data(), 32); }
-
-}  // namespace
-
-std::optional<WrapKey> WrapKey::derive(const dannan::Identity& identity) {
-  if (!identity.has_custody()) return std::nullopt;
-  return from_private(identity.derive_local(wrap_label));
-}
-
-WrapKey WrapKey::from_private(Secret seed) {
-  if (seed.size() != 32) throw std::invalid_argument("an X25519 private key is 32 bytes");
-  dannan::identity::SecureBytes clamped(32);
-  std::copy(seed.reveal().begin(), seed.reveal().end(), clamped.data());
-  clamped.data()[0] &= 248;
-  clamped.data()[31] &= 127;
-  clamped.data()[31] |= 64;
-  return WrapKey(Secret(std::move(clamped)));
-}
-
-WrapKey::WrapKey(Secret clamped) : _private(std::move(clamped)) { _public = dannan::identity::x25519_public(key_span(_private)); }
-
-std::array<uint8_t, 32> WrapKey::shared(std::span<const uint8_t, 32> peer_public) const {
-  return dannan::identity::x25519_shared(key_span(_private), peer_public);
-}
-
-Bytes wrap_associated_data(const DomainId& domain, const NodeId& member, const NodeId& wrapper) {
+Bytes sealing_info(const DomainId& domain, const NodeId& member, const NodeId& wrapper) {
   Writer out;
-  out.raw(text(wrap_label));
+  out.raw(text(wrap_sealing_info));
   out.fixed(domain.bytes);
   out.fixed(member.bytes);
   out.fixed(wrapper.bytes);
   return out.take();
 }
 
-WrappedKey wrap(const StorageKey& key, const DomainId& domain, const NodeId& wrapper, const WrapKey& wrapper_key, const NodeId& member,
-                std::span<const uint8_t, 32> member_public) {
-  const auto nonce = dannan::identity::random_bytes(12);
-  return wrap(key, domain, wrapper, wrapper_key, member, member_public, std::span<const uint8_t, 12>(nonce.data(), 12));
+Secret sealing_key(const WrapSuite& suite, const Secret& shared, const WrappedKey& wrapped) {
+  return suite.kdf.derive(shared.reveal(), {}, sealing_info(wrapped.domain, wrapped.member, wrapped.wrapper), suite.aead.key_size());
 }
 
-WrappedKey wrap(const StorageKey& key, const DomainId& domain, const NodeId& wrapper, const WrapKey& wrapper_key, const NodeId& member,
-                std::span<const uint8_t, 32> member_public, std::span<const uint8_t, 12> nonce) {
-  const auto sealing = sealing_key(wrapper_key, member_public);
-  auto sealed = dannan::identity::aes_gcm_seal(key_span(sealing), nonce, key.bytes(), wrap_associated_data(domain, member, wrapper));
+}  // namespace
+
+std::optional<WrapKey> WrapKey::derive(const dannan::Identity& identity, const WrapSuite& suite) {
+  if (!identity.has_custody()) return std::nullopt;
+  const auto custody = identity.derive_local(wrap_label);
+  return from_seed(suite.kem, suite.kdf.derive(custody.reveal(), {}, text(wrap_seed_info), suite.kem.seed_size()));
+}
+
+WrapKey WrapKey::from_seed(const dannan::crypto::Kem& kem, const Secret& seed) {
+  if (seed.size() != kem.seed_size()) throw std::invalid_argument("a wrap key's seed is the KEM's seed size");
+  return WrapKey(kem.id(), kem.derive(seed));
+}
+
+std::optional<Secret> WrapKey::decapsulate(const dannan::crypto::Kem& kem, std::span<const uint8_t> encapsulation) const {
+  if (kem.id() != _kem) return std::nullopt;
+  return kem.decapsulate(_pair.private_key, encapsulation);
+}
+
+Bytes wrap_associated_data(const DomainId& domain, const NodeId& member, const NodeId& wrapper, std::span<const uint8_t> encapsulation) {
+  Writer out;
+  out.raw(text(wrap_label));
+  out.fixed(domain.bytes);
+  out.fixed(member.bytes);
+  out.fixed(wrapper.bytes);
+  out.raw(encapsulation);
+  return out.take();
+}
+
+Bytes wrap_signed_message(const WrappedKey& wrapped) {
+  Writer out;
+  out.raw(wrap_associated_data(wrapped.domain, wrapped.member, wrapped.wrapper, wrapped.encapsulation));
+  out.raw(wrapped.nonce);
+  out.raw(wrapped.tag);
+  out.raw(wrapped.ciphertext);
+  return out.take();
+}
+
+WrappedKey wrap(const WrapSuite& suite, const StorageKey& key, const DomainId& domain, const NodeId& wrapper, const WrapSigner& sign, const NodeId& member,
+                std::span<const uint8_t> member_public) {
+  auto encapsulated = suite.kem.encapsulate(member_public);
+  if (!encapsulated) throw std::invalid_argument("the member's wrap key is not a key of this KEM");
   WrappedKey out;
   out.wrapper = wrapper;
   out.member = member;
   out.domain = domain;
-  out.nonce = sealed.nonce;
-  out.tag = sealed.tag;
-  out.ciphertext = std::move(sealed.ciphertext);
+  out.kem = suite.kem.id();
+  out.encapsulation = std::move(encapsulated->ciphertext);
+  out.nonce.resize(suite.aead.nonce_size());
+  suite.entropy.fill(out.nonce);
+  const auto sealing = sealing_key(suite, encapsulated->shared, out);
+  auto sealed = suite.aead.seal(sealing.reveal(), out.nonce, key.bytes(), wrap_associated_data(domain, member, wrapper, out.encapsulation));
+  const auto tag_at = sealed.size() - suite.aead.tag_size();
+  out.tag.assign(sealed.begin() + static_cast<std::ptrdiff_t>(tag_at), sealed.end());
+  sealed.resize(tag_at);
+  out.ciphertext = std::move(sealed);
+  out.signature = sign(wrap_signed_message(out));
   return out;
 }
 
-StorageKey unwrap(const WrappedKey& wrapped, const WrapKey& member_key, std::span<const uint8_t, 32> wrapper_public) {
-  const auto sealing = sealing_key(member_key, wrapper_public);
-  auto plain = dannan::identity::aes_gcm_open_secure(key_span(sealing), wrapped.nonce, wrapped.tag, wrapped.ciphertext,
-                                                     wrap_associated_data(wrapped.domain, wrapped.member, wrapped.wrapper));
-  if (plain.size() != 32) throw std::runtime_error("a wrapped domain key is 32 bytes");
-  return StorageKey(Secret(std::move(plain)));
+StorageKey unwrap(const WrapSuite& suite, const WrappedKey& wrapped, const WrapKey& member_key, std::span<const uint8_t> wrapper_identity_key) {
+  if (wrapped.kem != suite.kem.id() || member_key.kem() != suite.kem.id()) throw std::runtime_error("a wrapped key under another KEM");
+  // The signature first: a record nobody vouches for spends no decapsulation.
+  if (!suite.verifier.verify(wrapper_identity_key, wrap_signed_message(wrapped), wrapped.signature))
+    throw std::runtime_error("a wrapped key's signature does not verify under the wrapper's identity key");
+  const auto shared = member_key.decapsulate(suite.kem, wrapped.encapsulation);
+  if (!shared) throw std::runtime_error("a wrapped key's encapsulation is not one of this KEM");
+  if (wrapped.tag.size() != suite.aead.tag_size()) throw std::runtime_error("a wrapped key's tag is not the AEAD's size");
+  const auto sealing = sealing_key(suite, *shared, wrapped);
+  Bytes sealed = wrapped.ciphertext;
+  sealed.insert(sealed.end(), wrapped.tag.begin(), wrapped.tag.end());
+  auto plain =
+      suite.aead.open(sealing.reveal(), wrapped.nonce, sealed, wrap_associated_data(wrapped.domain, wrapped.member, wrapped.wrapper, wrapped.encapsulation));
+  if (!plain) throw std::runtime_error("a wrapped key does not open");
+  if (plain->size() != 32) throw std::runtime_error("a wrapped domain key is 32 bytes");
+  return StorageKey(std::move(*plain));
 }
 
 Bytes encode_wrapped_key(const WrappedKey& wrapped) {
@@ -100,38 +127,39 @@ Bytes encode_wrapped_key(const WrappedKey& wrapped) {
   out.fixed(wrapped.wrapper.bytes);
   out.fixed(wrapped.member.bytes);
   out.fixed(wrapped.domain.bytes);
-  out.fixed(wrapped.nonce);
-  out.fixed(wrapped.tag);
+  out.u16(wrapped.kem);
+  out.bytes(wrapped.encapsulation);
+  out.bytes(wrapped.nonce);
+  out.bytes(wrapped.tag);
   out.bytes(wrapped.ciphertext);
+  out.bytes(wrapped.signature);
   return out.take();
 }
 
-WrappedKey decode_wrapped_key(std::span<const uint8_t> bytes) {
+WrappedKey decode_wrapped_key(std::span<const uint8_t> bytes, AlgorithmId kem) {
   Reader reader(bytes);
   WrappedKey out;
   out.wrapper.bytes = reader.fixed<16>();
   out.member.bytes = reader.fixed<16>();
   out.domain.bytes = reader.fixed<16>();
-  out.nonce = reader.fixed<12>();
-  out.tag = reader.fixed<16>();
-  out.ciphertext = reader.bytes(1024);
+  out.kem = reader.u16();
+  if (out.kem != kem) throw dannan::net::DecodeError("a wrapped key under another KEM");
+  out.encapsulation = reader.bytes(max_encapsulation);
+  out.nonce = reader.bytes(max_nonce);
+  out.tag = reader.bytes(max_tag);
+  out.ciphertext = reader.bytes(max_ciphertext);
+  out.signature = reader.bytes(max_signature);
   reader.finish();
   return out;
 }
 
-Bytes wrap_advert_message(const NodeId& node, std::span<const uint8_t, 32> public_key) {
-  Writer out;
-  out.raw(text(wrap_label));
-  out.fixed(node.bytes);
-  out.raw(public_key);
-  return out.take();
-}
+WrapAdvert wrap_advert_of(const WrapSuite& suite, const WrapKey& key) { return WrapAdvert{key.kem(), suite.hash.id(), suite.hash.digest(key.public_key())}; }
 
 Bytes encode_wrap_advert(const WrapAdvert& advert) {
   Writer out;
-  out.fixed(advert.public_key);
-  out.bytes(advert.signature);
-  out.bytes(advert.certificate);
+  out.u16(advert.kem);
+  out.u16(advert.hash);
+  out.bytes(advert.digest);
   return out.take();
 }
 
@@ -139,9 +167,9 @@ std::optional<WrapAdvert> decode_wrap_advert(std::span<const uint8_t> bytes) {
   try {
     Reader reader(bytes);
     WrapAdvert out;
-    out.public_key = reader.fixed<32>();
-    out.signature = reader.bytes(256);
-    out.certificate = reader.bytes(dannan::membership::max_advert_value);
+    out.kem = reader.u16();
+    out.hash = reader.u16();
+    out.digest = reader.bytes(max_digest);
     reader.finish();
     return out;
   } catch (const dannan::net::DecodeError&) {
@@ -149,72 +177,37 @@ std::optional<WrapAdvert> decode_wrap_advert(std::span<const uint8_t> bytes) {
   }
 }
 
-void advertise_wrap_key(dannan::Context& context, const WrapKey& key) {
-  auto& identity = context.identity();
-  if (!identity.has_custody()) throw std::logic_error("a wrap advert needs the node's custody");
-  const auto certificate = identity.certificate();
-  if (!certificate) throw std::logic_error("a wrap advert is signed by the node's certificate key; this node has no certificate");
-  WrapAdvert advert;
-  std::copy(key.public_key().begin(), key.public_key().end(), advert.public_key.begin());
-  advert.signature = identity.sign(wrap_advert_message(identity.id(), key.public_key()));
-  advert.certificate = certificate->der();
-  context.nodes().advertise(wrap_advert, encode_wrap_advert(advert));
+void advertise_wrap_key(dannan::Context& context, const WrapSuite& suite, const WrapKey& key) {
+  context.nodes().advertise(wrap_advert, encode_wrap_advert(wrap_advert_of(suite, key)));
 }
 
-WrapAdvertCheck verify_wrap_advert(const dannan::membership::NodeRecord& peer, const std::optional<dannan::identity::Certificate>& ca, uint64_t now_unix_ms,
-                                   const std::vector<dannan::identity::Revocation>& revocations) {
+WrapAdvertCheck read_wrap_advert(const dannan::membership::NodeRecord& peer, const WrapSuite& suite) {
   WrapAdvertCheck out;
   const auto bytes = peer.advert(wrap_advert);
   if (!bytes) {
     out.why = "no wrap advert";
     return out;
   }
-  const auto advert = decode_wrap_advert(*bytes);
+  auto advert = decode_wrap_advert(*bytes);
   if (!advert) {
     out.why = "wrap advert unreadable";
     return out;
   }
-  std::optional<dannan::identity::Certificate> certificate;
-  try {
-    certificate = dannan::identity::Certificate::from_der(advert->certificate);
-  } catch (const std::runtime_error& error) {
-    out.why = std::string("wrap advert certificate unreadable: ") + error.what();
+  if (advert->kem != suite.kem.id()) {
+    out.why = "wrap advert names another KEM";
     return out;
   }
-  // A certificate that parses may still hold a name or a key that does not decode, and
-  // Dannan throws for those when asked: an answer here, never a throw.
-  try {
-    if (certificate->node_id() != peer.id) {
-      out.why = "wrap advert certificate names another node";
-      return out;
-    }
-    if (ca) {
-      if (const auto refused = dannan::identity::check_node_certificate(*certificate, *ca, now_unix_ms); !refused.empty()) {
-        out.why = "wrap advert certificate refused: " + refused;
-        return out;
-      }
-      for (const auto& revocation : revocations)
-        if (revocation.covers(*certificate)) {
-          out.why = "wrap advert certificate revoked: " + revocation.reason;
-          return out;
-        }
-      out.issuer_checked = true;
-    }
-    const auto public_key = certificate->public_key();
-    const auto algorithm = dannan::identity::algorithm_of_public_key(public_key);
-    if (!algorithm || !dannan::identity::verify(*algorithm, public_key, wrap_advert_message(peer.id, advert->public_key), advert->signature)) {
-      out.why = "wrap advert signature does not verify under the certificate";
-      return out;
-    }
-  } catch (const std::runtime_error& error) {
-    out.issuer_checked = false;
-    out.why = std::string("wrap advert certificate unreadable: ") + error.what();
+  if (advert->hash != suite.hash.id() || advert->digest.size() != suite.hash.size()) {
+    out.why = "wrap advert names its key under another hash";
     return out;
   }
-  out.ok = true;
-  out.public_key = advert->public_key;
-  if (!ca) out.why = "issuer unchecked: no CA certificate given";
+  out.advert = std::move(advert);
   return out;
+}
+
+bool wrap_key_matches(const WrapSuite& suite, const WrapAdvert& advert, std::span<const uint8_t> public_key) {
+  if (advert.kem != suite.kem.id() || advert.hash != suite.hash.id()) return false;
+  return dannan::identity::constant_time_equal(suite.hash.digest(public_key), advert.digest);
 }
 
 }  // namespace dagda::domain
