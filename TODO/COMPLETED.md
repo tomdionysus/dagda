@@ -3,6 +3,20 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-06: wrap/2's key fetch (feature/wrap2 eedb927)
+
+- A peer asks the node for the KEM key its `dagda.wrap` advert names (`get_wrap_key` 775, `wrap_key_reply` 776) over
+  the session Dannan's handshake authenticated, checks it with `wrap_key_matches` and keeps it by digest in an LRU
+  (`dagda/domain/wrap_keys.h`, `Node::wrap_keys()`, stopped before the node-local key). The certificate is the
+  handshake's, not fetched (Decisions). Every answer is posted to the caller's executor, a cached one too. The cache
+  is keyed by string, which avoids GCC 14's false `-Wstringop-overread` on a map keyed by byte vectors.
+- Tests: `DomainClusterKeys.APeersWrapKeyIsFetchedFromItCheckedAndKeptByDigest`,
+  `DomainClusterKeys.AWrapKeyRequestCarryingBytesIsRefused`, `DomainWrapKeys.AWrapKeyReplyIsTheKemIdThenTheKey`; fuzz
+  target `domain_wrap_key_reply`. Gate: jupiter, Release, Dannan crypto-ports 39012a9, Macha's fixtures: 1308 ran,
+  1303 passed, the 3 permission cases skipped as root, 2 failed (both test-side: a TEST in a TEST_F suite, and the
+  stop list missing "stop wrap-keys"); fixed, and those suites' 40 tests passed.
+- Ath's piece names settled (the maintainer chose option (a)); Dannan's cluster key v2 ruling taken on for 0.15.0.
+
 ## 2026-12-06: CONTROL owed copies on develop (contract 8); 0.7.1 published
 
 - The hole (Ilmarinen's check 7): `Control::offer` and `retain_control` reached only the nodes active at the time and
