@@ -1,52 +1,44 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-03. `COMPLETED.md` is the record.
+Last updated: 2026-12-06. `COMPLETED.md` is the record.
 
-## Resume here (2026-12-03, late)
+## Resume here (2026-12-06)
 
 **In progress:**
-- **0.6.1 tagged** (main 833e9ea; 0.6.0 is never published); its debs are staged in
-  `../tomcully-apt/incoming/dagda/0.6.1/`. Waiting on the maintainer: `release.sh dagda 0.6.1`.
-- **0.7.0 tagged** (main 06bae9c, the maintainer's yes; its matrix passed, `COMPLETED.md`). Its debs build on
-  `deb/0.7.0` (hosted run 47606989181); then staged in `incoming/dagda/0.7.0/`, and Ilmarinen, Manannan, Lir, Dannan
-  and the coordinator told (`libdagda0.7.0`). The maintainer runs `release.sh dagda 0.7.0`.
-- **P0, post-quantum crypto** (the maintainer, 2026-12-06, through the coordinator; outranks all, the mission
-  included): every algorithm behind ports, adapters chosen in the root; ML-KEM, ML-DSA, SLH-DSA, hybrids where
-  defined, 256-bit symmetric; existing classical code kept as adapters, RSA never selected. Dannan owns the ports
-  and sends their design; Dagda consumes them. The inventory went to the coordinator on 2026-12-06. In order:
-  (1) the X25519 domain-key wrap (`domain/wrap.*`) to hybrid ML-KEM-768, versioned wrap/2; (2) the wrap advert's
-  signature, which follows Dannan's certificates (ML-DSA); (3) HKDF and HMAC to SHA-384; (4) the SHA-256 content
-  addresses, ids, records, trie and formats: a layout v20 with a migration, scope the maintainer's ruling. AES-256-GCM
-  stays, behind the AEAD port. Dannan's design: `../dannan` TODO/2026-12-06-crypto-ports.md (feature/crypto-ports,
-  8e2cece), Dannan 0.15.0, handshake v3 only (a cluster restarts together), OpenSSL 3.5 minimum, one ports struct
-  from the root. Dagda's two gaps accepted there: `Aead::seal_into`/`open_into` (in place, detached tag, plaintext
-  never a Secret) and `Kem::derive(seed)` (the wrap key from custody: 96 bytes for X25519MLKEM768). Waiting on the
-  ports on Dannan's develop; Dagda's move is its next minor. The port headers (interfaces only) are on Dannan's
-  feature/crypto-ports at cca2988: `dannan/crypto/{algorithm,ports,certificates,suite}.h`, `dannan/ports.h`. The coordinator accepted the order (2026-12-06):
-  wrap/2 hybrid, then the advert's ML-DSA-65, then HKDF-SHA384 and HMAC-SHA384. **Item (4), layout v20, is with
-  the maintainer.** His ruling (2026-12-06, relayed): every SHA-256 in Dagda moves to SHA-384 (object ids and
-  content addresses, domain ids, head records and trees, the trie, blind digests, local formats, manifests) as layout
-  v20, with a v19-to-v20 migration built like v18-to-v19; the hash behind Dannan's Hash port, chosen in Node; v18
-  legacy reads unchanged; after items (1)-(3). **The v20 plan goes to the coordinator before any building**
-  (`TODO/2026-12-06-layout-v20.md`). IoC items 2-6, 8 and 9 are fixed in the
-  lease-secret step; the rest after the mission.
-- **IoC rule** (`~/.claude/CLAUDE.md`, 2026-12-04): the audit went to the coordinator on 2026-12-06 (12 items,
-  largest the file writes in about 25 files; no IoC check test yet, so port Lugh's). Fixes come after the mission, except
-  where a step rewrites the code anyway (the lease-secret head space goes through heads/spaces, space, replica and
-  exchange). Dagda's `CLAUDE.md` line "The only process global is the io context" goes with the fixes.
+- **0.6.1 and 0.7.0 tagged** (0.6.0 is never published). 0.6.1's debs are staged in
+  `../tomcully-apt/incoming/dagda/0.6.1/`. 0.7.0 (main 06bae9c, on Dannan 0.14.0): debs build on `deb/0.7.0` (hosted
+  run 47606989181, one background wake-up). Then download to `build/debs-070`, copy to `incoming/dagda/0.7.0/`, dry-run
+  `release.sh -n dagda 0.7.0`, and tell the coordinator (asked to hear the moment they are staged), Ilmarinen,
+  Manannan, Lir and Dannan (`libdagda0.7.0`). The maintainer runs `release.sh dagda 0.6.1` and `release.sh dagda 0.7.0`.
+- **P0, post-quantum crypto** (the maintainer, 2026-12-06; outranks all but a live fault). Dagda consumes Dannan
+  0.15.0's ports (design `../dannan` TODO/2026-12-06-crypto-ports.md on feature/crypto-ports; headers at cca2988,
+  `dannan/crypto/{algorithm,ports,certificates,suite}.h` and `dannan/ports.h`; adapters to follow). Dagda's two gaps
+  are in: `Aead::seal_into`/`open_into` and `Kem::derive(seed)` (96-byte seed for X25519MLKEM768). Dannan 0.15.0 is
+  handshake v3 only (a cluster restarts together) and OpenSSL 3.5 minimum; Node takes one ports struct from the root.
+  The order, accepted by the coordinator: (1) the domain-key wrap (`domain/wrap.*`) to X25519MLKEM768, wrap/2, key
+  from custody by `Kem::derive`; (2) the wrap advert's signature to ML-DSA-65; (3) HKDF and HMAC to SHA-384;
+  (4) **layout v20**: every SHA-256 to SHA-384 (the maintainer's ruling, Decisions). Dagda's move is its next minor,
+  once the ports are on Dannan's develop (Dannan says when).
+- **The v20 plan** (`TODO/2026-12-06-layout-v20.md`): a read-only survey of every hash on disk and on the wire is
+  running; from it, the plan (disk, wire, migration, what Manannan's and Ilmarinen's stores do) goes to the
+  coordinator **before anything is built**.
+- **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; largest the direct file writes in
+  about 25 files; no IoC check test yet, port Lugh's). Items 2-6, 8 and 9 are fixed in the lease-secret step, which
+  rewrites those files; the rest after the mission. Dagda's `CLAUDE.md` line "The only process global is the io
+  context" goes with the fixes.
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.7.0 (above); (3) the lease-bound
-secret for Manannan (`TODO/2026-12-01-lease-secret.md`), each commit sent to Manannan; (4) "Next" below.
+**Next, in order:** (1) any live fault from Ilmarinen; (2) stage 0.7.0's debs; (3) the v20 plan to the coordinator;
+(4) the crypto steps once Dannan's ports land; (5) the lease-bound secret for Manannan
+(`TODO/2026-12-01-lease-secret.md`, its wrap on the hybrid KEM from the start); (6) "Next" below.
 
-**Open:** the pool's `seals` (`StoragePool::diagnostics()`, `dagda/store/storage_pool.cpp:1401-1419`, sums every
-field but `seals`, so the pool reports 0): small, after 0.7.0 unless asked. `feature/owed-copies` and
-`feature/convergence-bound` on the remote are landed and safe to delete. A SimStore case from 2026-12-02, a
-tree-shaped majority space's first commit never answered under a split (`build/sim_store_majority_split.cpp.txt`),
-is to be rerun now that finding 1 is fixed, before Ilmarinen relies on it.
+**Open:** the pool's `seals` (`StoragePool::diagnostics()`, `dagda/store/storage_pool.cpp:1401-1419` sums every field
+but `seals`). The remote branches `feature/owed-copies`, `feature/convergence-bound`, `feature/stalled-heal` and
+`patch-0.6.1` are landed and safe to delete. The SimStore majority-split case
+(`build/sim_store_majority_split.cpp.txt`) is to be rerun before Ilmarinen relies on it.
 
-**Working rules now** (each under Decisions): no dates or estimates, report only when something is finished or
-blocked; Ilmarinen's live faults first; talk to Ilmarinen, Manannan and Dannan directly, the coordinator only for a
-milestone, a blocker or the maintainer's action; at the ~170k hook rationalise TODO and docs and carry on.
+**Working rules now** (each under Decisions): no dates or estimates, report only when finished or blocked; Ilmarinen's
+live faults first; talk to Ilmarinen, Manannan and Dannan directly, the coordinator only for a milestone, a blocker
+or the maintainer's action; at the ~170k hook rationalise TODO and docs and carry on.
 
 ## Start here (a fresh session)
 
@@ -79,14 +71,15 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
   findings, owner reads (contract 4), the TimeWait fix through Dannan 0.13.0. Gated on venus (1257 ran, 1185 passed,
   71 skipped) and hosted CI green on main. Record: `COMPLETED.md`, 2026-12-02.
 - **0.6.0, tagged 2026-12-03** (main 93e947c, on Dannan 0.13.0, contract version 7): owed copies and the copy
-  count, the caught-up signal, finding 1 (every survey, fetch and offer bounded; 1d), lease release and take-over,
-  store health checks. Matrix in `COMPLETED.md`, 2026-12-03 evening. Debs built; main's hosted CI failed two SimStore cases ("Resume here").
+  count, the caught-up signal, finding 1, lease release and take-over, store health checks. Never published.
+- **0.6.1, tagged 2026-12-03** (main 833e9ea): 0.6.0 with the SimStore test fix; replaces it. Debs staged.
+- **0.7.0, tagged 2026-12-06** (main 06bae9c, on Dannan 0.14.0 and Boost 1.92.0): matrix in `COMPLETED.md`.
 - Venus cannot run clang-19 TSan (47-bit VMA); use another Pi for a TSan bug hunt.
 
 ## Next (in order)
 
 1. **Any failure Macha's suite or its rehearsals find in Dagda**, first.
-2. **0.7.0 on Dannan 0.14.0** ("Resume here").
+2. **P0 crypto, then layout v20** ("Resume here").
 3. **Then, in order:**
    - **the durable AcceptorStore**, beside Dannan's `agree::MemoryStore` under its interface; waiting on Kvasir's
      answers (`TODO/2026-12-01-acceptor-store.md`). Kvasir's step 4 also waits on Dannan 0.14.0;
@@ -135,7 +128,7 @@ Gates (the maintainer, 2026-12-01, `CLAUDE-STYLE-2026.md` under Tests):
 
 ## Waiting on the maintainer
 
-- 0.6.0's debs (run 47162990426): signed and uploaded by the maintainer.
+- `release.sh dagda 0.6.1` and, once staged, `release.sh dagda 0.7.0`.
 
 In Macha's list, and Dagda follows: the remaining design defects there (the torrent merge, the fence on actions
 under a claim, the local barrier's deadline, wall versus steady ages, the policy disagreement loop, O(state) per
@@ -212,6 +205,20 @@ no change in data, functionality, reliability and performance?", answered Yes wi
 nodes; the Macha session reviews, builds the port, and pauses it for a defect Dagda must fix with tests.
 
 ## Decisions
+
+**2026-12-06 (the maintainer, directly or through the coordinator):**
+- **0.7.0 tagged by this session** on the maintainer's answer ("Merge to main and tag"); main fast-forwarded to 06bae9c.
+- **P0, post-quantum crypto, outranks everything but a live fault:** every algorithm behind ports, adapters chosen in
+  the root, classical kept as adapters and RSA never selected; ML-KEM, ML-DSA, SLH-DSA where it fits, hybrids where a
+  protocol defines one, 256-bit symmetric; OpenSSL 3.5 provides, nothing hand-rolled. Dannan owns the ports; Dagda
+  consumes them. Why: the maintainer's directive, which cannot be countermanded.
+- **Every SHA-256 in Dagda moves to SHA-384 as layout v20** (object ids and content addresses, domain ids, head
+  records and trees, the trie, blind digests, local formats, migration manifests), with a v19-to-v20 migration built
+  like v18-to-v19; the hash behind Dannan's Hash port, chosen in Node; Macha v18 reads stay SHA-256; after the wrap,
+  the advert signature and HKDF/HMAC. The plan goes to the coordinator before any building. Why: P0's 256-bit
+  strength, and every Dagda store in the stack moves.
+- **The IoC rule**, audited now and fixed after the mission, except where a step rewrites the code (the lease-secret
+  step takes items 2-6, 8 and 9). Why: the maintainer's order, "audit now, fix after".
 
 **2026-12-03 (the maintainer, directly or through the coordinator):**
 - **No dates:** tags are not scheduled; work until done, tag when the gate passes; no estimates or target dates;
