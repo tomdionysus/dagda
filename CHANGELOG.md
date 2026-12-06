@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+Contract version 8.
+
+Added:
+
+- **CONTROL owed copies** (contract version 8; Ilmarinen's check 7). `Control::offer` reached only the nodes present
+  when it ran, and `Claims::retain(control)` claimed only on them; a node away at the time never got the object or
+  the claim, and nothing recorded it (repair restores only what a node already claims). An offer that reaches fewer
+  than every node known, and a claim of scope `everywhere` or `every_node` made on fewer nodes than it seeks, now owe
+  the rest, durably, in the owed-copies journal beside the DATA debts; the owed-copies thread pays them as the nodes
+  return, the object offered and the claim made under the same dot and writer. A debt whose object this node no
+  longer holds and cannot fetch is forgotten. Tests: `LedgerOwedCopies.AControlDebtSurvivesARestartUntilItIsPaidApartFromTheDataDebts`,
+  `LedgerOwedCopies.ACompactionKeepsTheControlDebts`,
+  `SimStore.AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyReturn`.
+- **`Control::copies`, the CONTROL copy count** (contract version 8), beside `Objects::copies`: every node present
+  asked at once under one deadline; who holds it of every node known, who did not answer, who is not present, and
+  whether this node still owes CONTROL copies of it. Synchronous and asynchronous forms.
+
+Downgrade: a CONTROL debt's frame is new to the owed-copies journal, and a node older than 0.8.0 refuses a journal
+holding one. Pay the debts (`DistributedStore::control_owed_count` reaches 0) before going back.
+
 Fixed:
 
 - **A kept read buffer held an extent of the node's memory whatever its size.** A read from the node's own copy or

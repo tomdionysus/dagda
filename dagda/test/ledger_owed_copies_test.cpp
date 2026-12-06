@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -100,6 +101,75 @@ TEST(LedgerOwedCopies, AnotherKeyReadsNoDebt) {
   }
   OwedCopies other(path, test::key_of(0x0f), quiet());
   EXPECT_EQ(other.size(), 0u);
+}
+
+// CONTROL debts (the maintainer's decision, 2026-12-06, Ilmarinen's check 7): an offer owed to
+// every node known, and a claim owed under its dot and writer, kept apart from the DATA debts of
+// the same id, durable once recorded, forgotten once paid.
+ControlDebt offer(uint32_t n) {
+  ControlDebt out;
+  out.id = id(n);
+  out.kind = ControlDebt::Kind::offer;
+  return out;
+}
+
+ControlDebt claim(uint32_t n, uint64_t sequence, size_t writer_bytes) {
+  ControlDebt out;
+  out.id = id(n);
+  out.kind = ControlDebt::Kind::claim;
+  out.dot.origin.bytes.fill(0x5a);
+  out.dot.sequence = sequence;
+  out.sought = 2;
+  out.writer.assign(writer_bytes, 0x77);
+  return out;
+}
+
+TEST(LedgerOwedCopies, AControlDebtSurvivesARestartUntilItIsPaidApartFromTheDataDebts) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  // The longest writer the wire carries: an id and a prefix of 4096 bytes each.
+  const auto long_claim = claim(1, 9, 1 + 4 + 4096 + 4 + 4096);
+  {
+    OwedCopies owed(path, key(), quiet());
+    EXPECT_EQ(owed.owe_control({offer(1), long_claim, claim(1, 10, 3)}), 3u);
+    EXPECT_EQ(owed.owe_control({offer(1)}), 0u) << "a debt already recorded is not written again";
+    EXPECT_EQ(owed.control_size(), 3u);
+    EXPECT_TRUE(owed.control_contains(id(1)));
+    EXPECT_FALSE(owed.contains(id(1))) << "a CONTROL debt is not a DATA debt";
+    EXPECT_EQ(owed.size(), 0u);
+    ASSERT_TRUE(owed.owe(id(1)));
+  }
+  {
+    OwedCopies owed(path, key(), quiet());
+    const auto held = owed.owed_control();
+    ASSERT_EQ(held.size(), 3u);
+    EXPECT_NE(std::find(held.begin(), held.end(), long_claim), held.end()) << "the claim's dot, sought and writer came back";
+    EXPECT_TRUE(owed.paid_control(long_claim));
+    EXPECT_FALSE(owed.paid_control(long_claim)) << "paid once";
+    EXPECT_FALSE(owed.paid_control(offer(2))) << "never owed";
+    EXPECT_TRUE(owed.contains(id(1))) << "the DATA debt stands";
+  }
+  OwedCopies owed(path, key(), quiet());
+  EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(1), claim(1, 10, 3)}));
+  ASSERT_TRUE(owed.paid_control(offer(1)));
+  ASSERT_TRUE(owed.paid_control(claim(1, 10, 3)));
+  EXPECT_FALSE(owed.control_contains(id(1)));
+  EXPECT_TRUE(owed.contains(id(1)));
+}
+
+TEST(LedgerOwedCopies, ACompactionKeepsTheControlDebts) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  {
+    OwedCopies owed(path, key(), quiet());
+    ASSERT_EQ(owed.owe_control({offer(70000), claim(70001, 4, 40)}), 2u);
+    for (uint32_t n = 0; n < 2000; ++n) ASSERT_TRUE(owed.owe(id(n)));
+    for (uint32_t n = 0; n < 2000; ++n) ASSERT_TRUE(owed.paid(id(n)));
+    EXPECT_LT(owed.frames(), 1100u) << "compacted";
+  }
+  OwedCopies owed(path, key(), quiet());
+  EXPECT_EQ(owed.size(), 0u);
+  EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(70000), claim(70001, 4, 40)}));
 }
 
 TEST(LedgerOwedCopies, RefusesToRunWithoutAKey) { EXPECT_THROW(OwedCopies(std::filesystem::path("x"), nullptr, quiet()), std::invalid_argument); }
