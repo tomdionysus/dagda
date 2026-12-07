@@ -1,5 +1,7 @@
 # Head-backed leases (D5): the design to build from
 
+State (2026-12-07): built and released in 0.5.0; the record of its design.
+
 The second half of 0.5.0, with D6 public (the coordinator, at the maintainer's request, 2026-11-23). Today a
 lease's records are one node's memory (`lease/local_records.h`; the special-roles audit's D-1): two nodes acquiring
 the same lease both get it. D5 moves the records into head spaces, so every node holding a scope sees one record per

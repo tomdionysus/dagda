@@ -1,5 +1,7 @@
 # Louhi's asks: reads, prefix listings, caught up, FetchContent
 
+State (2026-12-07): every ask shipped (key reads and prefix listings in 0.5.1, the register map in 0.5.0, caught up in 0.6.0) except the durable AcceptorStore, which waits on Kvasir (`2026-12-01-acceptor-store.md`).
+
 Asked by the Louhi session, 2026-11-20 (a new hosted system: its records, meaning projects, quotas, task definitions,
 tasks and statuses, in one every-node head space under `louhi/`, on Dagda 0.3.2). The maintainer, the same day: the cutover no
 longer holds Dagda's queue; "caught up" is a clock comparison; all three are ordinary work. Louhi's answers to the

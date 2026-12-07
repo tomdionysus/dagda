@@ -1,5 +1,7 @@
 # Second cutover: Macha's store onto Dagda, step by step
 
+State (2026-12-07): historical. Macha's cutover stopped being Dagda's concern on 2026-11-20 (Macha keys on Dagda by version); kept for its reasoning, not as a plan.
+
 Status: plan, draft for the maintainer, 2026-11-05. Written by the Dagda session. Nothing here
 is built, and nothing in `../macha` was changed. It follows
 `2026-11-03-macha-store-requirements.md` section 6 (the order of the steps) and
