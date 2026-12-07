@@ -85,13 +85,13 @@ std::optional<WriteEvidence> known(WriteEvidence evidence) {
 
 // ---- Version ----------------------------------------------------------------
 
-Context::Context(Node& node)
+Context::Context(Node& node, heads::RegisterSpaces& register_spaces)
     : _domains(node),
       _objects(node),
       _claims(node),
       _leases(node),
       _heads(node),
-      _registers(node),
+      _registers(node, register_spaces),
       _tickets(node),
       _activity(node),
       _control(node),
@@ -477,13 +477,9 @@ heads::RegisterOptions Context::Registers::defaults() {
 int64_t Context::Registers::now() const noexcept { return static_cast<int64_t>(_node.options().wall->unix_ms()) * 1'000'000; }
 
 std::shared_ptr<const heads::RegisterMap> Context::Registers::map_of(const heads::SpaceId& space, std::string& why) const {
-  std::lock_guard lock(_maps_mutex);
-  const auto found = _maps.find(space);
-  if (found == _maps.end()) {
-    why = "no register space of that id was opened here through registers()";
-    return nullptr;
-  }
-  return found->second;
+  auto found = _spaces.find(space);
+  if (!found) why = "no register space of that id was opened here through registers()";
+  return found;
 }
 
 void Context::Registers::open(std::string name, heads::RegisterOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
@@ -505,10 +501,7 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   auto spec = map->spec(std::move(name));
   // Kept before the open lands, so a commit racing the completion finds its map; a second open
   // of the same space with other options is refused by the head, never by this table.
-  {
-    std::lock_guard lock(_maps_mutex);
-    _maps.try_emplace(id, map);
-  }
+  (void)_spaces.try_add(id, map);
   SpaceOpened base;
   base.space = id;
   auto late = base;

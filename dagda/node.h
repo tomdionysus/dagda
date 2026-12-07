@@ -29,6 +29,8 @@
 #include "dagda/domain/domain.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/heads/register_reachability.h"
+#include "dagda/heads/register_spaces.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/lease/head_records.h"
@@ -39,6 +41,7 @@
 #include "dagda/ledger/reference_counts.h"
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/retention_ledger.h"
+#include "dagda/ledger/union_reachability.h"
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/maintenance_gates.h"
 #include "dagda/store/availability.h"
@@ -408,9 +411,13 @@ class NodeRefused final : public std::runtime_error {
 /// last.
 ///
 /// Maintenance is the node's (MaintenanceOptions): the collector and repair
-/// run on its maintenance thread, the owner supplying only its reachability
-/// provider per domain, from which the collector builds the inventory repair
-/// and the survey work from. With no provider registered the collector does
+/// run on its maintenance thread, and no hosted system runs its own. The
+/// collector reads the union of the node's own reachability provider, over the
+/// register spaces opened here (Context::registers()), and the owner's provider
+/// for the domain when one is registered; the inventory repair and the survey
+/// work from is built from that union. With no owner, the DATA sweep removes
+/// only objects claimed on this node and fully released, and no CONTROL is
+/// swept. With neither an owner nor a register space open the collector does
 /// nothing and says so in Status (dagda.gc.state); repair still runs on
 /// whatever inventory was last published. stop() stops the thread first.
 ///
@@ -506,6 +513,9 @@ class Node {
   }
   /// The node's head spaces. Null with NodeOptions::heads off. Valid while running().
   heads::Spaces* spaces() noexcept { return _spaces.get(); }
+  /// The register spaces opened through context().registers(), each with its map: what the
+  /// node's own reachability provider reads. For tests. Thread-safe.
+  heads::RegisterSpaces& register_spaces() noexcept { return _register_spaces; }
 
   /// The owner's reachability provider for a domain (requirement C3): what
   /// its state refers to, from which the inventory is built. One per domain
@@ -701,8 +711,11 @@ class Node {
   // with nothing deferred, or nothing to run.
   bool gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_token stop = {}, bool metadata_dirty = false) DANNAN_REQUIRES(_maintenance_mutex);
   contract::ReachabilityProvider* registered_provider() const;
-  // The collector over `provider`, made when there is none or it is over another.
-  void ensure_collector_locked(contract::ReachabilityProvider& provider) DANNAN_REQUIRES(_maintenance_mutex);
+  // Whether the collector has anything to ask: an owner's provider, or a register space open.
+  bool reachability_present_locked() const DANNAN_REQUIRES(_maintenance_mutex);
+  // The collector over the union, made when there is none. With no owner, the DATA sweep
+  // removes only what was claimed here and is fully released.
+  void ensure_collector_locked() DANNAN_REQUIRES(_maintenance_mutex);
   bool higher_class_active() const;
   // What rebalance and the scrub yield to within their slice.
   std::function<bool()> local_yield(const LocalTurn& turn) const;
@@ -779,6 +792,9 @@ class Node {
   lease::LocalLeaseRecords _lease_records;
   // Null with NodeOptions::heads off; gone before the spaces stop.
   std::unique_ptr<lease::HeadLeaseRecords> _head_lease_records;
+  // The register spaces opened through the API, each with its map: what a register call
+  // reads its space through and what the collector asks of them. Outlives _api.
+  heads::RegisterSpaces _register_spaces;
   std::unique_ptr<Context> _api;
 
   // The status timer's hold on the node: cleared, under its lock, at stop.
@@ -815,10 +831,13 @@ class Node {
   dannan::contract::IoMutex _maintenance_mutex;
   std::unique_ptr<ledger::UnreferencedSince> _data_sightings DANNAN_GUARDED_BY(_maintenance_mutex);
   std::unique_ptr<ledger::UnreferencedSince> _control_sightings DANNAN_GUARDED_BY(_maintenance_mutex);
-  // The collector over the provider it was made for, remade when another is
-  // registered.
+  // The node's own reachability provider, what the register spaces refer to, and the union the
+  // collector always runs on: it and an owner's, when one is registered (the maintainer's
+  // ruling: Dagda always runs the collector). Made at open, gone before the spaces stop.
+  std::unique_ptr<heads::RegisterReachability> _register_reachability DANNAN_GUARDED_BY(_maintenance_mutex);
+  std::unique_ptr<ledger::UnionReachability> _reachability DANNAN_GUARDED_BY(_maintenance_mutex);
+  // The collector over the union, remade when the owner's provider changes.
   std::unique_ptr<ledger::Collector> _collector DANNAN_GUARDED_BY(_maintenance_mutex);
-  contract::ReachabilityProvider* _collector_provider DANNAN_GUARDED_BY(_maintenance_mutex) = nullptr;
   // The loop's destructive gates (maintenance_gates.h), made at open with the repair's
   // foreground quiet.
   std::unique_ptr<MaintenanceGates> _gates DANNAN_GUARDED_BY(_maintenance_mutex);
