@@ -34,6 +34,10 @@ Added:
 - **A WARN at startup while the store is on the bridge key**: a v19 store is sealed under a key from the SHA-256
   cluster master, and the node says so once per store, naming `dagda-migrate --to-v20`
   (`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`).
+- **Layout v20's ids, computed beside v19's**: `store::object_id_v20`, `heads::space_id_v20`, `domain::domain_v2`
+  and `domain::node_local_domain_v2`, SHA-384 through the Hash port the root chose, as Dannan's
+  `identity::Digest48`; a hash of any other size is refused (`LayoutV20Ids.*`, known answers from the design). The
+  prepare phase maps v19 ids to them before the cut.
 
 ## Unreleased
 

@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 
+#include "dannan/crypto/ports.h"
 #include "dannan/identity/node_id.h"
 
 namespace dagda::domain {
@@ -40,5 +41,15 @@ inline constexpr DomainId domain_v1{{0x82, 0x7b, 0x07, 0x10, 0x1d, 0x79, 0xd9, 0
 // SHA-256("dagda/node-local/1" || node id), so each node's is its own and a
 // node-local disk names whose it is. Waits on nothing; thread-safe.
 DomainId node_local_domain(const dannan::identity::NodeId& node);
+
+// Layout v20's counterparts (TODO/2026-12-06-layout-v20.md), SHA-384 under the
+// hash the root chose. Domain v2 is the first sixteen bytes of
+// SHA-384("dagda/domain/2").
+inline constexpr DomainId domain_v2{{0x57, 0xd5, 0xa6, 0x37, 0x94, 0x56, 0x5c, 0xad, 0xc4, 0x3f, 0x5d, 0xcf, 0x4e, 0xc8, 0x00, 0xc4}};
+
+// A node's v20 node-local domain: the first sixteen bytes of
+// SHA-384("dagda/node-local/2" || node id). Throws std::invalid_argument
+// unless the hash is 48 bytes. Waits on nothing; thread-safe.
+DomainId node_local_domain_v2(const dannan::crypto::Hash& hash, const dannan::identity::NodeId& node);
 
 }  // namespace dagda::domain
