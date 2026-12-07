@@ -8,10 +8,10 @@
 #pragma once
 
 // The side-by-side harness (TODO/2026-11-15-side-by-side-harness.md): one set of
-// workloads, written once against Harness::Store, run against Macha's store at f0597a4
-// (harness_macha.cpp) and against Dagda (harness_dagda.cpp), each writing the same JSON
-// figures. Only the adapters differ; a workload is the same bytes in the same order on
-// both. Header-only and standard C++, so the Macha half needs nothing of Dagda's.
+// workloads, written once against Harness::Store, run against Dagda (harness_dagda.cpp),
+// writing JSON figures. Its Macha half, which built Macha's store at f0597a4 from source,
+// was retired on 2026-12-07 (a dependency is linked, never built in this tree); its
+// figures are in the design file, and git history keeps the code.
 
 #include <sys/resource.h>
 #include <unistd.h>

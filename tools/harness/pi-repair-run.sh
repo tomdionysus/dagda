@@ -9,7 +9,8 @@
 # machine over ssh. It only drives: nothing is built or measured here. Node a runs on $A
 # and holds; node b runs on $B and joins. Both stores' harness binaries and their
 # libraries are under /root/harness on both Pis at the same paths (built on one, copied to
-# the other): macha-build/harness-macha and build-tip/harness-dagda. An older Dagda, store
+# the other): build-tip/harness-dagda (and macha-build/harness-macha, from before its
+# retirement on 2026-12-07: STORES=dagda without it). An older Dagda, store
 # name dagda-<name>, runs from build-<name>/ (its harness-dagda and dagda/libdagda.so.*,
 # kept from an earlier build-tip): dagda-old is the baseline's, dagda-s3 stage 3's. So a
 # repair stage is measured old against new in one session; its figures carry that name.
