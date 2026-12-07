@@ -248,7 +248,11 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
   const auto started = dannan::contract::Clock::now();
   out.swept = _data.gc_step(
       live.lookup(RetentionClass::data), protected_ids, out.orphan_grace, _options.data_budget, due.should_yield,
-      [this](const ObjectId& id) { return _ledger.retained(RetentionClass::data, id); }, &_data_sightings, now_ms, _options.garbage_grace);
+      [this](const ObjectId& id) {
+        // Held as claimed when no claim was released here and the node may remove only that.
+        return _ledger.retained(RetentionClass::data, id) || (_options.data_sweepable && !_options.data_sweepable(id));
+      },
+      &_data_sightings, now_ms, _options.garbage_grace);
   save_sightings(_data_sightings, _data_saved, out.swept.complete);
   if (out.swept.bytes) trace("gc", "reclaimed_bytes=" + std::to_string(out.swept.bytes));
   _services.observations.add("maintenance.gc.examined", out.swept.objects);

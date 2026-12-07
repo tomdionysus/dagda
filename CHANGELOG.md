@@ -56,6 +56,19 @@ Added:
   `identity::Digest48`; a hash of any other size is refused (`LayoutV20Ids.*`, known answers from the design). The
   prepare phase maps v19 ids to them before the cut.
 
+## 0.8.1: register spaces feed the collector
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.1`. No hosted system
+changes anything: no client runs a collector, and Dagda's runs always.
+
+Fixed:
+
+- **Register spaces feed the collector.** With no owner's reachability provider registered, the node skipped
+  garbage collection, so an object a register had named and no longer named was never freed. Dagda now always runs
+  the collector, over its own provider for the register spaces open on the node, unioned with the owner's when one
+  is registered. With no owner, the DATA sweep frees only objects claimed here and fully released, and no CONTROL is
+  swept. Status gains `dagda.gc.register_spaces`.
+
 ## 0.8.0: CONTROL objects and claims reach the nodes that were away
 
 On Dannan 0.14.x. Contract version 8. The library's package is `libdagda0.8.0`.
