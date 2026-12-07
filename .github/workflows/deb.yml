@@ -36,8 +36,6 @@ jobs:
         run: |
           apt-get update
           apt-get install -y --no-install-recommends dpkg-dev debhelper git ca-certificates lintian curl
-          curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
-          apt-get update
 
       - uses: actions/checkout@v4
         with:
@@ -48,17 +46,10 @@ jobs:
 
       # apt would take the newest Dannan, past the release's range: install the newest
       # that debian/control admits first.
+      # Build-Depends gives Dannan's range; the script installs the newest it admits.
       - name: Install build dependencies
         run: |
-          # Build-Depends, the first of the two places the range is written.
-          low=$(sed -nE 's/^ libdannan-dev \(>= ([^)]+)\),?$/\1/p' debian/control | head -n 1)
-          high=$(sed -nE 's/^ libdannan-dev \(<< ([^)]+)\),?$/\1/p' debian/control | head -n 1)
-          dannan=$(apt-cache madison libdannan-dev | awk '{print $3}' | while read -r v; do
-            dpkg --compare-versions "$v" ge "$low" && dpkg --compare-versions "$v" lt "$high" && echo "$v"
-          done | sort -V | tail -n 1)
-          test -n "$dannan"
-          echo "Dannan $dannan, for >= $low and << $high"
-          apt-get install -y --no-install-recommends "libdannan-dev=$dannan"
+          tools/install-dannan.sh
           apt-get build-dep -y ./
 
       - name: Build
