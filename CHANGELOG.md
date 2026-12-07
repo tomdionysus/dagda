@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.8.1: register spaces feed the collector
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.1`. No hosted system
+changes anything: no client runs a collector, and Dagda's runs always.
 
 Fixed:
 
