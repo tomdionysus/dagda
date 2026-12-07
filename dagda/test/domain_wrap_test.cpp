@@ -316,6 +316,7 @@ TEST_F(DomainWrap, TheAdvertNamesTheKeyByItsDigest) {
 // never made up. The advert is published on the node's record.
 TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
   boost::asio::io_context io;
+  test::CryptoRoot crypto;
   dannan::test::TempDir dir;
   std::ofstream(dir.path() / "cluster.key") << "wrap test";
   const auto cluster = test::load_cluster_key(dir.path() / "cluster.key");
@@ -335,11 +336,11 @@ TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
     config.version = "dagda-test";
     return config;
   };
-  (void)dannan::identity::KeyCustody::create(dir.path() / "a", source, root.dannan());
+  (void)dannan::identity::KeyCustody::create(dir.path() / "a", source, crypto.dannan());
   auto with = config_of(dir.path() / "a");
   with.custody = source;
-  dannan::Node a(io, root.dannan(), with);
-  dannan::Node b(io, root.dannan(), config_of(dir.path() / "b"));
+  dannan::Node a(io, crypto.dannan(), with);
+  dannan::Node b(io, crypto.dannan(), config_of(dir.path() / "b"));
 
   const auto local = StorageKey::derive_node_local(a.context().identity());
   ASSERT_TRUE(local.has_value());
