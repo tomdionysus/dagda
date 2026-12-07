@@ -1,52 +1,52 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated files beside this one.
+Last updated: 2026-12-07. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 ## Resume here
 
-**PAUSED again** (the maintainer, through the coordinator, 2026-12-07, after a resume the same day): no new work
-until he says resume. No claims held, no waits, nothing running. Where each thread stopped:
-- **0.8.0's release debs are staged** in `../tomcully-apt/incoming/dagda/0.8.0/` (ten, from hosted run 47735231682,
-  tag 0.8.0); `release.sh -n` clean; the coordinator told. They stay as they are for the maintainer to sign.
-- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (the wrap test's node case takes a
-  `test::CryptoRoot`). Not pushed: no gate passed. The cold gate on neptune (`build/pi-wrap2-d015.sh`, against
-  Dannan feature/crypto-ports caca6ac, the pin lowered to its 0.14.1 in the shipped copy) built all 202 targets and
-  ran 720 cases before the pause stopped it, with three failed: `MigrateHeadsCrash.AProcessThatDiesAfterAnyStep
-  IsFinishedByASecondRun`, `...CanBeTakenBack`, `...GoingBackAfterAnyStepIsFinishedByASecondRun` (log
-  `/root/dagda-wrap2-d015.log` on neptune). On resume: find why (likely the crash test's node-local key against
-  the migration's, after the move to the root's `node_local`), fix in a new commit, rerun those cases, then the
-  gate.
+**In progress:**
+- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (wrap test), f7a9600 (the heads crash
+  cases derive the node-local key in the forked child), 97cd375 (develop merged: 0.8.0's version and CHANGELOG, no
+  code). Its gate runs on jupiter on f7a9600 (claim held, 2 cores, `-j2`), launched 2026-12-07 15:59Z as
+  `sh build/pi-wrap2-d015.sh f7a9600 10.44.1.169`, cold, against Dannan feature/crypto-ports with the pin lowered to
+  its 0.14.1 in the shipped copy; log `/root/dagda-wrap2-d015.log` there. Release the claim when it ends. The merge
+  changes only version metadata, so the f7a9600 gate stands for the branch head.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. When feature/wrap2 passes its gate: push feature/wrap2 (origin, forge), send Manannan the hash (its root changes by Dannan's suite
-   argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
+2. When feature/wrap2 passes its gate: push it (origin, forge), send Manannan the hash (its root changes by Dannan's
+   suite argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
 3. The rest of 0.9.0: the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
-   first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20
-   cut as the next minor, on Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store
-   and re-sealing the ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at
-   `migration_done()`, a post-cut node with no v1 key.
-4. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.
-5. Aonbharr's asks (`../aonbharr/TODO/2026-12-06-requests.md`, "Dagda"): G6 (merge concurrent remote reads of one id,
+   first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20 cut as the next minor, on
+   Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store and re-sealing the
+   ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at `migration_done()`, a
+   post-cut node with no v1 key.
+4. Node retirement (`2026-12-07-retire-and-edge.md`, the maintainer's answers 1 to 6): first the contract shape to
+   the maintainer (the report's types, the `check_retire` route, the step's API, the contract version); it can go
+   while 3 waits on Dannan. Built on his approval: the survey-fed signal, the remote check, the whole-node report
+   (extents, heads' quorum without the node, registers, claims, leases), demotion into the cache, the collector's
+   priority hint, the retire step.
+5. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.
+6. Aonbharr's asks (`../aonbharr/TODO/2026-12-06-requests.md`, "Dagda"): G6 (merge concurrent remote reads of one id,
    `distributed_store.cpp:934-941`); G1+G2 (large objects as extent manifests, streamed writer, ranged reads; design
    to the maintainer first; Ilmarinen's two requirements: refusal after the last byte, nothing claimed on refusal or
    abandonment, never buffering the whole object; whether Macha's extents come through Ath to settle with Ath); G5
    (measure a million-entry register space, state a bound); G3 (cluster-decided `RegisterExpect`, options to the
    maintainer).
-6. Ath's collection point: the reachability provider's head and claim clock as a point Ath can trust for collection.
-   The port shape goes to Ath before building.
-
-7. Ath's space reservation per domain (Ath, 2026-12-07; Ath decision 17, `../ath/docs/operations.md` D.9): reserve
+7. Ath's collection point: the reachability provider's head and claim clock as a point Ath can trust for
+   collection. The port shape goes to Ath before building. Item 4's collector hint uses the same collector: settle
+   the two together.
+8. Ath's space reservation per domain (Ath, 2026-12-07; Ath decision 17, `../ath/docs/operations.md` D.9): reserve
    bytes across the full replication set, all or nothing (ENOSPC otherwise); durable across restarts. Owned by the
    session until the fallocate commits, then by the file: a reservation id in the committed metadata, shrinking as
    pieces land, released on truncate, punch-hole or unlink; an uncommitted one dies with its session. Collected like
-   a piece, through the reachability provider (item 6). One hosted system's ask: find whether another needs it (Aonbharr's
-   streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
+   a piece, through the reachability provider (item 7). One hosted system's ask: find whether another needs it
+   (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
 **Waiting on others:**
 - Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag.
-- The maintainer: signing 0.8.0's release debs once staged; deleting the stray `HEAD` branch on forge (the coordinator
-  does it); G1's design and G3's options when sent.
+- The maintainer: deleting the stray `HEAD` branch on forge (the coordinator does it); the retirement contract shape,
+  G1's design and G3's options when sent.
 - Kvasir: answers for the durable AcceptorStore (`2026-12-01-acceptor-store.md`).
 
 ## Open items
@@ -58,6 +58,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   holds simulated worlds to real time in every consumer's suite; fix with injected executor and clock ports stepped
   by the test, which also puts Dagda's threads and disk on the SimNodes schedule. Then an IoC check test (port
   Lugh's), the 3 permission cases onto the file-system port's fake, and `CLAUDE.md`'s "only process global" line.
+- **Nanny audit item 11** (`2026-11-29-nanny-audit.md`): `heads/replica.cpp:1549-1551` stores orphan records from a
+  scoped, authenticated peer with no bound before truncation. Low risk; a bound, test first.
 - **The pool's `seals`**: `store/storage_pool.cpp:1401-1419` sums every field but `seals`.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
 - **The durable AcceptorStore** beside Dannan's `agree::MemoryStore`: waits on Kvasir.
@@ -75,10 +77,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **Kept as Macha's, to change later in Macha first** (the maintainer, 2026-11-05): a mutation that changes nothing
   still commits its clock; a policy commit carries no dot. Also Macha's: the pool's `get` stops at the first
   backend's empty answer; the trie pins age on the node's time source.
-- **Cleanup:** neptune `/root/macha-fixtures-check`, `/root/dagda-080`, `/root/dagda-c5919c8.tar.gz`,
-  `/root/dagda-080-deb` once 0.8.0 is tagged; venus `/root/dagda-dev`, `/root/dagda-wrap2`, `/root/node.cpp.keep`,
-  `/root/dagda-080-deb`; jupiter `/root/dagda-wrap2`; saturn `/root/dagda-wrap2`, `/root/bridge-tests.tar`,
-  `/root/vis.tar`, `/root/vis2.tar`, `/root/ci-keep-dannan.sh`, once wrap/2 lands; the local `build/wt-develop`.
+- **Cleanup, once wrap/2 lands:** venus `/root/dagda-dev`, `/root/dagda-wrap2`, `/root/node.cpp.keep`; jupiter
+  `/root/dagda-wrap2`; saturn `/root/dagda-wrap2`, `/root/bridge-tests.tar`, `/root/vis.tar`, `/root/vis2.tar`,
+  `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
 
@@ -143,6 +144,14 @@ Each still governs; reopened only by asking.
   major.minor. Until then the exact-version SONAME stands. Why: as Dannan's (rule 4).
 
 **Store design**
+- **Node retirement** (the maintainer, 2026-12-07; `2026-12-07-retire-and-edge.md`): hosting, serving and membership
+  are separate roles, and retirement removes only canonical hosting. A node that stays behaves exactly as one that
+  joined with `hosts_extents = false`, with no former-host state. Safe to retire means nothing here is canonical-only
+  across the whole node; the node signals it and can be asked remotely (admin identity), the check never moving data.
+  Surplus copies go into the cache when they fit, else are deleted. Unreferenced objects count as collectable only
+  when the collector would take them, and are hinted to it, never judged by a second collector. Leases are handed
+  over before leaving. Why: retiring hardware is every hosted system's need, and a node retired from hosting may
+  still serve as a cache or edge.
 - **Acknowledgement levels are the stack's**: ephemeral, persisted, decided, replicated; `ack_level`; Dagda's durable
   stays beside them; agreement is Dannan's, Dagda builds no consensus (2026-11-15).
 - **CONTROL owed copies**: a CONTROL claim or offer short of its scope owes the rest, paid on a member's return and at

@@ -3,6 +3,21 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-07: 0.8.0 published
+
+Tagged at e79e4b5 by the coordinator; `deb/0.8.0` at the tag built both arches on hosted run 47735231682 (Dannan
+0.14.1, 1232 passed each, lintian clean); ten debs staged in `incoming/dagda/0.8.0/`, `release.sh -n` clean; signed
+and uploaded by the maintainer. The served trixie indexes list all five packages at 0.8.0 for arm64 and amd64.
+Ilmarinen, Manannan and Macha told.
+
+## 2026-12-07: the 0.15.0 gate's crash failures, found and fixed
+
+The cold gate of 410ea00 (neptune) failed three `MigrateHeadsCrash` cases: the forked child died with SIGSEGV at
+step 6, the first seal under the node-local key. Cause: the heads bed now derived that key in the parent, and
+Dannan's secure memory is `MADV_DONTFORK` (`../dannan/dannan/identity/secure_memory.cpp:54`), so the child had no
+pages behind it. f7a9600 derives it in the process that uses it, as the migrate fixture and dagda-migrate's root
+already do.
+
 ## 2026-12-07: landed remote branches deleted
 
 The maintainer's word through the coordinator, and his choice here ("feature-type only"): `feature/macha-store-gaps`,

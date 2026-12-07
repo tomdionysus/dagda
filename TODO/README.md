@@ -1,0 +1,50 @@
+# TODO: what each file is
+
+`ACTIVE.md` is the plan: Resume here, the open items with their owner and wait, and the Decisions that still
+govern. `COMPLETED.md` is the record, newest first, with gate counts. The dated files are designs and audits;
+their state as of 2026-12-07:
+
+## Live: being built or waiting to be
+
+| File | What | State |
+|---|---|---|
+| `2026-12-06-wrap2.md` | P0: the post-quantum key wrap | Built on `feature/wrap2`; gating |
+| `2026-12-06-layout-v20.md` | P0: SHA-384 layout v20, in place | Ids built; prepare in 0.9.0, the cut the minor after |
+| `2026-12-07-retire-and-edge.md` | Retiring a node from canonical hosting | Designed with the maintainer; the contract shape goes to him before code |
+| `2026-12-01-lease-secret.md` | The lease-bound secret, for Manannan | Agreed; not built |
+| `2026-12-01-acceptor-store.md` | The durable AcceptorStore | Proposed; waits on Kvasir |
+
+## Reference: still binding, read when the subject comes up
+
+| File | What |
+|---|---|
+| `2026-11-03-stack.md` | How Dannan, Dagda and Lugh divide the work: the stack's one copy |
+| `2026-11-03-macha-store-requirements.md` | Macha's store requirements: the port's gates |
+| `2026-11-05-test-mapping.md` | Every Macha case mapped to Dagda's: no case removed |
+| `2026-11-13-three-systems-design.md` | Macha, Lugh and Lir as first-class hosted systems |
+| `2026-11-14-macha-store-map.md`, `macha-store-map/` | Macha's store call by call onto Dagda: the bar |
+| `2026-11-20-dependants.md` | What each dependant uses and needs |
+| `2026-11-20-special-roles-audit.md` | No special roles or nodes: the audit |
+| `2026-11-20-duplication-audit.md` | Shared function lives in the lowest project: the audit |
+
+## Done: the record of a design that shipped
+
+| File | Shipped |
+|---|---|
+| `2026-11-05-heads-plan.md` | Heads, H1 to H30 |
+| `2026-11-12-journal-mapping.md` | Macha's journal lines restored |
+| `2026-11-15-side-by-side-harness.md` | The harness and its figures |
+| `2026-11-16-repair-redesign.md` | Repair stages 1 to 4 |
+| `2026-11-19-migrate-speed.md` | 0.3.1 |
+| `2026-11-20-louhi-reads.md` | 0.5.0 to 0.6.0, all but the AcceptorStore |
+| `2026-11-20-register-map.md` | 0.5.0 |
+| `2026-11-23-head-backed-leases.md` | 0.5.0 |
+| `2026-11-29-nanny-audit.md` | 0.5.1, items 1 to 10; item 11 is an open item in `ACTIVE.md` |
+| `2026-12-01-caught-up.md` | 0.6.0 |
+
+## Historical
+
+| File | Why kept |
+|---|---|
+| `2026-11-05-second-cutover.md` | Macha's cutover stopped being Dagda's concern (2026-11-20) |
+| `2026-11-10-dagda-capabilities.md` | The capability report at 0.1.3, for the port's review |

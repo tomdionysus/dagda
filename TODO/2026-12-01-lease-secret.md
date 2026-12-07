@@ -8,14 +8,15 @@ Manannan, its Decision 19). Not built. For Manannan's registrar credential and i
 A secret, such as a registrar credential, that only the current holder of a named lease can open, that survives
 the holder going away, and that no single node other than the holder can read.
 
-- The secret is sealed by AES-GCM under a fresh data key.
-- The data key is wrapped to the holder's X25519 key at the lease's epoch.
+- The secret is sealed by AES-256-GCM under a fresh 256-bit data key.
+- The data key is wrapped to the holder's wrap key (wrap/2, the hybrid KEM X25519MLKEM768) at the lease's epoch.
 - The data key is also split k-of-n by Shamir to custodians. Each custodian checks the lease before it returns its
   share, so a new holder after a takeover reassembles the key without the old holder.
 - n = min(members, 5), k = n/2 + 1. Too few shares to be had: the secret is parked as needing re-entry.
-- No RSA anywhere: X25519 and AES-GCM only. Keys and shares are wrapped with Dagda's existing node wrap
-  (`domain/wrap.h`): each node's X25519 wrap key is advertised, signed, and checked against the CA and its
-  revocations (`verify_wrap_advert`).
+- No RSA and no classical-only exchange: keys and shares are wrapped with Dagda's node wrap, wrap/2
+  (`domain/wrap.h`, `TODO/2026-12-06-wrap2.md`): each node advertises its KEM key's SHA-384 digest, a peer fetches
+  the key from the node over Dannan's authenticated per-node path (`domain::WrapKeys::fetch`) and checks it against
+  the digest; the wrapper's identity is the certificate Dannan's handshake proved against the CA.
 - The secret is never printed or logged, and it is held in Dannan's secure memory.
 
 ## Manannan's answers (2026-12-01)
