@@ -29,11 +29,14 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; `README.md` says what ea
    replaced checkpoint, and an in-flight claim (taken before the commit that names the object) surviving a pass
    (Ilmarinen, Aonbharr). A provider over the register spaces' `RegisterMap::named_objects`, always run, unioned
    with an owner's. Fix `docs/guide/registers.md:30-33` and `objects.md:33`. A patch release (0.8.1; the tag the
-   maintainer's), then merged into wrap2. Tell tir-ml when 0.8.1 is on apt (it pins 0.7.1 exact and moves straight
+   maintainer's), then merged into wrap2. Tell tir-ml, Lugh (its 0.8.0 links 0.8.1) and Ath (may pin it) when 0.8.1 is on apt (it pins 0.7.1 exact and moves straight
    to 0.8.1; its Dannan 0.15 move is with Dagda 0.9.0), Manannan (pins wrap2), Ilmarinen, Aonbharr.
    The study also settles whether a claim taken before its commit survives a later commit's clock. Then one shape
    for a **staged hold** (write to commit: durable, released on commit or drop, a per-session bound, expiring with a
-   dead writer's lease, never freeing on a timeout of the owner's census; Ath's terms, its design 4.10), which Ath (stage pins, its decision 24), Aonbharr and Ilmarinen all need, to those three, then the
+   dead writer's lease, never freeing on a timeout of the owner's census; Ath's terms, its design 4.10; Ath's
+   port, `ath/fs/ports.h` StagePins: `stage(session, object, deadline, executor, done)` idempotent per pair, refused at
+   the bound; `unstage` once the naming commit is durable, unknown pairs succeed; keyed by Ath's per-mount session,
+   or by a Dagda lease or writer if the shape says so; Ath's flush: put, stage, commit, unstage), which Ath (stage pins, its decision 24), Aonbharr and Ilmarinen all need, to those three, then the
    maintainer. Then the shape of moving Macha's owner pass (`Node::collector()`, automatic maintenance off) into Dagda's
    maintenance goes to Macha; Macha changes nothing until then.
    Two gaps to settle after it lands: with no owner, CONTROL is never swept (released register tree nodes pile up);
@@ -44,8 +47,7 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; `README.md` says what ea
    first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20 cut as the next minor, on
    Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store and re-sealing the
    ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at `migration_done()`, a
-   post-cut node with no v1 key. Also in 0.9.0: `DAGDA_BUILD_TOOLS` (default ON), so an instrumented build leaves
-   out or instruments the tools (Lugh's ask of 2026-11-20, confirmed to Lugh 2026-12-07). And the follower-lag fix
+   post-cut node with no v1 key. Also in 0.9.0: the follower-lag fix
    (Lugh's P8.5, slice 2's first step; `COMPLETED.md` "The follower's lag"): claims batched per round, a history push
    told what the peer holds, accept as soon as the peer's history lands; after the prepare code, before the gate;
    Lugh's bench runs once, at the 0.9.0 gate (the coordinator, 2026-12-07).
