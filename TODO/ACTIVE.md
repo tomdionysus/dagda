@@ -4,18 +4,13 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 
 ## Resume here
 
-**PAUSED again** (the maintainer, through the coordinator, 2026-12-07, after a resume the same day): no new work
-until he says resume. No claims held, no waits, nothing running. Where each thread stopped:
-- **0.8.0's release debs are staged** in `../tomcully-apt/incoming/dagda/0.8.0/` (ten, from hosted run 47735231682,
-  tag 0.8.0); `release.sh -n` clean; the coordinator told. They stay as they are for the maintainer to sign.
-- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (the wrap test's node case takes a
-  `test::CryptoRoot`). Not pushed: no gate passed. The cold gate on neptune (`build/pi-wrap2-d015.sh`, against
-  Dannan feature/crypto-ports caca6ac, the pin lowered to its 0.14.1 in the shipped copy) built all 202 targets and
-  ran 720 cases before the pause stopped it, with three failed: `MigrateHeadsCrash.AProcessThatDiesAfterAnyStep
-  IsFinishedByASecondRun`, `...CanBeTakenBack`, `...GoingBackAfterAnyStepIsFinishedByASecondRun` (log
-  `/root/dagda-wrap2-d015.log` on neptune). On resume: find why (likely the crash test's node-local key against
-  the migration's, after the move to the root's `node_local`), fix in a new commit, rerun those cases, then the
-  gate.
+**In progress:**
+- **0.8.0 published** (`COMPLETED.md` 2026-12-07); consumers told.
+- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (wrap test), f7a9600 (the heads crash
+  cases' node-local key derived in the child: the cause of the 3 failures, `COMPLETED.md`). Not pushed until its
+  gate passes. Queued for 2 cores on any Pi (Tir ML keeps 2 per node; `-j2`); then
+  `sh build/pi-wrap2-d015.sh f7a9600 <host>` cold, against Dannan feature/crypto-ports with the pin lowered to its
+  0.14.1 in the shipped copy.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
