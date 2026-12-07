@@ -64,12 +64,10 @@ Elsewhere, or for a Dannan not yet released, use Dannan's own install prefix
 (built in Dannan's checkout by its instructions) and name it in
 `CMAKE_PREFIX_PATH`, or in `DANNAN_PREFIX` for `tools/ci.sh`.
 
-A sanitizer build links the Dannan built with the same sanitizer and configures Dagda
-with it too: `-DDANNAN_SANITIZE=address` (ASan with UBSan) or `thread` (TSan), with
-`libdannan-asan-dev` (`/opt/dannan/asan`) or `libdannan-tsan-dev` (`/opt/dannan/tsan`) in
-`CMAKE_PREFIX_PATH`, from Dannan 0.15.0 (`sudo tools/install-dannan.sh libdannan-asan-dev`).
-Never link a plain Dannan into a sanitizer build; `tools/ci.sh` checks each library with
-`nm -D` for `__asan_` or `__tsan_` symbols.
+A sanitizer build builds that Dannan with the same sanitizer, into a prefix of its own, and
+configures Dagda with it too: `-DDANNAN_SANITIZE=address` (ASan with UBSan) or `thread`
+(TSan) on both. Never link a plain or packaged Dannan into a sanitizer build; check each
+library with `nm -D` for `__asan_` or `__tsan_` symbols, as `tools/ci.sh` does.
 
 Then:
 
