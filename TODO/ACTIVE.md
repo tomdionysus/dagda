@@ -27,7 +27,15 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   advert on ML-DSA-65 (after Dannan's identity step 2); v20's derivations as known-answer vectors (step 2: the ids
   landed at 54d7f77, `LayoutV20Ids.*`, suite on saturn 1317 ran, 1314 passed, the 3 permission cases passed
   unprivileged; the record hash, tree boundary, trie and checksums come with the formats); the prepare phase (the old-to-new map, its exchange, v20-ready in
-  health); hidden symbols, the export check, abidiff. Then the cut as the next minor, contract 9: v20 formats and
+  health); hidden symbols, the export check, abidiff. ABI, in the tree uncommitted: `tools/ci.sh abi` (Dannan's
+  abidiff step ported: base the minor's last tag or `DAGDA_ABI_BASE`, both sides RelWithDebInfo on `DANNAN_TAG`,
+  `--ignore-soname` while the old SONAME is the whole version) and `tools/abi-suppressions.ini` (std::, boost::).
+  Dannan's plan, its step (5) of 0.15.0, not yet written (Dannan, 2026-12-07): a hand-written `dagda/export.h`
+  defining `DAGDA_EXPORT` as `__attribute__((visibility("default")))` on classes and free functions in installed
+  headers; `-fvisibility=hidden -fvisibility-inlines-hidden`; a ci.sh `exports` step, `nm -DC --defined-only` against
+  `tools/exports.txt` (anchored EREs over demangled names, `#` comments); fixtures use the same macro. Annotator
+  `build/annotate_exports.py` (dry run marks 571 declarations in 94 headers; not applied). Then SONAME, package and
+  CMake compatibility to major.minor (`SameMinorVersion`). Then the cut as the next minor, contract 9: v20 formats and
   wire, `dagda-migrate --to-v20` re-keying as it re-ids, the root's v1 load ending at `migration_done()`, and a
   post-cut node starting with no v1 key.
 - **IoC rule** (`~/.claude/CLAUDE.md`): the audit went to the coordinator (12 items; no IoC check test yet, port
@@ -309,7 +317,9 @@ nodes; the Macha session reviews, builds the port, and pauses it for a defect Da
   and what the installed fixtures need), a check that fails on any symbol exported outside the list, abidiff of each
   patch against the previous tag, and the SONAME, package and CMake compatibility moved to major.minor
   (SameMinorVersion), all at 0.9.0 (the coordinator accepted this plan). Until then the exact-version SONAME stands.
-  Today: shared, SONAME the whole version, ExactVersion, default visibility, no ABI check.
+  Today: shared, SONAME the whole version, ExactVersion, default visibility, no ABI check. The form follows
+  Dannan's (rule 4; Dannan, 2026-12-07): hand-written `dagda/export.h`, one macro for library and fixtures, the
+  `exports` step over `tools/exports.txt`, and the `abi` step as Dannan's.
 - **v20 goes ahead unchanged for Ath** (the maintainer chose option (a), through Ath, 2026-12-06): Ath's piece name
   stays the plain SHA-256 of its bytes, kept in Ath's extent map beside the opaque Dagda ObjectId it is read by; Ath
   never assumes an ObjectId's length or form (Ath 8dac285). Why: Ath's naming ruling and v20's SHA-384 ids both
