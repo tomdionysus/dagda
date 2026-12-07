@@ -25,7 +25,6 @@
 #include "dagda/store/object_id.h"
 #include "dagda/store/sealing.h"
 #include "dannan/identity/cluster_key.h"
-#include "dannan/identity/key_custody.h"
 #include "dannan/identity/node_id.h"
 
 // The migration of a node's layout v18 state and disks (Macha's) to layout
@@ -219,13 +218,13 @@ struct DAGDA_EXPORT MigrationOptions {
 // Migrates the node's state directory and its DATA backends in place, as
 // described above: the backends' objects, the control store's and the
 // cache's, then every ledger under `state`, then the markers. `domain_key`
-// is domain v1's key (StorageKey::v1, from the v1 cluster key); `custody` the node-local
-// key (StorageKey::derive_node_local). Takes every store's lock, so a
+// is domain v1's key (from the v1 cluster key); `node_local` the node-local key, the bridge
+// (StorageKey::derive_node_local), both made by the root. Takes every store's lock, so a
 // running node is refused. Throws MigrationRefused as described above, and
 // std::runtime_error for a device that failed. Waits on the devices; single
 // owner.
 DAGDA_EXPORT MigrationReport migrate_state(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                                           std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                                           std::shared_ptr<const domain::StorageKey> domain_key, std::shared_ptr<const domain::StorageKey> node_local,
                                            const MigrationOptions& options = {});
 
 // The way back, so a node can return to Macha 0.92.x: the same derivation and
@@ -239,7 +238,7 @@ DAGDA_EXPORT MigrationReport migrate_state(const std::filesystem::path& state, c
 // so a crash can only be finished by running it again. Waits on the devices;
 // single owner.
 DAGDA_EXPORT MigrationReport migrate_state_back(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                                                std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                                                std::shared_ptr<const domain::StorageKey> domain_key, std::shared_ptr<const domain::StorageKey> node_local,
                                                 const MigrationOptions& options = {});
 
 // Under the state while a run that moves records from their headers is under way: where

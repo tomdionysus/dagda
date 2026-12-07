@@ -324,8 +324,8 @@ class SimStore {
       if (!std::filesystem::exists(config.state_path / "node-id"))
         std::ofstream(config.state_path / "node-id") << dannan::identity::to_string(nodes.id(i)) << "\n";
       const auto source = custody_source();
-      if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source);
-      const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source).node_key().public_key();
+      if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source, identities.suite());
+      const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source, identities.suite()).public_key();
       config.custody = source;
       config.ca_certificate = ca.certificate();
       config.certificate = ca.issue(nodes.id(i), public_key, ++serial, config.wall->unix_ms() - 1000);
@@ -402,6 +402,9 @@ class SimStore {
     std::vector<std::filesystem::path> paths;
     // The crypto ports every store is given; before the stores, so it outlives them.
     CryptoRoot crypto;
+    // Custody is made under the identity algorithm SimNodes' own Suite signs with (Dannan's
+    // StandardSuite, ML-DSA-65), so its nodes open it.
+    dannan::crypto::openssl::StandardSuite identities;
     std::vector<std::unique_ptr<dagda::Node>> stores;
   };
 

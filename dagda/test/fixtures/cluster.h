@@ -594,15 +594,16 @@ inline void ClusterNode::open() {
   // Custody made once, the certificate issued over its key for this start.
   if (_options.custody) {
     const auto source = Cluster::custody_source();
-    if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source);
+    const auto& suite = _cluster.crypto().dannan();
+    if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source, suite);
     const auto id = dannan::identity::load_or_create_node_id(config.state_path);
-    const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source).node_key().public_key();
+    const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source, suite).public_key();
     config.custody = source;
     config.ca_certificate = _cluster.ca().certificate();
     config.certificate = _cluster.ca().issue(id, public_key, static_cast<uint64_t>(id.bytes[0]) + 1, config.wall->unix_ms() - 1000);
     config.use_cluster_key = true;
   }
-  _node = std::make_unique<dannan::Node>(_cluster.io().context, config);
+  _node = std::make_unique<dannan::Node>(_cluster.io().context, _cluster.crypto().dannan(), config);
   _id = _node->context().identity().id();
   try {
     if (_options.open_later)

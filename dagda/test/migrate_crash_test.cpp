@@ -120,7 +120,7 @@ TEST(MigrateCrash, APackRecordWhoseWriteBackWasCutShortIsFinished) {
   write_at(pack, pack_tag_offset, torn(old_bytes, new_bytes, {8, true}));
   MigrationOptions options;
   options.cache = v18.cache;
-  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
+  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
   EXPECT_EQ(report.pack_records_torn_finished, 1u);
   EXPECT_EQ(report.pack_regions_skipped, 0u);
   EXPECT_EQ(legacy::read_file(pack), as_v18);
@@ -242,7 +242,7 @@ TEST(MigrateState, ABackendTheStateKnowsAndTheRunWasNotGivenIsRefused) {
   // Given, it migrates, and both markers follow.
   MigrationOptions options;
   options.cache = v18.cache;
-  const auto report = migrate_state(v18.state, {v18.backend, second}, v18.file_key(), v18.custody(), options);
+  const auto report = migrate_state(v18.state, {v18.backend, second}, v18.file_key(), v18.node_local(), options);
   EXPECT_EQ(report.loose_migrated, 9u);
   EXPECT_EQ(report.markers_rewritten, 5u);
   EXPECT_TRUE(read_text(second / ".macha.backend").starts_with("dagda-backend-v19"));
@@ -259,7 +259,7 @@ TEST(MigrateState, AV19StateGivenAV18BackendIsRefusedNotCalledDone) {
   MigrationOptions options;
   options.cache = v18.cache;
   try {
-    (void)migrate_state(v18.state, {v18.backend, second}, v18.file_key(), v18.custody(), options);
+    (void)migrate_state(v18.state, {v18.backend, second}, v18.file_key(), v18.node_local(), options);
     ADD_FAILURE() << "not refused";
   } catch (const MigrationRefused& error) {
     EXPECT_NE(std::string(error.what()).find(second.string()), std::string::npos) << error.what();
@@ -284,7 +284,7 @@ TEST(MigrateBack, AStateCrashedOnTheWayBackIsRefusedUntilItIsFinished) {
   options.after_step = [&](const MigrationReport&) {
     if (++seen == 3) throw Stop{};
   };
-  EXPECT_THROW((void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options), Stop);
+  EXPECT_THROW((void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options), Stop);
   options.after_step = {};
 
   EXPECT_THROW(store::open_state_layout(v18.state, v1), std::runtime_error);
@@ -295,7 +295,7 @@ TEST(MigrateBack, AStateCrashedOnTheWayBackIsRefusedUntilItIsFinished) {
     EXPECT_NE(std::string(error.what()).find("--reverse"), std::string::npos) << error.what();
   }
 
-  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
+  const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
   EXPECT_EQ(report.loose_already, 3u);
   EXPECT_EQ(read_text(v18.state / "storage-layout"), "macha-state-layout-v18\n");
   EXPECT_EQ(v18.migrate().loose_migrated, 8u);
@@ -325,7 +325,7 @@ struct CrashBed {
     options.cache = v18.cache;
     options.node = v18.node;
     options.metadata = std::make_shared<FilledMetadata>();
-    (void)write_manifest(manifests / name, v18.state, v18.file_key(), v18.custody(), options);
+    (void)write_manifest(manifests / name, v18.state, v18.file_key(), v18.node_local(), options);
   }
 
   MigrationOptions run_options() const {
@@ -334,8 +334,8 @@ struct CrashBed {
     options.batch_records = batch;
     return options;
   }
-  MigrationReport back() const { return migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), run_options()); }
-  MigrationReport forward() const { return migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.custody(), run_options()); }
+  MigrationReport back() const { return migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), run_options()); }
+  MigrationReport forward() const { return migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), run_options()); }
 
   // A run's batch and resume window (MigrationOptions::batch_records); two, so a run over
   // these few records meets both.
@@ -359,9 +359,9 @@ struct CrashBed {
           if (++seen == step) test::child_exit(0);
         };
         if (going_back)
-          (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
+          (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
         else
-          (void)migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.custody(), options);
+          (void)migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
         test::child_exit(21);
       } catch (...) {
         test::child_exit(22);
@@ -485,7 +485,7 @@ TEST(MigrateCrashPhases, ASecondRunWhoseFirstDiedBeforeAnyWriteDoesEverything) {
     try {
       auto options = crash.run_options();
       options.say = [](std::string_view) { test::child_exit(0); };
-      (void)migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.custody(), options);
+      (void)migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.node_local(), options);
       test::child_exit(21);
     } catch (...) {
       test::child_exit(22);
@@ -731,7 +731,7 @@ TEST(MigrateHeaderOnly, ARecordBehindTheDiskIsCaughtAndNothingIsMovedTwice) {
   std::vector<std::string> said;
   auto options = crash.run_options();
   options.say = [&](std::string_view line) { said.emplace_back(line); };
-  const auto report = migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.custody(), options);
+  const auto report = migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.node_local(), options);
   EXPECT_TRUE(std::any_of(said.begin(), said.end(), [](const std::string& line) { return line.find("moved already") != std::string::npos; }));
   EXPECT_EQ(report.loose_unreadable + report.pack_records_unreadable, 0u);
   crash.expect_comparison_passes(19, "after");
@@ -754,7 +754,7 @@ TEST(MigrateHeaderOnly, LooseObjectsInAnotherOrderAreReadWhole) {
   std::vector<std::string> said;
   auto options = crash.run_options();
   options.say = [&](std::string_view line) { said.emplace_back(line); };
-  const auto report = migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.custody(), options);
+  const auto report = migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.node_local(), options);
   EXPECT_TRUE(std::any_of(said.begin(), said.end(), [](const std::string& line) { return line.find("another order") != std::string::npos; }));
   EXPECT_EQ(report.loose_unreadable + report.pack_records_unreadable, 0u);
   crash.expect_comparison_passes(19, "after");
@@ -779,7 +779,7 @@ TEST(MigrateHeaderOnly, ADryRunReadsEveryRecordWholeAndWritesNoRecord) {
   CrashBed crash;
   auto options = crash.run_options();
   options.dry_run = true;
-  const auto report = migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.custody(), options);
+  const auto report = migrate_state(crash.v18.state, {crash.v18.backend}, crash.v18.file_key(), crash.v18.node_local(), options);
   EXPECT_EQ(report.records_header_only, 0u);
   EXPECT_FALSE(std::filesystem::exists(crash.v18.state / progress_record_name));
   EXPECT_EQ(read_text(crash.v18.state / "storage-layout"), "macha-state-layout-v18\n");

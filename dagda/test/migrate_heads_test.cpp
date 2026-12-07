@@ -86,16 +86,16 @@ struct HeadsBed {
     std::filesystem::create_directories(cache);
     std::filesystem::create_directories(manifests);
     (void)test::v18::cluster_key_from(cluster_key_file, macha::fixture_cluster_key);
-    (void)dannan::identity::KeyCustody::create(node_state, custody_source());
+    (void)dannan::identity::KeyCustody::create(node_state, custody_source(), crypto.dannan());
     std::ofstream(node_state / "node-id") << dannan::identity::to_string(node) << "\n";
     if (marker == "v19") macha::write_file(state / "storage-layout", bytes_of(v19_marker()));
     if (marker == "v18") macha::write_file(state / "storage-layout", bytes_of("macha-state-layout-v18\n"));
     domain_key = file_key();
-    node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody()));
+    node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), crypto.dannan().kdf_v1));
   }
 
   std::shared_ptr<const domain::StorageKey> file_key() const { return test::shared_storage_key_v1(cluster_key_file); }
-  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source()); }
+  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source(), crypto.dannan()); }
 
   std::filesystem::path v18_dir() const { return state / "metadata"; }
   std::filesystem::path v19_dir() const { return heads::space_directory(state, machas_space()); }
@@ -119,9 +119,9 @@ struct HeadsBed {
     out.node = node;
     return out;
   }
-  MigrationReport forward(MigrationOptions given) const { return migrate_state(state, backends, file_key(), custody(), given); }
+  MigrationReport forward(MigrationOptions given) const { return migrate_state(state, backends, file_key(), node_local, given); }
   MigrationReport forward() const { return forward(options()); }
-  MigrationReport back(MigrationOptions given) const { return migrate_state_back(state, backends, file_key(), custody(), given); }
+  MigrationReport back(MigrationOptions given) const { return migrate_state_back(state, backends, file_key(), node_local, given); }
   MigrationReport back() const { return back(options(false)); }
 
   ManifestSummary pass(const std::string& name) const {
@@ -130,7 +130,7 @@ struct HeadsBed {
     options.cache = cache;
     options.node = node;
     options.metadata = metadata_manifest_reader();
-    return write_manifest(manifests / name, state, file_key(), custody(), options);
+    return write_manifest(manifests / name, state, file_key(), node_local, options);
   }
   ComparisonReport compare(const std::string& before, const std::string& after, uint32_t from, uint32_t to) const {
     ComparisonOptions options;
@@ -152,6 +152,8 @@ struct HeadsBed {
   std::vector<std::filesystem::path> backends;
   std::shared_ptr<const domain::StorageKey> domain_key;
   std::shared_ptr<const domain::StorageKey> node_local;
+  // The suite custody is made and opened under, as dagda-migrate's root holds it.
+  test::CryptoRoot crypto;
 };
 
 // Two journal frames as an older Macha wrote them (0.93.4 writes the file only

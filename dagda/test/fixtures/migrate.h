@@ -158,7 +158,7 @@ struct V18State {
         cluster_key_file(root / "cluster.key") {
     std::filesystem::create_directories(root);
     (void)cluster_key_from(cluster_key_file);
-    (void)dannan::identity::KeyCustody::create(node_state, custody_source());
+    (void)dannan::identity::KeyCustody::create(node_state, custody_source(), crypto.dannan());
     // The id the disks carry, in Dannan's file, as the operator arranges it.
     std::ofstream(node_state / "node-id") << dannan::identity::to_string(node) << "\n";
     const auto& key = *bed.key;
@@ -241,13 +241,14 @@ struct V18State {
 
   // Domain v1's storage key from the cluster key file as it is now.
   std::shared_ptr<const domain::StorageKey> file_key() const { return shared_storage_key_v1(cluster_key_file); }
-  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source()); }
+  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source(), crypto.dannan()); }
+  // The node-local key as dagda-migrate's root makes it: the bridge, through the Suite's kdf_v1.
   std::shared_ptr<const domain::StorageKey> node_local() const {
-    return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody()));
+    return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), crypto.dannan().kdf_v1));
   }
   MigrationReport migrate(MigrationOptions options = {}) const {
     options.cache = cache;
-    return migrate::migrate_state(state, {backend}, file_key(), custody(), options);
+    return migrate::migrate_state(state, {backend}, file_key(), node_local(), options);
   }
   // Every file under the node, digested.
   std::map<std::filesystem::path, std::string> digest() const { return legacy::tree_digest(root); }
@@ -269,6 +270,8 @@ struct V18State {
   std::vector<std::pair<ObjectId, Bytes>> packed;
   std::vector<std::pair<ObjectId, Bytes>> control_objects;
   std::vector<std::pair<ObjectId, Bytes>> cache_objects;
+  // The suite custody is made and opened under, as dagda-migrate's root holds it.
+  CryptoRoot crypto;
 };
 
 // What a migrated state must read back as, through the v19 store: every

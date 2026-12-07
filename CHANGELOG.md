@@ -18,6 +18,15 @@ Changed:
   `std::shared_ptr<const domain::StorageKey>` as its third constructor argument**, and refuses a null one;
   `NodeOptions::key` and `StorageKey::derive_v1` are gone. `migrate_state`, `migrate_state_back`,
   `migrate_heads_alone` and `write_manifest` take the storage key, not a `ClusterKey`.
+- **Built on Dannan 0.15.0** (its crypto ports and custody v2). The root builds Dannan's `StandardSuite` and gives
+  it to `dannan::Node` and custody. The node-local key stays on the bridge until the v20 cut: HKDF-SHA256 from the
+  seal root (`Identity::derive_local_v1`), which the ledgers and node-local heads on disk are sealed under, and the
+  node's startup WARN names it; `dagda-migrate --to-v20` re-seals them under Dannan's HKDF-SHA384 `derive_local`,
+  so the cut runs on Dannan 0.15.x. The wrap key moves to `derive_local` now (nothing persisted is wrapped to it).
+  **`migrate_state`, `migrate_state_back` and `write_manifest` take the node-local key from the root**, not
+  custody; `StorageKey::derive_node_local(custody, kdf_v1)` makes it, through the suite's `kdf_v1`. An operator
+  runs `dannan-custody upgrade` before `dagda-migrate` on a node whose custody is still v1
+  (`DomainStorageKey.TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge`).
 - **The ABI is kept across a minor's patches, and only the public interface is exported.** The library is built
   with `-fvisibility=hidden -fvisibility-inlines-hidden`; the classes and free functions of the installed headers
   carry `DAGDA_EXPORT` (`dagda/export.h`), which the installed fixtures use too. The SONAME is major.minor

@@ -160,7 +160,7 @@ struct DAGDA_EXPORT ManifestSummary {
 // that opens none of the first records found. Throws std::runtime_error for a
 // device that failed. Waits on the devices; single owner.
 DAGDA_EXPORT ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state,
-                                            std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                                            std::shared_ptr<const domain::StorageKey> domain_key, std::shared_ptr<const domain::StorageKey> node_local,
                                             const ManifestOptions& options);
 
 // ---- The comparison ---------------------------------------------------------
