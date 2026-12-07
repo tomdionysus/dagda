@@ -4,21 +4,22 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 
 ## Resume here
 
-**PAUSED** (the maintainer, through the coordinator, 2026-12-07): no new work until he says resume. No claims
-held, no waits, nothing running. Where each thread stopped:
-- **0.8.0's release debs: built, not staged.** Tag 0.8.0 (e79e4b5); `deb/0.8.0` pushed at the tag; hosted run
-  47735231682 succeeded, both arches (Dannan 0.14.1, 1232 passed each, lintian in the build). The ten debs are
-  downloaded to `build/deb-0.8.0/deb-{arm64,x86-64}/`. On resume: copy them to
-  `../tomcully-apt/incoming/dagda/0.8.0/`, run `release.sh -n`, tell the coordinator they are staged to sign.
-- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted) and 410ea00 (the wrap test's node case had called
-  `root.dannan()` on its own Root; it takes a `test::CryptoRoot`). Neither pushed: no gate has passed. The gate's
-  first run failed at configure (Dannan's feature/crypto-ports still says 0.14.1; `build/pi-wrap2-d015.sh` now
-  lowers the pin in the shipped copy only), its second at that compile error; the third, a `ninja -k 0` on saturn's
-  tree, was stopped for the pause. On resume: `sh build/pi-wrap2-d015.sh 410ea00 <host>` after a claim, then item 2.
+**PAUSED again** (the maintainer, through the coordinator, 2026-12-07, after a resume the same day): no new work
+until he says resume. No claims held, no waits, nothing running. Where each thread stopped:
+- **0.8.0's release debs are staged** in `../tomcully-apt/incoming/dagda/0.8.0/` (ten, from hosted run 47735231682,
+  tag 0.8.0); `release.sh -n` clean; the coordinator told. They stay as they are for the maintainer to sign.
+- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (the wrap test's node case takes a
+  `test::CryptoRoot`). Not pushed: no gate passed. The cold gate on neptune (`build/pi-wrap2-d015.sh`, against
+  Dannan feature/crypto-ports caca6ac, the pin lowered to its 0.14.1 in the shipped copy) built all 202 targets and
+  ran 720 cases before the pause stopped it, with three failed: `MigrateHeadsCrash.AProcessThatDiesAfterAnyStep
+  IsFinishedByASecondRun`, `...CanBeTakenBack`, `...GoingBackAfterAnyStepIsFinishedByASecondRun` (log
+  `/root/dagda-wrap2-d015.log` on neptune). On resume: find why (likely the crash test's node-local key against
+  the migration's, after the move to the root's `node_local`), fix in a new commit, rerun those cases, then the
+  gate.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. When feature/wrap2 (410ea00) passes: push feature/wrap2 (origin, forge), send Manannan the hash (its root changes by Dannan's suite
+2. When feature/wrap2 passes its gate: push feature/wrap2 (origin, forge), send Manannan the hash (its root changes by Dannan's suite
    argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
 3. The rest of 0.9.0: the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
    first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20
@@ -34,6 +35,13 @@ held, no waits, nothing running. Where each thread stopped:
    maintainer).
 6. Ath's collection point: the reachability provider's head and claim clock as a point Ath can trust for collection.
    The port shape goes to Ath before building.
+
+7. Ath's space reservation per domain (Ath, 2026-12-07; Ath decision 17, `../ath/docs/operations.md` D.9): reserve
+   bytes across the full replication set, all or nothing (ENOSPC otherwise); durable across restarts. Owned by the
+   session until the fallocate commits, then by the file: a reservation id in the committed metadata, shrinking as
+   pieces land, released on truncate, punch-hole or unlink; an uncommitted one dies with its session. Collected like
+   a piece, through the reachability provider (item 6). One hosted system's ask: find whether another needs it (Aonbharr's
+   streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
 **Waiting on others:**
 - Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag.
