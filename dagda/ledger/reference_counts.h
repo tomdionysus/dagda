@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/object_trie.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/status/log.h"
@@ -39,7 +40,7 @@ inline constexpr std::array<uint8_t, 8> reference_counts_magic{'M', 'R', 'E', 'F
 // Single owner (the owner's census); views and totals are read from any
 // thread (the node's status timer reads the totals). Every operation but
 // totals() waits on the state device.
-class ReferenceCounts {
+class DAGDA_EXPORT ReferenceCounts {
  public:
   // Opens or creates the counts in `dir`, `cache_bytes` shared by the tries,
   // three quarters to the DATA one. A missing, damaged or dirty state leaves

@@ -17,7 +17,7 @@ Vcs-Git: https://github.com/tomdionysus/dagda.git
 Vcs-Browser: https://github.com/tomdionysus/dagda
 Rules-Requires-Root: no
 
-Package: libdagda0.7.1
+Package: libdagda0.7
 Architecture: any
 Multi-Arch: same
 Depends:
@@ -29,15 +29,15 @@ Description: distributed object store for a cluster of trusted machines
  their own keys, and the heads that name what a system has written. It is a
  hosted system on Dannan, the network layer.
  .
- This package holds the shared library. Each release is its own package,
- since no release promises another's ABI yet.
+ This package holds the shared library. Each minor release is its own
+ package; its patch releases keep its ABI.
 
 Package: libdagda-dev
 Architecture: any
 Multi-Arch: same
 Section: libdevel
 Depends:
- libdagda0.7.1 (= ${binary:Version}),
+ libdagda0.7 (= ${binary:Version}),
  libdannan-dev (>= 0.14.0),
  libdannan-dev (<< 0.15~),
  ${misc:Depends},

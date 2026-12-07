@@ -18,6 +18,7 @@
 #include <optional>
 #include <utility>
 
+#include "dagda/export.h"
 #include "dagda/store/io_pressure.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
@@ -41,7 +42,7 @@ inline constexpr std::chrono::milliseconds default_no_progress{120000};
 // and a no-progress budget distinct from the deadline: slow work is not
 // cancelled, but work not moving at all fails. The counter is shared by a
 // pipeline's workers, so progress anywhere re-arms the window.
-class DataWorkContext : public dannan::sched::WorkContext {
+class DAGDA_EXPORT DataWorkContext : public dannan::sched::WorkContext {
  public:
   // Throws std::invalid_argument for the control frame: control work never
   // enters the DATA arbiter (law 1).
@@ -61,7 +62,7 @@ class DataWorkContext : public dannan::sched::WorkContext {
 };
 
 // Macha's figures, "viewer" named foreground as Dannan names the class.
-struct DataResourceStats {
+struct DAGDA_EXPORT DataResourceStats {
   uint64_t capacity_bytes = 0;
   uint64_t foreground_reserve_bytes = 0;
   uint64_t used_bytes = 0;
@@ -106,7 +107,7 @@ struct DataResourceStats {
 // stalled arbiter gives up. Deadlines are on the injected time; a time
 // source that moves other than with the steady clock calls time_advanced().
 // Thread-safe.
-class DataResourceArbiter {
+class DAGDA_EXPORT DataResourceArbiter {
  public:
   class Lease {
    public:
@@ -220,7 +221,7 @@ class DataResourceArbiter {
 
 // What a device admits at once, and how much of it only control work may
 // take (section 7 item 4). New: Macha has no such reserve.
-struct IoReserveOptions {
+struct DAGDA_EXPORT IoReserveOptions {
   // Device operations in flight at once, every class together.
   size_t slots = 8;
   // Of those, how many DATA work may never take: always free for control
@@ -229,7 +230,7 @@ struct IoReserveOptions {
   size_t control_reserve = 2;
 };
 
-struct IoReserveStats {
+struct DAGDA_EXPORT IoReserveStats {
   size_t slots = 0;
   size_t control_reserve = 0;
   size_t data_in_flight = 0;
@@ -258,7 +259,7 @@ struct IoReserveStats {
 // One per node, over the devices its stores share (the state path, the
 // control store and the DATA backends), as Macha's monitor is one per pool.
 // Every wait has a deadline. Thread-safe.
-class IoReserve {
+class DAGDA_EXPORT IoReserve {
  public:
   class Slot {
    public:
@@ -316,7 +317,7 @@ class IoReserve {
 
 // DATA credit and a DATA device slot, held together across one device
 // operation, never across a peer's answer.
-struct DataAdmission {
+struct DAGDA_EXPORT DataAdmission {
   std::optional<DataResourceArbiter::Lease> credit;
   std::optional<IoReserve::Slot> io;
 };
@@ -330,10 +331,10 @@ inline constexpr std::optional<std::chrono::milliseconds> no_caller_deadline = s
 // arbiter's no-progress window, as Macha's does, and the slot is waited for
 // one such window. A null arbiter or reserve admits at once. Nothing when
 // either refuses. Throws std::invalid_argument for the control frame.
-std::optional<DataAdmission> admit_data(DataResourceArbiter* credit, IoReserve* io, dannan::sched::FrameType frame, uint64_t bytes,
-                                        std::optional<std::chrono::milliseconds> wait, std::atomic_bool* cancelled = nullptr);
+DAGDA_EXPORT std::optional<DataAdmission> admit_data(DataResourceArbiter* credit, IoReserve* io, dannan::sched::FrameType frame, uint64_t bytes,
+                                                     std::optional<std::chrono::milliseconds> wait, std::atomic_bool* cancelled = nullptr);
 // A control slot, waited for up to `wait`; an empty slot when there is no
 // reserve.
-std::optional<IoReserve::Slot> admit_control(IoReserve* io, std::chrono::milliseconds wait);
+DAGDA_EXPORT std::optional<IoReserve::Slot> admit_control(IoReserve* io, std::chrono::milliseconds wait);
 
 }  // namespace dagda::store

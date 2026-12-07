@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/key_custody.h"
@@ -43,7 +44,7 @@ using store::Bytes;
 
 // A manifest that is truncated, altered or not a manifest at all: never a
 // shorter comparison.
-class ManifestDamaged : public std::runtime_error {
+class DAGDA_EXPORT ManifestDamaged : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -52,7 +53,7 @@ class ManifestDamaged : public std::runtime_error {
 
 // What the metadata reader is given: the roots, and the keys of the pass's
 // layout.
-struct MetadataManifestInput {
+struct DAGDA_EXPORT MetadataManifestInput {
   std::filesystem::path state;
   std::filesystem::path cache;
   std::shared_ptr<const domain::StorageKey> domain_key;
@@ -66,7 +67,7 @@ struct MetadataManifestInput {
 // marks bytes whose meaning cannot be known (a damaged span, a file that opens
 // under neither form): compared byte for byte, and NOT CHECKED when they are the
 // same, as a damaged span of a pack is.
-struct MetadataFact {
+struct DAGDA_EXPORT MetadataFact {
   std::string kind;
   std::string name;
   Bytes value;
@@ -75,12 +76,12 @@ struct MetadataFact {
 
 // The kinds a manifest holds, in order: author, certificates, checkpoint, heads,
 // history, journal, markers, seed, set-aside.
-const std::vector<std::string>& metadata_kinds();
+DAGDA_EXPORT const std::vector<std::string>& metadata_kinds();
 
 // The seam heads session S7 filled (TODO/2026-11-05-heads-plan.md section 4):
 // what the metadata holds, read under either layout. Without a reader every
 // category is NOT CHECKED and the comparison fails, so nothing passes without it.
-class MetadataManifestReader {
+class DAGDA_EXPORT MetadataManifestReader {
  public:
   virtual ~MetadataManifestReader() = default;
   // Emits every fact, strictly increasing by (kind, name); a fact out of order
@@ -94,11 +95,11 @@ class MetadataManifestReader {
 
 // The reader dagda-migrate runs with: Macha's metadata as the head space
 // `space_name` (heads_metadata.h).
-std::shared_ptr<MetadataManifestReader> metadata_manifest_reader(std::string_view space_name = "macha/namespace");
+DAGDA_EXPORT std::shared_ptr<MetadataManifestReader> metadata_manifest_reader(std::string_view space_name = "macha/namespace");
 
 // ---- The pass ---------------------------------------------------------------
 
-struct ManifestOptions {
+struct DAGDA_EXPORT ManifestOptions {
   // As migrate_state takes them, and they must be spelled the same in both
   // passes: a store is known by its path.
   std::vector<std::filesystem::path> backends{};
@@ -128,14 +129,14 @@ struct ManifestOptions {
   size_t workers = 0;
 };
 
-struct ManifestCategory {
+struct DAGDA_EXPORT ManifestCategory {
   std::string name;
   uint64_t items = 0;
   bool checked = true;
   std::string why{};
 };
 
-struct ManifestSummary {
+struct DAGDA_EXPORT ManifestSummary {
   // 18 or 19.
   uint32_t layout = 0;
   uint64_t manifest_bytes = 0;
@@ -158,12 +159,13 @@ struct ManifestSummary {
 // a store a node holds open, a manifest inside any store or that exists, a key
 // that opens none of the first records found. Throws std::runtime_error for a
 // device that failed. Waits on the devices; single owner.
-ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> domain_key,
-                               const dannan::identity::KeyCustody& custody, const ManifestOptions& options);
+DAGDA_EXPORT ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state,
+                                            std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                                            const ManifestOptions& options);
 
 // ---- The comparison ---------------------------------------------------------
 
-struct ComparisonOptions {
+struct DAGDA_EXPORT ComparisonOptions {
   // The layouts each manifest must have been written under. Going forward: 18
   // then 19. There and back: 18 then 18. Back alone: 19 then 18.
   uint32_t before_layout = 18;
@@ -176,7 +178,7 @@ struct ComparisonOptions {
 
 enum class CategoryResult : uint8_t { same, zero, different, not_checked };
 
-struct ComparedCategory {
+struct DAGDA_EXPORT ComparedCategory {
   std::string name;
   uint64_t before = 0;
   uint64_t after = 0;
@@ -186,7 +188,7 @@ struct ComparedCategory {
   CategoryResult result() const noexcept;
 };
 
-struct ComparisonReport {
+struct DAGDA_EXPORT ComparisonReport {
   std::vector<ComparedCategory> categories;
   // "<category>: <what differs, by name>".
   std::vector<std::string> differences;
@@ -205,6 +207,6 @@ struct ComparisonReport {
 
 // Throws ManifestDamaged for a manifest that is not whole. Waits on the device
 // the manifests are on; memory is bounded whatever their size. Thread-safe.
-ComparisonReport compare_manifests(const std::filesystem::path& before, const std::filesystem::path& after, const ComparisonOptions& options = {});
+DAGDA_EXPORT ComparisonReport compare_manifests(const std::filesystem::path& before, const std::filesystem::path& after, const ComparisonOptions& options = {});
 
 }  // namespace dagda::migrate

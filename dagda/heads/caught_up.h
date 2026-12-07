@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
@@ -41,7 +42,7 @@ enum class Freshness : uint8_t {
 };
 
 /// A head a peer holds that this node does not cover.
-struct BehindPeer {
+struct DAGDA_EXPORT BehindPeer {
   NodeId peer{};      ///< The peer.
   HeadIdentity head;  ///< Its head this node lacks or whose clock its own does not cover.
   /// Ordered by peer, then head.
@@ -49,7 +50,7 @@ struct BehindPeer {
 };
 
 /// Whether this node's committed head covers its peers' heads for one space.
-struct CaughtUpReport {
+struct DAGDA_EXPORT CaughtUpReport {
   bool caught_up = false;          ///< What a host acts on.
   size_t peers_compared = 0;       ///< Holders whose heads were compared; zero when no peer holds the space.
   std::vector<BehindPeer> behind;  ///< Every head a holder has that this node does not cover.
@@ -81,7 +82,7 @@ struct CaughtUpReport {
 ///
 /// Thread-safe. Every answer and notice is posted to the caller's executor, never called inline.
 /// Lock order: this tracker's mutex, then the replica's.
-class CaughtUpTracker {
+class DAGDA_EXPORT CaughtUpTracker {
  public:
   /// What the tracker runs on; the exchange fills it.
   struct Services {

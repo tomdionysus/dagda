@@ -18,6 +18,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/codec.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/tree.h"
@@ -48,7 +49,7 @@ enum class StampKind : uint8_t {
 inline constexpr std::chrono::milliseconds register_tombstone_window{std::chrono::hours(24 * 30)};
 
 /// How long a space keeps its tombstones.
-struct TombstonePolicy {
+struct DAGDA_EXPORT TombstonePolicy {
   /// Which policy.
   enum class Kind : uint8_t {
     window = 1,  ///< A tombstone older than `window` is dropped by the next mutation that touches its leaf.
@@ -66,7 +67,7 @@ struct TombstonePolicy {
 
 /// A register's place in the order, and what a conditional write names: ordered by stamp,
 /// then by node id.
-struct RegisterVersion {
+struct DAGDA_EXPORT RegisterVersion {
   uint64_t stamp = 0;  ///< The stamp the commit that wrote it took.
   NodeId node{};       ///< The node that wrote it; all zero for a founding entry.
   /// Ordered by stamp, then node id.
@@ -75,7 +76,7 @@ struct RegisterVersion {
 
 /// What a key holds: a value or a tombstone, with its version, its expiry and the objects
 /// it names.
-struct Register {
+struct DAGDA_EXPORT Register {
   Bytes value;  ///< The value's bytes, at most RegisterMap::value_max_bytes; empty for a tombstone.
   /// Objects the register names, claimed by the commit that writes it; at most
   /// RegisterMap::refs_max. The collector frees an object once no register names it.
@@ -98,11 +99,11 @@ struct Register {
 /// Whether `a` is ordered before `b`. With `tombstone_wins` a tombstone is above any value
 /// of its key, and (stamp, node id) orders only value against value and tombstone against
 /// tombstone. Equal order is neither.
-bool register_before(const Register& a, const Register& b, bool tombstone_wins) noexcept;
+DAGDA_EXPORT bool register_before(const Register& a, const Register& b, bool tombstone_wins) noexcept;
 
 /// What a space records of its options in every head, so two nodes cannot disagree. A node
 /// that opens the space with another form is refused (RegisterRefused).
-struct RegisterForm {
+struct DAGDA_EXPORT RegisterForm {
   StampKind stamp = StampKind::lamport;  ///< How writes are stamped.
   TombstonePolicy tombstones;            ///< How long tombstones are kept.
   /// A tombstone is above any value of its key. Only with TombstonePolicy::never, under
@@ -113,7 +114,7 @@ struct RegisterForm {
 };
 
 /// What a register space is opened with.
-struct RegisterOptions {
+struct DAGDA_EXPORT RegisterOptions {
   RegisterForm form;  ///< Recorded in every head.
   /// The founding entries' values, written with stamp zero and no node.
   std::map<std::string, Bytes> founding;
@@ -125,7 +126,7 @@ struct RegisterOptions {
 };
 
 /// The head as the codec decodes it.
-struct RegisterHead {
+struct DAGDA_EXPORT RegisterHead {
   /// Zero only on genesis, which records no form.
   uint32_t floor = 1;
   HeadClock clock;                     ///< The dots of every commit the head holds.
@@ -142,7 +143,7 @@ struct RegisterHead {
 /// What a conditional write names it read: nothing, a version, or that the key was absent.
 /// Checked against this node's view only: two nodes can each pass at once, and the merge
 /// then decides by order. It prevents stale overwrites through one node; it is not a lock.
-struct RegisterExpect {
+struct DAGDA_EXPORT RegisterExpect {
   /// What is expected.
   enum class Kind : uint8_t {
     any,      ///< Nothing: the write is unconditional.
@@ -160,7 +161,7 @@ struct RegisterExpect {
 };
 
 /// One write in a commit: a put or a remove of one key.
-struct RegisterOp {
+struct DAGDA_EXPORT RegisterOp {
   /// Which write.
   enum class Kind : uint8_t {
     put,    ///< Writes a value.
@@ -185,7 +186,7 @@ struct RegisterOp {
 
 /// A conditional write refused on this node's view: nothing was committed. what() names the
 /// key and the reason.
-class RegisterConflict final : public std::runtime_error {
+class DAGDA_EXPORT RegisterConflict final : public std::runtime_error {
  public:
   /// The conflict on `key`, the register its parent held, and why.
   RegisterConflict(std::string key, std::optional<Register> found, const std::string& why);
@@ -201,7 +202,7 @@ class RegisterConflict final : public std::runtime_error {
 
 /// A head recording other options than this node opened the space with, or a stamp kind
 /// this build cannot issue.
-class RegisterRefused final : public std::runtime_error {
+class DAGDA_EXPORT RegisterRefused final : public std::runtime_error {
  public:
   /// Takes the reason as std::runtime_error does.
   using std::runtime_error::runtime_error;
@@ -209,12 +210,12 @@ class RegisterRefused final : public std::runtime_error {
 
 /// What each key a commit wrote now holds, for the next conditional write. Filled on
 /// every attempt; the one that committed is what is left.
-struct RegisterWritten {
+struct DAGDA_EXPORT RegisterWritten {
   std::map<std::string, RegisterVersion> versions;  ///< Each key written, and its new version.
 };
 
 /// What RegisterMap::commit came to.
-struct RegisterCommit {
+struct DAGDA_EXPORT RegisterCommit {
   CommitOutcome outcome;  ///< The space's outcome.
   /// Each key written and its new version. For a covered outcome, the accepted attempt's,
   /// or none when no attempt was made.
@@ -223,7 +224,7 @@ struct RegisterCommit {
 
 /// One key a change touched, both sides as held: a tombstone or an expired register is a
 /// register here.
-struct RegisterChange {
+struct DAGDA_EXPORT RegisterChange {
   std::string key;                 ///< The key.
   std::optional<Register> before;  ///< What the earlier head held; none when nothing.
   std::optional<Register> after;   ///< What the later head holds; none when nothing.
@@ -238,7 +239,7 @@ class RegisterTree;
 /// on a node), as Space does not lend its own. A read whose tree node cannot be had throws
 /// DecodeError, never reads as absent; a read of a view whose head records other options
 /// throws RegisterRefused. Reads wait as Space::entries_waits; a commit as mutate_waits.
-class RegisterMap {
+class DAGDA_EXPORT RegisterMap {
  public:
   /// Immutable, so thread-safe.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;

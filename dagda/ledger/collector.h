@@ -20,6 +20,7 @@
 #include "dagda/contract/id_lookup.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/contract/reachability.h"
+#include "dagda/export.h"
 #include "dagda/ledger/node_horizon_builder.h"
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/store/local_store.h"
@@ -34,7 +35,7 @@ namespace dagda::ledger {
 // Macha's maintenance settings the collector reads (config.hpp
 // MaintenanceConfig), with its defaults: the node's own budgets, which a
 // node's options carry, and the domain's wait.
-struct CollectorBudgets {
+struct DAGDA_EXPORT CollectorBudgets {
   // DATA no reference has reached yet may be the data half of a publication
   // still in flight: it waits at least this retry window, whatever the grace
   // (Macha's no_progress_backoff).
@@ -47,7 +48,7 @@ struct CollectorBudgets {
   size_t control_budget = 32;
 };
 
-struct CollectorOptions : CollectorBudgets {
+struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   // The absence horizon: an object goes only once this node has seen it
   // unreferenced and unclaimed for this long, on its own clock, and a
   // retirement is collectable this long after it was stamped.
@@ -57,7 +58,7 @@ struct CollectorOptions : CollectorBudgets {
 };
 
 // What the collector runs on, each one per node and injected.
-struct CollectorServices {
+struct DAGDA_EXPORT CollectorServices {
   dannan::status::ScopedLogger logger;
   dannan::status::Observations& observations;
   // When the sightings are saved, and how long a CONTROL epoch has stood.
@@ -69,7 +70,7 @@ struct CollectorServices {
 };
 
 // What the caller's pass knows of the node's activity.
-struct PassDue {
+struct DAGDA_EXPORT PassDue {
   // Tombstone collection is due: no foreground work, the owner's state not
   // dirty.
   bool garbage_due = false;
@@ -84,7 +85,7 @@ struct PassDue {
   std::function<void()> pause;
 };
 
-struct PassReport {
+struct DAGDA_EXPORT PassReport {
   // An inventory was built and published this pass: nothing destructive used
   // it, so the caller schedules a pass after its quiet window that will.
   bool rebuilt_inventory = false;
@@ -104,13 +105,13 @@ struct PassReport {
 // published by this step, so nothing destructive may use it in this pass, and
 // the caller schedules a pass after its quiet window that will. `held_back`: it
 // is behind, and the caller said not to rebuild it yet.
-struct InventoryStep {
+struct DAGDA_EXPORT InventoryStep {
   contract::ObjectLedger::InventoryHandle inventory;
   bool rebuilt = false;
   bool held_back = false;
 };
 
-struct TombstoneStep {
+struct DAGDA_EXPORT TombstoneStep {
   contract::GateVerdict gate;
 };
 
@@ -118,14 +119,14 @@ struct TombstoneStep {
 // are several or none. `built`: a head the ledger did not hold was asked for,
 // and `complete` says whether what it answered was published. `release`: the
 // horizon the sweeps read, the previous one when the build was refused.
-struct ReleaseStep {
+struct DAGDA_EXPORT ReleaseStep {
   std::optional<contract::Hash256> head;
   bool built = false;
   bool complete = false;
   contract::ObjectLedger::ReleaseHandle release;
 };
 
-struct ControlStep {
+struct DAGDA_EXPORT ControlStep {
   contract::GateVerdict gate;
   size_t released = 0;
   size_t removed = 0;
@@ -134,7 +135,7 @@ struct ControlStep {
 
 // `orphan_grace`: how long DATA no reference has reached waits, so a caller
 // knows when a sweep that deferred one is worth repeating.
-struct DataStep {
+struct DAGDA_EXPORT DataStep {
   contract::GateVerdict gate;
   size_t released = 0;
   store::StoragePool::MaintenanceResult swept;
@@ -171,7 +172,7 @@ struct DataStep {
 //
 // Single owner: one thread runs every pass and every step. The references
 // outlive it.
-class Collector {
+class DAGDA_EXPORT Collector {
  public:
   // The decision trace: `kind` names what was decided (a gate, a horizon, a
   // sweep's work) and `detail` how, deterministically. Macha's kinds and

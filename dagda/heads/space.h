@@ -23,6 +23,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/cache_seed.h"
 #include "dagda/heads/codec.h"
 #include "dagda/heads/record.h"
@@ -37,7 +38,7 @@ namespace dagda::heads {
 
 /// A mutation or a read this node cannot serve now, and may on another try: Macha's
 /// MetadataNotReady. A commit's own refusal says which floor failed.
-class HeadsNotReady final : public std::runtime_error {
+class DAGDA_EXPORT HeadsNotReady final : public std::runtime_error {
  public:
   /// Takes the reason as std::runtime_error does.
   using std::runtime_error::runtime_error;
@@ -48,7 +49,7 @@ class Exchange;
 /// A key a caller owns, naming its mutation so that it can tell after a crash whether
 /// it took effect: Macha's MetadataMutationIdentity. `sequence` increases across that
 /// caller's mutations, and a head whose clock has reached it holds the mutation.
-struct ExternalIdentity {
+struct DAGDA_EXPORT ExternalIdentity {
   NodeId origin{};        ///< The caller's own id, an entry of the head's clock.
   uint64_t sequence = 0;  ///< This mutation's place in the caller's order; never zero.
 };
@@ -57,7 +58,7 @@ struct ExternalIdentity {
 /// this node's alone (slice 1, D3): never advertised, exchanged, offered or repaired,
 /// its tree nodes in a pack of its own under the node-local key. `replicas: N` is L2's,
 /// which waits on holders that do not exist yet (slice 2), and open() refuses it.
-struct Policy {
+struct DAGDA_EXPORT Policy {
   /// Which placement the space is under.
   enum class Kind : uint8_t {
     every_node,  ///< Every node of the domain holds the space (the default).
@@ -79,10 +80,10 @@ struct Policy {
 
 /// Nothing, or why a space may not open under `policy`: every_node and node_local open,
 /// replicas is refused with the reason. Waits on nothing.
-std::optional<std::string> policy_refusal(const Policy& policy);
+DAGDA_EXPORT std::optional<std::string> policy_refusal(const Policy& policy);
 
 /// The claims a commit named: what the peers' share is, not a second derivation.
-struct CommitClaims {
+struct DAGDA_EXPORT CommitClaims {
   std::vector<ObjectId> data;     ///< DATA objects claimed under the commit's dot.
   std::vector<ObjectId> control;  ///< CONTROL objects claimed under the commit's dot.
   /// The ids' size in bytes, what the owed backlog is bounded by.
@@ -92,7 +93,7 @@ struct CommitClaims {
 /// Two heads the reconciler is folding, in the one order every reconciler takes them:
 /// `primary` has the lower hash, and is the commit's previous; `secondary` is its one merge
 /// parent. Valid for the call.
-struct MergeHeads {
+struct DAGDA_EXPORT MergeHeads {
   const Record& primary;         ///< The head with the lower hash: the merge's previous.
   const Record& secondary;       ///< The other head: the merge's one merge parent.
   const State& primary_state;    ///< `primary` decoded by the owner's codec.
@@ -115,7 +116,7 @@ struct MergeHeads {
 /// two heads like any others and are folded in their turn. Such a merge must settle when it
 /// folds its own siblings, or the nodes never reach one head (the plan's Q5, C40). The walk
 /// is only made for a merge that says it reads `base`; Macha's does not.
-class Merge {
+class DAGDA_EXPORT Merge {
  public:
   /// What a merge came to.
   struct Result {
@@ -158,7 +159,7 @@ class Merge {
 };
 
 /// What an owner gives a mutation attempt. Valid for that attempt.
-struct MutationContext {
+struct DAGDA_EXPORT MutationContext {
   const Record& parent;                             ///< The head the attempt extends.
   const State& parent_state;                        ///< `parent` decoded by the owner's codec.
   const HeadFields& parent_fields;                  ///< What the codec says of `parent_state`.
@@ -178,7 +179,7 @@ struct MutationContext {
 
 /// What a commit brings in, as the owner reads it from its own change (Macha's
 /// retain_metadata_publication, service/node_services.cpp:376-449).
-struct Introduced {
+struct DAGDA_EXPORT Introduced {
   /// Every DATA object the change refers to afresh, claimed here when held here.
   std::vector<ObjectId> data;
   /// Those a node present must hold, or the commit would publish bytes nobody here has.
@@ -194,7 +195,7 @@ struct Introduced {
 /// it is the owner's and everything about the order is Dagda's. Whatever is thrown
 /// before the commit is accepted ends the mutation, unless it is HeadsNotReady from
 /// the acceptance, which the path retries with the same dot.
-class Mutation {
+class DAGDA_EXPORT Mutation {
  public:
   /// Destroyed through the interface.
   virtual ~Mutation() = default;
@@ -220,7 +221,7 @@ class Mutation {
 using MutationFactory = std::function<std::unique_ptr<Mutation>(const State& parent)>;
 
 /// A commit's claims on this node, on the store (H22). Thread-safe.
-class ClaimBarrier {
+class DAGDA_EXPORT ClaimBarrier {
  public:
   /// Destroyed through the interface.
   virtual ~ClaimBarrier() = default;
@@ -242,7 +243,7 @@ class ClaimBarrier {
 };
 
 /// One commit's claims, kept for the peers.
-struct OwedClaims {
+struct DAGDA_EXPORT OwedClaims {
   Dot dot;              ///< The commit's dot, the claims' name.
   CommitClaims claims;  ///< What the commit claimed.
 };
@@ -250,13 +251,13 @@ struct OwedClaims {
 /// What the replicator (session S5) owes the peers: each commit's claims in order, and
 /// the newest head, whose history carries the rest. Past the bound the oldest are
 /// dropped and the peer's own head protects what it holds.
-struct OwedWork {
+struct DAGDA_EXPORT OwedWork {
   std::deque<OwedClaims> claims;  ///< Each commit's claims, oldest first.
   std::optional<Record> head;     ///< The newest head to offer; none when nothing is owed.
 };
 
 /// What the peers are owed, as Status shows it.
-struct OwedBacklog {
+struct DAGDA_EXPORT OwedBacklog {
   size_t commits = 0;        ///< Commits whose claims are queued.
   uint64_t claim_bytes = 0;  ///< Those claims' size in bytes.
   uint64_t dropped = 0;      ///< Claims dropped past the bound since start.
@@ -264,7 +265,7 @@ struct OwedBacklog {
 
 /// Mutation wall time split into the claims and the local commit; totals and maxima since
 /// start. Measured for Status alone.
-struct MutationTiming {
+struct DAGDA_EXPORT MutationTiming {
   uint64_t mutations = 0;           ///< Mutations measured.
   uint64_t retention_ms_total = 0;  ///< Milliseconds spent on claims, in total.
   uint64_t retention_ms_max = 0;    ///< The longest one mutation's claims took.
@@ -273,14 +274,14 @@ struct MutationTiming {
 };
 
 /// What the exchange knows of the peers' heads beyond this node's own.
-struct RemoteKnown {
+struct DAGDA_EXPORT RemoteKnown {
   uint64_t epoch = 0;       ///< Moves with every notice.
   uint64_t generation = 0;  ///< The highest generation heard of that is news.
 };
 
 /// What a space's reads are at: a head, its state, and the witness that moves when the
 /// tree does.
-struct SpaceView {
+struct DAGDA_EXPORT SpaceView {
   uint64_t generation = 0;  ///< The head's generation.
   /// The witness: moves when the head's tree root does. Zero for a view of a named head.
   uint64_t revision = 0;
@@ -290,7 +291,7 @@ struct SpaceView {
 
 /// A move of this node's committed head, as a watch is told of it (the three-systems
 /// design, D4): the head before and the head after.
-struct HeadMoved {
+struct DAGDA_EXPORT HeadMoved {
   HeadIdentity before;  ///< The committed head the last notice named as `after`.
   HeadIdentity after;   ///< The committed head now.
   /// Equal when both heads are.
@@ -298,7 +299,7 @@ struct HeadMoved {
 };
 
 /// What a mutation came to.
-struct CommitOutcome {
+struct DAGDA_EXPORT CommitOutcome {
   /// What became of it.
   enum class Kind : uint8_t {
     committed,  ///< A new head was committed.
@@ -314,7 +315,7 @@ struct CommitOutcome {
 };
 
 /// The heads as this node holds them, as evidence.
-struct HeadsReport {
+struct DAGDA_EXPORT HeadsReport {
   std::vector<Acceptance> certificates;  ///< Every accepted head's certificate.
   std::vector<HeadIdentity> usable;      ///< The accepted heads not set aside.
   HeadIdentity preferred;                ///< This node's committed head.
@@ -324,7 +325,7 @@ struct HeadsReport {
 
 /// What an owner names at open(). `codec` and `merge` are the owner's; so are the
 /// magics, the tree's shape (none: a space with no tree) and the rest.
-struct SpaceSpec {
+struct DAGDA_EXPORT SpaceSpec {
   std::string name;                       ///< The space's name; its id is made from it and the domain.
   std::shared_ptr<const Codec> codec;     ///< The owner's codec; required.
   std::shared_ptr<const Merge> merge;     ///< The owner's merge; none leaves several heads standing.
@@ -374,14 +375,14 @@ struct SpaceSpec {
 /// A commit that stands on this node but did not reach a majority of the active nodes
 /// (SpaceSpec::majority, Space::confirm_majority): it is not lost, and the replicator still
 /// owes it to the peers, but it may not yet outlive this node. Asking again confirms it.
-class CommitNotReplicated final : public std::runtime_error {
+class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
  public:
   /// Says how many held it of how many were needed.
   using std::runtime_error::runtime_error;
 };
 
 /// What a space runs on. The node fills this; a test may hold any part.
-struct SpaceServices {
+struct DAGDA_EXPORT SpaceServices {
   NodeId self{};  ///< This node's id.
   /// Makes the node store a commit writes its tree nodes through.
   std::function<std::unique_ptr<TreeNodeStore>()> commit_nodes;
@@ -436,7 +437,7 @@ struct SpaceServices {
 ///
 /// Each call that takes a dannan::sched::WorkContext is the same call, with the wait guard
 /// checking that context against the waits the call declares.
-class Space {
+class DAGDA_EXPORT Space {
  public:
   /// Every operation is thread-safe.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;

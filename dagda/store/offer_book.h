@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
@@ -27,7 +28,7 @@ namespace dagda::store {
 // promise lasts until the copy arrives, the offering peer is gone, or the transfer's
 // deadline (object_transfer_call) has passed: no new number. Thread-safe; waits on
 // nothing.
-class OfferBook {
+class DAGDA_EXPORT OfferBook {
  public:
   using NodeId = dannan::identity::NodeId;
 

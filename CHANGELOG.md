@@ -18,6 +18,14 @@ Changed:
   `std::shared_ptr<const domain::StorageKey>` as its third constructor argument**, and refuses a null one;
   `NodeOptions::key` and `StorageKey::derive_v1` are gone. `migrate_state`, `migrate_state_back`,
   `migrate_heads_alone` and `write_manifest` take the storage key, not a `ClusterKey`.
+- **The ABI is kept across a minor's patches, and only the public interface is exported.** The library is built
+  with `-fvisibility=hidden -fvisibility-inlines-hidden`; the classes and free functions of the installed headers
+  carry `DAGDA_EXPORT` (`dagda/export.h`), which the installed fixtures use too. The SONAME is major.minor
+  (`libdagda.so.0.9`), the library's package `libdagda0.9`, and the CMake package accepts any patch of the minor at
+  or above the one asked for (`SameMinorVersion`); a host's package depends on at least the patch it was built
+  with. `tools/ci.sh exports` fails on any exported symbol outside `tools/exports.txt`, and `tools/ci.sh abi`
+  compares a patch with the minor's last tag by abidiff (`tools/abi-suppressions.ini`), failing on any change that
+  needs a new minor.
 
 Added:
 

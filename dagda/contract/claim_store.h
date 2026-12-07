@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "dagda/contract/id_lookup.h"
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/sched/work.h"
@@ -35,7 +36,7 @@ enum class RetentionClass : uint8_t {
 };
 
 // One claim's causal identity: the writing node and its sequence.
-struct RetentionDot {
+struct DAGDA_EXPORT RetentionDot {
   NodeId origin{};
   uint64_t sequence = 0;
   auto operator<=>(const RetentionDot&) const = default;
@@ -44,7 +45,7 @@ struct RetentionDot {
 // What a head has observed of each node's claim writes.
 using RetentionClock = std::map<NodeId, uint64_t>;
 
-class ClaimStore {
+class DAGDA_EXPORT ClaimStore {
  public:
   virtual ~ClaimStore() = default;
 

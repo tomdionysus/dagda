@@ -24,12 +24,16 @@
 #                         file, library, tests and tools; any finding fails
 #   tools/ci.sh docs      the API reference and guides by Doxygen, warnings as errors: an
 #                         undocumented public declaration in a gated header fails it
+#   tools/ci.sh exports   libdagda's dynamic symbols against tools/exports.txt: any
+#                         symbol no line matches fails it
+#   tools/ci.sh abi       libdagda against the last release of its minor, by abidiff:
+#                         any change but an addition fails it
 #
 # The gates of record still run on the Pi cluster (CLAUDE.md, "Tests"); this is
 # the public build's check.
 set -eu
 
-STEP=${1:?usage: tools/ci.sh check|release|asan|tsan|coverage|tidy|docs}
+STEP=${1:?usage: tools/ci.sh check|release|asan|tsan|coverage|tidy|docs|exports|abi}
 DANNAN_TAG=${DANNAN_TAG:-0.14.0}
 JOBS=${JOBS:-$(nproc)}
 ROOT=$(pwd)
@@ -180,6 +184,77 @@ case "$STEP" in
     dagda Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
     run-clang-tidy -p "$WORK/dagda" -j "$JOBS" -quiet -checks='-*,bugprone-use-after-move' \
       -warnings-as-errors='bugprone-use-after-move' -extra-arg=-Wno-unknown-warning-option
+    ;;
+  exports)
+    # Only what DAGDA_EXPORT marks leaves the library (dagda/export.h; Dannan's exports step): every
+    # dynamic symbol libdagda defines, demangled, must match a line of tools/exports.txt, one anchored
+    # extended regex per line, # comments. Any other symbol fails the step and is printed.
+    dannan Release
+    dagda Release -DDAGDA_BUILD_TESTING=OFF
+    lib=$(find "$WORK/dagda" -name 'libdagda.so.*.*.*' -type f | sort | sed -n 1p)
+    [ -n "$lib" ] || { echo "no libdagda.so under $WORK/dagda" >&2; exit 1; }
+    patterns="$WORK/exports.patterns"
+    grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "$ROOT/tools/exports.txt" >"$patterns"
+    nm -DC --defined-only "$lib" | cut -d' ' -f3- | sort -u >"$WORK/exports.symbols"
+    stray=$(grep -v -E -f "$patterns" "$WORK/exports.symbols" || true)
+    echo "exports: $(wc -l <"$WORK/exports.symbols") symbols in $lib"
+    if [ -n "$stray" ]; then
+      echo "exported outside tools/exports.txt:" >&2
+      echo "$stray" >&2
+      exit 1
+    fi
+    ;;
+  abi)
+    # A patch release keeps the ABI (the maintainer, 2026-12-06; Dannan's abi step, ported): the
+    # library is compared with the last release of its minor, both built with debug information
+    # against the same Dannan and judged by their installed headers. Any change abidiff reports
+    # fails it; added symbols are left out, since an addition is a patch's to make, but a virtual
+    # added to an interface changes its vtable and is reported. The template instances in
+    # tools/abi-suppressions.ini are left out. The first release of a minor has nothing to keep.
+    version=$(sed -n 's/^project(dagda VERSION \([0-9.]*\).*/\1/p' "$ROOT/CMakeLists.txt")
+    minor=${version%.*}
+    # Between releases the tree may still say the last one's version, which is then the base; a
+    # build of a release tag is compared with the one before. DAGDA_ABI_BASE names another.
+    skip=
+    if [ "$(git -C "$ROOT" describe --exact-match --tags HEAD 2>/dev/null)" = "$version" ]; then
+      skip=$version
+    fi
+    base=$(git -C "$ROOT" tag --list "$minor.*" --sort=-v:refname | grep -vx "${skip:-none}" | head -n 1)
+    base=${DAGDA_ABI_BASE:-$base}
+    if [ -z "$base" ]; then
+      echo "abi: no earlier $minor release; $version may change the ABI"
+      exit 0
+    fi
+    dannan RelWithDebInfo
+    rm -rf "$WORK/abi"
+    mkdir -p "$WORK/abi"
+    git -C "$ROOT" archive --prefix=base/ "$base" | tar -x -C "$WORK/abi"
+    for side in base current; do
+      src="$WORK/abi/base"
+      [ "$side" = current ] && src="$ROOT"
+      cmake -S "$src" -B "$WORK/abi/$side-build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDAGDA_BUILD_TESTING=OFF \
+        -DCMAKE_PREFIX_PATH="$WORK/dannan" -DCMAKE_INSTALL_PREFIX="$WORK/abi/$side"
+      cmake --build "$WORK/abi/$side-build" -j "$JOBS"
+      cmake --install "$WORK/abi/$side-build"
+    done
+    old=$(find "$WORK/abi/base" -name 'libdagda.so.*.*.*' | head -n 1)
+    new=$(find "$WORK/abi/current" -name 'libdagda.so.*.*.*' | head -n 1)
+    # The releases before the promise named their SONAME for the whole version; the one move
+    # from that to major.minor is the promise itself, not a break.
+    ignore=
+    if objdump -p "$old" | grep -q "SONAME *libdagda.so.$base\$"; then
+      ignore=--ignore-soname
+    fi
+    echo "abi: $version against $base"
+    set +e
+    abidiff $ignore --no-added-syms --no-show-locs --suppressions "$ROOT/tools/abi-suppressions.ini" \
+      --headers-dir1 "$WORK/abi/base/include/dagda" --headers-dir2 "$WORK/abi/current/include/dagda" "$old" "$new"
+    rc=$?
+    set -e
+    if [ "$rc" -ne 0 ]; then
+      echo "abi: $version breaks $base's ABI (abidiff $rc): a patch may not; make it a minor release" >&2
+      exit 1
+    fi
     ;;
   docs)
     # The documentation gate (the maintainer, 2026-11-23). Configuring finds Dannan, so it is

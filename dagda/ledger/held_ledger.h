@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/object_trie.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/status/log.h"
@@ -37,7 +38,7 @@ namespace dagda::ledger {
 // installs it, so a lookup never waits on another write's sync. Until
 // seeded a flush leaves the queue alone, so the seed's build never holds a
 // write up. Thread-safe.
-class HeldLedger {
+class DAGDA_EXPORT HeldLedger {
  public:
   // Opens the trie in `dir`. Throws as ObjectTrie's constructor does.
   HeldLedger(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, ObjectTrie::Options options, dannan::status::ScopedLogger logger);

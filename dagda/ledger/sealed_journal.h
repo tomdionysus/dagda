@@ -18,6 +18,7 @@
 #include <string_view>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/status/log.h"
 
@@ -43,7 +44,7 @@ using Bytes = store::Bytes;
 // Every operation but reader() and its FrameReader waits on the state
 // device. Not thread-safe: its owner serialises every call, const ones
 // included.
-class SealedJournal {
+class DAGDA_EXPORT SealedJournal {
  public:
   // Opens nothing yet; the file is created on the first append.
   SealedJournal(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, std::array<uint8_t, 8> aad, uint32_t max_frame,

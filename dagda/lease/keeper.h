@@ -16,6 +16,7 @@
 #include <optional>
 #include <string>
 
+#include "dagda/export.h"
 #include "dagda/lease/lease.h"
 #include "dagda/lease/membership.h"
 #include "dannan/contract/thread_safety.h"
@@ -31,7 +32,7 @@
 namespace dagda::lease {
 
 /// How long a lease survives its holder's absence, and how ranked takers are spaced.
-struct LeaseOptions {
+struct DAGDA_EXPORT LeaseOptions {
   /// How long a holder may be absent before another member takes the lease
   /// (Macha's claim lease: ten minutes, so a restart or a brief drop does not
   /// move the work).
@@ -42,7 +43,7 @@ struct LeaseOptions {
 };
 
 /// What this node may do about a lease now.
-struct Decision {
+struct DAGDA_EXPORT Decision {
   /// The answer.
   enum class Kind : uint8_t {
     held_here,       ///< this node holds it
@@ -60,7 +61,7 @@ struct Decision {
 
 /// A holder's check before it acts: does its lease still stand against the
 /// record as this node holds it?
-struct Standing {
+struct DAGDA_EXPORT Standing {
   /// True while the holder's lease stands.
   bool holds = false;
   /// The record as this node holds it; empty for none.
@@ -70,7 +71,7 @@ struct Standing {
 };
 
 /// What acquire() did, as evidence.
-struct Acquisition {
+struct DAGDA_EXPORT Acquisition {
   /// What happened.
   enum class Outcome : uint8_t {
     held,            ///< this node already held it; nothing written
@@ -90,12 +91,12 @@ struct Acquisition {
 };
 
 /// The outcome's name, for logs and evidence.
-const char* outcome_name(Acquisition::Outcome outcome) noexcept;
+DAGDA_EXPORT const char* outcome_name(Acquisition::Outcome outcome) noexcept;
 
 /// What release() did, as evidence. `released`: the record as it stands is this node's release.
 /// Otherwise `why` says why not: the lease was not this node's to release (it no longer stands), or
 /// the write did not happen.
-struct Release {
+struct DAGDA_EXPORT Release {
   /// True when the record as it stands is this node's release.
   bool released = false;
   /// The record as this node holds it afterwards.
@@ -108,7 +109,7 @@ struct Release {
 /// head space the owner owns (`scope` names it), merged by lease::merge (as a
 /// LeaseTable, lease_table.h, is). Step 4's head spaces implement this; until
 /// then a test implements it in memory.
-class LeaseRecords {
+class DAGDA_EXPORT LeaseRecords {
  public:
   /// What a join did.
   struct Joined {
@@ -135,7 +136,7 @@ class LeaseRecords {
 /// in a node), steady time from `time`, claim times from `wall`; each must
 /// outlive this. Thread-safe; decide(), vacant() and standing() wait on
 /// nothing.
-class LeaseKeeper {
+class DAGDA_EXPORT LeaseKeeper {
  public:
   /// Told what acquire() or take_over() did.
   using Done = std::function<void(Acquisition)>;

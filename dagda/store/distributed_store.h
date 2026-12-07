@@ -32,6 +32,7 @@
 #include "dagda/contract/in_flight.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/domain/domain.h"
+#include "dagda/export.h"
 #include "dagda/ledger/availability.h"
 #include "dagda/ledger/owed_copies.h"
 #include "dagda/store/control_objects.h"
@@ -56,7 +57,7 @@ namespace dagda::store {
 /// No node present can take a write now: no backend online, none with room,
 /// or none answering in time. It passes, so a caller waits and tries again
 /// (Macha 0.91.5, requirement S23).
-class StorageUnavailable final : public std::runtime_error {
+class DAGDA_EXPORT StorageUnavailable final : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -79,10 +80,10 @@ enum class Durability : uint8_t {
   /// that does not answer is waited on to the deadline, never longer.
   durable,
 };
-const char* durability_name(Durability) noexcept;
+DAGDA_EXPORT const char* durability_name(Durability) noexcept;
 
 enum class ReplicaState : uint8_t { acknowledged, pending, refused };
-const char* replica_state_name(ReplicaState) noexcept;
+DAGDA_EXPORT const char* replica_state_name(ReplicaState) noexcept;
 
 /// Why a deferred copy's barrier refused it for good: each one says put the object
 /// again (Macha's re-put set, distributed_store.cpp:734-737 at f0597a4). Typed, so a
@@ -99,7 +100,7 @@ enum class BarrierLoss : uint8_t {
 };
 
 /// One node of a write, by Dannan node id.
-struct ReplicaEvidence {
+struct DAGDA_EXPORT ReplicaEvidence {
   dannan::identity::NodeId node;               ///< The node.
   ReplicaState state = ReplicaState::pending;  ///< Where its copy stands.
   /// A member of the object's replication set; otherwise another node the
@@ -119,7 +120,7 @@ struct ReplicaEvidence {
 };
 
 /// A write's handle, outliving the call: status() and wait() read it.
-struct Ticket {
+struct DAGDA_EXPORT Ticket {
   uint64_t serial = 0;  ///< The write's number on this node; zero names none.
   /// Whether it names a write.
   bool valid() const noexcept { return serial != 0; }
@@ -129,7 +130,7 @@ struct Ticket {
 
 /// What a write did, on every node it concerns: the replication set's
 /// members first, in placement order, then the other nodes it reached.
-struct WriteEvidence {
+struct DAGDA_EXPORT WriteEvidence {
   ObjectId id{};  ///< The object written.
   /// The acknowledgement level the write was asked for (the stack's ack_level).
   Durability ack_level = Durability::replicated;
@@ -167,14 +168,14 @@ struct WriteEvidence {
 /// replica, this node included, checks through Identity::verify before it
 /// stores (the maintainer, 2026-11-04 evening; stack document, "Scope"). Nothing: this
 /// node, as a node principal, under the domain's name.
-struct WriteScope {
+struct DAGDA_EXPORT WriteScope {
   std::optional<dannan::contract::Principal> principal;  ///< Who the write is for; none, this node.
   std::string prefix;                                    ///< The prefix it is checked under; empty, the domain's name.
 };
 
 /// How a write is made: its acknowledgement level, deadline, class, cancellation, progress budget
 /// and scope.
-struct WriteOptions {
+struct DAGDA_EXPORT WriteOptions {
   /// When the write answers: the stack's acknowledgement standard (the maintainer, 2026-11-15),
   /// the setting named ack_level in every project.
   Durability ack_level = Durability::replicated;
@@ -214,7 +215,7 @@ inline constexpr dannan::sched::MemoryOwner object_payload_owner = static_cast<d
 /// frame, or the reader's class of the node's budget) until the last reader
 /// lets it go. A read leases an extent before it knows the size, and the buffer
 /// keeps a lease of its own capacity, so a buffer kept holds what its bytes take.
-struct ObjectBuffer {
+struct DAGDA_EXPORT ObjectBuffer {
   Bytes bytes;                                       ///< The object's plaintext.
   dannan::net::MemoryHold memory;                    ///< The reply frame's hold on the node's memory, when it came from a peer.
   dannan::sched::RetainedMemoryLedger::Lease lease;  ///< The reader's share of the node's retained-memory budget.
@@ -238,7 +239,7 @@ enum class ReadSource : uint8_t { none, local, cache, remote };
 enum class ReadEnd : uint8_t { served, not_found, cancelled, timed_out, unavailable };
 
 /// How a read is made: its class, deadline, stripe and cancellation.
-struct ReadOptions {
+struct DAGDA_EXPORT ReadOptions {
   dannan::sched::FrameType frame = dannan::sched::FrameType::foreground;  ///< The class its frames go in.
   /// One time across the local, cache and remote stages. Zero: none of its own, as
   /// Macha's: admission waits under the arbiter's window, and each peer's answer
@@ -251,7 +252,7 @@ struct ReadOptions {
 };
 
 /// What a read came to: the object, where it came from, and how the read ended.
-struct ReadResult {
+struct DAGDA_EXPORT ReadResult {
   ObjectData object;                     ///< The object; none unless served.
   ReadSource source = ReadSource::none;  ///< Where it came from.
   /// Which node's copy it is: this node's for local and cache.
@@ -264,7 +265,7 @@ struct ReadResult {
 /// for DATA `unheld` names, sorted, the objects no node present holds, and
 /// for CONTROL `held_here` says whether the local claim held. Otherwise `why`
 /// says what stopped it, and nothing is known to be claimed.
-struct RetainOutcome {
+struct DAGDA_EXPORT RetainOutcome {
   bool ran = false;              ///< It ran to its end.
   std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
   bool held_here = false;        ///< CONTROL: the local claim held.
@@ -273,14 +274,14 @@ struct RetainOutcome {
 
 /// What a CONTROL offer did: `held_by` counts the nodes that hold every object
 /// afterwards, the offering node included.
-struct ControlOffer {
+struct DAGDA_EXPORT ControlOffer {
   size_t held_by = 0;       ///< Nodes holding every object afterwards, the offering node included.
   size_t objects_sent = 0;  ///< Objects sent to peers.
   uint64_t bytes_sent = 0;  ///< Bytes sent to peers.
 };
 
 /// Macha's figures (config.hpp:602-640), with its defaults, and Dagda's.
-struct DistributedStoreOptions {
+struct DAGDA_EXPORT DistributedStoreOptions {
   /// The domain the store's objects belong to: its name is the prefix a
   /// write is checked under when the caller names none. Domain v1, Macha's,
   /// until the catalogue (step 4) hands a store its domain.
@@ -377,7 +378,7 @@ struct DistributedStoreOptions {
 /// What one repair step works from: the availability survey's lists, never a
 /// walk of the store or a probe of a peer (repair is diff only, the maintainer,
 /// 2026-11-04).
-struct RepairLists {
+struct DAGDA_EXPORT RepairLists {
   /// What is referenced, at its generation. Without one repair does nothing.
   std::shared_ptr<const contract::InventoryHorizon> inventory;
   /// What is referenced and this node lacks, sorted: what the pull considers.
@@ -397,7 +398,7 @@ struct RepairLists {
 /// What a repair step did (Macha's RepairResult). A step starts transfers and does not
 /// wait for them (the repair redesign, stage 4): what landed is reported by the step
 /// after it, or by a drain.
-struct RepairResult {
+struct DAGDA_EXPORT RepairResult {
   /// Object bytes that landed since the last step, either way.
   uint64_t bytes_transferred = 0;
   /// The offers' own bytes (offer_objects), which the credit pays for beside the
@@ -426,13 +427,13 @@ struct RepairResult {
 /// The bytes repair keeps in flight at once: the credit's burst (the repair redesign,
 /// stage 4), so no number of its own. One transfer always starts into an empty window,
 /// however large.
-struct RepairWindow {
+struct DAGDA_EXPORT RepairWindow {
   uint64_t bytes = 0;  ///< The window, in bytes.
 };
 
 /// Repair's progress and silent failures since start (Macha's
 /// RepairDiagnostics, without the pass's gates, which are the driver's).
-struct RepairDiagnostics {
+struct DAGDA_EXPORT RepairDiagnostics {
   /// Pull: an object this node should own that no peer would supply. Push:
   /// a listed local object that would not read back.
   uint64_t pull_unsourceable = 0;
@@ -503,7 +504,7 @@ struct RepairDiagnostics {
 /// on the network and the devices and must not run on one of the io
 /// context's threads; the asynchronous forms post their completion to the
 /// caller's executor, never inline. Thread-safe.
-class DistributedStore final : public ControlObjectSource {
+class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
  public:
   using WriteDone = std::function<void(WriteEvidence)>;   ///< A write's completion.
   using ReadDone = std::function<void(ReadResult)>;       ///< A read's completion.

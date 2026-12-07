@@ -14,6 +14,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/horizon.h"
+#include "dagda/export.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/sched/work.h"
 
@@ -27,7 +28,7 @@ namespace dagda::contract {
 // One answer for one purpose. The ids are in any order, with duplicates;
 // `views`, when the owner keeps counted tries (ledger::ReferenceCounts), are
 // held beside them. A batch's id is referenced CONTROL: Dagda adds it.
-struct Reachability {
+struct DAGDA_EXPORT Reachability {
   ReferencedSets::Views views;
   std::vector<ObjectId> data;
   std::vector<ObjectId> control;
@@ -58,7 +59,7 @@ struct Reachability {
 // the node's time source (the one the collector is given): an object touched
 // since then is kept too. An owner that stages nothing begins a new epoch at
 // every change of its state.
-struct ControlEpoch {
+struct DAGDA_EXPORT ControlEpoch {
   uint64_t sequence = 0;
   dannan::contract::TimePoint since{};
 };
@@ -67,14 +68,14 @@ struct ControlEpoch {
 // state: retirements to erase (stale ones, referenced again, and those whose
 // grace has run), retirements never stamped (stamp them now, a full grace
 // from here), and batches whose grace has run (drop them whole).
-struct GarbageCollection {
+struct DAGDA_EXPORT GarbageCollection {
   std::vector<Garbage> erase;
   std::vector<Garbage> stamp;
   std::vector<ObjectId> matured_batches;
 };
 
 // Every operation is called by the collector alone, on its thread.
-class ReachabilityProvider {
+class DAGDA_EXPORT ReachabilityProvider {
  public:
   virtual ~ReachabilityProvider() = default;
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::single_owner;

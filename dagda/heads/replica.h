@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/heads/codec.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/sealed_file.h"
@@ -33,7 +34,7 @@
 namespace dagda::heads {
 
 // A record with its decoded state, shared: a reader keeps it past any eviction.
-struct Materialization {
+struct DAGDA_EXPORT Materialization {
   Record record;
   State state;
   HeadFields fields;
@@ -41,7 +42,7 @@ struct Materialization {
   uint64_t resident_bytes = 0;
 };
 
-struct ReplicaDiagnostics {
+struct DAGDA_EXPORT ReplicaDiagnostics {
   uint64_t historical_requests = 0;
   uint64_t historical_reconstructions = 0;
   uint64_t historical_deltas_applied = 0;
@@ -88,7 +89,7 @@ struct ReplicaDiagnostics {
 //
 // Thread-safe. Lock order: the durable mutation mutex or the materialisation
 // mutex, then the replica's mutex. See the mutexes for what is held across what.
-struct ReplicaOptions {
+struct DAGDA_EXPORT ReplicaOptions {
   std::filesystem::path directory;
   // The domain's key, for content, and the node's own, for its standing.
   std::shared_ptr<const domain::StorageKey> content_key;
@@ -119,7 +120,7 @@ struct ReplicaOptions {
   std::function<std::unique_ptr<std::istream>(const std::filesystem::path&)> history_reader;
 };
 
-class Replica {
+class DAGDA_EXPORT Replica {
  public:
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
   // Replaying a tree-backed delta writes nodes and fetches what it reads.
