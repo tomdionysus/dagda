@@ -24,6 +24,8 @@ add_library(dagda SHARED
   heads/messages.cpp
   heads/record.cpp
   heads/register_map.cpp
+  heads/register_reachability.cpp
+  heads/register_spaces.cpp
   heads/replica.cpp
   heads/node_pack.cpp
   heads/retirement.cpp
@@ -52,6 +54,7 @@ add_library(dagda SHARED
   ledger/sealed_journal.cpp
   ledger/trie_diff.cpp
   ledger/trie_union.cpp
+  ledger/union_reachability.cpp
   ledger/unreferenced_since.cpp
   migrate/compare.cpp
   migrate/heads_metadata.cpp

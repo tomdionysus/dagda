@@ -15,12 +15,21 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <limits>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <variant>
+#include <vector>
 
+#include "dagda/context.h"
+#include "dagda/heads/register_reachability.h"
+#include "dagda/heads/space.h"
+#include "dagda/heads/spaces.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/reachability.h"
@@ -158,6 +167,227 @@ TEST(NodeMaintenance, TheDomainsGraceDecidesWhenAnUnreferencedObjectGoes) {
   EXPECT_FALSE(slow.data().has(slow_id));
   quick.dagda_node().unregister_reachability(domain::domain_v1);
   slow.dagda_node().unregister_reachability(domain::domain_v1);
+}
+
+// ---- Register spaces feed the collector -------------------------------------
+//
+// The maintainer's rulings: Dagda always runs the collector, and no hosted system runs its own;
+// the register spaces feed it through Dagda's own provider, which always runs, unioned with an
+// owner's when one is registered. With no owner, the DATA sweep removes only what was claimed
+// here and fully released, never an object this node never claimed.
+
+constexpr auto register_deadline = std::chrono::milliseconds(10000);
+
+store::Bytes bytes_of(std::string_view value) { return store::Bytes(value.begin(), value.end()); }
+
+// A register space opened through the contract, its head read once so it has a view.
+heads::SpaceId open_registers(ClusterNode& node, const std::string& name) {
+  const auto opened = node.api().registers().open(name, Context::Registers::defaults(), register_deadline);
+  EXPECT_TRUE(opened.opened) << opened.why;
+  EXPECT_TRUE(node.api().heads().read(opened.space, HeadRead::converged, register_deadline).finished);
+  return opened.space;
+}
+
+heads::Dot commit_refs(ClusterNode& node, const heads::SpaceId& space, const std::string& key, std::vector<store::ObjectId> refs) {
+  const auto evidence = node.api().registers().commit(space, {heads::RegisterOp::put(key, bytes_of("v"), std::move(refs))}, register_deadline);
+  EXPECT_TRUE(evidence.mutation.finished) << evidence.mutation.why;
+  EXPECT_TRUE(node.api().heads().read(space, HeadRead::converged, register_deadline).finished);
+  return evidence.mutation.outcome ? evidence.mutation.outcome->dot : heads::Dot{};
+}
+
+std::vector<store::ObjectId> sorted_ids(std::vector<store::ObjectId> ids) {
+  std::sort(ids.begin(), ids.end());
+  ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  return ids;
+}
+
+// Case 20's collector half (heads_register_map_test.cpp): the provider the register spaces
+// feed the collector through answers what the head names. An object superseded by a later
+// commit is no longer referenced, the one kept and its replacement are, the release clock
+// covers the commit that superseded it, and every node of the head's tree is referenced CONTROL.
+TEST(NodeMaintenance, TheRegisterSpacesAnswerWhatTheirHeadsName) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces());
+  EXPECT_EQ(provider.open_spaces(), 0u);
+  EXPECT_EQ(provider.generation(), 0u);
+  EXPECT_FALSE(provider.release_head());
+
+  const auto superseded = orphan(a, 30);
+  const auto kept = orphan(a, 31);
+  const auto replacement = orphan(a, 32);
+  const auto space = open_registers(a, "test/gc-registers");
+  EXPECT_EQ(provider.open_spaces(), 1u);
+  (void)commit_refs(a, space, "k", {superseded});
+  (void)commit_refs(a, space, "kept", {kept});
+  const auto dot = commit_refs(a, space, "k", {replacement});
+  ASSERT_TRUE(dot);
+
+  EXPECT_NE(provider.generation(), 0u);
+  EXPECT_EQ(provider.known_generation(), std::numeric_limits<uint64_t>::max()) << "no inventory yet";
+  const auto inventory = provider.inventory({});
+  EXPECT_TRUE(inventory.complete);
+  EXPECT_EQ(inventory.generation, provider.generation());
+  EXPECT_EQ(provider.known_generation(), inventory.generation);
+  EXPECT_EQ(sorted_ids(inventory.data), sorted_ids({kept, replacement}));
+  EXPECT_TRUE(inventory.garbage.empty());
+  EXPECT_TRUE(inventory.batches.empty());
+
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(opened, nullptr);
+  const auto view = opened->current();
+  ASSERT_TRUE(view);
+  const auto root = opened->fields(*view).root;
+  ASSERT_TRUE(root);
+  std::vector<store::ObjectId> nodes;
+  opened->spec().tree->collect_nodes(*root, *opened->reader(), nodes);
+  ASSERT_FALSE(nodes.empty());
+  const auto control = sorted_ids(inventory.control);
+  for (const auto& node : nodes) EXPECT_TRUE(std::binary_search(control.begin(), control.end(), node));
+
+  const auto head = provider.release_head();
+  ASSERT_TRUE(head);
+  EXPECT_EQ(provider.release_head(), head);
+  const auto release = provider.release(*head);
+  EXPECT_TRUE(release.complete);
+  EXPECT_EQ(release.head, *head);
+  EXPECT_EQ(sorted_ids(release.data), sorted_ids({kept, replacement}));
+  ASSERT_TRUE(release.clock.contains(dot.author));
+  EXPECT_GE(release.clock.at(dot.author), dot.sequence);
+  const auto release_control = sorted_ids(release.control);
+  for (const auto& node : nodes) EXPECT_TRUE(std::binary_search(release_control.begin(), release_control.end(), node));
+  contract::Hash256 unknown{};
+  unknown.bytes[0] = 0x77;
+  EXPECT_THROW(provider.release(unknown), std::invalid_argument);
+
+  // No CONTROL epoch, no retirements.
+  EXPECT_FALSE(provider.control_epoch());
+  bool removed = false;
+  EXPECT_FALSE(provider.within_control_epoch(1, [&] { removed = true; }));
+  EXPECT_FALSE(removed);
+
+  // A commit moves the generation, and the last inventory is behind it.
+  (void)commit_refs(a, space, "more", {});
+  EXPECT_NE(provider.generation(), inventory.generation);
+  EXPECT_EQ(provider.known_generation(), std::numeric_limits<uint64_t>::max());
+  a.stop();
+}
+
+// With no owner registered and a register space open, the node's own collector runs: an object
+// a register named and no longer names goes once the grace has run; the one still named stays;
+// one claimed by a commit still in flight stays; and an object this node never claimed stays,
+// whatever its age, since with no owner nothing says it is not an owner's.
+TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto x = orphan(a, 40);
+  const auto y = orphan(a, 41);
+  const auto z = orphan(a, 42);
+  const auto w = orphan(a, 43);
+  const auto space = open_registers(a, "test/gc-no-owner");
+  const auto first = commit_refs(a, space, "k", {x});
+  ASSERT_TRUE(first);
+  (void)commit_refs(a, space, "k", {y});
+  EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, x));
+
+  // A commit in flight: its dot reserved and its claim written, its head not yet committed.
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(opened, nullptr);
+  const auto view = opened->current();
+  ASSERT_TRUE(view);
+  const auto in_flight = opened->replica().reserve_mutation_dot(a.id(), opened->fields(*view).clock);
+  a.claims().retain(contract::RetentionClass::data, z, {in_flight.author, in_flight.sequence});
+
+  EXPECT_EQ(figure(a, "dagda.gc.register_spaces"), 1u);
+  // The first pass builds the inventory and uses it for nothing; the second releases what no
+  // register names and first sees it unreferenced.
+  const auto built = a.run_maintenance_once();
+  ASSERT_TRUE(built.gc) << built.gc_skipped;
+  EXPECT_TRUE(built.gc->rebuilt_inventory);
+  const auto swept = a.run_maintenance_once();
+  ASSERT_TRUE(swept.gc && swept.gc->data);
+  EXPECT_TRUE(swept.gc->data->permitted) << swept.gc->data->reason;
+  EXPECT_FALSE(a.claims().retained(contract::RetentionClass::data, x));
+  EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, y));
+  EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, z));
+  EXPECT_TRUE(a.data().has(x)) << "freed before the grace";
+  // The orphan grace is the longer of the domain's and the retry window (five minutes).
+  wall.advance(10min);
+  (void)a.run_maintenance_once();
+  wall.advance(10min);
+  (void)a.run_maintenance_once();
+  EXPECT_FALSE(a.data().has(x));
+  EXPECT_TRUE(a.data().has(y));
+  EXPECT_TRUE(a.data().has(z));
+  EXPECT_TRUE(a.data().has(w)) << "never claimed here, so not this node's to free with no owner";
+  EXPECT_GT(figure(a, "dagda.gc.reclaimed_bytes"), 0u);
+  EXPECT_EQ(text(a, "dagda.gc.data_gate"), "open");
+  wall.advance(24h * 60);
+  (void)a.run_maintenance_once();
+  (void)a.run_maintenance_once();
+  EXPECT_TRUE(a.data().has(w));
+  EXPECT_TRUE(a.data().has(y));
+  a.stop();
+}
+
+// With an owner registered, what the owner names and what a register names are both kept, an
+// orphan goes as it always has, and the nodes of the register space's tree stay, with their
+// claims.
+TEST(NodeMaintenance, AnOwnerAndTheRegisterSpacesAreBothKept) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto owned = orphan(a, 50);
+  const auto named = orphan(a, 51);
+  const auto loose = orphan(a, 52);
+  test::TestProvider owner;
+  refer_to_nothing(owner);
+  owner.answer.data = {owned};
+  owner.heads.begin()->second.data = {owned};
+  owner.epoch = contract::ControlEpoch{1, {}};
+  const auto space = open_registers(a, "test/gc-with-owner");
+  ASSERT_TRUE(commit_refs(a, space, "k", {named}));
+  a.dagda_node().register_reachability(domain::domain_v1, owner);
+
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(opened, nullptr);
+  const auto view = opened->current();
+  ASSERT_TRUE(view);
+  std::vector<store::ObjectId> nodes;
+  opened->spec().tree->collect_nodes(*opened->fields(*view).root, *opened->reader(), nodes);
+  ASSERT_FALSE(nodes.empty());
+
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto report = a.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+  }
+  wall.advance(10min);
+  (void)a.run_maintenance_once();
+  owner.epoch = contract::ControlEpoch{2, {}};
+  wall.advance(10min);
+  (void)a.run_maintenance_once();
+  (void)a.run_maintenance_once();
+  EXPECT_TRUE(a.data().has(owned));
+  EXPECT_TRUE(a.data().has(named));
+  EXPECT_FALSE(a.data().has(loose));
+  EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, named));
+  for (const auto& node : nodes) {
+    EXPECT_TRUE(a.control().has(node));
+    EXPECT_TRUE(a.claims().retained(contract::RetentionClass::control, node));
+  }
+  EXPECT_GT(owner.inventories, 0);
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+  a.stop();
 }
 
 // With maintenance on, the node's own thread runs GC and repair passes with

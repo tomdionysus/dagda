@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **Register spaces feed the collector.** With no owner's reachability provider registered, the node skipped
+  garbage collection, so an object a register had named and no longer named was never freed. Dagda now always runs
+  the collector, over its own provider for the register spaces open on the node, unioned with the owner's when one
+  is registered. With no owner, the DATA sweep frees only objects claimed here and fully released, and no CONTROL is
+  swept. Status gains `dagda.gc.register_spaces`.
+
 ## 0.8.0: CONTROL objects and claims reach the nodes that were away
 
 On Dannan 0.14.x. Contract version 8. The library's package is `libdagda0.8.0`.
