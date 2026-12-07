@@ -1,19 +1,18 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-07 (after the dependency audit). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-07 (wrap2 diagnosed, Dannan's audit answers). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 ## Resume here
 
 **In progress:**
-- **feature/wrap2, local only** (gated code head f7a9600; later commits CI, packaging, tools; 7ee4201's sanitizer
-  steps reverted by 0b16b81, to cherry-pick when Dannan's sanitized debs are on apt). **Its gate failed** (jupiter,
-  `sh build/pi-wrap2-d015.sh f7a9600 10.44.1.169`, against Dannan feature/crypto-ports 9ee1247 built from source,
-  log `/root/dagda-wrap2-d015.log`): 14 failures, 3 skips (the permission cases). 12 SimStore cases throw "not an
-  ES256 or Ed25519 public key" from Dannan's `CertificateAuthority::issue` (`identity/certificate.cpp:296`);
-  `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` (`store_distributed_store_test.cpp:138`) and
-  `Guides/Examples.EachRunsAndSucceeds/simulated`. Being diagnosed: whose fault (Dannan's a5c38b2 and c7c21c4 moved
-  its own tests to ML-DSA-65) decides who fixes. Future Pi gates on wrap2 set `DANNAN_PREFIX` until libdannan-dev
-  0.15.0 is on apt.
+- **feature/wrap2, local only** (code head 87ffa30 in `build/wt-wrap2`; 7ee4201's sanitizer steps reverted by
+  0b16b81, to cherry-pick when Dannan's sanitized debs are on apt). The gate on f7a9600 failed 14 cases, all Dagda's
+  own: the sim fixture made ML-DSA-65 custody keys but certified them through the legacy ES256
+  `CertificateAuthority::issue` (12 SimStore cases and the simulated example), and
+  `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` raced the prompt copy. 87ffa30 issues through
+  `Suite::certificates` (as Dannan's node tests do) and lets one prompt copy be in flight. Rerun queued behind
+  register-gc on saturn: `sh build/pi-wrap2-d015.sh 87ffa30 10.44.1.170`. Pi gates on wrap2 build Dannan
+  feature/crypto-ports from source until libdannan-dev 0.15.0 is on apt.
 - **feature/register-gc (local):** the agent's code is in (7da2970 tests, ab2d31e code, 56ed812 docs; TODO commits
   interleaved, develop's TODO wins at the squash). A Release build runs on saturn (`/root/dagda-regc`, claim held);
   then the suite, review, squash onto develop, tag 0.8.1 on the gate, debs on a Pi to tomcully-apt/incoming, and the
@@ -73,9 +72,9 @@ Last updated: 2026-12-07 (after the dependency audit). `COMPLETED.md` is the rec
   of the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
   `replica.h:109`, `collector.h:68`, `retention_ledger.h:25`, `data_work.h:141,284`, `durability_domain.h:62`,
   `local_store.h:209`, and fixtures); libdannan-asan-dev and libdannan-tsan-dev (`/opt/dannan/{asan,tsan}`) and
-  libsha1dc-dev, "the release after 0.15.0", arm64 only. Asked (audit, 2026-12-07): is that 0.15.x or 0.16.0 (if
-  0.16.0, Dagda's sanitized debs cannot come with 0.9.0), and does `find_package(OpenSSL)` move to 3.5 (it accepts
-  any 3 today). When the sanitized debs are on apt: cherry-pick 7ee4201.
+  libsha1dc-dev in Dannan 0.16.0, arm64 only (Dannan, 2026-12-07). When they are on apt: cherry-pick 7ee4201.
+  OpenSSL 3.5 is Dannan's floor from 5f3ee35 on crypto-ports (find_package, find_dependency, Depends); Dagda
+  inherits it and names none of its own.
 - The maintainer: deleting the stray `HEAD` branch on forge (the coordinator does it); the retirement contract shape,
   G1's design and G3's options when sent.
 - Lugh's D9 (P8.7) comes after Next's items.
@@ -94,7 +93,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **The pool's `seals`**: `store/storage_pool.cpp:1401-1419` sums every field but `seals`.
 - **Sanitized Dagda packages** (Macha; the maintainer's "Sanitized debs only", 2026-12-07; after the mission):
   libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, with the first Dagda on Dannan's sanitized
-  debs (0.9.0 only if they come in 0.15.x; asked), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
+  debs: Dagda's first release on Dannan 0.16.0, not 0.9.0 (Dannan, 2026-12-07; consumers told), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
 - **The durable AcceptorStore, in 0.11.0** (the first minor after the v20 cut; the coordinator, 2026-12-07):
   `dagda::agree::DurableStore`, shaped to Kvasir's and Ath's answers (`2026-12-01-acceptor-store.md`), tests first as
