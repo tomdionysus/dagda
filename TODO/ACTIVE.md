@@ -1,35 +1,27 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-07. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-07 (after the dependency audit). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 ## Resume here
 
 **In progress:**
-- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (wrap test), f7a9600 (the heads crash
-  cases derive the node-local key in the forked child), 97cd375 (develop merged), b2b40c6 (CI links an installed
-  Dannan; the deb's range 0.15), 31dc816 (the harness's Macha half retired); 7ee4201 (the sanitizer steps on Dannan's
-  sanitized debs) reverted by 0b16b81 under the maintainer's ruling, to cherry-pick once those debs are on apt. Its gate runs on jupiter on f7a9600 (claim held, 2 cores, `-j2`) as
-  `sh build/pi-wrap2-d015.sh f7a9600 10.44.1.169`; log `/root/dagda-wrap2-d015.log` there. Release the claim when it
-  ends. Later commits change CI, packaging and tools only, so the f7a9600 gate stands for the head. Future Pi gates
-  on wrap2 set `DANNAN_PREFIX` to a Dannan install until libdannan-dev 0.15.0 is in the apt repository.
-- **feature/register-gc (off develop, local):** an agent builds the register-space collector (Next 2) test first,
-  compiling and testing on a Pi under its own claims. Design: `heads::RegisterSpaces` (the registry lifted from
-  `Context::Registers`), `heads::RegisterReachability` (per-space sole-head digest, abstaining spaces, per-origin
-  minimum clock; skips registry entries `Spaces::find` does not return), `ledger::UnionReachability` (owner plus
-  spaces; `known_generation()` is UINT64_MAX while `generation()` differs from the last inventory's stamp). With no
-  owner, the DATA sweep removes only objects whose claims here were all released, never one never claimed here (a
-  repair or placement copy, or one a space not open here names). Superseded register trees go after the grace once an
-  owner is registered; `registers.md` says so. Do not edit that branch's files until the agent reports.
+- **feature/wrap2, local only** (gated code head f7a9600; later commits CI, packaging, tools; 7ee4201's sanitizer
+  steps reverted by 0b16b81, to cherry-pick when Dannan's sanitized debs are on apt). **Its gate failed** (jupiter,
+  `sh build/pi-wrap2-d015.sh f7a9600 10.44.1.169`, against Dannan feature/crypto-ports 9ee1247 built from source,
+  log `/root/dagda-wrap2-d015.log`): 14 failures, 3 skips (the permission cases). 12 SimStore cases throw "not an
+  ES256 or Ed25519 public key" from Dannan's `CertificateAuthority::issue` (`identity/certificate.cpp:296`);
+  `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` (`store_distributed_store_test.cpp:138`) and
+  `Guides/Examples.EachRunsAndSucceeds/simulated`. Being diagnosed: whose fault (Dannan's a5c38b2 and c7c21c4 moved
+  its own tests to ML-DSA-65) decides who fixes. Future Pi gates on wrap2 set `DANNAN_PREFIX` until libdannan-dev
+  0.15.0 is on apt.
+- **feature/register-gc (local):** the agent's code is in (7da2970 tests, ab2d31e code, 56ed812 docs; TODO commits
+  interleaved, develop's TODO wins at the squash). A Release build runs on saturn (`/root/dagda-regc`, claim held);
+  then the suite, review, squash onto develop, tag 0.8.1 on the gate, debs on a Pi to tomcully-apt/incoming, and the
+  notices of Next 2.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. **The register-space collector (live, tir-ml):** register refs reach no provider, so a node with no owner's
-   provider collects nothing (`Node::gc_pass_locked`, `node.cpp:773-789`, "gc_skipped"). A feature branch off
-   develop, test first: case 20's collector half (`heads_register_map_test.cpp:621`), a Context-only node freeing a
-   replaced checkpoint, and an in-flight claim (taken before the commit that names the object) surviving a pass
-   (Ilmarinen, Aonbharr). A provider over the register spaces' `RegisterMap::named_objects`, always run, unioned
-   with an owner's. Fix `docs/guide/registers.md:30-33` and `objects.md:33`. A patch release (0.8.1; the tag the
-   maintainer's), then merged into wrap2. Tell tir-ml, Lugh (its 0.8.0 links 0.8.1) and Ath (may pin it) when 0.8.1 is on apt (it pins 0.7.1 exact and moves straight
+2. **The register-space collector (0.8.1, in progress above)**, then merged into wrap2. Tell tir-ml, Lugh (its 0.8.0 links 0.8.1) and Ath (may pin it) when 0.8.1 is on apt (it pins 0.7.1 exact and moves straight
    to 0.8.1; its Dannan 0.15 move is with Dagda 0.9.0), Manannan (pins wrap2), Ilmarinen, Aonbharr.
    The study also settles whether a claim taken before its commit survives a later commit's clock. Then one shape
    for a **staged hold** (write to commit: durable, released on commit or drop, a per-session bound, expiring with a
@@ -44,7 +36,9 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; `README.md` says what ea
 3. When feature/wrap2 passes its gate: push it (origin, forge), send Manannan the hash (its root changes by Dannan's
    suite argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
 4. The rest of 0.9.0 (no 0.9.0 gate step before Dannan 0.15.0 is tagged, the coordinator 2026-12-07): the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
-   first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20 cut as the next minor, on
+   first); the WrapSigner on the node's ML-DSA-65 identity (Dannan's identity work landed on crypto-ports; waits
+   only on the 0.15.0 tag; the advert itself is unsigned, `wrap2.md`); the consumer registration
+   (`register_migration_consumer(name)`, `migration_done(name)`, `2026-12-06-layout-v20.md`). Then the v20 cut as the next minor, on
    Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store and re-sealing the
    ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at `migration_done()`, a
    post-cut node with no v1 key. Also in 0.9.0: the follower-lag fix
@@ -75,10 +69,13 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; `README.md` says what ea
    (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
 **Waiting on others:**
-- Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag; libdannan-asan-dev and libdannan-tsan-dev
-  (`/opt/dannan/{asan,tsan}`, suppressions at `share/dannan/tsan-suppressions.txt`), after the 0.15.0 mission, as is
-  libsha1dc-dev (a dependency of libdannan-dev then). When they are on apt: cherry-pick 7ee4201 (drops the
-  from-source route).
+- Dannan: 0.15.0's tag; step 4's Ports commit (the fake FileSystem the 3 permission cases move onto; the removal
+  of the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
+  `replica.h:109`, `collector.h:68`, `retention_ledger.h:25`, `data_work.h:141,284`, `durability_domain.h:62`,
+  `local_store.h:209`, and fixtures); libdannan-asan-dev and libdannan-tsan-dev (`/opt/dannan/{asan,tsan}`) and
+  libsha1dc-dev, "the release after 0.15.0", arm64 only. Asked (audit, 2026-12-07): is that 0.15.x or 0.16.0 (if
+  0.16.0, Dagda's sanitized debs cannot come with 0.9.0), and does `find_package(OpenSSL)` move to 3.5 (it accepts
+  any 3 today). When the sanitized debs are on apt: cherry-pick 7ee4201.
 - The maintainer: deleting the stray `HEAD` branch on forge (the coordinator does it); the retirement contract shape,
   G1's design and G3's options when sent.
 - Lugh's D9 (P8.7) comes after Next's items.
@@ -96,20 +93,21 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   scoped, authenticated peer with no bound before truncation. Low risk; a bound, test first.
 - **The pool's `seals`**: `store/storage_pool.cpp:1401-1419` sums every field but `seals`.
 - **Sanitized Dagda packages** (Macha; the maintainer's "Sanitized debs only", 2026-12-07; after the mission):
-  libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, from 0.9.0 (the first Dagda on Dannan
-  0.15), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
+  libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, with the first Dagda on Dannan's sanitized
+  debs (0.9.0 only if they come in 0.15.x; asked), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
 - **The durable AcceptorStore, in 0.11.0** (the first minor after the v20 cut; the coordinator, 2026-12-07):
   `dagda::agree::DurableStore`, shaped to Kvasir's and Ath's answers (`2026-12-01-acceptor-store.md`), tests first as
-  listed there. Kvasir, Ath and Lugh (P8.6) wait on it; all three told.
+  listed there; the design also says whether it implements `AcceptorStore::records()` (`agree/agreement.h`). Kvasir,
+  Ath and Lugh (P8.6) wait on it; all three told.
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
 - **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
   (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
   Dannan; config from YAML with `dannan::config` overrides; D-5 parallel head replication; D-2's interim; Dagda's
   public results as `Outcome<T>` in a minor of their own (the mapping is in `COMPLETED.md`, 2026-12-02); Space
   following Macha's short-file rules (b0b037c), test first; power-cut cases for `dagda-migrate`; the stack plan's
-  items (`2026-11-20-cluster-stack-placement.md`, "Dagda"); Dannan reuse not yet checked (`RetryPolicy::unbounded`,
-  durable directory syncs, `test::RecordingSink`, `encoding::hex`, fuzz targets, `test::SteppedTime`), each verified
+  items (`2026-11-20-cluster-stack-placement.md`, "Dagda"); Dannan reuse not yet checked (durable directory
+  syncs, `test::RecordingSink`, fuzz targets, `test::SteppedTime`), each verified
   against the code first; coverage gaps toward about 100% (0.6.0: 94.0% lines, 96.2% functions).
 - **Known, no mechanism found:** the heap abort in the opt-in delete stress case (no stress runs); one macOS TSan
   `mutex lock failed`; two clusters in four-reader local read throughput.
