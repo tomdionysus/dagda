@@ -179,7 +179,7 @@ Each still governs; reopened only by asking.
   an advert at 1024 bytes and the hybrid key is 1216; the handshake already proved the certificate.
 - **Every SHA-256 moves to SHA-384 as layout v20**, through Dannan's Hash port chosen in Node; Macha v18 reads stay
   SHA-256. Why: P0's 256-bit strength.
-- **v20 migrates in place:** prepare online in the last v19 minor (0.9.0), cut offline at Dannan 0.15.0's restart,
+- **v20 migrates in place:** prepare online in the last v19 minor (0.9.0), cut offline in the next minor (0.10.0) on Dannan 0.15.x,
   contract 9; hosted systems rewrite stored ids through `Objects::migrated_id` after the cut; nothing written in
   prepare; the map kept until each consumer's `migration_done()`. Why: Ilmarinen's live data, one rewrite.
 - **The cut re-keys the store** under `v2.derive("dagda/storage/2", 32)`; the node's root stops loading v1 at the
