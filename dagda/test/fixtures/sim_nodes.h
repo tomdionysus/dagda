@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +26,8 @@
 #include "dagda/node.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dannan/crypto/openssl/standard.h"
+#include "dannan/crypto/suite.h"
 #include "dannan/identity/argon2.h"
 #include "dannan/identity/certificate.h"
 #include "dannan/identity/key_custody.h"
@@ -300,11 +303,25 @@ class SimStore {
   struct Shared {
     Shared(dannan::test::sim::SimNodes& sim, Options given) : nodes(sim), options(std::move(given)) {}
 
-    // An authority valid from before the world's first wall time (NodeClock's epoch, less any
+    // The cluster's authority as dannan-ca keeps it: a key from the Suite's Signer, certificates
+    // through the Suite's Certificates, so a node key made under that Suite (ML-DSA-65) is one it
+    // can certify. Valid from before the world's first wall time (NodeClock's epoch, less any
     // skew a test gives), so its certificates are already valid in simulated time.
-    static dannan::identity::CertificateAuthority authority() {
-      return dannan::identity::CertificateAuthority::create("dagda sim cluster", 1'790'000'000'000ull - 3'600'000ull);
-    }
+    struct Authority {
+      explicit Authority(const dannan::crypto::Suite& of)
+          : suite(of),
+            key(of.identity.generate()),
+            cert(of.certificates.make_ca(of.identity, key, "dagda sim cluster", {1'790'000'000'000ull - 3'600'000ull, dannan::identity::default_ca_validity})) {
+      }
+      const dannan::identity::Certificate& certificate() const { return cert; }
+      dannan::identity::Certificate issue(const dannan::identity::NodeId& node, std::span<const uint8_t> public_key, uint64_t serial,
+                                          uint64_t now_unix_ms) const {
+        return suite.certificates.issue_node(suite.identity, key, cert, node, public_key, serial, {now_unix_ms, dannan::identity::default_node_validity});
+      }
+      const dannan::crypto::Suite& suite;
+      dannan::crypto::Secret key;
+      dannan::identity::Certificate cert;
+    };
     // A passphrase with light costs, as the in-process cluster's.
     static dannan::identity::KeySource custody_source() {
       return dannan::identity::KeySource::typed_passphrase(
@@ -397,14 +414,14 @@ class SimStore {
     Options options;
     // The thread that steps the world: the test's, which makes the fixture.
     const std::thread::id world_thread = std::this_thread::get_id();
-    dannan::identity::CertificateAuthority ca = authority();
+    // Custody is made under the identity algorithm SimNodes' own Suite signs with (Dannan's
+    // StandardSuite, ML-DSA-65), so its nodes open it; before the authority, which uses it.
+    dannan::crypto::openssl::StandardSuite identities;
+    Authority ca{identities.suite()};
     uint64_t serial = 0;
     std::vector<std::filesystem::path> paths;
     // The crypto ports every store is given; before the stores, so it outlives them.
     CryptoRoot crypto;
-    // Custody is made under the identity algorithm SimNodes' own Suite signs with (Dannan's
-    // StandardSuite, ML-DSA-65), so its nodes open it.
-    dannan::crypto::openssl::StandardSuite identities;
     std::vector<std::unique_ptr<dagda::Node>> stores;
   };
 
