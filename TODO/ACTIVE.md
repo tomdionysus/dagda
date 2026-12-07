@@ -6,48 +6,80 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; `README.md` says what ea
 
 **In progress:**
 - **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (wrap test), f7a9600 (the heads crash
-  cases derive the node-local key in the forked child), 97cd375 (develop merged: 0.8.0's version and CHANGELOG, no
-  code). Its gate runs on jupiter on f7a9600 (claim held, 2 cores, `-j2`), launched 2026-12-07 15:59Z as
-  `sh build/pi-wrap2-d015.sh f7a9600 10.44.1.169`, cold, against Dannan feature/crypto-ports with the pin lowered to
-  its 0.14.1 in the shipped copy; log `/root/dagda-wrap2-d015.log` there. Release the claim when it ends. The merge
-  changes only version metadata, so the f7a9600 gate stands for the branch head.
+  cases derive the node-local key in the forked child), 97cd375 (develop merged), b2b40c6 (CI links an installed
+  Dannan; the deb's range 0.15), 31dc816 (the harness's Macha half retired); 7ee4201 (the sanitizer steps on Dannan's
+  sanitized debs) reverted by 0b16b81 under the maintainer's ruling, to cherry-pick once those debs are on apt. Its gate runs on jupiter on f7a9600 (claim held, 2 cores, `-j2`) as
+  `sh build/pi-wrap2-d015.sh f7a9600 10.44.1.169`; log `/root/dagda-wrap2-d015.log` there. Release the claim when it
+  ends. Later commits change CI, packaging and tools only, so the f7a9600 gate stands for the head. Future Pi gates
+  on wrap2 set `DANNAN_PREFIX` to a Dannan install until libdannan-dev 0.15.0 is in the apt repository.
+- **feature/register-gc (off develop, local):** an agent builds the register-space collector (Next 2) test first,
+  compiling and testing on a Pi under its own claims. Design: `heads::RegisterSpaces` (the registry lifted from
+  `Context::Registers`), `heads::RegisterReachability` (per-space sole-head digest, abstaining spaces, per-origin
+  minimum clock; skips registry entries `Spaces::find` does not return), `ledger::UnionReachability` (owner plus
+  spaces; `known_generation()` is UINT64_MAX while `generation()` differs from the last inventory's stamp). With no
+  owner, the DATA sweep removes only objects whose claims here were all released, never one never claimed here (a
+  repair or placement copy, or one a space not open here names). Superseded register trees go after the grace once an
+  owner is registered; `registers.md` says so. Do not edit that branch's files until the agent reports.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. When feature/wrap2 passes its gate: push it (origin, forge), send Manannan the hash (its root changes by Dannan's
+2. **The register-space collector (live, tir-ml):** register refs reach no provider, so a node with no owner's
+   provider collects nothing (`Node::gc_pass_locked`, `node.cpp:773-789`, "gc_skipped"). A feature branch off
+   develop, test first: case 20's collector half (`heads_register_map_test.cpp:621`), a Context-only node freeing a
+   replaced checkpoint, and an in-flight claim (taken before the commit that names the object) surviving a pass
+   (Ilmarinen, Aonbharr). A provider over the register spaces' `RegisterMap::named_objects`, always run, unioned
+   with an owner's. Fix `docs/guide/registers.md:30-33` and `objects.md:33`. A patch release (0.8.1; the tag the
+   maintainer's), then merged into wrap2. Tell tir-ml when 0.8.1 is on apt (it pins 0.7.1 exact and moves straight
+   to 0.8.1; its Dannan 0.15 move is with Dagda 0.9.0), Manannan (pins wrap2), Ilmarinen, Aonbharr.
+   The study also settles whether a claim taken before its commit survives a later commit's clock. Then one shape
+   for a **staged hold** (write to commit: durable, released on commit or drop, a per-session bound, expiring with a
+   dead writer's lease, never freeing on a timeout of the owner's census; Ath's terms, its design 4.10), which Ath (stage pins, its decision 24), Aonbharr and Ilmarinen all need, to those three, then the
+   maintainer. Then the shape of moving Macha's owner pass (`Node::collector()`, automatic maintenance off) into Dagda's
+   maintenance goes to Macha; Macha changes nothing until then.
+   Two gaps to settle after it lands: with no owner, CONTROL is never swept (released register tree nodes pile up);
+   one behind or stalled space shuts every destructive gate on its node, the owner's included.
+3. When feature/wrap2 passes its gate: push it (origin, forge), send Manannan the hash (its root changes by Dannan's
    suite argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
-3. The rest of 0.9.0: the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
+4. The rest of 0.9.0 (no 0.9.0 gate step before Dannan 0.15.0 is tagged, the coordinator 2026-12-07): the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
    first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20 cut as the next minor, on
    Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store and re-sealing the
    ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at `migration_done()`, a
-   post-cut node with no v1 key.
-4. Node retirement (`2026-12-07-retire-and-edge.md`, the maintainer's answers 1 to 6): first the contract shape to
+   post-cut node with no v1 key. Also in 0.9.0: `DAGDA_BUILD_TOOLS` (default ON), so an instrumented build leaves
+   out or instruments the tools (Lugh's ask of 2026-11-20, confirmed to Lugh 2026-12-07). And the follower-lag fix
+   (Lugh's P8.5, slice 2's first step; `COMPLETED.md` "The follower's lag"): claims batched per round, a history push
+   told what the peer holds, accept as soon as the peer's history lands; after the prepare code, before the gate;
+   Lugh's bench runs once, at the 0.9.0 gate (the coordinator, 2026-12-07).
+5. Node retirement (`2026-12-07-retire-and-edge.md`, the maintainer's answers 1 to 6): first the contract shape to
    the maintainer (the report's types, the `check_retire` route, the step's API, the contract version); it can go
-   while 3 waits on Dannan. Built on his approval: the survey-fed signal, the remote check, the whole-node report
+   while 4 waits on Dannan. Built on his approval: the survey-fed signal, the remote check, the whole-node report
    (extents, heads' quorum without the node, registers, claims, leases), demotion into the cache, the collector's
    priority hint, the retire step.
-5. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.
-6. Aonbharr's asks (`../aonbharr/TODO/2026-12-06-requests.md`, "Dagda"): G6 (merge concurrent remote reads of one id,
-   `distributed_store.cpp:934-941`); G1+G2 (large objects as extent manifests, streamed writer, ranged reads; design
-   to the maintainer first; Ilmarinen's two requirements: refusal after the last byte, nothing claimed on refusal or
+6. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.
+7. Aonbharr's asks (after 0.11.0, the coordinator 2026-12-07; the release set when cut, then Tir ML, Ath and
+   Aonbharr told; `../aonbharr/TODO/2026-12-06-requests.md`, "Dagda"): G6 (merge concurrent remote reads of one id,
+   `distributed_store.cpp:934-941`); G1+G2 (large objects as extent manifests, streamed writer, ranged reads; Tir ML's needs fit inside Aonbharr's: whole
+   writes, reads whole or by tensor range, no resumable uploads; design to the maintainer first; Ilmarinen's two requirements: refusal after the last byte, nothing claimed on refusal or
    abandonment, never buffering the whole object; whether Macha's extents come through Ath to settle with Ath); G5
    (measure a million-entry register space, state a bound); G3 (cluster-decided `RegisterExpect`, options to the
    maintainer).
-7. Ath's collection point: the reachability provider's head and claim clock as a point Ath can trust for
-   collection. The port shape goes to Ath before building. Item 4's collector hint uses the same collector: settle
-   the two together.
-8. Ath's space reservation per domain (Ath, 2026-12-07; Ath decision 17, `../ath/docs/operations.md` D.9): reserve
+8. Ath's collection point: the reachability provider's head and claim clock as a point Ath can trust for
+   collection. The port shape goes to Ath before building. Item 5's collector hint uses the same collector: settle
+   the two together. Ath is told (2026-12-07) that providers are unioned and register-map refs keep a piece.
+9. Ath's space reservation per domain (Ath, 2026-12-07; Ath decision 17, `../ath/docs/operations.md` D.9): reserve
    bytes across the full replication set, all or nothing (ENOSPC otherwise); durable across restarts. Owned by the
    session until the fallocate commits, then by the file: a reservation id in the committed metadata, shrinking as
    pieces land, released on truncate, punch-hole or unlink; an uncommitted one dies with its session. Collected like
-   a piece, through the reachability provider (item 7). One hosted system's ask: find whether another needs it
+   a piece, through the reachability provider (item 8). One hosted system's ask: find whether another needs it
    (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
 **Waiting on others:**
-- Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag.
+- Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag; libdannan-asan-dev and libdannan-tsan-dev
+  (`/opt/dannan/{asan,tsan}`, suppressions at `share/dannan/tsan-suppressions.txt`), after the 0.15.0 mission, as is
+  libsha1dc-dev (a dependency of libdannan-dev then). When they are on apt: cherry-pick 7ee4201 (drops the
+  from-source route).
 - The maintainer: deleting the stray `HEAD` branch on forge (the coordinator does it); the retirement contract shape,
   G1's design and G3's options when sent.
-- Kvasir: answers for the durable AcceptorStore (`2026-12-01-acceptor-store.md`).
+- Lugh's D9 (P8.7) comes after Next's items.
 
 ## Open items
 
@@ -61,8 +93,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **Nanny audit item 11** (`2026-11-29-nanny-audit.md`): `heads/replica.cpp:1549-1551` stores orphan records from a
   scoped, authenticated peer with no bound before truncation. Low risk; a bound, test first.
 - **The pool's `seals`**: `store/storage_pool.cpp:1401-1419` sums every field but `seals`.
+- **Sanitized Dagda packages** (Macha; the maintainer's "Sanitized debs only", 2026-12-07; after the mission):
+  libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, from 0.9.0 (the first Dagda on Dannan
+  0.15), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
-- **The durable AcceptorStore** beside Dannan's `agree::MemoryStore`: waits on Kvasir.
+- **The durable AcceptorStore, in 0.11.0** (the first minor after the v20 cut; the coordinator, 2026-12-07):
+  `dagda::agree::DurableStore`, shaped to Kvasir's and Ath's answers (`2026-12-01-acceptor-store.md`), tests first as
+  listed there. Kvasir, Ath and Lugh (P8.6) wait on it; all three told.
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
 - **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
   (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
@@ -103,9 +140,23 @@ Each still governs; reopened only by asking.
 - **A test that races a backoff steps an injected clock, never a longer real wait.** Why: a cause fix, not a mask.
 - **Every push also goes to forge** (git.tomcully.com), `--all` and `--tags`, never force or `--mirror`. Why: the
   maintainer keeps a copy of every branch there.
-- **Commit and push as needed; tags, main and remote deletes are the maintainer's** (2026-11-30).
+- **Commit and push as needed; a minor or patch is tagged by Dagda when its full gate passes, the tag reported to the
+  coordinator and the debs staged to tomcully-apt/incoming; majors, main and remote deletes are the maintainer's**
+  (2026-11-30; tags confirmed directly by the maintainer, 2026-12-07). Why: releases waited on him for no reason.
 - **A feature is built only if two hosted systems need it; never reshape Dagda for one** (2026-11-20, 2026-11-30).
   Why: Dagda is general, with Macha, Lir and Lugh first class (2026-11-13).
+
+- **Dependencies are linked, never built from their sources** (the maintainer, 2026-12-07): installed packages
+  through `find_package`, pinned; no vendoring, FetchContent, ExternalProject or submodules; the stack's from the
+  tomcully apt repository or a sibling's prefix (`DANNAN_PREFIX`) when a pin is ahead of apt. Sanitizer builds use
+  sanitized debs only ("Sanitized debs only"): Dannan's and Dagda's; until they are on apt, the sanitizer steps
+  build the sibling from its tag, and switch when they land. The harness's Macha half, which built Macha's sources, is retired
+  (his ruling). Why: one copy of each project, the packages consumers really get.
+
+- **Cluster priority is Dannan, Ilmarinen, Dagda, Manannan; releases build arm64 only, with no hosted CI; Tir ML
+  holds 1 core a node** (the maintainer, relayed by the coordinator, 2026-12-07). Why: P0 leads, and the Pis are
+  the build machines. Release steps drop amd64 and build their debs on a Pi; finished debs are staged to
+  tomcully-apt/incoming.
 
 **P0 and layout v20**
 - **The node-local bridge (the maintainer, 2026-12-07):** on Dannan 0.15.0, 0.9.0 opens and writes its ledgers and
@@ -144,6 +195,10 @@ Each still governs; reopened only by asking.
   major.minor. Until then the exact-version SONAME stands. Why: as Dannan's (rule 4).
 
 **Store design**
+- **Dagda runs the GC always; no client of Dagda ever runs its own collector** (the maintainer, 2026-12-07, relayed
+  by tir-ml; passed to every session using Dagda). Register spaces feed the collector through Dagda's own provider
+  over their named objects, always run and unioned with an owner's (his ruling: "Space provider, unioned"). Why:
+  the register-map design meant refs to keep objects, and a hosted system with no provider collected nothing.
 - **Node retirement** (the maintainer, 2026-12-07; `2026-12-07-retire-and-edge.md`): hosting, serving and membership
   are separate roles, and retirement removes only canonical hosting. A node that stays behaves exactly as one that
   joined with `hosts_extents = false`, with no former-host state. Safe to retire means nothing here is canonical-only
