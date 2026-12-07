@@ -12,18 +12,18 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 - **P0 on `feature/wrap2`**, toward 0.9.0 on Dannan 0.15.0, the last v19 minor (designs `2026-12-06-wrap2.md`,
   `2026-12-06-layout-v20.md`). Landed: the hybrid wrap, `WrapSuite`, the advert by digest, the key fetch, cluster key
   v2 (domain v1's `StorageKey` from the root), the bridge WARN, v20 ids beside v19's (54d7f77).
-- **The ABI step, uncommitted in the tree:** `dagda/export.h` (`DAGDA_EXPORT`), hidden visibility in
-  `dagda/CMakeLists.txt`, 571 declarations annotated in 91 installed headers, `version.h.in` exported,
-  `tools/ci.sh` steps `exports` and `abi`, `tools/abi-suppressions.ini`. A Release build and suite with it is running
-  on saturn (log `/root/dagda-vis-release.log`; expect 1317 ran, the 3 permission cases passing unprivileged).
+- **The ABI step landed** (1bf2a54). The package side (`libdagda<major.minor>`, shlibs at the patch) is proven only
+  at 0.9.0's package run: this branch's Dannan is not in apt.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. The ABI step: `tools/exports.txt` from the built library's `nm -DC --defined-only`, the `exports` step run, the
-   CHANGELOG entry, then SONAME, package and CMake compatibility to major.minor (`SameMinorVersion`); commit. Tell
-   Dannan if its form does not fit.
+2. Adopt Dannan 0.15.0 (below), then send Manannan the commit hash (it moves its Dannan and Dagda pins together).
 3. The rest of 0.9.0: the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
-   first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20 cut as the next minor,
+   first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Adopting Dannan 0.15.0 (feature/crypto-ports
+   0b598e8): `Node(io, suite, config)` and `run_node_program(argc, argv, suite, spec, host)` take the root's
+   `StandardSuite` (es256 for certificates until Dannan's handshake v3, then ML-DSA-65); custody v2; node-local keys
+   now HKDF-SHA384, so whatever Dagda sealed under `derive_local` is opened under `derive_local_v1` (0.15.x only) and
+   re-sealed at adoption ("SHA-384, consumers re-seal", the maintainer). Then the v20 cut as the next minor,
    contract 9: formats and wire, `dagda-migrate --to-v20` re-keying as it re-ids, the root's v1 load ending at
    `migration_done()`, a post-cut node with no v1 key.
 4. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.

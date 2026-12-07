@@ -9,6 +9,14 @@ On the maintainer's order through the coordinator: 597 lines to 158. Kept: "Resu
 still governing with their reasons. Released versions (0.4.0 to 0.7.1), relay logs and the Macha cutover narrative
 deleted; their records are the entries below.
 
+## 2026-12-07: hidden symbols and the major.minor ABI (feature/wrap2 1bf2a54)
+
+Dannan's export form: `dagda/export.h`, 571 declarations in 91 installed headers plus `version.h.in`,
+`-fvisibility=hidden -fvisibility-inlines-hidden`; SONAME `libdagda.so.<major.minor>`, `SameMinorVersion`, package
+`libdagda<major.minor>` with shlibs at the patch; `tools/ci.sh exports` (`tools/exports.txt`) and `abi`
+(`tools/abi-suppressions.ini`). Saturn, Release with Macha's fixtures: 1317 ran, 1314 passed, the 3 permission cases
+passed unprivileged. Neptune, `exports`: 2029 symbols, none outside the list, SONAME `libdagda.so.0.7`.
+
 ## 2026-12-07: v20 ids beside v19's (feature/wrap2 54d7f77)
 
 Layout v20's ids computed beside v19's, SHA-384 through the root's Hash (`LayoutV20Ids.*`). Saturn, Release with
