@@ -3,6 +3,23 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-07: 0.8.0's matrix passed; ready to tag at develop e79e4b5
+
+On Dannan 0.14.x, contract 8. The matrix ran once, on develop c5919c8 and 3b26d71 (3b26d71 changes one test,
+`HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents`), Pi steps with Macha's fixtures
+(`DAGDA_MACHA_FIXTURES=/root/macha-fixtures`):
+- Release (jupiter): 1303 ran, 1300 passed, the 3 permission cases passed unprivileged;
+- ASan+UBSan (jupiter): 1303 ran, 1300 passed, the 3 passed unprivileged, no report;
+- TSan (jupiter): 1301 ran, 1298 passed, the 3 passed as nobody, the two lock-heavy cases 2 of 2, no warnings;
+- coverage (neptune): 1303 ran, 1300 passed, the 3 skipped by design; 94.0% of lines, 96.1% of functions;
+- tidy (neptune): 189 files, no findings; docs (neptune): Doxygen clean; check (local, c5919c8): clean;
+- package (neptune, a trixie container doing the deb workflow's steps, `build/deb-in-trixie.sh`, from 3b26d71):
+  Dannan 0.14.1 from the apt repository; build-deb's suite 1303 ran, 1232 passed, 71 skipped (68 need Macha's
+  fixtures, which never leave the Pis, and the 3 permission cases as root), none failed; lintian clean; the five
+  debs installed.
+Then e79e4b5, "0.8.0: the version, the CHANGELOG" (CMake, README, `libdagda0.8.0`, the CHANGELOG heading and the
+test fix's entry), not rebuilt: version strings only. The tag and main are the maintainer's.
+
 ## 2026-12-06: wrap/2's key fetch (feature/wrap2 eedb927)
 
 - A peer asks the node for the KEM key its `dagda.wrap` advert names (`get_wrap_key` 775, `wrap_key_reply` 776) over

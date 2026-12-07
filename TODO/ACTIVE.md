@@ -5,16 +5,9 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
 ## Resume here (2026-12-06)
 
 **In progress:**
-- **0.8.0's matrix, once**, on develop c5919c8 (contract 8, Dannan 0.14.0), Pi steps with Macha's fixtures
-  (`DAGDA_MACHA_FIXTURES=/root/macha-fixtures`; any skip beyond the 3 permission cases fails, and those 3 rerun as
-  nobody). Passed on jupiter: Release and ASan+UBSan (each 1303 ran, 1300 passed, the 3 passed unprivileged); TSan
-  (1301 ran, 1298 passed, the 3 passed as nobody, the two lock-heavy cases 2 of 2, no ThreadSanitizer warnings).
-  Coverage on neptune: 1303 ran, 1300 passed, the 3 skipped by design; 94.0% of lines, 96.1% of functions. Tidy on
-  neptune: 189 files, no findings. Docs on neptune: Doxygen, warnings as errors, clean. Check (header blocks and
-  clang-format) on a worktree at c5919c8: clean. Package: building in a trixie container on neptune from develop
-  3b26d71 (`build/deb-in-trixie.sh`, the deb workflow's steps; log `/root/dagda-080-package.log`). Then the
-  result to the coordinator, asking whether 0.8.0 is cut from develop 3b26d71 (the test-only flake fix to
-  `HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents`). The tag is the maintainer's.
+- **0.8.0 is ready to tag** at develop e79e4b5 ("0.8.0: the version, the CHANGELOG": the version, CHANGELOG,
+  README and `libdagda0.8.0`, on 3b26d71). Its matrix passed (`COMPLETED.md`, 2026-12-07); the tag and main are the
+  maintainer's, asked through the coordinator.
 - **P0, wrap/2** on `feature/wrap2` (pushed at 04a817e; design `TODO/2026-12-06-wrap2.md`), against Dannan
   `feature/crypto-ports`. Committed: the hybrid wrap, `domain::WrapSuite`, `test::CryptoRoot`, the advert by digest,
   the key fetch (eedb927); the cluster key v2 change (6d73852: domain v1's `StorageKey` made by the root from the
@@ -50,12 +43,12 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   jupiter): SimStore 22.6 s directly; 182 tests of 1303 take 355 s of 461 s, of which about 60 s is the migration's
   real disk work, and the rest sits on the cluster fixture's real-time threads (an upper bound, not measured).
 
-**Next, in order:** (1) any live fault from Ilmarinen; (2) 0.8.0's matrix; (3) wrap/2 to 0.9.0 as above;
-(4) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the hybrid KEM and the fetch);
-(5) "Next" below.
+**Next, in order:** (1) any live fault from Ilmarinen; (2) wrap/2 to 0.9.0 as above;
+(3) the lease-bound secret for Manannan (`TODO/2026-12-01-lease-secret.md`, on the hybrid KEM and the fetch);
+(4) "Next" below.
 
-**Waiting on others:** Ilmarinen, the forge token file (`/Users/tom/.claude/git.tomcully.com/dagda.token`; until it
-exists nothing is pushed to `forge`); Dannan, identity step 2; the maintainer, under
+**Waiting on others:** Dannan, identity step 2; the maintainer, the stray `HEAD` branch on forge (made by a refspec of
+mine, 2026-12-07; remote deletes are the maintainer's); the maintainer, under
 "Waiting on the maintainer".
 
 **Open:** the pool's `seals` (`dagda/store/storage_pool.cpp:1401-1419` sums every field but `seals`); the SimStore
