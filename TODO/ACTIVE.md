@@ -8,9 +8,11 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 - **0.8.0 published** (`COMPLETED.md` 2026-12-07); consumers told.
 - **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted), 410ea00 (wrap test), f7a9600 (the heads crash
   cases' node-local key derived in the child: the cause of the 3 failures, `COMPLETED.md`). Not pushed until its
-  gate passes. Queued for 2 cores on any Pi (Tir ML keeps 2 per node; `-j2`); then
-  `sh build/pi-wrap2-d015.sh f7a9600 <host>` cold, against Dannan feature/crypto-ports with the pin lowered to its
-  0.14.1 in the shipped copy.
+  gate passes. The gate runs on jupiter (claim held, 2 cores, `-j2`), launched 2026-12-07 15:59Z as
+  `sh build/pi-wrap2-d015.sh f7a9600 10.44.1.169`, cold, against Dannan feature/crypto-ports with the pin lowered to
+  its 0.14.1 in the shipped copy; log `/root/dagda-wrap2-d015.log` there. Release the claim when it ends.
+- The coordinator's fork check is answered: no production path forks after secure memory is live (Dannan's
+  supervise uses posix_spawn).
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
@@ -40,7 +42,7 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 
 **Waiting on others:**
 - Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag.
-- The maintainer: signing 0.8.0's release debs once staged; deleting the stray `HEAD` branch on forge (the coordinator
+- The maintainer: deleting the stray `HEAD` branch on forge (the coordinator
   does it); G1's design and G3's options when sent.
 - Kvasir: answers for the durable AcceptorStore (`2026-12-01-acceptor-store.md`).
 
