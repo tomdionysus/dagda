@@ -78,8 +78,8 @@ it to Dannan's node, and hands Dagda's node the ports its key wrap uses from the
 #include "dannan/crypto/openssl/standard.h"
 
 namespace crypto = dannan::crypto;
-// X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384; ES256 identities until Dannan's handshake v3.
-crypto::openssl::StandardSuite standard(crypto::algorithm::es256);
+// X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384, ML-DSA-65 identities.
+crypto::openssl::StandardSuite standard;
 const auto& suite = standard.suite();
 dannan::Node dannan_node(io, suite, config);
 const dagda::domain::WrapSuite wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
