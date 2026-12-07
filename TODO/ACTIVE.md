@@ -4,18 +4,21 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 
 ## Resume here
 
-**In progress:**
-- **0.8.0 tagged** (the coordinator, e79e4b5, main fast-forwarded). Release debs from the tag: build in a trixie
-  container on a Pi from a clean checkout of 0.8.0, stage for the maintainer to sign, tell the coordinator.
-- **P0 on `feature/wrap2`**, toward 0.9.0 on Dannan 0.15.0, the last v19 minor (designs `2026-12-06-wrap2.md`,
-  `2026-12-06-layout-v20.md`). Landed: the hybrid wrap, `WrapSuite`, the advert by digest, the key fetch, cluster key
-  v2, the bridge WARN, v20 ids beside v19's, the ABI step (1bf2a54), Dannan 0.15.0 adopted (17477ff, local, not
-  pushed). 17477ff's Release gate runs on saturn against Dannan feature/crypto-ports with Macha's fixtures (log
-  `/root/dagda-wrap2-d015.log`, script `build/pi-wrap2-d015.sh`).
+**PAUSED** (the maintainer, through the coordinator, 2026-12-07): no new work until he says resume. No claims
+held, no waits, nothing running. Where each thread stopped:
+- **0.8.0's release debs: built, not staged.** Tag 0.8.0 (e79e4b5); `deb/0.8.0` pushed at the tag; hosted run
+  47735231682 succeeded, both arches (Dannan 0.14.1, 1232 passed each, lintian in the build). The ten debs are
+  downloaded to `build/deb-0.8.0/deb-{arm64,x86-64}/`. On resume: copy them to
+  `../tomcully-apt/incoming/dagda/0.8.0/`, run `release.sh -n`, tell the coordinator they are staged to sign.
+- **feature/wrap2, local only:** 17477ff (Dannan 0.15.0 adopted) and 410ea00 (the wrap test's node case had called
+  `root.dannan()` on its own Root; it takes a `test::CryptoRoot`). Neither pushed: no gate has passed. The gate's
+  first run failed at configure (Dannan's feature/crypto-ports still says 0.14.1; `build/pi-wrap2-d015.sh` now
+  lowers the pin in the shipped copy only), its second at that compile error; the third, a `ninja -k 0` on saturn's
+  tree, was stopped for the pause. On resume: `sh build/pi-wrap2-d015.sh 410ea00 <host>` after a claim, then item 2.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. When 17477ff passes: push feature/wrap2 (origin, forge), send Manannan the hash (its root changes by Dannan's suite
+2. When feature/wrap2 (410ea00) passes: push feature/wrap2 (origin, forge), send Manannan the hash (its root changes by Dannan's suite
    argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
 3. The rest of 0.9.0: the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
    first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20
