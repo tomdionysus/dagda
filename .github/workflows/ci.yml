@@ -8,8 +8,8 @@
 # check; the release build and the whole suite on x86-64 and on arm64, as a Pi
 # builds it; ASan and UBSan; TSan under clang. Dannan is linked as installed, the
 # libdannan-dev that debian/control admits from the stack's apt repository
-# (tools/install-dannan.sh), and for a sanitizer step the package built with
-# that sanitizer. The gates of record run on the Pi cluster.
+# (tools/install-dannan.sh); the sanitizer steps alone build it from the pinned
+# tag, under their sanitizer. The gates of record run on the Pi cluster.
 name: CI
 
 # Push to develop and main only (a feature branch's gate runs on the Pis), and never for notes
@@ -97,10 +97,6 @@ jobs:
 
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-
-      # The Dannan built with the step's sanitizer, which every library it links must carry.
-      - name: Install Dannan
-        run: tools/install-dannan.sh libdannan-${{ matrix.step }}-dev
 
       - name: ${{ matrix.step }}
         run: tools/ci.sh ${{ matrix.step }}
