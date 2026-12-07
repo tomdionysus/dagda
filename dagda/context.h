@@ -27,6 +27,7 @@
 #include "dagda/export.h"
 #include "dagda/heads/caught_up.h"
 #include "dagda/heads/register_map.h"
+#include "dagda/heads/register_spaces.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/lease/keeper.h"
@@ -854,12 +855,12 @@ class DAGDA_EXPORT Context {
 
    private:
     friend class Context;
-    explicit Registers(Node& node) : _node(node) {}
+    Registers(Node& node, heads::RegisterSpaces& spaces) : _node(node), _spaces(spaces) {}
     // The map `space` was opened with here, or none with `why` saying so.
     std::shared_ptr<const heads::RegisterMap> map_of(const heads::SpaceId& space, std::string& why) const;
     Node& _node;
-    mutable std::mutex _maps_mutex;
-    std::map<heads::SpaceId, std::shared_ptr<const heads::RegisterMap>> _maps;
+    // The node's register spaces and their maps, which its collector reads too.
+    heads::RegisterSpaces& _spaces;
   };
 
   /// A write's ticket, after the write has returned: status() waits on
@@ -1005,8 +1006,9 @@ class DAGDA_EXPORT Context {
     Node& _node;
   };
 
-  /// Made by the node, for the node's life. `node` must outlive the Context.
-  explicit Context(Node& node);
+  /// Made by the node, for the node's life, over the node's register spaces. `node` and
+  /// `register_spaces` must outlive the Context.
+  Context(Node& node, heads::RegisterSpaces& register_spaces);
   /// Not copyable: there is one per node.
   Context(const Context&) = delete;
   /// Not copyable: there is one per node.

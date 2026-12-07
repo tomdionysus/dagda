@@ -543,7 +543,7 @@ void Node::open() {
   _membership = std::make_unique<lease::RosterMembership>(_context.nodes(), _context.time().source());
   _keeper = std::make_unique<lease::LeaseKeeper>(*_membership, _context.time().source(), *_options.wall, _options.leases);
   if (_spaces) _head_lease_records = std::make_unique<lease::HeadLeaseRecords>(*_spaces, _context.time());
-  _api = std::make_unique<Context>(*this);
+  _api = std::make_unique<Context>(*this, _register_spaces);
 
   _status = std::make_shared<StatusTimer>();
   {
@@ -561,6 +561,13 @@ void Node::open() {
         std::make_unique<ledger::UnreferencedSince>(_options.state / "retention" / "unreferenced-control.bin", _node_local, _context.logger("dagda.gc"));
     _local_cpu.emplace(_options.maintenance.cpu);
     _gates = std::make_unique<MaintenanceGates>(_options.repair.foreground_quiet);
+    _register_reachability = std::make_unique<heads::RegisterReachability>(_register_spaces, _spaces.get());
+    _reachability = std::make_unique<ledger::UnionReachability>(*_register_reachability);
+    {
+      dannan::contract::Lock providers(_providers_mutex);
+      const auto owner = _providers.find(_options.domain.id);
+      if (owner != _providers.end()) _reachability->set_owner(owner->second);
+    }
     // The scrub's next campaign: kept across a restart, and from a date
     // Macha's maintenance left. A schedule that cannot be read starts afresh;
     // one past a whole interval from now is damage, capped so the scrub is not
@@ -613,8 +620,10 @@ void Node::stop() {
   }
   {
     dannan::contract::Lock lock(_maintenance_mutex);
+    // The collector, then what it reads, before the spaces stop.
     _collector.reset();
-    _collector_provider = nullptr;
+    _reachability.reset();
+    _register_reachability.reset();
     if (_data_sightings || _control_sightings) step("stop maintenance");
     _data_sightings.reset();
     _control_sightings.reset();
@@ -691,10 +700,10 @@ void Node::arm_status() {
 
 void Node::register_reachability(const domain::DomainId& domain, contract::ReachabilityProvider& provider) {
   if (domain != _options.domain.id) throw std::invalid_argument("this node does not hold domain " + domain::to_string(domain));
-  // After a pass in progress; the collector is made again for this provider.
+  // After a pass in progress; the collector is made again over the union with this owner.
   dannan::contract::Lock maintenance(_maintenance_mutex);
   _collector.reset();
-  _collector_provider = nullptr;
+  if (_reachability) _reachability->set_owner(&provider);
   dannan::contract::Lock lock(_providers_mutex);
   _providers[domain] = &provider;
 }
@@ -702,7 +711,7 @@ void Node::register_reachability(const domain::DomainId& domain, contract::Reach
 void Node::unregister_reachability(const domain::DomainId& domain) {
   dannan::contract::Lock maintenance(_maintenance_mutex);
   _collector.reset();
-  _collector_provider = nullptr;
+  if (_reachability && domain == _options.domain.id) _reachability->set_owner(nullptr);
   dannan::contract::Lock lock(_providers_mutex);
   _providers.erase(domain);
 }
@@ -713,25 +722,31 @@ contract::ReachabilityProvider* Node::registered_provider() const {
   return found == _providers.end() ? nullptr : found->second;
 }
 
-void Node::ensure_collector_locked(contract::ReachabilityProvider& provider) {
-  if (_collector && _collector_provider == &provider) return;
+bool Node::reachability_present_locked() const { return _reachability && (_reachability->has_owner() || _register_reachability->open_spaces() > 0); }
+
+void Node::ensure_collector_locked() {
+  if (_collector) return;
   ledger::CollectorOptions options;
   static_cast<ledger::CollectorBudgets&>(options) = _options.maintenance.collector;
   options.garbage_grace = _options.garbage_grace;
+  // With no owner, nothing says an object this node never claimed is not an owner's yet to
+  // come: only what was claimed here and is now released goes.
+  if (!_reachability->has_owner())
+    options.data_sweepable = [claims = _claims.get()](const store::ObjectId& id) {
+      const auto state = claims->claims(contract::RetentionClass::data, id);
+      return !state.removed.empty() && state.adds.empty();
+    };
   _collector = std::make_unique<ledger::Collector>(
-      *_ledger, provider, *_data, *_control, *_data_sightings, *_control_sightings, options,
+      *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
       ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id()}, _cache.get(),
       _options.maintenance.trace);
-  _collector_provider = &provider;
 }
 
 ledger::Collector* Node::collector() {
   if (_options.maintenance.automatic) throw std::logic_error("the node's maintenance thread owns its collector: an owner's pass needs automatic off");
   dannan::contract::Lock maintenance(_maintenance_mutex);
-  if (!_repair) return nullptr;
-  auto* provider = registered_provider();
-  if (!provider) return nullptr;
-  ensure_collector_locked(*provider);
+  if (!_repair || !reachability_present_locked()) return nullptr;
+  ensure_collector_locked();
   return _collector.get();
 }
 
@@ -747,9 +762,8 @@ ledger::UnreferencedSince& Node::control_sightings() {
 
 bool Node::publish_inventory() {
   dannan::contract::Lock maintenance(_maintenance_mutex);
-  auto* provider = registered_provider();
-  if (!provider) return false;
-  ledger::NodeHorizonBuilder builder(*provider, _context.logger("dagda.horizon"));
+  if (!reachability_present_locked()) return false;
+  ledger::NodeHorizonBuilder builder(*_reachability, _context.logger("dagda.horizon"));
   _ledger->publish(builder.inventory());
   return true;
 }
@@ -771,15 +785,13 @@ bool Node::higher_class_active() const {
 }
 
 bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_token stop, bool metadata_dirty) {
-  auto* provider = registered_provider();
   const auto note = [&](const std::function<void(GcFigures&)>& change) {
     dannan::contract::Lock lock(_gc_figures_mutex);
     change(_gc_figures);
   };
-  if (!provider) {
-    // Nothing destructive without the owner's word on what is referenced.
+  if (!reachability_present_locked()) {
+    // Nothing destructive without an owner's or a register space's word on what is referenced.
     _collector.reset();
-    _collector_provider = nullptr;
     report.gc_skipped = "no reachability provider registered for domain " + domain::to_string(_options.domain.id) + ": the collector removes nothing";
     note([&](GcFigures& figures) {
       ++figures.skipped;
@@ -787,7 +799,7 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
     });
     return true;
   }
-  ensure_collector_locked(*provider);
+  ensure_collector_locked();
   const bool busy = !forced && higher_class_active();
   // The loop's gates (Macha's): garbage waits for metadata to converge, the sweep for
   // the quiet window. A forced pass is due whatever the activity and the window, but
@@ -1296,8 +1308,8 @@ void Node::maintenance_loop(std::stop_token stop) {
         // pass that sees it move, whether or not the collector's sweep is due (Macha's
         // maintenance.cpp:611-627 at f0597a4): a new reference must not wait out the
         // collector's rest. Held back while metadata is not ready for it, never the first.
-        if (auto* provider = registered_provider()) {
-          ensure_collector_locked(*provider);
+        if (reachability_present_locked()) {
+          ensure_collector_locked();
           try {
             const auto step = _collector->inventory_step(
                 [&stop] {
@@ -1393,8 +1405,8 @@ void Node::stop_maintenance() {
 //   history_entries_submitted, history_peak_in_flight; announcements; convergence.events_received,
 //   .runs_scheduled, .runs_completed, .requested_epoch, .completed_epoch,
 //   .latest_generation, .scheduled;
-//   gc.provider, gc.grace_ms, gc.passes, gc.skipped
-//   (no provider), gc.failures (the provider could not answer),
+//   gc.provider (an owner's), gc.register_spaces (open here), gc.grace_ms, gc.passes, gc.skipped
+//   (neither present), gc.failures (the provider could not answer),
 //   gc.inventories, gc.released_data, gc.released_control,
 //   gc.removed_control, gc.examined, gc.reclaimed_bytes, gc.pruned, gc.state
 //   (what the last pass came to, in words), gc.data_gate (open, or why
@@ -1547,6 +1559,8 @@ void Node::publish_status() {
     dannan::contract::Lock lock(_providers_mutex);
     provider = _providers.contains(_options.domain.id);
   }
+  // The register spaces opened here, which feed the collector with or without an owner.
+  const auto register_spaces = _register_spaces.snapshot().size();
   GcFigures gc;
   LocalFigures local;
   {
@@ -1570,6 +1584,7 @@ void Node::publish_status() {
   put("maintenance.heads_repaired", u64(local.heads_repaired));
   put("maintenance.history_truncations", u64(local.history_truncations));
   put("gc.provider", provider);
+  put("gc.register_spaces", u64(register_spaces));
   put("gc.grace_ms", u64(static_cast<uint64_t>(_options.garbage_grace.count())));
   put("gc.passes", u64(gc.passes));
   put("gc.skipped", u64(gc.skipped));
@@ -1581,7 +1596,7 @@ void Node::publish_status() {
   put("gc.examined", u64(gc.examined));
   put("gc.reclaimed_bytes", u64(gc.reclaimed_bytes));
   put("gc.pruned", u64(gc.pruned));
-  put("gc.state", provider || gc.state != "not yet run"
+  put("gc.state", provider || register_spaces || gc.state != "not yet run"
                       ? gc.state
                       : "no reachability provider registered for domain " + domain::to_string(_options.domain.id) + ": the collector removes nothing");
   put("gc.data_gate", gc.data_gate);

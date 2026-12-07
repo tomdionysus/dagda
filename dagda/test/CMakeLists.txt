@@ -65,6 +65,7 @@ add_executable(dagda_tests
   ledger_sealed_journal_test.cpp
   ledger_trie_diff_test.cpp
   ledger_trie_union_test.cpp
+  ledger_union_reachability_test.cpp
   ledger_unreferenced_since_test.cpp
   migrate_compare_test.cpp
   migrate_crash_test.cpp

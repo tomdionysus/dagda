@@ -55,6 +55,10 @@ struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
   // A test's seam: told as a CONTROL object is about to go, past every check.
   std::function<void(const store::ObjectId&)> before_control_removal;
+  // When set, the DATA sweep removes only an object it answers true for, past
+  // every other check: with no owner's provider, the node removes only what was
+  // claimed here and fully released, never an object it never claimed.
+  std::function<bool(const store::ObjectId&)> data_sweepable;
 };
 
 // What the collector runs on, each one per node and injected.

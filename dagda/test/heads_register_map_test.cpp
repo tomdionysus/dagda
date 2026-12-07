@@ -616,8 +616,8 @@ TEST(HeadsRegisterMap, ChangedListsWhatACommitOrAFoldChangedWithBothSides) {
 }
 
 // 20. An object named by a register, superseded on another node and folded, is no longer named
-// by the head, and one still named is. (The collector's half: the head's named objects are what
-// the space's reachability answers; the provider is not wired in this draft.)
+// by the head, and one still named is. (The collector's half, on a node, the head's named objects
+// answered by the register spaces' provider: NodeMaintenance.TheRegisterSpacesAnswerWhatTheirHeadsName.)
 TEST(HeadsRegisterMap, AnObjectNoRegisterNamesIsNoLongerReachable) {
   Bench bench;
   auto a = bench.node(1);

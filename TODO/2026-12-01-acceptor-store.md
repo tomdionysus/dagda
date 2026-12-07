@@ -1,6 +1,7 @@
 # The durable acceptor store: design
 
-Status: proposed, 2026-12-01, for Kvasir before it is built (ACTIVE.md, "After 0.5.0"). The maintainer's constraint
+Status: agreed for 0.11.0 (the coordinator, 2026-12-07); Kvasir's answers folded in 2026-12-07 (below), the shape revised to them;
+tests first. Users: Kvasir, Ath, Lugh (P8.6). The maintainer's constraint
 of 2026-12-01 holds here too: very efficient, no busy waits.
 
 ## What it is
@@ -37,10 +38,17 @@ frame's AAD (the v19 rule), as the head replica's own journal is (`heads/sealed_
   bound). `load` without values and every ballot check answer from memory with no read.
 - **Values read on demand.** `load` with values and `value` read the bytes from where the index says, applying a
   delta chain from its whole base. Small values (proposed: up to 4 KiB) stay in memory, so most reads touch no file.
-- **Checkpoints.** Past a journal bound (proposed: 8 MiB or 4096 frames, the replica's own pattern), the writer
-  thread writes a checkpoint of every slot's whole state, values folded, syncs it, renames it into place, and starts
-  an empty journal. Only then are the old files removed. A crash at any point leaves either the old pair or the new
-  one.
+- **Segments, not whole checkpoints** (revised for Kvasir's figures: about 100 ranges a node, values to 4 MiB, so a
+  checkpoint of every value each 8 MiB of journal would rewrite hundreds of MiB per few MiB of change). The journal is
+  a run of sealed segment files (proposed 64 MiB each). The writer thread, when the oldest segment's live fraction
+  falls under a half, copies only its still-live records to the head and removes it, after the copy is synced. The
+  index's own state (ballots, summaries, locations) is written as a small index snapshot with each removal, so open
+  reads the snapshot and replays the segments after it. Work is in proportion to change, never to the whole state.
+- **Delta chains are folded by the store** at 64 links or 1 MiB of deltas for a name: the writer applies the chain and
+  appends the whole value as a record, superseding the links. Kvasir's own fold sends a whole value and empties the
+  chain anyway; no reader ever walks more than the bound.
+- **Frames carry whole values to 16 MiB** (Kvasir's refusal bound) plus their record; a larger value is refused at
+  `keep` with nothing kept.
 - **Open.** Read the checkpoint, replay the journal frame by frame; a torn or unauthenticated tail is truncated, an
   authenticated frame this version cannot read refuses the open (0.5.1's rule for journals). A store that opened its
   files whole is `ready()` at once. Missing or unreadable files, with the node's marker saying the store existed,
@@ -52,7 +60,10 @@ frame's AAD (the v19 rule), as the head replica's own journal is (`heads/sealed_
 - A load without values, and every ballot comparison: memory only.
 - A value read: memory for small values; otherwise one positioned read per delta-chain link, bounded by the checkpoint
   that folds chains.
-- Nothing polls; the writer sleeps until a keep is queued or a checkpoint is due by size.
+- Nothing polls; the writer sleeps until a keep is queued or a segment is due for compaction by size.
+- Kvasir's peak (about 5,000 keeps a second a node, batched by its 10 to 20 ms group commit): one sync per batch,
+  so the sync rate is the batch rate, not the keep rate. The index is per name and compact (ballots, summary,
+  location; no value bytes past the small bound) for tens of thousands of names a space.
 
 ## Questions for Kvasir
 
@@ -85,3 +96,24 @@ values lie past the 4 KiB small-value bound: reads of them touch the file, and d
 grow long (the checkpoint does it; a per-name chain bound may be needed as well). How Ath's claims and reachability
 work (a domain per filesystem with Ath as provider, register-map refs, or providers unioned) waits on the
 maintainer's ruling.
+
+## Kvasir's answers (2026-12-07)
+
+Kvasir keeps each range as one name in its rows space: the fold position (the manifest itself is in its head space
+under `manifest/<range>`), the unfolded tail of decided batches since the last fold, and the dedup window of applied
+commit ids. Each change is one proposer batch as a delta. Figures are its design bounds, enforced on its side:
+
+1. **Sizes.** A value normally under 4 MiB, never over 16 MiB (Kvasir refuses writes until its fold lands); typical a
+   few KiB to a few hundred KiB. Deltas 1 to 64 KiB, capped at 1 MiB; a larger write set goes into Dagda objects at
+   persisted first and the delta names them. Kvasir's fold sends a whole value; chains are at most a few hundred
+   links, usually tens. Fold at a bound (64 links or 1 MiB) on the store's side; Kvasir does not depend on chains.
+2. **Rate.** At most 50 to 100 batches a second a busy range, plus promises on a takeover; up to about 100 active
+   ranges a node: about 5,000 keeps a second a node, nearly all batched. Group commit required. 256 slots is fine;
+   hundreds to tens of thousands of names a space a node.
+3. **`value(since)`:** no; whole values only.
+4. **Placement:** one store per space under the state directory, named by the space; no space needs its own device.
+   One space for rows, perhaps a second for the range map.
+
+Kvasir also needs `ready()`/`caught_up()` before a replica votes, and the sync before `done` (its replicated level).
+Both are in the contract above. So: no `value(since)`; segments with compaction replace whole checkpoints; the store
+folds chains at 64 links or 1 MiB; frames to 16 MiB plus the record. Kvasir, Ath and Lugh need it, so it qualifies.

@@ -32,6 +32,21 @@ a register claims the objects it names, and the space tells the collector which 
 current head names, so an object is freed once no register names it any more. The owner
 tracks nothing.
 
+Dagda always runs the collector, and no hosted system runs its own. The register spaces open on
+a node feed it through the node's own reachability provider, whether or not the node owner has
+registered one; with an owner, the collector keeps what either names. What a register names
+stays, with the nodes of the space's tree; while a space holds more than one head, what each
+names stays and no claim its authors wrote is released. With no owner registered, the DATA
+sweep frees only an object claimed on this node whose claims are all released, never one this
+node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
+has superseded go once the grace has run, so a read of an old head (`get_at`) may find its
+nodes gone. A node starts with no register spaces after a restart: until its hosts open them
+again, it frees nothing on their account.
+
+A host must not use the same identity both as an `ExternalIdentity` author and as the origin of
+a claim it makes directly: the space's release clock covers its authors' claims, and a direct
+claim under the same origin would be released with them.
+
 The space records its options in every head (`heads::RegisterForm`: the stamp kind, the
 tombstone policy and whether a tombstone wins). A node that opens the space with other
 options is refused, saying what the head records and what it was opened with, so two nodes
