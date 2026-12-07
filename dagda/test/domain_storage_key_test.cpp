@@ -20,9 +20,12 @@
 
 #include "dagda/domain/storage_key.h"
 #include "dagda/test/fixtures/crypto.h"
+#include "dannan/crypto/openssl/standard.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/crypto.h"
+#include "dannan/identity/key_custody.h"
+#include "dannan/test/fixtures/custody_v1.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::domain {
@@ -99,6 +102,30 @@ TEST(DomainStorageKey, TrailingLineEndsAreNotPartOfTheKey) {
   const auto bare = test::storage_key_v1(written(bare_dir, "dagda known-answer cluster key"));
   const auto crlf = test::storage_key_v1(written(crlf_dir, "dagda known-answer cluster key\n\r\n"));
   EXPECT_EQ(hex(bare.bytes()), hex(crlf.bytes()));
+}
+
+// The node-local bridge (TODO/ACTIVE.md, Decisions): 0.14 derived a node's node-local key as
+// HKDF-SHA256(seal root, no salt, node_local_label, 32), and the ledgers on its disks are
+// sealed under that. Dannan 0.15.0's custody upgrade keeps the seal root, so the key Dagda
+// derives from the upgraded custody through the root's v1 Kdf is the same 32 bytes, computed
+// here from the seal root directly; the custody's own (HKDF-SHA384) derivation is another key.
+TEST(DomainStorageKey, TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge) {
+  dannan::test::TempDir dir;
+  const dannan::crypto::openssl::StandardSuite crypto(dannan::crypto::algorithm::es256);
+  const auto seal_root = dannan::identity::Secret::random(32);
+  const std::string phrase = "node";
+  const dannan::identity::Secret passphrase(std::span(reinterpret_cast<const uint8_t*>(phrase.data()), phrase.size()));
+  dannan::test::write_v1(dir.path(), seal_root, nullptr, &passphrase);
+  const auto source =
+      dannan::identity::KeySource::typed_passphrase([&] { return dannan::identity::Secret(passphrase.reveal()); }, dannan::identity::Argon2Costs{1024, 1, 1});
+  const dannan::crypto::openssl::EvpAead aead(dannan::crypto::algorithm::aes_256_gcm);
+  const auto custody = dannan::identity::KeyCustody::upgrade(dir.path(), source, crypto.suite(), {crypto.suite().kdf_v1, aead});
+
+  const auto label = std::span(reinterpret_cast<const uint8_t*>(node_local_label.data()), node_local_label.size());
+  const auto expected = dannan::identity::hkdf_sha256_secret(seal_root.reveal(), {}, label);
+  const auto bridge = StorageKey::derive_node_local(custody, crypto.suite().kdf_v1);
+  EXPECT_EQ(hex(bridge.bytes()), hex(expected.reveal()));
+  EXPECT_NE(hex(bridge.bytes()), hex(custody.derive(node_local_label).reveal()));
 }
 
 TEST(DomainStorageKey, IsThirtyTwoBytesOrRefused) {

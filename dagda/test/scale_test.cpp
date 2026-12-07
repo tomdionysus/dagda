@@ -257,7 +257,7 @@ TEST(Scale, DISABLED_ManifestsOfMachasCounts) {
   options.node = v18.node;
   options.metadata = std::make_shared<test::v18::FilledMetadata>();
   started = Clock::now();
-  const auto before = migrate::write_manifest(manifests / "before", v18.state, v18.file_key(), v18.custody(), options);
+  const auto before = migrate::write_manifest(manifests / "before", v18.state, v18.file_key(), v18.node_local(), options);
   bench("manifest.before", ms_since(started), before.items);
   std::cout << "BENCH name=manifest.size bytes=" << before.manifest_bytes << " items=" << before.items
             << " bytes_per_item=" << before.manifest_bytes / before.items << std::endl;
@@ -268,7 +268,7 @@ TEST(Scale, DISABLED_ManifestsOfMachasCounts) {
   EXPECT_EQ(report.loose_unreadable + report.pack_records_unreadable, 0u);
 
   started = Clock::now();
-  const auto after = migrate::write_manifest(manifests / "after", v18.state, v18.file_key(), v18.custody(), options);
+  const auto after = migrate::write_manifest(manifests / "after", v18.state, v18.file_key(), v18.node_local(), options);
   bench("manifest.after", ms_since(started), after.items);
   EXPECT_EQ(after.items, before.items);
 
@@ -280,7 +280,7 @@ TEST(Scale, DISABLED_ManifestsOfMachasCounts) {
 
   // One object out of a million, and it is named.
   std::filesystem::remove(store::local_format::loose_path(v18.backend / "objects", held[held.size() / 2]));
-  (void)migrate::write_manifest(manifests / "damaged", v18.state, v18.file_key(), v18.custody(), options);
+  (void)migrate::write_manifest(manifests / "damaged", v18.state, v18.file_key(), v18.node_local(), options);
   const auto named = migrate::compare_manifests(manifests / "before", manifests / "damaged");
   EXPECT_FALSE(named.passed());
   EXPECT_EQ(named.difference_count, 1u) << named.summary();

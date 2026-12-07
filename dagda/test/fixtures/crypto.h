@@ -14,27 +14,33 @@
 #include "dagda/domain/wrap.h"
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
+#include "dannan/crypto/openssl/standard.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/storage/file_system.h"
 
 namespace dagda::test {
 
-// The tests' composition root for the crypto ports: the algorithms the stack's root picks
-// (X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384), on the system's entropy. The identity
-// verifier is Ed25519 until Dannan's identity moves onto the Suite (its step 2). Not copyable:
-// the suite refers into it. Thread-safe as the adapters are.
+// The tests' composition root for the crypto ports, as a binary's root makes it: Dannan's
+// StandardSuite (X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384), with ES256 identities
+// until Dannan's handshake v3 (then ML-DSA-65), given to Dannan's node, and the wrap suite
+// lent from the same adapters. Not copyable: both suites refer into it. Thread-safe as the
+// adapters are.
 struct CryptoRoot {
-  dannan::crypto::openssl::SystemEntropy entropy;
-  dannan::crypto::openssl::EvpKem kem{dannan::crypto::algorithm::x25519_ml_kem_768, entropy};
-  dannan::crypto::openssl::EvpHkdf kdf{dannan::crypto::algorithm::sha384};
-  dannan::crypto::openssl::EvpAead aead{dannan::crypto::algorithm::aes_256_gcm};
-  dannan::crypto::openssl::EvpVerifier verifier{dannan::crypto::algorithm::ed25519};
-  dannan::crypto::openssl::EvpHash hash{dannan::crypto::algorithm::sha384};
+  dannan::crypto::openssl::StandardSuite standard{dannan::crypto::algorithm::es256};
+  dannan::crypto::Entropy& entropy = standard.suite().entropy;
+  const dannan::crypto::Kem& kem = standard.suite().exchange;
+  const dannan::crypto::Kdf& kdf = standard.suite().kdf;
+  const dannan::crypto::Aead& aead = standard.suite().frames;
+  const dannan::crypto::Verifier& verifier = standard.suite().verifier;
+  const dannan::crypto::Hash& hash = standard.suite().hash;
   domain::WrapSuite suite{kem, kdf, aead, entropy, verifier, hash};
 
   CryptoRoot() = default;
   CryptoRoot(const CryptoRoot&) = delete;
   CryptoRoot& operator=(const CryptoRoot&) = delete;
+
+  // What Dannan's node and custody take.
+  const dannan::crypto::Suite& dannan() const noexcept { return standard.suite(); }
 };
 
 // The cluster key file at `path` as a root loads it for Dannan: version 2 (SHA-384, HKDF-SHA384).

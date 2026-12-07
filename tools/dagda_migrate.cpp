@@ -62,6 +62,7 @@
 #include "dagda/version.h"
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
+#include "dannan/crypto/openssl/standard.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/key_custody.h"
 #include "dannan/identity/node_identity.h"
@@ -204,7 +205,11 @@ int main(int argc, char** argv) {
                                                        std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
                                                        dannan::identity::cluster_key_v1);
     const auto cluster = std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
-    const auto custody = dannan::identity::KeyCustody::open(node_state, key_source(arguments));
+    // The node-local key from custody (v2, opened under Dannan's suite): the bridge, HKDF-SHA256
+    // through the suite's kdf_v1, which the ledgers are sealed under until the v20 cut.
+    const dannan::crypto::openssl::StandardSuite crypto(dannan::crypto::algorithm::es256);
+    const auto node_local = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_node_local(
+        dannan::identity::KeyCustody::open(node_state, key_source(arguments), crypto.suite()), crypto.suite().kdf_v1));
     dagda::migrate::MigrationOptions options;
     if (arguments.options.contains("control")) options.control = arguments.options.at("control");
     if (arguments.options.contains("cache")) options.cache = arguments.options.at("cache");
@@ -236,14 +241,14 @@ int main(int argc, char** argv) {
           for (;;) ::pause();
         };
       }
-      const auto summary = dagda::migrate::write_manifest(arguments.options.at("write-manifest"), state, cluster, custody, pass);
+      const auto summary = dagda::migrate::write_manifest(arguments.options.at("write-manifest"), state, cluster, node_local, pass);
       std::cout << summary.summary();
       return 0;
     }
     options.say = say_line;
     std::vector<std::filesystem::path> backends(arguments.backends.begin(), arguments.backends.end());
-    const auto report = arguments.reverse ? dagda::migrate::migrate_state_back(state, backends, cluster, custody, options)
-                                          : dagda::migrate::migrate_state(state, backends, cluster, custody, options);
+    const auto report = arguments.reverse ? dagda::migrate::migrate_state_back(state, backends, cluster, node_local, options)
+                                          : dagda::migrate::migrate_state(state, backends, cluster, node_local, options);
     (void)report;
     return 0;
   } catch (const std::invalid_argument& error) {
