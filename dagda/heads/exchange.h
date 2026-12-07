@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "dagda/contract/in_flight.h"
+#include "dagda/export.h"
 #include "dagda/heads/caught_up.h"
 #include "dagda/heads/convergence_demand.h"
 #include "dagda/heads/messages.h"
@@ -45,7 +46,7 @@ namespace dagda::heads {
 
 /// What a node's head spaces exchange under: Macha's config at 9a08846 by default, the
 /// names beside each its keys, so a facade fills them (second cutover 8c.2, 8c.3).
-struct ExchangeOptions {
+struct DAGDA_EXPORT ExchangeOptions {
   /// The message numbers the exchange's calls go out under.
   message::Numbers numbers;
   /// A pristine node with bootstrap peers configured: it never holds genesis as authority
@@ -116,17 +117,18 @@ struct ExchangeOptions {
 
 /// `replicas`, local first, then by measured latency, then the rest in their given order:
 /// the order a publish asks them in (H4).
-std::vector<dannan::membership::NodeRecord> order_commit_replicas(std::vector<dannan::membership::NodeRecord> replicas, const NodeId& local,
-                                                                  const std::function<std::optional<std::chrono::milliseconds>(const NodeId&)>& latency);
+DAGDA_EXPORT std::vector<dannan::membership::NodeRecord> order_commit_replicas(
+    std::vector<dannan::membership::NodeRecord> replicas, const NodeId& local,
+    const std::function<std::optional<std::chrono::milliseconds>(const NodeId&)>& latency);
 
 /// Whether a space's head may be written here now. Every known node is capable, and any
 /// node may accept a mutation alone.
 enum class Availability : uint8_t { unavailable, read_only, writable };
 /// The availability's name, as Status shows it.
-const char* availability_name(Availability availability) noexcept;
+DAGDA_EXPORT const char* availability_name(Availability availability) noexcept;
 
 /// Macha's MetadataClusterStatus: what Status shows. Refreshed by the repair owner.
-struct ExchangeStatus {
+struct DAGDA_EXPORT ExchangeStatus {
   uint64_t generation = 0;                                ///< The head's generation as last observed.
   uint64_t observed_unix_ms = 0;                          ///< When it was observed, in Unix milliseconds.
   uint32_t replicas = 0;                                  ///< The nodes that hold the space.
@@ -140,14 +142,14 @@ struct ExchangeStatus {
 };
 
 /// What history transfers have done since start.
-struct TransferDiagnostics {
+struct DAGDA_EXPORT TransferDiagnostics {
   uint64_t transfers = 0;          ///< History transfers made.
   uint64_t entries_submitted = 0;  ///< History entries sent in them.
   uint64_t peak_in_flight = 0;     ///< The most entries in flight at once.
 };
 
 /// What the fold of several heads has done since start.
-struct ReconcileDiagnostics {
+struct DAGDA_EXPORT ReconcileDiagnostics {
   uint64_t merges = 0;                ///< Merges made.
   uint64_t conflicts_created = 0;     ///< Conflicts a merge recorded.
   uint64_t conflicts_superseded = 0;  ///< Conflicts a later merge superseded.
@@ -155,13 +157,13 @@ struct ReconcileDiagnostics {
 };
 
 /// One peer's refusal, as it said it: the scope check's words and generation.
-struct PeerRefusal {
+struct DAGDA_EXPORT PeerRefusal {
   NodeId peer{};    ///< The peer that refused.
   std::string why;  ///< Its words.
 };
 
 /// A commit as a publish left it: who holds it, who accepted it, who refused and why.
-struct PublishedCommit {
+struct DAGDA_EXPORT PublishedCommit {
   Record record;                     ///< The commit.
   Acceptance acceptance;             ///< Its acceptance here.
   std::vector<NodeId> stored_on;     ///< The nodes that stored it.
@@ -170,7 +172,7 @@ struct PublishedCommit {
 };
 
 /// What one turn of metadata repair did.
-struct RepairTurn {
+struct DAGDA_EXPORT RepairTurn {
   /// Demand stands, or stands again.
   bool dirty = false;
   /// It got as far as a run.
@@ -197,7 +199,7 @@ struct RepairTurn {
 /// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
 /// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
 /// a publish, as Macha's does (the plan's D6), and the reconciliation's, across a merge's.
-class Exchange {
+class DAGDA_EXPORT Exchange {
  public:
   /// Thread-safe, but for repair_turn()'s one owner.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;

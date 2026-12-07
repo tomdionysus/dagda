@@ -100,9 +100,11 @@ target_link_libraries(dagda
   PUBLIC dannan::dannan
   PRIVATE dagda_warnings
 )
-# The SONAME is the whole version, as Dannan's: no release promises another's
-# ABI yet, so a host built against one refuses to load another.
-set_target_properties(dagda PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION} EXPORT_NAME dagda)
+# The SONAME is major.minor, as Dannan's: a minor's patches keep its ABI (tools/ci.sh abi checks
+# each against the minor's last tag), and only a new minor changes it. Symbols are hidden but for
+# those marked DAGDA_EXPORT (dagda/export.h; tools/ci.sh exports checks the list).
+set_target_properties(dagda PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR} EXPORT_NAME dagda
+                                       CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
 
 # The in-process cluster (Cluster, ClusterNode, stepped time, heads on), a store on each
 # of Dannan's simulated nodes (SimStore, sim_nodes.h) and the neutral owner, for Lugh's and Lir's multi-node tests, so they keep no fixture of
@@ -131,6 +133,6 @@ install(FILES ${PROJECT_BINARY_DIR}/generated/dagda/version.h DESTINATION ${CMAK
 install(EXPORT dagdaTargets NAMESPACE dagda:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dagda)
 configure_package_config_file(${PROJECT_SOURCE_DIR}/cmake/dagdaConfig.cmake.in ${PROJECT_BINARY_DIR}/dagdaConfig.cmake
                               INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dagda)
-# As the SONAME: only the exact version is compatible until a release promises an ABI.
-write_basic_package_version_file(${PROJECT_BINARY_DIR}/dagdaConfigVersion.cmake COMPATIBILITY ExactVersion)
+# As the SONAME: any patch of the same minor, at least the one asked for.
+write_basic_package_version_file(${PROJECT_BINARY_DIR}/dagdaConfigVersion.cmake COMPATIBILITY SameMinorVersion)
 install(FILES ${PROJECT_BINARY_DIR}/dagdaConfig.cmake ${PROJECT_BINARY_DIR}/dagdaConfigVersion.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dagda)

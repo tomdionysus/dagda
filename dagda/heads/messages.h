@@ -12,6 +12,7 @@
 #include <span>
 #include <string>
 
+#include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/sealed_file.h"
 #include "dannan/context.h"
@@ -34,7 +35,7 @@ using dannan::net::MessageType;
 // Dagda's own, from `first`, in the order below. An owner replaces any of them. The
 // reply to the two puts, the accept and has_history_entry is the store's bool_reply,
 // which they share.
-struct Numbers {
+struct DAGDA_EXPORT Numbers {
   static constexpr uint16_t first = 784;
 
   // Change a replica, in arrival order per peer.
@@ -61,24 +62,24 @@ struct Numbers {
 // Registers each type's wire rules (not their handlers) on `routes`. Before the node
 // starts: Dannan refuses registration after. Throws as Routes::add does, so a number
 // already taken refuses the node.
-void register_types(dannan::Routes& routes, const Numbers& numbers);
+DAGDA_EXPORT void register_types(dannan::Routes& routes, const Numbers& numbers);
 
 // get_history_entry, get_history_record, has_history_entry: the hash.
-Bytes encode_hash(const Hash256& hash);
-Hash256 decode_hash(std::span<const uint8_t> payload);
+DAGDA_EXPORT Bytes encode_hash(const Hash256& hash);
+DAGDA_EXPORT Hash256 decode_hash(std::span<const uint8_t> payload);
 
 // notice: the generation.
-Bytes encode_notice(uint64_t generation);
-uint64_t decode_notice(std::span<const uint8_t> payload);
+DAGDA_EXPORT Bytes encode_notice(uint64_t generation);
+DAGDA_EXPORT uint64_t decode_notice(std::span<const uint8_t> payload);
 
 // identity_reply: the generation, then the hash.
-Bytes encode_identity(const HeadIdentity& identity);
-HeadIdentity decode_identity(std::span<const uint8_t> payload);
+DAGDA_EXPORT Bytes encode_identity(const HeadIdentity& identity);
+DAGDA_EXPORT HeadIdentity decode_identity(std::span<const uint8_t> payload);
 
 // A space other than the one an owner's peers expect adds its id after the form, so
 // the first space's payloads carry no byte more than the owner's decoders allow; its
 // decoders call finish(), and a space id never goes to them.
-Bytes with_space(Bytes payload, const std::optional<SpaceId>& space);
+DAGDA_EXPORT Bytes with_space(Bytes payload, const std::optional<SpaceId>& space);
 // A form's bytes and the id after them. What `decode` refuses whole is taken to end in
 // a space id, and refused in turn if the rest is not the form. `Decode` returns the
 // form and throws DecodeError for anything else, trailing bytes included.
@@ -100,6 +101,6 @@ auto addressed(std::span<const uint8_t> payload, const Decode& decode) {
   return Addressed{decode(payload.first(split)), space};
 }
 // A request with no form of its own: nothing, or the id. Throws DecodeError otherwise.
-std::optional<SpaceId> space_of_empty(std::span<const uint8_t> payload);
+DAGDA_EXPORT std::optional<SpaceId> space_of_empty(std::span<const uint8_t> payload);
 
 }  // namespace dagda::heads::message

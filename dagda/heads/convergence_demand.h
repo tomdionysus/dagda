@@ -11,14 +11,16 @@
 #include <cstdint>
 #include <optional>
 
+#include "dagda/export.h"
+
 namespace dagda::heads {
 
-struct ConvergenceDemandSnapshot {
+struct DAGDA_EXPORT ConvergenceDemandSnapshot {
   uint64_t epoch = 0;
   uint64_t generation = 0;
 };
 
-struct ConvergenceDemandDiagnostics {
+struct DAGDA_EXPORT ConvergenceDemandDiagnostics {
   uint64_t events_received = 0;
   uint64_t runs_scheduled = 0;
   uint64_t runs_completed = 0;
@@ -32,7 +34,7 @@ struct ConvergenceDemandDiagnostics {
 // (service/convergence_demand.hpp). Every event that matters advances the epoch, a
 // same-generation sibling or a topology transition included. Generations are a
 // diagnostic high-water mark, not the demand's identity. Waits on nothing.
-class ConvergenceDemand {
+class DAGDA_EXPORT ConvergenceDemand {
  public:
   // Whether this event scheduled a run: none was scheduled yet.
   bool request(uint64_t generation) noexcept {

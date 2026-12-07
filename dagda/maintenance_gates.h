@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 
+#include "dagda/export.h"
 #include "dagda/ledger/collector.h"
 #include "dannan/contract/time_source.h"
 
@@ -21,7 +22,7 @@ namespace dagda {
 // long, that any node event, any move of a space's committed generation (:347-362) and
 // the pass that rebuilt the inventory (:649-652: "never consumed destructively in the
 // pass that built it") start again. Owned by the maintenance thread; not thread-safe.
-class MaintenanceGates {
+class DAGDA_EXPORT MaintenanceGates {
  public:
   explicit MaintenanceGates(std::chrono::milliseconds quiet) : _quiet(quiet) {}
 

@@ -15,6 +15,7 @@
 #include <optional>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/membership/node_record.h"
@@ -26,7 +27,7 @@ enum class ReplicaWorkClass : uint8_t {
   speculative,
 };
 
-struct ReplicaTransferStats {
+struct DAGDA_EXPORT ReplicaTransferStats {
   size_t foreground_in_flight = 0;
   size_t speculative_in_flight = 0;
   double ewma_transfer_ms = 0;
@@ -42,7 +43,7 @@ struct ReplicaTransferStats {
 // Dannan's measured CONTROL round trip when the caller gives one (Macha
 // assumed 100 ms for every unmeasured peer, so its first read went to
 // whichever candidate came first). Thread-safe; waits on nothing.
-class ReplicaSelector {
+class DAGDA_EXPORT ReplicaSelector {
  public:
   using Latency = std::function<std::optional<std::chrono::milliseconds>(const dannan::identity::NodeId&)>;
 

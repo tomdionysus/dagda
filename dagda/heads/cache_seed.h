@@ -14,6 +14,7 @@
 
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/store/persistent_cache.h"
@@ -35,7 +36,7 @@ namespace dagda::heads {
 // a read failure an absent seed: losing it never costs anything but the recovery.
 //
 // Thread-safe. Lock order: the cache's seed lock, then this class's mutex.
-class CacheSeed {
+class DAGDA_EXPORT CacheSeed {
  public:
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
   static constexpr dannan::sched::Waits remember_waits = dannan::sched::local_waits;

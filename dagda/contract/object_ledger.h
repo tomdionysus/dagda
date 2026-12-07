@@ -13,6 +13,7 @@
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/horizon.h"
 #include "dagda/contract/object_store.h"
+#include "dagda/export.h"
 #include "dannan/sched/walk.h"
 #include "dannan/sched/work.h"
 
@@ -23,7 +24,7 @@
 // collector publishes them, the ledger holds them.
 namespace dagda::contract {
 
-class ObjectLedger {
+class DAGDA_EXPORT ObjectLedger {
  public:
   virtual ~ObjectLedger() = default;
 

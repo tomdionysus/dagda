@@ -18,6 +18,7 @@
 
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dannan/context.h"
 #include "dannan/crypto/ports.h"
 #include "dannan/identity/node_id.h"
@@ -46,7 +47,7 @@ inline constexpr const char* wrap_advert = "dagda.wrap";
 
 // The ports a wrap uses, held by the caller (Node, from Dannan's Suite). The verifier checks the
 // wrapper's identity signature; the hash names a public key in the advert.
-struct WrapSuite {
+struct DAGDA_EXPORT WrapSuite {
   const dannan::crypto::Kem& kem;
   const dannan::crypto::Kdf& kdf;
   const dannan::crypto::Aead& aead;
@@ -60,7 +61,7 @@ using WrapSigner = std::function<Bytes(std::span<const uint8_t>)>;
 
 // This node's wrap key: a KEM key pair, the private half in secure memory. Move-only; read-only
 // once made, so any thread may read it.
-class WrapKey {
+class DAGDA_EXPORT WrapKey {
  public:
   // From the node's custody under wrap_label, expanded by the suite's KDF to the KEM's seed;
   // nothing without custody. Waits on nothing.
@@ -84,7 +85,7 @@ class WrapKey {
 // secret, no salt, info wrap_sealing_info || domain || member || wrapper; the associated data is
 // wrap_label || domain || member || wrapper || encapsulation; the signature is the wrapper's
 // identity key over the associated data || nonce || tag || ciphertext.
-struct WrappedKey {
+struct DAGDA_EXPORT WrappedKey {
   dannan::identity::NodeId wrapper;
   dannan::identity::NodeId member;
   DomainId domain{};
@@ -98,50 +99,50 @@ struct WrappedKey {
 };
 
 // The associated data of a wrap.
-Bytes wrap_associated_data(const DomainId& domain, const dannan::identity::NodeId& member, const dannan::identity::NodeId& wrapper,
-                           std::span<const uint8_t> encapsulation);
+DAGDA_EXPORT Bytes wrap_associated_data(const DomainId& domain, const dannan::identity::NodeId& member, const dannan::identity::NodeId& wrapper,
+                                        std::span<const uint8_t> encapsulation);
 // What the wrapper signs.
-Bytes wrap_signed_message(const WrappedKey& wrapped);
+DAGDA_EXPORT Bytes wrap_signed_message(const WrappedKey& wrapped);
 // Seals `key` to `member`, encapsulating to `member_public` under a fresh nonce from the suite's
 // entropy, and signs it with `sign`. Throws std::invalid_argument when `member_public` is not a
 // key of the suite's KEM. Waits on nothing; thread-safe as the ports are.
-WrappedKey wrap(const WrapSuite& suite, const StorageKey& key, const DomainId& domain, const dannan::identity::NodeId& wrapper, const WrapSigner& sign,
-                const dannan::identity::NodeId& member, std::span<const uint8_t> member_public);
+DAGDA_EXPORT WrappedKey wrap(const WrapSuite& suite, const StorageKey& key, const DomainId& domain, const dannan::identity::NodeId& wrapper,
+                             const WrapSigner& sign, const dannan::identity::NodeId& member, std::span<const uint8_t> member_public);
 // Opens what wrap sealed, on the member: the signature is checked under `wrapper_identity_key`
 // (the wrapper's identity public key, from its certificate) before anything is decapsulated. The
 // key lands in secure memory. Throws std::runtime_error, saying why, for another KEM, a signature
 // that does not verify, or a record that does not open. Waits on nothing; thread-safe.
-StorageKey unwrap(const WrapSuite& suite, const WrappedKey& wrapped, const WrapKey& member_key, std::span<const uint8_t> wrapper_identity_key);
+DAGDA_EXPORT StorageKey unwrap(const WrapSuite& suite, const WrappedKey& wrapped, const WrapKey& member_key, std::span<const uint8_t> wrapper_identity_key);
 
 // Dagda's own bytes: wrapper, member, domain, the KEM id (u16), then the encapsulation, nonce, tag,
 // ciphertext and signature as blobs. Decoding throws dannan::net::DecodeError, also for a KEM id
 // other than `kem`.
-Bytes encode_wrapped_key(const WrappedKey& wrapped);
-WrappedKey decode_wrapped_key(std::span<const uint8_t> bytes, AlgorithmId kem);
+DAGDA_EXPORT Bytes encode_wrapped_key(const WrappedKey& wrapped);
+DAGDA_EXPORT WrappedKey decode_wrapped_key(std::span<const uint8_t> bytes, AlgorithmId kem);
 
 // The advert names the wrap key, which is too large for a node record (TODO/2026-12-06-wrap2.md,
 // "The advert"): the KEM id, the hash's id and the digest of the public key. A peer fetches the key
 // from the node itself, over a session that authenticates it, and checks it against the digest.
-struct WrapAdvert {
+struct DAGDA_EXPORT WrapAdvert {
   AlgorithmId kem = 0;
   AlgorithmId hash = 0;
   Bytes digest;
   bool operator==(const WrapAdvert&) const = default;
 };
-WrapAdvert wrap_advert_of(const WrapSuite& suite, const WrapKey& key);
-Bytes encode_wrap_advert(const WrapAdvert& advert);
+DAGDA_EXPORT WrapAdvert wrap_advert_of(const WrapSuite& suite, const WrapKey& key);
+DAGDA_EXPORT Bytes encode_wrap_advert(const WrapAdvert& advert);
 // Nothing for bytes that are not an advert.
-std::optional<WrapAdvert> decode_wrap_advert(std::span<const uint8_t> bytes);
+DAGDA_EXPORT std::optional<WrapAdvert> decode_wrap_advert(std::span<const uint8_t> bytes);
 // Publishes this node's advert (Nodes::advertise). Waits on nothing.
-void advertise_wrap_key(dannan::Context& context, const WrapSuite& suite, const WrapKey& key);
+DAGDA_EXPORT void advertise_wrap_key(dannan::Context& context, const WrapSuite& suite, const WrapKey& key);
 // A peer's advert, or why there is none usable: missing, unreadable, or another KEM or hash than
 // the suite's.
-struct WrapAdvertCheck {
+struct DAGDA_EXPORT WrapAdvertCheck {
   std::optional<WrapAdvert> advert;
   std::string why;
 };
-WrapAdvertCheck read_wrap_advert(const dannan::membership::NodeRecord& peer, const WrapSuite& suite);
+DAGDA_EXPORT WrapAdvertCheck read_wrap_advert(const dannan::membership::NodeRecord& peer, const WrapSuite& suite);
 // Whether a public key fetched from the node is the one its advert names, in constant time.
-bool wrap_key_matches(const WrapSuite& suite, const WrapAdvert& advert, std::span<const uint8_t> public_key);
+DAGDA_EXPORT bool wrap_key_matches(const WrapSuite& suite, const WrapAdvert& advert, std::span<const uint8_t> public_key);
 
 }  // namespace dagda::domain

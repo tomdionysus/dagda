@@ -15,6 +15,7 @@
 #include <span>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/status/log.h"
@@ -35,18 +36,18 @@ using store::ObjectId;
 // under the node-local key, as every ledger a node keeps: nonce (12), tag
 // (16), ciphertext, with `sightings_aad` as the associated data.
 inline constexpr std::string_view sightings_aad = "dagda/sightings/1";
-Bytes encode_unreferenced_since(const std::map<ObjectId, uint64_t>& sightings);
-Bytes seal_unreferenced_since(const domain::StorageKey& key, const std::map<ObjectId, uint64_t>& sightings);
+DAGDA_EXPORT Bytes encode_unreferenced_since(const std::map<ObjectId, uint64_t>& sightings);
+DAGDA_EXPORT Bytes seal_unreferenced_since(const domain::StorageKey& key, const std::map<ObjectId, uint64_t>& sightings);
 // Throws std::runtime_error for a frame that does not open under `key`, and
 // as decode_unreferenced_since for what it holds.
-std::map<ObjectId, uint64_t> open_unreferenced_since(const domain::StorageKey& key, std::span<const uint8_t> file);
+DAGDA_EXPORT std::map<ObjectId, uint64_t> open_unreferenced_since(const domain::StorageKey& key, std::span<const uint8_t> file);
 // Throws dannan::net::DecodeError for an unknown schema, a duplicate object,
 // truncated or trailing bytes.
-std::map<ObjectId, uint64_t> decode_unreferenced_since(std::span<const uint8_t> bytes);
+DAGDA_EXPORT std::map<ObjectId, uint64_t> decode_unreferenced_since(std::span<const uint8_t> bytes);
 
 // Thread-safe. Waits on nothing but the constructor and save(), which wait on
 // the state device.
-class UnreferencedSince {
+class DAGDA_EXPORT UnreferencedSince {
  public:
   // Loads `path` when it exists; a file that does not open under `key` (the
   // node-local key) or does not decode is logged and ignored, which only

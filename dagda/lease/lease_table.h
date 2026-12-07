@@ -14,6 +14,7 @@
 #include <string>
 #include <tuple>
 
+#include "dagda/export.h"
 #include "dagda/lease/claimed_collection.h"
 #include "dagda/lease/lease.h"
 #include "dannan/net/codec.h"
@@ -26,14 +27,14 @@ namespace dagda::lease {
 
 inline constexpr size_t max_lease_name = 4096;
 
-struct LeaseEntry {
+struct DAGDA_EXPORT LeaseEntry {
   std::string name;
   std::optional<Lease> lease;
   uint64_t removed_unix_ms = 0;
   auto operator<=>(const LeaseEntry&) const = default;
 };
 
-struct LeaseEntryTraits {
+struct DAGDA_EXPORT LeaseEntryTraits {
   using Record = LeaseEntry;
   using Key = std::string;
   using DuplicateKey = std::string;

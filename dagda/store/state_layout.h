@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "dagda/export.h"
 #include "dagda/store/sealing.h"
 
 // The state directory's layout marker, Dagda's because it names the store's
@@ -22,7 +23,7 @@ namespace dagda::store {
 inline constexpr std::string_view state_layout_v19 = "dagda-state-layout-v19";
 
 // The marker's text for a domain, without its line end.
-std::string state_layout_marker(const SealingScheme& sealing);
+DAGDA_EXPORT std::string state_layout_marker(const SealingScheme& sealing);
 // What a run marks a state from its first write to its last: part of it is v18
 // and part v19, and neither Macha nor the store may read it as either, since each
 // would take the other part for corrupt. Macha refuses any marker but its own.
@@ -34,7 +35,7 @@ inline constexpr std::string_view state_layout_going_forward_heads = "dagda-stat
 
 // The reason a v18 state or backend is refused: it names the command that
 // migrates it and the state path.
-std::string migrate_first(const std::filesystem::path& state);
+DAGDA_EXPORT std::string migrate_first(const std::filesystem::path& state);
 
 // Accepts the state directory for the scheme's domain. A marked directory
 // must name v19 and that domain; an unmarked one must hold none of what a
@@ -46,6 +47,6 @@ std::string migrate_first(const std::filesystem::path& state);
 // with a reason naming dagda-migrate; anything else is refused too. Nothing
 // is changed by a refusal. A missing directory is created first. Call it
 // holding the state directory's StorageLock. Waits on the state device.
-void open_state_layout(const std::filesystem::path& state, const SealingScheme& sealing);
+DAGDA_EXPORT void open_state_layout(const std::filesystem::path& state, const SealingScheme& sealing);
 
 }  // namespace dagda::store

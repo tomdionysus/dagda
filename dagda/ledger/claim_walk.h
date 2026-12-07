@@ -11,6 +11,7 @@
 #include <cstdint>
 
 #include "dagda/contract/object_ledger.h"
+#include "dagda/export.h"
 #include "dannan/sched/walk.h"
 #include "dannan/status/observation.h"
 
@@ -18,14 +19,14 @@ namespace dagda::ledger {
 
 // What the claim walk asks of its caller for a claimed object this node does
 // not hold. The caller owns the network credit and the fetch.
-class ClaimRestorer {
+class DAGDA_EXPORT ClaimRestorer {
  public:
   virtual ~ClaimRestorer() = default;
   enum class Outcome : uint8_t { restored, not_restored, waiting_for_credit };
   virtual Outcome restore(contract::RetentionClass, const ObjectId&) = 0;
 };
 
-struct ClaimWalkStep {
+struct DAGDA_EXPORT ClaimWalkStep {
   size_t examined = 0;
   size_t missing = 0;
   size_t restored = 0;
@@ -41,7 +42,7 @@ struct ClaimWalkStep {
 // referenced. Each step examines a bounded page of one class's claims from a
 // cursor it keeps, and asks the restorer for each claim not held. Presence
 // costs nothing; only a missing claim may spend. Single owner.
-class ClaimWalk {
+class DAGDA_EXPORT ClaimWalk {
  public:
   // Claims examined per step.
   static constexpr size_t step_bound = 16;

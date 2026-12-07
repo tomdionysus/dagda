@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 
 namespace dagda::contract {
@@ -22,7 +23,7 @@ using ObjectId = store::ObjectId;
 // A set of object ids asked one at a time: a sorted, duplicate-free span, or
 // any membership test (a horizon's on-disk view). Empty by default. A span is
 // not copied: it must outlive the lookup. Thread-safe if its test is.
-class IdLookup {
+class DAGDA_EXPORT IdLookup {
  public:
   IdLookup() = default;
   IdLookup(std::span<const ObjectId> sorted) : _sorted(sorted) {}

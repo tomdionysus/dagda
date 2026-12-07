@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
 
@@ -25,7 +26,7 @@ namespace dagda::store {
 // it alive for the store's lifetime; a test hands in one that holds or fails
 // an operation. PosixLocalStoreFiles is the device. Every operation is
 // thread-safe and waits on the device holding its path.
-class LocalStoreFiles {
+class DAGDA_EXPORT LocalStoreFiles {
  public:
   virtual ~LocalStoreFiles() = default;
   // Writes head then body to a new file, creating its directory, and renames
@@ -51,7 +52,7 @@ class LocalStoreFiles {
 };
 
 // The files on the local filesystem through POSIX calls. Stateless.
-class PosixLocalStoreFiles final : public LocalStoreFiles {
+class DAGDA_EXPORT PosixLocalStoreFiles final : public LocalStoreFiles {
  public:
   void install(const std::filesystem::path&, std::span<const uint8_t> head, std::span<const uint8_t> body) override DANNAN_EXCLUDES(dannan::contract::no_io);
   Bytes read(const std::filesystem::path&) override DANNAN_EXCLUDES(dannan::contract::no_io);
@@ -64,6 +65,6 @@ class PosixLocalStoreFiles final : public LocalStoreFiles {
 
 // The process's PosixLocalStoreFiles. It holds no state, so one instance
 // living for the whole process serves every store.
-LocalStoreFiles& posix_local_store_files() noexcept;
+DAGDA_EXPORT LocalStoreFiles& posix_local_store_files() noexcept;
 
 }  // namespace dagda::store

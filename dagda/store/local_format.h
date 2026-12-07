@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/identity/crypto.h"
 
@@ -35,9 +36,9 @@ inline constexpr size_t loose_header_size = loose_magic.size() + sizeof(uint64_t
 inline constexpr size_t loose_tag_offset = loose_magic.size() + sizeof(uint64_t) + 12;
 
 // The bytes before a loose object's ciphertext.
-Bytes encode_loose_header(uint64_t plain_size, const dannan::identity::SealedData& sealed);
+DAGDA_EXPORT Bytes encode_loose_header(uint64_t plain_size, const dannan::identity::SealedData& sealed);
 
-struct LooseObject {
+struct DAGDA_EXPORT LooseObject {
   uint64_t plain_size = 0;
   std::array<uint8_t, 12> nonce{};
   std::array<uint8_t, 16> tag{};
@@ -46,12 +47,12 @@ struct LooseObject {
 // Borrows `file`. Throws std::runtime_error ("bad object header") for
 // another magic and dannan::net::DecodeError for a file shorter than its
 // header.
-LooseObject decode_loose(std::span<const uint8_t> file);
+DAGDA_EXPORT LooseObject decode_loose(std::span<const uint8_t> file);
 
 // Where a loose object lives below the store's root.
-std::filesystem::path loose_path(const std::filesystem::path& objects, const ObjectId& id);
+DAGDA_EXPORT std::filesystem::path loose_path(const std::filesystem::path& objects, const ObjectId& id);
 // "<64 hex>.obj" to its id, either case; nothing for any other name.
-std::optional<ObjectId> object_id_from_file_name(std::string_view name);
+DAGDA_EXPORT std::optional<ObjectId> object_id_from_file_name(std::string_view name);
 
 // A pack, packs/pack-<20 digits>.pack: records appended one after another,
 // each a header then its payload. A put carries the ciphertext; a remove (a
@@ -69,7 +70,7 @@ inline constexpr size_t pack_header_size = pack_header_prefix_size + 32;
 inline constexpr size_t pack_tag_offset = pack_header_prefix_size - 16;
 inline constexpr uint64_t pack_payload_safety_limit = 128ULL * 1024 * 1024;
 
-struct PackHeader {
+struct DAGDA_EXPORT PackHeader {
   uint8_t type = 0;
   uint64_t touched_ms = 0;
   ObjectId id{};
@@ -79,13 +80,13 @@ struct PackHeader {
   std::array<uint8_t, 16> tag{};
 };
 
-Bytes encode_pack_header(const PackHeader& header);
+DAGDA_EXPORT Bytes encode_pack_header(const PackHeader& header);
 // Nothing unless the bytes are a whole header, its checksum holds, its type
 // is known and its sizes fit its type.
-std::optional<PackHeader> decode_pack_header(std::span<const uint8_t> bytes);
+DAGDA_EXPORT std::optional<PackHeader> decode_pack_header(std::span<const uint8_t> bytes);
 // The same with its checksum not looked at: what the migration reads of a record
 // whose rewrite of the tag and checksum was cut short.
-std::optional<PackHeader> decode_pack_header_unchecked(std::span<const uint8_t> bytes);
+DAGDA_EXPORT std::optional<PackHeader> decode_pack_header_unchecked(std::span<const uint8_t> bytes);
 
 // First offset at or after `from` in the open pack `fd` (of `file_size`
 // bytes) holding a decodable header, or nothing. Tells a torn append
@@ -94,12 +95,12 @@ std::optional<PackHeader> decode_pack_header_unchecked(std::span<const uint8_t> 
 // SHA-256 inside one is not a realistic false positive. Reads in bounded
 // chunks; hashes only where the magic matches. Throws std::runtime_error if
 // the pack cannot be read. Waits on the device.
-std::optional<uint64_t> find_next_pack_header(int fd, uint64_t from, uint64_t file_size);
+DAGDA_EXPORT std::optional<uint64_t> find_next_pack_header(int fd, uint64_t from, uint64_t file_size);
 
-std::string pack_name(uint64_t sequence);
+DAGDA_EXPORT std::string pack_name(uint64_t sequence);
 // The sequence a pack's file name carries (from 1); nothing for any other
 // name.
-std::optional<uint64_t> pack_sequence(std::string_view name);
+DAGDA_EXPORT std::optional<uint64_t> pack_sequence(std::string_view name);
 
 // The accounting file, .macha.accounting: two slots of this size, A and B,
 // the later sequence current.
@@ -109,7 +110,7 @@ inline constexpr size_t accounting_body_size = accounting_slot_size - 32;
 inline constexpr uint8_t accounting_clean = 0;
 inline constexpr uint8_t accounting_dirty = 3;
 
-struct AccountingRecord {
+struct DAGDA_EXPORT AccountingRecord {
   uint64_t sequence = 0;
   uint64_t used = 0;
   uint8_t operation = 0;
@@ -118,9 +119,9 @@ struct AccountingRecord {
 };
 
 // One slot: the body padded with zeros, then its SHA-256.
-Bytes encode_accounting(const AccountingRecord& record);
+DAGDA_EXPORT Bytes encode_accounting(const AccountingRecord& record);
 // Nothing unless the slot is whole, its checksum holds and its operation is
 // clean or dirty.
-std::optional<AccountingRecord> decode_accounting(std::span<const uint8_t> bytes);
+DAGDA_EXPORT std::optional<AccountingRecord> decode_accounting(std::span<const uint8_t> bytes);
 
 }  // namespace dagda::store::local_format

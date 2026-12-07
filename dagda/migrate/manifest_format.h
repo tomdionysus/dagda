@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/migrate/manifest.h"
 #include "dagda/store/local_format.h"
 #include "dagda/store/object_id.h"
@@ -64,7 +65,7 @@ inline constexpr uint8_t record_empty = 1;
 inline constexpr uint8_t record_unreadable = 2;
 inline constexpr uint8_t record_unsealed = 3;
 
-struct Header {
+struct DAGDA_EXPORT Header {
   uint32_t layout = 0;
   std::string domain;
   std::string node;
@@ -77,7 +78,7 @@ struct Header {
   bool operator==(const Header&) const = default;
 };
 
-struct Begin {
+struct DAGDA_EXPORT Begin {
   std::string order;
   std::string display;
   SectionKind kind = SectionKind::bytes;
@@ -85,7 +86,7 @@ struct Begin {
   std::string not_checked;
 };
 
-struct LooseValue {
+struct DAGDA_EXPORT LooseValue {
   uint8_t layout = record_unreadable;
   uint64_t plain_size = 0;
   uint64_t file_size = 0;
@@ -93,15 +94,15 @@ struct LooseValue {
   std::array<uint8_t, 12> nonce{};
   std::array<uint8_t, 16> tag{};
 };
-Bytes encode(const LooseValue&);
-LooseValue decode_loose_value(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode(const LooseValue&);
+DAGDA_EXPORT LooseValue decode_loose_value(std::span<const uint8_t>);
 
 // A pack record, or a span no record could be read from.
 inline constexpr uint8_t span_record = 1;
 inline constexpr uint8_t span_damaged = 2;
 inline constexpr uint8_t span_tail = 3;
 
-struct PackValue {
+struct DAGDA_EXPORT PackValue {
   uint8_t span = span_record;
   uint8_t layout = record_unsealed;
   store::local_format::PackHeader header{};
@@ -111,20 +112,20 @@ struct PackValue {
   // The bytes from this key's offset to the next.
   uint64_t total() const noexcept { return span == span_record ? store::local_format::pack_header_size + header.payload_size : length; }
 };
-Bytes encode(const PackValue&);
-PackValue decode_pack_value(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode(const PackValue&);
+DAGDA_EXPORT PackValue decode_pack_value(std::span<const uint8_t>);
 
-struct MarkerValue {
+struct DAGDA_EXPORT MarkerValue {
   // 18, 19, or 0 for a marker that is neither.
   uint8_t layout = 0;
   std::string node;
   std::string token;
   std::string text;
 };
-Bytes encode(const MarkerValue&);
-MarkerValue decode_marker_value(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode(const MarkerValue&);
+DAGDA_EXPORT MarkerValue decode_marker_value(std::span<const uint8_t>);
 
-struct AccountingValue {
+struct DAGDA_EXPORT AccountingValue {
   // Whether a slot decoded.
   bool decoded = false;
   uint64_t sequence = 0;
@@ -132,31 +133,31 @@ struct AccountingValue {
   uint8_t operation = 0;
   dannan::identity::Hash256 digest{};
 };
-Bytes encode(const AccountingValue&);
-AccountingValue decode_accounting_value(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode(const AccountingValue&);
+DAGDA_EXPORT AccountingValue decode_accounting_value(std::span<const uint8_t>);
 
-struct OtherValue {
+struct DAGDA_EXPORT OtherValue {
   uint64_t size = 0;
   dannan::identity::Hash256 digest{};
 };
-Bytes encode(const OtherValue&);
-OtherValue decode_other_value(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode(const OtherValue&);
+DAGDA_EXPORT OtherValue decode_other_value(std::span<const uint8_t>);
 
 // A metadata fact's value: whether its meaning cannot be known, then its bytes.
-struct MetadataValue {
+struct DAGDA_EXPORT MetadataValue {
   bool unknown = false;
   Bytes value;
 };
-Bytes encode_metadata_value(bool unknown, std::span<const uint8_t> value);
-MetadataValue decode_metadata_value(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode_metadata_value(bool unknown, std::span<const uint8_t> value);
+DAGDA_EXPORT MetadataValue decode_metadata_value(std::span<const uint8_t>);
 
 // be64: a key that sorts as the number does.
-Bytes number_key(uint64_t);
-Bytes pack_key(uint64_t sequence, uint64_t offset);
-uint64_t number_of(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes number_key(uint64_t);
+DAGDA_EXPORT Bytes pack_key(uint64_t sequence, uint64_t offset);
+DAGDA_EXPORT uint64_t number_of(std::span<const uint8_t>);
 
 // One record out of a manifest.
-struct Record {
+struct DAGDA_EXPORT Record {
   RecordType type = RecordType::item;
   // For header.
   Header header{};
@@ -171,12 +172,12 @@ struct Record {
   uint64_t sections = 0;
 };
 
-Bytes encode_record(const Record&);
+DAGDA_EXPORT Bytes encode_record(const Record&);
 
 // Reads a manifest's records in order, every block's chain checked. Throws
 // ManifestDamaged for anything that is not a whole manifest. With `lenient`
 // (a partial, to resume) a block that does not hold simply ends the read.
-class ManifestReader {
+class DAGDA_EXPORT ManifestReader {
  public:
   explicit ManifestReader(const std::filesystem::path& path, bool lenient = false);
   ~ManifestReader();
@@ -213,6 +214,6 @@ class ManifestReader {
 
 // Reads the whole manifest; throws ManifestDamaged unless it is whole and its
 // orders and counts hold. Returns its header.
-Header verify_manifest(const std::filesystem::path& path);
+DAGDA_EXPORT Header verify_manifest(const std::filesystem::path& path);
 
 }  // namespace dagda::migrate::manifest_format

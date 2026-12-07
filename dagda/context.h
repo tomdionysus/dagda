@@ -24,6 +24,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/domain/domain.h"
+#include "dagda/export.h"
 #include "dagda/heads/caught_up.h"
 #include "dagda/heads/register_map.h"
 #include "dagda/heads/space.h"
@@ -80,7 +81,7 @@ inline constexpr uint32_t context_version_frozen = 1;
 
 /// A version check's evidence: what the system was built against, what this
 /// library serves, and why it was refused.
-struct VersionCheck {
+struct DAGDA_EXPORT VersionCheck {
   bool accepted = false;       ///< `built_against` lies between context_version_frozen and context_version.
   uint32_t built_against = 0;  ///< The version the hosted system asked for.
   uint32_t served = 0;         ///< The newest version this library serves, context_version.
@@ -89,7 +90,7 @@ struct VersionCheck {
 
 /// Thrown by Context::require_version for a version this library does not serve; what()
 /// is the refusal's reason, VersionCheck::why.
-class ContextVersionMismatch final : public std::runtime_error {
+class DAGDA_EXPORT ContextVersionMismatch final : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -113,7 +114,7 @@ using store::WriteScope;
 /// and `held_here` (CONTROL) whether this node's own claim held. Otherwise
 /// `why` says what stopped it or that the deadline passed; a claim still
 /// running then may yet land, and claiming again is harmless.
-struct ClaimEvidence {
+struct DAGDA_EXPORT ClaimEvidence {
   contract::RetentionClass type = contract::RetentionClass::data;  ///< The class claimed, as asked.
   size_t sought = 0;                                               ///< How many ids were asked for, duplicates counted.
   bool finished = false;                                           ///< The claim ran to its end before the deadline.
@@ -125,7 +126,7 @@ struct ClaimEvidence {
 /// What opening a head space came to. `opened`: it replayed and stands at
 /// `generation`. Otherwise `why` says what stopped it or that the deadline passed;
 /// an open still running then may yet land, and opening again says so.
-struct SpaceOpened {
+struct DAGDA_EXPORT SpaceOpened {
   bool opened = false;      ///< The space replayed and is open on this node.
   heads::SpaceId space{};   ///< The space's id in this node's domain, set whether or not it opened.
   uint64_t generation = 0;  ///< The generation it stands at once open.
@@ -142,7 +143,7 @@ enum class HeadRead : uint8_t {
 /// What a head read came to. `finished`: it could happen, and `view` is what it found,
 /// empty for finding nothing. Otherwise `why` says why it could not, or that the
 /// deadline passed, and `stopped` that a long walk was told to stop.
-struct HeadReadEvidence {
+struct DAGDA_EXPORT HeadReadEvidence {
   bool finished = false;                 ///< The read could happen.
   bool stopped = false;                  ///< A long walk was told to stop (contract::MaintenanceStopping).
   std::optional<heads::SpaceView> view;  ///< What it found; empty for nothing.
@@ -153,7 +154,7 @@ struct HeadReadEvidence {
 /// `outcome` says what it did. Otherwise `why` says what refused it or that the deadline
 /// passed, in which case it may yet land, and the caller's identity will tell;
 /// `stopped` that a long walk was told to stop.
-struct MutationEvidence {
+struct DAGDA_EXPORT MutationEvidence {
   bool finished = false;                        ///< The mutation ran to its end before the deadline.
   bool stopped = false;                         ///< A long walk was told to stop (contract::MaintenanceStopping).
   std::optional<heads::CommitOutcome> outcome;  ///< What it did, when finished.
@@ -162,7 +163,7 @@ struct MutationEvidence {
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and
 /// otherwise `why` says what stopped it.
-struct HeadsEvidence {
+struct DAGDA_EXPORT HeadsEvidence {
   bool known = false;         ///< The space is open on this node.
   heads::HeadsReport report;  ///< The heads this node holds (heads::Space::heads).
   /// How it stands with the peers (dagda.heads.* carries the same); default when the
@@ -175,7 +176,7 @@ struct HeadsEvidence {
 
 /// A watch on a space (D4). `watching`: the space is open here, and `token` withdraws the
 /// watch; otherwise `why` says why not.
-struct HeadWatch {
+struct DAGDA_EXPORT HeadWatch {
   bool watching = false;  ///< The watch is in place.
   uint64_t token = 0;     ///< Passed to Context::Heads::unwatch to withdraw it.
   std::string why;        ///< Why not: heads off, or no such space open here.
@@ -183,7 +184,7 @@ struct HeadWatch {
 
 /// The keys whose entries differ between two heads (D4). `finished`: they could be read,
 /// and `page` is a page of them, empty for none; otherwise `why` says why they could not.
-struct HeadChanges {
+struct DAGDA_EXPORT HeadChanges {
   bool finished = false;                               ///< The keys could be read.
   dannan::sched::Page<std::string, std::string> page;  ///< A page of the differing keys, in key order.
   std::string why;                                     ///< Why they could not be read.
@@ -218,7 +219,7 @@ struct HeadListing {
 /// covers are a majority of the active holders, this node counted; any other when it covers every
 /// active holder. With no peer holding the space it is caught up, with `peers_compared` zero. A
 /// node-local space is always caught up.
-struct CaughtUp {
+struct DAGDA_EXPORT CaughtUp {
   bool finished = false;                  ///< An answer could be had: the space is open here and the node is not stopping.
   bool caught_up = false;                 ///< What a host acts on.
   size_t peers_compared = 0;              ///< Holders whose heads were compared.
@@ -230,7 +231,7 @@ struct CaughtUp {
 
 /// A watch on a space's caught-up signal. `watching`: it is in place, and `token` withdraws it
 /// (Context::Heads::unwatch_caught_up); otherwise `why` says why not.
-struct CaughtUpWatch {
+struct DAGDA_EXPORT CaughtUpWatch {
   bool watching = false;  ///< The watch is in place.
   uint64_t token = 0;     ///< Passed to Context::Heads::unwatch_caught_up to withdraw it.
   std::string why;        ///< Why not: heads off, or no such space open here.
@@ -240,7 +241,7 @@ struct CaughtUpWatch {
 /// for the next conditional write. A conditional write refused on this node's view commits
 /// nothing: `conflict` names the key, `found` the register its parent held (none when
 /// absent), and `mutation.why` the reason.
-struct RegisterEvidence {
+struct DAGDA_EXPORT RegisterEvidence {
   MutationEvidence mutation;                              ///< The commit's evidence, as a head mutation's.
   std::map<std::string, heads::RegisterVersion> written;  ///< Each key written, with its new version.
   std::optional<std::string> conflict;                    ///< The key whose condition failed, when one did.
@@ -250,7 +251,7 @@ struct RegisterEvidence {
 /// A register read (D6). `finished`: it could happen, and `value` is what it found, none
 /// for nothing; otherwise `why` says why not, or that the deadline passed. `at` is the head
 /// it read, so a host that loads at the current view chains watch notices on from there.
-struct RegisterRead {
+struct DAGDA_EXPORT RegisterRead {
   bool finished = false;                 ///< The read could happen.
   std::optional<heads::Register> value;  ///< What it found; none for nothing.
   heads::HeadIdentity at;                ///< The head it read.
@@ -258,7 +259,7 @@ struct RegisterRead {
 };
 
 /// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
-struct RegisterList {
+struct DAGDA_EXPORT RegisterList {
   bool finished = false;                                                           ///< As RegisterRead::finished.
   dannan::sched::Page<std::pair<std::string, heads::Register>, std::string> page;  ///< The live registers, key and register, in key order.
   heads::HeadIdentity at;                                                          ///< The head it read.
@@ -266,7 +267,7 @@ struct RegisterList {
 };
 
 /// A page of the keys whose registers differ between two heads (D6), both sides.
-struct RegisterChanges {
+struct DAGDA_EXPORT RegisterChanges {
   bool finished = false;                                         ///< The two heads could be compared.
   dannan::sched::Page<heads::RegisterChange, std::string> page;  ///< The differing keys, each with both sides.
   std::string why;                                               ///< Why not, or that the deadline passed.
@@ -284,7 +285,7 @@ struct RegisterChanges {
 /// waited for on the calling thread; it must not be called from one of the io context's
 /// threads, and throws std::runtime_error if the completion has not arrived five seconds
 /// past the deadline.
-class Context {
+class DAGDA_EXPORT Context {
  public:
   /// The domains this node holds. Until the catalogue (a head space, step 4)
   /// a node holds the one domain it was opened with, v1 (Macha's) by

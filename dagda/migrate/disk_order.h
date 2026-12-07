@@ -12,6 +12,8 @@
 #include <filesystem>
 #include <vector>
 
+#include "dagda/export.h"
+
 // The order a pass visits loose objects in (TODO/2026-11-19-migrate-speed.md). Measured
 // on live-a and live-b (the Macha session, 2026-11-19): a loose object costs a seek
 // to its inode and another to its bytes, and visited in id order a 4 MiB object took
@@ -28,6 +30,6 @@ namespace dagda::migrate {
 // file system may move a file between runs. Each file is opened and closed, which
 // brings its inode in. Throws std::runtime_error for a file that cannot be opened.
 // Waits on the device; thread-safe.
-std::vector<size_t> disk_order(const std::vector<std::filesystem::path>& files);
+DAGDA_EXPORT std::vector<size_t> disk_order(const std::vector<std::filesystem::path>& files);
 
 }  // namespace dagda::migrate

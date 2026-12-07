@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 
+#include "dagda/export.h"
 #include "dagda/lease/keeper.h"
 #include "dagda/lease/lease_table.h"
 #include "dannan/contract/thread_safety.h"
@@ -25,7 +26,7 @@ namespace dagda::lease {
 // record is this node's alone: it is not seen by another node, and it does
 // not survive a restart. A join is applied at once and its completion posted.
 // Thread-safe; nothing waits.
-class LocalLeaseRecords final : public LeaseRecords {
+class DAGDA_EXPORT LocalLeaseRecords final : public LeaseRecords {
  public:
   std::optional<Lease> read(const std::string& scope, const std::string& name) const override;
   void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,

@@ -19,6 +19,7 @@
 #include <string>
 
 #include "dagda/domain/wrap.h"
+#include "dagda/export.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/identity/certificate.h"
@@ -44,21 +45,21 @@ inline constexpr MessageType wrap_key_reply{776};
 
 // Registers both types' wire rules (not the handler) on `routes`. Before the node starts; throws
 // as Routes::add does.
-void register_wrap_types(dannan::Routes& routes);
+DAGDA_EXPORT void register_wrap_types(dannan::Routes& routes);
 
-struct WrapKeyReply {
+struct DAGDA_EXPORT WrapKeyReply {
   AlgorithmId kem = 0;
   Bytes public_key;
   bool operator==(const WrapKeyReply&) const = default;
 };
-Bytes encode_wrap_key_reply(const WrapKeyReply& reply);
+DAGDA_EXPORT Bytes encode_wrap_key_reply(const WrapKeyReply& reply);
 // Throws dannan::net::DecodeError for bytes that are not one, or a key past the bound.
-WrapKeyReply decode_wrap_key_reply(std::span<const uint8_t> bytes);
+DAGDA_EXPORT WrapKeyReply decode_wrap_key_reply(std::span<const uint8_t> bytes);
 
 }  // namespace message
 
 // A peer's wrap key, as fetched and checked.
-struct FetchedWrapKey {
+struct DAGDA_EXPORT FetchedWrapKey {
   dannan::identity::NodeId node;
   WrapAdvert advert;
   Bytes public_key;
@@ -69,14 +70,14 @@ struct FetchedWrapKey {
 
 // The fetch's evidence: the key, or why there is none (no usable advert, no answer, a key that is
 // not the advertised one).
-struct WrapKeyFetch {
+struct DAGDA_EXPORT WrapKeyFetch {
   std::optional<FetchedWrapKey> key;
   // Whether the key came from the cache, with no call to the node.
   bool cached = false;
   std::string why;
 };
 
-struct WrapKeysOptions {
+struct DAGDA_EXPORT WrapKeysOptions {
   // The keys kept, by digest; past it the least recently used is forgotten. Non-zero.
   size_t max_keys = 4096;
   // The class a fetch is called in.
@@ -86,7 +87,7 @@ struct WrapKeysOptions {
 // Serves this node's wrap key to its peers and fetches theirs. Constructed once the node has its
 // wrap key (Node::open); binds get_wrap_key and unbinds it when destroyed, waiting for the calls
 // it is answering. Thread-safe.
-class WrapKeys {
+class DAGDA_EXPORT WrapKeys {
  public:
   using Done = std::function<void(WrapKeyFetch)>;
 

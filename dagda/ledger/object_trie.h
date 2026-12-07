@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/sealed_journal.h"
 #include "dagda/store/object_id.h"
 #include "dannan/identity/crypto.h"
@@ -55,7 +56,7 @@ using Hash256 = dannan::identity::Hash256;
 // Every operation may wait on the state device. Not thread-safe: its owner
 // serialises every call, const ones included. Snapshots are read from any
 // thread, alongside the owner.
-class ObjectTrie {
+class DAGDA_EXPORT ObjectTrie {
   struct Node;
   using NodePtr = std::shared_ptr<const Node>;
   static constexpr uint64_t unsaved = ~0ULL;

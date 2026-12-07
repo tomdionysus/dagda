@@ -12,6 +12,7 @@
 
 #include "dagda/contract/horizon.h"
 #include "dagda/contract/reachability.h"
+#include "dagda/export.h"
 #include "dannan/status/log.h"
 
 // The horizon builder (requirement L24): the horizons a node's collector
@@ -22,14 +23,14 @@ namespace dagda::ledger {
 // The inventory an answer describes: its views and ids, every batch as
 // referenced CONTROL, its retirements split into stale and collectable,
 // stamped with its generation and completeness.
-std::shared_ptr<const contract::InventoryHorizon> build_inventory(contract::Reachability answer);
+DAGDA_EXPORT std::shared_ptr<const contract::InventoryHorizon> build_inventory(contract::Reachability answer);
 
 // The release horizon an answer describes, stamped with its head and clock,
 // every batch as referenced CONTROL; complete only if the answer is.
-contract::ReleaseBuild build_release(contract::Reachability answer);
+DAGDA_EXPORT contract::ReleaseBuild build_release(contract::Reachability answer);
 
 // Single owner (the collector's thread), background class.
-class NodeHorizonBuilder {
+class DAGDA_EXPORT NodeHorizonBuilder {
  public:
   NodeHorizonBuilder(contract::ReachabilityProvider& provider, dannan::status::ScopedLogger logger) noexcept;
 

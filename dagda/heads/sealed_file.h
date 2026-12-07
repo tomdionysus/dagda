@@ -18,6 +18,7 @@
 
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/heads/record.h"
 
 // How a head space's files are sealed (the plan's section 4.1). Pure, waits on
@@ -31,7 +32,7 @@ namespace dagda::heads {
 using Magic = std::array<uint8_t, 8>;
 
 // A file's own magic, named by the owner of the space, and kept in the file.
-struct ReplicaMagics {
+struct DAGDA_EXPORT ReplicaMagics {
   Magic checkpoint{};
   Magic journal{};
   Magic history{};
@@ -42,35 +43,35 @@ struct ReplicaMagics {
 
 // A space's identity: SHA-256("dagda/space/1" || domain id || name).
 using SpaceId = Hash256;
-SpaceId space_id(const domain::DomainId& domain, std::string_view name);
+DAGDA_EXPORT SpaceId space_id(const domain::DomainId& domain, std::string_view name);
 // Its layout v20 id (TODO/2026-12-06-layout-v20.md): SHA-384("dagda/space/2" ||
 // domain id || name) under the hash the root chose. Throws std::invalid_argument
 // unless the hash is 48 bytes. Waits on nothing; thread-safe.
-dannan::identity::Digest48 space_id_v20(const dannan::crypto::Hash& hash, const domain::DomainId& domain, std::string_view name);
+DAGDA_EXPORT dannan::identity::Digest48 space_id_v20(const dannan::crypto::Hash& hash, const domain::DomainId& domain, std::string_view name);
 // <state>/heads/<space id hex>
-std::filesystem::path space_directory(const std::filesystem::path& state, const SpaceId& space);
+DAGDA_EXPORT std::filesystem::path space_directory(const std::filesystem::path& state, const SpaceId& space);
 // Where Macha's metadata (0.93.x) lies until `dagda-migrate --heads` moves it to
 // its space: <state>/metadata, and its cache seed <cache>/metadata/current.meta.
-std::filesystem::path machas_metadata_directory(const std::filesystem::path& state);
-std::filesystem::path machas_metadata_seed(const std::filesystem::path& cache);
+DAGDA_EXPORT std::filesystem::path machas_metadata_directory(const std::filesystem::path& state);
+DAGDA_EXPORT std::filesystem::path machas_metadata_seed(const std::filesystem::path& cache);
 
 // The associated data a magic seals under. A parameter so a reader can be given
 // another layout's (S7's migration, and Macha's frames as a byte proof).
 using AadRule = std::function<Bytes(const Magic&)>;
 // "dagda/heads/19" || domain id || space id || magic: every sealed file of a space.
-AadRule replica_aad(const domain::DomainId& domain, const SpaceId& space);
+DAGDA_EXPORT AadRule replica_aad(const domain::DomainId& domain, const SpaceId& space);
 // "dagda/seed/19" || domain id || space id || magic: the cache seed.
-Bytes seed_aad(const domain::DomainId& domain, const SpaceId& space, const Magic& magic);
+DAGDA_EXPORT Bytes seed_aad(const domain::DomainId& domain, const SpaceId& space, const Magic& magic);
 
-Bytes seal_file(const domain::StorageKey& key, const Magic& magic, std::span<const uint8_t> aad, std::span<const uint8_t> plaintext);
+DAGDA_EXPORT Bytes seal_file(const domain::StorageKey& key, const Magic& magic, std::span<const uint8_t> aad, std::span<const uint8_t> plaintext);
 // Throws std::runtime_error ("bad file header", or the open's own) or DecodeError
 // for anything but a whole file of that magic that opens.
-Bytes open_file(const domain::StorageKey& key, const Magic& magic, std::span<const uint8_t> aad, std::span<const uint8_t> file);
+DAGDA_EXPORT Bytes open_file(const domain::StorageKey& key, const Magic& magic, std::span<const uint8_t> aad, std::span<const uint8_t> file);
 
-Bytes seal_frame(const domain::StorageKey& key, std::span<const uint8_t> aad, std::span<const uint8_t> plaintext);
+DAGDA_EXPORT Bytes seal_frame(const domain::StorageKey& key, std::span<const uint8_t> aad, std::span<const uint8_t> plaintext);
 
 // A frame's envelope as a reader finds it: the bytes after the length.
-struct FrameEnvelope {
+struct DAGDA_EXPORT FrameEnvelope {
   std::array<uint8_t, 12> nonce{};
   std::array<uint8_t, 16> tag{};
   Bytes ciphertext;
@@ -78,15 +79,15 @@ struct FrameEnvelope {
 // Throws DecodeError for a malformed envelope. Opening it is separate, because the
 // journal's reader says different things of an envelope that will not parse and a
 // seal that will not open. History's reader asks only whether it opens: open_frame.
-FrameEnvelope parse_frame_envelope(std::span<const uint8_t> envelope);
-Bytes open_frame_envelope(const domain::StorageKey& key, std::span<const uint8_t> aad, const FrameEnvelope& envelope);
+DAGDA_EXPORT FrameEnvelope parse_frame_envelope(std::span<const uint8_t> envelope);
+DAGDA_EXPORT Bytes open_frame_envelope(const domain::StorageKey& key, std::span<const uint8_t> aad, const FrameEnvelope& envelope);
 
 // No history frame is longer than this, whatever a length word says.
 inline constexpr uint64_t max_history_frame_bytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
 
 // The envelope opened, or nothing: whatever stopped it, its length word is not
 // evidence of where the next frame starts.
-std::optional<Bytes> open_frame(const domain::StorageKey& key, std::span<const uint8_t> aad, std::span<const uint8_t> envelope);
+DAGDA_EXPORT std::optional<Bytes> open_frame(const domain::StorageKey& key, std::span<const uint8_t> aad, std::span<const uint8_t> envelope);
 
 // The next offset at or after `from` in a file of frames holding a frame that
 // authenticates, Macha's next_history_frame at 98b816d: a length word is outside the
@@ -99,14 +100,14 @@ std::optional<Bytes> open_frame(const domain::StorageKey& key, std::span<const u
 // every position before any AES work, and only a position that passes them reads a
 // frame, up to the length it claims. `pause`, if given, runs per window and may throw
 // to stop the walk.
-std::optional<uint64_t> next_frame_from(std::istream& file, uint64_t file_size, uint64_t from, uint64_t max_frame,
-                                        const std::function<std::optional<Bytes>(std::span<const uint8_t>)>& open, bool& read_failed,
-                                        const std::function<void()>& pause = {});
+DAGDA_EXPORT std::optional<uint64_t> next_frame_from(std::istream& file, uint64_t file_size, uint64_t from, uint64_t max_frame,
+                                                     const std::function<std::optional<Bytes>(std::span<const uint8_t>)>& open, bool& read_failed,
+                                                     const std::function<void()>& pause = {});
 
 // The same over a file and a layout's key and associated data, for S7's migration and
 // the comparison tool. A read that fails throws, so it can never read as nothing later.
 // Thread-safe.
-std::optional<uint64_t> next_frame_from(const std::filesystem::path& path, uint64_t file_size, uint64_t from, const domain::StorageKey& key,
-                                        std::span<const uint8_t> aad, const std::function<void()>& pause = {});
+DAGDA_EXPORT std::optional<uint64_t> next_frame_from(const std::filesystem::path& path, uint64_t file_size, uint64_t from, const domain::StorageKey& key,
+                                                     std::span<const uint8_t> aad, const std::function<void()>& pause = {});
 
 }  // namespace dagda::heads

@@ -18,6 +18,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/id_lookup.h"
+#include "dagda/export.h"
 #include "dagda/ledger/object_trie.h"
 #include "dannan/identity/crypto.h"
 #include "dannan/identity/node_id.h"
@@ -37,7 +38,7 @@ using Hash256 = dannan::identity::Hash256;
 // back as given, so a decision taken on an older inventory names the
 // retirement it saw and no later one of the same object (Macha's GarbageRef
 // and its retirement id).
-struct Garbage {
+struct DAGDA_EXPORT Garbage {
   ObjectId id{};
   int64_t retired_at_ns = 0;
   dannan::identity::NodeId token{};
@@ -47,7 +48,7 @@ struct Garbage {
 // A set of retirements kept as one CONTROL object `id`, all retired at
 // `retired_at_ns`, dropped whole once its grace has run (Macha's tombstone
 // batch). The state names it, so it is referenced CONTROL while it stands.
-struct GarbageBatch {
+struct DAGDA_EXPORT GarbageBatch {
   ObjectId id{};
   int64_t retired_at_ns = 0;
   uint32_t count = 0;
@@ -59,7 +60,7 @@ struct GarbageBatch {
 // sorted set of others beside them, or the set alone. Macha's name, kept as
 // the value type a ReachabilityProvider's answer becomes. Thread-safe; it
 // must outlive the lookups it makes.
-class ReferencedSets {
+class DAGDA_EXPORT ReferencedSets {
  public:
   struct Views {
     std::optional<ledger::ObjectTrie::Snapshot> data;
@@ -99,7 +100,7 @@ class ReferencedSets {
 // The inventory at a generation of the owner's state: what repair,
 // tombstone collection, CONTROL GC and the DATA sweep act on. Never used
 // destructively in the pass that built it.
-class InventoryHorizon : public ReferencedSets {
+class DAGDA_EXPORT InventoryHorizon : public ReferencedSets {
  public:
   // `garbage` is every retirement the owner holds; one whose id is still
   // referenced as DATA is stale (its object came back to life), the rest
@@ -126,7 +127,7 @@ class InventoryHorizon : public ReferencedSets {
 
 // The release horizon at the owner's sole accepted head: what claims are
 // released against. Only a complete horizon is published.
-class ReleaseHorizon : public ReferencedSets {
+class DAGDA_EXPORT ReleaseHorizon : public ReferencedSets {
  public:
   ReleaseHorizon(Hash256 head, RetentionClock clock, std::vector<ObjectId> data, std::vector<ObjectId> control);
   ReleaseHorizon(Hash256 head, RetentionClock clock, ReferencedSets sets);
@@ -142,7 +143,7 @@ class ReleaseHorizon : public ReferencedSets {
 
 // A release horizon as built; complete when every part it needed was
 // readable.
-struct ReleaseBuild {
+struct DAGDA_EXPORT ReleaseBuild {
   std::shared_ptr<const ReleaseHorizon> horizon;
   bool complete = false;
 };

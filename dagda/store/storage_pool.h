@@ -24,6 +24,7 @@
 #include "dagda/contract/id_lookup.h"
 #include "dagda/contract/object_store.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/trie_union.h"
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/store/durability_domain.h"
@@ -38,7 +39,7 @@
 namespace dagda::store {
 
 /// One DATA backend: Macha's storage.data entry (config.hpp:23-30).
-struct StorageBackendOptions {
+struct DAGDA_EXPORT StorageBackendOptions {
   /// The backend's root directory, on its own disk.
   std::filesystem::path path{};
   /// Most authoritative DATA bytes; control objects never count.
@@ -51,7 +52,7 @@ struct StorageBackendOptions {
 /// What a pool is configured with, Macha's defaults: packs at or below 1 MiB
 /// in 64 MiB packs (storage.packing), a 500 ms durability window, and the DATA
 /// backends' share of a 64 MiB ledger cache, divided among them.
-struct StoragePoolOptions {
+struct DAGDA_EXPORT StoragePoolOptions {
   std::vector<StorageBackendOptions> backends{};           ///< The DATA backends, one per disk.
   std::chrono::milliseconds durability_batch_window{500};  ///< How long a durability domain gathers barriers into one sync.
   size_t pack_threshold = 1024 * 1024;                     ///< LocalStoreOptions::pack_threshold, for every backend.
@@ -107,21 +108,21 @@ inline constexpr std::string_view backend_blind_check = "blind";
 // The first sixteen bytes of HMAC-SHA256 under the domain key over
 // "dagda/backend-key-check/19" || domain || token, as hex: a node that lacks
 // the key is refused at open and learns nothing of the key from it.
-std::string backend_key_check(const domain::StorageKey& key, const domain::DomainId& domain, const dannan::identity::NodeId& token);
-std::string backend_marker_text(const SealingScheme& sealing, const dannan::identity::NodeId& node, const dannan::identity::NodeId& token,
-                                const std::string& check);
-std::filesystem::path backend_identity_path(const std::filesystem::path& state, const std::filesystem::path& backend);
+DAGDA_EXPORT std::string backend_key_check(const domain::StorageKey& key, const domain::DomainId& domain, const dannan::identity::NodeId& token);
+DAGDA_EXPORT std::string backend_marker_text(const SealingScheme& sealing, const dannan::identity::NodeId& node, const dannan::identity::NodeId& token,
+                                             const std::string& check);
+DAGDA_EXPORT std::filesystem::path backend_identity_path(const std::filesystem::path& state, const std::filesystem::path& backend);
 // The refusal of a backend whose marker is layout v18 (Macha's), naming
 // dagda-migrate and the state path; nothing for any other backend, marked or
 // not. A node checks every backend before it opens the pool, so a v18 disk
 // stops the node rather than leaving one backend offline. Waits on the
 // device; thread-safe.
-std::optional<std::string> backend_refusal_v18(const std::filesystem::path& state, const std::filesystem::path& backend);
+DAGDA_EXPORT std::optional<std::string> backend_refusal_v18(const std::filesystem::path& state, const std::filesystem::path& backend);
 
 // A durability ticket naming another process, or a domain or backend
 // incarnation that is gone: it satisfies nothing here (protocol 23 answers
 // it 409 epoch_changed).
-class StaleDurabilityTicket : public std::runtime_error {
+class DAGDA_EXPORT StaleDurabilityTicket : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -152,7 +153,7 @@ class StaleDurabilityTicket : public std::runtime_error {
 /// Lock order: the pool's lock, then a backend's, then the domain lock. All
 /// three guard memory only: no device operation runs under any of them.
 /// Thread-safe, apart from the maintenance steps (each has one owner).
-class StoragePool final : public contract::ObjectStore {
+class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   struct Backend;
 
  public:

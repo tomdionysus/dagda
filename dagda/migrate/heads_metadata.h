@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/migrate/manifest.h"
 #include "dagda/migrate/migrate.h"
@@ -63,11 +64,11 @@ inline constexpr heads::Magic set_aside_magic{'D', 'H', 'T', 'M', 'S', 'A', 'S',
 inline constexpr heads::Magic seed_magic{'D', 'H', 'T', 'C', 'M', 'E', 'T', '1'};
 // The plan's proposed name; dagda-migrate --space names another.
 inline constexpr std::string_view space_name = "macha/namespace";
-heads::ReplicaMagics magics();
+DAGDA_EXPORT heads::ReplicaMagics magics();
 }  // namespace macha_metadata
 
 // Where one space's metadata is under each layout.
-struct HeadsPlaces {
+struct DAGDA_EXPORT HeadsPlaces {
   heads::SpaceId space{};
   // <state>/metadata and <state>/heads/<space id hex>.
   std::filesystem::path v18_directory;
@@ -77,18 +78,18 @@ struct HeadsPlaces {
   std::filesystem::path v18_seed;
   std::filesystem::path v19_seed;
 };
-HeadsPlaces heads_places(const std::filesystem::path& state, const std::filesystem::path& cache, std::string_view space_name);
+DAGDA_EXPORT HeadsPlaces heads_places(const std::filesystem::path& state, const std::filesystem::path& cache, std::string_view space_name);
 
 // The associated data each layout seals a magic under: v18's is the magic alone,
 // v19's names the domain and the space (heads::replica_aad, heads::seed_aad).
-Bytes v18_aad(const heads::Magic& magic);
-Bytes v19_aad(const heads::SpaceId& space, const heads::Magic& magic);
-Bytes v19_seed_aad(const heads::SpaceId& space, const heads::Magic& magic);
+DAGDA_EXPORT Bytes v18_aad(const heads::Magic& magic);
+DAGDA_EXPORT Bytes v19_aad(const heads::SpaceId& space, const heads::Magic& magic);
+DAGDA_EXPORT Bytes v19_seed_aad(const heads::SpaceId& space, const heads::Magic& magic);
 
 // One span of a file of frames, as the replica's reader meets it
 // (heads::Replica::load_history, Macha's at 98b816d): a frame that authenticates,
 // the damaged bytes between one and the next, or a tail after the last.
-struct FrameSpan {
+struct DAGDA_EXPORT FrameSpan {
   enum class Kind : uint8_t { frame, damaged, tail };
   Kind kind = Kind::frame;
   uint64_t offset = 0;
@@ -107,8 +108,8 @@ struct FrameSpan {
 // span; none, and the rest is a tail. `visit` sees each span in order with a
 // frame's plaintext. A read that fails throws, so it is never taken for damage.
 // Waits on the state device.
-void walk_frames(const std::filesystem::path& path, const domain::StorageKey& key, const std::vector<Bytes>& aads,
-                 const std::function<void(const FrameSpan&, const Bytes* plaintext)>& visit);
+DAGDA_EXPORT void walk_frames(const std::filesystem::path& path, const domain::StorageKey& key, const std::vector<Bytes>& aads,
+                              const std::function<void(const FrameSpan&, const Bytes* plaintext)>& visit);
 
 // The metadata pass of migrate_state (forward) and migrate_state_back (reverse),
 // for the space `options.space_name`. `plan_only` classifies every file and throws
@@ -117,12 +118,12 @@ void walk_frames(const std::filesystem::path& path, const domain::StorageKey& ke
 // (nothing under `options.dry_run`), calling `options.after_step` after each
 // durable step. The caller holds the state's and the cache's locks and has written
 // the state's marker. Waits on the state and cache devices; single owner.
-void migrate_heads_metadata(const std::filesystem::path& state, const domain::StorageKey& domain_key, const domain::StorageKey& node_local,
-                            const MigrationOptions& options, MigrationReport& report, bool plan_only);
+DAGDA_EXPORT void migrate_heads_metadata(const std::filesystem::path& state, const domain::StorageKey& domain_key, const domain::StorageKey& node_local,
+                                         const MigrationOptions& options, MigrationReport& report, bool plan_only);
 
 // Whether there is anything of Macha's metadata to move forward: `<state>/metadata`
 // or the old seed. Waits on the state device.
-bool heads_metadata_pending(const std::filesystem::path& state, const std::filesystem::path& cache, std::string_view space_name);
+DAGDA_EXPORT bool heads_metadata_pending(const std::filesystem::path& state, const std::filesystem::path& cache, std::string_view space_name);
 
 // The comparison's reader of the metadata (manifest.h): every fact of the space
 // under whichever layout holds it, `<state>/heads/<space id hex>/` read under
@@ -132,7 +133,7 @@ bool heads_metadata_pending(const std::filesystem::path& state, const std::files
 // by offset), journal, markers (every other file of the directory), seed,
 // set-aside. A damaged span or a file that opens under neither form is a fact
 // whose bytes are compared and whose meaning cannot be known.
-class HeadsMetadataReader final : public MetadataManifestReader {
+class DAGDA_EXPORT HeadsMetadataReader final : public MetadataManifestReader {
  public:
   explicit HeadsMetadataReader(std::string space_name = std::string(macha_metadata::space_name));
   void read(const MetadataManifestInput& input, const std::function<void(const MetadataFact&)>& emit) override;

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "dagda/export.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/object_id.h"
 #include "dannan/context.h"
@@ -19,7 +20,7 @@
 namespace dagda::store {
 
 /// Brings a CONTROL object this node lacks into its control store.
-class ControlObjectSource {
+class DAGDA_EXPORT ControlObjectSource {
  public:
   virtual ~ControlObjectSource() = default;
   /// True when the object is local on return.
@@ -36,7 +37,7 @@ class ControlObjectSource {
 /// Thread-safe. pull() waits on the peers, each for at most `per_peer` and less
 /// when the call moves nothing for `watch`; never from one of the io context's
 /// threads.
-class ControlObjectFetch final : public ControlObjectSource {
+class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
  public:
   /// Told the bytes and duration of each object received.
   using Observer = std::function<void(uint64_t bytes, std::chrono::steady_clock::duration)>;

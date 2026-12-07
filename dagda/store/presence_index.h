@@ -12,6 +12,7 @@
 #include <span>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 
 namespace dagda::store {
@@ -38,7 +39,7 @@ namespace dagda::store {
 // Invariants: an id forgotten or pruned before warm-up publishes a listing
 // that contains it stays absent; once authoritative, an id is present exactly
 // when its last event was installed, observed or listed-and-kept.
-class PresenceIndex {
+class DAGDA_EXPORT PresenceIndex {
  public:
   enum class Answer { present, absent, unknown };
 
