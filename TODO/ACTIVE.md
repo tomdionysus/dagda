@@ -40,6 +40,10 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
    a piece, through the reachability provider (item 6). One hosted system's ask: find whether another needs it (Aonbharr's
    streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
+8. Retiring a node from canonical hosting (`2026-12-07-retire-and-edge.md`; the maintainer's answers 1 to 6 there):
+   the signal, the remote `check_retire`, demotion into the cache, the whole-node report, the GC hint, the retire
+   step. The contract shape goes to the maintainer before code.
+
 **Waiting on others:**
 - Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag.
 - The maintainer: deleting the stray `HEAD` branch on forge (the coordinator
