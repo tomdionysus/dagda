@@ -118,8 +118,8 @@ target_link_libraries(dagda_test_fixtures_installed INTERFACE dagda)
 set_target_properties(dagda_test_fixtures_installed PROPERTIES EXPORT_NAME test_fixtures)
 add_library(dagda::test_fixtures ALIAS dagda_test_fixtures_installed)
 
-# Installed for Macha, Lugh and Lir: find_package(dagda 0.1.4 CONFIG), the
-# exact version, then link dagda::dagda, which brings Dannan with it. Headers
+# Installed for the hosted systems: find_package(dagda <version> CONFIG), any patch
+# of that minor at or above it, then link dagda::dagda, which brings Dannan. Headers
 # keep their tree, so "dagda/<subsystem>/x.h" includes the same installed as in
 # the tree; the tests are not installed, and of their fixtures only the set above.
 include(CMakePackageConfigHelpers)
