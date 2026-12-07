@@ -3,6 +3,29 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-07: ACTIVE.md cut to the current state
+
+On the maintainer's order through the coordinator: 597 lines to 158. Kept: "Resume here", open items, the Decisions
+still governing with their reasons. Released versions (0.4.0 to 0.7.1), relay logs and the Macha cutover narrative
+deleted; their records are the entries below.
+
+## 2026-12-07: v20 ids beside v19's (feature/wrap2 54d7f77)
+
+Layout v20's ids computed beside v19's, SHA-384 through the root's Hash (`LayoutV20Ids.*`). Saturn, Release with
+Macha's fixtures: 1317 ran, 1314 passed, the 3 permission cases passed unprivileged.
+
+## 2026-12-06: the storage key label v2 and the bridge WARN (feature/wrap2 148658a)
+
+`storage_key_label_v2` pinned to Dannan's v2 answer; a store on the bridge key warns once and names the migration
+(`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`, shown failing first). Saturn: 1312 ran, 1308 passed,
+the 3 permission cases passed unprivileged; the one test-side failure fixed and NodeSeams rerun.
+
+## 2026-12-06: cluster key v2 and the payload owner (feature/wrap2 6d73852, 04a817e)
+
+Domain v1's `StorageKey` made by the root from the key file loaded as v1, taken by `shared_ptr`, refused when null
+(v1 pin 5763...cb21); `object_payload_owner`. Saturn: 1310 ran, 1307 passed, the 3 permission cases passed
+unprivileged. Dannan told.
+
 ## 2026-12-07: 0.8.0's matrix passed; ready to tag at develop e79e4b5
 
 On Dannan 0.14.x, contract 8. The matrix ran once, on develop c5919c8 and 3b26d71 (3b26d71 changes one test,
