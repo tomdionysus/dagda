@@ -3,6 +3,82 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-07: landed remote branches deleted
+
+The maintainer's word through the coordinator, and his choice here ("feature-type only"): `feature/macha-store-gaps`,
+`feature/patch-0.6.1`, `feature/view-covers` and `patch-0.7.1` deleted from origin and forge, each checked first by
+merging it into develop and finding the tree unchanged. Kept: the deb/, release/, hotfix/ and squash/ branches, and
+every branch whose merge would change develop (owed-copies, convergence-bound, stalled-heal and the rest).
+
+## 2026-12-07: 0.8.0's package rebuilt at e79e4b5, passed
+
+Venus, a trixie container doing the deb workflow's steps (`build/deb-in-trixie.sh`), Dannan 0.14.1 from apt:
+build-deb's suite 1303 ran, 1232 passed, 71 skipped (68 need Macha's fixtures, the 3 permission cases as root),
+none failed; five debs (`libdagda0.8.0`, its dbgsym, `libdagda-dev`, `dagda-tools`, its dbgsym), shlibs
+`libdagda0.8.0 (>= 0.8.0)`; lintian clean; installed. Reported to the coordinator, who tags.
+
+## 2026-12-07: ACTIVE.md cut to the current state
+
+On the maintainer's order through the coordinator: 597 lines to 158. Kept: "Resume here", open items, the Decisions
+still governing with their reasons. Released versions (0.4.0 to 0.7.1), relay logs and the Macha cutover narrative
+deleted; their records are the entries below.
+
+## 2026-12-07: hidden symbols and the major.minor ABI (feature/wrap2 1bf2a54)
+
+Dannan's export form: `dagda/export.h`, 571 declarations in 91 installed headers plus `version.h.in`,
+`-fvisibility=hidden -fvisibility-inlines-hidden`; SONAME `libdagda.so.<major.minor>`, `SameMinorVersion`, package
+`libdagda<major.minor>` with shlibs at the patch; `tools/ci.sh exports` (`tools/exports.txt`) and `abi`
+(`tools/abi-suppressions.ini`). Saturn, Release with Macha's fixtures: 1317 ran, 1314 passed, the 3 permission cases
+passed unprivileged. Neptune, `exports`: 2029 symbols, none outside the list, SONAME `libdagda.so.0.7`.
+
+## 2026-12-07: v20 ids beside v19's (feature/wrap2 54d7f77)
+
+Layout v20's ids computed beside v19's, SHA-384 through the root's Hash (`LayoutV20Ids.*`). Saturn, Release with
+Macha's fixtures: 1317 ran, 1314 passed, the 3 permission cases passed unprivileged.
+
+## 2026-12-06: the storage key label v2 and the bridge WARN (feature/wrap2 148658a)
+
+`storage_key_label_v2` pinned to Dannan's v2 answer; a store on the bridge key warns once and names the migration
+(`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`, shown failing first). Saturn: 1312 ran, 1308 passed,
+the 3 permission cases passed unprivileged; the one test-side failure fixed and NodeSeams rerun.
+
+## 2026-12-06: cluster key v2 and the payload owner (feature/wrap2 6d73852, 04a817e)
+
+Domain v1's `StorageKey` made by the root from the key file loaded as v1, taken by `shared_ptr`, refused when null
+(v1 pin 5763...cb21); `object_payload_owner`. Saturn: 1310 ran, 1307 passed, the 3 permission cases passed
+unprivileged. Dannan told.
+
+## 2026-12-07: 0.8.0's matrix passed; ready to tag at develop e79e4b5
+
+On Dannan 0.14.x, contract 8. The matrix ran once, on develop c5919c8 and 3b26d71 (3b26d71 changes one test,
+`HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents`), Pi steps with Macha's fixtures
+(`DAGDA_MACHA_FIXTURES=/root/macha-fixtures`):
+- Release (jupiter): 1303 ran, 1300 passed, the 3 permission cases passed unprivileged;
+- ASan+UBSan (jupiter): 1303 ran, 1300 passed, the 3 passed unprivileged, no report;
+- TSan (jupiter): 1301 ran, 1298 passed, the 3 passed as nobody, the two lock-heavy cases 2 of 2, no warnings;
+- coverage (neptune): 1303 ran, 1300 passed, the 3 skipped by design; 94.0% of lines, 96.1% of functions;
+- tidy (neptune): 189 files, no findings; docs (neptune): Doxygen clean; check (local, c5919c8): clean;
+- package (neptune, a trixie container doing the deb workflow's steps, `build/deb-in-trixie.sh`, from 3b26d71):
+  Dannan 0.14.1 from the apt repository; build-deb's suite 1303 ran, 1232 passed, 71 skipped (68 need Macha's
+  fixtures, which never leave the Pis, and the 3 permission cases as root), none failed; lintian clean; the five
+  debs installed.
+Then e79e4b5, "0.8.0: the version, the CHANGELOG" (CMake, README, `libdagda0.8.0`, the CHANGELOG heading and the
+test fix's entry), not rebuilt: version strings only. The tag and main are the maintainer's.
+
+## 2026-12-06: wrap/2's key fetch (feature/wrap2 eedb927)
+
+- A peer asks the node for the KEM key its `dagda.wrap` advert names (`get_wrap_key` 775, `wrap_key_reply` 776) over
+  the session Dannan's handshake authenticated, checks it with `wrap_key_matches` and keeps it by digest in an LRU
+  (`dagda/domain/wrap_keys.h`, `Node::wrap_keys()`, stopped before the node-local key). The certificate is the
+  handshake's, not fetched (Decisions). Every answer is posted to the caller's executor, a cached one too. The cache
+  is keyed by string, which avoids GCC 14's false `-Wstringop-overread` on a map keyed by byte vectors.
+- Tests: `DomainClusterKeys.APeersWrapKeyIsFetchedFromItCheckedAndKeptByDigest`,
+  `DomainClusterKeys.AWrapKeyRequestCarryingBytesIsRefused`, `DomainWrapKeys.AWrapKeyReplyIsTheKemIdThenTheKey`; fuzz
+  target `domain_wrap_key_reply`. Gate: jupiter, Release, Dannan crypto-ports 39012a9, Macha's fixtures: 1308 ran,
+  1303 passed, the 3 permission cases skipped as root, 2 failed (both test-side: a TEST in a TEST_F suite, and the
+  stop list missing "stop wrap-keys"); fixed, and those suites' 40 tests passed.
+- Ath's piece names settled (the maintainer chose option (a)); Dannan's cluster key v2 ruling taken on for 0.15.0.
+
 ## 2026-12-06: CONTROL owed copies on develop (contract 8); 0.7.1 published
 
 - The hole (Ilmarinen's check 7): `Control::offer` and `retain_control` reached only the nodes active at the time and
