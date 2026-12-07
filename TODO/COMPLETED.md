@@ -3,6 +3,20 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-07: landed remote branches deleted
+
+The maintainer's word through the coordinator, and his choice here ("feature-type only"): `feature/macha-store-gaps`,
+`feature/patch-0.6.1`, `feature/view-covers` and `patch-0.7.1` deleted from origin and forge, each checked first by
+merging it into develop and finding the tree unchanged. Kept: the deb/, release/, hotfix/ and squash/ branches, and
+every branch whose merge would change develop (owed-copies, convergence-bound, stalled-heal and the rest).
+
+## 2026-12-07: 0.8.0's package rebuilt at e79e4b5, passed
+
+Venus, a trixie container doing the deb workflow's steps (`build/deb-in-trixie.sh`), Dannan 0.14.1 from apt:
+build-deb's suite 1303 ran, 1232 passed, 71 skipped (68 need Macha's fixtures, the 3 permission cases as root),
+none failed; five debs (`libdagda0.8.0`, its dbgsym, `libdagda-dev`, `dagda-tools`, its dbgsym), shlibs
+`libdagda0.8.0 (>= 0.8.0)`; lintian clean; installed. Reported to the coordinator, who tags.
+
 ## 2026-12-07: ACTIVE.md cut to the current state
 
 On the maintainer's order through the coordinator: 597 lines to 158. Kept: "Resume here", open items, the Decisions

@@ -5,34 +5,20 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 ## Resume here
 
 **In progress:**
-- **0.8.0 is ready to tag** at develop e79e4b5 (its matrix passed, `COMPLETED.md` 2026-12-07). Its package rebuild at
-  e79e4b5 is running on venus (trixie container, log `/root/dagda-080-package.log`). When it passes (debs named
-  `libdagda0.8.0`, lintian clean, installed, 0 failed) report to the coordinator, who fast-forwards main and tags
-  0.8.0. If it fails nothing is tagged; the fix is a new commit through the gate.
+- **0.8.0 tagged** (the coordinator, e79e4b5, main fast-forwarded). Release debs from the tag: build in a trixie
+  container on a Pi from a clean checkout of 0.8.0, stage for the maintainer to sign, tell the coordinator.
 - **P0 on `feature/wrap2`**, toward 0.9.0 on Dannan 0.15.0, the last v19 minor (designs `2026-12-06-wrap2.md`,
   `2026-12-06-layout-v20.md`). Landed: the hybrid wrap, `WrapSuite`, the advert by digest, the key fetch, cluster key
-  v2 (domain v1's `StorageKey` from the root), the bridge WARN, v20 ids beside v19's (54d7f77).
-- **The ABI step landed** (1bf2a54). The package side (`libdagda<major.minor>`, shlibs at the patch) is proven only
-  at 0.9.0's package run: this branch's Dannan is not in apt.
+  v2, the bridge WARN, v20 ids beside v19's, the ABI step (1bf2a54), Dannan 0.15.0 adopted (17477ff, local, not
+  pushed). 17477ff's Release gate runs on saturn against Dannan feature/crypto-ports with Macha's fixtures (log
+  `/root/dagda-wrap2-d015.log`, script `build/pi-wrap2-d015.sh`).
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. Adopt Dannan 0.15.0 (below), then send Manannan the commit hash (it moves its Dannan and Dagda pins together)
-   and acknowledge to Dannan. **Under way, uncommitted on feature/wrap2:** storage_key (the bridge, `kdf_v1`), node's
-   WARN, the crypto fixture (`CryptoRoot::dannan()`), cluster.h, sim_nodes.h (custody under SimNodes' ML-DSA-65
-   suite), the migration API (`migrate_state`, `migrate_state_back`, `write_manifest` now take the root's
-   `node_local` key, not custody). Left: fixtures/migrate.h, the migrate and node_seams/node_test call sites,
-   `dagda_bench`, the harnesses, `dagda_migrate.cpp`'s root (StandardSuite, custody with the suite, the bridge key
-   through `kdf_v1`), README, CHANGELOG, the CMake pin; then a Release build and suite on a Pi against Dannan
-   ab802d0 with Macha's fixtures.
+2. When 17477ff passes: push feature/wrap2 (origin, forge), send Manannan the hash (its root changes by Dannan's suite
+   argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
 3. The rest of 0.9.0: the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
-   first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Adopting Dannan 0.15.0 (feature/crypto-ports
-   d2 ab802d0, pushed, its gate passed: it adds `Context::identity().derive_local_v1(label)` and `Suite::kdf_v1`;
-   `RevocationStore(certificates, verifier, ca, path)`; revocations stay es256 until DNNREV02):
-   `Node(io, suite, config)` and `run_node_program(argc, argv, suite, spec, host)` take the root's
-   `StandardSuite` (es256 for certificates until Dannan's handshake v3, then ML-DSA-65); custody v2; node-local keys
-   now HKDF-SHA384: the ledgers and node-local heads stay on `derive_local_v1` until the cut (Decisions, the
-   node-local bridge); the wrap key moves to the new `derive_local` (nothing persisted is wrapped to it). Then the v20
+   first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Then the v20
    cut as the next minor, on Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store
    and re-sealing the ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at
    `migration_done()`, a post-cut node with no v1 key.
@@ -48,9 +34,8 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 
 **Waiting on others:**
 - Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag.
-- The maintainer: the 0.8.0 tag (through the coordinator); deleting the stray `HEAD` branch on forge and the landed
-  remote branches (`patch-0.7.1 feature/owed-copies feature/convergence-bound feature/stalled-heal`); G1's design
-  and G3's options when sent.
+- The maintainer: signing 0.8.0's release debs once staged; deleting the stray `HEAD` branch on forge (the coordinator
+  does it); G1's design and G3's options when sent.
 - Kvasir: answers for the durable AcceptorStore (`2026-12-01-acceptor-store.md`).
 
 ## Open items
