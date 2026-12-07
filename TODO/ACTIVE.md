@@ -1,28 +1,32 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-07 (wrap2 diagnosed, Dannan's audit answers). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-07 night (0.8.1 at its gate, wrap2 ready to rerun). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+
+The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
+nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.1 first, then wrap2, then 0.9.0 and 0.10.0.
 
 ## Resume here
 
 **In progress:**
-- **feature/wrap2, local only** (code head 87ffa30 in `build/wt-wrap2`; 7ee4201's sanitizer steps reverted by
-  0b16b81, to cherry-pick when Dannan's sanitized debs are on apt). The gate on f7a9600 failed 14 cases, all Dagda's
-  own: the sim fixture made ML-DSA-65 custody keys but certified them through the legacy ES256
-  `CertificateAuthority::issue` (12 SimStore cases and the simulated example), and
-  `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` raced the prompt copy. 87ffa30 issues through
-  `Suite::certificates` (as Dannan's node tests do) and lets one prompt copy be in flight. Rerun queued behind
-  register-gc on saturn: `sh build/pi-wrap2-d015.sh 87ffa30 10.44.1.170`. Pi gates on wrap2 build Dannan
-  feature/crypto-ports from source until libdannan-dev 0.15.0 is on apt.
-- **feature/register-gc (local):** the agent's code is in (7da2970 tests, ab2d31e code, 56ed812 docs; TODO commits
-  interleaved, develop's TODO wins at the squash). A Release build runs on saturn (`/root/dagda-regc`, claim held);
-  then the suite, review, squash onto develop, tag 0.8.1 on the gate, debs on a Pi to tomcully-apt/incoming, and the
-  notices of Next 2.
+- **0.8.1, the critical path.** develop holds 8279a51 (the collector, squashed from feature/register-gc, develop's
+  TODO kept) and f01d91c (the release: CMakeLists, README, debian/control `libdagda0.8.1`, CHANGELOG), local, not
+  pushed. The register-gc Release build passed on saturn (`/root/dagda-regc`); its full suite runs there now with
+  Macha's fixtures. On a pass: the 3 permission cases unprivileged, push develop, merge to main, tag 0.8.1, push to
+  origin and forge, arm64 debs in a trixie container on a Pi (`build/deb-in-trixie.sh` pointed at the tag), staged to
+  tomcully-apt/incoming/dagda/0.8.1/, then the coordinator, Ath, Lugh and Macha at once, then Tir ML, Manannan,
+  Ilmarinen, Aonbharr, Kvasir and Louhi.
+- **feature/wrap2, local only** (`build/wt-wrap2`, head 3049ffb): 16da92d certifies the sim fixture's ML-DSA-65 keys
+  through `Suite::certificates` and holds the floor case's prompt copy at its own gate with exact counts (the
+  coordinator accepted it; 87ffa30's loosened bound was rejected as masking); 3049ffb fixes the README's suite line
+  and the install comment (Manannan's notes). 7ee4201's sanitizer steps stay reverted (0b16b81) until Dannan
+  0.16.0's sanitized debs. Rerun after 0.8.1 is staged: `sh build/pi-wrap2-d015.sh <rev> <host> ea4a465`, which
+  refuses to run unless Dannan's crypto-ports tip is ea4a465 (the last gate built c7c21c4). On a pass: merge 0.8.1
+  in, push (origin, forge), send Manannan the pair (wrap2 hash, Dannan ea4a465), acknowledge to Dannan.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. **The register-space collector (0.8.1, in progress above)**, then merged into wrap2. Tell tir-ml, Lugh (its 0.8.0 links 0.8.1) and Ath (may pin it) when 0.8.1 is on apt (it pins 0.7.1 exact and moves straight
-   to 0.8.1; its Dannan 0.15 move is with Dagda 0.9.0), Manannan (pins wrap2), Ilmarinen, Aonbharr.
-   The study also settles whether a claim taken before its commit survives a later commit's clock. Then one shape
+2. After 0.8.1 and wrap2:
+   settle whether a claim taken before its commit survives a later commit's clock. Then one shape
    for a **staged hold** (write to commit: durable, released on commit or drop, a per-session bound, expiring with a
    dead writer's lease, never freeing on a timeout of the owner's census; Ath's terms, its design 4.10; Ath's
    port, `ath/fs/ports.h` StagePins: `stage(session, object, deadline, executor, done)` idempotent per pair, refused at
@@ -32,8 +36,8 @@ Last updated: 2026-12-07 (wrap2 diagnosed, Dannan's audit answers). `COMPLETED.m
    maintenance goes to Macha; Macha changes nothing until then.
    Two gaps to settle after it lands: with no owner, CONTROL is never swept (released register tree nodes pile up);
    one behind or stalled space shuts every destructive gate on its node, the owner's included.
-3. When feature/wrap2 passes its gate: push it (origin, forge), send Manannan the hash (its root changes by Dannan's
-   suite argument and `dannan-custody upgrade` before `dagda-migrate`), acknowledge to Dannan, record the counts.
+3. Manannan's root changes by Dannan's suite argument and `dannan-custody upgrade` before `dagda-migrate`: say so
+   with wrap2's pair.
 4. The rest of 0.9.0 (no 0.9.0 gate step before Dannan 0.15.0 is tagged, the coordinator 2026-12-07): the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
    first); the WrapSigner on the node's ML-DSA-65 identity (Dannan's identity work landed on crypto-ports; waits
    only on the 0.15.0 tag; the advert itself is unsigned, `wrap2.md`); the consumer registration
@@ -44,6 +48,7 @@ Last updated: 2026-12-07 (wrap2 diagnosed, Dannan's audit answers). `COMPLETED.m
    (Lugh's P8.5, slice 2's first step; `COMPLETED.md` "The follower's lag"): claims batched per round, a history push
    told what the peer holds, accept as soon as the peer's history lands; after the prepare code, before the gate;
    Lugh's bench runs once, at the 0.9.0 gate (the coordinator, 2026-12-07).
+**Paused by the maintainer's order of 2026-12-07** (nothing below starts until the 0.11.0 line is done):
 5. Node retirement (`2026-12-07-retire-and-edge.md`, the maintainer's answers 1 to 6): first the contract shape to
    the maintainer (the report's types, the `check_retire` route, the step's API, the contract version); it can go
    while 4 waits on Dannan. Built on his approval: the survey-fed signal, the remote check, the whole-node report
