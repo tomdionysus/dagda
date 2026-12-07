@@ -56,9 +56,9 @@ Added:
   `identity::Digest48`; a hash of any other size is refused (`LayoutV20Ids.*`, known answers from the design). The
   prepare phase maps v19 ids to them before the cut.
 
-## Unreleased
+## 0.8.0: CONTROL objects and claims reach the nodes that were away
 
-Contract version 8.
+On Dannan 0.14.x. Contract version 8. The library's package is `libdagda0.8.0`.
 
 Added:
 
@@ -95,6 +95,10 @@ Testing:
   ignores. All 71 pass when they can run. `tools/ci.sh` now fails a step run with `DAGDA_MACHA_FIXTURES` that skips
   any case, and runs the 3 permission cases again as `nobody` when the suite ran as root, in GitHub CI as well.
   GitHub CI never gets Macha's fixtures, so those cases still skip there.
+- **`HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents` raced a retry's settle.** It stepped the clock
+  once past the settle, then waited on real time; a trigger noticed after that step restarted the settle, as a
+  change within a burst should, and nothing moved the clock again (5 failures in 10 on a Pi). The wait now keeps
+  stepping, stopping at 3 s, well short of the 30 s backoff. The test alone changed.
 
 ## 0.7.1: the stop test no longer races maintenance's backoff
 

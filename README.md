@@ -42,7 +42,7 @@ GoogleTest for the tests. Dannan is packaged for Debian 13; see
 From a release tag:
 
 ```bash
-git clone --branch 0.7.1 --depth 1 https://github.com/tomdionysus/dagda.git
+git clone --branch 0.8.0 --depth 1 https://github.com/tomdionysus/dagda.git
 cd dagda
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<dannan prefix>
 cmake --build build -j8
