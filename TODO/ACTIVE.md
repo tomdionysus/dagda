@@ -73,8 +73,11 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.1 first, then wrap2,
    (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
 **Waiting on others:**
-- Dannan: 0.15.0's tag; step 4's Ports commit (the fake FileSystem the 3 permission cases move onto; the removal
-  of the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
+- Dannan: 0.15.0's tag; step 4's Ports commit (shape agreed, Dannan e6c8dd7: `storage::FaultingFileSystem(FileSystem&)`,
+  public, faults per operation and path prefix with an errno, armed and cleared live, which the 3 permission cases
+  move onto and then run as root unskipped; MemoryFileSystem shares its fault type; PosixFileSystem is constructed by
+  the root and every `FileSystem&` default goes, durable_* and StateLock included, so Dagda passes the root's); then
+  a separate commit removing the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
   `replica.h:109`, `collector.h:68`, `retention_ledger.h:25`, `data_work.h:141,284`, `durability_domain.h:62`,
   `local_store.h:209`, and fixtures); libdannan-asan-dev and libdannan-tsan-dev (`/opt/dannan/{asan,tsan}`) and
   libsha1dc-dev in Dannan 0.16.0, arm64 only (Dannan, 2026-12-07). When they are on apt: cherry-pick 7ee4201.
