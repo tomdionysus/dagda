@@ -5,10 +5,11 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
-# One step of GitHub CI, on Debian 13 as the nodes have it. Dannan comes from its
-# public repository at the tag Dagda pins (DANNAN_TAG), built and installed into
-# a prefix of its own, library only, under the same compiler and sanitizer as the
-# step: DANNAN_SANITIZE, Dannan's one switch, which Dagda honours by the same name.
+# One step of GitHub CI, on Debian 13 as the nodes have it. Dannan is linked as
+# installed: libdannan-dev from the stack's apt repository, or the prefix
+# DANNAN_PREFIX names. The sanitizer steps alone build it from the tag Dagda pins
+# (DANNAN_TAG) under the step's sanitizer: DANNAN_SANITIZE, Dannan's one switch,
+# which Dagda honours by the same name.
 # Macha's fixtures are not on GitHub and never go there, so the cases that read them skip on
 # GitHub. The Pi gate of record copies them over and sets DAGDA_MACHA_FIXTURES, and then any
 # skip fails the step. The three permission cases run a second time as nobody when the suite
@@ -40,6 +41,22 @@ ROOT=$(pwd)
 WORK=$ROOT/build-ci
 
 dannan() { # build type, then extra cmake arguments
+  # A dependency is linked, never built from its sources here (the maintainer, 2026-12-07): DANNAN_PREFIX names a
+  # sibling's install prefix (a development build of a Dannan not yet released), else the libdannan-dev installed
+  # from the stack's apt repository (tools/install-dannan.sh). Only the sanitizer steps still build Dannan from its
+  # tag, since an installed Dannan carries no sanitizer and no sanitized package exists (TODO/ACTIVE.md).
+  if [ -n "${DANNAN_PREFIX:-}" ]; then
+    DANNAN=$DANNAN_PREFIX
+    return
+  fi
+  case " $* " in
+    *DANNAN_SANITIZE=*) ;;
+    *)
+      DANNAN=/usr
+      return
+      ;;
+  esac
+  DANNAN=$WORK/dannan
   type=$1
   shift
   rm -rf "$WORK/dannan-src" "$WORK/dannan-build"
@@ -57,7 +74,7 @@ dagda() { # build type, then extra cmake arguments; warnings are errors unless a
   type=$1
   shift
   cmake -S "$ROOT" -B "$WORK/dagda" -G Ninja -DCMAKE_BUILD_TYPE="$type" -DDAGDA_BUILD_TESTING=ON \
-    -DDAGDA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$WORK/dannan" "$@"
+    -DDAGDA_WARNINGS_AS_ERRORS=ON -DCMAKE_PREFIX_PATH="$DANNAN" "$@"
   cmake --build "$WORK/dagda" -j "$JOBS"
 }
 
@@ -233,7 +250,7 @@ case "$STEP" in
       src="$WORK/abi/base"
       [ "$side" = current ] && src="$ROOT"
       cmake -S "$src" -B "$WORK/abi/$side-build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DDAGDA_BUILD_TESTING=OFF \
-        -DCMAKE_PREFIX_PATH="$WORK/dannan" -DCMAKE_INSTALL_PREFIX="$WORK/abi/$side"
+        -DCMAKE_PREFIX_PATH="$DANNAN" -DCMAKE_INSTALL_PREFIX="$WORK/abi/$side"
       cmake --build "$WORK/abi/$side-build" -j "$JOBS"
       cmake --install "$WORK/abi/$side-build"
     done
@@ -261,7 +278,7 @@ case "$STEP" in
     # installed first; nothing of Dagda's is compiled.
     dannan Release
     rm -rf "$WORK/docs"
-    cmake -S "$ROOT" -B "$WORK/docs" -G Ninja -DDAGDA_BUILD_DOCS=ON -DCMAKE_PREFIX_PATH="$WORK/dannan"
+    cmake -S "$ROOT" -B "$WORK/docs" -G Ninja -DDAGDA_BUILD_DOCS=ON -DCMAKE_PREFIX_PATH="$DANNAN"
     cmake --build "$WORK/docs" --target docs
     ;;
   coverage)
