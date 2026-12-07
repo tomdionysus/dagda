@@ -135,10 +135,15 @@ TEST(DistributedStore, APutPublishesAtTheFloorAndCopiesPromptly) {
     const auto data = pattern(128 * 1024);
     const auto id = object_id(data);
     const auto evidence = writer.store().write(id, data, floor);
-    EXPECT_EQ(owners_answer.entered(), 0u);
+    // The write returned on the local copy with every owner's answer held at the gate.
     EXPECT_TRUE(evidence.met);
     EXPECT_EQ(evidence.acknowledged(), 1u);
     EXPECT_TRUE(writer.data().has(id));
+    // The prompt worker's one copy arrives and is held: exactly one request at the gate,
+    // and the write's evidence still names the local copy alone.
+    ASSERT_TRUE(wait_until([&] { return owners_answer.entered() >= 1u; }));
+    EXPECT_EQ(owners_answer.entered(), 1u);
+    EXPECT_EQ(writer.store().status(evidence.ticket)->acknowledged(), 1u);
     owners_answer.open();
     ASSERT_TRUE(wait_until([&] { return writer.store().prompt_replication_stats().copies == 1; }));
     EXPECT_EQ(cluster.calls_of(message::put_object), 1u);
