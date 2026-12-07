@@ -192,7 +192,7 @@ heads::Dot commit_refs(ClusterNode& node, const heads::SpaceId& space, const std
   const auto evidence = node.api().registers().commit(space, {heads::RegisterOp::put(key, bytes_of("v"), std::move(refs))}, register_deadline);
   EXPECT_TRUE(evidence.mutation.finished) << evidence.mutation.why;
   EXPECT_TRUE(node.api().heads().read(space, HeadRead::converged, register_deadline).finished);
-  return evidence.mutation.outcome ? evidence.mutation.outcome->dot : heads::Dot{};
+  return evidence.mutation.outcome && evidence.mutation.outcome->dot ? *evidence.mutation.outcome->dot : heads::Dot{};
 }
 
 std::vector<store::ObjectId> sorted_ids(std::vector<store::ObjectId> ids) {
