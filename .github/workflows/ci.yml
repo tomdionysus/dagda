@@ -6,8 +6,10 @@
 #
 # tools/ci.sh's steps on Debian 13, as the nodes have it: the header and format
 # check; the release build and the whole suite on x86-64 and on arm64, as a Pi
-# builds it; ASan and UBSan; TSan under clang. Dannan comes from its public
-# repository at the pinned tag. The gates of record run on the Pi cluster.
+# builds it; ASan and UBSan; TSan under clang. Dannan is linked as installed, the
+# libdannan-dev that debian/control admits from the stack's apt repository
+# (tools/install-dannan.sh); the sanitizer steps alone build it from the pinned
+# tag, under their sanitizer. The gates of record run on the Pi cluster.
 name: CI
 
 # Push to develop and main only (a feature branch's gate runs on the Pis), and never for notes
@@ -62,6 +64,9 @@ jobs:
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
+      - name: Install Dannan
+        run: tools/install-dannan.sh
+
       - name: ${{ matrix.step }}
         run: tools/ci.sh ${{ matrix.step }}
 
@@ -115,6 +120,9 @@ jobs:
 
       - name: Trust the checkout
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install Dannan
+        run: tools/install-dannan.sh
 
       - name: Build and test
         run: tools/ci.sh coverage
