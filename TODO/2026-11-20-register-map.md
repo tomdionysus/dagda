@@ -1,5 +1,7 @@
 # The register map (D6): the design to build from
 
+State (2026-12-07): built and released in 0.5.0 (`Context::registers()`); the record of its design.
+
 The first item of Dagda's next release in the stack's converged plan
 (the coordinating session's `TODO/2026-11-20-cluster-stack-placement.md`, "Dagda", item 2). Its users:
 - Louhi's records;
