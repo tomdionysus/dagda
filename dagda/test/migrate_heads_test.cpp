@@ -91,10 +91,15 @@ struct HeadsBed {
     if (marker == "v19") macha::write_file(state / "storage-layout", bytes_of(v19_marker()));
     if (marker == "v18") macha::write_file(state / "storage-layout", bytes_of("macha-state-layout-v18\n"));
     domain_key = file_key();
-    node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), crypto.dannan().kdf_v1));
+    node_local = local_key();
   }
 
   std::shared_ptr<const domain::StorageKey> file_key() const { return test::shared_storage_key_v1(cluster_key_file); }
+  // Derived in the process that uses it, as dagda-migrate's root does: a key lives in Dannan's secure memory, which a
+  // forked child does not inherit.
+  std::shared_ptr<const domain::StorageKey> local_key() const {
+    return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), crypto.dannan().kdf_v1));
+  }
   dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source(), crypto.dannan()); }
 
   std::filesystem::path v18_dir() const { return state / "metadata"; }
@@ -119,9 +124,9 @@ struct HeadsBed {
     out.node = node;
     return out;
   }
-  MigrationReport forward(MigrationOptions given) const { return migrate_state(state, backends, file_key(), node_local, given); }
+  MigrationReport forward(MigrationOptions given) const { return migrate_state(state, backends, file_key(), local_key(), given); }
   MigrationReport forward() const { return forward(options()); }
-  MigrationReport back(MigrationOptions given) const { return migrate_state_back(state, backends, file_key(), node_local, given); }
+  MigrationReport back(MigrationOptions given) const { return migrate_state_back(state, backends, file_key(), local_key(), given); }
   MigrationReport back() const { return back(options(false)); }
 
   ManifestSummary pass(const std::string& name) const {
@@ -130,7 +135,7 @@ struct HeadsBed {
     options.cache = cache;
     options.node = node;
     options.metadata = metadata_manifest_reader();
-    return write_manifest(manifests / name, state, file_key(), node_local, options);
+    return write_manifest(manifests / name, state, file_key(), local_key(), options);
   }
   ComparisonReport compare(const std::string& before, const std::string& after, uint32_t from, uint32_t to) const {
     ComparisonOptions options;
