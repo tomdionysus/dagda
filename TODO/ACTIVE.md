@@ -27,7 +27,7 @@ Last updated: 2026-12-07 (wrap2 diagnosed, Dannan's audit answers). `COMPLETED.m
    dead writer's lease, never freeing on a timeout of the owner's census; Ath's terms, its design 4.10; Ath's
    port, `ath/fs/ports.h` StagePins: `stage(session, object, deadline, executor, done)` idempotent per pair, refused at
    the bound; `unstage` once the naming commit is durable, unknown pairs succeed; keyed by Ath's per-mount session,
-   or by a Dagda lease or writer if the shape says so; Ath's flush: put, stage, commit, unstage), which Ath (stage pins, its decision 24), Aonbharr and Ilmarinen all need, to those three, then the
+   or by a Dagda lease or writer if the shape says so; Ath's flush: put, stage, commit, unstage), which Ath (stage pins, its decision 24), Aonbharr, Ilmarinen and Louhi (register-named objects: task definitions over 64 KiB, images; the coordinator, 2026-12-07) all need, to those four, then the
    maintainer. Then the shape of moving Macha's owner pass (`Node::collector()`, automatic maintenance off) into Dagda's
    maintenance goes to Macha; Macha changes nothing until then.
    Two gaps to settle after it lands: with no owner, CONTROL is never swept (released register tree nodes pile up);
