@@ -43,6 +43,10 @@ struct ReplicaMagics {
 // A space's identity: SHA-256("dagda/space/1" || domain id || name).
 using SpaceId = Hash256;
 SpaceId space_id(const domain::DomainId& domain, std::string_view name);
+// Its layout v20 id (TODO/2026-12-06-layout-v20.md): SHA-384("dagda/space/2" ||
+// domain id || name) under the hash the root chose. Throws std::invalid_argument
+// unless the hash is 48 bytes. Waits on nothing; thread-safe.
+dannan::identity::Digest48 space_id_v20(const dannan::crypto::Hash& hash, const domain::DomainId& domain, std::string_view name);
 // <state>/heads/<space id hex>
 std::filesystem::path space_directory(const std::filesystem::path& state, const SpaceId& space);
 // Where Macha's metadata (0.93.x) lies until `dagda-migrate --heads` moves it to

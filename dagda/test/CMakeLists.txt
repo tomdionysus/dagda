@@ -22,6 +22,7 @@ add_executable(dagda_tests
   domain_cluster_keys_test.cpp
   domain_domain_id_test.cpp
   domain_storage_key_test.cpp
+  layout_v20_ids_test.cpp
   domain_wrap_test.cpp
   fuzz_smoke_test.cpp
   heads_caught_up_test.cpp
