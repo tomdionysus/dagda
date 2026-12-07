@@ -17,14 +17,24 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
-2. Adopt Dannan 0.15.0 (below), then send Manannan the commit hash (it moves its Dannan and Dagda pins together).
+2. Adopt Dannan 0.15.0 (below), then send Manannan the commit hash (it moves its Dannan and Dagda pins together)
+   and acknowledge to Dannan. **Under way, uncommitted on feature/wrap2:** storage_key (the bridge, `kdf_v1`), node's
+   WARN, the crypto fixture (`CryptoRoot::dannan()`), cluster.h, sim_nodes.h (custody under SimNodes' ML-DSA-65
+   suite), the migration API (`migrate_state`, `migrate_state_back`, `write_manifest` now take the root's
+   `node_local` key, not custody). Left: fixtures/migrate.h, the migrate and node_seams/node_test call sites,
+   `dagda_bench`, the harnesses, `dagda_migrate.cpp`'s root (StandardSuite, custody with the suite, the bridge key
+   through `kdf_v1`), README, CHANGELOG, the CMake pin; then a Release build and suite on a Pi against Dannan
+   ab802d0 with Macha's fixtures.
 3. The rest of 0.9.0: the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
    first); the advert on ML-DSA-65 (waits on Dannan's identity step 2). Adopting Dannan 0.15.0 (feature/crypto-ports
-   0b598e8): `Node(io, suite, config)` and `run_node_program(argc, argv, suite, spec, host)` take the root's
+   d2 ab802d0, pushed, its gate passed: it adds `Context::identity().derive_local_v1(label)` and `Suite::kdf_v1`;
+   `RevocationStore(certificates, verifier, ca, path)`; revocations stay es256 until DNNREV02):
+   `Node(io, suite, config)` and `run_node_program(argc, argv, suite, spec, host)` take the root's
    `StandardSuite` (es256 for certificates until Dannan's handshake v3, then ML-DSA-65); custody v2; node-local keys
-   now HKDF-SHA384, so whatever Dagda sealed under `derive_local` is opened under `derive_local_v1` (0.15.x only) and
-   re-sealed at adoption ("SHA-384, consumers re-seal", the maintainer). Then the v20 cut as the next minor,
-   contract 9: formats and wire, `dagda-migrate --to-v20` re-keying as it re-ids, the root's v1 load ending at
+   now HKDF-SHA384: the ledgers and node-local heads stay on `derive_local_v1` until the cut (Decisions, the
+   node-local bridge); the wrap key moves to the new `derive_local` (nothing persisted is wrapped to it). Then the v20
+   cut as the next minor, on Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store
+   and re-sealing the ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at
    `migration_done()`, a post-cut node with no v1 key.
 4. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.
 5. Aonbharr's asks (`../aonbharr/TODO/2026-12-06-requests.md`, "Dagda"): G6 (merge concurrent remote reads of one id,
@@ -37,7 +47,7 @@ Last updated: 2026-12-07. `COMPLETED.md` is the record; designs are the dated fi
    The port shape goes to Ath before building.
 
 **Waiting on others:**
-- Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0.
+- Dannan: identity step 2 (the ML-DSA-65 advert); 0.15.0's tag.
 - The maintainer: the 0.8.0 tag (through the coordinator); deleting the stray `HEAD` branch on forge and the landed
   remote branches (`patch-0.7.1 feature/owed-copies feature/convergence-bound feature/stalled-heal`); G1's design
   and G3's options when sent.
@@ -101,6 +111,11 @@ Each still governs; reopened only by asking.
   Why: Dagda is general, with Macha, Lir and Lugh first class (2026-11-13).
 
 **P0 and layout v20**
+- **The node-local bridge (the maintainer, 2026-12-07):** on Dannan 0.15.0, 0.9.0 opens and writes its ledgers and
+  node-local head spaces under `derive_local_v1` (HKDF-SHA256), logging a WARN at start as the store key's bridge does;
+  `dagda-migrate --to-v20` re-seals them under `derive_local` (HKDF-SHA384) in the pass it already makes, so the cut
+  runs on Dannan 0.15.x (0.16.0 drops `derive_local_v1`). Why: one rewrite of the state, no new start path, and no
+  wider exposure than the store key's bridge in the same window.
 - **P0, post-quantum crypto, outranks all but a live fault:** every algorithm behind Dannan's ports, adapters chosen
   in the root; ML-KEM, ML-DSA, SLH-DSA, hybrids, 256-bit symmetric, OpenSSL 3.5, nothing hand-rolled; classical kept
   as adapters, RSA never selected. Why: the maintainer's directive, not countermandable.

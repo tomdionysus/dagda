@@ -86,7 +86,7 @@ TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
       },
       dannan::identity::Argon2Costs{1024, 1, 1});
   const auto dannan_state = dir.path() / "node";
-  (void)dannan::identity::KeyCustody::create(dannan_state, source);
+  (void)dannan::identity::KeyCustody::create(dannan_state, source, crypto.dannan());
   dannan::NodeConfig config;
   config.state_path = dannan_state;
   config.key = test::load_cluster_key(dir.path() / "cluster.key");
@@ -96,7 +96,7 @@ TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
   config.version = "dagda-test";
   config.custody = source;
   config.log = std::make_shared<test::RecordingSink>();
-  dannan::Node host(io.context, config);
+  dannan::Node host(io.context, crypto.dannan(), config);
   ASSERT_FALSE(host.context().identity().certificate().has_value());
 
   NodeOptions options;
@@ -133,7 +133,7 @@ TEST(NodeSeams, ANodeGivenNoStorageKeyIsRefused) {
   config.port = 0;
   config.version = "dagda-test";
   config.log = std::make_shared<test::RecordingSink>();
-  dannan::Node host(io.context, config);
+  dannan::Node host(io.context, crypto.dannan(), config);
   NodeOptions options;
   options.state = dir.path() / "state";
   options.maintenance.automatic = false;
@@ -156,6 +156,8 @@ TEST(NodeSeams, AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration) {
   cluster.start_all();
   EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "dagda-migrate --to-v20"), 1u) << node.log().text();
   EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "layout v19"), 1u) << node.log().text();
+  // Its ledgers too are on a bridge, the node-local key's (TODO/ACTIVE.md, Decisions): said in the same line.
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "node-local bridge key"), 1u) << node.log().text();
 }
 
 // With a certificate the same advert, naming the node's own key.
@@ -575,7 +577,7 @@ struct HandBuiltNode {
           return dannan::identity::Secret(std::span(reinterpret_cast<const uint8_t*>(phrase.data()), phrase.size()));
         },
         dannan::identity::Argon2Costs{1024, 1, 1});
-    if (!dannan::identity::KeyCustody::exists(dir.path() / "node")) (void)dannan::identity::KeyCustody::create(dir.path() / "node", source);
+    if (!dannan::identity::KeyCustody::exists(dir.path() / "node")) (void)dannan::identity::KeyCustody::create(dir.path() / "node", source, crypto.dannan());
     dannan::NodeConfig config;
     config.state_path = dir.path() / "node";
     config.key = test::load_cluster_key(dir.path() / "cluster.key");
@@ -585,7 +587,7 @@ struct HandBuiltNode {
     config.version = "dagda-test";
     config.custody = source;
     config.log = sink;
-    host = std::make_unique<dannan::Node>(io.context, config);
+    host = std::make_unique<dannan::Node>(io.context, crypto.dannan(), config);
     NodeOptions options;
     options.state = state();
     // A disk mounted there: a node never makes a backend's directory.

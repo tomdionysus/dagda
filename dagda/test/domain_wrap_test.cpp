@@ -335,14 +335,18 @@ TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
     config.version = "dagda-test";
     return config;
   };
-  (void)dannan::identity::KeyCustody::create(dir.path() / "a", source);
+  (void)dannan::identity::KeyCustody::create(dir.path() / "a", source, root.dannan());
   auto with = config_of(dir.path() / "a");
   with.custody = source;
-  dannan::Node a(io, with);
-  dannan::Node b(io, config_of(dir.path() / "b"));
+  dannan::Node a(io, root.dannan(), with);
+  dannan::Node b(io, root.dannan(), config_of(dir.path() / "b"));
 
   const auto local = StorageKey::derive_node_local(a.context().identity());
   ASSERT_TRUE(local.has_value());
+  // The node-local bridge (TODO/ACTIVE.md, Decisions): the ledgers stay under 0.14's
+  // derivation until the v20 cut; the wrap key, which nothing persisted depends on, is the new one.
+  EXPECT_EQ(hex(local->bytes()), hex(a.context().identity().derive_local_v1(node_local_label).reveal()));
+  EXPECT_NE(hex(local->bytes()), hex(a.context().identity().derive_local(node_local_label).reveal()));
   const auto wrap_key = WrapKey::derive(a.context().identity(), root.suite);
   ASSERT_TRUE(wrap_key.has_value());
   EXPECT_EQ(hex(wrap_key->public_key()), hex(WrapKey::derive(a.context().identity(), root.suite)->public_key()));

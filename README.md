@@ -64,27 +64,25 @@ Link `dagda::dagda`, naming the release you build against (a minor's patches kee
 that minor is accepted):
 
 ```cmake
-find_package(dagda 0.7.1 CONFIG REQUIRED)  # Dannan comes with it
+find_package(dagda 0.9.0 CONFIG REQUIRED)  # Dannan comes with it
 target_link_libraries(my_system PRIVATE dagda::dagda)
 ```
 
 Open a `dagda::Node` on your Dannan node before that node starts, and use its
-`dagda::Context`. Your program's root picks the algorithms: it builds Dannan's crypto
-adapters and hands the node the ports its key wrap uses, the same ones it gives Dannan:
+`dagda::Context`. Your program's root picks the algorithms: it builds Dannan's suite, gives
+it to Dannan's node, and hands Dagda's node the ports its key wrap uses from the same suite:
 
 ```cpp
 #include "dagda/context.h"
 #include "dagda/node.h"
-#include "dannan/crypto/openssl/adapters.h"
+#include "dannan/crypto/openssl/standard.h"
 
 namespace crypto = dannan::crypto;
-crypto::openssl::SystemEntropy entropy;
-crypto::openssl::EvpKem kem(crypto::algorithm::x25519_ml_kem_768, entropy);
-crypto::openssl::EvpHkdf kdf(crypto::algorithm::sha384);
-crypto::openssl::EvpAead aead(crypto::algorithm::aes_256_gcm);
-crypto::openssl::EvpVerifier verifier(crypto::algorithm::ed25519);  // the node identity's algorithm
-crypto::openssl::EvpHash hash(crypto::algorithm::sha384);
-const dagda::domain::WrapSuite wrap{kem, kdf, aead, entropy, verifier, hash};
+// X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384; ES256 identities until Dannan's handshake v3.
+crypto::openssl::StandardSuite standard(crypto::algorithm::es256);
+const auto& suite = standard.suite();
+dannan::Node dannan_node(io, suite, config);
+const dagda::domain::WrapSuite wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
 
 // Domain v1's storage key: the cluster key file loaded as version 1 (SHA-256, HKDF-SHA256),
 // beside the version 2 key Dannan takes, so data sealed under it still opens.

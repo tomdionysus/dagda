@@ -64,12 +64,10 @@ TEST(DomainClusterKeys, AWrapAdvertReachesAPeerAndADomainKeyIsWrappedToIt) {
   EXPECT_TRUE(wrap_key_matches(suite, *read.advert, b.wrap_key().public_key()));
   EXPECT_FALSE(wrap_key_matches(suite, *read.advert, a.wrap_key().public_key()));
 
-  // A wraps a domain key to B; B opens it under A's identity key. The identity signer stands in
-  // for the node's until Dannan's identity is on the Suite (its step 2).
-  dannan::crypto::openssl::EvpSigner signer(dannan::crypto::algorithm::ed25519, cluster.crypto().entropy);
-  const auto a_identity = signer.generate();
-  const auto a_public = signer.public_key(a_identity);
-  const WrapSigner sign = [&](std::span<const uint8_t> message) { return signer.sign(a_identity, message); };
+  // A wraps a domain key to B, signing with its own identity key (custody's, through the
+  // Suite); B opens it under A's public key.
+  const auto a_public = a.context().identity().node_public_key();
+  const WrapSigner sign = [&](std::span<const uint8_t> message) { return a.context().identity().sign(message); };
   const StorageKey key(dannan::identity::Secret::random(32));
   const auto domain = DomainId::parse("00112233445566778899aabbccddeeff").value();
   const auto wrapped = wrap(suite, key, domain, a.id(), sign, b.id(), b.wrap_key().public_key());

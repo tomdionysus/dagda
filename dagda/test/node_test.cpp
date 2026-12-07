@@ -335,11 +335,13 @@ TEST(Node, TheStorageLockRefusesASecondNodeAndTheMigration) {
   // backend: refused at the backend's lock, before any key or write.
   const auto scratch = cluster.dir() / "migration";
   test::legacy::write_state_layout_v18(scratch / "state");
-  (void)dannan::identity::KeyCustody::create(scratch / "custody", Cluster::custody_source());
-  const auto custody = dannan::identity::KeyCustody::open(scratch / "custody", Cluster::custody_source());
+  const auto& suite = cluster.crypto().dannan();
+  (void)dannan::identity::KeyCustody::create(scratch / "custody", Cluster::custody_source(), suite);
+  const auto custody = dannan::identity::KeyCustody::open(scratch / "custody", Cluster::custody_source(), suite);
+  const auto node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody, suite.kdf_v1));
   const auto backend_before = test::legacy::tree_digest(a.backend());
   try {
-    (void)migrate::migrate_state(scratch / "state", {a.backend()}, test::known_answer_key(), custody);
+    (void)migrate::migrate_state(scratch / "state", {a.backend()}, test::known_answer_key(), node_local);
     ADD_FAILURE() << "the migration ran under a running node";
   } catch (const migrate::MigrationRefused& refused) {
     why = refused.what();

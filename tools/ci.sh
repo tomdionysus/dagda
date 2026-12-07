@@ -34,7 +34,7 @@
 set -eu
 
 STEP=${1:?usage: tools/ci.sh check|release|asan|tsan|coverage|tidy|docs|exports|abi}
-DANNAN_TAG=${DANNAN_TAG:-0.14.0}
+DANNAN_TAG=${DANNAN_TAG:-0.15.0}
 JOBS=${JOBS:-$(nproc)}
 ROOT=$(pwd)
 WORK=$ROOT/build-ci

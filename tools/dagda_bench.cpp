@@ -59,6 +59,7 @@
 
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
+#include "dannan/crypto/openssl/standard.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/node.h"
 #include "dannan/storage/file_system.h"
@@ -273,6 +274,8 @@ struct Running {
   asio::io_context io;
   std::optional<asio::executor_work_guard<asio::io_context::executor_type>> work;
   std::vector<std::thread> threads;
+  // The root's crypto: Dannan's standard suite, ES256 certificates until Dannan's handshake v3.
+  dannan::crypto::openssl::StandardSuite crypto{dannan::crypto::algorithm::es256};
   std::unique_ptr<dannan::Node> node;
 
   explicit Running(const Options& options, const std::string& name) {
@@ -295,7 +298,7 @@ struct Running {
     config.heartbeat = 1000ms;
     config.dead_after = 6000ms;
     config.version = "dagda-bench";
-    node = std::make_unique<dannan::Node>(io, config);
+    node = std::make_unique<dannan::Node>(io, crypto.suite(), config);
   }
   // Stops the node and joins the io threads, so no handler or completion runs after;
   // called before a mode's figures and locals go.
