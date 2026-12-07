@@ -55,12 +55,13 @@ links them must be built against the same Boost.
 
 `cmake --install` installs the library, its headers, its CMake package, the in-process
 cluster test fixture and `dagda-migrate`. On Debian 13, `tools/build-deb.sh` builds the
-packages `libdagda<version>`, `libdagda-dev` and `dagda-tools`;
+packages `libdagda<major.minor>`, `libdagda-dev` and `dagda-tools`;
 [docs/packaging.md](docs/packaging.md) says what goes where.
 
 ## Use
 
-Link `dagda::dagda`, naming the exact version (each release is its own ABI):
+Link `dagda::dagda`, naming the release you build against (a minor's patches keep its ABI, so any later patch of
+that minor is accepted):
 
 ```cmake
 find_package(dagda 0.7.1 CONFIG REQUIRED)  # Dannan comes with it

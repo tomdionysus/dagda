@@ -18,6 +18,7 @@
 #include <span>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
@@ -26,7 +27,7 @@ namespace dagda::store {
 
 // Macha's cache settings (config.hpp:48-52), with its defaults: no path or no
 // blocks is no cache.
-struct CacheOptions {
+struct DAGDA_EXPORT CacheOptions {
   std::filesystem::path path{};
   size_t max_blocks = 0;
   // Whether a head owner may keep its recovery seed beside the cache
@@ -52,7 +53,7 @@ struct CacheOptions {
 //
 // Thread-safe. Lock order: the writer lock, then the seed lock, then the
 // state lock. A read never waits on the writer lock or on another read.
-class PersistentBlockCache {
+class DAGDA_EXPORT PersistentBlockCache {
  public:
   // What with_seed() hands the seed's owner: the directory it keeps its seed
   // in (`<cache>/metadata`, not created), and the cache's opening, which

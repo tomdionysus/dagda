@@ -20,6 +20,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/sealed_journal.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
@@ -30,7 +31,7 @@ namespace dagda::ledger {
 /// A CONTROL object's owed copies (the maintainer's decision, 2026-12-06, Ilmarinen's check 7):
 /// an offer that reached fewer than every node known, or a claim that reached fewer than its
 /// scope sought. Its key is the id, the kind and the dot; an offer has no dot.
-struct ControlDebt {
+struct DAGDA_EXPORT ControlDebt {
   /// What is owed.
   enum class Kind : uint8_t {
     /// The object, to every node known that does not hold it.
@@ -71,7 +72,7 @@ struct ControlDebt {
 ///
 /// Thread-safe. owe(), paid(), owe_control() and paid_control() wait on the state device when
 /// they change something; the reads wait on nothing.
-class OwedCopies {
+class DAGDA_EXPORT OwedCopies {
  public:
   /// The journal's associated data: what it is, and its version.
   static constexpr std::array<uint8_t, 8> aad{'o', 'w', 'e', 'd', 'c', 'p', 'y', '1'};

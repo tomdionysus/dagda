@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 
+#include "dagda/export.h"
 #include "dagda/lease/lease.h"
 #include "dannan/contract/thread_safety.h"
 
@@ -27,7 +28,7 @@ namespace dagda::lease {
 
 // A receiver's answer to an action, as evidence: admitted or not, the
 // highest epoch the receiver knew for the lease when it decided, and why.
-struct FenceDecision {
+struct DAGDA_EXPORT FenceDecision {
   bool admitted = false;
   uint64_t highest = 0;
   std::string why;
@@ -35,9 +36,9 @@ struct FenceDecision {
 
 // The pure check: an action under `epoch` against the lease record the
 // receiver holds (none: anything is admitted).
-FenceDecision fence(const std::optional<Lease>& known, uint64_t epoch);
+DAGDA_EXPORT FenceDecision fence(const std::optional<Lease>& known, uint64_t epoch);
 
-struct EpochFenceOptions {
+struct DAGDA_EXPORT EpochFenceOptions {
   // The lease names kept: names can come from peers, so past this the least
   // recently admitted or observed is forgotten. Non-zero.
   size_t max_names = 1 << 20;
@@ -48,7 +49,7 @@ struct EpochFenceOptions {
 // restarts raises it again from the records it holds (observe). A name evicted
 // past the bound is forgotten the same way, as a restart forgets it.
 // Thread-safe; waits on nothing.
-class EpochFence {
+class DAGDA_EXPORT EpochFence {
  public:
   EpochFence() = default;
   // Throws std::invalid_argument for a zero bound.

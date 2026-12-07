@@ -11,6 +11,7 @@
 #include <string>
 
 #include "dagda/domain/domain_id.h"
+#include "dagda/export.h"
 #include "dannan/identity/node_id.h"
 
 namespace dagda::domain {
@@ -22,22 +23,22 @@ namespace dagda::domain {
 // (store/sealing.h), never by opening it. A node that is neither holds
 // nothing of the domain and needs no role.
 enum class Role : uint8_t { member, blind };
-const char* role_name(Role) noexcept;
+DAGDA_EXPORT const char* role_name(Role) noexcept;
 
 // A domain as a store is told of it: its id, the name its writes are scoped
 // under by default (the prefix the write floor checks, the maintainer 2026-11-04), and
 // this node's role in it. The catalogue of domains is a head space (step 4);
 // until then a node is handed each domain it holds.
-struct Domain {
+struct DAGDA_EXPORT Domain {
   DomainId id{};
   std::string name;
   Role role = Role::member;
 };
 
 // Domain v1: Macha's one domain, every node a member, named "macha".
-Domain domain_v1_descriptor();
+DAGDA_EXPORT Domain domain_v1_descriptor();
 // This node's node-local domain: its own, never wrapped to another node,
 // named "node-local".
-Domain node_local_descriptor(const dannan::identity::NodeId& node);
+DAGDA_EXPORT Domain node_local_descriptor(const dannan::identity::NodeId& node);
 
 }  // namespace dagda::domain

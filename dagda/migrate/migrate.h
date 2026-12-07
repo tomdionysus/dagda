@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/migrate/retag.h"
 #include "dagda/store/object_id.h"
 #include "dagda/store/sealing.h"
@@ -80,7 +81,7 @@ using store::ObjectId;
 // Why the migration cannot go on. Thrown before any write when the state,
 // a backend or the key is refused; after some writes only for a ledger that
 // opens under neither key, with everything written so far whole.
-class MigrationRefused : public std::runtime_error {
+class DAGDA_EXPORT MigrationRefused : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -89,19 +90,20 @@ class MigrationRefused : public std::runtime_error {
 // or neither (the key is wrong or the record damaged). Waits on nothing;
 // thread-safe.
 enum class RecordLayout : uint8_t { v18, v19, neither };
-RecordLayout record_layout(const domain::StorageKey& key, const store::SealingScheme& to, const ObjectId& id, std::span<const uint8_t, 12> nonce,
-                           std::span<const uint8_t, 16> tag, std::span<const uint8_t> ciphertext, uint64_t plain_size);
+DAGDA_EXPORT RecordLayout record_layout(const domain::StorageKey& key, const store::SealingScheme& to, const ObjectId& id, std::span<const uint8_t, 12> nonce,
+                                        std::span<const uint8_t, 16> tag, std::span<const uint8_t> ciphertext, uint64_t plain_size);
 
 // The record's tag under v19: the record opened under v18, sealed again
 // under v19 with the same nonce, the ciphertext checked identical. Throws
 // std::runtime_error if the record does not open under v18 or the cipher
 // gives another ciphertext (it cannot). Waits on nothing; thread-safe.
-std::array<uint8_t, 16> migrated_tag(const domain::StorageKey& key, const store::SealingScheme& to, const ObjectId& id, std::span<const uint8_t, 12> nonce,
-                                     std::span<const uint8_t, 16> tag, std::span<const uint8_t> ciphertext, uint64_t plain_size);
+DAGDA_EXPORT std::array<uint8_t, 16> migrated_tag(const domain::StorageKey& key, const store::SealingScheme& to, const ObjectId& id,
+                                                  std::span<const uint8_t, 12> nonce, std::span<const uint8_t, 16> tag, std::span<const uint8_t> ciphertext,
+                                                  uint64_t plain_size);
 
 // The evidence a run reports: what was migrated, what was already v19,
 // what was left as it was, and the bytes read and written.
-struct MigrationReport {
+struct DAGDA_EXPORT MigrationReport {
   // The state was v19 already: nothing was done.
   bool already_v19 = false;
   bool dry_run = false;
@@ -168,7 +170,7 @@ struct MigrationReport {
   std::string summary() const;
 };
 
-struct MigrationOptions {
+struct DAGDA_EXPORT MigrationOptions {
   // The control store's root; empty: <state>/metadata-objects.
   std::filesystem::path control{};
   // The persistent cache's root; empty: no cache.
@@ -222,9 +224,9 @@ struct MigrationOptions {
 // running node is refused. Throws MigrationRefused as described above, and
 // std::runtime_error for a device that failed. Waits on the devices; single
 // owner.
-MigrationReport migrate_state(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                              std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
-                              const MigrationOptions& options = {});
+DAGDA_EXPORT MigrationReport migrate_state(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
+                                           std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                                           const MigrationOptions& options = {});
 
 // The way back, so a node can return to Macha 0.92.x: the same derivation and
 // order the other way (v19 tags to v18, ledgers to the domain key, sightings to
@@ -236,9 +238,9 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
 // marker says it is on its way back, which the store and a forward run refuse,
 // so a crash can only be finished by running it again. Waits on the devices;
 // single owner.
-MigrationReport migrate_state_back(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                                   std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
-                                   const MigrationOptions& options = {});
+DAGDA_EXPORT MigrationReport migrate_state_back(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
+                                                std::shared_ptr<const domain::StorageKey> domain_key, const dannan::identity::KeyCustody& custody,
+                                                const MigrationOptions& options = {});
 
 // Under the state while a run that moves records from their headers is under way: where
 // everything before is moved and on the device (TODO/2026-11-19-migrate-speed.md). Gone
@@ -248,17 +250,17 @@ inline constexpr const char* progress_record_name = "migration-progress";
 // Whether a file name is what a crash leaves of a replacement the migration
 // makes (`<name>.tmp.<pid>.<n>` of a marker or a ledger's file). A second run
 // removes these; they never hold anything a store reads. Waits on nothing.
-bool migration_temporary(std::string_view file_name);
+DAGDA_EXPORT bool migration_temporary(std::string_view file_name);
 
 // The ledgers, by the names the store gives them: nothing else under a state
 // is read as one, and only those that exist are listed. Waits on the state
 // device.
-struct KnownLedgers {
+struct DAGDA_EXPORT KnownLedgers {
   std::vector<std::filesystem::path> tries;
   std::vector<std::filesystem::path> journals;
   std::vector<std::filesystem::path> sightings;
 };
-KnownLedgers known_ledgers(const std::filesystem::path& state);
+DAGDA_EXPORT KnownLedgers known_ledgers(const std::filesystem::path& state);
 
 // One loose file: its tag rewritten if the record is v18, counted if v19 or
 // unreadable. One pack: each put record likewise, the pack's checksummed
@@ -266,9 +268,9 @@ KnownLedgers known_ledgers(const std::filesystem::path& state);
 // exposed for the tests that prove the bytes. The report's probe state is
 // the caller's: `proved` says a record has opened under the key, so writes
 // may begin. Only `dry_run` and `after_step` of the options are read.
-void migrate_loose_file(const std::filesystem::path& file, const ObjectId& id, const domain::StorageKey& key, const store::SealingScheme& to,
-                        MigrationReport& report, bool& proved, const MigrationOptions& options, const TagDeriver* deriver = nullptr);
-void migrate_pack_file(const std::filesystem::path& pack, const domain::StorageKey& key, const store::SealingScheme& to, MigrationReport& report, bool& proved,
-                       const MigrationOptions& options, const TagDeriver* deriver = nullptr);
+DAGDA_EXPORT void migrate_loose_file(const std::filesystem::path& file, const ObjectId& id, const domain::StorageKey& key, const store::SealingScheme& to,
+                                     MigrationReport& report, bool& proved, const MigrationOptions& options, const TagDeriver* deriver = nullptr);
+DAGDA_EXPORT void migrate_pack_file(const std::filesystem::path& pack, const domain::StorageKey& key, const store::SealingScheme& to, MigrationReport& report,
+                                    bool& proved, const MigrationOptions& options, const TagDeriver* deriver = nullptr);
 
 }  // namespace dagda::migrate

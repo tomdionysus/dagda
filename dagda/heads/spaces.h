@@ -22,6 +22,7 @@
 
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/heads/cache_seed.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/node_pack.h"
@@ -36,7 +37,7 @@
 namespace dagda::heads {
 
 /// A commit's claims on the node's store, as Macha's retain_metadata_publication makes them.
-class StoreClaimBarrier final : public ClaimBarrier {
+class DAGDA_EXPORT StoreClaimBarrier final : public ClaimBarrier {
  public:
   /// Claims through `store`; `on_claimed` is told after each commit's claims are made.
   StoreClaimBarrier(store::DistributedStore& store, std::function<void()> on_claimed) : _store(store), _on_claimed(std::move(on_claimed)) {}
@@ -62,7 +63,7 @@ class StoreClaimBarrier final : public ClaimBarrier {
 /// itself, so it claims no CONTROL object, and nothing goes to a peer. It names no DATA object: a
 /// claim made here under a node-local dot would have nothing to release it, so every DATA object is
 /// answered unheld and such a commit is refused.
-class NodeLocalClaimBarrier final : public ClaimBarrier {
+class DAGDA_EXPORT NodeLocalClaimBarrier final : public ClaimBarrier {
  public:
   /// Nothing to tell.
   void claimed() override {}
@@ -81,7 +82,7 @@ class NodeLocalClaimBarrier final : public ClaimBarrier {
 /// Every peer is asked at once and the whole fetch waits `bound` at most, so a peer that does not
 /// answer holds none of them (the maintainer, 2026-12-02). A node not fetched in time fails that
 /// import, commit or read, saying which node; the next pass, or the caller, asks again.
-class BoundedTreeNodeSource final : public store::ControlObjectSource {
+class DAGDA_EXPORT BoundedTreeNodeSource final : public store::ControlObjectSource {
  public:
   /// Fetches through `store`, each fetch `bound` at most.
   BoundedTreeNodeSource(store::DistributedStore& store, std::chrono::milliseconds bound) : _store(store), _bound(bound) {}
@@ -106,7 +107,7 @@ class BoundedTreeNodeSource final : public store::ControlObjectSource {
 /// the io thread that delivered it.
 ///
 /// Thread-safe. Lock order: _mutex, then a space's; the queues' locks nest in nothing.
-class Spaces {
+class DAGDA_EXPORT Spaces {
  public:
   /// Every operation is thread-safe.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;

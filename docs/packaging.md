@@ -2,14 +2,17 @@
 
 Dagda is packaged for Debian trixie, on x86-64 and arm64, as Dannan is:
 
-- `libdagda<version>` (for example `libdagda0.4.0`): the shared library. Its
-  SONAME is the whole version, `libdagda.so.0.4.0`, because no release
-  promises another's ABI yet; each release is its own package, so two can be
-  installed side by side and a host built against one refuses to load another.
+- `libdagda<major.minor>` (for example `libdagda0.9`): the shared library. Its
+  SONAME is major.minor, `libdagda.so.0.9`: a minor's patch releases keep its
+  ABI (`tools/ci.sh abi` checks each against the minor's last tag) and only a
+  new minor changes it, so two minors install side by side and a host built
+  against one refuses to load another. A host depends on at least the patch it
+  was built with. Only symbols marked `DAGDA_EXPORT` (`dagda/export.h`) leave
+  the library, and `tools/ci.sh exports` fails on any other (`tools/exports.txt`).
 - `libdagda-dev`: the headers, the `libdagda.so` link and the CMake package
-  configuration. It depends on exactly its own release's library and on
-  `libdannan-dev`; `find_package(dagda <version> CONFIG)` accepts only that
-  exact version, and finds Dannan through it.
+  configuration. It depends on exactly its own build's library and on
+  `libdannan-dev`; `find_package(dagda <version> CONFIG)` accepts any patch of
+  that minor at or above the one asked for, and finds Dannan through it.
 - `dagda-tools`: `dagda-migrate`, which moves a Macha node's layout v18 store
   to v19 in place and proves the data survived (`docs/migration.md`).
 - Debug symbols for each, as `-dbgsym` packages.
@@ -59,6 +62,6 @@ before `0.4.1`. Release tags sit on `main`, so a build on `develop`, where
 none is reachable, gives the tree's version and the commit,
 `0.4.0+git.gabc1234`. Uncommitted changes add `.dirty`. A build of a tag must
 match `project(dagda VERSION ...)` in `CMakeLists.txt`, and the library's
-package named in `debian/control` must be `libdagda` and that version, or the
+package named in `debian/control` must be `libdagda` and that version's major.minor, or the
 script refuses it. A release's version commit changes all three. Only builds of
 a tag are released.

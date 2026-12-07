@@ -18,6 +18,7 @@
 
 #include "dagda/contract/id_lookup.h"
 #include "dagda/contract/stopping.h"
+#include "dagda/export.h"
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/ledger/trie_union.h"
 #include "dannan/identity/node_id.h"
@@ -36,7 +37,7 @@ using contract::MaintenanceStopping;
 using HeldFn = std::function<bool(const ObjectId&)>;
 
 // What the reachable nodes hold between them.
-struct AvailabilitySurvey {
+struct DAGDA_EXPORT AvailabilitySurvey {
   // Referenced, and held by no node asked; sorted, unique.
   std::vector<ObjectId> unavailable;
   // Referenced, not held here or by any peer that answered, while some peer
@@ -57,7 +58,7 @@ struct AvailabilitySurvey {
 // `root` is the held trie it was of. `lacks`: what is referenced, held here
 // and not by the peer, sorted. `holds`: what is referenced, lacking here and
 // held by the peer, sorted. `why`: why a peer did not answer.
-struct PeerDiff {
+struct DAGDA_EXPORT PeerDiff {
   bool answered = false;
   Hash256 root{};
   std::vector<ObjectId> lacks;
@@ -67,7 +68,7 @@ struct PeerDiff {
 
 // Per peer, what is referenced, held here and lacking on that peer, as of a
 // survey; a peer missing from the map could not say. What repair pushes.
-struct PeerLacks {
+struct DAGDA_EXPORT PeerLacks {
   // The inventory's generation: the lists say nothing about an object
   // referenced since.
   uint64_t generation = 0;
@@ -80,7 +81,7 @@ struct PeerLacks {
 // survey; a peer missing from the map could not say. With PeerLacks it gives
 // each object short of its copies the peers that hold it: how many copies it
 // has, and where repair fetches one.
-struct PeerHolds {
+struct DAGDA_EXPORT PeerHolds {
   // The inventory's generation, as PeerLacks'.
   uint64_t generation = 0;
   std::map<dannan::identity::NodeId, std::shared_ptr<const std::vector<ObjectId>>> holds;
@@ -95,13 +96,13 @@ struct PeerHolds {
 // order; a source that fails is not asked again in this survey. `pause`, if
 // given, is called between rounds. `diff` bounds each peer's diff: a peer past
 // its budget, or answering outside what was asked, fails as one that could not answer.
-AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, const std::vector<ObjectId>& missing_here, const contract::IdLookup& referenced,
-                                  std::span<TrieSource* const> sources, std::vector<PeerDiff>& peers, const std::function<void()>& pause = {},
-                                  const TrieDiffOptions& diff = {});
+DAGDA_EXPORT AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, const std::vector<ObjectId>& missing_here,
+                                               const contract::IdLookup& referenced, std::span<TrieSource* const> sources, std::vector<PeerDiff>& peers,
+                                               const std::function<void()>& pause = {}, const TrieDiffOptions& diff = {});
 
 // For a survey some peer could not finish: what `last` found held by no
 // reachable node stays so in `next`, less what this node now holds, and is no
 // longer unknown.
-void keep_unavailable(AvailabilitySurvey& next, const AvailabilitySurvey& last, const HeldFn& held);
+DAGDA_EXPORT void keep_unavailable(AvailabilitySurvey& next, const AvailabilitySurvey& last, const HeldFn& held);
 
 }  // namespace dagda::ledger

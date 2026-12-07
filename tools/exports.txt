@@ -1,0 +1,19 @@
+#
+# Dagda - The Distributed Object Store
+#
+# Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+# Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+#
+# What libdagda may export: one anchored extended regex per line over `nm -DC --defined-only`'s
+# demangled names (tools/ci.sh exports). Anything else fails the step.
+
+# Dagda's own interface, marked DAGDA_EXPORT (dagda/export.h), with its type information, vtables,
+# thunks and static guards. A symbol in a dagda:: namespace that was not marked never reaches here.
+^((typeinfo name|typeinfo|vtable|construction vtable|VTT|guard variable) for |(non-)?virtual thunk to )?dagda::
+# A function template whose demangled name begins with its return type.
+^[^(]* dagda::
+
+# Vague-linkage instances of the standard library and Boost: their headers declare default
+# visibility, so a template instantiated here is exported by the compiler, not by Dagda.
+^((typeinfo name|typeinfo|vtable|construction vtable|VTT|guard variable) for |(non-)?virtual thunk to )?(std|boost|__gnu_cxx)::
+^[^(]* (std|boost)::

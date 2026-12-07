@@ -9,6 +9,8 @@
 
 #include <cstdint>
 
+#include "dagda/export.h"
+
 namespace dagda::store {
 
 // Keeps a bulk writer's unwritten data small. On a shared ext4 filesystem a
@@ -18,7 +20,7 @@ namespace dagda::store {
 // and, before starting the next, waits for the last to reach the disk, so it
 // holds at most about two windows unwritten. Not durability: nothing here is
 // an fsync. Linux only; elsewhere it does nothing. Single owner: the writer.
-class WriteBehind {
+class DAGDA_EXPORT WriteBehind {
  public:
   static constexpr uint64_t default_window = 8ull * 1024 * 1024;
   explicit WriteBehind(uint64_t window = default_window) : _window(window) {}
@@ -39,6 +41,6 @@ class WriteBehind {
 
 // A whole file was just written to `fd`: starts its writeback without
 // waiting for it. Thread-safe.
-void start_writeback(int fd);
+DAGDA_EXPORT void start_writeback(int fd);
 
 }  // namespace dagda::store

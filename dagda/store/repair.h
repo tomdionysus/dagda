@@ -19,6 +19,7 @@
 #include <string_view>
 
 #include "dagda/contract/object_ledger.h"
+#include "dagda/export.h"
 #include "dagda/ledger/claim_walk.h"
 #include "dagda/store/availability.h"
 #include "dagda/store/distributed_store.h"
@@ -36,7 +37,7 @@ using RepairTrace = std::function<void(std::string_view kind, std::string_view d
 
 // Macha's maintenance figures that pace repair (config.hpp
 // MaintenanceConfig), with its defaults.
-struct RepairOptions {
+struct DAGDA_EXPORT RepairOptions {
   // Repair shares time with every higher class by weight (Dannan's
   // DutyShare): while foreground or loader work is present, a turn of
   // `slice` earns a rest of foreground_weight / repair_weight times the
@@ -89,7 +90,7 @@ enum class RepairGate : uint8_t { ran, share, quiescent, credit };
 // The higher classes whose activity held repair to its share.
 enum RepairPacedBy : uint8_t { paced_by_foreground = 1, paced_by_loader = 2, paced_by_peer_foreground = 4 };
 
-struct RepairPass {
+struct DAGDA_EXPORT RepairPass {
   bool surveyed = false;
   RepairGate gate = RepairGate::ran;
   uint8_t paced_by = 0;
@@ -102,7 +103,7 @@ struct RepairPass {
 
 // What earn_credit() found: the credit now, in bytes, the rate it earns at and
 // the seconds it earned for.
-struct RepairCredit {
+struct DAGDA_EXPORT RepairCredit {
   uint64_t credit = 0;
   double rate = 0.0;
   double seconds = 0.0;
@@ -112,7 +113,7 @@ struct RepairCredit {
 // held, those brought back. `waiting_for_credit`: a walk met a missing claim
 // it could not afford, and stays before it. `unfinished`: a walk reached its
 // bound with claims left.
-struct RepairWalks {
+struct DAGDA_EXPORT RepairWalks {
   size_t examined = 0;
   size_t missing = 0;
   size_t restored = 0;
@@ -138,7 +139,7 @@ enum class RepairSettled : uint8_t { credit, yielded, more_work, waiting_for_cre
 // began the turn, as Macha's does (maintenance.cpp:710-714).
 enum class PeerReading : uint8_t { each_time, as_begun };
 
-struct RepairGates {
+struct DAGDA_EXPORT RepairGates {
   uint64_t ran = 0;
   uint64_t share = 0;
   uint64_t quiescent = 0;
@@ -169,7 +170,7 @@ struct RepairGates {
 // caller's.
 //
 // Single owner: one thread calls pass() and the steps. gates() is thread-safe.
-class Repair {
+class DAGDA_EXPORT Repair {
  public:
   // `activity`: the clocks the store notes object work on. None: the node's.
   Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options = {},

@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 
+#include "dagda/export.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/lease/keeper.h"
@@ -38,7 +39,7 @@ namespace dagda::lease {
 /// brought to the newest head known, so a later read sees what the peers committed.
 /// join() commits on the spaces' thread, as every space's work runs, and answers on the caller's
 /// executor, never inline, by its deadline. Thread-safe.
-class HeadLeaseRecords final : public LeaseRecords {
+class DAGDA_EXPORT HeadLeaseRecords final : public LeaseRecords {
  public:
   /// Records over the node's `spaces`, the lease space opened under `policy` (every node by
   /// default) by a job queued now on the spaces' thread. `spaces` and `time` (the node's timer,

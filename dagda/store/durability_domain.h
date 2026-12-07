@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/status/observation.h"
@@ -48,7 +49,7 @@ enum class DurabilityUrgency : uint8_t {
 //
 // A failed barrier is sticky: every later mutation and wait rethrows it, and
 // the domain is never reused. Thread-safe.
-class DurabilityDomain {
+class DAGDA_EXPORT DurabilityDomain {
  public:
   using Generation = uint64_t;
 

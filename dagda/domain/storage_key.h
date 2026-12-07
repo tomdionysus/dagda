@@ -12,6 +12,7 @@
 #include <span>
 #include <string_view>
 
+#include "dagda/export.h"
 #include "dannan/context.h"
 #include "dannan/identity/key_custody.h"
 #include "dannan/identity/secure_memory.h"
@@ -48,7 +49,7 @@ inline constexpr std::string_view node_local_label = "dagda/node-local/1";
 
 // The key a domain's objects are sealed under, held in secure memory.
 // Move-only; read-only once made, so any thread may read it.
-class StorageKey {
+class DAGDA_EXPORT StorageKey {
  public:
   // This node's node-local key, from its custody; nothing on a node without
   // custody (it is reported absent, never made up). Waits on nothing.

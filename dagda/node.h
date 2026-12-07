@@ -30,6 +30,7 @@
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
 #include "dagda/domain/wrap_keys.h"
+#include "dagda/export.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/lease/head_records.h"
@@ -65,7 +66,7 @@ class Context;
 /// reserve, its background concurrency and no-progress window) and its device
 /// I/O reserve. Given in NodeOptions::admission; with none there, the node
 /// admits everything and has neither the DATA credit arbiter nor the reserve.
-struct AdmissionOptions {
+struct DAGDA_EXPORT AdmissionOptions {
   /// DATA bytes the credit arbiter admits in flight at once, every class
   /// together: 128 MiB.
   uint64_t data_inflight_bytes = 128ULL * 1024 * 1024;
@@ -112,7 +113,7 @@ struct AdmissionOptions {
 /// second, 0.25 when busy, a pass then a day's rest. Rebalance and scrub spend
 /// byte credit: the link's rate times the fraction below, shrunk by the rest of
 /// the process's CPU, banked to five seconds of the link or an extent.
-struct MaintenanceOptions {
+struct DAGDA_EXPORT MaintenanceOptions {
   /// Whether the node runs its maintenance thread. Off, only
   /// run_maintenance_once() runs a pass: a test's deterministic passes.
   bool automatic = true;
@@ -168,7 +169,7 @@ struct MaintenanceOptions {
 
 /// What one pass of the local stages did. A `_ran` is false when its gate held
 /// it: activity, credit, the schedule or having nothing left to do.
-struct LocalStages {
+struct DAGDA_EXPORT LocalStages {
   /// Whether rebalance onto the preferred backend ran.
   bool rebalance_ran = false;
   /// What rebalance moved: its objects and bytes, and whether it yielded or completed.
@@ -204,7 +205,7 @@ struct LocalStages {
 };
 
 /// What begins a pass's local stages, for an owner running them one by one.
-struct LocalTurnOptions {
+struct DAGDA_EXPORT LocalTurnOptions {
   /// Macha's stop: a stage it reaches throws contract::MaintenanceStopping.
   std::stop_token stop;
   /// Whether a higher class is present, when the owner's pass has decided. None: the
@@ -219,7 +220,7 @@ struct LocalTurnOptions {
 /// Macha's four events. `topology` is Dannan's membership, the roster's changes less
 /// its adverts, because Macha's own topology event never moved on a peer's storage
 /// figures. Metadata and claims are the owner's to notify, under those names.
-struct MaintenanceEvents {
+struct DAGDA_EXPORT MaintenanceEvents {
   /// Dannan events of the kind "storage".
   uint64_t storage = 0;
   /// Dannan events of the kind "metadata".
@@ -234,7 +235,7 @@ struct MaintenanceEvents {
 
 /// One pass's local stages: what begin_local_stages() decided, and in `stages`
 /// what the stages run on it did. A default one (the node not running) runs nothing.
-struct LocalTurn {
+struct DAGDA_EXPORT LocalTurn {
   /// Due whatever the activity, with full credit: run_maintenance_once()'s turn.
   bool forced = false;
   /// Whether foreground or loader work was present when the turn began; the stages
@@ -261,7 +262,7 @@ inline double ledger_verify_credit(double credit, double seconds, bool busy) noe
 /// What one run_maintenance_once() did: the GC pass's report, or why none
 /// ran ("no reachability provider registered ..."; the provider's error),
 /// and the repair pass.
-struct MaintenanceReport {
+struct DAGDA_EXPORT MaintenanceReport {
   /// What metadata repair did first, a turn per space.
   std::vector<heads::RepairTurn> metadata;
   /// The GC pass's report; none when no pass ran, and gc_skipped says why.
@@ -280,7 +281,7 @@ struct MaintenanceReport {
 /// control store, the cache and the state layout and is the store's and the
 /// server's; the extent size is the store's everywhere; every ledger is under
 /// the node-local key, and the one ledger cache is divided as Macha divides it.
-struct NodeOptions {
+struct DAGDA_EXPORT NodeOptions {
   /// Dagda's state: the layout marker, the ledgers and, by default, the
   /// control store. For Macha the one state directory, Dannan's too (Macha's
   /// operator ruling, 2026-11-13: one state directory, Macha's state_path).
@@ -371,7 +372,7 @@ struct NodeOptions {
 /// What a node takes while running: Macha's live reload (LocalState::reconfigure),
 /// its DATA backends and its cache. Everything else in NodeOptions takes a restart,
 /// as Macha's replicas and intervals do. Given to Node::reconfigure().
-struct NodeReload {
+struct DAGDA_EXPORT NodeReload {
   /// The DATA backends wanted now, in place of NodeOptions::pool's.
   std::vector<store::StorageBackendOptions> backends;
   /// The cache wanted now, in place of NodeOptions::cache; its sealing is the domain's.
@@ -381,7 +382,7 @@ struct NodeReload {
 /// Why a node did not open. Nothing it opened is left open, and nothing on a
 /// disk is changed by a refusal before the state layout is accepted. what() is
 /// the reason, in words an operator reads.
-class NodeRefused final : public std::runtime_error {
+class DAGDA_EXPORT NodeRefused final : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -415,7 +416,7 @@ class NodeRefused final : public std::runtime_error {
 /// Construction and stop() wait on the devices and must not run on one of the
 /// io context's threads; everything else is thread-safe unless it says so. The
 /// Dannan context outlives the node.
-class Node {
+class DAGDA_EXPORT Node {
  public:
   /// The storage server's front, NodeOptions::front.
   using Front = decltype(NodeOptions::front);

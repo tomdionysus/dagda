@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dannan/crypto/ports.h"
 #include "dannan/identity/crypto.h"
 
@@ -25,14 +26,14 @@ using Bytes = dannan::identity::Bytes;
 using ObjectId = dannan::identity::Hash256;
 
 /// The id of `plaintext`: its SHA-256. Waits on nothing; thread-safe.
-ObjectId object_id(std::span<const uint8_t> plaintext);
+DAGDA_EXPORT ObjectId object_id(std::span<const uint8_t> plaintext);
 
 /// The id `plaintext` takes in layout v20 (TODO/2026-12-06-layout-v20.md): its SHA-384, under the
 /// hash the root chose. The prepare phase maps v19 ids to these before the cut. Throws
 /// std::invalid_argument unless the hash is 48 bytes. Waits on nothing; thread-safe.
-dannan::identity::Digest48 object_id_v20(const dannan::crypto::Hash& hash, std::span<const uint8_t> plaintext);
+DAGDA_EXPORT dannan::identity::Digest48 object_id_v20(const dannan::crypto::Hash& hash, std::span<const uint8_t> plaintext);
 
 /// The id as sixty-four lowercase hex digits.
-std::string to_string(const ObjectId& id);
+DAGDA_EXPORT std::string to_string(const ObjectId& id);
 
 }  // namespace dagda::store

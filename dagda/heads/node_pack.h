@@ -17,6 +17,7 @@
 #include <span>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/tree.h"
 #include "dagda/ledger/sealed_journal.h"
@@ -39,7 +40,7 @@ namespace dagda::heads {
 // another key) refuses the open and changes nothing on disk.
 //
 // Thread-safe. Every operation waits on the state device.
-class NodePack {
+class DAGDA_EXPORT NodePack {
  public:
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
   // The largest node a tree writes is far below this.
@@ -101,7 +102,7 @@ class NodePack {
 // space's directory restored alone, not a whole state directory restored with it: the
 // defence against that is the peers' witness, which is Dannan's to offer (the design's
 // question for the maintainer). Thread-safe; raise() waits on the state device.
-class NodeLocalGenerations {
+class DAGDA_EXPORT NodeLocalGenerations {
  public:
   // Throws std::runtime_error for a file that will not open under `key`.
   NodeLocalGenerations(std::filesystem::path file, std::shared_ptr<const domain::StorageKey> key, Bytes aad);

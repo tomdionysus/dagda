@@ -13,6 +13,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/object_ledger.h"
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dagda/store/persistent_cache.h"
 #include "dagda/store/storage_pool.h"
@@ -46,10 +47,10 @@ enum class RemoveState : uint8_t {
   unreachable = 5,
 };
 /// The state's name, as Status and logs give it.
-const char* remove_state_name(RemoveState) noexcept;
+DAGDA_EXPORT const char* remove_state_name(RemoveState) noexcept;
 
 /// One object's fate on one node.
-struct RemovedObject {
+struct DAGDA_EXPORT RemovedObject {
   ObjectId id{};                                 ///< The object.
   RemoveState state = RemoveState::unreachable;  ///< What the node did with it.
   std::vector<contract::RetentionDot> claims;    ///< For kept_by_claim: the claims that remain, by origin and sequence.
@@ -57,7 +58,7 @@ struct RemovedObject {
 
 /// One node's answer. For refused, `why` is the scope source's reason and `scope_generation` the
 /// generation of the scope data it read; for unreachable, why no answer came.
-struct NodeRemoval {
+struct DAGDA_EXPORT NodeRemoval {
   dannan::identity::NodeId node{};     ///< The node.
   std::vector<RemovedObject> objects;  ///< One entry per object, in id order.
   std::string why;                     ///< Why it refused or did not answer; empty otherwise.
@@ -71,7 +72,7 @@ struct NodeRemoval {
 /// `finished`: it ran to its end before the deadline; otherwise `why` says what stopped it, and a
 /// delete still running may yet land on some nodes (asking again is harmless: the delete is
 /// idempotent). Never a bare boolean.
-struct RemoveEvidence {
+struct DAGDA_EXPORT RemoveEvidence {
   std::vector<ObjectId> sought;    ///< The objects asked for.
   bool finished = false;           ///< It ran to its end before the deadline.
   std::string why;                 ///< What stopped it, or that the deadline passed.
@@ -87,7 +88,7 @@ struct RemoveEvidence {
 
 /// A node's answer as its replica gives it: refused (its scope check said no, nothing changed), or
 /// one entry per object.
-struct ReplicaRemoval {
+struct DAGDA_EXPORT ReplicaRemoval {
   bool refused = false;                ///< The scope check said no, and nothing changed.
   uint64_t scope_generation = 0;       ///< The generation of the scope data the check read.
   std::string why;                     ///< The scope source's reason, when refused.
@@ -97,7 +98,7 @@ struct ReplicaRemoval {
 /// What a replica works on: this node's DATA pool, its claims, the ledger whose published inventory
 /// says what the owner's state refers to (none, or none published: every copy is kept), and the
 /// cache, whose copy goes with the pool's.
-struct RemoveReplica {
+struct DAGDA_EXPORT RemoveReplica {
   StoragePool& data;                               ///< This node's DATA pool.
   contract::ClaimStore& claims;                    ///< Its claims.
   const contract::ObjectLedger* ledger = nullptr;  ///< Its published inventory; none keeps every copy.
@@ -111,6 +112,6 @@ inline constexpr dannan::sched::Waits remove_here_waits = dannan::sched::Waits::
 /// copy of each object no claim remains on and a complete published inventory does not refer to;
 /// one entry per distinct id, in id order. Idempotent. Waits as remove_here_waits says; the caller
 /// holds the device's admission. Thread-safe.
-std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed);
+DAGDA_EXPORT std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed);
 
 }  // namespace dagda::store

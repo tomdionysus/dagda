@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 
+#include "dagda/export.h"
 #include "dannan/crypto/ports.h"
 #include "dannan/identity/node_id.h"
 
@@ -20,7 +21,7 @@ namespace dagda::domain {
 
 // A domain's identity: sixteen bytes, bound into every sealed object of a
 // layout v19 backend and written into its marker. Ordered, for maps.
-struct DomainId {
+struct DAGDA_EXPORT DomainId {
   std::array<uint8_t, 16> bytes{};
   auto operator<=>(const DomainId&) const = default;
 
@@ -29,7 +30,7 @@ struct DomainId {
 };
 
 // Thirty-two lowercase hex digits.
-std::string to_string(const DomainId&);
+DAGDA_EXPORT std::string to_string(const DomainId&);
 
 // Domain v1 is Macha's one domain, every node a member, its key from the
 // cluster key (storage_key.h). Its id is fixed and well known: the first
@@ -40,7 +41,7 @@ inline constexpr DomainId domain_v1{{0x82, 0x7b, 0x07, 0x10, 0x1d, 0x79, 0xd9, 0
 // A node's node-local domain (requirement D4): the first sixteen bytes of
 // SHA-256("dagda/node-local/1" || node id), so each node's is its own and a
 // node-local disk names whose it is. Waits on nothing; thread-safe.
-DomainId node_local_domain(const dannan::identity::NodeId& node);
+DAGDA_EXPORT DomainId node_local_domain(const dannan::identity::NodeId& node);
 
 // Layout v20's counterparts (TODO/2026-12-06-layout-v20.md), SHA-384 under the
 // hash the root chose. Domain v2 is the first sixteen bytes of
@@ -50,6 +51,6 @@ inline constexpr DomainId domain_v2{{0x57, 0xd5, 0xa6, 0x37, 0x94, 0x56, 0x5c, 0
 // A node's v20 node-local domain: the first sixteen bytes of
 // SHA-384("dagda/node-local/2" || node id). Throws std::invalid_argument
 // unless the hash is 48 bytes. Waits on nothing; thread-safe.
-DomainId node_local_domain_v2(const dannan::crypto::Hash& hash, const dannan::identity::NodeId& node);
+DAGDA_EXPORT DomainId node_local_domain_v2(const dannan::crypto::Hash& hash, const dannan::identity::NodeId& node);
 
 }  // namespace dagda::domain

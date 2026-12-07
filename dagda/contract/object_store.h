@@ -11,6 +11,7 @@
 #include <functional>
 #include <memory>
 
+#include "dagda/export.h"
 #include "dagda/ledger/trie_union.h"
 #include "dagda/store/object_id.h"
 #include "dannan/identity/crypto.h"
@@ -31,7 +32,7 @@ using ObjectId = store::ObjectId;
 // claims what the store has dropped, though the store may have gained since.
 // `complete` is false while a disk is still being seeded, when the store
 // cannot say what it holds.
-struct HeldIdentity {
+struct DAGDA_EXPORT HeldIdentity {
   dannan::identity::Hash256 hash{};
   uint64_t removals = 0;
   bool complete = false;
@@ -41,7 +42,7 @@ struct HeldIdentity {
 // A frozen view of what a store holds. `held` reads the view, not the store:
 // ledger pages, through the ledger's cache from the state device, never a
 // DATA device. Safe from any thread for as long as the view is kept.
-struct HeldView {
+struct DAGDA_EXPORT HeldView {
   HeldIdentity identity;
   std::function<bool(const ObjectId&)> held;
   // Every held id: the union of each online disk's held trie, of those seeded
@@ -50,7 +51,7 @@ struct HeldView {
   std::shared_ptr<const ledger::TrieUnion> trie;
 };
 
-class ObjectStore {
+class DAGDA_EXPORT ObjectStore {
  public:
   virtual ~ObjectStore() = default;
 

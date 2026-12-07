@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/net/codec.h"
@@ -59,7 +60,7 @@ using store::ObjectId;
 
 // Sizes that shape a tree. Any change moves every root. The defaults are the
 // ones every tree has used.
-struct TreeLimits {
+struct DAGDA_EXPORT TreeLimits {
   // Average entries per leaf: the boundary test fires with probability
   // 1/target per key, so sizes vary geometrically.
   size_t entry_target_fanout = 32;
@@ -85,7 +86,7 @@ inline constexpr unsigned tree_any_level = 256;
 // What makes one owner's tree its own: a node of the wrong kind is a decode
 // failure, not a misread, and the domain strings separate the boundary tests so
 // a key is not a boundary at every level at once. Parameters of a head space.
-struct TreeForm {
+struct DAGDA_EXPORT TreeForm {
   NodeMagic leaf_magic{};
   NodeMagic branch_magic{};
   NodeMagic child_leaf_magic{};
@@ -101,18 +102,18 @@ struct TreeForm {
 
 // Whether a boundary test on `key` fires: the first eight bytes, big-endian, of
 // SHA-256(domain, level, key), compared with u64 max / target. Waits on nothing.
-uint64_t tree_boundary_hash(std::string_view domain, uint8_t level, std::span<const uint8_t> key);
-bool is_tree_boundary(uint64_t hash, size_t target) noexcept;
+DAGDA_EXPORT uint64_t tree_boundary_hash(std::string_view domain, uint8_t level, std::span<const uint8_t> key);
+DAGDA_EXPORT bool is_tree_boundary(uint64_t hash, size_t target) noexcept;
 
 // The exclusive upper bound of keys starting with `prefix`: the prefix with its
 // last non-0xFF byte incremented and trailing 0xFF bytes dropped. Empty means
 // unbounded.
-std::string tree_prefix_upper_bound(std::string_view prefix);
+DAGDA_EXPORT std::string tree_prefix_upper_bound(std::string_view prefix);
 
 // Where nodes are read and written. A put of bytes already held returns the same
 // id and is not an error. A get that finds nothing is empty; bytes that cannot
 // be opened are the implementation's throw, passed through.
-class TreeNodeStore {
+class DAGDA_EXPORT TreeNodeStore {
  public:
   virtual ~TreeNodeStore() = default;
   // The implementation's waits, whichever it is: at most these.
@@ -124,7 +125,7 @@ class TreeNodeStore {
 
 // An in-memory store, for tests and offline measurement. Single owner. Waits on
 // nothing.
-class MemoryTreeNodeStore final : public TreeNodeStore {
+class DAGDA_EXPORT MemoryTreeNodeStore final : public TreeNodeStore {
  public:
   ObjectId put(std::span<const uint8_t> node) override;
   std::optional<Bytes> get(const ObjectId& id) const override;
@@ -156,7 +157,7 @@ class TreeRecords;
 // value's long record list into nodes of its own. Chunk boundaries hash each
 // record's boundary key (TreeRecords::child_boundary), so an append cannot move
 // existing boundaries and rewrites only the last chunk and the spine.
-class TreeChildWriter {
+class DAGDA_EXPORT TreeChildWriter {
  public:
   TreeChildWriter(TreeNodeStore& store, const TreeForm& form, const TreeRecords& records) noexcept : _store(store), _form(form), _records(records) {}
   size_t inline_max() const noexcept { return _form.limits.child_inline_max; }
@@ -171,7 +172,7 @@ class TreeChildWriter {
 };
 
 // The hook's read side.
-class TreeChildReader {
+class DAGDA_EXPORT TreeChildReader {
  public:
   TreeChildReader(const TreeNodeStore& store, const TreeForm& form) noexcept : _store(store), _form(form) {}
   // Appends the sequence's records, whole and in order. Throws DecodeError if a
@@ -188,7 +189,7 @@ class TreeChildReader {
 };
 
 // One record's references as its leaf holds them, without fetching anything.
-struct TreeRecordShape {
+struct DAGDA_EXPORT TreeRecordShape {
   // Inline DATA references.
   std::vector<ObjectId> data;
   // How many child records the value says it has, inline or in its sequence.
@@ -198,7 +199,7 @@ struct TreeRecordShape {
 
 // What a tree needs to know of a leaf record's value whatever its type. A record
 // has no length of its own, so Dagda cannot walk a leaf without these. Thread-safe.
-class TreeRecords {
+class DAGDA_EXPORT TreeRecords {
  public:
   virtual ~TreeRecords() = default;
   // Steps over the value, reading only what lies in the leaf. Throws DecodeError.
@@ -212,7 +213,7 @@ class TreeRecords {
 };
 
 // What one value references (section 2.5): the census's counts come from this.
-struct TreeReferences {
+struct DAGDA_EXPORT TreeReferences {
   std::vector<ObjectId> data;
   // The child-sequence nodes it holds; none when its records are inline. Filled
   // by the tree.
@@ -237,7 +238,7 @@ class TreeValues : public TreeRecords {
   virtual TreeReferences references(const Value& value, TreeChildWriter& children) const = 0;
 };
 
-struct TreeStats {
+struct DAGDA_EXPORT TreeStats {
   uint64_t entries = 0;
   uint64_t items = 0;
   uint64_t leaves = 0;
@@ -249,7 +250,7 @@ struct TreeStats {
 };
 
 // One direct child of a tree node: another tree node or a DATA object.
-struct TreeNodeChild {
+struct DAGDA_EXPORT TreeNodeChild {
   bool data = false;
   ObjectId id{};
   auto operator<=>(const TreeNodeChild&) const = default;
@@ -257,7 +258,7 @@ struct TreeNodeChild {
 
 // What a scan does after an entry: go on, end, or jump to the first entry at or
 // after a later key.
-struct TreeScanStep {
+struct DAGDA_EXPORT TreeScanStep {
   enum class Kind : uint8_t { next, stop, seek };
   Kind kind = Kind::next;
   std::string to;
@@ -275,7 +276,7 @@ using TreePause = std::function<void()>;
 // is safe from any thread if the store's are; the store's waits are the
 // operation's. A node that cannot be read throws DecodeError unless an operation
 // says otherwise, so an incomplete answer is never taken for a complete one.
-class TreeShape {
+class DAGDA_EXPORT TreeShape {
  public:
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
   static constexpr dannan::sched::Waits read_waits = TreeNodeStore::get_waits;

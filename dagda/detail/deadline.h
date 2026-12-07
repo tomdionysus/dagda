@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 
+#include "dagda/export.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_wait.h"
@@ -32,7 +33,7 @@ inline std::shared_ptr<dannan::contract::TimeWait> start_wait(dannan::Time& time
 // the call answers, so it never outlives the call it bounds. Dannan 0.12's Time::after leaves a
 // wait polling the node's time source until it fires, after the node has stopped too, and a
 // test's clock can be gone by then (TSan, D5's gate, 2026-11-24). Thread-safe; waits on nothing.
-class Deadline : public std::enable_shared_from_this<Deadline> {
+class DAGDA_EXPORT Deadline : public std::enable_shared_from_this<Deadline> {
  public:
   static std::shared_ptr<Deadline> make() { return std::shared_ptr<Deadline>(new Deadline()); }
 

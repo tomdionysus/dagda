@@ -17,6 +17,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/identity/crypto.h"
 #include "dannan/identity/node_id.h"
@@ -41,7 +42,7 @@ inline constexpr size_t merge_parents_limit = 64;
 /// Immutable bytes with value semantics and shared storage, so copying a record
 /// is cheap whatever its payload. Assigning takes new storage: an alias never
 /// sees a change.
-class SharedBytes {
+class DAGDA_EXPORT SharedBytes {
  public:
   /// No bytes.
   SharedBytes() = default;
@@ -82,7 +83,7 @@ class SharedBytes {
 
 /// A commit: immutable, and named by the hash of its generation, its primary
 /// parent and its payload.
-struct Record {
+struct DAGDA_EXPORT Record {
   uint64_t generation = 0;  ///< From 1, genesis; a merge is one past its highest parent.
   Hash256 previous{};       ///< The primary parent's hash; zero for genesis.
   Hash256 hash{};           ///< record_hash() of the rest.
@@ -90,7 +91,7 @@ struct Record {
 };
 
 /// A head named without its payload: its generation and hash.
-struct HeadIdentity {
+struct DAGDA_EXPORT HeadIdentity {
   uint64_t generation = 0;  ///< The record's generation.
   Hash256 hash{};           ///< The record's hash.
   /// Ordered by generation, then hash.
@@ -100,7 +101,7 @@ struct HeadIdentity {
 /// Evidence a commit reached this node's standing: `replicas` hold it. `required`
 /// zero is genesis on a founder, which names nobody; otherwise it is how many held
 /// the commit at acceptance. No vote.
-struct Acceptance {
+struct DAGDA_EXPORT Acceptance {
   uint64_t generation = 0;       ///< The commit's generation.
   Hash256 hash{};                ///< The commit's hash.
   uint32_t required = 0;         ///< How many held it at acceptance; zero only for genesis on a founder.
@@ -110,7 +111,7 @@ struct Acceptance {
 };
 
 /// A record as history holds it: whole, or as a delta on its primary parent.
-struct HistoryEntry {
+struct DAGDA_EXPORT HistoryEntry {
   /// How the payload is held.
   enum class Body : uint8_t {
     full = 1,  ///< The record's whole payload.
@@ -129,7 +130,7 @@ struct HistoryEntry {
 };
 
 /// A history entry's links without its body: what an index keeps.
-struct HistoryLinks {
+struct DAGDA_EXPORT HistoryLinks {
   uint64_t generation = 0;                             ///< The record's generation.
   Hash256 previous{};                                  ///< The primary parent's hash.
   bool previous_known = false;                         ///< Whether the primary parent is named.
@@ -138,7 +139,7 @@ struct HistoryLinks {
 };
 
 /// One mutation of one author. A sequence of zero is no dot.
-struct Dot {
+struct DAGDA_EXPORT Dot {
   NodeId author{};        ///< The author id: a fresh random id per author chain, never a node id.
   uint64_t sequence = 0;  ///< From 1 within the author's chain; zero is no dot.
   /// Whether it names a mutation.
@@ -151,40 +152,40 @@ struct Dot {
 using HeadClock = std::map<NodeId, uint64_t>;
 
 /// Whether a head with this clock has incorporated the mutation.
-bool clock_covers(const HeadClock& clock, const Dot& dot);
+DAGDA_EXPORT bool clock_covers(const HeadClock& clock, const Dot& dot);
 
 /// SHA-256 of generation (u64be), previous, payload length (u32be), payload,
 /// streamed so no payload-sized buffer is made. Throws std::runtime_error for a
 /// payload past 2^32 - 1 bytes.
-Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload);
+DAGDA_EXPORT Hash256 record_hash(uint64_t generation, const Hash256& previous, std::span<const uint8_t> payload);
 /// Whether the record's hash holds over its fields.
-bool valid_record(const Record& record);
+DAGDA_EXPORT bool valid_record(const Record& record);
 /// generation 1, no parent: what a space begins at, given the owner's constant.
-Record genesis_record(std::span<const uint8_t> payload);
+DAGDA_EXPORT Record genesis_record(std::span<const uint8_t> payload);
 
 /// The record's wire and disk form.
-Bytes encode_record(const Record& record);
+DAGDA_EXPORT Bytes encode_record(const Record& record);
 /// Reads that form. Throws DecodeError for anything else, a record whose hash does not hold included.
-Record decode_record(std::span<const uint8_t> bytes);
+DAGDA_EXPORT Record decode_record(std::span<const uint8_t> bytes);
 
 /// Throws std::runtime_error for a certificate that does not hold. The replicas
 /// are written sorted and unique.
-Bytes encode_acceptance(const Acceptance& acceptance);
+DAGDA_EXPORT Bytes encode_acceptance(const Acceptance& acceptance);
 /// Reads that form. Throws DecodeError for anything else.
-Acceptance decode_acceptance(std::span<const uint8_t> bytes);
+DAGDA_EXPORT Acceptance decode_acceptance(std::span<const uint8_t> bytes);
 /// Several certificates, as a peer's heads reply carries them.
-Bytes encode_acceptance_set(const std::vector<Acceptance>& values);
+DAGDA_EXPORT Bytes encode_acceptance_set(const std::vector<Acceptance>& values);
 /// Reads that form. Throws DecodeError for anything else.
-std::vector<Acceptance> decode_acceptance_set(std::span<const uint8_t> bytes);
+DAGDA_EXPORT std::vector<Acceptance> decode_acceptance_set(std::span<const uint8_t> bytes);
 
 /// The entry's wire and journal form.
-Bytes encode_history_entry(const HistoryEntry& entry);
+DAGDA_EXPORT Bytes encode_history_entry(const HistoryEntry& entry);
 /// Reads that form. Throws DecodeError for anything else, past merge_parents_limit included.
-HistoryEntry decode_history_entry(std::span<const uint8_t> bytes);
+DAGDA_EXPORT HistoryEntry decode_history_entry(std::span<const uint8_t> bytes);
 
 /// The links a body needs to be materialised, a subset of all its links: a whole
 /// body needs none, however many parents it names, a delta its primary.
-std::vector<Hash256> materialization_dependencies(const HistoryEntry& entry);
+DAGDA_EXPORT std::vector<Hash256> materialization_dependencies(const HistoryEntry& entry);
 
 /// The one rule for a delta over its primary parent, every reader's and writer's.
 /// A merge is numbered max(parents) + 1, so a delta may sit many generations above
@@ -195,17 +196,17 @@ constexpr bool delta_succession_valid(uint64_t parent_generation, uint64_t child
 /// codec to call. A clock: a u32 count, then each author and sequence. A zero
 /// sequence, a repeated author or more than 65536 entries is a DecodeError; more
 /// than 65536 entries is a std::runtime_error writing.
-void encode_clock(dannan::net::Writer& out, const HeadClock& clock);
+DAGDA_EXPORT void encode_clock(dannan::net::Writer& out, const HeadClock& clock);
 /// Reads a clock written by encode_clock().
-HeadClock decode_clock(dannan::net::Reader& in);
+DAGDA_EXPORT HeadClock decode_clock(dannan::net::Reader& in);
 /// Merge parents: a u32 count, then each hash. Past merge_parents_limit is a
 /// std::runtime_error writing and a DecodeError reading.
-void encode_merge_parents(dannan::net::Writer& out, const std::vector<Hash256>& parents);
+DAGDA_EXPORT void encode_merge_parents(dannan::net::Writer& out, const std::vector<Hash256>& parents);
 /// Reads merge parents written by encode_merge_parents().
-std::vector<Hash256> decode_merge_parents(dannan::net::Reader& in);
+DAGDA_EXPORT std::vector<Hash256> decode_merge_parents(dannan::net::Reader& in);
 
 /// A form's number from its 8-byte magic: `prefix` then a digit from 1, or 'A' for
 /// ten and 'B' for eleven. Zero for anything else. The owner names its prefix.
-int form_version(std::span<const uint8_t> bytes, std::string_view prefix);
+DAGDA_EXPORT int form_version(std::span<const uint8_t> bytes, std::string_view prefix);
 
 }  // namespace dagda::heads

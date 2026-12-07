@@ -22,6 +22,7 @@
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/domain/domain.h"
+#include "dagda/export.h"
 #include "dagda/ledger/trie_union.h"
 #include "dagda/store/data_work.h"
 #include "dagda/store/local_store.h"
@@ -36,7 +37,7 @@
 namespace dagda::store {
 
 // Macha's figures for the serving side, with its defaults, and Dagda's.
-struct StorageServerOptions {
+struct DAGDA_EXPORT StorageServerOptions {
   // The largest DATA object a peer may put (Macha's extent_size); larger is
   // refused 413.
   size_t extent_size = 16 * 1024 * 1024;
@@ -61,7 +62,7 @@ struct StorageServerOptions {
 // What a served request is admitted by: the node's DATA credit arbiter and
 // its device I/O reserve. Either may be absent (a node or test that admits
 // everything); both outlive the server.
-struct StorageServerAdmission {
+struct DAGDA_EXPORT StorageServerAdmission {
   DataResourceArbiter* credit = nullptr;
   IoReserve* io = nullptr;
 };
@@ -107,7 +108,7 @@ struct StorageServerAdmission {
 // starts; the server binds its handlers on construction and unbinds them,
 // then stops its refresher, on destruction. Thread-safe; handlers run on
 // Dannan's server workers and wait on the devices.
-class StorageServer {
+class DAGDA_EXPORT StorageServer {
  public:
   struct Stores {
     StoragePool& data;
