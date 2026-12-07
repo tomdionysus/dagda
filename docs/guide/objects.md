@@ -30,8 +30,9 @@ the debt is paid, so a set that changed in the meantime is the one served.
 
 So an object written on a node alone, at any level, reaches its peers when they return, and can be
 read after its writer goes down. A hosted system needs no inventory of its own for this, and must
-not register a `ReachabilityProvider` to get it: that provider is the node owner's, one per domain,
-and it drives the collector.
+not register a `ReachabilityProvider` to get it: that provider is the node owner's, one per domain.
+Dagda always runs the collector, over the owner's provider unioned with its own, which answers
+what the register spaces open on the node name (see registers.md); no hosted system runs one.
 
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:

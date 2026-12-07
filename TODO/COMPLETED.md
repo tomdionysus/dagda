@@ -3,6 +3,18 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-07: 0.8.1 tagged, register spaces feed the collector
+
+The collector over register spaces (feature/register-gc, squashed onto develop as 8279a51, develop's TODO kept):
+`heads::RegisterSpaces` and `heads::RegisterReachability` give the node its own provider for the register spaces
+open on it, `ledger::UnionReachability` unions it with the owner's, and the collector always runs. Reviewed sound:
+a release clock keeps an author only one side lists at that side's value, safe because dot authors are per space
+Replica (`Replica::reserve_mutation_dot`); an abstaining space clocks its authors at 0. Two gaps stay open in
+ACTIVE.md (no owner, no CONTROL sweep; one stalled space shuts every destructive gate).
+Gate (saturn, Release, Dannan 0.14.1 from apt, Macha's fixtures, -j2, nice 19): 1313 ran, 1310 passed, the 3
+permission cases skipped as root and passed as nobody (ci.sh's namespace). Release commit f01d91c, main moved to it,
+tag 0.8.1, pushed to origin and forge with develop.
+
 ## 2026-12-07: 0.8.0 published
 
 Tagged at e79e4b5 by the coordinator; `deb/0.8.0` at the tag built both arches on hosted run 47735231682 (Dannan
