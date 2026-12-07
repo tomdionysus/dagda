@@ -7,9 +7,9 @@
 #
 # One step of GitHub CI, on Debian 13 as the nodes have it. Dannan is linked as
 # installed: libdannan-dev from the stack's apt repository, or the prefix
-# DANNAN_PREFIX names. The sanitizer steps alone build it from the tag Dagda pins
-# (DANNAN_TAG) under the step's sanitizer: DANNAN_SANITIZE, Dannan's one switch,
-# which Dagda honours by the same name.
+# DANNAN_PREFIX names; a sanitizer step links the package built with its
+# sanitizer: DANNAN_SANITIZE, Dannan's one switch, which Dagda honours by the
+# same name.
 # Macha's fixtures are not on GitHub and never go there, so the cases that read them skip on
 # GitHub. The Pi gate of record copies them over and sets DAGDA_MACHA_FIXTURES, and then any
 # skip fails the step. The three permission cases run a second time as nobody when the suite
@@ -35,39 +35,22 @@
 set -eu
 
 STEP=${1:?usage: tools/ci.sh check|release|asan|tsan|coverage|tidy|docs|exports|abi}
-DANNAN_TAG=${DANNAN_TAG:-0.15.0}
 JOBS=${JOBS:-$(nproc)}
 ROOT=$(pwd)
 WORK=$ROOT/build-ci
 
-dannan() { # build type, then extra cmake arguments
-  # A dependency is linked, never built from its sources here (the maintainer, 2026-12-07): DANNAN_PREFIX names a
-  # sibling's install prefix (a development build of a Dannan not yet released), else the libdannan-dev installed
-  # from the stack's apt repository (tools/install-dannan.sh). Only the sanitizer steps still build Dannan from its
-  # tag, since an installed Dannan carries no sanitizer and no sanitized package exists (TODO/ACTIVE.md).
-  if [ -n "${DANNAN_PREFIX:-}" ]; then
-    DANNAN=$DANNAN_PREFIX
-    return
-  fi
+dannan() { # build type, then extra cmake arguments: only DANNAN_SANITIZE among them matters
+  # A dependency is linked, never built from its sources here (the maintainer, 2026-12-07). DANNAN_PREFIX names a
+  # sibling's install prefix (a development build of a Dannan not yet released); otherwise the packages from the
+  # stack's apt repository (tools/install-dannan.sh): libdannan-dev under /usr, and for a sanitizer step the build
+  # carrying that sanitizer, which every library such a step links must (the maintainer, 2026-11-20):
+  # libdannan-asan-dev under /opt/dannan/asan, libdannan-tsan-dev under /opt/dannan/tsan (Dannan 0.15.0 on).
   case " $* " in
-    *DANNAN_SANITIZE=*) ;;
-    *)
-      DANNAN=/usr
-      return
-      ;;
+    *DANNAN_SANITIZE=address*) DANNAN=/opt/dannan/asan ;;
+    *DANNAN_SANITIZE=thread*) DANNAN=/opt/dannan/tsan ;;
+    *) DANNAN=/usr ;;
   esac
-  DANNAN=$WORK/dannan
-  type=$1
-  shift
-  rm -rf "$WORK/dannan-src" "$WORK/dannan-build"
-  git clone --quiet --depth 1 --branch "$DANNAN_TAG" https://github.com/tomdionysus/dannan.git "$WORK/dannan-src"
-  # The stack's Boost, the version that Dannan pins, by Dannan's own step: installed unless it is already
-  # (dannan-boost<major.minor>-dev, under /opt/dannan; root or sudo).
-  "$WORK/dannan-src/tools/ci.sh" boost
-  cmake -S "$WORK/dannan-src" -B "$WORK/dannan-build" -G Ninja -DCMAKE_BUILD_TYPE="$type" \
-    -DDANNAN_BUILD_TESTING=OFF -DDANNAN_BUILD_TOOLS=OFF -DCMAKE_INSTALL_PREFIX="$WORK/dannan" "$@"
-  cmake --build "$WORK/dannan-build" -j "$JOBS"
-  cmake --install "$WORK/dannan-build"
+  DANNAN=${DANNAN_PREFIX:-$DANNAN}
 }
 
 dagda() { # build type, then extra cmake arguments; warnings are errors unless an argument says otherwise
@@ -80,8 +63,10 @@ dagda() { # build type, then extra cmake arguments; warnings are errors unless a
 
 instrumented() { # a sanitizer's symbol prefix: both libraries the suite loads must carry it
   for name in dannan dagda; do
-    lib=$(find "$WORK/$name" -name "lib$name.so.*" -type f | sort | sed -n 1p)
-    [ -n "$lib" ] || { echo "no lib$name.so under $WORK/$name" >&2; exit 1; }
+    dir=$WORK/dagda
+    [ "$name" = dannan ] && dir=$DANNAN
+    lib=$(find "$dir" -name "lib$name.so.*" -type f | sort | sed -n 1p)
+    [ -n "$lib" ] || { echo "no lib$name.so under $dir" >&2; exit 1; }
     count=$(nm -D "$lib" | grep -c "$1" || true)
     echo "$lib: $count $1 symbols"
     [ "$count" -gt 0 ] || { echo "not instrumented: $lib" >&2; exit 1; }
@@ -189,7 +174,7 @@ case "$STEP" in
     two="DistributedStore.AControlGraphLargerThanTheConnectionBudgetStillPublishes:StoreDistributedStore.RetainDataBatchesALargePublicationWithinBoundedTime"
     # Dannan's suppressions, the stack's one list (proven false positives, each with its
     # reason): Boost.Asio's executor reference count, whose acquire is a fence TSan cannot see.
-    supp="$WORK/dannan-src/dannan/test/tsan-suppressions.txt"
+    supp="$DANNAN/share/dannan/tsan-suppressions.txt"
     suite env TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$supp" ./dagda_tests --gtest_filter=-$two
     suite env TSAN_OPTIONS="halt_on_error=1:detect_deadlocks=0:suppressions=$supp" ./dagda_tests --gtest_filter=$two
     unprivileged "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:suppressions=$supp"
