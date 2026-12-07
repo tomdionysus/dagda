@@ -9,9 +9,10 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   (`DAGDA_MACHA_FIXTURES=/root/macha-fixtures`; any skip beyond the 3 permission cases fails, and those 3 rerun as
   nobody). Passed on jupiter: Release and ASan+UBSan (each 1303 ran, 1300 passed, the 3 passed unprivileged); TSan
   (1301 ran, 1298 passed, the 3 passed as nobody, the two lock-heavy cases 2 of 2, no ThreadSanitizer warnings).
-  Coverage on neptune: 1303 ran, 1300 passed, the 3 skipped by design; 94.0% of lines, 96.1% of functions. Tidy
-  running on neptune (`/root/dagda-080-tidy.log`, in `/root/dagda-080`). Left: docs, check, package (claim first,
-  then start: a refused claim starts nothing). Then the
+  Coverage on neptune: 1303 ran, 1300 passed, the 3 skipped by design; 94.0% of lines, 96.1% of functions. Tidy on
+  neptune: 189 files, no findings. Docs on neptune: Doxygen, warnings as errors, clean. Check (header blocks and
+  clang-format) on a worktree at c5919c8: clean. Package: building in a trixie container on neptune from develop
+  3b26d71 (`build/deb-in-trixie.sh`, the deb workflow's steps; log `/root/dagda-080-package.log`). Then the
   result to the coordinator, asking whether 0.8.0 is cut from develop 3b26d71 (the test-only flake fix to
   `HeadsExchange.FailedConvergenceRetriesOncePerBurstOfEvents`). The tag is the maintainer's.
 - **P0, wrap/2** on `feature/wrap2` (pushed at 04a817e; design `TODO/2026-12-06-wrap2.md`), against Dannan
@@ -23,8 +24,9 @@ Last updated: 2026-12-06. `COMPLETED.md` is the record.
   (`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`, shown failing first on saturn; suite 1312 ran,
   1308 passed, the 3 permission cases passed unprivileged, the one test-side failure fixed and NodeSeams rerun).
   Next, for 0.9.0 on Dannan 0.15.0, the last v19 minor (the v20 design, "The store key" and "Order of work" 3): the
-  advert on ML-DSA-65 (after Dannan's identity step 2); v20's derivations as known-answer vectors (step 2; Dannan's
-  `identity::Digest48` is on crypto-ports); the prepare phase (the old-to-new map, its exchange, v20-ready in
+  advert on ML-DSA-65 (after Dannan's identity step 2); v20's derivations as known-answer vectors (step 2: the ids
+  landed at 54d7f77, `LayoutV20Ids.*`, suite on saturn 1317 ran, 1314 passed, the 3 permission cases passed
+  unprivileged; the record hash, tree boundary, trie and checksums come with the formats); the prepare phase (the old-to-new map, its exchange, v20-ready in
   health); hidden symbols, the export check, abidiff. Then the cut as the next minor, contract 9: v20 formats and
   wire, `dagda-migrate --to-v20` re-keying as it re-ids, the root's v1 load ending at `migration_done()`, and a
   post-cut node starting with no v1 key.
