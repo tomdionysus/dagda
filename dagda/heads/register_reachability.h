@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "dagda/contract/reachability.h"
+#include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/register_spaces.h"
 
@@ -39,7 +40,7 @@ class Spaces;
 ///
 /// Single owner: the collector's thread (or the node's maintenance lock) calls every operation
 /// but open_spaces(), which is thread-safe. `registers` and `spaces` outlive it.
-class RegisterReachability final : public contract::ReachabilityProvider {
+class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityProvider {
  public:
   /// Reads the spaces `registers` names through `spaces`; null `spaces` (heads off) answers as
   /// with no space open.
