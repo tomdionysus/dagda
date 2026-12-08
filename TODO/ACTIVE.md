@@ -95,9 +95,15 @@ work lands.
   `posix_file_system()` gone, `storage::FaultingFileSystem(FileSystem& inner)` faulting per path prefix (give the
   errno explicitly), `storage::Location(files, path)`. Dagda ports onto it in 0.9.0, the 3 permission cases onto
   FaultingFileSystem, run as root unskipped. Then
-  a separate commit (in progress, not yet committed; Dannan sends the commit and every changed signature: Membership
-  takes (self, dead_after, time, wall, known, ...), every listener, connector, scheduler, pool, gate, telemetry,
-  readiness and options clock required, a null one throwing std::invalid_argument) removing the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
+  b4f9240 on crypto-ports (Dannan's gate 1552/1552) removing `contract::steady_time_source()` and
+  `system_wall_clock()`: a constructor clock is required and moves after the last required parameter; an options clock
+  defaults to nullptr and throws std::invalid_argument naming it; the root builds a `contract::SteadyTimeSource` and
+  `SystemWallClock` and hands them in. Changed: agree/{agreement,registers}, dns/resolver, http/{client,server},
+  listen/{connector,limits,listener}, membership (self, dead_after, time, wall, known, forget_after, limits),
+  net/{channel,client,fanout,scheduler,server,session} (ServerOptions::time, SessionOptions::time required),
+  reach/{connectivity,dial_back,inbound}, sched/{class_gate,class_waits,retained_memory (time last),worker_pool},
+  status/{activity,observation,readiness (wall first),telemetry}, supervise/{startup,subsystem,supervised,supervisor}.
+  It removes the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
   `replica.h:109`, `collector.h:68`, `retention_ledger.h:25`, `data_work.h:141,284`, `durability_domain.h:62`,
   `local_store.h:209`, and fixtures); libdannan-asan-dev and libdannan-tsan-dev (`/opt/dannan/{asan,tsan}`) and
   libsha1dc-dev in Dannan 0.16.0, arm64 only (Dannan, 2026-12-07). When they are on apt: cherry-pick 7ee4201.
