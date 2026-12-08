@@ -83,6 +83,7 @@ permission cases passed as nobody. Manannan pins the pair (its root changes were
    (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
 **Waiting on others:**
+- Dannan: the design note for placement with transfer (its item 6, 0.17.0 at the earliest); then settle the split.
 - Dannan: 0.15.0's tag. Step 4's Ports commit landed on crypto-ports as b0be855 (untagged, Dannan's 1550 passed):
   `Ports{time, wall, environment, files, log, crypto}`, `Node(io, const Ports&, NodeConfig)` (NodeConfig loses time,
   wall and log), `storage::PosixFileSystem` built by the root with every `FileSystem&` default and
@@ -149,8 +150,11 @@ Each still governs; reopened only by asking.
   placement names. Why: one membership for the stack. Dagda already places objects and heads through Dannan's
   placement (`store/placement.cpp`, `distributed_store.cpp`, `heads/exchange.cpp`). Dagda's part when Dannan's
   placement by transfer lands: data follows a transfer (repair moves what the new placement names), joining and
-  retiring a node line up with it (retirement is item 5, paused). It comes after 0.8.3, sized once Dannan's shape is
-  known.
+  retiring a node line up with it (retirement is item 5, paused). Dannan's "placement with transfer" is its item 6
+  after 0.15.0, past 0.16.0's frozen list: Dannan 0.17.0 at the earliest unless the maintainer moves it; a design
+  note first. Proposed split (Dannan): Dannan owns the staged, fenced placement change (new replicas get the state,
+  the old set fenced before the new is named, with evidence and a deadline) and its notice; Dagda owns moving the data
+  it stores. Agree or correct it with Dannan when the note is out. Depends on Dannan 0.17.0 at the earliest.
 - **0.8.3 is the post-heal convergence fix alone, ahead of wrap2 and 0.9.0** (the coordinator, 2026-12-08). Why: Lir's
   client-id handover fails on it; a lone fix lets every consumer take it as a patch.
 - **No dates or estimates; tag when the gate passes; report only when finished or blocked** (the coordinator,
