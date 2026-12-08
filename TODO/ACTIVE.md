@@ -155,6 +155,10 @@ Each still governs; reopened only by asking.
   Dagda already places objects and heads through Dannan's placement and keeps no membership of its own; its registers
   and heads converge by merge, not consensus, so a change of set needs no intersecting quorums. Mimir's node admission
   is Dannan's, a thin policy over `Agreement::transfer()` (Mimir, 2026-12-08): Dagda has no part in it.
+  The maintainer moved it into Dannan 0.15.0 (2026-12-08, via the coordinator), with atomic commit across replica
+  sets; 0.15.0 grows and lands later, so 0.9.0's gate (after 0.15.0's tag) waits longer. Nothing of Dagda's depends
+  on it: repair already follows placement, a joining node is caught up by repair, and retirement (item 5) drains
+  through Dagda's own repair and demotion.
 - **Mimir holds values whole in the 0.11.0 DurableStore, at most 256 MiB** (the maintainer, 2026-12-08, relayed by
   Mimir). Why: one store shape; Mimir caps its values to fit. The value-less form (2026-11-20) drops from 0.11.0's
   design.
