@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "dagda/contract/reachability.h"
+#include "dagda/export.h"
 
 namespace dagda::ledger {
 
@@ -36,7 +37,7 @@ namespace dagda::ledger {
 ///
 /// Single owner: the collector's thread calls every operation, and the node calls set_owner()
 /// and has_owner() under the same maintenance lock. The contributors outlive it.
-class UnionReachability final : public contract::ReachabilityProvider {
+class DAGDA_EXPORT UnionReachability final : public contract::ReachabilityProvider {
  public:
   /// Always asks `spaces`; asks an owner once set_owner() names one.
   explicit UnionReachability(contract::ReachabilityProvider& spaces);
