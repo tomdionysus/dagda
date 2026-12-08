@@ -15,7 +15,14 @@ consumer are told; Aonbharr and Kvasir repin once it is on apt.
 Lir's ClientIds.AfterAHealTheOlderConnectionEnds: after a heal the register watch saw the other side's write about
 120 s late. Dagda's case `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` (feature/heal-convergence,
 `build/wt-heal`, 0557ea7, local: a split held 240 s of world time, agreement required within 15 s of the heal)
-FAILS on saturn, as Lir found. Suspects in `dagda/heads/exchange.cpp`, to prove before the fix: the commit's notice
+failed on saturn once, as Lir found, and passed on a second run with a probe in exchange.cpp (/root/dagda-probe.log
+on saturn; the probe is removed). Paused there by the maintainer's order (2026-12-08). What the probe showed: no
+repair run at all during the split; right after the heal, two register-space exchanges each fail a run with
+"metadata accepted-head replication incomplete" and set `_retry_due` 30 s on, with no later trigger noted. That is the
+likely 120 s: a run failing at the heal backs off while no further event arrives. Resume with, in order: (1) make the
+case deterministic (it is timing-dependent as written: no flaky tests), for instance by asserting on the
+exchange's own retry state or forcing the failing run; (2) prove the mechanism on it; (3) the fix (a peer's
+advert or reconnect after a failed run counts as a retry trigger, or a heal re-announces). Suspects in `dagda/heads/exchange.cpp`, to prove before the fix: the commit's notice
 (`announce`) is lost during the split and never resent; `observe_roster` on a peer's advert raising the remote
 generation only calls `notify_metadata()`, not counting as a retry trigger while the RetryPolicy backoff (30 s
 doubling to 300 s) stands. Bound promised to Lir: convergence_max_delay plus one maintenance interval after the
