@@ -144,6 +144,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 Each still governs; reopened only by asking.
 
 **How work runs**
+- **Membership is Dannan's and Dagda's; no consumer keeps its own** (the maintainer, 2026-12-08, relayed by Mimir via
+  the coordinator). Consumers (Mimir first) stop moving slots and picking replicas and follow the replica set Dannan's
+  placement names. Why: one membership for the stack. Dagda already places objects and heads through Dannan's
+  placement (`store/placement.cpp`, `distributed_store.cpp`, `heads/exchange.cpp`). Dagda's part when Dannan's
+  placement by transfer lands: data follows a transfer (repair moves what the new placement names), joining and
+  retiring a node line up with it (retirement is item 5, paused). It comes after 0.8.3, sized once Dannan's shape is
+  known.
 - **0.8.3 is the post-heal convergence fix alone, ahead of wrap2 and 0.9.0** (the coordinator, 2026-12-08). Why: Lir's
   client-id handover fails on it; a lone fix lets every consumer take it as a patch.
 - **No dates or estimates; tag when the gate passes; report only when finished or blocked** (the coordinator,
