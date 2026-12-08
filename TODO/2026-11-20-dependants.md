@@ -43,6 +43,12 @@ C. Constraints:
 
 ## Mimir (2026-11-20; ruling 43: Mimir's persistence is Dagda's)
 
+**Superseded in part (the maintainer's ruling of 2026-12-08, relayed by Mimir):** Mimir caps values at 256 MiB (its
+proto-max-bulk-len, a documented difference from Valkey's 512 MB) and uses the 0.11.0 DurableStore holding values
+whole. The value-less form below (values = none, a `ValueSource`) is no longer needed by Mimir and drops from 0.11.0's
+design. Admitting a node is Dannan's, a thin policy over `Agreement::transfer()`; Dagda has no part. Mimir's stage 5
+waits on DurableStore 0.11.0.
+
 A. **Nothing yet.** Stage 5 starts on Dagda's release current then.
 
 B. Needs:
@@ -335,7 +341,7 @@ is never offered under the stack's names.
 |---|---|
 | D6 register map | Louhi, Lugh (incl. node_local), Kvasir, Mimir (checkpoints), Lir, Macha (later) |
 | D5 head-backed leases, with epoch fencing | Lir, Macha |
-| Durable AcceptorStore | Louhi, Lugh, Kvasir, Mimir (value-less) |
+| Durable AcceptorStore | Louhi, Lugh, Kvasir, Mimir (values whole, at most 256 MiB, 2026-12-08) |
 | Caught-up, uniform | Louhi, Lugh, Kvasir, Mimir, Lir, Macha |
 | Key reads and changed | Louhi, Lugh, Kvasir, Lir; for non-held spaces, Lir (slice 2) |
 | FetchContent, `TARGET dannan::dannan`, tools off | Louhi, Lugh, Kvasir, Mimir, Lir |
