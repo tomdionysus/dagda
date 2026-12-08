@@ -11,16 +11,22 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test fix). The coordinator and every
 consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
-**In progress: feature/wrap2, local only** (`build/wt-wrap2`, head ee036e1: 0.8.1 and 0.8.2 merged in, not yet
-compiled; 16da92d the ML-DSA fixture through `Suite::certificates` and the floor case's exact-count gate; 3049ffb
-Manannan's README and install-comment notes). 7ee4201's sanitizer steps stay reverted (0b16b81) until Dannan
-0.16.0's sanitized debs. The rerun pins Dannan ea4a465 by commit, since crypto-ports moved on to b0be855 (Ports),
-which wrap2 does not build against: `sh build/pi-wrap2-d015.sh <rev> <host> ea4a465` rewrites the shipped ci.sh's
-clone to check the commit out (`build/pin-dannan.sed`). The first try (jupiter) failed at compile: ci.sh's release
-step now links the installed Dannan (/usr, 0.14.x) unless `DANNAN_PREFIX` names one, so the script must build and
-install Dannan ea4a465 into a prefix on the Pi and pass it. On a pass: push (origin, forge), send Manannan the pair
-(wrap2 hash, Dannan ea4a465; Manannan has pinned Dagda 3049ffb with it, 7eff5b3, and moves to the tested hash),
-acknowledge to Dannan, tell the coordinator.
+**In progress: 0.8.3, the post-heal convergence fix alone, ahead of everything (the coordinator, 2026-12-08).**
+Lir's ClientIds.AfterAHealTheOlderConnectionEnds: after a heal the register watch saw the other side's write about
+120 s late. Dagda's case `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` (feature/heal-convergence,
+`build/wt-heal`, 0557ea7, local: a split held 240 s of world time, agreement required within 15 s of the heal)
+FAILS on saturn, as Lir found. Suspects in `dagda/heads/exchange.cpp`, to prove before the fix: the commit's notice
+(`announce`) is lost during the split and never resent; `observe_roster` on a peer's advert raising the remote
+generation only calls `notify_metadata()`, not counting as a retry trigger while the RetryPolicy backoff (30 s
+doubling to 300 s) stands. Bound promised to Lir: convergence_max_delay plus one maintenance interval after the
+heal. Then the full gate, 0.8.3 tagged and staged; Lir, the coordinator and consumers told (all register and head
+users are affected, only Lir needs a prompt repin); 0.8.3 merged into wrap2 and Manannan sent the new pair.
+
+**wrap2 gated (2026-12-08), pushed, not merged:** feature/wrap2 8f429dd (0.8.1 and 0.8.2 merged in; the collector's
+register-space classes exported for the hidden-visibility build) against Dannan ea4a465 by commit, built into a
+prefix by `build/pi-wrap2-d015.sh <rev> <host> ea4a465` and passed as `DANNAN_PREFIX`: 1328 ran, 1325 passed, the 3
+permission cases passed as nobody. Manannan pins the pair (its root changes were already in); Dannan told.
+7ee4201's sanitizer steps stay reverted (0b16b81) until Dannan 0.16.0's sanitized debs.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
@@ -35,8 +41,6 @@ acknowledge to Dannan, tell the coordinator.
    maintenance goes to Macha; Macha changes nothing until then.
    Two gaps to settle after it lands: with no owner, CONTROL is never swept (released register tree nodes pile up);
    one behind or stalled space shuts every destructive gate on its node, the owner's included.
-3. Manannan's root changes by Dannan's suite argument and `dannan-custody upgrade` before `dagda-migrate`: say so
-   with wrap2's pair.
 4. The rest of 0.9.0 (no 0.9.0 gate step before Dannan 0.15.0 is tagged, the coordinator 2026-12-07): the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
    first); the WrapSigner on the node's ML-DSA-65 identity (Dannan's identity work landed on crypto-ports; waits
    only on the 0.15.0 tag; the advert itself is unsigned, `wrap2.md`); the consumer registration
@@ -78,7 +82,9 @@ acknowledge to Dannan, tell the coordinator.
   `posix_file_system()` gone, `storage::FaultingFileSystem(FileSystem& inner)` faulting per path prefix (give the
   errno explicitly), `storage::Location(files, path)`. Dagda ports onto it in 0.9.0, the 3 permission cases onto
   FaultingFileSystem, run as root unskipped. Then
-  a separate commit removing the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
+  a separate commit (in progress, not yet committed; Dannan sends the commit and every changed signature: Membership
+  takes (self, dead_after, time, wall, known, ...), every listener, connector, scheduler, pool, gate, telemetry,
+  readiness and options clock required, a null one throwing std::invalid_argument) removing the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
   `replica.h:109`, `collector.h:68`, `retention_ledger.h:25`, `data_work.h:141,284`, `durability_domain.h:62`,
   `local_store.h:209`, and fixtures); libdannan-asan-dev and libdannan-tsan-dev (`/opt/dannan/{asan,tsan}`) and
   libsha1dc-dev in Dannan 0.16.0, arm64 only (Dannan, 2026-12-07). When they are on apt: cherry-pick 7ee4201.
@@ -131,6 +137,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 Each still governs; reopened only by asking.
 
 **How work runs**
+- **0.8.3 is the post-heal convergence fix alone, ahead of wrap2 and 0.9.0** (the coordinator, 2026-12-08). Why: Lir's
+  client-id handover fails on it; a lone fix lets every consumer take it as a patch.
 - **No dates or estimates; tag when the gate passes; report only when finished or blocked** (the coordinator,
   2026-12-03). Why: dates slipped and cost more than they told.
 - **Ilmarinen's live faults come first; it deploys from branch builds** (2026-12-03). Why: an operational Ilmarinen

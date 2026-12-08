@@ -3,6 +3,14 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-08: wrap2 gated against Dannan ea4a465
+
+feature/wrap2 8f429dd: 0.8.1 and 0.8.2 merged in, and the collector's `RegisterReachability`, `RegisterSpaces` and
+`UnionReachability` marked `DAGDA_EXPORT` (wrap2 builds with hidden visibility; the merged classes failed the suite's
+link). Gate on jupiter, Release with Macha's fixtures, Dannan ea4a465 built into a prefix as `DANNAN_PREFIX`: 1328
+ran, 1325 passed, the 3 permission cases passed as nobody. Pushed to origin and forge; Manannan pins the pair.
+Lir's post-heal finding reproduced by Dagda's own case (0557ea7, fails); the fix is 0.8.3.
+
 ## 2026-12-08: 0.8.2 staged; 0.8.1 never packaged
 
 Tag 0.8.1's suite did not compile in the deb build (`node_maintenance_test.cpp:195`, an optional dot passed as a
