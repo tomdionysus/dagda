@@ -27,7 +27,7 @@ advert or reconnect after a failed run counts as a retry trigger, or a heal re-a
 generation only calls `notify_metadata()`, not counting as a retry trigger while the RetryPolicy backoff (30 s
 doubling to 300 s) stands. Bound promised to Lir: convergence_max_delay plus one maintenance interval after the
 heal. Then the full gate, 0.8.3 tagged and staged; Lir, the coordinator and consumers told (all register and head
-users are affected, only Lir needs a prompt repin); 0.8.3 merged into wrap2 and Manannan sent the new pair.
+users are affected; Lir and Ath need a prompt repin, Ath before its three-node gate); 0.8.3 merged into wrap2 and Manannan sent the new pair.
 
 **wrap2 gated (2026-12-08), pushed, not merged:** feature/wrap2 8f429dd (0.8.1 and 0.8.2 merged in; the collector's
 register-space classes exported for the hidden-visibility build) against Dannan ea4a465 by commit, built into a
@@ -81,6 +81,12 @@ permission cases passed as nobody. Manannan pins the pair (its root changes were
    pieces land, released on truncate, punch-hole or unlink; an uncommitted one dies with its session. Collected like
    a piece, through the reachability provider (item 8). One hosted system's ask: find whether another needs it
    (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
+
+**Known dependants (Ath's audit, 2026-12-08, via the coordinator):** nothing unbuilt in 0.8.2 blocks Ath's three-node
+merged-engine mount. Ath is the first client to run a filesystem namespace on `Context::heads()` (its own SpaceSpec,
+codec and merge; `Mutation::introduced`, watch, changed): expect API questions. Ath runs one domain per node with no
+reachability provider for now and accepts that the pieces it writes leak (not lost) until the domain-per-filesystem
+work lands.
 
 **Waiting on others:**
 - Dannan: the design note for placement with transfer (its item 6, 0.17.0 at the earliest); then settle the split.
