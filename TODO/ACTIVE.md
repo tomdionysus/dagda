@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 21:55Z. In hand: the slow heal's fix (built and run; one of its tests was wrong, corrected, running again), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 22:00Z. In hand: 0.8.4's gate. The slow heal's fix is proved at both levels (red with each part out, green with it; `feature/heal-retry`). (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -378,7 +378,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   larger than its own. Design, what assumes one size, and the tests to write: `TODO/2026-12-10-extent-sizes.md` on `feature/extent-sizes`
   (pushed, worktree `build/wt-extent`). Three tests written at 1cba1021: repair's push past the bank, an object past its
   class's budget, two nodes of different extents. They run on venus now (claim "extent", `/root/extent-red/{steps,run}.log`) and must be
-  seen failing. Repair's push is written after them, not built; what is left is listed in the note's State.
+  seen failing. All but the pulls is written after them, not built: the note's State. The largest-object advert is settled there (kept, not counted).
   - **Decision (2026-12-10):** the arbiter keeps its refusal of what a class can never hold, because a test moved from Macha pins it. The
     store's one way in, `store::admit_data`, charges such an object the class's whole budget instead.
   - **Decision (2026-12-10):** repair owes only for an object started past a full bank. What pulls in flight cost past the credit stays
