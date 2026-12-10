@@ -39,6 +39,8 @@ Not a fault: `lease::EpochFence` is in memory and forgets the least recent name 
 where no record is known, so a dropped lease must still read as released at or above its epoch.
 The lease design and its first two tests (not yet run) are on `feature/lease-records`, worktree `build/wt-lease`:
 `TODO/2026-12-10-lease-records.md`.
+Next: run those two tests (a wait for cores is queued), settle the design's open points, then build it. Lir builds nothing
+on leases for wills until it is sent the design; it also waits for an answer on a commit that nobody else could hold.
 Still to go through: the other fixed limits in `heads/`, `ledger/`, `store/` and `agree/`.
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
@@ -85,10 +87,9 @@ WIP): `write_note()`, `read_note()` and the header's text, also noted at the end
 tests (the last keep damaged with each copy whole or torn; a torn note alone; a note without its log). Its run is
 `/root/note-run/run.sh` on saturn: red on the store before the note (the first and third
 tests must fail, the torn note alone passes), then green, then the whole suite, in `/root/dagda-083`; results in
-`steps.log`, `red|green|suite.log`, `done` at the end. **Red is done and right** (three of 21 fail, for want of the note, the torn note with them). The green build and suite run now under the `durable` claim; release
-after. Read the logs, not `steps.log`'s `rc`, which is always 0 (a fault in the script), and check `green.build.log` first. Then send Dannan the result, and the listing test's.
-**The guide and example** are written on the branch (811b343): `docs/guide/agreement.md`, `examples/agreement.cpp`, the
-index and `dagda::agree`'s entry. The example compiles; it runs with the suite in the same run.
+`steps.log`, `red|green|suite.log`, `done` at the end. **Red is done and right** (three of 21 fail, for want of the note); **green passes, 21 of 21**. The whole suite is still running
+on saturn under the `durable` claim: release it at `/root/note-run/done`, and judge by `suite.log`, not `steps.log`'s `rc`.
+**0.8.2 for amd64:** hosted run 48626541821 passed. Not yet downloaded, staged or reported to the coordinator.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
