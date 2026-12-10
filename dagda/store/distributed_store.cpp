@@ -4129,9 +4129,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   // Whether the credit covers `bytes` more beside `planned`. The bank holds no more than the
   // window, so a full one with nothing spent starts one object whatever its copies cost, and
   // owes the rest: waiting for more credit would be waiting for ever.
-  const auto affords = [&](uint64_t planned, uint64_t bytes) {
-    return spent + planned + bytes <= byte_budget || (!spent && !planned && byte_budget >= limit);
-  };
+  const auto affords = [&](uint64_t planned, uint64_t bytes) { return spent + planned + bytes <= byte_budget || (!spent && !planned && byte_budget >= limit); };
   // What the diff says a peer holds, or nothing for a peer it did not ask.
   const auto known_present = [&](const NodeId& peer, const ObjectId& id) -> std::optional<bool> {
     if (!state.listed) return std::nullopt;

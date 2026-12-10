@@ -630,6 +630,50 @@ struct SlowLink {
   std::vector<ObjectId> live;
 };
 
+// Three nodes that all repair over slow links, each the only holder of one object: every one has a
+// push its bank cannot cover. All queue in one order, so whoever lacks the first object pulls it
+// and no node waits for ever on another.
+TEST(StoreRepair, NodesEachBehindACopyPastTheBankStillFillEachOther) {
+  constexpr uint64_t rate = SlowLink::rate;
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  std::vector<test::ClusterNode*> nodes;
+  for (const auto* name : {"one", "two", "three"}) {
+    auto slow = windowed(time);
+    slow.store.replication = 3;
+    slow.repair.max_bandwidth = rate;
+    nodes.push_back(&cluster.add(name, slow));
+  }
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  std::vector<ObjectId> live;
+  uint8_t seed = 81;
+  for (auto* node : nodes) {
+    const auto own = local_objects(*node, 1, extent, seed++);
+    live.insert(live.end(), own.begin(), own.end());
+  }
+  for (auto* node : nodes) {
+    auto provider = referring_to(live);
+    node->publish_inventory(provider);
+  }
+  const auto held = [&] {
+    uint64_t copies = 0;
+    for (auto* node : nodes)
+      for (const auto& id : live) copies += node->data().has(id) ? 1 : 0;
+    return copies;
+  };
+  // Every copy over one link, and four times as long again.
+  constexpr int bound = static_cast<int>(5 * 6 * extent / rate);
+  int seconds = 0;
+  for (; seconds < bound && held() < 9; ++seconds) {
+    time.advance(1s);
+    for (auto* node : nodes) (void)node->repair().pass();
+    for (auto* node : nodes) (void)node->repair().drain(10s);
+  }
+  RecordProperty("seconds", seconds);
+  EXPECT_EQ(held(), 9u) << "after " << seconds << " s of repair's time";
+}
+
 class ARunOfCopiesPastTheBank : public testing::TestWithParam<bool> {};
 
 // Over a long run of such copies the bytes sent stay within the link's rate, and within its
