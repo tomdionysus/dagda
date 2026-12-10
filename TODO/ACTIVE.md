@@ -382,6 +382,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     nothing queued behind it. The cost is the size times the owners lacking it (`distributed_store.cpp:4242`), the bank the larger of an
     extent and five seconds of the link (`repair.cpp:109`). Equal extents are enough, so released versions would have it. Prove it first.
   - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
+  - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
+    not gated, and G1's cut undecided.
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
 - **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
   (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
