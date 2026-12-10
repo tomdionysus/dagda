@@ -163,8 +163,7 @@ before the merge.
 
 **Found answering Ilmarinen on 0.7.0 to 0.8.2 (2026-12-10; answered), for a release after 0.8.3:**
 
-- A node cannot go back below 0.8.0 after owing a CONTROL copy, even paid. The changelog is corrected. Compacting the
-  owed-copies journal when its last CONTROL debt is paid would make it true; decide whether it is worth the rewrite.
+- A node cannot go back below 0.8.0 after owing a CONTROL copy, even paid. The changelog is corrected. 
 - Status does not publish the two owed-copies counts, so an operator cannot see when the next node may be taken. Add
   `dagda.store.owed` and `owed_control`: written with their tests on `feature/owed-counts` (syntax checked, not built). For
   DurableStore's release, with the page.
@@ -178,9 +177,13 @@ before the merge.
 - The upgrade page is written on `feature/durable-store` (`docs/guide/upgrade.md`, listed, docs-check passes). No test runs two
   versions together, and the page says so.
 - It carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
-  under the dot of the commit that first named the index. `Scope::everywhere` stops at `metadata_write_copies` despite
-  its name, and `retain_control` drops an id it cannot make local yet answers true with nothing in the evidence: both
-  to be looked at.
+  under the dot of the commit that first named the index. `Scope::everywhere` stops at
+  `metadata_write_copies` nodes despite its name; its comment now says so, and the name stays (renaming it breaks callers).
+- A CONTROL claim answered `held_here` true with nothing named when it had dropped an object it could not fetch. Fixed on
+  `feature/durable-store`: `ClaimEvidence::unheld` names them. Syntax checked, not built or run; its case in
+  `context_test.cpp` is still to be seen failing on the old code. The owed counts are merged there too.
+- Decided: the owed-copies journal is not compacted when its last CONTROL debt is paid. It would only serve going back below
+  0.8.0, and the guide says to use the backup.
 - Ilmarinen's second question (2026-12-10; answered from the code): with no provider registered nothing on 0.8.3 frees
   a CONTROL object, claimed or not (`collector.cpp:346` needs an owner's control epoch). No test puts an unclaimed
   CONTROL object before that collector, and none shows that adopting a head leaves its tree nodes unclaimed: write both.
