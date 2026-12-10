@@ -132,10 +132,14 @@ were released and commits it beside the sweep: write one (a repeated write reset
 
 - A released lease's record is never dropped: a release writes no holder at epoch + 1, and nothing ever writes a lease
   tombstone, so the 7-day sweep takes none. The table holds 65,536 names (`lease/lease_table.h`), past which the head does
-  not encode. A host that leases by a name its clients choose (Lir's MQTT client ids; asked how it names them) reaches it.
-  The epoch is the fence, so a dropped record must not let one be reused: needs a design, with a test of the bound first.
-- `RegisterEvidence` names no peer that holds the commit, and `RegisterOptions` offers no majority (`SpaceSpec::majority`
-  does). Lir is told to ask a peer itself (`get_register` there). Add to Dagda only if more than one host needs it.
+  not encode. A host that leases by a name its clients choose reaches it (no host does: Lir's client ids are registers with
+  an expiry, its wills will take one lease per node). The epoch is the fence, so a dropped record must not let one be
+  reused: needs a design, with a test of the bound first.
+- **Lir's need, after 0.8.4, for the maintainer to agree first:** a register commit that answers once another present node
+  holds it, naming that node in `RegisterEvidence`, by the deadline and without a majority, the object it names held there
+  too. Today `RegisterEvidence` names no peer and `RegisterOptions` offers no majority (`SpaceSpec::majority` does). It is a
+  hole by the project's own rule (a call returns evidence for what happened on more than one node), not Lir's alone. Wills
+  wait for it. Recommended: ask for a number of holders on the commit, the majority being one choice of it.
 
 **LLMS.yaml, with 0.8.4** (the maintainer's order, below): written and valid in `build/wt-hunt`, linked from README, not
 committed; its path is with the coordinator. The version bump and changelog entry are there too, uncommitted, to be
