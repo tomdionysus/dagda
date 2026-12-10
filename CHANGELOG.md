@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased: nodes of different extent sizes
+
+Fixed:
+
+- **A node takes any object the wire carries, whatever its own extent.** It refused one past its extent with 413,
+  so in a cluster of mixed extents such an object never reached its replication set and repair tried it at every
+  pass. Every node needs this release before extents differ. Guide: docs/guide/objects.md.
+- **Repair starts an object that costs more than its credit can bank.** With a slow link and several copies to
+  send, one object's cost could pass what the bank holds, and the push then waited on it for ever. A full bank now
+  starts one, and what it overdrew is earned back before anything else moves.
+- **The persistent cache is bounded in bytes** beside its blocks (`CacheOptions::max_bytes`), and the bytes it
+  reports are the bytes it holds, not its blocks at an extent each.
+- **A peer's room is judged by the object's size**, not by this node's extent.
+
+Added:
+
+- `StoreFigures::largest_object`, advertised: the largest object a node may answer with, kept in
+  `<state>/largest-object`. An older node ignores it.
+
 ## 0.8.3: a heal converges promptly
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes

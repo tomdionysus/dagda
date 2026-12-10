@@ -81,5 +81,10 @@ node, to be stated in the guide, not worked round.
 - `store_distributed_store_test.cpp`: a 1 MiB node takes, keeps and serves a 4 MiB object from a 4 MiB node, and reads it back itself.
 - `store_repair_test.cpp`: a 1 MiB node pulls 4 MiB objects with the window's bytes never past its bound.
 - `store_data_work_test.cpp`: through `admit_data`, an object past its class's budget is admitted alone, for each class. Written.
-- The cache's: larger blocks evict to the byte bound, and the figure reported is the bytes held.
-- A nearly full peer is not sent an object it has no room for.
+- `store_persistent_cache_test.cpp`: `TheBytesBoundTheCacheBesideItsBlocks`. Written.
+- `APushIsJudgedByTheObjectsSizeAgainstThePeersRoom`. Written.
+- `APullLargerThanTheBankStartsFromAFullOne` and, in `store_storage_pool_test.cpp`, `TheLargestObjectKeptIsNotedAndOutlivesARestart`. Written.
+- Assertion changed, to report: `TheCacheIsAdvertisedWithItsActivity` expected the cache's use as its blocks at an extent each; it is now the
+  bytes held.
+
+Guide (objects.md) and changelog written 2026-12-10. Left: build, run, the suite.
