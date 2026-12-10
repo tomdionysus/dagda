@@ -198,8 +198,7 @@ RepairLists Repair::lists() const {
 
 RepairResult Repair::transfer(Turn& turn, const RepairLists& lists) {
   const auto started = dannan::contract::Clock::now();
-  auto out = _store.repair_step(lists, credit(), RepairWindow{burst()},
-                                [&] { return _share.should_yield(_time.now(), higher_class_active(turn)); });
+  auto out = _store.repair_step(lists, credit(), RepairWindow{burst()}, [&] { return _share.should_yield(_time.now(), higher_class_active(turn)); });
   // Split by whether a higher class was present as the step ended: repair idle
   // against repair on its share.
   const std::string load = higher_class_active(turn) ? "loaded" : "idle";
