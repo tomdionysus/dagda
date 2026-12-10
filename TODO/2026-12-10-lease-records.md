@@ -138,8 +138,33 @@ together; the changelog and the upgrade page say so. A new node reads both:
 3. One change of stored form: the head clock's fix is designed and sent before this form is fixed, with a version
    number. Not a patch release, as older nodes refuse the form. A record's dot must outlive its author's retirement.
 4. Size: the bound is on taking a new name, so a fold of several full sides holds at most their sum. To work out from
-   the longest scope and name against the 128 MiB message, and to say what happens past it. Related, found by reading
-   the same day: a commit whose delta does not fit one message may never reach a peer (`ACTIVE.md`).
+   the longest scope and name against the 128 MiB message, and to say what happens past it. A delta past the limit is no
+   case of its own: it is kept only when smaller than the full record.
+
+## A node that lost its store (the coordinator's point a; read 2026-12-10, nothing built)
+
+What stops a repeated dot today, in `heads/replica.cpp`:
+
+- An empty store has no author file, so the node takes a fresh random author (`load_author_locked`) and never goes on under
+  its node id. No dot repeats.
+- A sequence is written to disk before its dot is used (`reserve_mutation_dot`), so a crash repeats none.
+- **An older store, restored from a copy, is not covered.** Its author file says a lower sequence than was used. The
+  node goes past what the head it has shows, so it is safe once it has folded a peer's head, and not before: a commit
+  made first repeats a dot that may name another commit elsewhere. This is every space's, not the leases' alone.
+
+What stops a repeated (epoch, holder) today: only a head that remembers the name. A node with an empty or older store that
+hears no peer grants itself epochs from its own head again, under the same node id. The commit asks for a majority of the
+nodes active, so this needs the node to count itself alone, as after the absence time.
+
+Proposed, to be sent before it is built:
+
+1. A grant is named by its epoch, its holder and the author of its dot. The fence takes the author too. An emptied store
+   has a fresh author, so its grants are never taken for the old ones.
+2. After it opens a store, a node goes on with its author only once it has folded a head from a peer (or is the only
+   member of the roster). If it must commit before that, it takes a fresh author first. The cost is an author in the
+   clock for each start that commits before hearing a peer, so it needs authors to be retired: the two ship together.
+
+Open in 2: a peer that is itself behind may not show the sequence; whether one peer is enough, or it takes a majority.
 
 ## Tests
 
