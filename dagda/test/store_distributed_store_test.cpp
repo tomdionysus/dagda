@@ -164,6 +164,48 @@ TEST(DistributedStore, APutPublishesAtTheFloorAndCopiesPromptly) {
   }
 }
 
+// The extent is the size a node cuts its own writes to, never a bound on what its peers
+// may hold: a node set to 1 MiB takes a 4 MiB object from one set to 4 MiB, keeps it,
+// serves it, and reads it from its own disk and from a peer.
+TEST(DistributedStore, ANodeOfASmallerExtentTakesKeepsAndServesALargerObject) {
+  constexpr uint64_t mib = 1024 * 1024;
+  Cluster cluster;
+  auto of = [](uint64_t extent) {
+    auto out = options(2, 2, 256 * mib);
+    out.store.extent_size = extent;
+    return out;
+  };
+  auto& large = cluster.add("large", of(4 * mib));
+  auto& small = cluster.add("small", of(mib));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(4 * mib, 19);
+  const auto id = object_id(data);
+
+  const auto evidence = large.store().write(id, data, {});
+  EXPECT_TRUE(evidence.met);
+  EXPECT_EQ(evidence.acknowledged(), 2u);
+  ASSERT_TRUE(wait_until([&] { return small.data().has(id); })) << "the smaller node never took the larger object";
+
+  // From its own disk, asking nobody.
+  large.store().wait_local_copies_settled();
+  small.store().wait_local_copies_settled();
+  EXPECT_EQ(small.store().get(id), data);
+  EXPECT_EQ(large.calls_of(message::get_object), 0u);
+
+  // Served: the larger node has lost its copy.
+  ASSERT_TRUE(large.data().remove(id));
+  EXPECT_EQ(large.store().get(id), data);
+  EXPECT_GE(small.calls_of(message::get_object), 1u);
+
+  // And read from a peer by the smaller one.
+  large.store().wait_local_copies_settled();
+  ASSERT_TRUE(large.data().has(id) || large.data().put(id, data));
+  small.store().wait_local_copies_settled();
+  ASSERT_TRUE(small.data().remove(id));
+  EXPECT_EQ(small.store().get(id), data);
+}
+
 // test_store_put_replaces_a_replica_that_cannot_be_launched: a replica whose
 // call fails at once counts as failed, so the put launches the next owner in
 // its place rather than waiting on it.
