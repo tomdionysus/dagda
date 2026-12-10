@@ -163,6 +163,9 @@ class DataResourceArbiter {
   std::optional<Lease> acquire(const DataWorkContext& work, uint64_t bytes);
   // Admits now or never; waits on nothing.
   std::optional<Lease> try_acquire(const DataWorkContext& work, uint64_t bytes);
+  // The most a class may ever hold: the whole capacity for foreground work, what the
+  // reserve leaves for the rest.
+  uint64_t class_capacity(dannan::sched::FrameType frame) const noexcept;
   // Refuses new leases and wakes every waiter. Idempotent.
   void stop();
   DataResourceStats stats() const;
@@ -328,7 +331,8 @@ inline constexpr std::optional<std::chrono::milliseconds> no_caller_deadline = s
 // then a slot. `wait` is the caller's own deadline, each waited for up to it;
 // zero tries once. With no_caller_deadline the credit wait runs under the
 // arbiter's no-progress window, as Macha's does, and the slot is waited for
-// one such window. A null arbiter or reserve admits at once. Nothing when
+// one such window. An object larger than its class may ever hold is charged the
+// whole of that, so it is admitted alone. A null arbiter or reserve admits at once. Nothing when
 // either refuses. Throws std::invalid_argument for the control frame.
 std::optional<DataAdmission> admit_data(DataResourceArbiter* credit, IoReserve* io, dannan::sched::FrameType frame, uint64_t bytes,
                                         std::optional<std::chrono::milliseconds> wait, std::atomic_bool* cancelled = nullptr);

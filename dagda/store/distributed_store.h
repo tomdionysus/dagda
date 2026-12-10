@@ -880,10 +880,12 @@ class DistributedStore final : public ControlObjectSource {
   void note_local_unreadable(const ObjectId& id);
 
   bool put_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame);
-  /// An extent of the reader's class of the node's memory, waited for under the
+  /// What reading this node's copy is charged: its size, and an extent at least.
+  uint64_t read_bytes(const ObjectId& id) const;
+  /// `bytes` of the reader's class of the node's memory, waited for under the
   /// read's deadline (or the no-progress bound with none) and its cancel; nothing
   /// past either.
-  std::optional<dannan::sched::RetainedMemoryLedger::Lease> read_memory(const ReadOptions& options, bool own_deadline, dannan::contract::TimePoint until);
+  std::optional<dannan::sched::RetainedMemoryLedger::Lease> read_memory(const ReadOptions& options, uint64_t bytes, bool own_deadline, dannan::contract::TimePoint until);
   /// The stages, then how the read ended.
   ReadResult read_impl(const ObjectId& id, const ReadOptions& options);
   ReadResult read_stages(const ObjectId& id, const ReadOptions& options);

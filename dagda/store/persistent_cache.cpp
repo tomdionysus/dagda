@@ -28,9 +28,7 @@ PersistentBlockCache::PersistentBlockCache(CacheOptions options, std::shared_ptr
 
 void PersistentBlockCache::open_locked() {
   _store.reset();
-  _lru.clear();
-  _lru_index.clear();
-  _block_count.store(0, std::memory_order_relaxed);
+  clear_locked();
   ++_opening;
   if (_options.path.empty() || !_options.max_blocks) return;
   try {
@@ -40,9 +38,7 @@ void PersistentBlockCache::open_locked() {
     rebuild_lru_locked();
   } catch (const std::exception& error) {
     _store.reset();
-    _lru.clear();
-    _lru_index.clear();
-    _block_count.store(0, std::memory_order_relaxed);
+    clear_locked();
     _services.logger.warn("persistent cache disabled: " + std::string(error.what()));
   }
 }
@@ -52,7 +48,6 @@ void PersistentBlockCache::reconfigure(CacheOptions options) {
   Lock seed(_seed_mutex);
 
   std::shared_ptr<LocalStore> store;
-  size_t limit = 0;
   {
     Lock lock(_state_mutex);
     const bool reopen = options.path != _options.path;
@@ -60,16 +55,13 @@ void PersistentBlockCache::reconfigure(CacheOptions options) {
     ++_opening;
     if (_options.path.empty() || !_options.max_blocks) {
       _store.reset();
-      _lru.clear();
-      _lru_index.clear();
-      _block_count.store(0, std::memory_order_relaxed);
+      clear_locked();
       return;
     }
     if (reopen || !_store) open_locked();
     store = _store;
-    limit = _options.max_blocks;
   }
-  trim_to_limit(store, limit);
+  trim_to_limit(store);
 }
 
 bool PersistentBlockCache::enabled() const {
@@ -82,15 +74,45 @@ size_t PersistentBlockCache::max_blocks() const {
   return _store ? _options.max_blocks : 0;
 }
 
-void PersistentBlockCache::rebuild_lru_locked() {
+void PersistentBlockCache::clear_locked() {
   _lru.clear();
   _lru_index.clear();
+  _block_count.store(0, std::memory_order_relaxed);
+  _byte_count.store(0, std::memory_order_relaxed);
+}
+
+void PersistentBlockCache::forget_locked(const ObjectId& id) {
+  const auto found = _lru_index.find(id);
+  if (found == _lru_index.end()) return;
+  _byte_count.fetch_sub(found->second.bytes, std::memory_order_relaxed);
+  _lru.erase(found->second.at);
+  _lru_index.erase(found);
+  _block_count.store(_lru.size(), std::memory_order_relaxed);
+}
+
+std::optional<ObjectId> PersistentBlockCache::evict_locked(size_t blocks, uint64_t bytes) {
+  const bool fits = _lru.size() + blocks <= _options.max_blocks &&
+                    (!_options.max_bytes || _byte_count.load(std::memory_order_relaxed) + bytes <= _options.max_bytes);
+  if (fits || _lru.empty()) return std::nullopt;
+  const ObjectId victim = _lru.front();
+  forget_locked(victim);
+  // Every eviction is counted here, put()'s and a reconfigure's.
+  _evictions.fetch_add(1, std::memory_order_relaxed);
+  return victim;
+}
+
+void PersistentBlockCache::rebuild_lru_locked() {
+  clear_locked();
   if (!_store) return;
   // The only full walk of the cache; eviction is incremental from here.
+  uint64_t held = 0;
   for (const auto& id : _store->list()) {
+    const auto bytes = _store->payload_size(id);
     _lru.push_back(id);
-    _lru_index[id] = std::prev(_lru.end());
+    _lru_index[id] = {std::prev(_lru.end()), bytes};
+    held += bytes;
   }
+  _byte_count.store(held, std::memory_order_relaxed);
   _block_count.store(_lru.size(), std::memory_order_relaxed);
 }
 
@@ -100,22 +122,18 @@ void PersistentBlockCache::mark_used(const std::shared_ptr<LocalStore>& store, c
   const auto found = _lru_index.find(id);
   // It may have been evicted after this reader opened the object.
   if (found == _lru_index.end()) return;
-  _lru.splice(_lru.end(), _lru, found->second);
-  found->second = std::prev(_lru.end());
+  _lru.splice(_lru.end(), _lru, found->second.at);
 }
 
-void PersistentBlockCache::trim_to_limit(const std::shared_ptr<LocalStore>& store, size_t limit) {
+void PersistentBlockCache::trim_to_limit(const std::shared_ptr<LocalStore>& store) {
   if (!store) return;
   while (true) {
     std::optional<ObjectId> victim;
     {
       Lock lock(_state_mutex);
-      if (!_store || _store != store || _lru.size() <= limit) return;
-      victim = _lru.front();
-      _lru_index.erase(*victim);
-      _lru.pop_front();
-      _block_count.store(_lru.size(), std::memory_order_relaxed);
-      _evictions.fetch_add(1, std::memory_order_relaxed);
+      if (!_store || _store != store) return;
+      victim = evict_locked(0, 0);
+      if (!victim) return;
     }
     // Outside the state lock: the store serialises its own mutations, the
     // cache issues no barriers, and readers hold only a shared_ptr.
@@ -125,17 +143,16 @@ void PersistentBlockCache::trim_to_limit(const std::shared_ptr<LocalStore>& stor
 
 bool PersistentBlockCache::put(const ObjectId& id, std::span<const uint8_t> data) {
   // Writers are serialised apart from reads, so two cannot both take the last
-  // slot and exceed max_blocks.
+  // slot and exceed a bound.
   Lock writer(_writer_mutex);
 
   std::shared_ptr<LocalStore> store;
-  size_t limit = 0;
   {
     Lock lock(_state_mutex);
+    if (!_options.max_blocks || (_options.max_bytes && data.size() > _options.max_bytes)) return false;
     store = _store;
-    limit = _options.max_blocks;
   }
-  if (!store || !limit) return false;
+  if (!store) return false;
 
   try {
     if (store->has(id)) {
@@ -143,22 +160,15 @@ bool PersistentBlockCache::put(const ObjectId& id, std::span<const uint8_t> data
       return true;
     }
 
-    // Make one slot before the put. No durability barrier: a crash may discard
+    // Make room before the put. No durability barrier: a crash may discard
     // the whole cache. The LRU list is authoritative after open.
     while (true) {
       std::optional<ObjectId> victim;
       {
         Lock lock(_state_mutex);
         if (!_store || _store != store || !_options.max_blocks) return false;
-        limit = _options.max_blocks;
-        if (_lru.size() < limit) break;
-        victim = _lru.front();
-        _lru_index.erase(*victim);
-        _lru.pop_front();
-        _block_count.store(_lru.size(), std::memory_order_relaxed);
-        // Counted here too: put() evicts inline in normal operation;
-        // trim_to_limit runs only on reconfigure.
-        _evictions.fetch_add(1, std::memory_order_relaxed);
+        victim = evict_locked(1, data.size());
+        if (!victim) break;
       }
       (void)store->remove(*victim);
     }
@@ -170,11 +180,11 @@ bool PersistentBlockCache::put(const ObjectId& id, std::span<const uint8_t> data
       if (_store != store) return true;
       const auto existing = _lru_index.find(id);
       if (existing != _lru_index.end()) {
-        _lru.splice(_lru.end(), _lru, existing->second);
-        existing->second = std::prev(_lru.end());
+        _lru.splice(_lru.end(), _lru, existing->second.at);
       } else {
         _lru.push_back(id);
-        _lru_index[id] = std::prev(_lru.end());
+        _lru_index[id] = {std::prev(_lru.end()), data.size()};
+        _byte_count.fetch_add(data.size(), std::memory_order_relaxed);
       }
       _block_count.store(_lru.size(), std::memory_order_relaxed);
     }
@@ -218,14 +228,7 @@ std::optional<Bytes> PersistentBlockCache::get(const ObjectId& id) {
     if (current) {
       (void)store->remove(id);
       Lock lock(_state_mutex);
-      if (_store == store) {
-        const auto found = _lru_index.find(id);
-        if (found != _lru_index.end()) {
-          _lru.erase(found->second);
-          _lru_index.erase(found);
-          _block_count.store(_lru.size(), std::memory_order_relaxed);
-        }
-      }
+      if (_store == store) forget_locked(id);
     }
     return std::nullopt;
   }
@@ -252,19 +255,20 @@ bool PersistentBlockCache::remove(const ObjectId& id) {
   const bool removed = store->remove(id);
   {
     Lock lock(_state_mutex);
-    if (_store == store) {
-      const auto found = _lru_index.find(id);
-      if (found != _lru_index.end()) {
-        _lru.erase(found->second);
-        _lru_index.erase(found);
-        _block_count.store(_lru.size(), std::memory_order_relaxed);
-      }
-    }
+    if (_store == store) forget_locked(id);
   }
   return removed;
 }
 
 size_t PersistentBlockCache::blocks() const { return _block_count.load(std::memory_order_relaxed); }
+
+uint64_t PersistentBlockCache::bytes() const { return _byte_count.load(std::memory_order_relaxed); }
+
+uint64_t PersistentBlockCache::payload_size(const ObjectId& id) const {
+  Lock lock(_state_mutex);
+  const auto found = _lru_index.find(id);
+  return found == _lru_index.end() ? 0 : found->second.bytes;
+}
 
 PersistentBlockCache::Stats PersistentBlockCache::stats() const {
   return Stats{_hits.load(std::memory_order_relaxed), _misses.load(std::memory_order_relaxed), _evictions.load(std::memory_order_relaxed),

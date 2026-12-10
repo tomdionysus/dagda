@@ -115,7 +115,7 @@ void StorageServer::advertise() {
     const auto stats = _cache->stats();
     figures.has_cache = true;
     figures.cache_capacity = static_cast<uint64_t>(_cache->max_blocks()) * extent;
-    figures.cache_used = static_cast<uint64_t>(_cache->blocks()) * extent;
+    figures.cache_used = _cache->bytes();
     figures.cache_hits = stats.hits;
     figures.cache_misses = stats.misses;
     figures.cache_evictions = stats.evictions;
@@ -137,6 +137,8 @@ void StorageServer::refresh_loop(std::stop_token stop) {
     refresh();
   }
 }
+
+uint64_t StorageServer::read_bytes(const ObjectId& id) const { return std::max<uint64_t>(_options.extent_size, _data.payload_size(id)); }
 
 std::optional<DataAdmission> StorageServer::admit_data(FrameType frame, uint64_t bytes, bool wait) {
   return store::admit_data(_admission.credit, _admission.io, frame, bytes, wait ? no_caller_deadline : std::optional(std::chrono::milliseconds::zero()));
@@ -198,7 +200,7 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       const auto id = message::decode_id(request.payload);
       // Control work never enters the DATA arbiter, and this reads DATA.
       if (control_frame) return Handled::failed(400, "invalid_request", "a full read of DATA is not control work");
-      const auto admitted = admit_data(frame, extent, false);
+      const auto admitted = admit_data(frame, read_bytes(id), false);
       if (!admitted) return busy();
       // Repair trusts this "present" without verifying again, so the copy is
       // read, opened and hashed: a corrupt one never counts as a holder.
@@ -265,7 +267,7 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         if (!_data.has(id)) {
           if (every_backend && _data.every_backend_online()) held = message::Validity::absent;
         } else if (!refused_admission) {
-          if (const auto admitted = admit_data(frame, extent, false))
+          if (const auto admitted = admit_data(frame, read_bytes(id), false))
             held = _data.valid(id) ? message::Validity::intact : _data.every_backend_online() ? message::Validity::absent : message::Validity::cannot_say;
           else
             refused_admission = true;
@@ -280,7 +282,7 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         if (_options.serve_timing) _options.serve_timing("get_object " + std::string(stage) + " peer=" + peer.host + " bytes=" + std::to_string(bytes));
       };
       timing("arrived", 0);
-      auto admitted = admit_data(frame, extent, true);
+      auto admitted = admit_data(frame, read_bytes(id), true);
       if (!admitted) return gave_up();
       timing("admitted", 0);
       // Not found is final only when no offline backend could hold it.
@@ -307,8 +309,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       return reply(message::object_reply, std::move(payload));
     }
     if (type == message::get_objects) {
-      // Repair's fetch of many: one admission of an extent, then the objects in order
-      // while the reply stays within it, each sized from the index before it is read.
+      // Repair's fetch of many: one admission, then the objects in order while the reply
+      // stays within an extent, each sized from the index before it is read. The first goes
+      // whatever its size, so the admission covers it.
       const auto ids = message::decode_ids(request.payload, message::max_fetch_batch);
       const auto timing = [&](std::string_view stage, uint64_t bytes) {
         if (_options.serve_timing)
@@ -316,12 +319,18 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
                                 " bytes=" + std::to_string(bytes));
       };
       timing("arrived", 0);
-      auto admitted = admit_data(frame, extent, true);
+      uint64_t charged = extent;
+      for (const auto& id : ids)
+        if (_data.has(id)) {
+          charged = read_bytes(id);
+          break;
+        }
+      auto admitted = admit_data(frame, charged, true);
       if (!admitted) return gave_up();
       timing("admitted", 0);
-      // Each object read and opened in the reply itself, which holds an extent at most
-      // (a put refuses more): no buffer of an object's size besides.
-      Bytes payload = _context.buffers()->take(4 + 5 * ids.size() + extent);
+      // Each object read and opened in the reply itself, which holds an extent at most,
+      // or one larger object: no buffer of an object's size besides.
+      Bytes payload = _context.buffers()->take(4 + 5 * ids.size() + charged);
       message::fetched_count(payload, static_cast<uint32_t>(ids.size()));
       uint64_t sent = 0;
       bool full = false;
@@ -479,7 +488,8 @@ Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, Fr
     // Stored from the request's own bytes, and sealed in them when the request is
     // this handler's to spend: no second buffer of an extent.
     const auto object = message::decode_object_view(request.payload);
-    if (object.data.size() > _options.extent_size) return Handled::failed(413, "too_large", "DATA object exceeds configured extent size");
+    // Any object the wire carries is taken, whatever this node's own writes are cut to:
+    // the decoder holds message::max_object_bytes, and the extent bounds no peer.
     std::span<uint8_t> bytes;
     if (!writable.empty()) bytes = writable.subspan(static_cast<size_t>(object.data.data() - request.payload.data()), object.data.size());
     // Checked before the device is asked for anything: a refused writer
