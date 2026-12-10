@@ -1071,8 +1071,8 @@ Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, con
     // set aside and the loop goes on with the rest. An accepted merge drops its parents from
     // the head set, so the loop folds what remains into it.
     const auto aside = [&](std::string_view reason) {
-      const auto own = _space->own_head({heads[0], heads[1]});
-      if (_space->set_aside(own.hash == heads[0].hash ? heads[1] : heads[0], reason)) _heads_set_aside.fetch_add(1, std::memory_order_relaxed);
+      const auto kept = _space->own_head({heads[0], heads[1]});
+      if (_space->set_aside(kept.hash == heads[0].hash ? heads[1] : heads[0], reason)) _heads_set_aside.fetch_add(1, std::memory_order_relaxed);
     };
     try {
       reconcile(nodes, heads[0], heads[1], frame, pause, heads.size() - 1);
