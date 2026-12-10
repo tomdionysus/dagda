@@ -114,10 +114,12 @@ before the merge.
   Promised to Ilmarinen: a test with a register space and a tree space on one node, no provider, the tree space's DATA
   and CONTROL and their claims intact after collector passes. Its state was first made on 0.5.1 or later, so each space
   has its own random author.
-- A node restored from an older backup may reissue a commit number it used after the backup, until it has read a newer
-  head. Hosts wait for a fresh `caught_up` in every space with `peers_compared` every other node (told to Ilmarinen).
-  To check, and answer before its rehearsal: can Dagda's own writes there (a merge's claims, `exchange.cpp:1130`; the
-  lease space) reuse a number first? Then a guide page on restoring a node.
+- A node restored from an older backup may reissue a commit number it used after the backup. **Answered from the code
+  (2026-12-10):** Dagda's own commits there can do it too (the lease space, a merge's claims), so a host holding its own
+  writes back is not enough. The step: an empty `author-chain-broken` in each `heads/<space>/` before the first start, and
+  the node takes a new author id. Guide `docs/guide/restore.md` and
+  `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken`, on `feature/durable-store`; the test
+  has not run (saturn's suite runs it). Ilmarinen is told. The `caught_up` wait stays, for reads.
 - A lone node is its own majority 30 s after its peers fall silent, so two can hold one lease: the roster is the
   active nodes. Same root as Ath's lone-node read, below; settle both there.
 
