@@ -13,9 +13,11 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 amd64, for his signed upload. Every consumer is told of arm64, the coordinator of both; Aonbharr, Kvasir, Manannan 0.5.2 and
 Lugh's x86-64 job wait for apt. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
 
-**The order (the coordinator, 2026-12-10, from the maintainer's answer to Mimir):** 0.8.4, DurableStore's merge and
-release, Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up. Mimir 0.3.0
-waits on DurableStore.
+**The order (the coordinator, 2026-12-10):** 0.8.4; DurableStore's merge and its own release, on Dannan 0.14.x (Mimir's
+live nodes hold every key in memory and Dannan 0.15.0 restarts all three at once, so their keys go to disk first); the
+lease records and the head clock together; Manannan's pair; 0.9.0. Ath's lone-node read ships with DurableStore, or
+alone if that is held up. If 0.8.4's fix changes product code, its gate is check, release, clang and TSan, and Lir's
+heal test 10 times on the new commit; if only fixture and tests, the gate already set.
 
 **0. First: state that only grows (the maintainer, 2026-12-10).** "unbounded growth with a hard limit is just, stupid ... I
 expect you to not make mistakes like this, identify them if you have, and fix them", and never make another project change
@@ -31,7 +33,7 @@ The audit is finished: `agree/`, `store/`, `node.cpp` and the rest bound one mes
    the 8 lease tests pass, the two new ones fail as designed): a released lease stays for good and comes back on a fold, and
    folding two tables each under the limit throws `too many claimed collection records`. Lugh's plan has a lease per user
    for TOTP (no code yet): the fix must serve names without end, with no change asked of Lugh. Only Ilmarinen and Manannan
-   call leases today. **The design is settled here and its code not started:** `TODO/2026-12-10-lease-records.md` on
+   call leases today. **The design goes to the coordinator before it is built; code not started:** `TODO/2026-12-10-lease-records.md` on
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold. Next: the remaining
@@ -293,7 +295,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
 - **Extent size** (a reading of the code, 2026-12-10; small): nothing makes nodes agree on `extent_size`; `right_size`
   under-counts a lease for an object larger than the local extent (`store/distributed_store.cpp:2611-2613`); no test
-  covers cache and memory figures at 1 to 4 MiB extents. Ath wants a smaller extent for its volumes.
+  covers cache and memory figures at 1 to 4 MiB extents. The maintainer set the largest piece of Ath's first volume at
+  1 MiB, to be measured. Ath is told: supported, every node set the same, not gated, and G1's cut undecided.
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
 - **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
   (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
@@ -334,6 +337,10 @@ Each still governs; reopened only by asking.
   it). Built on GitHub's runners (the maintainer's answer) by `deb.yml`, started by hand for a version, amd64 only, from
   the tag or its `deb/<version>` branch; arm64 stays on a Pi and does not wait for it. The order is the coordinator's
   `intel-packages-order.md`. Replaces "releases build arm64 only", below.
+- 2026-12-10, standing order (the maintainer, by the coordinator): "Before any release, LLMS.yaml MUST be updated and
+  rationalised." No tag, patches included, until it is read whole against the release's code, docs and packages, corrected,
+  cut of what repeats a document it can point to, validated and committed; the release report says so. No gate is rerun
+  for it. It names another project only if that project's repository is public. 0.8.4 is the first under it.
 - 2026-12-10, standing order (the maintainer, by the coordinator): `LLMS.yaml` in the repository root, to
   `../LLMS.yaml/docs/specification.md`, validated before it is committed, changed in the same commit as anything it
   describes; no commands, instructions, secrets, private addresses, host names or absolute paths. Steps:
