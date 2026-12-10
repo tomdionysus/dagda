@@ -1069,9 +1069,11 @@ std::vector<heads::RepairTurn> Node::convergence_round_locked(std::stop_token st
   const auto events = convergence_events();
   ConvergenceState state{false, false};
   std::vector<heads::RepairTurn> turns;
+  // A peer that does not answer is waited for once a round, not once a space.
+  heads::PeersPassedOver passed_over;
   if (_spaces)
     for (auto* exchange : _spaces->exchanges()) {
-      turns.push_back(exchange->repair_turn(stop, forced));
+      turns.push_back(exchange->repair_turn(stop, forced, &passed_over));
       state.hold_pass = state.hold_pass || turns.back().hold_pass;
       state.dirty = state.dirty || turns.back().dirty;
     }

@@ -82,6 +82,7 @@ struct Gathered {
 
 bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe) {
   if (_control.valid(id)) return true;
+  if (_calls.stopped()) return false;
   const auto payload = message::encode_id(id);
   const auto self = _context.identity().id();
   const auto started = std::chrono::steady_clock::now();

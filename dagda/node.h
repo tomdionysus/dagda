@@ -629,7 +629,7 @@ class Node {
   /// History truncation on each space, and the node-local spaces' upkeep; held while busy.
   void history_truncate(LocalTurn& turn);
   /// One turn of metadata repair on each space, first in Macha's pass. Empty with
-  /// NodeOptions::heads off. Serialised with the thread's passes.
+  /// NodeOptions::heads off. Serialised with the convergence thread's rounds.
   std::vector<heads::RepairTurn> metadata_repair(std::stop_token stop = {});
 
   /// Takes `reload` now: a new backend is locked and opened, a removed one goes
