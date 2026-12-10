@@ -169,9 +169,12 @@ Settled with the coordinator (2026-12-10), not built:
    restore within one boot), the author file's inode and times (an image or a snapshot rollback keeps them), a start count
    confirmed by a majority (the other side could not commit). Not covered: a virtual machine put back with its memory.
 
-**Not to be built before authors can be retired**, or it is growth with no removal under a hard limit: 24 bytes for each
-start that commits, in each space; one start every 5 s is 415 KB a day, the 128 MiB message in some 11 months. Also
-`author.meta` keeps only the last 64 authors as the node's own.
+**Not to be built before authors can be retired**, or it is growth with no removal under a hard limit. A head holds 65,536
+authors (`heads/record.cpp:210`, `:222`) and past that every commit of the space fails: one committing start every 5 s is
+there in 3.8 days. Lower still, an object's ledger record holds 682 authors (16 KiB): in released code a release copies the
+whole clock into it, so 682 starts in all, about an hour of that loop, and the store may not open again (fixed on
+`feature/clock-growth`, which must ship with or before this); after that fix, an object claimed by 682 authors takes no more.
+Also `author.meta` keeps only the last 64 authors as the node's own.
 
 Retirement, what is necessary and what is open:
 
