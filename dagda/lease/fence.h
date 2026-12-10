@@ -29,49 +29,54 @@
 // epoch. The checks by epoch alone admit an equal epoch whoever brings it.
 namespace dagda::lease {
 
-// A receiver's answer to an action, as evidence: admitted or not, the
-// highest epoch the receiver knew for the lease when it decided, and why.
+/// A receiver's answer to an action, as evidence: admitted or not, the
+/// highest epoch the receiver knows for the lease, and why.
 struct FenceDecision {
+  /// Whether the action may go ahead.
   bool admitted = false;
+  /// The highest epoch known once it was decided: the action's own when that is admitted.
   uint64_t highest = 0;
+  /// Why, in words, admitted or not.
   std::string why;
 };
 
-// The pure check: an action under `epoch` against the lease record the
-// receiver holds (none: anything is admitted).
+/// The pure check: an action under `epoch` against the lease record the
+/// receiver holds (none: anything is admitted).
 FenceDecision fence(const std::optional<Lease>& known, uint64_t epoch);
 
+/// An EpochFence's bound.
 struct EpochFenceOptions {
-  // The lease names kept: names can come from peers, so past this the least
-  // recently admitted or observed is forgotten. Non-zero.
+  /// The lease names kept: names can come from peers, so past this the least
+  /// recently admitted or observed is forgotten. Non-zero.
   size_t max_names = 1 << 20;
 };
 
-// A receiver's fence over many leases: the highest epoch it has admitted or
-// seen in a record, per lease name. It forgets on restart; a receiver that
-// restarts raises it again from the records it holds (observe). A name evicted
-// past the bound is forgotten the same way, as a restart forgets it.
-// Thread-safe; waits on nothing.
+/// A receiver's fence over many leases: the highest epoch it has admitted or
+/// seen in a record, per lease name. It forgets on restart; a receiver that
+/// restarts raises it again from the records it holds (observe). A name evicted
+/// past the bound is forgotten the same way, as a restart forgets it.
+/// Thread-safe; waits on nothing.
 class EpochFence {
  public:
+  /// With the default bound on names.
   EpochFence() = default;
-  // Throws std::invalid_argument for a zero bound.
+  /// Throws std::invalid_argument for a zero bound.
   explicit EpochFence(EpochFenceOptions options);
 
-  // Admits an action under `epoch` unless a higher one is known; an admitted
-  // epoch raises the floor.
+  /// Admits an action under `epoch` unless a higher one is known; an admitted
+  /// epoch raises the floor.
   FenceDecision admit(const std::string& name, uint64_t epoch);
-  // Admits an action of `holder` under `epoch` unless a higher one is known, or
-  // the same one of another holder: the first holder known at an epoch, admitted
-  // or observed, is the only one admitted at it. A lease whose holder is refused
-  // this way after a split is granted past that epoch at its next acquire().
+  /// Admits an action of `holder` under `epoch` unless a higher one is known, or
+  /// the same one of another holder: the first holder known at an epoch, admitted
+  /// or observed, is the only one admitted at it. A lease whose holder is refused
+  /// this way after a split is granted past that epoch at its next acquire().
   FenceDecision admit(const std::string& name, uint64_t epoch, const NodeId& holder);
-  // Raises the floor from a lease record this node holds (a takeover it has
-  // merged), before any action under it arrives.
+  /// Raises the floor from a lease record this node holds (a takeover it has
+  /// merged), before any action under it arrives.
   void observe(const std::string& name, const Lease& lease);
-  // The floor: empty for a lease nothing is known of.
+  /// The floor: empty for a lease nothing is known of.
   std::optional<uint64_t> highest(const std::string& name) const;
-  // The names kept, at most the bound.
+  /// The names kept, at most the bound.
   size_t size() const;
 
  private:
