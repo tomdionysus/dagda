@@ -3,6 +3,40 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-10: squash-merged branches removed from both servers
+
+The maintainer's "Delete after a check" (by the coordinator). Each was shown to be on develop: the squash commit has the
+branch's tree or diff, or every line the branch added was traced to develop. Deleted by name where each stood; a local ref
+of every tip stays at `refs/backup/branches/<name>` in the maintainer's clone. The two pull requests' heads, which GitHub
+keeps and the forge did not have, are on the forge as `github-pull/1` (c2d76eb) and `github-pull/2` (cdd7afc).
+
+| Branch | Tip | On develop as | Proof | Was on |
+|---|---|---|---|---|
+| `feature/audit-bugs` | ddd5d0e3cd819994e5fef5fb6a66347f349066d4 | a152140 | same diff | origin, forge |
+| `feature/bounded-survey` | 8fb074cf36876a5533a53c81c53c5e9d3892827d | fc97bdc | same tree | forge |
+| `feature/caught-up` | 868fd765aecad27d24c3be9c02dfc219a96d14a5 | df94647 | every line traced, only the changelog's wording differs | origin, forge |
+| `feature/convergence-bound` | 1c9aecb979f331e2a22305f6c9316257c9050abe | several | every line traced to develop (its guide text and simulated heal case) | origin, forge |
+| `feature/d5-leases` | 1dd8de8d8a2af5bcb6a6f9637ef4265bbb413b21 | 4844181 | same diff | forge |
+| `feature/d6-public` | a16428b72dff1fc9ef46f4ae89350b452f6b2685 | 00e0a9f | same diff | forge |
+| `feature/dannan-0.10.0` | 85117faf1091cf8d93a81a09984f84c1909db2e9 | 3500d4d | same diff | origin, forge |
+| `feature/dannan-0.14` | 51460b2c24e841dcc37ae29d660439f006d8cbae | 3f20c9d | same diff | origin, forge |
+| `feature/docs` | 95a316e94fe430d9e73ed76021b399c312367d4f | 6a69ad2 | same tree | forge |
+| `feature/docs-backfill` | 809e826e414056d55013c00adbbfca7185b333e0 | 6eb7da2 | the tip merged onto the squash commit changes nothing | origin, forge |
+| `feature/github-ci` | 537002423cd57513e17bf0889ad2b45635de8694 | eb4b480 | same diff | origin, forge |
+| `feature/lease-release` | b6f9a5e0f7b393dd7a506defc370340959e680df | 2e1263a | same tree | origin, forge |
+| `feature/majority-offer` | a0cace43cd9cc99a121a24f5f621c0939520f7da | b2d6ca3 | same diff | origin, forge |
+| `feature/no-advert-loop` | 374858e44aede344ce5baf26488d46a5819c7393 | 3c3c109 | every line traced but a superseded Dannan 0.12.3 pin and three comment lines | origin, forge |
+| `feature/no-polls` | b00e39365d30b5ed692a4bd97a595929e878e485 | 7290eb0 | the same | origin, forge |
+| `feature/owed-copies` | 176623643d329c84ee8c06989e4e316a898940f9 | 7ebf5dd | same diff | origin, forge |
+| `feature/registers-at` | 3d613a8dc8338218688bc759e72af258e0e3ff3c | 1bcb66c | same tree | forge |
+| `feature/sim-store` | 32400f78e3f15b6d2e5874e453a2109f1aee5202 | 399391d | same tree | forge |
+| `feature/single-buffer` | 546d9fdadeb33067d8211ec7398357f86cdb663d | 0c51c71 | every line traced | origin, forge |
+| `feature/stalled-heal` | a47ce56722c4cdea3ce7c168abf45c3a9ff15306 | 34dc3a9 | same diff | origin, forge |
+| `feature/store-health` | 6060f9ff849f324ebaed29f537f0f24d4d599d66 | 7dc0883 | the tip merged onto the squash commit changes nothing | origin, forge |
+
+Kept, not proved: `feature/repair-bound` 2357d8e (0c51c71 does the same work another way; 14 of its lines never landed) and
+`feature/replicator-rounds` 7d2800f (its counts of the replicator's rounds never landed).
+
 ## 2026-12-10: merged branches removed from both servers
 
 The maintainer's order, by the coordinator. 78 branches and tags on GitHub, the same commit for each on the forge;
