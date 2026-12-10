@@ -588,6 +588,118 @@ TEST(StoreRepair, ACopyThatCostsMoreThanTheBankIsStillSentAndItsCostIsOwed) {
   EXPECT_EQ(arrived(), 6u) << "after " << seconds << " s of repair's time at " << rate << " bytes a second";
 }
 
+// Two owners that lack every object, and a writer whose repair earns 100 KiB a second on `time`.
+// Only the writer repairs. Each object costs two extents, past the one its credit can bank.
+struct SlowLink {
+  static constexpr uint64_t rate = 100 * 1024;
+
+  SlowLink(dannan::test::SteppedTime& time, double fraction) {
+    auto slow = windowed(time);
+    slow.store.replication = 3;
+    slow.repair.max_bandwidth = rate;
+    slow.repair.idle_bandwidth_fraction = fraction;
+    writer = &cluster.add("writer", slow);
+    owners = {&cluster.add("one", options(3)), &cluster.add("two", options(3))};
+    cluster.start_all();
+  }
+
+  // The writer holds and refers to `count` objects of an extent each.
+  void hold(size_t count, uint8_t seed) {
+    const auto more = local_objects(*writer, count, extent, seed);
+    live.insert(live.end(), more.begin(), more.end());
+    auto provider = referring_to(live);
+    writer->publish_inventory(provider);
+  }
+
+  uint64_t arrived() const {
+    uint64_t copies = 0;
+    for (auto* node : owners)
+      for (const auto& id : live) copies += node->data().has(id) ? 1 : 0;
+    return copies;
+  }
+
+  RepairPass pass() {
+    auto out = writer->repair().pass();
+    (void)writer->repair().drain(10s);
+    return out;
+  }
+
+  Cluster cluster;
+  test::ClusterNode* writer = nullptr;
+  std::vector<test::ClusterNode*> owners;
+  std::vector<ObjectId> live;
+};
+
+class ARunOfCopiesPastTheBank : public testing::TestWithParam<bool> {};
+
+// Over a long run of such copies the bytes sent stay within the link's rate, and within its
+// fraction while a viewer is served; each starts only once the last one's debt is paid and the
+// bank is full again, so debts never stack; and all of them land.
+TEST_P(ARunOfCopiesPastTheBank, KeepsToTheRateAndNeverStacksADebt) {
+  const bool viewer = GetParam();
+  constexpr size_t objects = 8;
+  constexpr uint64_t cost = 2 * extent;
+  const double fraction = viewer ? 0.5 : 1.0;
+  const double earned = fraction * static_cast<double>(SlowLink::rate);
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 0.5);
+  ASSERT_TRUE(link.cluster.converged());
+  link.hold(objects, 61);
+
+  const auto apart = static_cast<int>(static_cast<double>(cost) / earned);
+  const int bound = 3 * apart * static_cast<int>(objects);
+  int last_start = 0;
+  uint64_t before = 0;
+  int seconds = 0;
+  while (seconds < bound && before < 2 * objects) {
+    if (viewer) link.writer->dagda_node().activity().note(FrameType::foreground, 64 * 1024);
+    time.advance(1s);
+    ++seconds;
+    (void)link.pass();
+    const auto now = link.arrived();
+    if (now == before) continue;
+    EXPECT_EQ(now - before, 2u) << "more than one object was started at once, after " << seconds << " s";
+    if (before != 0) {
+      EXPECT_GE(seconds - last_start, apart) << "started before the last one was paid for, after " << seconds << " s";
+    }
+    EXPECT_LE(static_cast<double>(now * extent), earned * seconds + static_cast<double>(cost)) << "past the link's rate after " << seconds << " s";
+    last_start = seconds;
+    before = now;
+  }
+  EXPECT_EQ(link.arrived(), 2 * objects) << "after " << seconds << " s";
+}
+
+INSTANTIATE_TEST_SUITE_P(StoreRepair, ARunOfCopiesPastTheBank, testing::Bool(),
+                         [](const auto& tested) { return std::string(tested.param ? "BesideAViewer" : "Alone"); });
+
+// Repair that has nothing left to do gives up what it banked and keeps what it owes: work that
+// turns up at once does not start on credit the last copy already used.
+TEST(StoreRepair, ADebtOutlivesAQuietPass) {
+  constexpr int owed_for = static_cast<int>(2 * extent / SlowLink::rate);
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  ASSERT_TRUE(link.cluster.converged());
+  link.hold(1, 71);
+  for (int second = 0; second < 2 * owed_for && link.arrived() < 2; ++second) {
+    time.advance(1s);
+    (void)link.pass();
+  }
+  ASSERT_EQ(link.arrived(), 2u);
+  // No time passes, so nothing is earned.
+  bool quiet = false;
+  for (int pass = 0; pass < 20 && !quiet; ++pass) quiet = link.pass().gate == RepairGate::quiescent;
+  ASSERT_TRUE(quiet);
+
+  link.hold(1, 72);
+  int seconds = 0;
+  for (; seconds < 3 * owed_for && link.arrived() < 4; ++seconds) {
+    time.advance(1s);
+    (void)link.pass();
+  }
+  EXPECT_EQ(link.arrived(), 4u);
+  EXPECT_GE(seconds, owed_for) << "the debt was forgotten";
+}
+
 // test_repair_pass_keeps_its_place_across_live_sets_and_restarts: the push
 // keeps its place when a new survey's lists arrive (each object passed again
 // would be sent again), and a pass a new list arrived part-way through is not
