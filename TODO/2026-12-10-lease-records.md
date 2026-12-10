@@ -141,8 +141,12 @@ together; the changelog and the upgrade page say so. A new node reads both:
    and then stops: a test through the real exchange, counting the commits after it settles.
 3. One change of stored form: the head clock's fix is designed and sent before this form is fixed, with a version
    number. Not a patch release, as older nodes refuse the form. A record's dot must outlive its author's retirement.
-4. Size: the bound is on taking a new name, so a fold of several full sides holds at most their sum. To work out from
-   the longest scope and name against the 128 MiB message, and to say what happens past it. A delta past the limit is no
+4. Size: worked out, and the count alone was wrong. An entry is at most about 75 bytes and its key (scope and name
+   together, at most 4,096 bytes), so 65,536 of the longest come to 270 MB, past the 128 MiB a message may be
+   (Dannan's `SessionLimits::max_message_bytes`): the head could not be sent. A new name is now also refused when the table's
+   entries would pass 16 MiB (`LeaseSpace::has_room`, 96 bytes an entry and its key). A fold holds at most its sides' sum,
+   so seven full sides still fit in one message with room for the clock. A split into more sides than that, each
+   filled on its own, could make a head too large to send: the guide states it. A delta past the limit is no
    case of its own: it is kept only when smaller than the full record.
 
 ## A node that lost its store (the coordinator's point a; read 2026-12-10, nothing built)

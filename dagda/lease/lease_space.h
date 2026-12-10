@@ -62,8 +62,8 @@ class JoinChangesNothing final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-/// A name with no record, proposed for while the table holds LeaseSpace::max_leases: nothing is
-/// committed. Taking over, releasing and reading a lease the table holds still work. Thrown from
+/// A name with no record, proposed for while the table has no room for it (LeaseSpace::has_room):
+/// nothing is committed. Taking over, releasing and reading a lease the table holds still work. Thrown from
 /// the mutation's edit.
 class LeaseTableFull final : public std::runtime_error {
  public:
@@ -101,6 +101,16 @@ class LeaseSpace {
   /// The leases one table may hold when a new name is taken. A fold may pass it, as each side of a
   /// split kept to its own; no new name is then taken until enough are released.
   static constexpr size_t max_leases = 65536;
+  /// The bytes of entries one table may hold when a new name is taken: 16 MiB. A head carries the
+  /// whole table in one message of at most 128 MiB, and the count alone would let the longest names
+  /// pass that. A fold holds at most the sum of its sides, so the sides of a split up to seven ways
+  /// fold into a head that can still be sent.
+  static constexpr size_t max_table_bytes = size_t{16} << 20;
+  /// What an entry counts for against max_table_bytes beside its name: no less than it encodes to.
+  static constexpr size_t entry_bytes = 96;
+  /// Whether `table` may take `name`, which it does not hold: within max_leases and max_table_bytes
+  /// with the name added. Walks the table.
+  static bool has_room(const LeaseTable& table, const std::string& name);
   /// A mutation that writes `proposed` under `name`; when `joined` is given, each attempt fills it
   /// with the head as it then stands.
   ///

@@ -314,8 +314,8 @@ class LeaseMutation final : public heads::Mutation {
     _next->merge_parents.clear();
     if (!_parent->merge_parents.empty()) _delta.merge_parents = _next->merge_parents;
     drop_old_releases();
-    if (!released(_proposed) && !standing && _next->table.size() >= LeaseSpace::max_leases)
-      throw LeaseTableFull("the cluster holds " + std::to_string(_next->table.size()) + " leases, the most it takes a new name at");
+    if (!released(_proposed) && !standing && !LeaseSpace::has_room(_next->table, _name))
+      throw LeaseTableFull("the cluster holds " + std::to_string(_next->table.size()) + " leases and has no room for a new name");
   }
 
   // The grant or the release, with the commit's dot. No wall clock: nothing a clock could add holds
@@ -411,6 +411,13 @@ heads::SpaceSpec LeaseSpace::spec(std::string name, heads::Policy policy) {
     return std::make_shared<const LeaseHead>();
   };
   return spec;
+}
+
+bool LeaseSpace::has_room(const LeaseTable& table, const std::string& name) {
+  if (table.size() >= max_leases) return false;
+  size_t bytes = entry_bytes + name.size();
+  for (const auto& [held_name, entry] : table.records()) bytes += entry_bytes + held_name.size();
+  return bytes <= max_table_bytes;
 }
 
 heads::MutationFactory LeaseSpace::join(std::string name, const Lease& proposed, std::shared_ptr<LeaseJoin> joined) {
