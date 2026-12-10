@@ -65,7 +65,12 @@ Still to do, after the 0.8.4 tag, in ordinary commits on develop:
 thread-safe in 0.15.0, with a test; Dagda changes nothing. Dannan's `Agreement::recover()` fix goes into 0.15.0 too, not
 a 0.14.2. Dagda 0.8.x does not use `dannan::agree`; DurableStore's users do, and it already gives recovery what Dannan
 asks: `load(every)` answers names with only a promise or a tombstone, and `ready()` is false until `caught_up()`.
-Check that a test holds the first with values off.
+`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue` holds the first (written, not run).
+**Open, put to Dannan before the merge:** a damaged last write reads as one cut short by a crash, so a store that answered
+from it still opens ready (`open()` in `durable_store.cpp`; its header says so). A crash alone is safe: nothing unsynced was
+answered. Calling every cut tail lost is safe for one node, but after a power cut of the whole cluster no node might be
+ready for the others to recover from. Suggested: after a sync, when idle, note the synced sequence, which leaves the gap
+only to the writes since that note.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
