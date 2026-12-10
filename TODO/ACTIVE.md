@@ -133,7 +133,8 @@ code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
 test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
-0.8.4 tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
+0.8.4 tag** (the coordinator). It now holds 0.8.4's candidate (d9b486c2) and `feature/clock-growth`, merged
+2026-12-10, conflicts in docs only, syntax checked, not built; so what is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 `dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
 byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
 memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
