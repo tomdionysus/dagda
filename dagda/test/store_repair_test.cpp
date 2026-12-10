@@ -547,6 +547,47 @@ TEST(StoreRepair, ATransferWaitsForItsCredit) {
   EXPECT_TRUE(writer.data().has(wanted));
 }
 
+// A copy owed to two owners at once costs twice the object, and the credit banks no more
+// than the larger of an extent and five seconds of the link. On a slow link that is less than
+// a full extent owed twice: it is still sent, what is queued behind it is too, and what it
+// cost past the bank is owed, so the link's rate holds over time.
+TEST(StoreRepair, ACopyThatCostsMoreThanTheBankIsStillSentAndItsCostIsOwed) {
+  constexpr uint64_t rate = 100 * 1024;
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto slow = windowed(time);
+  slow.store.replication = 3;
+  slow.repair.max_bandwidth = rate;
+  auto& writer = cluster.add("writer", slow);
+  auto& one = cluster.add("one", options(3));
+  auto& two = cluster.add("two", options(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // Only the writer repairs: what an owner would pull for itself hides what the push does.
+  const auto live = local_objects(writer, 3, extent, 33);
+  auto provider = referring_to(live);
+  writer.publish_inventory(provider);
+  const auto arrived = [&] {
+    uint64_t copies = 0;
+    for (auto* node : {&one, &two})
+      for (const auto& id : live) copies += node->data().has(id) ? 1 : 0;
+    return copies;
+  };
+  constexpr auto step = 1s;
+  constexpr uint64_t owed = 6 * extent;
+  // The whole cost at the link's rate, and as long again.
+  constexpr int bound = static_cast<int>(2 * owed / rate);
+  int seconds = 0;
+  for (; seconds < bound && arrived() < 6; ++seconds) {
+    time.advance(step);
+    (void)writer.repair().pass();
+    (void)writer.repair().drain(10s);
+    // One object past the bank is the most that is ever ahead of the link.
+    EXPECT_LE(arrived() * extent, static_cast<uint64_t>(seconds + 1) * rate + 3 * extent) << "after " << seconds + 1 << " s";
+  }
+  EXPECT_EQ(arrived(), 6u) << "after " << seconds << " s of repair's time at " << rate << " bytes a second";
+}
+
 // test_repair_pass_keeps_its_place_across_live_sets_and_restarts: the push
 // keeps its place when a new survey's lists arrive (each object passed again
 // would be sent again), and a pass a new list arrived part-way through is not
