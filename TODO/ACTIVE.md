@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10, 0.8.3 tagged (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10, 0.8.3's debs building, DurableStore designed (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -11,35 +11,32 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test fix). The coordinator and every
 consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
-**In progress: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; bump af7ad96) is gated, tagged, on main and
-develop, pushed to origin and forge, and merged into wrap2 (f10864d, pushed; not rebuilt). The debs are building
-detached on neptune (claim "main", 2 cores, until 19:07Z): `/root/deb083/deb.log`, `/root/deb083/done` holds the
-exit code when it ends, the debs land in `/root/deb083/out/` (installed only inside the container; the install hold
-forbids 0.8.3 on any Pi itself until the coordinator lifts it). When done: release the neptune claim, check the log
-(build-deb suite counts, "lintian clean", "installed"), `release.sh -n dagda 0.8.3`, stage in
-tomcully-apt/incoming/dagda/0.8.3/ with sha256s, flag the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
-0.8.3, and send the coordinator the sha256s plus `build/answers-after-083.md` (extent size, G1, staged hold,
-ExactVersion); the coordinator tells Mimir, Ath and Lir. Then DurableStore.
+**The order (the coordinator, 2026-12-10, from the maintainer's answer to Mimir):** 0.8.3's debs, DurableStore,
+Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up.
 
-**Confirmed 2026-12-10 (the coordinator, from the maintainer's 15:55Z answer to Mimir, which replaces "wait for Kvasir"): order 0.8.3, DurableStore, Manannan's pair, 0.9.0.** Owed to the coordinator when 0.8.3 is staged: Ath's G1 and staged hold, what each depends on and whether either can come before the v20 cut. Also from the code, no cores: the maintainer wants a smaller extent size for Ath's volumes ("16MB to throw across a
-dodgy network isn't workable"): (1) is `DistributedStoreOptions::extent_size` of 1 to 4 MiB supported and tested,
-repair, the cache and retained memory included; (2) must nodes agree, and what refuses one that does not; (3) will
-G1 cut to the configured size so no transfer moves a larger unit; (4) could it be per space. Say which need work and
-whether any changes the wire or stored format. And Louhi's: the CMake package config uses ExactVersion, so find_package(dagda 0.8.2) refuses 0.8.3; is that
-deliberate, or should it match within a minor (SameMinorVersion)? **Install hold (the coordinator, 2026-12-10):** 0.8.3
-is installed on no build Pi until the coordinator lifts it (Lugh and Ilmarinen build against 0.8.2); build and stage
-the debs without installing them. The request: Mimir relays the maintainer's ruling that Dagda builds
-`agree::DurableStore` next (`2026-12-01-acceptor-store.md`: keep durable before done, group commit, ready() false
-until caught_up() after lost state, one store per space under the state directory), ahead of 0.9.0, on the current
-line; value-bearing keeps first (Mimir: one space "mimir", 256 slots, values up to 16 MiB, written whole). It
-supersedes "AcceptorStore: wait for Kvasir" only on the coordinator's confirmation. Recommended order: 0.8.3,
-DurableStore, Manannan's pair, 0.9.0. Mimir's answers: values whole, hard cap 256 MiB (the maintainer, 2026-12-08),
-almost all under 4 KiB; well under 100 keeps/s/node live, 256 slots, tens of thousands of names per node; one store
-per space beside the Node's state, Dagda's fsync group commit; built on Dannan 0.14.1's AcceptorStore. Large
-values: chunk frames under one commit frame, and the API shape, agreed with Mimir 2026-12-10, with `fresh`, enumeration and the failed-sync rule
-(the design's last two sections). Asked of Dannan, neither blocking: its 128 MiB message limit, and its one request
-at a time per space, which defeats group commit (Kvasir and Ath need it; tell them when Dannan answers). Branch
-feature/durable-store, worktree `build/wt-durable`: tests first, on Dannan's simulated disk.
+**1. In progress: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; af7ad96) is gated, tagged, on main and develop,
+and merged into wrap2 (f10864d, not rebuilt). The debs are building detached on neptune (claim "main", 2 cores, until
+19:07Z, extend it if needed): `/root/deb083/deb.log`; `/root/deb083/done` holds the exit code at the end; output in
+`/root/deb083/out/`. When done: release the claim; check the log (suite counts, "lintian clean", "installed");
+`release.sh -n dagda 0.8.3`; stage in tomcully-apt/incoming/dagda/0.8.3/ with sha256s; flag the maintainer
+(AskUserQuestion) to sign and upload 0.8.2 and 0.8.3; send the coordinator the sha256s with
+`build/answers-after-083.md` (extent size, G1, staged hold, Louhi's ExactVersion). It tells Mimir, Ath and Lir.
+**Install hold:** 0.8.3 is installed on no Pi itself until the coordinator lifts it (Lugh and Ilmarinen build
+against 0.8.2).
+
+**2. DurableStore, started** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with Mimir).
+On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, no code yet. What the
+reading found, for the first commit (tests first):
+- Implement `dannan::agree::AcceptorStore` in `dagda/agree/`, over Dannan's `storage::FileSystem` (in 0.14.1), with
+  `heads::seal_frame` for frames and Dannan's `net/codec.h` Writer and Reader for their contents (Dannan has no public
+  encoding of an `AcceptorState`). Match `MemoryStore`'s rules: its Codec (summary, apply), a default state erases the
+  name, every delta and summary checked before any change, `each_held` gives only names with a value, in byte order.
+- The disk work runs on an executor the store is given; it makes no thread. One batch is in flight, the rest queue.
+- The index changes only once a batch is synced.
+- Tests use Dannan's simulated disk (`dannan/test/fixtures/sim/disk.h`: `cut_after`, `crash(tear)`,
+  `fail_syncs_one_in`, `lie_on_syncs`). Check first that 0.14.1's package installs it; no Dagda test includes it yet.
+- Asked of Dannan 2026-12-10, neither blocking: its 128 MiB message limit (pass the answer to Mimir), and its one
+  request at a time per space, which defeats group commit (tell Kvasir and Ath when it answers).
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
 node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
@@ -55,7 +52,7 @@ peers, read before it has met them, unavailable (on the fallback mark; with a pe
 not start with a roster of itself alone). Ships in the next patch after 0.8.3 (with DurableStore's
 release unless that is held up); Ath and the coordinator told.
 
-**Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (a89c743) needs a Dagda commit that
+**3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (a89c743) needs a Dagda commit that
 builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
 seven headers taking a clock instead of `steady_time_source()` (the 0.9.0 port onto the tip, below). Send it the
 Dagda hash, the Dannan hash and the suite count.
@@ -163,10 +160,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, with the first Dagda on Dannan's sanitized
   debs: Dagda's first release on Dannan 0.16.0, not 0.9.0 (Dannan, 2026-12-07; consumers told), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
-- **The durable AcceptorStore, in 0.11.0** (the first minor after the v20 cut; the coordinator, 2026-12-07):
-  `dagda::agree::DurableStore`, shaped to Kvasir's and Ath's answers (`2026-12-01-acceptor-store.md`), tests first as
-  listed there; the design also says whether it implements `AcceptorStore::records()` (`agree/agreement.h`). Kvasir,
-  Ath and Lugh (P8.6) wait on it; all three told.
+- **Extent size** (a reading of the code, 2026-12-10; small): nothing makes nodes agree on `extent_size`; `right_size`
+  under-counts a lease for an object larger than the local extent (`store/distributed_store.cpp:2611-2613`); no test
+  covers cache and memory figures at 1 to 4 MiB extents. Ath wants a smaller extent for its volumes.
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
 - **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
   (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
@@ -187,12 +183,18 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+Each still governs; reopened only by asking.
+
 - 2026-12-10, the maintainer (to Mimir, 15:55Z; confirmed by the coordinator): "Dagda builds it next":
   `agree::DurableStore` comes after 0.8.3 and before Manannan's pair and 0.9.0, on the 0.8.x line against Dannan
   0.14.1, values kept whole (cap 256 MiB). Replaces "AcceptorStore: wait for Kvasir". Why: tomcully.com's only live
   store is in memory on three nodes.
+- 2026-12-10, DurableStore, with Mimir: values over 4 MiB are chunk frames under one commit frame (a vote must not
+  depend on the object store, nor one frame be 256 MiB); an empty store with no marker votes only if the host says
+  `fresh` (a node coming from `MemoryStore` has voted); a failed sync stops the store until it is reopened (the file
+  is unknown after it); damage before acknowledged data is lost state, never a silent truncation. It implements
+  `records()`, so the slot advert is right after a start.
 
-Each still governs; reopened only by asking.
 
 **How work runs**
 - **Membership is Dannan's and Dagda's; no consumer keeps its own** (the maintainer, 2026-12-08, relayed by Mimir via
