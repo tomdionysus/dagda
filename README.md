@@ -137,6 +137,8 @@ state through Dagda.
 - [docs/principles-and-laws.md](docs/principles-and-laws.md): the laws and disciplines
   every change follows.
 - [CONTRIBUTING.md](CONTRIBUTING.md): conventions, shared with the stack.
+- [LLMS.yaml](LLMS.yaml): a map of the project for people, AI agents and other software, in
+  the [LLMS.yaml](https://tomdionysus.github.io/LLMS.yaml/) format.
 
 ## Code of conduct
 
