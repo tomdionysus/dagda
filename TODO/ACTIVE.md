@@ -1,6 +1,7 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 22:00Z. In hand: 0.8.4's gate. The slow heal's fix is proved at both levels (red with each part out, green with it; `feature/heal-retry`). (The maintainer: complete the
+Last updated: 2026-12-10 22:05Z. In hand: 0.8.4's gate, running on d9b486c2 since 22:03Z (jupiter: `release` = check and release, `tsan`;
+saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -103,7 +104,8 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
 - **The fix is written and proved at both levels** (jupiter, Release, 2026-12-10): convergence on its own thread, a cut peer paid for once
   a round, a merge's claims owed to the replicator. Red on 0.8.4's own sources and with each part out, green with all: 36 of 36. The slow
   heal needs a space founded during the split: the four cases founded before it passed on the old code.
-- **Next, in order:** (a) how near its 15 s bound the second-level test runs; (b) the gate, check, release, clang, TSan, and docs on venus
+- **Within its bound, with room:** 15 s allowed; agreement took 5.5 s at most over the nine split moments, 5.2 s in the second-level test.
+- **Next, in order:** (a) done; (b) running: the gate, check, release, clang, TSan, and docs on venus
   (the one with `dot`): remake `build/gate-084.bundle` (branch `gate-084`), copy it to the Pis, `/root/gate-084/run.sh <name> <step>...`
   (local copy `build/gate-084.sh`); the release step runs the whole suite; (c) the commit to the coordinator, for Lir's heal test 10
   times; (d) merge to main and develop, tag, push both; debs with `build/deb-in-trixie.sh`, its log checked; `release.sh -n`; stage with
@@ -331,7 +333,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   larger than its own. Design, what assumes one size, and the tests to write: `TODO/2026-12-10-extent-sizes.md` on `feature/extent-sizes`
   (pushed, worktree `build/wt-extent`). Three tests written at 1cba1021: repair's push past the bank, an object past its
   class's budget, two nodes of different extents. They run on venus now (claim "extent", `/root/extent-red/{steps,run}.log`) and must be
-  seen failing. All but the pulls is written after them, not built: the note's State. The largest-object advert is settled there (kept, not counted).
+  seen failing. All the code is written after them, the pulls included (the largest object each node may answer with is kept in its state and advertised), syntax checked, not built. Left: the last tests, guide, changelog, a build and the suite (the note).
   - **Decision (2026-12-10):** the arbiter keeps its refusal of what a class can never hold, because a test moved from Macha pins it. The
     store's one way in, `store::admit_data`, charges such an object the class's whole budget instead.
   - **Decision (2026-12-10):** repair owes only for an object started past a full bank. What pulls in flight cost past the credit stays
