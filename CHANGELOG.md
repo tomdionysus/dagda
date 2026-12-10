@@ -1,5 +1,20 @@
 # Changelog
 
+## Next: a durable store for agreement
+
+On Dannan 0.14.x. Contract version 8, unchanged. No hosted system changes anything unless it takes the new store.
+
+Added:
+
+- **`agree::DurableStore`**, a durable `dannan::agree::AcceptorStore`: one agreement space's promises and values on
+  disk, sealed under the node-local key, so a node that restarts still holds every vote it answered for. It takes the
+  place of Dannan's `MemoryStore`, whose votes end with the process. A store that cannot show it is whole does not vote
+  until `caught_up()`.
+  **A node moving from `MemoryStore` opens it with `fresh` false**: it has voted, and has no files to say so.
+  `DurableStoreOptions::max_value_bytes` is 16 MiB by default. `docs/guide/agreement.md` is the guide, and
+  `examples/agreement.cpp` a node that stops and comes back.
+- `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
+
 ## 0.8.3: a heal converges promptly
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
