@@ -35,13 +35,11 @@ The audit is finished: `agree/`, `store/`, `node.cpp` and the rest bound one mes
    for TOTP (no code yet): the fix must serve names without end, with no change asked of Lugh. Only Ilmarinen and Manannan
    call leases today. **The coordinator's review of the design (2026-12-10):** the approach is accepted; the fold, the commit rules and the
 tests may be written; the stored form is not merged until these are settled. (1) A node that is behind reuses an epoch.
-**Answered by a new epoch rule (sent to the coordinator 2026-12-10; being written on the branch, not built):** a grant's epoch, set at commit, is the greatest of the proposal,
-the standing epoch + 1, the floor + 1 and the wall clock in microseconds. No fold changes a held record's epoch. The rule
-first written, raising a record past the floor at a fold, was wrong: any release elsewhere would have made receivers refuse
-a holder whose lease still stood. Epochs stop being small numbers: of the hosted systems checked only a Louhi test expects 1
-(`louhi/test/api_test.cpp:295`); Macha's five hits are its own records; tell Louhi when the form is settled. Two more rules decided
-while writing it, in the note: an old-form record keeps no dot until its lease is next granted, and a fold marks a lease the
-other side never saw when that side's floor is past it, so the holder's next acquire goes past the mark. (2) Folds in different orders can end with
+**Answered, second form (2026-12-10):** the coordinator
+refused a wall clock in the epoch (not exact, unbounded, past 2^53). An epoch with its holder names one grant exactly, with no
+clock and no agreement, and the fence takes the holder; a fold marks a kept lease that the other side knows to have gone as
+far, and its holder's next acquire goes past the mark. Epochs stay small, so no project's test changes. Written on the branch
+with tests, syntax checked, not built. (2) Folds in different orders can end with
 equal clocks and different leases, and a pair that compares clocks never meets: test it through the real exchange, and
 show it settles without endless commits. (3) One change of stored form: the head clock's fix is designed, and sent,
 before this form is fixed, with a version number (not a patch). (4) Show that a fold of several full sides fits the
@@ -59,7 +57,9 @@ answered; Ath builds on a fake meanwhile and deploys large truncates only on its
 **Extent sizes that differ between nodes:** nodes are to tell each other their size and report a mismatch, before Ath
 deploys; after the leases unless small (the coordinator).
 **Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers is recorded
-by name and tip, then deleted on both. Squashed branches wait for the maintainer.
+by name and tip, then deleted on both. Squashed branches: the maintainer ruled "Delete after a check" (by the coordinator,
+2026-12-10): the squash commit must have the branch's diff or tree; record name, tip and squash commit, delete on both, keep
+what cannot be proved. Pull requests 1 and 2's heads go to the forge only, as `github-pull/1` and `/2`.
 **The design is:** `TODO/2026-12-10-lease-records.md` on
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
@@ -67,8 +67,8 @@ by name and tip, then deleted on both. Squashed branches wait for the maintainer
    failing tests, then the code. Then Lir, which builds nothing on leases for wills until then, is sent the design.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
-   (worktree `build/wt-clock`, off develop): two of three parts are written with tests, **not yet seen passing**
-   (neptune's `/root/clock-run/`: the new tests fail without the fix, 4 of them; the build with it runs; then the whole suite):
+   (worktree `build/wt-clock`, off develop): two of three parts are written with tests, **the new tests seen passing, the suite not yet run**
+   (neptune's `/root/clock-run/`: without the fix 4 of the new tests fail, with it they pass; the whole suite runs after the heal probe):
    - The ledger. A release copied the whole clock into the record of each object it named, 24 bytes an author; the trie
      refuses a record over 16 KiB, 682 authors; and the frame was journalled before that refusal, so the node would not open
      its store again. Now a record names only origins whose claim a release took, and every change is worked out before its
@@ -102,7 +102,7 @@ answered: which limit a real node uses (30 s), and that the heal must end the wa
 **Cause, proven:** Dannan's simulated transport drops a call's no-progress watch, so a history push lost as a split began
 lasted to its 5 minute deadline, not 2.5 s, and held that node's maintenance. No product code is at fault.
 **The fix:** dd8c200 on `feature/heal-retry` (worktree `build/wt-hunt`, off tag 0.8.3, pushed): `WorldBoundTransport` keeps
-the watch, until Dannan's own lands in 0.15.0 (Dannan has the test and will say). On neptune, Release, one run each: both
+the watch, until Dannan's own lands in 0.15.0 (it is on Dannan's feature/crypto-ports, 0ce33e7: drop ours at the move). On neptune, Release, one run each: both
 `SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch` and `ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` fail on
 0.8.3's fixture and pass on this one. The coordinator's condition 2, the history-push test by name, passes.
 **Short splits: done.** 60 of 60 converged (neptune), the slowest 3.8 s after the heal: one call lost in the split ran out its
