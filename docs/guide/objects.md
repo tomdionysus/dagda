@@ -34,6 +34,13 @@ not register a `ReachabilityProvider` to get it: that provider is the node owner
 Dagda always runs the collector, over the owner's provider unioned with its own, which answers
 what the register spaces open on the node name (see registers.md); no hosted system runs one.
 
+It frees an object only after its node has seen it unreferenced and unclaimed for
+`NodeOptions::garbage_grace`, 30 days unless the host sets it. Set it no shorter than the longest time
+a node may be away or cut off. A known fault, to be removed in the next release: a sweep already
+running when the node accepts a head does not know what that head names until the claim arrives, so it
+can delete the node's copy of an object already past the grace. If that was the only copy, the object
+is lost.
+
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:
 
