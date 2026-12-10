@@ -1,7 +1,8 @@
 # Lease records that end: the design
 
-State (2026-12-10): design sent to the coordinator, who asked to see it before it is built; code not started. Two tests of the fault are written, built and
-seen failing on 0.8.4's library (Release, Dannan 0.14.1; the other six of `LeaseSpace` pass). The maintainer's ruling
+State (2026-12-10): the coordinator accepts the approach and raised four points ("Review" below); the fold, the commit
+rules and the tests may be written, the stored form not merged until points 1 to 3 are settled. Code not started. Two
+tests of the fault are written, built and seen failing on 0.8.4's library (Release, Dannan 0.14.1; the other six of `LeaseSpace` pass). The maintainer's ruling
 behind it: state that only grows under a hard limit is a fault, Dagda fixes its own, and no other project changes its
 code for it.
 
@@ -48,6 +49,30 @@ and a release that meet at one epoch leave the taker holding.
 **The bound is on taking a new name**, checked in the commit, with a reason. The codec has no count bound: a decoder is
 bounded by the bytes it is given.
 
+### A record below the other side's floor
+
+Point 1 of the review: a node that is behind (floor 3) takes n at epoch 4, while elsewhere n was held to epoch 10 and
+released, floor 11. The dots keep the record, at an epoch below ones n has already used. The floor cannot say whether n
+or other names raised it, so dropping the record would lose leases to traffic on other names, and keeping it as it is
+breaks rule 2. So the record is kept and its epoch goes up:
+
+- A record has two epochs: the one it was **granted** at, which never changes, and the one it **stands** at.
+- When a fold keeps a record the other side's clock does not cover, it stands at no less than that side's floor + 1.
+  The same grant on both sides stands at the higher of the two. Nothing else in a fold moves it.
+- Of two survivors the winner is judged by the granted epochs (then `since`, then node id), never by the raised ones:
+  a floor raised by other names must not let a late claim at 4 beat a holder at 10. The next grant goes past the epoch
+  the record stands at.
+
+By reasoning, to be proved by the test over every order: a record's final epoch is the greatest of its own and one past
+the floor of every head that had not seen it, so the order of folding does not change it.
+
+What a holder sees: its lease stands, by its grant. `read()` answers the raised epoch. A resource that has seen a later
+epoch refuses the old token, and the holder takes the new one from `read()`. To check in the code before it is built:
+what `standing()` and `release()` compare, and that a hosted system which treats a fence refusal as a lost lease and
+acquires again is given its own lease at the raised epoch.
+
+Not changed by this: two sides apart can each grant one name at one epoch, as today.
+
 ### Why not the floor alone
 
 With only a floor, a lease newly taken while another node raises the floor past its epoch is dropped at the fold with
@@ -81,11 +106,27 @@ together; the changelog and the upgrade page say so. A new node reads both:
 - The whole table is written in every full head, so a large held table is costly. A tree is the larger answer. A bound
   per scope is left out: nothing has shown the need.
 
+## Review (the coordinator, 2026-12-10)
+
+1. Reuse of an epoch by a node that is behind: real, by the rule as first written. Changed above; test first.
+2. Equal clocks, different leases. A holds L1; B a winning L2; C saw L2 and released it. (A+B)+C holds nothing, (B+C)+A
+   holds L1. Folding those two results gives nothing, since the first covers L1. Keeping the losers would make the order
+   not matter, but a released winner would then bring back a lease whose holder had been told it was lost, so losers
+   are still dropped. What must be shown is that the exchange folds two heads with equal clocks and different hashes,
+   and then stops: a test through the real exchange, counting the commits after it settles.
+3. One change of stored form: the head clock's fix is designed and sent before this form is fixed, with a version
+   number. Not a patch release, as older nodes refuse the form. A record's dot must outlive its author's retirement.
+4. Size: the bound is on taking a new name, so a fold of several full sides holds at most their sum. To work out from
+   the longest scope and name against the 128 MiB message, and to say what happens past it. Related, found by reading
+   the same day: a commit whose delta does not fit one message may never reach a peer (`ACTIVE.md`).
+
 ## Tests
 
 - `LeaseSpace.AReleasedLeaseLeavesTheTableAndAStaleHeadDoesNotBringItBack` (failing, as it should; its retention step
   goes, as a release drops the record at once)
 - `LeaseSpace.TwoTablesUnderTheBoundFoldWhateverTheirSum` (failing, as it should)
+- To write first: `n` taken at 4 on a node that is behind, folded with a head that released it at 11, stands past 11 and
+  its old token is refused; the same with `n` held elsewhere at 10, where 10 wins; point 2 through the real exchange.
 - To write: the fold in every order over random tables, clocks and floors; a lease taken beside a floor raised past it
   by other names survives the fold; a dropped name taken again is past its old epoch and the fence refuses the old
   holder; a full table refuses a new name and still serves those it holds; a node back after a long time; names without
