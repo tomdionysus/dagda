@@ -219,7 +219,8 @@ were released and commits it beside the sweep: write one (a repeated write reset
   wait for it. Recommended: ask for a number of holders on the commit, the majority being one choice of it.
   **Aonbharr asks the same (its G9, 2026-12-10):** an upload answered as durable can lose its register entry with the one node that took
   it. It wants the choice per commit, the count in the evidence, and "stands here, short of the holders" apart from "refused". It is told
-  the recommendation and no release. With it, a fault in SimStore that leaves a commit unfinished: there is none.
+  the recommendation and no release. A confirming node holds the head and the tree's nodes, not the DATA named (placement answers for that), and only
+  nodes that keep stored copies count, so an edge member does not. With it, a fault in SimStore that leaves a commit unfinished: there is none.
 
 **Lir's three questions on wills (2026-12-10, sent on the maintainer's word; the first waits on this answer):**
 1. The lease limit: answered, a defect of Dagda's (law 4's last case, discipline 4); item 0.
