@@ -55,8 +55,9 @@ Retirement cannot give a bound, as a member away holds it back, so restarts add 
 start (an ordinal and a random tag) drawn at its first commit after it opens. The clock keeps one entry a store with the hash of the
 list of its starts; past 1,024 entries the clock is kept in pieces, so no count fails a commit; the release walk replaces a live
 object's covered claims by one of the node's own. The fence becomes (epoch, author, tag). The clock's model is exact
-(`build/author-model/model.py`); **the one-claim rule is not modelled yet: do that before its code**, with a peer's
-instant delete and a restored store.
+(`build/author-model/model.py`); **the one-claim rule is modelled
+too** (`claims.py` beside it): no object lost, and it needed one rule more, that a store claims again at a new start what only its
+ledger held, or a restored store keeps objects for ever.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
 limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
