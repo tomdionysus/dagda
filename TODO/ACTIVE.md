@@ -190,6 +190,8 @@ Each still governs; reopened only by asking.
   `../LLMS.yaml/docs/specification.md`, validated before it is committed, changed in the same commit as anything it
   describes; no commands, instructions, secrets, private addresses, host names or absolute paths. Steps:
   `../lir-develop-cluster/build/llms-yaml-order.md`. First in the release after 0.8.3; no release or gate for it alone.
+  Schema improvements found on the way go to the LLMS.yaml session as they are found (what, a real example, who would
+  use it); until the maintainer has reviewed one, a field of ours begins with `x-`.
 - 2026-12-10, the maintainer (to Mimir, 15:55Z; confirmed by the coordinator): "Dagda builds it next":
   `agree::DurableStore` comes after 0.8.3 and before Manannan's pair and 0.9.0, on the 0.8.x line against Dannan
   0.14.1, values kept whole (cap 256 MiB). Replaces "AcceptorStore: wait for Kvasir". Why: tomcully.com's only live
