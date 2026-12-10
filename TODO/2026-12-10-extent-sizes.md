@@ -5,7 +5,8 @@ Not in 0.8.4. Ath is told when it is settled; its volume refuses a different siz
 
 **State (2026-12-10 22:35Z):** all the code, every test, the guide and the changelog are written. The first three tests were seen failing at
 1cba1021 (no product code), each for its own reason: repair's push past the bank, an object past its class's budget, two nodes of different
-extents. The first build of the code is running on a Pi with the store's tests; the whole suite follows. Two older assertions changed, to be
+extents. The first build of the code passed
+them and the store's tests on a Pi (release, ebfa8dfc, 22:43Z: 183 passed, one skipped as root). The whole suite is not run yet. Two older assertions changed, to be
 reported: `StoreRepair.TheServerRefusesInMachasCodes` (the 413 part) and `DistributedStore.TheCacheIsAdvertisedWithItsActivity` (bytes held).
 The repair push at equal extents is a fault of the releases and ships first, from `feature/repair-credit`.
 
