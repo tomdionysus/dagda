@@ -77,7 +77,9 @@ Bytes encode_state(const ObjectState& state) {
       writer.u64(sequence);
     }
   }
-  return writer.take();
+  auto record = writer.take();
+  if (record.size() > ObjectTrie::value_max) throw std::runtime_error("too many retention clocks for one object");
+  return record;
 }
 
 ObjectState decode_state(std::span<const uint8_t> bytes) {
@@ -148,9 +150,15 @@ RetentionStore::ClassLedger& RetentionStore::class_for(RetentionClass type) { re
 
 const RetentionStore::ClassLedger& RetentionStore::class_for(RetentionClass type) const { return type == RetentionClass::data ? _data : _control; }
 
-void RetentionStore::apply_add_locked(RetentionClass type, const RetentionDot& dot, std::vector<ObjectId> ids) {
+size_t RetentionStore::install_locked(RetentionClass type, const std::vector<ObjectTrie::Change>& changes) {
+  _changed += changes.size();
+  class_for(type).trie->install(changes);
+  return changes.size();
+}
+
+std::vector<ObjectTrie::Change> RetentionStore::add_changes_locked(RetentionClass type, const RetentionDot& dot, std::vector<ObjectId> ids) const {
   if (dot.origin == NodeId{} || !dot.sequence) throw DecodeError("invalid retention mutation dot");
-  auto& trie = *class_for(type).trie;
+  const auto& trie = *class_for(type).trie;
   std::vector<ObjectTrie::Change> changes;
   for (const auto& id : sorted_unique(std::move(ids))) {
     const auto record = trie.get(id);
@@ -163,50 +171,50 @@ void RetentionStore::apply_add_locked(RetentionClass type, const RetentionDot& d
     current = dot.sequence;
     changes.push_back({id, retention_format::encode_state(object)});
   }
-  _changed += changes.size();
-  trie.install(changes);
+  return changes;
 }
 
-size_t RetentionStore::apply_release_locked(RetentionClass type, const RetentionClock& observed, std::vector<ObjectId> ids) {
-  auto& trie = *class_for(type).trie;
+std::vector<ObjectTrie::Change> RetentionStore::release_changes_locked(RetentionClass type, const RetentionClock& observed, std::vector<ObjectId> ids) const {
+  const auto& trie = *class_for(type).trie;
   std::vector<ObjectTrie::Change> changes;
   for (const auto& id : sorted_unique(std::move(ids))) {
     const auto record = trie.get(id);
     if (!record) continue;
     auto object = retention_format::decode_state(*record);
     bool object_changed = false;
-    for (const auto& [origin, sequence] : observed) {
-      if (!sequence) continue;
-      auto& removed = object.removed[origin];
-      if (removed < sequence) {
-        removed = sequence;
-        object_changed = true;
+    // Only an add the clock dominates goes: a later one, or one from an
+    // origin the clock has not seen, stays. The record remembers the clock for
+    // those origins alone: the clock names every author the space ever had, and
+    // a record that kept them all would grow with them until it fitted nowhere.
+    for (auto add = object.adds.begin(); add != object.adds.end();) {
+      const auto seen = observed.find(add->first);
+      if (seen == observed.end() || seen->second < add->second) {
+        ++add;
+        continue;
       }
-      // Only an add the clock dominates goes: a later one, or one from an
-      // origin the clock has not seen, stays.
-      auto add = object.adds.find(origin);
-      if (add != object.adds.end() && add->second <= sequence) {
-        object.adds.erase(add);
-        object_changed = true;
-      }
+      object.removed[add->first] = seen->second;
+      add = object.adds.erase(add);
+      object_changed = true;
+    }
+    for (auto& [origin, sequence] : object.removed) {
+      const auto seen = observed.find(origin);
+      if (seen == observed.end() || seen->second <= sequence) continue;
+      sequence = seen->second;
+      object_changed = true;
     }
     if (object_changed) changes.push_back({id, retention_format::encode_state(object)});
   }
-  _changed += changes.size();
-  trie.install(changes);
-  return changes.size();
+  return changes;
 }
 
-size_t RetentionStore::apply_prune_locked(RetentionClass type, std::vector<ObjectId> ids) {
-  auto& trie = *class_for(type).trie;
+std::vector<ObjectTrie::Change> RetentionStore::prune_changes_locked(RetentionClass type, std::vector<ObjectId> ids) const {
+  const auto& trie = *class_for(type).trie;
   std::vector<ObjectTrie::Change> changes;
   for (const auto& id : sorted_unique(std::move(ids))) {
     const auto record = trie.get(id);
     if (record && !retention_format::claimed(*record)) changes.push_back({id, std::nullopt});
   }
-  _changed += changes.size();
-  trie.install(changes);
-  return changes.size();
+  return changes;
 }
 
 void RetentionStore::checkpoint_locked() {
@@ -281,7 +289,7 @@ void RetentionStore::load_journal_locked() {
       RetentionDot dot;
       dot.origin.bytes = reader.fixed<16>();
       dot.sequence = reader.u64();
-      apply_add_locked(type, dot, read_ids("add"));
+      (void)install_locked(type, add_changes_locked(type, dot, read_ids("add")));
     } else if (op == retention_format::op_release) {
       const auto clocks = reader.u32();
       if (clocks > 1'000'000) throw DecodeError("too many retention release clocks");
@@ -291,9 +299,9 @@ void RetentionStore::load_journal_locked() {
         const auto sequence = reader.u64();
         if (node == NodeId{} || !sequence || !observed.emplace(node, sequence).second) throw DecodeError("bad retention release clock");
       }
-      (void)apply_release_locked(type, observed, read_ids("release"));
+      (void)install_locked(type, release_changes_locked(type, observed, read_ids("release")));
     } else if (op == retention_format::op_prune) {
-      (void)apply_prune_locked(type, read_ids("prune"));
+      (void)install_locked(type, prune_changes_locked(type, read_ids("prune")));
     } else {
       throw DecodeError("unknown retention journal operation " + std::to_string(op));
     }
@@ -346,8 +354,11 @@ void RetentionStore::retain_batch(RetentionClass type, const std::vector<ObjectI
   for (size_t begin = 0; begin < ids.size(); begin += retain_ids_per_frame) {
     const auto end = std::min(ids.size(), begin + retain_ids_per_frame);
     const std::span<const ObjectId> part(ids.data() + begin, end - begin);
+    // Worked out before it is journalled: a frame that cannot be applied
+    // would refuse the next open.
+    const auto changes = add_changes_locked(type, dot, std::vector<ObjectId>(part.begin(), part.end()));
     _journal.append(retention_format::encode_add(type, dot, part));
-    apply_add_locked(type, dot, std::vector<ObjectId>(part.begin(), part.end()));
+    (void)install_locked(type, changes);
     checkpoint_if_due_locked();
   }
 }
@@ -426,8 +437,10 @@ size_t RetentionStore::release_unreferenced(RetentionClass type, const contract:
   for (size_t begin = 0; begin < candidates.size(); begin += retain_ids_per_frame) {
     const auto end = std::min(candidates.size(), begin + retain_ids_per_frame);
     std::vector<ObjectId> part(candidates.begin() + static_cast<std::ptrdiff_t>(begin), candidates.begin() + static_cast<std::ptrdiff_t>(end));
+    const auto changes = release_changes_locked(type, encoded_clock, part);
+    if (changes.empty()) continue;
     _journal.append(retention_format::encode_release(type, encoded_clock, part));
-    released += apply_release_locked(type, encoded_clock, std::move(part));
+    released += install_locked(type, changes);
     checkpoint_if_due_locked();
   }
   return released;
@@ -444,8 +457,10 @@ size_t RetentionStore::release_observed(RetentionClass type, const std::vector<O
   for (size_t begin = 0; begin < ids.size(); begin += retain_ids_per_frame) {
     const auto end = std::min(ids.size(), begin + retain_ids_per_frame);
     std::vector<ObjectId> part(ids.begin() + static_cast<std::ptrdiff_t>(begin), ids.begin() + static_cast<std::ptrdiff_t>(end));
+    const auto changes = release_changes_locked(type, encoded_clock, part);
+    if (changes.empty()) continue;
     _journal.append(retention_format::encode_release(type, encoded_clock, part));
-    released += apply_release_locked(type, encoded_clock, std::move(part));
+    released += install_locked(type, changes);
     checkpoint_if_due_locked();
   }
   return released;
@@ -487,8 +502,9 @@ size_t RetentionStore::prune_unclaimed(RetentionClass type, const std::function<
   for (size_t begin = 0; begin < unclaimed.size(); begin += retain_ids_per_frame) {
     const auto end = std::min(unclaimed.size(), begin + retain_ids_per_frame);
     std::vector<ObjectId> part(unclaimed.begin() + static_cast<std::ptrdiff_t>(begin), unclaimed.begin() + static_cast<std::ptrdiff_t>(end));
+    const auto changes = prune_changes_locked(type, part);
     _journal.append(retention_format::encode_prune(type, part));
-    removed += apply_prune_locked(type, std::move(part));
+    removed += install_locked(type, changes);
     checkpoint_if_due_locked();
   }
   if (class_for(type).trie->size() == 0) class_for(type).prune_after.reset();
