@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10, 0.8.3's debs building, DurableStore designed (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10, 0.8.3's debs building, DurableStore written and not yet run (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -24,13 +24,13 @@ and merged into wrap2 (f10864d, not rebuilt). The debs are building detached on 
 **Install hold:** 0.8.3 is installed on no Pi itself until the coordinator lifts it (Lugh and Ilmarinen build
 against 0.8.2).
 
-**2. DurableStore, started** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with Mimir).
-On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, no code yet. The
-format and the code's shape are in the design's "The format and the code's shape"; write `dagda/agree/durable_store.{h,cpp}`
-and `dagda/test/agree_durable_store_test.cpp` from it, tests first, on the simulated disk of Dannan's installed fixtures
-(`dannan/test/fixtures/sim/disk.h`; its `Random` is in `sim/world.h`). Dannan has answered both questions (same document);
-Mimir, Kvasir and Ath are told. Owed after it passes: keeps a second over one space and over eight, to Dannan, Kvasir
-and Ath. Then its guide page, example and Doxygen (no release without them).
+**2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
+Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
+code and its 17 tests (`AgreeDurableStore.*`) are written and compile; none has been run yet. Next: build and run them
+on saturn (claim "durable", over the built tree in `/root/dagda-083`; copy with scp and touch), fix what fails, then
+the whole suite, then its guide page, example and Doxygen (no release without them). Then keeps a second for one space
+and for eight, beside the device's own sync rate, to Dannan, Kvasir and Ath (Kvasir asks that no shared log be built
+before the figures). Squash the WIP commit before the merge.
 
 **Found answering Ilmarinen on 0.7.0 to 0.8.2 (2026-12-10; answered), for a release after 0.8.3:**
 
@@ -39,6 +39,10 @@ and Ath. Then its guide page, example and Doxygen (no release without them).
 - Status does not publish the two owed-copies counts, so an operator cannot see when the next node may be taken. Add
   `dagda.store.owed` and `owed_control`.
 - No test runs two versions together, and there is no upgrade page in the guide. Write the page from the answer.
+- That page carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
+  under the dot of the commit that first named the index. `Scope::everywhere` stops at `metadata_write_copies` despite
+  its name, and `retain_control` drops an id it cannot make local yet answers true with nothing in the evidence: both
+  to be looked at.
 - A lone node is its own majority 30 s after its peers fall silent, so two can hold one lease: the roster is the
   active nodes. Same root as Ath's lone-node read, below; settle both there.
 
