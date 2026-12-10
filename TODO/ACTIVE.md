@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 22:45Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
+Last updated: 2026-12-10 22:48Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
 saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). The first candidate, d9b486c2, did not build
 under GCC (three shadowed names; names only changed). Check passed on the new one (saturn). Docs running on venus (claim `extent`, log `/root/gate-084/docs/`). (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
@@ -81,13 +81,11 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
-   **State (c3268864, syntax checked, nothing built or run):** the fold, the commit rules, the codec, the tests, the fuzz corpus
-   and the guide (all but the fence) are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
+   **State (the branch's tip, syntax checked, nothing built or run):** the fold, the commit rules, the codec, the tests (the two through the
+   contract and the real exchange among them), the fuzz corpus, the changelog and the guide (all but the fence) are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
    on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
-   **Next:** build and run `HeadsClock.*` and the lease tests when cores are free (each rule seen failing with it taken out); two
-   tests through the contract (many names taken and released leave an empty table; equal clocks with different leases fold and stop,
-   counting commits); then the clock's users, the fence's (epoch, author, tag) and the ledger's rule, best after
+   **Next:** build and run `HeadsClock.*` and the lease tests when cores are free (each rule seen failing with it taken out); then the clock's users, the fence's (epoch, author, tag) and the ledger's rule, best after
    DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
@@ -166,7 +164,8 @@ before the merge.
 - A node cannot go back below 0.8.0 after owing a CONTROL copy, even paid. The changelog is corrected. Compacting the
   owed-copies journal when its last CONTROL debt is paid would make it true; decide whether it is worth the rewrite.
 - Status does not publish the two owed-copies counts, so an operator cannot see when the next node may be taken. Add
-  `dagda.store.owed` and `owed_control`.
+  `dagda.store.owed` and `owed_control`: the counts exist (`OwedCopies::size()`, `control_size()`); `Node`'s publish
+  (`node.cpp:1579`, beside `repair.*`) needs a reader on `DistributedStore`. Not begun. For DurableStore's release, with the page.
 - No test runs two versions together, and there is no upgrade page in the guide. Write the page from the answer.
 - That page carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
   under the dot of the commit that first named the index. `Scope::everywhere` stops at `metadata_write_copies` despite
