@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/contract/in_flight.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/ledger/availability.h"
 #include "dannan/context.h"
@@ -100,6 +101,10 @@ class AvailabilityService {
   // is called between pages and rounds. Single owner.
   static constexpr dannan::sched::Waits refresh_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
   bool refresh(const std::function<void()>& pause = {});
+  // The owner begins to stop: the question refresh() is waiting on ends at once and none is asked
+  // after, so a peer that does not answer never holds the stop (law 4). Idempotent; thread-safe;
+  // waits on nothing.
+  void begin_stop() noexcept { _calls.stop(); }
 
   // The last survey, or null before the first. A pointer copy.
   std::shared_ptr<const AvailabilitySnapshot> snapshot() const { return _snapshot.handle(); }
@@ -124,6 +129,8 @@ class AvailabilityService {
   const AvailabilityOptions _options;
   const dannan::contract::TimeSource& _time;
   const dannan::status::ScopedLogger _logger;
+  // The questions refresh() waits on, which the stop ends.
+  contract::InFlightCalls _calls{"the node is stopping; the survey's call to the peer was cancelled"};
   dannan::contract::Published<AvailabilitySnapshot> _snapshot;
   dannan::contract::Published<ledger::PeerLacks> _lacks;
   dannan::contract::Published<ledger::PeerHolds> _holds;

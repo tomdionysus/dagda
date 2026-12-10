@@ -232,7 +232,7 @@ class ClaimBarrier {
   virtual bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
   /// A commit's claims on this node stand: what a claim's waiters wake on. Does nothing here.
   virtual void claimed() {}
-  /// The peers' share of a commit already accepted here, from the replicator. An object no
+  /// The peers' share of a commit or merge already accepted here, from the replicator. An object no
   /// node present holds is repair's to find, not a reason to stop. May throw, leaving it owed.
   /// Does nothing here.
   virtual void retain_on_peers(const Dot& dot, const CommitClaims& claims) {
@@ -591,6 +591,8 @@ class Space {
   /// membership has moved is cleared here.
   std::vector<Record> usable_heads() const;
 
+  /// Owes the peers `claims`, a merge's, beside whatever head is owed already. Waits on nothing.
+  void owe_claims(OwedClaims claims) DANNAN_EXCLUDES(_owed_mutex);
   /// Takes what is owed for the replicator to deliver, leaving nothing owed.
   OwedWork take_owed() DANNAN_EXCLUDES(_owed_mutex);
   /// Claims dropped past the bound since start. Waits on nothing.
@@ -715,6 +717,7 @@ class Space {
                      const TreePause& pause);
   void accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body);
   void owe(Record head, std::optional<OwedClaims> claims) DANNAN_EXCLUDES(_owed_mutex);
+  void queue_owed(OwedClaims claims) DANNAN_REQUIRES(_owed_mutex);
   // The state of a record this node holds, shared where it can be. Throws when the
   // record decodes to nothing.
   State state_of(const Record& record) const;
