@@ -61,10 +61,9 @@ accepts. Ath needs no special rule for a write beside a range erase: judged per 
 answered; Ath builds on a fake meanwhile and deploys large truncates only on its release.
 **Extent sizes that differ between nodes:** nodes are to tell each other their size and report a mismatch, before Ath
 deploys; after the leases unless small (the coordinator).
-**Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers is recorded
-by name and tip, then deleted on both. Squashed branches: the maintainer ruled "Delete after a check" (by the coordinator,
-2026-12-10): the squash commit must have the branch's diff or tree; record name, tip and squash commit, delete on both, keep
-what cannot be proved. Pull requests 1 and 2's heads go to the forge only, as `github-pull/1` and `/2`.
+**Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers, squashed ones
+after a check, is recorded by name and tip in COMPLETED.md, then deleted on both. The squash-merged ones were done on
+2026-12-10; `feature/repair-bound` and `feature/replicator-rounds` are kept, not proved landed.
 **The design is:** `TODO/2026-12-10-lease-records.md` on
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
@@ -112,6 +111,10 @@ the second hole is proved only by arithmetic until then; (c) the branch's tip, w
 no-grace case must show it removed something); (d) the whole suite; (e) squash the WIP into commits, and the gate.
 Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
 and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
+**Also in it:** LLMS.yaml is read, checked and in format 0.7.0 on that branch; the leases guide, changelog and LLMS.yaml state the
+65,536-name lease table as a fault being removed. Jupiter's second job, `/root/heal-green/run.sh`, follows the red run by itself:
+the tip with its two second-level parts taken out (by `node.cpp` and `exchange.cpp` alone, in place of building 6665d08e), then the
+tip (`steps.log`, `out.log`, `green.log`, `done`).
 **The gate:** check, release, clang and TSan on a new commit, then Lir's heal test 10 times (give the coordinator the commit).
 Ilmarinen 0.1.1 ships on 0.8.4, so this comes before the leases.
 
