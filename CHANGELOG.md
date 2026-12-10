@@ -38,7 +38,8 @@ Added:
 
 Known faults, not fixed here:
 
-- **A sweep already running on a node may delete an object that a head it has just accepted names.** It takes an object
+- **The collector may delete an object that a head the node has just accepted names.** It happens in a sweep already
+  running, or while that head stands beside another that it has not yet been merged with. It takes an object
   that node has seen unreferenced and unclaimed for longer than `NodeOptions::garbage_grace` (30 days unless set), so
   a split or an absence longer than that, and the object's claim not yet arrived. Its bytes are lost only if no other
   node holds a copy. Earlier releases have it for writes; here it is slightly wider for merges, whose claims used to be

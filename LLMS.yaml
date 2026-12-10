@@ -73,8 +73,8 @@ project:
         It is a fault, to be removed in a later release.
       - >-
         Set NodeOptions::garbage_grace (30 days unless set) no shorter than the longest time a node may be away. Past it,
-        a sweep already running on a node can delete its copy of an object that a head it has just accepted names, and an
-        object's last copy can be lost so. It is a fault, to be removed in the next release. docs/guide/objects.md
+        a node can delete its copy of an object that a head it has just accepted names, if the claim has not arrived yet,
+        and an object's last copy can be lost so. It is a fault, to be removed in the next release. docs/guide/objects.md
         explains it.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 
