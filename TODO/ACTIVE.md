@@ -25,6 +25,18 @@ still fills. Lir is told not to design round it.
 Steps: (a) a failing test of a full table, and of release then re-acquire never reusing an epoch; (b) the design and fix,
 with no change to the lease calls; (c) the same two questions (what removes a record, what happens when it is full) asked of
 everything Dagda stores or merges, each fault fixed here.
+Found so far (each needs a failing test, then the fix):
+1. **Lease records**, as above. Read in the code, not yet run: a full table fails every lease commit in the cluster
+   (`claimed_collection.h:229`), and the merge checks no size (`:192`), so two tables each under the limit can join into one
+   over it. Nothing writes `removed_unix_ms`, so `expired()` never finds a record. Lugh's plan has a lease per user for TOTP
+   (agreed with Dagda 2026-11-13; no code yet): the fix must serve names without end, with no change asked of Lugh.
+   The merge takes no base on purpose (H8), so a dropped record returns from the other side unless the head itself says it
+   was dropped. A per-scope epoch floor alone does not settle it: a record on one side only may be new there or dropped
+   here. To compare: each record carrying the dot of its commit, judged against the other head's clock.
+2. **A head's clock** (`heads/record.cpp:210`, `:222`): 65,536 authors, none ever removed (`ExternalIdentity` origins too),
+   in every register space and the lease space; past it every commit fails. The audit's D4 fixed only where it fails.
+3. **`lease::EpochFence`** (`lease/fence.cpp:27`, the audit's D9): check what its bound does when full.
+Still to go through: the other fixed limits in `heads/`, `ledger/`, `store/` and `agree/`.
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
 **1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
