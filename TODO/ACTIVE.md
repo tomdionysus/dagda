@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 22:40Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
+Last updated: 2026-12-10 22:37Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
 saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). The first candidate, d9b486c2, did not build
 under GCC (three shadowed names; names only changed). Check passed on the new one (saturn). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
@@ -130,7 +130,8 @@ packaged (0.16.0). After the 0.8.4 tag: run the jobs' commands in a trixie conta
 neptune), merge to develop, and report develop's and main's runs to the coordinator.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
-Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
+Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed; the
+gate commit 5fc3567e is merged into it (dcfdda09, not built), `feature/repair-credit` still to come. The
 code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
