@@ -89,6 +89,9 @@ inline constexpr uint32_t max_retain_batch = 1000000;
 inline constexpr uint32_t max_valid_batch = 16;
 // The ids one remove_objects carries; a larger delete is sent in parts.
 inline constexpr uint32_t max_remove_batch = 4096;
+// The authors the clock of one remove_objects names: any clock a head carries
+// (heads/record.cpp's bound), since the delete is judged by the whole of it.
+inline constexpr uint32_t max_remove_clock = 65536;
 // The ids one offer_objects carries, and one get_objects.
 inline constexpr uint32_t max_offer_batch = 4096;
 inline constexpr uint32_t max_fetch_batch = max_offer_batch;

@@ -49,7 +49,8 @@ inline constexpr uint8_t op_release = 2;
 inline constexpr uint8_t op_prune = 3;
 
 // One object's observed-remove state: per origin, the highest undominated
-// add and the highest remove context seen.
+// add, and the highest remove context seen of an origin whose add a release
+// took.
 struct ObjectState {
   std::map<NodeId, uint64_t> adds;
   std::map<NodeId, uint64_t> removed;
@@ -59,7 +60,7 @@ struct ObjectState {
 
 // A claims trie record: u16 n | (origin, u64 sequence) x n, for the adds
 // and then the removes, each in origin order. Throws std::runtime_error for
-// more than 65,535 origins on one side.
+// a record past ObjectTrie::value_max: 682 origins, both sides together.
 Bytes encode_state(const ObjectState&);
 // Throws dannan::net::DecodeError for a zero origin or sequence, a repeated
 // origin, or truncated or trailing bytes.
@@ -86,13 +87,15 @@ bool retention_holds_unmoved_checkpoint(const std::filesystem::path& root);
 // and class. For each object and origin only the highest undominated add
 // sequence and the highest remove context observed are kept, so a release
 // erases only the claims visible to the clock that released them, and a
-// concurrent branch's claim survives it.
+// concurrent branch's claim survives it. A record names only origins that
+// claimed its object, never the rest of the clock that released it.
 //
 // Each class's claims live in an object trie (`retention/ledger-data` and
 // `retention/ledger-control` under the state directory), one record an
 // object, so memory is the tries' caches whatever the number of claims.
 // `retention/claims.log` is the write-ahead log: every add, release and
-// prune is journaled and fsynced, then applied to the trie in memory; a
+// prune is worked out, journaled and fsynced, then applied to the trie in
+// memory, so a change the trie would refuse is never in the log; a
 // checkpoint saves both tries and empties the log, at 8,192 changed objects
 // or a 4 MiB log. Replaying the log over a checkpoint is idempotent. The
 // file `retention/ledger` ("1\n") says the tries are the claims; tries that
@@ -141,9 +144,13 @@ class RetentionStore final : public contract::ClaimStore {
 
   ClassLedger& class_for(RetentionClass) DANNAN_REQUIRES(_mutex);
   const ClassLedger& class_for(RetentionClass) const DANNAN_REQUIRES(_mutex);
-  void apply_add_locked(RetentionClass, const RetentionDot&, std::vector<ObjectId>) DANNAN_REQUIRES(_mutex);
-  size_t apply_release_locked(RetentionClass, const RetentionClock&, std::vector<ObjectId>) DANNAN_REQUIRES(_mutex);
-  size_t apply_prune_locked(RetentionClass, std::vector<ObjectId>) DANNAN_REQUIRES(_mutex);
+  // What each operation would change, changing nothing; throws
+  // std::runtime_error for a record past its bound.
+  std::vector<ObjectTrie::Change> add_changes_locked(RetentionClass, const RetentionDot&, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
+  std::vector<ObjectTrie::Change> release_changes_locked(RetentionClass, const RetentionClock&, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
+  std::vector<ObjectTrie::Change> prune_changes_locked(RetentionClass, std::vector<ObjectId>) const DANNAN_REQUIRES(_mutex);
+  // Applies them to the trie in memory; how many there were.
+  size_t install_locked(RetentionClass, const std::vector<ObjectTrie::Change>&) DANNAN_REQUIRES(_mutex);
   void checkpoint_locked() DANNAN_REQUIRES(_mutex);
   void checkpoint_if_due_locked() DANNAN_REQUIRES(_mutex);
   // Visits records from after `cursor`, wrapping to the first once, until
