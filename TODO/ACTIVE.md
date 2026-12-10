@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-08 (0.8.2 staged; wrap2's rerun being fixed). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10 (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -11,12 +11,12 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test fix). The coordinator and every
 consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
-**In progress: 0.8.3, the post-heal convergence fix alone, ahead of everything (the coordinator, 2026-12-08).**
+**In progress: 0.8.3, the post-heal convergence fix alone, ahead of everything (the coordinator, 2026-12-08; resumed 2026-12-10).**
 Lir's ClientIds.AfterAHealTheOlderConnectionEnds: after a heal the register watch saw the other side's write about
 120 s late. Dagda's case `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` (feature/heal-convergence,
 `build/wt-heal`, 0557ea7, local: a split held 240 s of world time, agreement required within 15 s of the heal)
 failed on saturn once, as Lir found, and passed on a second run with a probe in exchange.cpp (/root/dagda-probe.log
-on saturn; the probe is removed). Paused there by the maintainer's order (2026-12-08). What the probe showed: no
+on saturn; the probe is removed). What the probe showed: no
 repair run at all during the split; right after the heal, two register-space exchanges each fail a run with
 "metadata accepted-head replication incomplete" and set `_retry_due` 30 s on, with no later trigger noted. That is the
 likely 120 s: a run failing at the heal backs off while no further event arrives. Resume with, in order: (1) make the
@@ -87,6 +87,9 @@ merged-engine mount. Ath is the first client to run a filesystem namespace on `C
 codec and merge; `Mutation::introduced`, watch, changed): expect API questions. Ath runs one domain per node with no
 reachability provider for now and accepts that the pieces it writes leak (not lost) until the domain-per-filesystem
 work lands.
+Mimir 0.3.0 (feature/checkpoints) links 0.8.2: shard checkpoints as Objects at `replicated`, the head in register
+space `mimir.checkpoints`; documented API only, and it tells Dagda before relying on more (the coordinator,
+2026-12-10). Told of 0.8.3 when staged, as are Lir, Ath and the coordinator.
 
 **Waiting on others:**
 - Dannan: 0.15.0's tag. Step 4's Ports commit landed on crypto-ports as b0be855 (untagged, Dannan's 1550 passed):
