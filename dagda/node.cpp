@@ -508,6 +508,7 @@ void Node::open() {
   step("open distributed-store");
   auto store_options = _options.store;
   store_options.domain = _options.domain;
+  if (_options.exchange.joiner) store_options.founder = false;
   if (!store_options.repair_trace) store_options.repair_trace = _options.maintenance.trace;
   // The copies this node's writes still owe, kept across a restart (none without the
   // node-local key that seals it).
