@@ -1,7 +1,8 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 22:20Z. In hand: 0.8.4's gate, running on d9b486c2 since 22:03Z (jupiter: `release` = check and release, `tsan`;
-saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). Check passed (saturn, `check`; jupiter has no clang-format). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
+Last updated: 2026-12-10 22:40Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
+saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). The first candidate, d9b486c2, did not build
+under GCC (three shadowed names; names only changed). Check passed on the new one (saturn). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -13,7 +14,7 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 amd64, for his signed upload. Every consumer is told of arm64, the coordinator of both; Aonbharr, Kvasir, Manannan 0.5.2 and
 Lugh's x86-64 job wait for apt. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
 
-**The order (the coordinator, 2026-12-10):** 0.8.4; DurableStore's merge and its own release, on Dannan 0.14.x (Mimir's
+**The order (the coordinator, 2026-12-10):** 0.8.4; 0.8.5, repair's credit fix alone (below); DurableStore's merge and its own release, on Dannan 0.14.x (Mimir's
 live nodes hold every key in memory and Dannan 0.15.0 restarts all three at once, so their keys go to disk first); the
 lease records and the head clock together; Manannan's pair; 0.9.0. Ath's lone-node read ships with DurableStore, or
 alone if that is held up. If 0.8.4's fix changes product code, its gate is check, release, clang and TSan, and Lir's
@@ -134,7 +135,7 @@ code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
 test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
-0.8.4 tag** (the coordinator). It now holds 0.8.4's candidate (d9b486c2) and `feature/clock-growth`, merged
+0.8.4 tag** (the coordinator). It now holds 0.8.4's first candidate (d9b486c2; merge 5fc3567e too) and `feature/clock-growth`, merged
 2026-12-10, conflicts in docs only, syntax checked, not built; so what is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 `dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
 byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
@@ -334,15 +335,20 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **Extent size** (small; before Ath deploys; not in 0.8.4). Nothing makes nodes agree on `extent_size`, and a peer refuses (413) an object
   larger than its own. Design, what assumes one size, and the tests to write: `TODO/2026-12-10-extent-sizes.md` on `feature/extent-sizes`
   (pushed, worktree `build/wt-extent`). Three tests written at 1cba1021: repair's push past the bank, an object past its
-  class's budget, two nodes of different extents. They run on venus now (claim "extent", `/root/extent-red/{steps,run}.log`) and must be
-  seen failing. All the code is written after them, the pulls included (the largest object each node may answer with is kept in its state and advertised), syntax checked, not built. Every test, the guide and the changelog are written too. Left: the red run of the first three tests (venus), a build, the suite (the note).
+  class's budget, two nodes of different extents. All three were seen failing, each for its own
+  reason (2026-12-10). All the code is written after them, the pulls included (the largest object each node may answer with is kept in its state and advertised), syntax checked. Every test, the guide and the changelog are written too. Left: its first build and the store's tests (running on venus, `/root/extent-red`), then the suite.
   - **Decision (2026-12-10):** the arbiter keeps its refusal of what a class can never hold, because a test moved from Macha pins it. The
     store's one way in, `store::admit_data`, charges such an object the class's whole budget instead.
   - **Decision (2026-12-10):** repair owes only for an object started past a full bank. What pulls in flight cost past the credit stays
     forgiven, as today: charging it would slow a rejoin, and needs its own measurement.
-  - **Found while reading, not proved by a test: repair may never push an object that costs more than its credit can bank**, and then pushes
-    nothing queued behind it. The cost is the size times the owners lacking it (`distributed_store.cpp:4242`), the bank the larger of an
-    extent and five seconds of the link (`repair.cpp:109`). Equal extents are enough, so released versions would have it. Prove it first.
+  - **0.8.5, a fault of the releases, proved by a red test (2026-12-10): repair never pushes an object that costs more than its credit can
+    bank**, and pushes nothing queued behind it. The cost is the size times the owners lacking it, the bank the larger of an extent and five
+    seconds of the link. **Decision (the coordinator): the fix ships alone, straight after 0.8.4 and before DurableStore**, because it leaves
+    objects short of copies and changes no stored form. Branch `feature/repair-credit`, c89e3e5c on the candidate. Its conditions, the test
+    seen failing there first: the blocked push and what was queued behind it land; over a long run the bytes stay within the link's rate, and
+    within the reduced fraction beside foreground work; a push past the cap starts only from full credit; `settle()` and `spend()` keep a debt
+    across a quiescent pass. Then check, release, clang, TSan. Owed to the coordinator: whether it needs two lacking owners, and what shows it
+    on a running node.
   - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
   - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
     not gated, and G1's cut undecided.
