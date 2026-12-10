@@ -11,6 +11,18 @@ link). Gate on jupiter, Release with Macha's fixtures, Dannan ea4a465 built into
 ran, 1325 passed, the 3 permission cases passed as nobody. Pushed to origin and forge; Manannan pins the pair.
 Lir's post-heal finding reproduced by Dagda's own case (0557ea7, fails); the fix is 0.8.3.
 
+## 2026-12-10: 0.8.3 gated and tagged
+
+Lir's 120 s after a heal: both sides' first register-space runs began within milliseconds of the heal's burst of
+events, failed ("metadata accepted-head replication incomplete") and, nothing arriving later, waited the 30 s backoff,
+doubling. A run begun within `convergence_settle` of the last event its turn saw now re-arms the retry trigger at that
+event when it fails (`Exchange::_last_event`), so it is retried once the burst settles, once per burst. Proved by
+`HeadsExchange.ARunThatFailsBeforeItsBurstSettlesIsRetriedOnceItSettles` (unfixed: failed 2 of 3 on saturn; fixed:
+5 of 5, with the burst case and `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`, 5 of 5 each). Gate of
+record (saturn, Dannan 0.14.1, Macha's fixtures): 1315 ran, 1312 passed, the 3 permission cases passed as nobody (in
+ci.sh's mount namespace: /root is closed to nobody). Tag 0.8.3 and main at af7ad96, develop merged, pushed to origin
+and forge; merged into wrap2 as f10864d.
+
 ## 2026-12-08: 0.8.2 staged; 0.8.1 never packaged
 
 Tag 0.8.1's suite did not compile in the deb build (`node_maintenance_test.cpp:195`, an optional dot passed as a
