@@ -52,6 +52,22 @@ Turns run one space after another. `survey_call` bounds a survey at 2.5 s, but t
 one cut peer can cost each space its own 2.5 s: with many spaces, more than the bound. Measure with eight spaces, then either
 share what is known of an unanswering peer among the spaces' exchanges, or give the turns a round that a cut peer holds once.
 
+What bounds each wait of a turn on a peer (read 2026-12-10):
+
+- The survey, and the ask for who holds a missing head: every peer at once, `survey_call` (2.5 s) each (`exchange.cpp:955`, `:986`).
+  Histories are then imported only from peers that answered.
+- A missing tree node: every peer at once, `tree_node_call` at most, the first good copy kept (`BoundedTreeNodeSource`,
+  `heads/spaces.h:84`). The unbounded `ControlObjectFetch::pull` is **not** on this path, only its `pull_within`.
+- A joiner's checkpoint survey (`recover_from_committed_checkpoints`, `exchange.cpp:1184`): `call_deadline` with the no-progress
+  watch, so 30 s for a cut peer, and every other space waits behind it. It must stay complete (a joiner may not form a space that
+  exists elsewhere), but incomplete after `survey_call` is the same answer, "waiting", and is tried again. To be bounded.
+- Still to read: a merge's `retain_on_peers` (`exchange.cpp:1139`, under the reconciliation mutex), `publish_commit` and
+  `repair_once`'s offers, and what `_stalled_until` spares the second of them.
+
+The survey's calls join a `contract::InFlightCalls` of `AvailabilityService`'s own, with a `begin_stop()`.
+`DistributedStore::ensure_control_local` (`pull`) is in no stop registry either; its callers are `context.cpp:957` and
+`repair.cpp:35`, so maintenance can wait in it at a stop: to be covered the same way.
+
 ## Tests (in `sim_store_test.cpp`, written; being seen failing on 0.8.4's own sources)
 
 - `AHealConverges`: nine split moments, founded before or during the split, held 0.1 to 6 s, 15 s bound.
