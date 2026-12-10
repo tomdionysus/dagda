@@ -1,11 +1,10 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 23:21Z. In hand: 0.8.4's gate. The commit for Lir's heal test is **1d9ab558** (`feature/heal-retry`), two comment
-lines above **5fc3567e**, which the builds run on. Passed: check (saturn, 22:22Z); docs with 1d9ab558's header (venus, 22:51Z); clang
-(saturn, 23:16Z) and release (jupiter, 23:18Z), each 1329 passed, 0 failed, the 3 permission cases skipped as root and passed as nobody.
-Left: TSan, its suite running on jupiter (`/root/gate-084/tsan/`, claim `tsan`). Then send `build/report-084.md` to the coordinator.
-Beside it on jupiter (claim `main`): repair's credit tests on the old code (`/root/gate-084/credit-red/`), then on
-`feature/repair-credit` (label `green`, filter `StoreRepair.*`), both by `credit-run.sh` in the release tree; the result goes to the coordinator.
+Last updated: 2026-12-10 23:37Z. **0.8.4's gate passed** and is reported to the coordinator (23:36Z), who asks Lir for the heal test, 10 times, on
+**1d9ab558** (`feature/heal-retry`), two comment lines above **5fc3567e**, which the builds ran on. Release, clang and TSan each 1329 passed, 0 failed
+(no race report), the 3 permission cases passed as nobody; check and docs passed. After Lir's result: merge, tag, debs, lintian, `release.sh -n`, stage.
+Next needing cores: repair's credit tests on jupiter, in the release tree: `credit-run.sh credit-red red ...`, then `feature/repair-credit` `green` with
+`StoreRepair.*`. Stopped in its build at 23:21Z to lend the cores; queue again only once tomcully.com's build (prioritised by the maintainer) has its own.
 (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
