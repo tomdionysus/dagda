@@ -171,7 +171,8 @@ before the merge.
   pass with a new header unread. The headers each branch changes are now listed (durable: `agree/durable_store.h`,
   `ledger/retention.h`, `store/messages.h`; credit: `store/repair.h`; extent: four; lease: four), and their public declarations
   need comments before those releases: durable's, repair.h's (on feature/repair-credit) and the lease headers' are
-  written, each checked against the code, and those three branches pass docs-check.py; extent's other four headers (144) are left. Check from `build/` with `python3 docs-check.py wt-<name>` (the Mac's Doxygen, a second).
+  written, each checked against the code, and those three branches pass docs-check.py; extent's other four are written too, and it passes
+  once repair.h's comments reach it with the credit branch. Check from `build/` with `python3 docs-check.py wt-<name>` (the Mac's Doxygen, a second).
 - No test runs two versions together, and there is no upgrade page in the guide. Write the page from the answer.
 - That page carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
   under the dot of the commit that first named the index. `Scope::everywhere` stops at `metadata_write_copies` despite
