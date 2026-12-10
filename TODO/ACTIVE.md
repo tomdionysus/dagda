@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 20:00Z. In hand: why Lir's split heals slowly (a probe builds on neptune), then the growth faults
+Last updated: 2026-12-10 20:10Z. In hand: why Lir's split heals slowly (a probe builds on neptune), then the growth faults
 in item 0. 0.8.4 waits on both the answer and the maintainer's word. (The maintainer: complete the TODO autonomously, flag
 him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
@@ -26,18 +26,25 @@ Steps: (a) a failing test of a full table, and of release then re-acquire never 
 with no change to the lease calls; (c) the same two questions (what removes a record, what happens when it is full) asked of
 everything Dagda stores or merges, each fault fixed here.
 Found so far (each needs a failing test, then the fix):
-1. **The clock every head carries gains authors and never loses one, and the claims ledger copies it. The worst: fix first.**
-   Read in the code, not run; each line needs a failing test:
-   - A release writes the whole clock into the record of each object it names (`ledger/retention.cpp:170`), 24 bytes an
-     author, and a claimed object keeps it. The trie refuses a record over 16 KiB (`ledger/object_trie.h:96`), about 680
-     authors. The release is journalled before it is applied (`:429`, `:447`), so the replay would meet the same
-     refusal and the node would not open its store again.
-   - `remove_objects` sends the whole clock, and the peer refuses more than 4,096 entries (`store/messages.cpp:342`): from
-     there no delete works on any other node.
-   - A head holds 65,536 (`heads/record.cpp:210`, `:222`); past it every commit of that space fails.
-   New authors: a new or wiped node, a replaced head set (`heads/replica.cpp:390`, `:409`), and every `ExternalIdentity`
-   origin a host picks. The first two are slow; a host with an origin per client is not bounded.
-   First the journal order (check, then journal) and a failing test; then retiring authors, from the clock and the ledger.
+1. **The clock every head carries gains authors and never loses one, and the claims ledger copied it. The worst: first.**
+   Branch `feature/clock-growth` (worktree `build/wt-clock`, off develop). **Two of three parts are written with tests, parsed
+   here, not yet built or run** (run them on neptune's `/root/dagda-084` after the heal probe: its ledger files are this
+   branch's base; tests first alone, to see them fail, then with the fix):
+   - The ledger. A release copied the whole clock into the record of each object it named, 24 bytes an author; the trie
+     refuses a record over 16 KiB, 682 authors; and the frame was journalled before that refusal, so the node would not open
+     its store again. Now a record names only origins whose claim a release took, and every change is worked out before its
+     frame is journalled. `LedgerRetention.AReleaseUnderALongClock...`, `...AClaimThatDoesNotFit...`. One assertion changed:
+     `AClaimFromAnUnseenBranchSurvivesAPartition` no longer expects a remove entry for an origin nothing was taken from.
+   - `remove_objects` refused a clock of more than 4,096 authors, the bound meant for its object ids: no delete worked on any
+     other node past it. Now 65,536, a head's own bound (`message::max_remove_clock`).
+   - **Not written, needs a design: the clock itself.** A head holds 65,536 authors (`heads/record.cpp:210`, `:222`), past
+     which every commit of that space fails; and an object claimed by 682 different authors still takes no more claims (now a
+     refused commit, not a lost node). New authors: a new or wiped node, a replaced head set (`heads/replica.cpp:390`,
+     `:409`), and every `ExternalIdentity` origin a host picks (`heads/space.h:51`), which is the unbounded one. Read for
+     the design: a register merge takes the greater register per key and never asks the clock, so the clock serves only
+     whether a mutation is already held (`heads/space.cpp:403`), which claims a release may take, this node's own head
+     (`own_head`, its own authors only) and `heads/caught_up.cpp:353`. A fold joins clocks, so an author dropped on one side
+     comes back from the other unless both agree it is retired; a claim of a retired author must still be releasable.
 2. **Lease records.** Proven on neptune (2026-12-10, Release, Dannan 0.14.1; 6 of the 8 lease tests pass, the two new ones
    fail as designed): a released lease stays for good and comes back on a fold, and folding two tables each under the limit
    throws `too many claimed collection records`. Lugh's plan has a lease per user for TOTP (no code yet): the fix must serve
