@@ -263,13 +263,15 @@ struct ReadResult {
 };
 
 /// What an asynchronous claim came to. `ran`: it ran to its end, and then
-/// for DATA `unheld` names, sorted, the objects no node present holds, and
-/// for CONTROL `held_here` says whether the local claim held. Otherwise `why`
-/// says what stopped it, and nothing is known to be claimed.
+/// `unheld` names, sorted, the objects left unclaimed: for DATA those no node
+/// present holds, for CONTROL those this node lacks and could not fetch. For
+/// CONTROL `held_here` says whether the rest are claimed here, false when there
+/// is no rest. Otherwise `why` says what stopped it, and nothing is known to be
+/// claimed.
 struct RetainOutcome {
   bool ran = false;              ///< It ran to its end.
-  std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
-  bool held_here = false;        ///< CONTROL: the local claim held.
+  std::vector<ObjectId> unheld;  ///< The objects, sorted, that were not claimed.
+  bool held_here = false;        ///< CONTROL: the rest are claimed here.
   std::string why;               ///< What stopped it.
 };
 
@@ -776,9 +778,10 @@ class DistributedStore final : public ControlObjectSource {
   /// node checks `writer` as it checks a write (WriteScope); a node that
   /// refuses it claims nothing.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, const WriteScope& writer = {});
-  /// The CONTROL claim, as above.
+  /// The CONTROL claim, as above. An object this node lacks and cannot fetch is not
+  /// claimed and does not make the answer false; `unheld`, when given, takes those, sorted.
   bool retain_control(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, ClaimScope scope = ClaimScope::everywhere,
-                      const WriteScope& writer = {});
+                      const WriteScope& writer = {}, std::vector<ObjectId>* unheld = nullptr);
   /// Either claim, run on the store's workers and its outcome posted to
   /// `executor`, never inline. `scope` is read for CONTROL only. Waits on
   /// what the blocking form waits on, each peer within control_call.

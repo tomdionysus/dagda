@@ -3370,7 +3370,8 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input)
   return out;
 }
 
-bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const contract::RetentionDot& dot, ClaimScope scope, const WriteScope& by) {
+bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const contract::RetentionDot& dot, ClaimScope scope, const WriteScope& by,
+                                      std::vector<ObjectId>* unheld) {
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -3388,7 +3389,11 @@ bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const 
   // A claim asserts this node holds the object and peers' copies derive from
   // it. An object that cannot be made local now is not claimed here; its
   // holder's own head protects it.
-  std::erase_if(ids, [&](const ObjectId& id) { return !ensure_control_local(id); });
+  std::erase_if(ids, [&](const ObjectId& id) {
+    if (ensure_control_local(id)) return false;
+    if (unheld) unheld->push_back(id);
+    return true;
+  });
   if (ids.empty()) return true;
 
   const auto put_graph_on = [&](const NodeRecord& target) {
@@ -3454,7 +3459,11 @@ void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectI
       if (type == contract::RetentionClass::data) {
         outcome.unheld = retain_data(ids, dot, writer);
       } else {
-        outcome.held_here = retain_control(ids, dot, scope, writer);
+        // The barrier lets a commit pass with every object dropped; a caller is told that nothing was claimed.
+        const bool claimed = retain_control(ids, dot, scope, writer, &outcome.unheld);
+        const bool any = ids.empty() || std::any_of(ids.begin(), ids.end(),
+                                                    [&](const ObjectId& id) { return !std::binary_search(outcome.unheld.begin(), outcome.unheld.end(), id); });
+        outcome.held_here = claimed && any;
       }
       outcome.ran = true;
     } catch (const std::exception& error) {
