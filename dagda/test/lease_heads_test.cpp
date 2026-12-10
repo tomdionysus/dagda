@@ -20,6 +20,7 @@
 
 #include "dagda/context.h"
 #include "dagda/lease/fence.h"
+#include "dagda/lease/lease_space.h"
 #include "dagda/test/fixtures/cluster.h"
 
 namespace dagda {
@@ -281,6 +282,44 @@ TEST(LeaseHeads, AReleaseLetsAnotherNodeTakeAtOnceAndATakeOverMovesAPresentHolde
   lease::EpochFence fence;
   fence.observe("client-7", *back.lease);
   EXPECT_FALSE(fence.admit("client-7", taken.lease->epoch).admitted);
+}
+
+// Names used once and let go leave nothing: a hosted system may take a lease for each of its own
+// clients for ever. Both nodes' tables are empty at the end, and no name is granted an epoch twice.
+TEST(LeaseHeads, NamesTakenAndLetGoLeaveAnEmptyTableOnEveryNode) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  uint64_t first_epoch = 0;
+  for (int i = 0; i < 40; ++i) {
+    const auto name = "client-" + std::to_string(i);
+    const auto held = a.api().leases().acquire("test", name, deadline);
+    ASSERT_EQ(held.outcome, Acquisition::Outcome::taken) << held.why;
+    if (i == 0) first_epoch = held.lease->epoch;
+    const auto let_go = a.api().leases().release("test", name, *held.lease, deadline);
+    ASSERT_TRUE(let_go.released) << let_go.why;
+  }
+
+  const auto held_on = [](ClusterNode& node) -> std::optional<size_t> {
+    const auto view = node.api().heads().current(node.api().heads().id_of("lease")).view;
+    if (!view || !view->state) return std::nullopt;
+    return lease::LeaseSpace::head_of(view->state).table.size();
+  };
+  EXPECT_EQ(held_on(a), 0u);
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        (void)b.api().leases().read("test", "client-0");
+        return held_on(b) == 0u;
+      },
+      settle))
+      << "b's table still holds released names";
+
+  const auto again = a.api().leases().acquire("test", "client-0", deadline);
+  ASSERT_EQ(again.outcome, Acquisition::Outcome::taken) << again.why;
+  EXPECT_GT(again.lease->epoch, first_epoch);
 }
 
 }  // namespace
