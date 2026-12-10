@@ -169,7 +169,8 @@ if (count.owed) {
 A node older than 0.8.0 refuses an owed-copies journal that holds a frame of a CONTROL debt, paid or not.
 From 0.8.5 on, those frames go once the last is paid, so let the node owe nothing, DATA or CONTROL,
 before going back to such a version. Versions 0.8.0 to 0.8.4 left them in the journal for good: from
-those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed.
+those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed
+(@ref upgrade "Upgrading a cluster").
 
 ## Finding what nothing names
 
