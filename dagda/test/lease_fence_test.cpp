@@ -89,6 +89,51 @@ TEST(LeaseFence, ThePureCheckAgainstARecord) {
   EXPECT_EQ(refused.highest, 2u);
 }
 
+// Two sides of a split may each grant a name at one epoch. A receiver both reach
+// admits the first holder it knows there and no other, whatever order they come in
+// and however often, and the second once it is granted past that epoch.
+TEST(LeaseFence, TwoHoldersAtOneEpochAreNeverBothAdmitted) {
+  for (const bool observed : {false, true}) {
+    SCOPED_TRACE(observed ? "first known by its record" : "first known by its action");
+    EpochFence fence;
+    if (observed) fence.observe("shard/1", Lease{node_of(1), 4, 100});
+    EXPECT_TRUE(fence.admit("shard/1", 4, node_of(1)).admitted);
+    const auto other = fence.admit("shard/1", 4, node_of(2));
+    EXPECT_FALSE(other.admitted);
+    EXPECT_EQ(other.highest, 4u);
+    EXPECT_NE(other.why.find("another holder"), std::string::npos) << other.why;
+    // A refusal changes nothing, and the fold's record of the other does not either.
+    fence.observe("shard/1", Lease{node_of(2), 4, 900});
+    EXPECT_FALSE(fence.admit("shard/1", 4, node_of(2)).admitted);
+    EXPECT_TRUE(fence.admit("shard/1", 4, node_of(1)).admitted);
+    // Granted past it, the second is the lease's and the first is stale.
+    EXPECT_TRUE(fence.admit("shard/1", 5, node_of(2)).admitted);
+    EXPECT_FALSE(fence.admit("shard/1", 4, node_of(1)).admitted);
+    EXPECT_FALSE(fence.admit("shard/1", 5, node_of(1)).admitted);
+  }
+}
+
+// What the check by epoch alone says it cannot do, and that it takes nothing from the other:
+// an epoch first known without its holder goes to the first holder that brings it.
+TEST(LeaseFence, AnEpochKnownWithoutItsHolderGoesToTheFirstThatBringsIt) {
+  EpochFence fence;
+  EXPECT_TRUE(fence.admit("sweep", 3).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 3, node_of(2)).admitted);
+  EXPECT_FALSE(fence.admit("sweep", 3, node_of(1)).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 3).admitted) << "by epoch alone, whoever brings it";
+  EXPECT_FALSE(fence.admit("sweep", 3, node_of(1)).admitted) << "and the holder known there stands";
+}
+
+// A release ends at the epoch after its lease's, so the holder that let go is refused by a
+// receiver that has the release, and the next holder, granted past it, is not.
+TEST(LeaseFence, AReleaseRefusesTheHolderThatLetGo) {
+  EpochFence fence;
+  EXPECT_TRUE(fence.admit("sweep", 1, node_of(1)).admitted);
+  fence.observe("sweep", Lease{NodeId{}, 2, 100});
+  EXPECT_FALSE(fence.admit("sweep", 1, node_of(1)).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 3, node_of(1)).admitted);
+}
+
 // Concurrent senders with mixed epochs: the floor only rises, it ends at the
 // highest epoch sent, and every refusal names a floor above its epoch.
 TEST(LeaseFence, ConcurrentActionsNeverLowerTheFloor) {
