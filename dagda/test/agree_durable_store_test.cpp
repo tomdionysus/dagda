@@ -518,6 +518,27 @@ TEST(AgreeDurableStore, PagesASlotInTheOrderOfItsNames) {
   EXPECT_EQ(page(std::nullopt, {.names = 9, .value_bytes = 10, .values = false}), "abcde");
 }
 
+// What a recovering node asks its peers for: a name left out is a vote forgotten.
+TEST(AgreeDurableStore, ListsEveryNameWithAnyStateThoughItHoldsNoValue) {
+  Rig rig;
+  rig.open();
+  AcceptorState promised;
+  promised.promised = ballot(5);
+  auto removed = whole(3, {});
+  removed.value.reset();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"held", whole(2, Bytes(100, 1))}, {"promised", promised}, {"removed", removed}})).kept);
+  for (const bool reopened : {false, true}) {
+    SCOPED_TRACE(reopened ? "reopened" : "as kept");
+    if (reopened) rig.crash_and_open(false);
+    const auto all = rig.load(*rig.store, 0, {}, true, false);
+    ASSERT_EQ(all.names, (std::vector<Name>{name_of("held"), name_of("promised"), name_of("removed")}));
+    EXPECT_TRUE(all.states.at(0).has_value);
+    EXPECT_FALSE(all.states.at(0).value) << "values were not asked for";
+    EXPECT_EQ(all.states.at(1), promised);
+    EXPECT_EQ(all.states.at(2), removed);
+  }
+}
+
 TEST(AgreeDurableStore, AValueThatWillNotReadBackIsNeverCalledAbsent) {
   Rig rig;
   rig.options.segment_bytes = 1 << 20;
