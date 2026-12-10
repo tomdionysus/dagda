@@ -23,16 +23,23 @@ test alone, repeated, with the store's log) before anything is staged; no rerun 
 at fault, it is 0.8.4 with a test that fails without the fix, and the tag stays where it is; if only the test is, tell
 the coordinator before choosing. Log: neptune `/root/deb083/deb.log`. Ilmarinen and the coordinator are told (Mimir,
 Ath and Lir wait on the debs; Lir builds 0.8.3 from source).
-The hunt: worktree `build/wt-hunt` (branch `feature/heal-retry`, off the 0.8.3 tag) holds probes and the test
-`SimStore.HuntShortSplits` (60 splits of 4 s), uncommitted and not to keep; copies wait on saturn as
-`/root/hunt-exchange.cpp` and `/root/hunt-sim_store_test.cpp`, now in `/root/dagda-083` there (building, then running;
-`hunt-build.log`, `hunt.log`, `hunt.done`). The files they replaced are `/root/pre-hunt-*.cpp`: put them back after.
-Suspects, none shown yet, all in `heads/exchange.cpp`: (a) a failed run is retried once per burst and both nodes retry
-together, so a second failure waits out 30 s or more; (b) a head whose certificate is not accepted is ignored for 30 s
-(`_unacceptable_until`); (c) a head whose merge cannot read a tree node is set aside until membership changes; (d) the
-world falling behind real time in the test; (e) Dannan 0.14.1's `TimeWait` ends by real time on the simulation's clocks
-(fixed in b6377f0, for 0.15.0; Dannan and the coordinator). It looks again about every 5 ms of real time and this test
-keeps the world level with real time, so 15 s from it is unlikely (read, not tested). Passing runs take 240 or 243 s, the failed one 258 s.
+**Reproduced (2026-12-10, saturn):** `SimStore.HuntShortSplits` (a split held 4 s, many worlds) fails about one trial in
+twenty (31 and 37 of 41, then 27 of 28). In all three one node's repair run, begun before the split, was still going:
+in the trial logged call by call and read by stack (27), maintenance waited in `push_history_to_peer` for a
+`put_history_entry` (784) sent just before the split, which never had an outcome. That call has the 5 minute call
+deadline and Dannan's `CallWatch` no-progress of `survey_call` (2.5 s); the watch did not end it, 13 s on.
+No 784 was ended by the watch in any logged trial. While maintenance is held the node takes the other's merged head
+(it answers yes) but its current view (`Space::current`) never moves, so it reads its own old value.
+**Not yet known:** whether only the simulation ignores the watch (then the product is sound and the fixture is at
+fault) or Dannan's own client loses it too (`Watchdog` is armed only once the call is placed on a session, so a call
+still waiting to be placed has only its deadline). Read Dannan's simulated transport first, at 0.14.1.
+Separately, not the cause but seen in most trials: a peer that missed an ask in the split stays set aside for
+`dead_after` (30 s) after the heal (`_stalled_until`, `exchange.cpp:340`, `:568`), so the first push after a heal is
+refused here without asking it, and the run fails ("metadata accepted-head replication incomplete"). The pull and the
+settled retry carry convergence. Decide whether an answer from the peer should clear the mark.
+The hunt: worktree `build/wt-hunt` (branch `feature/heal-retry`, off the 0.8.3 tag) holds the probes and the test,
+uncommitted and not to keep; the same two files are in saturn `/root/dagda-083`, with the logs `hunt1.log` (first run),
+`hunt.err` (the calls) and `hunt.log` (the stacks). The files they replaced are `/root/pre-hunt-*.cpp`: put them back after.
 Once it passes for a known reason: build the debs again (`build/deb-in-trixie.sh`), check the log (suite counts,
 "lintian clean", "installed"), `release.sh -n`, stage in tomcully-apt/incoming with sha256s, flag the maintainer
 (AskUserQuestion) to sign and upload it and 0.8.2, and send the coordinator the sha256s with
