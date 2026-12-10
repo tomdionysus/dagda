@@ -80,6 +80,12 @@ Added:
 
 Fixed:
 
+- **A claim's record no longer grows with the space's authors.** Releasing an object's claims copied the head's whole
+  clock into its record. Past 682 authors the record did not fit, and since the release was journalled first, the node
+  refused to open its store afterwards. A record now names only the origins whose claims were released, and no change is
+  journalled that cannot be applied. A store stopped by such a frame opens with this version.
+- **A delete works whatever the length of the clock.** Other nodes refused a delete whose clock named more than 4,096
+  authors. They now read any clock a head can carry (65,536).
 - **What is owed to a member away past Dannan's horizon stays owed.** The pass that pays owed copies worked out who
   was owed from the nodes it knew, and Dannan forgets a node away for `forget_after` (30 days). A debt to such a
   member was found paid and forgotten, DATA and CONTROL, and the member was never given the copies when it returned.
