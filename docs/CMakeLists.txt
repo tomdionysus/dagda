@@ -13,6 +13,7 @@
 find_package(Doxygen 1.9 REQUIRED)
 
 set(DAGDA_DOC_HEADERS
+  agree/durable_store.h
   context.h
   contract/in_flight.h
   heads/caught_up.h
@@ -27,6 +28,7 @@ set(DAGDA_DOC_HEADERS
   lease/lease.h
   lease/lease_space.h
   ledger/owed_copies.h
+  ledger/retention.h
   node.h
   store/availability.h
   store/control_objects.h
@@ -34,6 +36,7 @@ set(DAGDA_DOC_HEADERS
   store/distributed_store.h
   store/durability_ticket.h
   store/local_store.h
+  store/messages.h
   store/object_id.h
   store/peer_call.h
   store/remove.h
@@ -48,6 +51,7 @@ set(DAGDA_DOC_GUIDES
   guide/objects.md
   guide/registers.md
   guide/leases.md
+  guide/agreement.md
   guide/restore.md
   guide/simulation.md
   guide/caught-up.md
