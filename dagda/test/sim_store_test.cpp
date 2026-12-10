@@ -437,8 +437,8 @@ INSTANTIATE_TEST_SUITE_P(SimStore, AHealConverges,
                          testing::Values(SplitMoment{true, 100}, SplitMoment{true, 500}, SplitMoment{true, 1500}, SplitMoment{true, 6000},
                                          SplitMoment{false, 100}, SplitMoment{false, 500}, SplitMoment{false, 1500}, SplitMoment{false, 3000},
                                          SplitMoment{false, 6000}),
-                         [](const auto& info) {
-                           return std::string(info.param.founded_before ? "FoundedBefore" : "FoundedDuring") + "Held" + std::to_string(info.param.held_ms) +
+                         [](const auto& tested) {
+                           return std::string(tested.param.founded_before ? "FoundedBefore" : "FoundedDuring") + "Held" + std::to_string(tested.param.held_ms) +
                                   "ms";
                          });
 
