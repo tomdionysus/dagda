@@ -99,6 +99,9 @@ release, clang, TSan) is not run yet.
 | The fix without the round's `PeersPassedOver` | `TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff` fails: not within 15 s |
 | The fix | all 36 pass: the nine split moments, the stop, the collector cases, every `HeadsReconcile` case |
 
+Time of the world from the heal to agreement, with the fix, one run each (the bound is 15 s): a space founded before the split 0.4 to 5.5 s; founded
+during it 0.25 to 0.31 s; the second-level test 5.2 s.
+
 `TwoNodesThatMeet...` was wrong twice before it showed anything. It split the nodes a second time without a heal, and a partition adds to
 the last, so all three were alone. Then it passed with the part left out, because the fixture calls a node dead after 2 s and a dead node
 is asked nothing: it now keeps a deployed node's 30 s.

@@ -392,6 +392,7 @@ bool agree_by_maintenance(World& world, test::SimStore& stores, const std::vecto
     if (world.now_ms() - began > 15000) return false;
     test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
   }
+  testing::Test::RecordProperty("agreed_after_ms", static_cast<int>(world.now_ms() - began));
   return true;
 }
 
