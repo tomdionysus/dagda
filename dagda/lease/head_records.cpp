@@ -76,14 +76,22 @@ std::optional<Lease> HeadLeaseRecords::read(const std::string& scope, const std:
   const auto view = space->current();
   if (!view || !view->state) return std::nullopt;
   const auto key = record_name(scope, name);
-  const auto* entry = LeaseSpace::head_of(view->state).table.find(key);
-  if (!entry) return std::nullopt;
-  auto lease = standing_lease(*entry);
+  auto lease = LeaseSpace::standing(LeaseSpace::head_of(view->state), key);
   if (lease) {
     Lock lock(_shared->mutex);
     if (const auto found = _shared->unconfirmed.find(key); found != _shared->unconfirmed.end() && found->second == lease->holder) return std::nullopt;
   }
   return lease;
+}
+
+uint64_t HeadLeaseRecords::passed(const std::string& scope, const std::string& name) const {
+  if (!valid_scope(scope)) return 0;
+  auto* space = _shared->spaces.find(_shared->spaces.id_of(space_name()));
+  if (!space) return 0;
+  const auto view = space->current();
+  if (!view || !view->state) return 0;
+  const auto* entry = LeaseSpace::head_of(view->state).table.find(record_name(scope, name));
+  return entry ? entry->passed : 0;
 }
 
 LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& key, const Lease& proposed) {
@@ -98,11 +106,11 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     try {
       const auto known = space.converged();
       if (known.state)
-        if (const auto* there = LeaseSpace::head_of(known.state).table.find(key))
-          if (const auto current = standing_lease(*there); current && current->holder != proposed.holder && current->epoch >= proposed.epoch) {
-            out.standing = current;
-            return out;
-          }
+        if (const auto current = LeaseSpace::standing(LeaseSpace::head_of(known.state), key);
+            current && !released(*current) && current->holder != proposed.holder && current->epoch >= proposed.epoch) {
+          out.standing = current;
+          return out;
+        }
     } catch (const std::exception&) {
       // No converged view to check against: the join below folds with what this node holds.
     }
@@ -110,7 +118,7 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     try {
       try {
         // The lease space's spec asks for a majority: this returns once one holds the commit.
-        (void)space.mutate_delta(LeaseSpace::join(LeaseEntry{key, proposed, 0}, joined));
+        (void)space.mutate_delta(LeaseSpace::join(key, proposed, joined));
       } catch (const JoinChangesNothing&) {
         // The record already stands at or above the proposal: nothing committed. The head that
         // holds it is confirmed instead, so a claim of this node's that fell short of a majority
@@ -130,15 +138,16 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     // The record as it stands: what this node's head holds after the join, folded with the
     // newest head known, which may carry a peer's claim the order prefers. The converged view
     // can lag this node's own commit, so the two are joined.
-    std::optional<LeaseEntry> standing = joined->entry;
+    if (joined->head) out.standing = LeaseSpace::standing(*joined->head, key);
     try {
       const auto view = space.converged();
-      if (view.state)
-        if (const auto* there = LeaseSpace::head_of(view.state).table.find(key)) standing = standing ? LeaseTable::merge(*standing, *there) : *there;
+      if (view.state) {
+        const auto& newest = LeaseSpace::head_of(view.state);
+        out.standing = joined->head ? LeaseSpace::standing(*joined->head, newest, key) : LeaseSpace::standing(newest, key);
+      }
     } catch (const std::exception&) {
       // What this node committed still stands; the fold is the next read's.
     }
-    if (standing) out.standing = standing_lease(*standing);
   } catch (const std::exception& error) {
     out.failure = error.what();
   }

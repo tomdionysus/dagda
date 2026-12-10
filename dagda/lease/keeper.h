@@ -125,6 +125,14 @@ class LeaseRecords {
   /// The record as this node holds it now; empty for none. Waits on nothing;
   /// thread-safe.
   virtual std::optional<Lease> read(const std::string& scope, const std::string& name) const = 0;
+  /// An epoch at or past the record's that a side of a split may have granted the name and let go,
+  /// so a receiver there may refuse the holder; zero for none. The holder's next acquire() takes
+  /// its own lease again past it. Waits on nothing; thread-safe.
+  virtual uint64_t passed(const std::string& scope, const std::string& name) const {
+    (void)scope;
+    (void)name;
+    return 0;
+  }
   /// Joins `proposed` into the record, written as the space writes, and
   /// completes on `executor` (never inline) by `deadline`. Thread-safe.
   virtual void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline,
@@ -184,6 +192,10 @@ class LeaseKeeper {
   const LeaseOptions& options() const noexcept { return _options; }
 
  private:
+  // This node's own lease, marked as passed on the other side of a split (LeaseRecords::passed): a
+  // claim past the mark, in place of `decision`. Any other decision stands.
+  Decision past_the_mark(const LeaseRecords& records, const std::string& scope, const std::string& name, const std::optional<Lease>& current,
+                         Decision decision) const;
   Decision takeable(const std::string& name, const std::optional<Lease>& current, size_t rank, std::string why);
   // Joins a decision's claim, or answers why none was made.
   void claim(LeaseRecords& records, const std::string& scope, const std::string& name, const std::optional<Lease>& current, Decision decision,
