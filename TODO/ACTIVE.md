@@ -22,6 +22,13 @@ heal. 1243 passed, that one failed, no debs. It had passed in the gate on saturn
 test alone, repeated, with the store's log) before anything is staged; no rerun until it happens to pass. If the fix is
 at fault, it is a new patch, and the tag stays where it is. Log: neptune `/root/deb083/deb.log`. Ilmarinen is told;
 tell the coordinator (Mimir, Ath and Lir wait on the debs; Lir builds 0.8.3 from source).
+The hunt: worktree `build/wt-hunt` (branch `feature/heal-retry`, off the 0.8.3 tag) holds probes and the test
+`SimStore.HuntShortSplits` (60 splits of 4 s), uncommitted and not to keep; copies wait on saturn as
+`/root/hunt-exchange.cpp` and `/root/hunt-sim_store_test.cpp`, to go into `/root/dagda-083` once its suite ends.
+Suspects, none shown yet, all in `heads/exchange.cpp`: (a) a failed run is retried once per burst and both nodes retry
+together, so a second failure waits out 30 s or more; (b) a head whose certificate is not accepted is ignored for 30 s
+(`_unacceptable_until`); (c) a head whose merge cannot read a tree node is set aside until membership changes; (d) the
+world falling behind real time in the test. Passing runs take 240 or 243 s, the failed one 258 s.
 Once it passes for a known reason: build the debs again (`build/deb-in-trixie.sh`), check the log (suite counts,
 "lintian clean", "installed"), `release.sh -n`, stage in tomcully-apt/incoming with sha256s, flag the maintainer
 (AskUserQuestion) to sign and upload it and 0.8.2, and send the coordinator the sha256s with
@@ -51,6 +58,13 @@ before the figures). Squash the WIP commit before the merge.
   a CONTROL object, claimed or not (`collector.cpp:346` needs an owner's control epoch). No test puts an unclaimed
   CONTROL object before that collector, and none shows that adopting a head leaves its tree nodes unclaimed: write both.
   A version that collects without a provider must make the missing claims good first, or not need them.
+  Promised to Ilmarinen: a test with a register space and a tree space on one node, no provider, the tree space's DATA
+  and CONTROL and their claims intact after collector passes. Its state was first made on 0.5.1 or later, so each space
+  has its own random author.
+- A node restored from an older backup may reissue a commit number it used after the backup, until it has read a newer
+  head. Hosts wait for a fresh `caught_up` in every space with `peers_compared` every other node (told to Ilmarinen).
+  To check, and answer before its rehearsal: can Dagda's own writes there (a merge's claims, `exchange.cpp:1130`; the
+  lease space) reuse a number first? Then a guide page on restoring a node.
 - A lone node is its own majority 30 s after its peers fall silent, so two can hold one lease: the roster is the
   active nodes. Same root as Ath's lone-node read, below; settle both there.
 
