@@ -18,6 +18,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 #include "dagda/heads/sealed_file.h"
 #include "dannan/contract/thread_safety.h"
@@ -544,7 +545,14 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     return out;
   }
 
+  // What abandon() goes back to: nothing before it is ever cut.
+  void mark_batch() {
+    _batch_bytes = head().bytes;
+    _batch_next = _next;
+  }
   void begin() {
+    // Before anything that can fail for want of room, and again once the head has moved.
+    mark_batch();
     if (head().bytes >= _options.segment_bytes) {
       const auto index = head_index() + 1;
       auto segment = make_segment(index);
@@ -552,19 +560,21 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       marker.head = index;
       write_marker(marker);
       _segments.emplace(index, std::move(segment));
+      mark_batch();
     }
-    _batch_bytes = head().bytes;
-    _batch_next = _next;
   }
   void end() {
     flush();
     head().file->sync().or_throw();
     _synced = _next - 1;
+    mark_batch();
   }
   // Nothing of the batch was said to be kept, so its bytes go and its sequences are used again.
   void abandon() {
     _buffer.clear();
     head().file->truncate(_batch_bytes).or_throw();
+    // So that no frame cut here can follow one written in its place.
+    head().file->sync().or_throw();
     head().bytes = _batch_bytes;
     _next = _batch_next;
   }
@@ -701,7 +711,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       for (auto& [key, entry] : at.names) set_entry(held, key, std::move(entry));
     }
     _figures.keeps += keeps;
-    ++_figures.syncs;
+    if (keeps > 0) ++_figures.syncs;
     count_files();
   }
   void count_files() DANNAN_REQUIRES(_mutex) {
@@ -857,7 +867,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       if (!_failed.load()) begin();
       while (pending) {
         auto& [slot, held, done] = *pending;
-        auto& out = answers.emplace_back(std::move(done), Kept{}).second;
+        auto& out = answers.emplace_back(std::exchange(done, nullptr), Kept{}).second;
         if (!_failed.load()) {
           try {
             if (auto changes = prepare(slot, held, stage, out)) {
