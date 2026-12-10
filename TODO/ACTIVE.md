@@ -35,6 +35,13 @@ Found so far (each needs a failing test, then the fix):
    here. To compare: each record carrying the dot of its commit, judged against the other head's clock.
 2. **A head's clock** (`heads/record.cpp:210`, `:222`): 65,536 authors, none ever removed (`ExternalIdentity` origins too),
    in every register space and the lease space; past it every commit fails. The audit's D4 fixed only where it fails.
+   New authors come from a new or wiped node, a replaced head set (`heads/replica.cpp:390`, `:409`), and every
+   `ExternalIdentity` origin a host picks. The first two are slow; a host that takes an origin per client is not bounded.
+3. **The claims ledger copies that clock into every object it releases** (`ledger/retention.cpp:170`): a claimed object's
+   `removed` side keeps 24 bytes per author for good, so the record of a shared object grows with the clock long before any
+   limit. The limit is 65,535 per object (`:73`), and the release is journalled before it is applied, so past it the replay
+   refuses the frame and the node may not start again. Read in the code, not run. Retiring authors from the clock must also
+   retire them here.
 Not a fault: `lease::EpochFence` is in memory and forgets the least recent name at its bound. But `fence()` admits anything
 where no record is known, so a dropped lease must still read as released at or above its epoch.
 The lease design and its first two tests (not yet run) are on `feature/lease-records`, worktree `build/wt-lease`:
@@ -53,7 +60,8 @@ and Dagda's log beside it; then the fix, and the coordinator told first if produ
 real node `dead_after` is 30 s too, and it also sets how long a peer is set aside and how long a new space waits to be founded.
 Lir is owed the answers: which limit a real node uses, and that the heal must end the wait (the bound is not to be stretched).
 
-Still to go through: the other fixed limits in `heads/`, `ledger/`, `store/` and `agree/`.
+Still to go through: the fixed limits in `store/`, `agree/`, `ledger/object_trie.cpp`, `ledger/trie_diff.cpp` and `node.cpp`
+(`heads/record.cpp`, `heads/register_map.cpp` and `ledger/retention.cpp` are read: the rest there bounds one message or one value).
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
 **1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
@@ -66,8 +74,8 @@ the watch, until Dannan's own lands in 0.15.0 (Dannan has the test and will say)
 0.8.3's fixture and pass on this one. The coordinator's condition 2, the history-push test by name, passes.
 **Short splits: done.** 60 of 60 converged (neptune), the slowest 3.8 s after the heal: one call lost in the split ran out its
 2.5 s watch and the next pass converged. Reported to the coordinator.
-**Still needed before the tag:** the gate, and Lir's heal test 10 of 10 on dd8c200 (Lir has it and runs next; a failing
-run's convergence at any time but just after 5 minutes means a second cause).
+**Still needed before the tag:** the slow heal in item 0 explained, the coordinator's gate, and the maintainer's word to start it.
+Lir's heal test passed 10 of 10 on dd8c200.
 **The gate** is local commit 0c41674 (the release commit bc5ca3e, then main's ed245c4 merged; not pushed). It is shipped to
 saturn, neptune and venus as `/root/gate-084/run.sh` (start detached, nice 19; `steps.log`, `check.log`, `release.log`,
 `done`), on Dannan 0.14.1 with the Macha fixtures (copied to venus). Not queued: wait for cores again when it is to run.
