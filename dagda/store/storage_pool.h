@@ -68,6 +68,9 @@ struct StoragePoolOptions {
   /// (StorageKey::derive_node_local), whatever the role, never the domain's.
   /// Required: a node without custody cannot run a pool.
   std::shared_ptr<const domain::StorageKey> ledger_key{};
+  /// An object larger than this is noted before it is kept (largest_object()): the node's
+  /// extent, which its peers expect of it already.
+  uint64_t expected_object_bytes = 16 * 1024 * 1024;
   /// What the service monitor counts as a slow device, set before any operation it
   /// could observe.
   DiskServiceThresholds service_thresholds{};
@@ -95,6 +98,13 @@ struct StoragePoolOptions {
 // cached and clean until a reboot, so no read in the same boot proves the disk
 // holds them, and a later incarnation's domain has no latch of its own.
 inline constexpr std::string_view durability_failures_name = "durability-failures";
+
+// <state>/largest-object: the largest object the pool may hold, when it is more than
+// StoragePoolOptions::expected_object_bytes, as a decimal number. Raised, to a power of
+// two, before such an object is kept, so it is written a few times in a node's life; it
+// never falls, which only has peers pull with less at once. An object it does not cover
+// (kept by an older release under a larger extent) raises it when it is read.
+inline constexpr std::string_view largest_object_name = "largest-object";
 
 // A backend's marker, `.macha.backend` in its root, mirrored under
 // <state>/backend-identities/<SHA-256 of the path>.id: "dagda-backend-v19
@@ -241,6 +251,10 @@ class StoragePool final : public contract::ObjectStore {
   /// The object's plaintext size on the first online backend holding it, from
   /// its index or its file's size, never a read; 0 when none holds it.
   uint64_t payload_size(const ObjectId& id) const;
+  /// The largest object the pool may hold, to a power of two, when one larger than
+  /// StoragePoolOptions::expected_object_bytes was ever kept; 0 otherwise. Kept in the
+  /// node's state, so it holds from the start. Waits on nothing.
+  uint64_t largest_object() const noexcept { return _largest_object.load(std::memory_order_relaxed); }
   /// Returns once the ticket's generation is durable. Throws
   /// StaleDurabilityTicket if it names another process, or a domain or
   /// incarnation no longer online; std::invalid_argument for an invalid one;
@@ -378,6 +392,9 @@ class StoragePool final : public contract::ObjectStore {
   void record_durability_failure(uint64_t domain, uint64_t durable) DANNAN_EXCLUDES(_domain_mutex);
   bool issued_past_failure(const DurabilityTicket& ticket) const DANNAN_EXCLUDES(_domain_mutex);
   void observe_get(size_t bytes, uint64_t elapsed_ms) const;
+  // Raises largest_object() to cover `bytes`, durably, before an object of them is kept or
+  // as one is read. Waits on the device only when it rises.
+  void note_object_size(uint64_t bytes) const DANNAN_EXCLUDES(_largest_mutex);
 
   // Fixed at construction.
   const std::filesystem::path _state;
@@ -394,6 +411,7 @@ class StoragePool final : public contract::ObjectStore {
   const size_t _pack_threshold;
   const size_t _pack_target_size;
   const uint64_t _ledger_cache_bytes;
+  const uint64_t _expected_object_bytes;
   mutable DiskServiceMonitor _service_monitor;
   // How many backends share the ledger cache: the configured count.
   std::atomic<size_t> _ledger_shares{1};
@@ -432,6 +450,10 @@ class StoragePool final : public contract::ObjectStore {
   // so each is made from the one before.
   mutable dannan::contract::IoMutex _union_mutex;
   mutable std::shared_ptr<const ledger::TrieUnion> _union DANNAN_GUARDED_BY(_union_mutex);
+  // Held across the write of a higher figure, so it is on disk before any put it covers
+  // goes on. Never held with another lock.
+  mutable dannan::contract::IoMutex _largest_mutex;
+  mutable std::atomic<uint64_t> _largest_object{0};
   mutable ClaimLocks _claim_locks;
 };
 

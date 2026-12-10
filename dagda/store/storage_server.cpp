@@ -110,6 +110,7 @@ void StorageServer::advertise() {
   StoreFigures figures;
   figures.used = _data.used();
   figures.backends_online = _data.online_backends();
+  figures.largest_object = std::max<uint64_t>(_options.extent_size, _data.largest_object());
   if (_cache) {
     const auto extent = static_cast<uint64_t>(_options.extent_size);
     const auto stats = _cache->stats();
