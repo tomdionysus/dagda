@@ -337,6 +337,12 @@ bool Exchange::stalled(const NodeId& peer) const {
   return false;
 }
 
+bool Exchange::stalled_since(const NodeId& peer, dannan::contract::TimePoint since) const {
+  Lock lock(_stalled_mutex);
+  const auto found = _stalled_until.find(peer);
+  return found != _stalled_until.end() && found->second >= since + _options.dead_after;
+}
+
 bool Exchange::set_aside(const NodeId& peer) const {
   // A majority offer asks every active peer, marked or not: the offers run at once, each within
   // majority_offer_call, so a peer still stalled costs that bound at most, and one back from a cut
@@ -367,7 +373,8 @@ Message Exchange::commit_call(const Peer& owner, message::MessageType type, Byte
 
 // ---- History ----------------------------------------------------------------
 
-std::vector<Exchange::Peer> Exchange::history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound) {
+std::vector<Exchange::Peer> Exchange::history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound,
+                                                      PeersPassedOver& missed) {
   std::vector<std::pair<Peer, PendingCall>> asked;
   for (const auto& owner : sources) {
     if (owner.id == self()) continue;
@@ -382,7 +389,9 @@ std::vector<Exchange::Peer> Exchange::history_holders(const std::vector<Peer>& s
   std::vector<Peer> holders;
   for (auto& [owner, pending] : asked) {
     try {
-      if (reply_of(wait_call(pending)).type == _options.numbers.history_entry_reply) holders.push_back(owner);
+      auto outcome = wait_call(pending);
+      if (!outcome.reply) missed.insert(owner.id);
+      if (reply_of(std::move(outcome)).type == _options.numbers.history_entry_reply) holders.push_back(owner);
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -894,24 +903,22 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
 std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
-                                                                                     std::optional<std::chrono::milliseconds> bound) {
+                                                                                     std::chrono::milliseconds bound, PeersPassedOver& missed) {
   std::vector<std::pair<Peer, Acceptance>> out;
   const auto take = [&](const Peer& owner, CallOutcome outcome) {
     const auto reply = reply_of(std::move(outcome));
     if (reply.type != _options.numbers.heads_reply) return;
     for (auto& head : decode_acceptance_set(reply.payload)) out.emplace_back(owner, std::move(head));
   };
-  // Bounded: every peer asked at once, each given `bound`, so a peer cut off costs the survey that
-  // long at most rather than the call deadline each, one after another.
+  // Every peer asked at once, each given `bound`, so a peer cut off costs the survey that long at
+  // most, and nothing once it has missed an ask.
   std::vector<std::pair<Peer, PendingCall>> asked;
   for (const auto& owner : nodes) {
     try {
       if (owner.id == self()) {
         for (auto& head : certificates()) out.emplace_back(owner, std::move(head));
-      } else if (bound) {
-        asked.emplace_back(owner, start_call(owner, _options.numbers.get_heads, addressed({}), frame, *bound, {}));
-      } else {
-        take(owner, call(owner, _options.numbers.get_heads, addressed({}), frame));
+      } else if (!missed.contains(owner.id)) {
+        asked.emplace_back(owner, start_call(owner, _options.numbers.get_heads, addressed({}), frame, bound, {}));
       }
     } catch (const MaintenanceStopping&) {
       throw;
@@ -921,7 +928,9 @@ std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_h
   }
   for (auto& [owner, pending] : asked) {
     try {
-      take(owner, wait_call(pending));
+      auto outcome = wait_call(pending);
+      if (!outcome.reply) missed.insert(owner.id);
+      take(owner, std::move(outcome));
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -944,15 +953,21 @@ bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, 
   return accept_commit_on(owner, acceptance, frame);
 }
 
-Record Exchange::read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause) {
-  if (nodes.empty()) throw HeadsNotReady("metadata replicas unavailable");
+Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round) {
+  if (given.empty()) throw HeadsNotReady("metadata replicas unavailable");
+  PeersPassedOver own;
+  auto& missed = round ? *round : own;
 
   struct ObservedHead {
     std::vector<Acceptance> certificates;
     std::vector<Peer> owners;
   };
   std::map<Hash256, ObservedHead> observed;
-  for (auto& [owner, acceptance] : discover_accepted_heads(nodes, frame, _options.survey_call)) {
+  auto surveyed = discover_accepted_heads(given, frame, _options.survey_call, missed);
+  // What follows asks only those that answered: a peer cut off is neither a witness nor a replica.
+  auto nodes = given;
+  std::erase_if(nodes, [&](const Peer& peer) { return missed.contains(peer.id); });
+  for (auto& [owner, acceptance] : surveyed) {
     auto& head = observed[acceptance.hash];
     if (std::none_of(head.owners.begin(), head.owners.end(), [&](const Peer& value) { return value.id == owner.id; })) head.owners.push_back(owner);
     if (std::find(head.certificates.begin(), head.certificates.end(), acceptance) == head.certificates.end())
@@ -983,7 +998,7 @@ Record Exchange::read_group(const std::vector<Peer>& nodes, FrameType frame, con
     // survey_call, and imported only from those that answered: a witness cut off holds the
     // survey (and the mutation lock maintenance holds over it) that long once, not the call
     // deadline each (the maintainer, 2026-12-02).
-    if (!imported) history_sources = history_holders(history_sources, hash, frame, _options.survey_call);
+    if (!imported) history_sources = history_holders(history_sources, hash, frame, _options.survey_call, missed);
     for (const auto& owner : history_sources) {
       if (owner.id == self()) continue;
       imported = import_history_from_peer(owner, hash, frame, pause, _options.survey_call) || imported;
@@ -1056,8 +1071,8 @@ Record Exchange::read_group(const std::vector<Peer>& nodes, FrameType frame, con
     // set aside and the loop goes on with the rest. An accepted merge drops its parents from
     // the head set, so the loop folds what remains into it.
     const auto aside = [&](std::string_view reason) {
-      const auto own = _space->own_head({heads[0], heads[1]});
-      if (_space->set_aside(own.hash == heads[0].hash ? heads[1] : heads[0], reason)) _heads_set_aside.fetch_add(1, std::memory_order_relaxed);
+      const auto kept = _space->own_head({heads[0], heads[1]});
+      if (_space->set_aside(kept.hash == heads[0].hash ? heads[1] : heads[0], reason)) _heads_set_aside.fetch_add(1, std::memory_order_relaxed);
     };
     try {
       reconcile(nodes, heads[0], heads[1], frame, pause, heads.size() - 1);
@@ -1126,26 +1141,20 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   // the merged clock does not carry (R3), so every reconciler still mints the same commit and
   // no earlier release here can void the claim; the head that carries this node's next
   // mutation covers it.
+  std::optional<OwedClaims> claimed;
   if (_space->_services.claims) {
     const auto dot = local.reserve_mutation_dot(_space->_services.self, merged_fields.clock);
     Introduced introduced;
     introduced.data = result.claims.data;
     introduced.control = result.claims.control;
-    const auto claims = _space->claim(dot, left_fields, merged_fields, introduced, *reader, pause);
-    // A merge is made off every caller's path, so the peers' share is done here too, before
-    // the merge is offered to them.
-    if (_services.claims) {
-      try {
-        _services.claims->retain_on_peers(dot, claims);
-      } catch (const MaintenanceStopping&) {
-        throw;
-      } catch (const std::exception& error) {
-        _logger.debug("metadata merge claims on peers deferred: " + std::string(error.what()));
-      }
-    }
+    claimed = OwedClaims{dot, _space->claim(dot, left_fields, merged_fields, introduced, *reader, pause)};
   }
   const auto retention_ms = stage_ms();
   (void)publish_commit(nodes, reconciliation, delta, frame, pause);
+  // The peers' share is the replicator's, as a mutation's is: it waits on each peer for as long as
+  // one may take to claim, and this holds the space's locks (a peer cut off in the middle of a merge
+  // held them 30 s).
+  if (claimed) _space->owe_claims(std::move(*claimed));
   const auto publish_ms = stage_ms();
 
   _reconciliations.fetch_add(1, std::memory_order_relaxed);
@@ -1181,12 +1190,13 @@ Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std:
       continue;
     }
     try {
-      pending.push_back({start_call(owner, _options.numbers.get_committed, addressed({}), FrameType::control, _options.call_deadline), false});
+      pending.push_back({start_call(owner, _options.numbers.get_committed, addressed({}), FrameType::control, _options.survey_call), false});
     } catch (const std::exception&) {
       ++failed;
     }
   }
-  // Each call completes by its deadline, so this does too.
+  // Each call completes within survey_call, so this does too: a peer that does not answer leaves
+  // the survey incomplete, and the joiner asks again at its next run.
   for (auto& item : pending) {
     try {
       const auto reply = reply_of(wait_call(item.call));
@@ -1206,7 +1216,9 @@ Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std:
   return survey;
 }
 
-Record Exchange::discover_or_form(const TreePause& pause) {
+Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round) {
+  PeersPassedOver own;
+  auto& missed = round ? *round : own;
   const auto active = _context.nodes().active();
   if (_options.joiner && active.size() == 1) throw HeadsNotReady("metadata replica set forming: waiting for bootstrap peer");
 
@@ -1214,16 +1226,17 @@ Record Exchange::discover_or_form(const TreePause& pause) {
   // asks each peer for founding_survey_call at most: a peer cut off by a split stays active
   // until dead_after, and the first commit into a new space must not wait it out. It may found
   // without a slow peer's answer because every founder builds the one founding commit, so the
-  // two converge (R3); a joiner waits for its complete survey below, which keeps it from forming
-  // a space that exists elsewhere.
-  const auto bound = _options.joiner ? std::nullopt : std::optional<std::chrono::milliseconds>(_options.founding_survey_call);
-  for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control, bound))
-    if (acceptance.generation > 1) return read_group(active, FrameType::control, pause);
+  // two converge (R3); a joiner needs every peer's answer, and is not ready without one, which
+  // keeps it from forming a space that exists elsewhere.
+  const auto bound = _options.joiner ? _options.survey_call : _options.founding_survey_call;
+  for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control, bound, missed))
+    if (acceptance.generation > 1) return read_group(active, FrameType::control, pause, &missed);
 
   if (_options.joiner) {
-    const auto survey = recover_from_committed_checkpoints(active);
+    const bool unanswered = std::any_of(active.begin(), active.end(), [&](const Peer& peer) { return missed.contains(peer.id); });
+    const auto survey = unanswered ? RecoverySurvey{} : recover_from_committed_checkpoints(active);
     if (!survey.complete) throw HeadsNotReady("metadata replica set forming: waiting for bootstrap checkpoint survey");
-    if (survey.durable_history) return read_group(active, FrameType::control, pause);
+    if (survey.durable_history) return read_group(active, FrameType::control, pause, &missed);
   }
 
   const auto& founding = _space->spec().founding;
@@ -1432,6 +1445,11 @@ void Exchange::enter(const dannan::sched::WorkContext& work, dannan::sched::Wait
   if (_services.guard) (void)_services.guard->enter(work, declared, operation);
 }
 
+void Exchange::repair_once(const TreePause& pause) {
+  PeersPassedOver missed;
+  repair_round(pause, missed);
+}
+
 void Exchange::repair_once(const dannan::sched::WorkContext& work, const TreePause& pause) {
   enter(work, repair_waits, "heads::Exchange::repair_once");
   repair_once(pause);
@@ -1447,7 +1465,7 @@ void Exchange::truncate_history(const dannan::sched::WorkContext& work) {
   truncate_history();
 }
 
-void Exchange::repair_once(const TreePause& pause) {
+void Exchange::repair_round(const TreePause& pause, PeersPassedOver& missed) {
   std::vector<Peer> active;
   Record record;
   std::optional<Acceptance> acceptance;
@@ -1458,9 +1476,9 @@ void Exchange::repair_once(const TreePause& pause) {
     active = _context.nodes().active();
     if (active.empty()) throw HeadsNotReady("metadata replicas unavailable");
     if (_space->replica().committed().generation <= 1) {
-      record = discover_or_form(pause);
+      record = discover_or_form(pause, &missed);
     } else {
-      record = _space->maybe_reconfigure(read_group(active, FrameType::speculative, pause));
+      record = _space->maybe_reconfigure(read_group(active, FrameType::speculative, pause, &missed));
     }
     acceptance = _space->replica().acceptance(record.hash);
     if (!acceptance) throw HeadsNotReady("selected metadata head has no acceptance certificate");
@@ -1469,13 +1487,14 @@ void Exchange::repair_once(const TreePause& pause) {
   // Convergence is replication, not head replacement: every active node is offered the head
   // and its proof; a node on another branch keeps it as a second head to reconcile. Runs
   // without the mutation lock. A node known only through gossip cannot be offered anything
-  // from here and does not hold convergence back.
+  // from here and does not hold convergence back. One that left an ask of this round unanswered is
+  // not waited for again: it is as one that did not take the head.
   const auto selected_generation = record.generation;
   bool incomplete = false;
   uint64_t holders = 0;
   for (const auto& owner : active) {
     if (pause) pause();
-    if (replicate_accepted_head(owner, record, *acceptance, FrameType::speculative, pause))
+    if (!missed.contains(owner.id) && replicate_accepted_head(owner, record, *acceptance, FrameType::speculative, pause))
       ++holders;
     else if (_context.nodes().directly_reachable(owner.id))
       incomplete = true;
@@ -1549,7 +1568,7 @@ void Exchange::enter_stage(std::string_view stage) const {
   if (_options.stage) _options.stage(stage);
 }
 
-RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced) {
+RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedOver* round) {
   RepairTurn turn;
   const auto now = _time.now();
   if (absorb_events()) _last_event = now;
@@ -1644,9 +1663,19 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced) {
     else
       _logger.debug("metadata repair deferred; continuing non-destructive maintenance" + (why.empty() ? std::string() : ": " + why));
   };
+  PeersPassedOver own;
+  auto& missed = round ? *round : own;
+  // A peer a commit call or a push of this run set aside, the round's later turns pass over too.
+  const auto began = _time.now();
+  const auto pass_over_stalled = [&] {
+    for (const auto& peer : _last_active)
+      if (stalled_since(peer, began)) missed.insert(peer);
+  };
   try {
     enter_stage("metadata-repair-begin");
-    repair_once(dannan::sched::WorkContext(FrameType::speculative, {}, nullptr, "heads::metadata-repair"), pause);
+    enter(dannan::sched::WorkContext(FrameType::speculative, {}, nullptr, "heads::metadata-repair"), repair_waits, "heads::Exchange::repair_turn");
+    repair_round(pause, missed);
+    pass_over_stalled();
     note_validation(true);
     turn.dirty = _demand.complete(*run);
     turn.ran = true;
@@ -1655,6 +1684,7 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced) {
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
+    pass_over_stalled();
     deferred(error.what(), error.what());
   } catch (...) {
     // Macha's catch of anything else (maintenance.cpp:517-531 at 98b816d): no reason to give.

@@ -170,6 +170,20 @@ of a client's connection rather than a node's absence (Lir's client ids and will
   and then the window; a window below `dead_after` adds nothing.
 
 Each is a majority commit, as `acquire` is: a lease is taken, released or taken over only where a
-majority of the active nodes holds the record. A hosted system that must serve both sides of a
-split keeps that state in a register instead, which either side may write and the heal merges by
-(stamp, node id) (see @ref registers "Registers").
+majority of the active nodes holds the record. *Active* is as each node sees it: a node that has
+heard nothing from its peers for Dannan's `dead_after` (30 s by default) counts only the nodes it
+still hears. So the majority refuses a minority side at the start of a split, and not for long: a
+node cut off alone is then a majority of one, and may take a lease whose holder has been absent for
+the window. Until the heal, both sides can hold one name, which is the case the epoch and its fence
+are for.
+
+State both sides of a split must be able to write goes in a register instead, and the heal merges it
+by (stamp, node id) (see @ref registers "Registers").
+
+## A fault: a lease's record never leaves
+
+In this release the record of every name ever leased stays in the cluster's one lease table, after a
+release too, and the table holds 65,536 names. Past that every lease commit fails, on every node. It is
+a fault of Dagda's and is being removed: a later release drops the record when the lease is released.
+Until then, lease names from a small fixed set, such as one a shard or a device, and not one for each
+client or message. A hosted system need not design round it for the long term.

@@ -576,6 +576,7 @@ class DistributedStore final : public ControlObjectSource {
   void begin_stop() noexcept {
     _stopping.store(true, std::memory_order_release);
     _calls.stop();
+    _control_fetch.begin_stop();
   }
 
   /// Writes. The blocking forms throw std::runtime_error for bytes that are

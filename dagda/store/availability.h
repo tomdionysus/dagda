@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/contract/in_flight.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/ledger/availability.h"
 #include "dannan/context.h"
@@ -27,95 +28,110 @@
 
 namespace dagda::store {
 
-// What the survey runs with: Macha's figures (availability_service.hpp).
+/// What the survey runs with: Macha's figures (availability_service.hpp).
 struct AvailabilityOptions {
-  // Each question to a peer's trie: a presence probe in Macha's port (its
-  // call_deadline.hpp, the maintainer 2026-11-11), waited on synchronously, so it ends sooner
-  // when it moves no byte for call_no_progress (control_no_progress_deadline).
+  /// Each question to a peer's trie: a presence probe in Macha's port (its
+  /// call_deadline.hpp, the maintainer 2026-11-11), waited on synchronously, so it ends sooner
+  /// when it moves no byte for call_no_progress (control_no_progress_deadline).
   std::chrono::milliseconds call{std::chrono::minutes(2)};
+  /// How long such a question may go without moving a byte before it ends.
   std::chrono::milliseconds call_no_progress{30000};
-  // A survey reads the whole referenced set, so the next waits this many
-  // times the last one's cost: a twentieth of the node's time.
+  /// A survey reads the whole referenced set, so the next waits this many
+  /// times the last one's cost: a twentieth of the node's time.
   unsigned share = 20;
-  // While a disk is being seeded the holdings cannot be named: looked at
-  // again this often.
+  /// While a disk is being seeded the holdings cannot be named: looked at
+  /// again this often.
   std::chrono::milliseconds seed_retry{5000};
-  // A peer that could not answer is asked again after this, doubling to the
-  // ceiling; an answer clears it.
+  /// A peer that could not answer is asked again after this, doubling to the
+  /// ceiling; an answer clears it.
   std::chrono::milliseconds retry_floor{1000};
+  /// The longest wait between two questions to a peer that does not answer.
   std::chrono::milliseconds retry_ceiling{300000};
-  // Each peer's trie diff: the prefixes one may make this node ask before it counts as unable to
-  // answer (a peer's counts steer the descent, so they are bounded).
+  /// Each peer's trie diff: the prefixes one may make this node ask before it counts as unable to
+  /// answer (a peer's counts steer the descent, so they are bounded).
   ledger::TrieDiffOptions diff{};
-  // The clock the survey's pacing and retries run on (a survey's cost is always
-  // real time, as Macha's is). None: the node's. An owner's pass on its own clock
-  // gives it, as Macha's refresh takes its pass's now.
+  /// The clock the survey's pacing and retries run on (a survey's cost is always
+  /// real time, as Macha's is). None: the node's. An owner's pass on its own clock
+  /// gives it, as Macha's refresh takes its pass's now.
   const dannan::contract::TimeSource* time = nullptr;
 };
 
+/// What a pass throws once its owner stops.
 using ledger::MaintenanceStopping;
 
-// One survey's result: immutable once published.
+/// One survey's result: immutable once published.
 struct AvailabilitySnapshot {
-  // The inventory's generation it was made against.
+  /// The inventory's generation it was made against.
   uint64_t generation = 0;
+  /// When it ended, on the node's wall clock.
   uint64_t surveyed_unix_ms = 0;
+  /// What is missing here, and what each peer lacks and holds.
   ledger::AvailabilitySurvey survey;
 };
 
-// The availability survey (requirement L8; Macha's service/availability_
-// service.cpp, its path table left to Macha): what is referenced, as the
-// inventory the collector built from the owner's ReachabilityProvider says,
-// joined against this node's held trie for what it lacks (missing_here), and
-// diffed against each extent-hosting peer's held trie over the network for
-// what each peer lacks (peer_lacks) and what no reachable node holds
-// (unavailable). Each diff runs its rounds against the one snapshot its root
-// question pinned on the peer (the storage server answers them). Repair
-// works from these lists: it never walks the store or probes a peer.
-//
-// Peers are asked again when the membership changed, a hosting peer joined
-// or left, a peer's storage shrank, or after a backoff when one could not
-// answer. What the inventory or this node's holdings changed, or a peer's
-// storage growing while something is missing, waits for the duty share. A
-// gain alone asks nobody: what this node gained was already available.
-// Nothing is surveyed while a disk is being seeded or before the first
-// inventory.
-//
-// refresh() has one owner (the node's maintenance); every reader is
-// thread-safe and waits on nothing.
+/// The availability survey (requirement L8; Macha's service/availability_
+/// service.cpp, its path table left to Macha): what is referenced, as the
+/// inventory the collector built from the owner's ReachabilityProvider says,
+/// joined against this node's held trie for what it lacks (missing_here), and
+/// diffed against each extent-hosting peer's held trie over the network for
+/// what each peer lacks (peer_lacks) and what no reachable node holds
+/// (unavailable). Each diff runs its rounds against the one snapshot its root
+/// question pinned on the peer (the storage server answers them). Repair
+/// works from these lists: it never walks the store or probes a peer.
+///
+/// Peers are asked again when the membership changed, a hosting peer joined
+/// or left, a peer's storage shrank, or after a backoff when one could not
+/// answer. What the inventory or this node's holdings changed, or a peer's
+/// storage growing while something is missing, waits for the duty share. A
+/// gain alone asks nobody: what this node gained was already available.
+/// Nothing is surveyed while a disk is being seeded or before the first
+/// inventory.
+///
+/// refresh() has one owner (the node's maintenance); every reader is
+/// thread-safe and waits on nothing.
 class AvailabilityService {
  public:
+  /// Object ids, sorted.
   using MissingHere = std::shared_ptr<const std::vector<ObjectId>>;
+  /// By peer, what it lacked.
   using Lacks = std::shared_ptr<const ledger::PeerLacks>;
+  /// By peer, what it held.
   using Holds = std::shared_ptr<const ledger::PeerHolds>;
 
-  // `ledger` supplies the inventory and this node's held view; both outlive
-  // the service.
+  /// `ledger` supplies the inventory and this node's held view; both outlive
+  /// the service.
   AvailabilityService(dannan::Context& context, const contract::ObjectLedger& ledger, AvailabilityOptions options = {});
+  /// Not copied: it is one node's.
   AvailabilityService(const AvailabilityService&) = delete;
+  /// Not assigned.
   AvailabilityService& operator=(const AvailabilityService&) = delete;
 
-  // Brings the survey up to date if something that could change the answer
-  // has happened since the last. Returns whether peers were asked. `pause`
-  // is called between pages and rounds. Single owner.
+  /// What refresh() waits on.
   static constexpr dannan::sched::Waits refresh_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
+  /// Brings the survey up to date if something that could change the answer
+  /// has happened since the last. Returns whether peers were asked. `pause`
+  /// is called between pages and rounds. Single owner.
   bool refresh(const std::function<void()>& pause = {});
+  /// The owner begins to stop: the question refresh() is waiting on ends at once and none is asked
+  /// after, so a peer that does not answer never holds the stop (law 4). Idempotent; thread-safe;
+  /// waits on nothing.
+  void begin_stop() noexcept { _calls.stop(); }
 
-  // The last survey, or null before the first. A pointer copy.
+  /// The last survey, or null before the first. A pointer copy.
   std::shared_ptr<const AvailabilitySnapshot> snapshot() const { return _snapshot.handle(); }
-  // What is referenced that this node lacked at the last survey, sorted;
-  // null before the first. Repair pulls from it.
+  /// What is referenced that this node lacked at the last survey, sorted;
+  /// null before the first. Repair pulls from it.
   MissingHere missing_here() const { return _missing.handle(); }
-  // Per peer, what it lacked of what this node holds; repair pushes from it.
+  /// Per peer, what it lacked of what this node holds; repair pushes from it.
   Lacks peer_lacks() const { return _lacks.handle(); }
-  // Per peer, what it held of what this node lacks, from the same diffs; null
-  // before the first survey that asked. A survey that asks nobody (a gain alone)
-  // leaves the last one standing: what this node has gained since is no longer
-  // lacking, and a reader takes it with missing_here().
+  /// Per peer, what it held of what this node lacks, from the same diffs; null
+  /// before the first survey that asked. A survey that asks nobody (a gain alone)
+  /// leaves the last one standing: what this node has gained since is no longer
+  /// lacking, and a reader takes it with missing_here().
   Holds peer_holds() const { return _holds.handle(); }
-  // The last survey found no reachable node holding it.
+  /// The last survey found no reachable node holding it.
   bool unavailable(const ObjectId& id) const;
-  // When refresh() next has something to do with no new event.
+  /// When refresh() next has something to do with no new event.
   std::optional<dannan::contract::TimePoint> due() const noexcept { return _due; }
 
  private:
@@ -124,6 +140,8 @@ class AvailabilityService {
   const AvailabilityOptions _options;
   const dannan::contract::TimeSource& _time;
   const dannan::status::ScopedLogger _logger;
+  // The questions refresh() waits on, which the stop ends.
+  contract::InFlightCalls _calls{"the node is stopping; the survey's call to the peer was cancelled"};
   dannan::contract::Published<AvailabilitySnapshot> _snapshot;
   dannan::contract::Published<ledger::PeerLacks> _lacks;
   dannan::contract::Published<ledger::PeerHolds> _holds;

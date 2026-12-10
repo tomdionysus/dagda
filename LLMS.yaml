@@ -29,7 +29,7 @@ project:
   license: GPL-3.0-only
   repository: https://github.com/tomdionysus/dagda
   manifest: https://raw.githubusercontent.com/tomdionysus/dagda/HEAD/LLMS.yaml
-  checked_against: "0.8.3"
+  checked_against: "0.8.4"
   intent:
     goals:
       - A write is acknowledged only once the durability the caller asked for holds, with the nodes that hold it named.
@@ -74,7 +74,8 @@ project:
       - >-
         Set NodeOptions::garbage_grace (30 days unless set) no shorter than the longest time a node may be away. Past it,
         a node can delete its copy of an object that a head it has just accepted names, if the claim has not arrived yet,
-        and an object's last copy can be lost so. It is a fault, to be removed in a later release.
+        and an object's last copy can be lost so. It is a fault, to be removed in the next release. docs/guide/objects.md
+        explains it.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 
 stack:
@@ -366,6 +367,10 @@ documentation:
     authority: informative
   - title: Whether a node holds what its peers hold
     path: docs/guide/caught-up.md
+    kind: guide
+    authority: informative
+  - title: Restoring a node from a backup
+    path: docs/guide/restore.md
     kind: guide
     authority: informative
   - title: Testing on simulated nodes
