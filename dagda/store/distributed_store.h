@@ -595,7 +595,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   using RetainDone = std::function<void(RetainOutcome)>;  ///< A claim's completion.
   /// Where a CONTROL claim is made.
   enum class ClaimScope {
-    everywhere,  ///< This node and up to metadata_write_copies others, nearest first.
+    everywhere,  ///< metadata_write_copies nodes, this one counted, nearest first; not every node.
     here,        ///< This node only.
     every_node   ///< Every node present.
   };
