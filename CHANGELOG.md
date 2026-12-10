@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.3: a heal converges promptly
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
+anything.
+
+Fixed:
+
+- **A heal converges within the settle, not the backoff.** A maintenance run that failed on the burst of events
+  that started it (a heal, where both sides' first runs can fail on each other's merges) waited out the 30 s
+  backoff, doubling, when nothing arrived after it: register and head users saw the other side's writes minutes
+  late (Lir's finding on 0.8.2, about 120 s). Such a run is now retried once the burst settles
+  (`ExchangeOptions::convergence_settle`, 1 s), once per burst; a run that fails after its burst settled still
+  backs off.
+
 ## 0.8.2: 0.8.1 as it was gated
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.2`. The library is 0.8.1's;

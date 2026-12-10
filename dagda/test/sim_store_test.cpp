@@ -285,6 +285,52 @@ TEST(SimStore, ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWin
   for (size_t i = 0; i < 2; ++i) stores.api(i).heads().unwatch(space, watches[i].token);
 }
 
+// A split held long enough for maintenance's failed runs to double their backoff (30, 60, 120 s)
+// converges just as promptly once healed: the heal's adverts and notices are the trigger, and the
+// first pass after it is retried within the settle and at most convergence_max_delay after it,
+// not when the backoff runs out (Lir's finding on 0.8.2: about 120 s).
+TEST(SimStore, ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed) {
+  World world(19);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+  const auto first = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("first"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(first && first->mutation.finished);
+  ASSERT_TRUE(reads(world, stores, 1, space, "k", bytes("first")));
+
+  nodes.network().partition({{0}, {1}});
+  const store::Bytes written[2] = {bytes("zero"), bytes("one")};
+  for (size_t i = 0; i < 2; ++i) {
+    const auto split = call<RegisterEvidence>(
+        world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put("k", written[i])}, deadline, executor, done); });
+    ASSERT_TRUE(split && split->mutation.finished) << (split ? split->mutation.why : "never answered");
+  }
+  // Held past three of maintenance's doublings of its retry backoff.
+  (void)test::run_paced(world, [] { return false; }, std::chrono::seconds(240));
+
+  nodes.network().heal();
+  // convergence_max_delay (10 s) and a maintenance interval, read every tenth of a second of the
+  // world for fifteen seconds of it.
+  std::optional<store::Bytes> agreed;
+  for (int step = 0; step < 150 && !agreed; ++step) {
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+    const auto zero = read(world, stores, 0, space, "k");
+    const auto one = read(world, stores, 1, space, "k");
+    if (zero && one && zero->value == one->value) agreed = zero->value;
+  }
+  ASSERT_TRUE(agreed) << "the two nodes did not converge within 15 s of the world after the heal";
+  EXPECT_TRUE(*agreed == written[0] || *agreed == written[1]);
+}
+
 // A majority commit on the two-node side of a three-node split lands whichever node is cut off,
 // with maintenance on: the one reachable peer makes the majority, and neither the offer to the
 // peer cut off nor maintenance's survey of it holds the commit past its caller's deadline.

@@ -501,6 +501,82 @@ TEST(HeadsExchange, FailedConvergenceRetriesOncePerBurstOfEvents) {
   EXPECT_EQ(failed.load(), after_burst);
 }
 
+// A run that fails before the burst that started it has settled is retried once it settles, though
+// nothing arrives after the failure: the burst's last event is the trigger. A heal is such a burst,
+// and both sides' first runs can fail on it and hear nothing more (Lir's finding on 0.8.2: a heal
+// seen about 120 s late). Here the peer's whole burst is in before the failing run starts and
+// nothing follows it, so only the burst itself can bring the retry inside the backoff.
+TEST(HeadsExchange, ARunThatFailsBeforeItsBurstSettlesIsRetriedOnceItSettles) {
+  dannan::test::SteppedTime clock;
+  dannan::test::Gate held;
+  std::atomic_bool hold{false};
+  std::atomic_bool holding{false};
+  std::atomic_bool failing{false};
+  std::atomic_int failed{0};
+  Cluster cluster;
+  dannan::test::GateOpener open_on_exit(held);
+  auto options_a = live(1);
+  options_a.maintenance.time = &clock;
+  ASSERT_GE(options_a.exchange.retry_backoff, 30s);
+  options_a.exchange.convergence_settle = 1s;
+  options_a.maintenance.stage = [&](std::string_view stage) {
+    if (stage != "metadata-repair-begin") return;
+    if (hold.load() && !holding.exchange(true)) {
+      held.enter_and_wait();
+      return;
+    }
+    if (failing.load()) {
+      failed.fetch_add(1);
+      throw std::runtime_error("injected convergence failure");
+    }
+  };
+  auto& a = cluster.add("a", options_a);
+  auto& b = cluster.add("b", live(1));
+  cluster.start_all();
+  ASSERT_TRUE(writes(b, "first"));
+  ASSERT_TRUE(wait_until(
+      [&] {
+        clock.advance(10ms);
+        const auto d1 = exchange_on(a).demand();
+        return a.context().nodes().active().size() >= 2 && replica_on(a).committed_generation() > 1 &&
+               replica_on(a).committed().hash == replica_on(b).committed().hash && !d1.scheduled && d1.runs_scheduled == d1.runs_completed;
+      },
+      15s));
+
+  // One run held while the peer's burst arrives, so the next turn takes in all of it at once.
+  hold.store(true);
+  write_key(b, "held");
+  ASSERT_TRUE(held.wait_for_entries(1, 10s));
+  write_key(b, "burst");
+  const auto final_generation = replica_on(b).committed_generation();
+  ASSERT_TRUE(exchange_on(b).wait_replicated(10s));
+  ASSERT_TRUE(wait_until([&] { return exchange_on(a).known_generation() >= final_generation; }, 10s));
+
+  // The held run goes on; the turn after it takes in the burst and its run fails.
+  failing.store(true);
+  held.open();
+  ASSERT_TRUE(wait_until([&] { return failed.load() >= 1; }, 10s));
+  failing.store(false);
+  const auto failures = failed.load();
+
+  // Nothing more arrives. The retry comes once the settle has passed from the burst, not when the
+  // 30 s backoff ends: the clock stops at 3 s.
+  auto stepped = 0ms;
+  EXPECT_TRUE(wait_until(
+      [&] {
+        const auto d1 = exchange_on(a).demand();
+        if (!d1.scheduled && replica_on(a).committed().hash == replica_on(b).committed().hash) return true;
+        if (stepped < 3s) {
+          clock.advance(10ms);
+          stepped += 10ms;
+        }
+        return false;
+      },
+      10s));
+  EXPECT_LT(stepped, options_a.exchange.retry_backoff);
+  EXPECT_EQ(failed.load(), failures);
+}
+
 // Macha's test_lagging_third_replica_catches_up_linear_burst_in_bounded_runs (RPC:4037).
 TEST(HeadsExchange, ALaggingThirdReplicaCatchesUpALinearBurstInBoundedRuns) {
   Cluster cluster;
