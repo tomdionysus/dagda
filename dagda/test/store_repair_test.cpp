@@ -632,15 +632,28 @@ struct SlowLink {
 
 // Three nodes that all repair over slow links, each the only holder of one object: every one has a
 // push its bank cannot cover. All queue in one order, so whoever lacks the first object pulls it
-// and no node waits for ever on another.
-TEST(StoreRepair, NodesEachBehindACopyPastTheBankStillFillEachOther) {
-  constexpr uint64_t rate = SlowLink::rate;
+// and no node waits for ever on another. The second case is a cluster between sites: the
+// default extent, over links of 3 MiB a second.
+struct SlowCluster {
+  const char* name;
+  uint64_t object_size;
+  uint64_t rate;
+};
+
+class NodesEachBehindACopyPastTheBank : public testing::TestWithParam<SlowCluster> {};
+
+TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
+  const auto size = GetParam().object_size;
+  const auto rate = GetParam().rate;
   dannan::test::SteppedTime time;
   Cluster cluster;
   std::vector<test::ClusterNode*> nodes;
   for (const auto* name : {"one", "two", "three"}) {
     auto slow = windowed(time);
+    slow.limit = 256ULL * 1024 * 1024;
     slow.store.replication = 3;
+    slow.repair.extent_size = size;
+    slow.repair.initial_bandwidth = rate;
     slow.repair.max_bandwidth = rate;
     nodes.push_back(&cluster.add(name, slow));
   }
@@ -649,7 +662,7 @@ TEST(StoreRepair, NodesEachBehindACopyPastTheBankStillFillEachOther) {
   std::vector<ObjectId> live;
   uint8_t seed = 81;
   for (auto* node : nodes) {
-    const auto own = local_objects(*node, 1, extent, seed++);
+    const auto own = local_objects(*node, 1, size, seed++);
     live.insert(live.end(), own.begin(), own.end());
   }
   for (auto* node : nodes) {
@@ -663,7 +676,7 @@ TEST(StoreRepair, NodesEachBehindACopyPastTheBankStillFillEachOther) {
     return copies;
   };
   // Every copy over one link, and four times as long again.
-  constexpr int bound = static_cast<int>(5 * 6 * extent / rate);
+  const int bound = static_cast<int>(5 * 6 * size / rate);
   int seconds = 0;
   for (; seconds < bound && held() < 9; ++seconds) {
     time.advance(1s);
@@ -673,6 +686,10 @@ TEST(StoreRepair, NodesEachBehindACopyPastTheBankStillFillEachOther) {
   RecordProperty("seconds", seconds);
   EXPECT_EQ(held(), 9u) << "after " << seconds << " s of repair's time";
 }
+
+INSTANTIATE_TEST_SUITE_P(StoreRepair, NodesEachBehindACopyPastTheBank,
+                         testing::Values(SlowCluster{"SmallExtents", extent, SlowLink::rate}, SlowCluster{"BetweenSites", 16 * extent, 3 * extent}),
+                         [](const auto& tested) { return std::string(tested.param.name); });
 
 class ARunOfCopiesPastTheBank : public testing::TestWithParam<bool> {};
 
