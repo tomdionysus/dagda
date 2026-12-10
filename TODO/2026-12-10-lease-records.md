@@ -181,6 +181,7 @@ Retirement, what is necessary and what is open:
 - Its node has finished with the author; every member holding the space has shown a head that covers its last number; no live
   record names it (one that does is given a new dot first).
 - Dropped sooner, a member that returns with a dot of it has a deleted entry taken for a new one, or the reverse.
+- **A draft that needs no retirement for restarts: `2026-12-10-authors.md`** (a start within an author, one entry a store).
 - **Open:** a member away holds every retirement back, so that rule alone is no bound. The design must give the bound as a
   number and say what happens at it. It goes to the coordinator before any code.
 
