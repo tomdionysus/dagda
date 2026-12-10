@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 21:40Z. In hand: the slow heal's fix (built and run: one of its tests still fails), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 21:45Z. In hand: the slow heal's fix (built and run; one of its tests was wrong, corrected, running again), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -120,15 +120,16 @@ founded during the split. Its four cases of a space founded before the split pas
 during it; say so in the report. 
 **With the two second-level parts out** both named tests fail, as they must (`out.log`). **With the fix** (`/root/heal-green/green.log`) all
 nine split moments, the stop, both collector cases and every `HeadsReconcile` case pass; **`SimStore.TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`
-fails** at its 15 s bound (`sim_store_test.cpp:469`), the coordinator's point (2). Its cause is not known. It failed before the fix as well,
-so it does not yet show that "a cut peer is paid for once a round" works. **A probe (21:45Z) shows it is not slowness:** with
-the bound at 60 s no space agreed at all, while every turn after the meeting reported success, most in 0 ms, so they asked nobody:
-either nodes 0 and 1 do not hold each other active again, or a peer that answers is passed over. Next, in order: (a) a probe on jupiter's tree
-(`/root/dagda-084`) printing when each space agrees, how long the split's puts took (a put to a cut peer may wait 2.5 s each, long
-enough for nodes 0 and 1 to have declared each other dead, so that the bound also covers their meeting again), and each round's
-length; (b) the fix, or the test if its bound counts what is not convergence's; (c) results into the design note, then the gate
-on that commit, whose release step runs the whole suite: no separate run first. The docs step runs on venus, the one machine
-with `dot`. Remake `build/gate-084.bundle` (branch `gate-084`) and copy it to the Pis first.
+
+fails** (`sim_store_test.cpp:469`). **The test was wrong, not the fix (21:40Z):** Dannan's `SimNetwork::partition` only adds to what is cut
+(`sim/nodes.h:166`), so the second partition left nodes 0 and 1 cut from each other as well, and they never met in 60 s. It now heals
+first, in the same moment of the world, and says so if the two never met; no other test partitions twice without a heal. **So its
+earlier failures, on the old code and with the parts out, proved nothing about the second level** (the coordinator's point 2): it has to
+be seen failing again. Running on jupiter (claim `heal`, `/root/heal-green/run3.sh`, `steps.log`): the corrected test on 0.8.4's own
+sources (`old.log`), with the two second-level parts out (`out.log`), both to fail, then the green set on the fix (`green.log`). The
+correction is in `build/wt-hunt`, not committed until it has run. Next, in order: (a) read those; (b) results into the design note, commit,
+push; (c) the gate on that commit, whose release step runs the whole suite: no separate run first. The docs step runs on venus, the one
+machine with `dot`. Remake `build/gate-084.bundle` (branch `gate-084`) and copy it to the Pis first.
 Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
 and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
 **Also in it:** LLMS.yaml is read, checked and in format 0.7.0 on that branch; the leases guide, changelog and LLMS.yaml state the
