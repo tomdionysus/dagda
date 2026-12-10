@@ -3,21 +3,9 @@
 Branch `feature/extent-sizes`, off develop. Agreed by the coordinator 2026-12-10 ("Taking any object the wire carries is the cause fixed").
 Not in 0.8.4. Ath is told when it is settled; its volume refuses a different size at start until then.
 
-**State (2026-12-10 21:55Z):** three tests written. Their red run, at 1cba1021 (no product code), is building on a Pi; none has been seen
-failing yet. The repair push's code is written after it, syntax checked only. Still to write, worked out from the code:
-
-1. `admit_data` charges at most the class's whole budget: an accessor on `DataResourceArbiter` for what a class may hold, which
-   `acquire` and `try_acquire` use too.
-2. `handle_put`: the 413 goes. `StoreRepair.TheServerRefusesInMachasCodes` pins it (extent + 1 bytes is `too_large`): that part is rewritten
-   to say the object is taken, and the rewrite is reported. The comment above it, and `storage_server.h`'s list of codes if it names this one, too.
-3. Read charges: the larger of the extent and `payload_size(id)`, at `get` (with `read_memory` given the bytes), `ensure_local`, `valid_on`,
-   the prompt replicator and repair's push here; `have_object`, `have_valid_objects`, `get_object` and `get_objects` at the server.
-   `payload_size` costs a file size lookup for a loose object, nothing for a packed one. Presence and delete keep the extent.
-4. The cache: `CacheOptions::max_bytes` (0: no bound in bytes), which the node sets to `max_blocks` times its extent at open and at reload.
-   Each entry's size is kept in the index of use, read once at open; `bytes()` and the size of an entry are answered from it. One helper
-   picks the oldest for both eviction loops. An object larger than the whole bound is not cached and evicts nothing. `cache.used_bytes` and
-   the advert's `cache_used` report the bytes held. A cached read is charged by the entry's size.
-5. Pulls and room, as below.
+**State (2026-12-10 22:05Z):** three tests written; their red run, at 1cba1021 (no product code), is on a Pi. Written after it, syntax
+checked only: the repair push, `admit_data`, the put bound (with the 413 part of `StoreRepair.TheServerRefusesInMachasCodes` rewritten: to
+be reported), the read charges, the cache's bound in bytes, and the room check. Still to write: pulls, and the last three tests below.
 
 ## The fault
 
@@ -61,9 +49,14 @@ Read in the code, none of it shown by a test yet.
   when they land, and that stays forgiven as it is today: to charge it would slow a rejoin, which wants its own measurement.
 - **Repair's pull:** each node advertises the largest object it may answer with: the larger of its extent and the largest it holds. A fetch
   is counted as the larger of the local extent and the advert of whoever may answer it. An absent advert (an older node) counts as the local
-  extent, which is right, as an older node takes nothing larger than its own. To settle: what the largest held costs to know at open, and
-  that it never has to fall.
-- **Room:** the sender judges a peer's room by the object's own size.
+  extent, which is right, as an older node takes nothing larger than its own.
+  **Settled 2026-12-10:** the figure is kept, not counted. Counting it at open is a file lookup for every loose object, too dear on a
+  large disk. It is one number in the node's state directory, raised to the next power of two and made durable before an object larger than
+  it is kept, so it is written a few times in a node's life. It never falls: too high only pulls with less at once. With no number yet
+  (an upgrade) it starts at the node's extent, the most an older release took; a larger object left by an extent lowered since raises it the
+  first time it is served.
+- **Room:** the sender judges a peer's room by the object's own size. The size is looked up only for a peer that could be too full for the
+  largest the wire carries, as it costs a file lookup and the question is asked of every object.
 - **Cache:** a bound in bytes beside the one in blocks: blocks times the extent, which is what it reports. Used bytes are counted, not derived.
 
 ## Older nodes

@@ -4141,13 +4141,16 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     return (!flying && !planned) || flying + planned + bytes <= limit;
   };
   const uint64_t extent = std::max<uint64_t>(1, _options.extent_size);
-  // A peer whose advertised room cannot take an extent is not sent one, so a
-  // full peer cannot spend the step; the copy stays short, which placement
-  // reports.
-  const auto has_room = [&](const NodeRecord& peer) {
+  // A peer whose advertised room cannot take the object, or an extent, is not
+  // sent it, so a full peer cannot spend the step; the copy stays short, which
+  // placement reports. The size is looked up only for a peer close to full: it
+  // costs a file's stat for a loose object.
+  const auto has_room = [&](const NodeRecord& peer, const ObjectId& id) {
     if (peer.id == _self) return true;
     const auto capacity = peer.advert_u64(capacity_advert).value_or(0);
-    return !capacity || used_of(peer) + extent <= capacity;
+    if (!capacity) return true;
+    const auto used = used_of(peer);
+    return used + extent <= capacity && (used + message::max_object_bytes <= capacity || used + read_bytes(id) <= capacity);
   };
   // Whether the credit covers `bytes` more beside `planned`. The bank holds no more than the
   // window, so a full one with nothing spent starts one object whatever its copies cost, and
@@ -4172,7 +4175,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     bool kept_here = false;
     for (const auto& peer : nodes) {
       if (keepers >= target) break;
-      if (!has_room(peer)) continue;
+      if (!has_room(peer, id)) continue;
       bool present = false;
       if (peer.id == _self) {
         present = _data.has(id);
@@ -4225,7 +4228,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       std::vector<NodeRecord> lacking;
       for (const auto& peer : nodes) {
         if (plan.keepers.size() + lacking.size() >= plan.target) break;
-        if (!has_room(peer)) continue;
+        if (!has_room(peer, plan.id)) continue;
         bool present = false;
         if (peer.id == _self) {
           // Index presence: a corrupt local copy is found and removed by
