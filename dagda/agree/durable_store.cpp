@@ -56,6 +56,8 @@ constexpr uint64_t length_bytes = 4;
 constexpr uint64_t envelope_bytes = 12 + 16 + 4;
 constexpr std::string_view label = "dagda/agree/1";
 constexpr std::string_view segment_suffix = ".seg";
+// The two copies of the note lie this far apart, so that one bad sector takes one of them.
+constexpr uint64_t note_spacing = 4096;
 
 constexpr uint8_t flag_held = 1;
 constexpr uint8_t flag_has_value = 2;
@@ -526,6 +528,60 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     _marker = marker;
   }
 
+  Bytes note_aad() const {
+    Writer out;
+    out.raw(aad_of(0));
+    out.raw(bytes_of("note"));
+    return out.take();
+  }
+  // What is synced, beside the log: damage to its last frame is otherwise a write cut short. The
+  // frame itself says it only of those before it. Never synced: one that is old, torn or not there
+  // claims less, and nothing else.
+  void write_note() {
+    if (_synced <= _noted) return;
+    Writer out;
+    out.u8(format_version);
+    out.u64(_synced);
+    const auto sealed = heads::seal_frame(*_key, note_aad(), out.data());
+    try {
+      if (!_note) _note = _files.open(_directory / "note", OpenMode::creating()).or_throw();
+      _note->write_at(_note_at, sealed).or_throw();
+    } catch (const StorageError& error) {
+      if (error.error().kind != ErrorClass::no_room) throw;
+      return;
+    }
+    _noted = _synced;
+    _note_at = note_spacing - _note_at;
+  }
+  // The newest whole copy; the next is written over the other.
+  void read_note() {
+    const auto path = _directory / "note";
+    auto opened = _files.open(path, OpenMode::writing());
+    if (!opened) {
+      if (opened.error().kind == ErrorClass::absent) return;
+      throw StorageError(opened.error());
+    }
+    _note = std::move(opened.value());
+    const auto size = _note->size().or_throw();
+    for (const uint64_t at : {uint64_t{0}, note_spacing}) {
+      if (at >= size) continue;
+      Bytes sealed(length_bytes + envelope_bytes + 64);
+      sealed.resize(_note->read_at(at, sealed).or_throw());
+      if (sealed.size() <= length_bytes) continue;
+      const uint64_t length = Reader(std::span<const uint8_t>(sealed).first(length_bytes)).u32();
+      if (length < envelope_bytes || length > sealed.size() - length_bytes) continue;
+      const auto plain = heads::open_frame(*_key, note_aad(), std::span<const uint8_t>(sealed).subspan(length_bytes, static_cast<size_t>(length)));
+      if (!plain) continue;
+      Reader in(*plain);
+      require_version(in.u8(), path, at);
+      const auto synced = in.u64();
+      in.finish();
+      if (synced <= _noted) continue;
+      _noted = synced;
+      _note_at = note_spacing - at;
+    }
+  }
+
   Segment make_segment(uint64_t index) {
     auto mode = OpenMode::creating();
     mode.truncate = true;
@@ -833,6 +889,13 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   void run() {
     keep_batch();
     if (!_failed.load() && wants_compaction()) compact_step();
+    if (!_failed.load() && idle()) {
+      try {
+        write_note();
+      } catch (const std::exception& error) {
+        fail(error.what());
+      }
+    }
     {
       Lock lock(_mutex);
       if (_queue.empty() && (_failed.load() || !wants_compaction_locked())) {
@@ -841,6 +904,11 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       }
     }
     post_run();
+  }
+
+  bool idle() const {
+    Lock lock(_mutex);
+    return _queue.empty() && !wants_compaction_locked();
   }
 
   std::optional<Pending> next_pending() {
@@ -1022,6 +1090,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
         found[*index] = entry.size;
         total += entry.size;
       }
+    read_note();
     const auto marker = read_marker();
     if (!marker && total == 0 && !_files.stat(_directory / "state")) return open_new(found);
 
@@ -1071,6 +1140,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     if (!leftover.empty()) _files.sync_directory(_directory).or_throw();
     if (lost) rewrite(marker ? marker->head : 0);
     load_small();
+    write_note();
     _ready.store(_marker.whole);
     Lock lock(_mutex);
     count_files();
@@ -1086,9 +1156,14 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       const auto synced = _files.sync_directory(path.parent_path());
       if (!synced && synced.error().kind != ErrorClass::denied) synced.or_throw();
     }
+    if (_noted > 0) _logger.warn("the acceptor store " + _directory.string() + " has lost every file but its note: it will not vote until it has caught up");
+    _synced = _noted;
+    _next = _synced + 1;
     _segments.emplace(1, make_segment(1));
     Marker marker;
-    marker.whole = _options.fresh;
+    marker.whole = _options.fresh && _noted == 0;
+    marker.first = _next;
+    marker.synced = _synced;
     write_marker(marker);
     _ready.store(marker.whole);
     Lock lock(_mutex);
@@ -1160,7 +1235,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     }
     Replay out;
     out.expected = marker ? marker->first : 0;
-    out.vouched = marker ? marker->synced : 0;
+    out.vouched = std::max(_noted, marker ? marker->synced : 0);
     for (auto& [index, segment] : _segments) {
       segment.first = out.expected;
       out.head_end = 0;
@@ -1367,6 +1442,10 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   Bytes _buffer;
   uint64_t _next = 1;
   uint64_t _synced = 0;
+  // The last synced sequence the note holds, and where its next copy goes.
+  std::unique_ptr<File> _note;
+  uint64_t _noted = 0;
+  uint64_t _note_at = 0;
   uint64_t _batch_bytes = 0;
   uint64_t _batch_next = 1;
   bool _compacting = false;
