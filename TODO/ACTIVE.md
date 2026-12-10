@@ -17,6 +17,16 @@ Lugh wait). A test that fails on amd64 is a finding. A packaging fix goes on a `
 release, Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up. Mimir 0.3.0
 waits on DurableStore.
 
+**0. First: state that only grows (the maintainer, 2026-12-10).** "unbounded growth with a hard limit is just, stupid ... I
+expect you to not make mistakes like this, identify them if you have, and fix them", and never make another project change
+its code for a fault of ours. The case: a lease record is never dropped and the table holds 65,536 for the whole cluster
+(`lease/lease_table.h:56`). The audit of 2026-11-29 (A2) had it and only proposed a higher limit: wrong, a higher limit
+still fills. Lir is told not to design round it.
+Steps: (a) a failing test of a full table, and of release then re-acquire never reusing an epoch; (b) the design and fix,
+with no change to the lease calls; (c) the same two questions (what removes a record, what happens when it is full) asked of
+everything Dagda stores or merges, each fault fixed here.
+0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
+
 **1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
 `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`. The tag does not move.
 **Cause, proven:** Dannan's simulated transport drops a call's no-progress watch, so a history push lost as a split began
@@ -31,8 +41,7 @@ the watch, until Dannan's own lands in 0.15.0 (Dannan has the test and will say)
 run's convergence at any time but just after 5 minutes means a second cause).
 **The gate** is local commit 0c41674 (the release commit bc5ca3e, then main's ed245c4 merged; not pushed). It is shipped to
 saturn, neptune and venus as `/root/gate-084/run.sh` (start detached, nice 19; `steps.log`, `check.log`, `release.log`,
-`done`), on Dannan 0.14.1 with the Macha fixtures (copied to venus). A `claim-board wait` is queued: start it on the machine
-granted, release the claim at `done`.
+`done`), on Dannan 0.14.1 with the Macha fixtures (copied to venus). Not queued: wait for cores again when it is to run.
 **Then:** merge to main and develop, tag, push to both
 remotes; debs with `build/deb-in-trixie.sh`, its log checked (suite counts, "lintian clean", "installed"); `release.sh -n`;
 stage with sha256s; start `deb.yml` for 0.8.4's amd64; ask the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
