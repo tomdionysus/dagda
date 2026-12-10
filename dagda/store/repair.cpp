@@ -198,7 +198,7 @@ RepairLists Repair::lists() const {
 
 RepairResult Repair::transfer(Turn& turn, const RepairLists& lists) {
   const auto started = dannan::contract::Clock::now();
-  auto out = _store.repair_step(lists, static_cast<uint64_t>(_credit), RepairWindow{burst()},
+  auto out = _store.repair_step(lists, credit(), RepairWindow{burst()},
                                 [&] { return _share.should_yield(_time.now(), higher_class_active(turn)); });
   // Split by whether a higher class was present as the step ended: repair idle
   // against repair on its share.
@@ -213,8 +213,13 @@ RepairResult Repair::transfer(Turn& turn, const RepairLists& lists) {
                      " remote_ops=" + std::to_string(out.remote_operations) + " in_flight=" + std::to_string(out.in_flight) +
                      " complete=" + std::to_string(out.complete ? 1 : 0) + " yielded=" + std::to_string(out.yielded ? 1 : 0));
   _walks_restored = 0;
-  _credit = std::max(0.0, _credit - static_cast<double>(out.credit_spent));
+  spend(out);
   return out;
+}
+
+void Repair::spend(const RepairResult& out) {
+  const double floor = std::min(0.0, _credit);
+  _credit = std::max(floor, _credit - static_cast<double>(out.credit_spent)) - static_cast<double>(out.overdrawn);
 }
 
 void Repair::observe(const RepairResult& out, const std::string& load) {
@@ -226,7 +231,7 @@ void Repair::observe(const RepairResult& out, const std::string& load) {
 
 RepairResult Repair::drain(std::chrono::milliseconds deadline) {
   auto out = _store.repair_drain(deadline);
-  _credit = std::max(0.0, _credit - static_cast<double>(out.credit_spent));
+  spend(out);
   // What landed is recorded as a step's is, split by whether a higher class is present.
   observe(out, paced_by() ? "loaded" : "idle");
   return out;
@@ -237,7 +242,7 @@ RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step)
   if (step.yielded) return RepairSettled::yielded;
   if (!step.complete || step.in_flight || walks.restored || step.bytes_transferred || walks.unfinished) return RepairSettled::more_work;
   if (walks.waiting_for_credit) return RepairSettled::waiting_for_credit;
-  _credit = 0.0;
+  _credit = std::min(0.0, _credit);
   return RepairSettled::quiescent;
 }
 
