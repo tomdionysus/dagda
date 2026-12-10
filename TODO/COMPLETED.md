@@ -3,6 +3,15 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-10: merged branches removed from both servers
+
+The maintainer's order, by the coordinator. 78 branches and tags on GitHub, the same commit for each on the forge;
+nothing was missing. Deleted from both servers and locally, each tip an ancestor of develop or main on both:
+deb/0.6.0 93e947c, deb/0.6.1 833e9ea, deb/0.7.0 06bae9c, deb/0.7.1 0f97a22, deb/0.8.0 e79e4b5 (each the tag's own
+commit), hotfix/0.3.3 62f9d7d, release/0.3.2 962f89e, release/0.4.0 e90b0ba, feature/heal-convergence af7ad96, and
+squash/0.5.0 6a69ad2 (forge only). Kept though merged: deb/0.4.0 ed85cc8, which is not its tag's commit and is what its
+amd64 packages build from.
+
 ## 2026-12-08: wrap2 gated against Dannan ea4a465
 
 feature/wrap2 8f429dd: 0.8.1 and 0.8.2 merged in, and the collector's `RegisterReachability`, `RegisterSpaces` and
