@@ -26,6 +26,7 @@ add_executable(dagda_tests
   fuzz_smoke_test.cpp
   heads_caught_up_test.cpp
   heads_census_test.cpp
+  heads_clock_test.cpp
   heads_exchange_test.cpp
   heads_reconcile_test.cpp
   heads_messages_test.cpp
