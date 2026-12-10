@@ -103,15 +103,15 @@ with reachable peers, tested with one peer cut mid-exchange and two reachable, a
 composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
 destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
-**State (20:53Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
-(`build/wt-hunt`, not pushed). Written there, syntax-checked, never built or run: the thread, its lock, the stop order and the
-stop of the survey's and the control fetch's calls; a peer that misses an ask passed over for the rest of that round; a joiner's
-surveys bounded by `survey_call`; a merge's claims on peers owed to the replicator. The failing tests, on 0.8.4's own sources,
-are building on jupiter (`/root/heal-red/`: `steps.log`, `red.log`, `done`). Next, in order: (a) read the red run; (b) the
-cut-peer test raised to eight spaces, and a peer cut during a merge's claims, both seen failing; (c) the collector-beside-a-fold
-test; (d) `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and the claims part of
-`HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` rewritten, named in the report; (e) the guide and changelog;
-(f) build and run the new tests, then the suite.
+**State (20:57Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
+(`build/wt-hunt`, not pushed). Product code, tests, guide and changelog are written there and pass the syntax check; **none of it
+has been built or run.** The tests of the original fault, on 0.8.4's own sources, are building on jupiter (`/root/heal-red/`:
+`steps.log`, `red.log`, `done`). Next, in order: (a) read that red run; (b) build 6665d08e (the thread alone) with the tests of
+26dc3b11, where `TwoNodesThatMeet...` (now eight spaces) and `HeadsReconcile.AMergeDoesNotWaitForAPeerToTakeItsClaims` must fail:
+the second hole is proved only by arithmetic until then; (c) the branch's tip, where all pass, with `CollectorBesideAFold/*` (its
+no-grace case must show it removed something); (d) the whole suite; (e) squash the WIP into commits, and the gate.
+Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
+and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
 **The gate:** check, release, clang and TSan on a new commit, then Lir's heal test 10 times (give the coordinator the commit).
 Ilmarinen 0.1.1 ships on 0.8.4, so this comes before the leases.
 
