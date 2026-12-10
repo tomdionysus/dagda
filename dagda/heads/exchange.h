@@ -67,14 +67,15 @@ struct ExchangeOptions {
   std::chrono::milliseconds call_no_progress{30000};  ///< A synchronous call that moves no byte this long ends.
   /// A founder's survey of the peers' heads before it founds a space: each peer is given this
   /// long, all at once, so a peer cut off by a split delays the first commit into a new space by
-  /// this, not by the call deadline. A joiner's survey is not bounded by it.
+  /// this, not by the call deadline. A joiner's is bounded by survey_call.
   std::chrono::milliseconds founding_survey_call{2500};
   /// Any other survey of the peers' heads (read_group: a converged read, maintenance under the
   /// space's mutation lock, a lease acquire's reads): every peer is asked at once and each is
   /// given this long, so a peer cut off by a split holds a survey this long at most. A peer
   /// that misses it is surveyed again on the next pass (the maintainer, 2026-12-02). A history
   /// push asks each entry within it, and each entry it sends ends when it moves no byte for it;
-  /// a peer that answers neither is set aside for dead_after.
+  /// a peer that answers neither is set aside for dead_after. Within one round of repair turns a
+  /// peer that did not answer is not waited for again, whichever space asked (PeersPassedOver).
   std::chrono::milliseconds survey_call{2500};
   /// A majority commit's offer to one peer (confirm): every peer is offered it at once and each
   /// offer is given this long, so a peer that takes it and never answers holds the commit this
@@ -171,6 +172,11 @@ struct PublishedCommit {
   std::vector<PeerRefusal> refused;  ///< The peers that refused it, and why.
 };
 
+/// The peers that left an ask unanswered in one round of repair turns, over every space of a node:
+/// the turns after pass them over, as peers that did not answer, so a peer cut off is waited for
+/// once a round and not once a space. One round's; the next asks every peer afresh.
+using PeersPassedOver = std::set<NodeId>;
+
 /// What one turn of metadata repair did.
 struct RepairTurn {
   /// Demand stands, or stands again.
@@ -194,7 +200,8 @@ struct RepairTurn {
 /// the metadata half of its maintenance loop. Over an owner's Codec and Merge and with no
 /// owner's type.
 ///
-/// Thread-safe, except that repair_turn() has one owner, the node's maintenance thread.
+/// Thread-safe, except that repair_turn() and turn_due() have one owner at a time, the holder of the
+/// node's convergence lock: its convergence thread, or a pass asked for by hand.
 /// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
 /// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
 /// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
@@ -257,7 +264,7 @@ class Exchange {
   void stop() DANNAN_EXCLUDES(_owed_mutex);
   /// The exchange begins to stop: every call to a peer waited on is answered at once, as stopping,
   /// and none is placed after. A node calls it before it joins the threads that call through the
-  /// exchange (maintenance), so a peer that does not answer never holds the stop (law 4).
+  /// exchange (convergence and maintenance), so a peer that does not answer never holds the stop (law 4).
   /// Idempotent; thread-safe; waits on nothing.
   void begin_stop() noexcept;
 
@@ -335,10 +342,12 @@ class Exchange {
   void truncate_history();
   /// truncate_history at the options' thresholds, its waits checked against `work`'s (truncate_waits).
   void truncate_history(const dannan::sched::WorkContext& work);
-  /// One turn of the maintenance loop's metadata half, Macha's maintenance.cpp:344-542:
+  /// One turn of the node's convergence thread, the metadata half of Macha's loop (maintenance.cpp:344-542):
   /// events absorbed, then a run if demand stands and it is due. `forced` ignores the
-  /// settle and the backoff, as run_maintenance_once does. Throws only what a stop throws.
-  RepairTurn repair_turn(std::stop_token stop, bool forced = false);
+  /// settle and the backoff, as run_maintenance_once does. `round` is the round's own, shared by the
+  /// turns of its spaces: the peers in it are passed over, and those that leave an ask of this turn's
+  /// unanswered join it. None: this turn's alone. Throws only what a stop throws.
+  RepairTurn repair_turn(std::stop_token stop, bool forced = false, PeersPassedOver* round = nullptr);
   /// When a turn next has anything to do, with demand standing.
   std::optional<dannan::contract::TimePoint> turn_due() const;
 
@@ -403,7 +412,9 @@ class Exchange {
   bool import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause,
                                 std::optional<std::chrono::milliseconds> bound = std::nullopt);
   // Of `sources`, those that answer for `hash`'s history entry within `bound`, all asked at once.
-  std::vector<Peer> history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound);
+  // One that leaves it unanswered joins `missed`.
+  std::vector<Peer> history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound,
+                                    PeersPassedOver& missed);
   bool push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause);
   HistoryEntry commit_history_entry(const Record& record, std::span<const uint8_t> delta = {}) const;
   std::vector<Hash256> record_parents(const Record& record) const;
@@ -412,15 +423,17 @@ class Exchange {
   dannan::net::Message commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) DANNAN_EXCLUDES(_stalled_mutex);
   bool store_commit_on(const Peer& owner, const HistoryEntry& compact, const Record& record, FrameType frame, const TreePause& pause);
   bool accept_commit_on(const Peer& owner, const Acceptance& acceptance, FrameType frame);
-  // Every head the `nodes` hold. With `bound`, every peer is asked at once and given that long;
-  // without, each in turn by the call deadline.
-  std::vector<std::pair<Peer, Acceptance>> discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
-                                                                   std::optional<std::chrono::milliseconds> bound = std::nullopt);
+  // Every head the `nodes` hold: every peer but those in `missed` is asked at once and given
+  // `bound`, and one that leaves it unanswered joins them.
+  std::vector<std::pair<Peer, Acceptance>> discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound,
+                                                                   PeersPassedOver& missed);
   bool replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause);
   // The survey, the import, the fold of what stands (mgr:1127-1315), and the one head left.
   // A head no merge can be made with is set aside, so this never waits for one. Throws
   // HeadsNotReady when no head stands, or several and this space's owner gave no merge.
-  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}) DANNAN_EXCLUDES(_unacceptable_mutex);
+  // A peer in `missed`, or that joins it here, is asked nothing more; none given: this read's alone.
+  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr)
+      DANNAN_EXCLUDES(_unacceptable_mutex);
   // One merge and its publish: `left` is the lower hash. Throws what sets a head aside, a
   // MergeUnavailable or a DecodeError, and anything else for what ends the read.
   void reconcile(const std::vector<Peer>& nodes, const Record& left, const Record& right, FrameType frame, const TreePause& pause, size_t remaining);
@@ -429,7 +442,11 @@ class Exchange {
     bool durable_history = false;
   };
   RecoverySurvey recover_from_committed_checkpoints(const std::vector<Peer>& active);
-  Record discover_or_form(const TreePause& pause = {});
+  Record discover_or_form(const TreePause& pause = {}, PeersPassedOver* missed = nullptr);
+  // repair_once, passing over the peers in `missed`, which those that leave an ask unanswered join.
+  void repair_round(const TreePause& pause, PeersPassedOver& missed);
+  // Whether a commit call or a history push set `peer` aside at `since` or after.
+  bool stalled_since(const NodeId& peer, dannan::contract::TimePoint since) const DANNAN_EXCLUDES(_stalled_mutex);
   void enter(const dannan::sched::WorkContext& work, dannan::sched::Waits declared, std::string_view operation) const;
 
   void advertise_generation(uint64_t generation);

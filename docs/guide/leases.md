@@ -183,3 +183,11 @@ Where that is not enough, use one of these instead:
   (stamp, node id) (see @ref registers "Registers");
 - a change the minority side must be refused for as long as the split lasts goes through Dannan's
   agreement, kept on disk by `dagda::agree::DurableStore` (see @ref agreement "Agreement kept on disk").
+
+## A fault: a lease's record never leaves
+
+In this release the record of every name ever leased stays in the cluster's one lease table, after a
+release too, and the table holds 65,536 names. Past that every lease commit fails, on every node. It is
+a fault of Dagda's and is being removed: a later release drops the record when the lease is released.
+Until then, lease names from a small fixed set, such as one a shard or a device, and not one for each
+client or message. A hosted system need not design round it for the long term.
