@@ -164,8 +164,13 @@ before the merge.
 - A node cannot go back below 0.8.0 after owing a CONTROL copy, even paid. The changelog is corrected. Compacting the
   owed-copies journal when its last CONTROL debt is paid would make it true; decide whether it is worth the rewrite.
 - Status does not publish the two owed-copies counts, so an operator cannot see when the next node may be taken. Add
-  `dagda.store.owed` and `owed_control`: the counts exist (`OwedCopies::size()`, `control_size()`); `Node`'s publish
-  (`node.cpp:1579`, beside `repair.*`) needs a reader on `DistributedStore`. Not begun. For DurableStore's release, with the page.
+  `dagda.store.owed` and `owed_control`: written with their tests on `feature/owed-counts` (syntax checked, not built). For
+  DurableStore's release, with the page.
+- **Docs gate, found 2026-12-10:** 0.8.4's docs step failed on two undocumented options in `store/availability.h`; fixed in
+  1d9ab558 (comments only) and the step passes. The gate reads only the headers listed in `docs/CMakeLists.txt`, so a branch can
+  pass with a new header unread. The headers each branch changes are now listed (durable: `agree/durable_store.h`,
+  `ledger/retention.h`, `store/messages.h`; credit: `store/repair.h`; extent: four; lease: four), and their public declarations
+  still need comments before those releases. Check from `build/` with `python3 docs-check.py wt-<name>` (the Mac's Doxygen, a second).
 - No test runs two versions together, and there is no upgrade page in the guide. Write the page from the answer.
 - That page carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
   under the dot of the commit that first named the index. `Scope::everywhere` stops at `metadata_write_copies` despite
