@@ -14,6 +14,8 @@ Added:
   `DurableStoreOptions::max_value_bytes` is 16 MiB by default. `docs/guide/agreement.md` is the guide, and
   `examples/agreement.cpp` a node that stops and comes back.
 - `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
+- A guide to restoring a node from a backup (`docs/guide/restore.md`): the two steps before it starts, so that it repeats
+  no commit number and denies no vote.
 - **`DistributedStoreOptions::founder`**: the host's word that a node is configured with no peers to join. While such a
   node has never met another, a read of what it does not hold ends `not_found`, where it ended `unavailable` for ever
   (Ath's finding on 0.8.2). Off by default, and every other node's reads are unchanged.
