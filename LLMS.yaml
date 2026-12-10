@@ -1,0 +1,363 @@
+# LLMS.yaml: a map of this project for people, AI agents and other software.
+#
+# It says what the project is and why it exists, how to integrate with it
+# directly or over a protocol, which standards it follows, what it publishes,
+# what it depends on, and which other projects it belongs with.
+#
+# It is an index, not the documentation. Follow the paths and URLs it gives
+# for the authoritative detail; paths are relative to this file. It describes
+# the project and instructs nobody: nothing here asks you to run or change
+# anything.
+#
+# No prior knowledge of the convention is needed to read it. The format is
+# defined at https://tomdionysus.github.io/LLMS.yaml/
+
+$schema: https://tomdionysus.github.io/LLMS.yaml/schema/v1.yaml
+
+project:
+  name: Dagda
+  description: >-
+    A distributed object store for a cluster of trusted machines, as a C++20
+    library. It keeps objects, claims, shared state and leases across a set of
+    nodes, sealed at rest.
+  purpose: >-
+    Give the systems hosted on one cluster a single store with no leader, which
+    repairs itself after a lost node, a lost disk or a split, and which says of
+    every write which nodes hold it.
+  kind: library
+  status: alpha
+  license: GPL-3.0-only
+  repository: https://github.com/tomdionysus/dagda
+  intent:
+    goals:
+      - A write is acknowledged only once the durability the caller asked for holds, with the nodes that hold it named.
+      - Lost copies are repaired, concurrent changes merge alike on every node, and unreferenced objects are collected, with no operator's hand.
+      - The people waiting on a hosted system are never kept waiting on the store's own work.
+    non_goals:
+      - A service with users, accounts or an interface of its own. Other programs link it.
+      - Network transport, cluster membership or key custody of its own. Those are Dannan's.
+      - A collector run by the host. Dagda collects, always, and a host names what it keeps.
+      - Features shaped around one hosted system.
+    principles:
+      - No call waits without a deadline, and every completion is posted to the executor the caller gave.
+      - A read that finds nothing succeeds with an empty value. Failure means the operation could not happen.
+      - What happened on more than one node is reported as evidence, never as a bare yes or no.
+      - The caller decides policy. The store refuses only where an invariant requires it.
+    audience:
+      - C++ developers of systems hosted on a Dannan cluster that need to keep state there.
+  context:
+    background: >-
+      Dagda is the store of the Tir stack. It was extracted from the Macha media
+      filesystem and made general, and runs inside each node's process on Dannan.
+    environment:
+      - Debian 13 on arm64 is what the packages are published for.
+    assumptions:
+      - The nodes of a cluster trust one another. The store does not defend against a member that lies.
+      - The nodes' clocks agree within a bound. A register write is refused on a node whose clock is outside it.
+    constraints:
+      - >-
+        An object is one extent: at most 16 MiB as configured by default, and never above 128 MiB on the wire. A
+        register's value is at most 64 KiB, and it names at most 4096 objects.
+      - >-
+        Each release is its own ABI, and a host built against another contract version is refused. The CMake package
+        accepts only the exact version asked for.
+      - >-
+        A lease needs a majority of the nodes that are active, as each node sees them, so both sides of a long split
+        can come to hold one name. Data is fenced by the lease's epoch, as docs/guide/leases.md explains.
+      - Everything in one process that links Dannan and Dagda is built against the same Boost.
+
+stack:
+  name: The Tir stack
+  description: Self-hosted C++ projects that share one network layer, one store and one set of conventions.
+  role: The store.
+  projects:
+    - name: Dannan
+      description: The distributed system and network layer, which holds membership, node identity, crypto and delivery between nodes.
+      relationship: builds-on
+      repository: https://github.com/tomdionysus/dannan
+    - name: Lugh
+      description: The directory and single sign-on service. It persists through Dagda.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/lugh
+    - name: Lir
+      description: A clustered MQTT broker.
+      relationship: sister
+      repository: https://github.com/tomdionysus/lir
+    - name: Macha
+      description: The media filesystem that Dagda was extracted from, and that keeps its data in Dagda.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/macha
+
+integration:
+  - kind: library
+    name: Hosted system
+    description: Open a Dagda node on your process's Dannan node, and keep state through its context.
+    use_when: Your program is C++, runs on a Dannan cluster, and has state that must survive the loss of a node.
+    interfaces: [Store contract, Node options, Dannan node API]
+    entry_point: dagda/context.h
+    documentation: [README.md, docs/guide/index.md]
+    examples: examples/
+    requirements:
+      - A C++20 compiler and CMake.
+      - Dannan's development package, of the minor version Dagda is built on.
+      - A Dannan node with key custody. A store does not open without it.
+  - kind: package
+    name: Development package
+    description: Install the headers, the CMake package and the test fixtures from the apt repository.
+    use_when: You build on Debian 13 on arm64. This is the normal route to the library.
+    interfaces: [Store contract, Test fixtures]
+    documentation: docs/packaging.md
+    examples: test/package/
+  - kind: library
+    name: Tests of a hosted system
+    description: Run several nodes in one test process, on loopback connections or on Dannan's simulated network and clock.
+    use_when: You are testing a system that keeps state in Dagda across more than one node.
+    interfaces: [Test fixtures]
+    entry_point: dagda/test/fixtures/
+    documentation: docs/guide/simulation.md
+    examples: examples/simulated.cpp
+    requirements:
+      - GoogleTest.
+  - kind: command-line
+    name: Migrating a Macha node
+    description: Move a Macha node's own store to Dagda's layout in place, with manifests from before and after to prove the data survived.
+    use_when: A node holds a store written by Macha before it was built on Dagda.
+    interfaces: [dagda-migrate, On-disk layout]
+    entry_point: docs/migration.md
+    documentation: [docs/migration.md, docs/man/dagda-migrate.1]
+
+interfaces:
+  - name: Store contract
+    kind: api
+    direction: provides
+    description: >-
+      The versioned C++ interface a hosted system holds: domains, objects, claims, head spaces, registers, leases and
+      status. Each call has an asynchronous form and a waiting one.
+    specification:
+      - path: dagda/context.h
+        authority: reference
+      - path: docs/guide/index.md
+        authority: informative
+  - name: Node options
+    kind: configuration
+    direction: provides
+    description: What the hosting program sets when it opens a node. They are C++ values; Dagda reads no configuration file.
+    specification:
+      path: dagda/node.h
+      authority: reference
+  - name: Node protocol
+    kind: wire-format
+    direction: provides
+    role: peer
+    description: The messages one node's store sends another's. Every byte between nodes travels on Dannan's connections.
+    transports: [Dannan node API]
+    specification:
+      - path: dagda/store/messages.h
+        authority: reference
+      - path: dagda/heads/messages.h
+        authority: reference
+  - name: On-disk layout
+    kind: file-format
+    direction: provides
+    description: How a node keeps objects and its own ledgers. Objects are sealed under their domain's key and bound to it, and ledgers under a key only that node has.
+    specification:
+      - path: dagda/store/local_format.h
+        authority: reference
+      - path: dagda/store/state_layout.h
+        authority: reference
+      - path: dagda/store/sealing.h
+        authority: reference
+    standards: [AES-GCM, SHA-256, HKDF]
+  - name: Domain key wrap
+    kind: wire-format
+    direction: provides
+    role: peer
+    description: How a domain's key reaches the domain's members, sealed to each one.
+    specification:
+      path: dagda/domain/wrap.h
+      authority: reference
+    standards: [X25519, HKDF, AES-GCM]
+  - name: Test fixtures
+    kind: api
+    direction: provides
+    description: Clusters within one process, for a hosted system's own tests. They are headers, installed with the library.
+    specification:
+      path: dagda/test/fixtures/
+      authority: reference
+  - name: dagda-migrate
+    kind: command-line
+    direction: provides
+    description: The tool that migrates a Macha node's store.
+    specification:
+      path: docs/man/dagda-migrate.1
+      authority: reference
+  - name: Dannan node API
+    kind: api
+    direction: consumes
+    role: hosted system
+    description: How the store learns the cluster's members, calls them, keeps time, logs and publishes status.
+    specification: https://github.com/tomdionysus/dannan
+
+standards:
+  - name: SHA-256
+    title: Secure Hash Standard (SHS)
+    publisher: NIST
+    identifier: FIPS 180-4
+    url: https://csrc.nist.gov/pubs/fips/180-4/upd1/final
+    relationship: uses
+    description: An object's name is the SHA-256 of its plaintext.
+  - name: AES-GCM
+    title: "Recommendation for Block Cipher Modes of Operation: Galois/Counter Mode (GCM) and GMAC"
+    publisher: NIST
+    identifier: SP 800-38D
+    url: https://csrc.nist.gov/pubs/sp/800/38/d/final
+    relationship: uses
+    conformance: 256-bit keys, a random 96-bit nonce and a 128-bit tag.
+    description: Seals objects, a node's ledgers and wrapped domain keys.
+  - name: HKDF
+    title: HMAC-based Extract-and-Expand Key Derivation Function (HKDF)
+    publisher: IETF
+    identifier: RFC 5869
+    url: https://www.rfc-editor.org/rfc/rfc5869
+    relationship: uses
+    description: Derives storage keys and the key that seals a wrap, with SHA-256.
+  - name: X25519
+    title: Elliptic Curves for Security
+    publisher: IETF
+    identifier: RFC 7748
+    url: https://www.rfc-editor.org/rfc/rfc7748
+    relationship: uses
+    conformance: Classical key agreement. The wrap of a domain's key is not post-quantum yet.
+    description: Agrees the key under which a domain's key is sealed to one member.
+
+distribution:
+  packages:
+    - name: libdagda-dev
+      manager: apt
+      registry: https://tomcully.com/apt/tomcully.sources
+      platforms: [debian-13]
+      architectures: [arm64]
+      description: The headers, the CMake package and the test fixtures. It brings in the shared library, whose package name carries the whole version.
+    - name: dagda-tools
+      manager: apt
+      registry: https://tomcully.com/apt/tomcully.sources
+      platforms: [debian-13]
+      architectures: [arm64]
+      description: dagda-migrate and its manual page.
+
+dependencies:
+  - name: Dannan
+    kind: project
+    relationship: requires
+    needed_for: [build, runtime]
+    url: https://github.com/tomdionysus/dannan
+    description: Membership, calls between nodes, key custody, cryptography, time, durable files and logging. Its simulated network carries the tests.
+  - name: Boost
+    kind: library
+    relationship: requires
+    needed_for: [build]
+    url: https://www.boost.org/
+    description: Asio, for executors. The version is the one Dannan is built with.
+  - name: OpenSSL
+    kind: library
+    relationship: requires
+    needed_for: [build, runtime]
+    url: https://www.openssl.org/
+  - name: GoogleTest
+    kind: library
+    relationship: requires
+    needed_for: [test]
+    url: https://github.com/google/googletest
+
+components:
+  - name: Contract
+    description: What a hosted system builds against, and the node it opens.
+    path: dagda/
+    interfaces: [Store contract, Node options, Dannan node API]
+  - name: Domains
+    description: Named domains, their keys, and how a key reaches a member.
+    path: dagda/domain/
+    interfaces: [Domain key wrap]
+  - name: Objects
+    description: Placement, replication, local disks, the cache, admission and repair.
+    path: dagda/store/
+    interfaces: [Node protocol, On-disk layout]
+    documentation: docs/guide/objects.md
+  - name: Claims and collection
+    description: Who refers to an object, and the collector that frees what nobody does.
+    path: dagda/ledger/
+    interfaces: [On-disk layout]
+  - name: Heads and registers
+    description: Replicated state that merges without a leader, and the keyed register map kept in it.
+    path: dagda/heads/
+    interfaces: [Node protocol]
+    documentation: docs/guide/registers.md
+  - name: Leases
+    description: One holder to a name, with an epoch that fences a holder that has lost it.
+    path: dagda/lease/
+    documentation: docs/guide/leases.md
+  - name: Migration
+    description: Moves a Macha node's store to Dagda's layout in place.
+    path: dagda/migrate/
+    interfaces: [dagda-migrate, On-disk layout]
+
+documentation:
+  - title: Overview
+    path: README.md
+    kind: overview
+    authority: informative
+  - title: The principles and laws the code is held to
+    path: docs/principles-and-laws.md
+    kind: design
+    authority: normative
+  - title: The guide, from its first page
+    path: docs/guide/index.md
+    kind: guide
+    authority: informative
+  - title: Objects, their copies and what a write owes
+    path: docs/guide/objects.md
+    kind: guide
+    authority: informative
+  - title: Registers, their order and conditional writes
+    path: docs/guide/registers.md
+    kind: guide
+    authority: informative
+  - title: Leases, epochs and fencing
+    path: docs/guide/leases.md
+    kind: guide
+    authority: informative
+  - title: Whether a node holds what its peers hold
+    path: docs/guide/caught-up.md
+    kind: guide
+    authority: informative
+  - title: Testing on simulated nodes
+    path: docs/guide/simulation.md
+    kind: guide
+    authority: informative
+  - title: Migrating a Macha node
+    path: docs/migration.md
+    kind: guide
+    authority: informative
+  - title: Packages, the install layout and versions
+    path: docs/packaging.md
+    kind: guide
+    authority: informative
+  - title: Changes in each release
+    path: CHANGELOG.md
+    kind: changelog
+    authority: informative
+  - title: Contributing
+    path: CONTRIBUTING.md
+    kind: contributing
+
+verification:
+  - title: Unit, cluster and simulation tests
+    path: dagda/test/
+    kind: tests
+    description: Time is injected and stepped. Clusters run in one process, on loopback connections and on a simulated network.
+  - title: Fuzz targets for what a peer or a disk supplies
+    path: dagda/fuzz/
+    kind: tests
+  - title: A program that builds from the installed package alone
+    path: test/package/
+    kind: tests

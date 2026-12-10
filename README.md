@@ -42,7 +42,7 @@ GoogleTest for the tests. Dannan is packaged for Debian 13; see
 From a release tag:
 
 ```bash
-git clone --branch 0.8.3 --depth 1 https://github.com/tomdionysus/dagda.git
+git clone --branch 0.8.4 --depth 1 https://github.com/tomdionysus/dagda.git
 cd dagda
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<dannan prefix>
 cmake --build build -j8
@@ -63,7 +63,7 @@ packages `libdagda<version>`, `libdagda-dev` and `dagda-tools`;
 Link `dagda::dagda`, naming the exact version (each release is its own ABI):
 
 ```cmake
-find_package(dagda 0.8.3 CONFIG REQUIRED)  # Dannan comes with it
+find_package(dagda 0.8.4 CONFIG REQUIRED)  # Dannan comes with it
 target_link_libraries(my_system PRIVATE dagda::dagda)
 ```
 
@@ -137,6 +137,8 @@ state through Dagda.
 - [docs/principles-and-laws.md](docs/principles-and-laws.md): the laws and disciplines
   every change follows.
 - [CONTRIBUTING.md](CONTRIBUTING.md): conventions, shared with the stack.
+- [LLMS.yaml](LLMS.yaml): a map of the project for people, AI agents and other software, in
+  the [LLMS.yaml](https://tomdionysus.github.io/LLMS.yaml/) format.
 
 ## Code of conduct
 

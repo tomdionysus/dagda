@@ -1,6 +1,24 @@
 # Changelog
 
-## 0.8.3: a heal converges promptly
+## 0.8.4: the simulation fixture ends a lost call on time
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. The library is 0.8.3's; the
+fixture and its tests are what changed. The tag 0.8.3 failed its package build on the fault below and was never
+packaged. Take 0.8.4.
+
+Fixed, in `dagda::test_fixtures`:
+
+- **A simulated call that is lost ends at its no-progress watch, as a real one does.** Dannan's simulated transport
+  drops a call's watch, so a history push lost as a split began lasted to its 5 minute deadline in place of 2.5 s,
+  and held that node's maintenance: the heal was then seen minutes late. `SimStore` now applies the watch itself, on
+  the world's clock. A hosted system's simulated split and heal tests may have failed on it, as Lir's did, and three
+  earlier hosted CI failures of Dagda's own heal tests (runs 47620544332, 47665050884 and 47944288220) fit it.
+
+Added:
+
+- `LLMS.yaml`, a map of the project for people and for software, linked from the README.
+
+## 0.8.3: a heal converges promptly (never packaged; take 0.8.4)
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
 anything.
