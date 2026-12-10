@@ -118,7 +118,7 @@ Kvasir also needs `ready()`/`caught_up()` before a replica votes, and the sync b
 Both are in the contract above. So: no `value(since)`; segments with compaction replace whole checkpoints; the store
 folds chains at 64 links or 1 MiB; frames to 16 MiB plus the record. Kvasir, Ath and Lugh need it, so it qualifies.
 
-## Values to 256 MiB (proposed to Mimir 2026-12-10, its answer awaited)
+## Values to 256 MiB (drafted for Mimir 2026-12-10, not yet sent)
 
 Mimir's cap is 256 MiB (the maintainer, 2026-12-08), past the 16 MiB frame bound above. Proposed: a value over 4 MiB
 is a run of sealed chunk frames, then one commit frame naming them with the slot's record, ballots and floor. The keep
@@ -129,4 +129,4 @@ Extra tests: a crash between chunks and commit keeps nothing; a small keep compl
 
 Not the store's: Dannan's `SessionLimits` default `max_message_bytes` to 128 MiB and `max_incomplete_bytes` to 256 MiB
 (`dannan/net/session.h:104`), so by reading (not tested) a value near 128 MiB reaches no other acceptor unless the
-nodes raise both. Mimir is asked whether it does.
+nodes raise both. To ask Mimir.
