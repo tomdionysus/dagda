@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "dagda/store/messages.h"
+#include "dagda/store/peer_call.h"
 #include "dannan/net/message.h"
 
 namespace dagda::store {
@@ -30,10 +31,10 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
   std::string last_failure = "no active peer";
   for (const auto& target : _context.nodes().active()) {
     if (target.id == self) continue;
+    if (_calls.stopped()) return false;
     ++asked;
     const auto started = std::chrono::steady_clock::now();
-    const auto outcome =
-        _context.routes().call_and_wait(target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
+    const auto outcome = call_and_wait(_context, _calls, target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
     if (!outcome.reply) {
       // Macha's transport threw here, and its catch said so (control_objects.cpp:56).
       _logger.debug("control object read " + target.host + ": " + outcome.failure);

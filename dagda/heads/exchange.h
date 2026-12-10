@@ -194,7 +194,8 @@ struct RepairTurn {
 /// the metadata half of its maintenance loop. Over an owner's Codec and Merge and with no
 /// owner's type.
 ///
-/// Thread-safe, except that repair_turn() has one owner, the node's maintenance thread.
+/// Thread-safe, except that repair_turn() and turn_due() have one owner at a time, the holder of the
+/// node's convergence lock: its convergence thread, or a pass asked for by hand.
 /// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
 /// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
 /// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
