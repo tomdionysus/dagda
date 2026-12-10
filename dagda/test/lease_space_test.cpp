@@ -298,5 +298,58 @@ TEST(LeaseSpace, ACommitSweepsTombstonesPastTheirRetention) {
   EXPECT_NE(Bench::entry(a, "live"), nullptr);
 }
 
+// State is a function of what is live (discipline 4): a released lease leaves the table once its
+// release is past the retention, and a head that missed that does not bring it back.
+TEST(LeaseSpace, AReleasedLeaseLeavesTheTableAndAStaleHeadDoesNotBringItBack) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const uint64_t released_ms = 1'000;
+  ASSERT_TRUE(bench.join(a, claim("gone", {author(1), 1, 100})));
+  ASSERT_TRUE(bench.join(a, claim("gone", {NodeId{}, 2, released_ms})));
+  bench.fold(a, b);
+  ASSERT_NE(Bench::entry(b, "gone"), nullptr);
+
+  const auto retention_ms = static_cast<int64_t>(std::chrono::milliseconds(LeaseEntryTraits::retention).count());
+  const int64_t past = (static_cast<int64_t>(released_ms) + retention_ms + 1) * 1'000'000;
+  ASSERT_TRUE(bench.join(a, claim("live", {author(1), 1, 100}), past));
+  EXPECT_EQ(Bench::entry(a, "gone"), nullptr) << "a released lease is kept for good";
+  EXPECT_NE(Bench::entry(a, "live"), nullptr);
+
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) {
+    EXPECT_EQ(Bench::entry(*node, "gone"), nullptr) << "the fold brought a dropped lease back";
+    EXPECT_NE(Bench::entry(*node, "live"), nullptr);
+  }
+}
+
+// Two sides of a split that each hold fewer leases than the bound still fold into one head: a
+// bound that fails the fold leaves the space with no way to converge (law 4).
+TEST(LeaseSpace, TwoTablesUnderTheBoundFoldWhateverTheirSum) {
+  const auto side = [](const std::string& prefix, const NodeId& holder) {
+    LeaseTable::Map records;
+    for (uint32_t i = 0; i < LeaseEntryTraits::max_records / 2 + 1; ++i) {
+      auto name = prefix + std::to_string(i);
+      records.emplace(name, claim(name, {holder, 1, 100}));
+    }
+    auto head = std::make_shared<LeaseHead>();
+    head->floor = 1;
+    head->clock[holder] = 1;
+    head->table = LeaseTable(std::move(records));
+    return head;
+  };
+  Bench bench;
+  const auto& codec = *LeaseSpace::codec();
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  a.state = side("a", a.id);
+  a.record = test::record_after(a.record, codec.encode_full(a.state));
+  b.state = side("b", b.id);
+  b.record = test::record_after(b.record, codec.encode_full(b.state));
+  ASSERT_NO_THROW(bench.fold(a, b));
+  EXPECT_TRUE(Bench::read(a, "b0"));
+  EXPECT_TRUE(Bench::read(b, "a0"));
+}
+
 }  // namespace
 }  // namespace dagda::lease
