@@ -74,6 +74,13 @@ class HeadLeaseRecords final : public LeaseRecords {
   static std::string record_name(const std::string& scope, const std::string& name) { return scope + std::string(1, '\0') + name; }
 
  private:
+  // A claim of this node's short of a majority: its holder, and the commit that granted it (none
+  // for a record in the form before dots).
+  struct Unconfirmed {
+    NodeId holder;
+    std::optional<heads::Dot> dot;
+  };
+
   // What the queued jobs hold, so none reaches this object after it goes.
   struct Shared {
     Shared(heads::Spaces& spaces_in, heads::Policy policy_in) : spaces(spaces_in), policy(policy_in) {}
@@ -85,12 +92,15 @@ class HeadLeaseRecords final : public LeaseRecords {
     // Keys whose claim by this node stands here but did not reach a majority: read() hides this
     // node's own claim on them, so the keeper proposes again and the join confirms it, rather
     // than answering `held` for a record no other node may hold. Memory alone: a restart
-    // forgets it, and the replicator will have offered the claim by then.
-    std::map<std::string, NodeId> unconfirmed DANNAN_GUARDED_BY(mutex);
+    // forgets it, and the replicator will have offered the claim by then. A key goes when its
+    // claim is confirmed or no longer stands (forget_lost), so the leases held bound the rest.
+    std::map<std::string, Unconfirmed> unconfirmed DANNAN_GUARDED_BY(mutex);
   };
 
   // The lease space, opened if it is not. On the spaces' thread. Throws what open throws.
   static heads::Space& open_space(Shared& shared);
+  // Drops every unconfirmed key whose claim `head` has seen and no longer holds.
+  static void forget_lost(Shared& shared, const LeaseHead& head);
   static Joined commit_join(Shared& shared, const std::string& key, const Lease& proposed);
   void refresh() const;
 

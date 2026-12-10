@@ -56,7 +56,10 @@ void HeadLeaseRecords::refresh() const {
   const bool queued = shared->spaces.submit([shared] {
     // A refresh that fails leaves the view where it was: the next read asks again.
     try {
-      if (!shared->spaces.stopping()) (void)open_space(*shared).converged();
+      if (!shared->spaces.stopping()) {
+        const auto view = open_space(*shared).converged();
+        if (view.state) forget_lost(*shared, LeaseSpace::head_of(view.state));
+      }
     } catch (const std::exception&) {
     }
     Lock lock(shared->mutex);
@@ -79,7 +82,7 @@ std::optional<Lease> HeadLeaseRecords::read(const std::string& scope, const std:
   auto lease = LeaseSpace::standing(LeaseSpace::head_of(view->state), key);
   if (lease) {
     Lock lock(_shared->mutex);
-    if (const auto found = _shared->unconfirmed.find(key); found != _shared->unconfirmed.end() && found->second == lease->holder) return std::nullopt;
+    if (const auto found = _shared->unconfirmed.find(key); found != _shared->unconfirmed.end() && found->second.holder == lease->holder) return std::nullopt;
   }
   return lease;
 }
@@ -92,6 +95,17 @@ uint64_t HeadLeaseRecords::passed(const std::string& scope, const std::string& n
   if (!view || !view->state) return 0;
   const auto* entry = LeaseSpace::head_of(view->state).table.find(record_name(scope, name));
   return entry ? entry->passed : 0;
+}
+
+void HeadLeaseRecords::forget_lost(Shared& shared, const LeaseHead& head) {
+  Lock lock(shared.mutex);
+  std::erase_if(shared.unconfirmed, [&](const auto& claim) {
+    const auto& [key, mine] = claim;
+    const auto* entry = head.table.find(key);
+    if (entry && entry->lease && entry->lease->holder == mine.holder) return false;
+    // A view may lag this node's own commit: one that has not seen the grant says nothing of it.
+    return !mine.dot || heads::clock_covers(head.clock, *mine.dot);
+  });
 }
 
 LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& key, const Lease& proposed) {
@@ -126,8 +140,13 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
         (void)space.confirm_majority();
       }
     } catch (const heads::CommitNotReplicated& error) {
-      Lock lock(shared.mutex);
-      shared.unconfirmed[key] = proposed.holder;
+      // A release that falls short hides nothing: until a majority has it, the others see the
+      // lease still held.
+      if (!released(proposed)) {
+        const auto* entry = joined->head ? joined->head->table.find(key) : nullptr;
+        Lock lock(shared.mutex);
+        shared.unconfirmed[key] = {proposed.holder, entry ? entry->dot : std::nullopt};
+      }
       out.failure = error.what();
       return out;
     }
