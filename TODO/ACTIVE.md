@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10, 0.8.3's deb build stopped by a failing test, DurableStore's own tests passing (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10, 0.8.3's failing heal test traced to the simulation fixture, proof running for 0.8.4 (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -11,47 +11,62 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test fix). The coordinator and every
 consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
-**The order (the coordinator, 2026-12-10, from the maintainer's answer to Mimir):** 0.8.3's debs, DurableStore,
-Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up.
+**The order (the coordinator, 2026-12-10, from the maintainer's answer to Mimir):** 0.8.4, DurableStore's merge and
+release, Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up. Mimir 0.3.0
+waits on DurableStore.
 
-**1. Blocked by a failing test: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; af7ad96) is gated, tagged, on
-main and develop, and merged into wrap2 (f10864d, not rebuilt). The deb build in a trixie container on neptune
-(2026-12-10) stopped in its suite: `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`
-(`sim_store_test.cpp:330`, 257.9 s), the test of 0.8.3's own fix: two nodes had not converged within 15 s of the
-heal. 1243 passed, that one failed, no debs. It had passed in the gate on saturn. Cause not known: find it (run the
-test alone, repeated, with the store's log) before anything is staged; no rerun until it happens to pass. If the fix is
-at fault, it is 0.8.4 with a test that fails without the fix, and the tag stays where it is; if only the test is, tell
-the coordinator before choosing. Log: neptune `/root/deb083/deb.log`. Ilmarinen and the coordinator are told (Mimir,
-Ath and Lir wait on the debs; Lir builds 0.8.3 from source).
-**Reproduced (2026-12-10, saturn):** `SimStore.HuntShortSplits` (a split held 4 s, many worlds) fails about one trial in
-twenty (31 and 37 of 41, then 27 of 28). In all three one node's repair run, begun before the split, was still going:
-in the trial logged call by call and read by stack (27), maintenance waited in `push_history_to_peer` for a
-`put_history_entry` (784) sent just before the split, which never had an outcome. That call has the 5 minute call
-deadline and Dannan's `CallWatch` no-progress of `survey_call` (2.5 s); the watch did not end it, 13 s on.
-No 784 was ended by the watch in any logged trial. While maintenance is held the node takes the other's merged head
-(it answers yes) but its current view (`Space::current`) never moves, so it reads its own old value.
-**Not yet known:** whether only the simulation ignores the watch (then the product is sound and the fixture is at
-fault) or Dannan's own client loses it too (`Watchdog` is armed only once the call is placed on a session, so a call
-still waiting to be placed has only its deadline). Read Dannan's simulated transport first, at 0.14.1.
-Separately, not the cause but seen in most trials: a peer that missed an ask in the split stays set aside for
-`dead_after` (30 s) after the heal (`_stalled_until`, `exchange.cpp:340`, `:568`), so the first push after a heal is
-refused here without asking it, and the run fails ("metadata accepted-head replication incomplete"). The pull and the
-settled retry carry convergence. Decide whether an answer from the peer should clear the mark.
-The hunt: worktree `build/wt-hunt` (branch `feature/heal-retry`, off the 0.8.3 tag) holds the probes and the test,
-uncommitted and not to keep; the same two files are in saturn `/root/dagda-083`, with the logs `hunt1.log` (first run),
-`hunt.err` (the calls) and `hunt.log` (the stacks). The files they replaced are `/root/pre-hunt-*.cpp`: put them back after.
-Once it passes for a known reason: build the debs again (`build/deb-in-trixie.sh`), check the log (suite counts,
-"lintian clean", "installed"), `release.sh -n`, stage in tomcully-apt/incoming with sha256s, flag the maintainer
-(AskUserQuestion) to sign and upload it and 0.8.2, and send the coordinator the sha256s with
-`build/answers-after-083.md`.
-**Install hold:** 0.8.3 is installed on no Pi itself until the coordinator lifts it (Lugh and Ilmarinen build
-against 0.8.2).
+**1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
+`SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`. The tag does not move.
+**Likely cause, being proven:** Dannan's simulated transport (`SimTransport::call`, 0.14.1 and its current tree) drops a
+call's no-progress watch. A `put_history_entry` lost as a split begins then lasts to its 5 minute deadline, not 2.5 s, and
+holds that node's maintenance, so `Space::current` does not move. By reading, the real client applies the watch and
+bounds the wait for a session. So the fixture is at fault and 0.8.3's product code is not, if the proof holds.
+Reproduced by `SimStore.HuntShortSplits` (a 4 s split), 3 stuck trials in about 70. Three hosted failures of
+`SimStore.ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner` before 0.8.3 (runs 47944288220,
+47665050884, 47620544332) fit the same cause: cite them in 0.8.4's notes.
+The fix: `WorldBoundTransport` (`dagda/test/fixtures/sim_nodes.h`) ends a call at its watch on the world's time, with
+`SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch`. Uncommitted in `build/wt-hunt` (feature/heal-retry), not yet run
+through clang-format. It goes when Dannan's 0.15.0 applies the watch itself (reported to Dannan; say so in a comment).
+**Running:** neptune `/root/hunt-084/proof.sh` (tree `/root/dagda-084`): the new test on the old fixture (must fail), on the new
+one with the original test (must pass), then 60 short splits; `steps.log` has each step's result, `done` marks the end.
+**Before the tag (the coordinator's conditions):**
+- the 15 s bound and the original test unchanged;
+- a test over real connections on a Pi: the peer stops answering during a history push, and the call ends by its watch.
+  If it does not, the product is at fault: tell the coordinator first;
+- Lir's heal test, which failed 3 of 3 on 0.8.3, passes 10 of 10 on the fix's commit: send Lir the commit. Lir is also
+  timing it with 6 minutes allowed; convergence at any time but just after 5 minutes means a second cause;
+- if only fixture and tests changed, the gate is check and the release suite, then the debs. Product code: ask first.
+Then: changelog, LLMS.yaml (below), `build/deb-in-trixie.sh`, check its log (suite counts, "lintian clean",
+"installed"), `release.sh -n`, stage in tomcully-apt/incoming with sha256s, flag the maintainer (AskUserQuestion) to
+sign and upload it and 0.8.2, sha256s to the coordinator with `build/answers-after-083.md`. Waiting: Mimir, Ath, Lir,
+Ilmarinen 0.1.1.
+Not the cause, and open: a peer that missed an ask in a split stays set aside for `dead_after` (30 s) after the heal
+(`_stalled_until`, `exchange.cpp:340`, `:568`), so the first push after it is refused here. Should an answer clear it?
+The probes are in `build/hunt-probes`, not to commit; saturn `/root/dagda-083` still holds two probe files (originals
+`/root/pre-hunt-*.cpp`: put them back).
+**Install hold:** neither 0.8.3 nor 0.8.4 is installed on a Pi itself until the coordinator lifts it.
+
+**GitHub CI** (the maintainer, 2026-12-10, asked whether to switch workflows off: "Find out why failing, fix if here, and
+tell coordinator about the rest"). It stays on, and passes on develop and main. The causes were the heal test (above);
+`HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`, a test race fixed in 2de7087 (0.7.1); and a compile
+error fixed in 4e49ab5. Open: his relayed order also wants CI on develop and main only, which would remove `deb.yml` and the
+`pull_request` trigger. He was offered that and did not choose it: ask before changing either. Push no `deb/*` branch.
+
+**The simulated clock's race** (Lir, 2026-12-10; blocks 0.15.0, not 0.8.4): since Dannan b6377f0, the `dagda.heads`
+worker cancelling a `TimeWait` changes the world's events while the main thread steps them. Dannan's `TimeSource`
+promises every member is thread-safe, so the fault reads as `WorldClock`'s; put to Dannan, answer awaited. Dagda 0.8.x
+does not use `dannan::agree`, so the suspected fault in `Agreement::recover()` touches DurableStore's users only.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
 code is written and its 17 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), and the whole
-suite with it: 1332 ran, 1329 passed, the 3 permission cases skipped (not rerun as nobody). **Its merge is held until
-the heal failure is settled** (the coordinator). Then: check that its crash and fault cases can fail; its guide page, example and Doxygen (no release without them). Then keeps a second for one space
+suite with it: 1332 ran, 1329 passed, the 3 permission cases skipped (rerun them as nobody). **It merges after the 0.8.4
+tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
+Test one of exactly 512 MiB, and one just over refused with a clear error. A keep holds about two copies of its value in
+memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
+Over about 120 MiB Dannan's session limits refuse the accept: Mimir and Dannan settle that. Dannan suggests large values as
+Dagda objects named by a small record: nothing tells the collector that an acceptor's record names them, so Mimir is told
+not to build on it until that is designed and tested. Then: check that its crash and fault cases can fail; its guide page, example and Doxygen (no release without them). Then keeps a second for one space
 and for eight, beside the device's own sync rate, to Dannan, Kvasir and Ath (Kvasir asks that no shared log be built
 before the figures). Squash the WIP commit before the merge.
 
@@ -84,7 +99,7 @@ before the figures). Squash the WIP commit before the merge.
 names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
 were released and commits it beside the sweep: write one (a repeated write resets each copy's age, which is what keeps it).
 
-**LLMS.yaml, with the release after 0.8.3** (the maintainer's order, below): after DurableStore's code, before its tag.
+**LLMS.yaml, with 0.8.4** (the maintainer's order, below): send the coordinator its path before the tag.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
 node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
