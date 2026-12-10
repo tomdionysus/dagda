@@ -35,7 +35,10 @@ Found so far (each needs a failing test, then the fix):
    here. To compare: each record carrying the dot of its commit, judged against the other head's clock.
 2. **A head's clock** (`heads/record.cpp:210`, `:222`): 65,536 authors, none ever removed (`ExternalIdentity` origins too),
    in every register space and the lease space; past it every commit fails. The audit's D4 fixed only where it fails.
-3. **`lease::EpochFence`** (`lease/fence.cpp:27`, the audit's D9): check what its bound does when full.
+Not a fault: `lease::EpochFence` is in memory and forgets the least recent name at its bound. But `fence()` admits anything
+where no record is known, so a dropped lease must still read as released at or above its epoch.
+The lease design and its first two tests (not yet run) are on `feature/lease-records`, worktree `build/wt-lease`:
+`TODO/2026-12-10-lease-records.md`.
 Still to go through: the other fixed limits in `heads/`, `ledger/`, `store/` and `agree/`.
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
