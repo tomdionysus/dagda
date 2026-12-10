@@ -37,8 +37,8 @@ namespace dagda::store {
 
 // Macha's figures for the serving side, with its defaults, and Dagda's.
 struct StorageServerOptions {
-  // The largest DATA object a peer may put (Macha's extent_size); larger is
-  // refused 413.
+  // The node's own extent, the least a DATA read or write is admitted at. It bounds
+  // no peer: any object the wire carries is taken, so nodes may differ in it.
   size_t extent_size = 16 * 1024 * 1024;
   // Whether this node hosts DATA extents, and so is a placement candidate.
   // Macha's `hosts_extents: auto`: when DATA backends are configured.
@@ -152,6 +152,8 @@ class StorageServer {
   // payload, when the request is the handler's to spend; empty, from a copy.
   dannan::net::Handled handle_put(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request,
                                   std::span<uint8_t> writable);
+  // What reading this node's copy is charged: its size, and an extent at least.
+  uint64_t read_bytes(const ObjectId& id) const;
   std::optional<DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, bool wait);
   std::optional<IoReserve::Slot> admit_control();
   // The refusal of a writer this node will not store for; nothing when it
