@@ -14,14 +14,20 @@
 #include <string>
 #include <tuple>
 
+#include "dagda/heads/record.h"
 #include "dagda/lease/claimed_collection.h"
 #include "dagda/lease/lease.h"
 #include "dannan/net/codec.h"
 
-// Named leases as a claimed collection: the value a lease space carries in
-// step 4, one record per lease name, merged by the lease order. Dagda's own
-// format (no owner has one yet): a format byte (1), the name, the optional
-// lease, the tombstone.
+// Named leases, one record per lease held: the table a lease space's head
+// carries. How two heads' tables fold is the lease space's (lease_space.h),
+// which judges a missing record by the heads' clocks; the collection's own
+// merge knows no clock and is not used for it.
+//
+// An entry's bytes open with a format byte. Format 2: the name, the lease, a
+// flag and the dot, then `passed`. Format 1, with no dot: the name, the
+// optional lease, the tombstone; read so that a head written before format 2
+// replays byte for byte.
 namespace dagda::lease {
 
 inline constexpr size_t max_lease_name = 4096;
@@ -29,7 +35,14 @@ inline constexpr size_t max_lease_name = 4096;
 struct LeaseEntry {
   std::string name;
   std::optional<Lease> lease;
+  // Format 1's tombstone; nothing writes one now.
   uint64_t removed_unix_ms = 0;
+  // The commit that granted the lease. None in a record of format 1, which keeps none until its
+  // lease is next granted: two nodes giving it one each would undo a release at their fold.
+  std::optional<heads::Dot> dot = std::nullopt;
+  // An epoch another holder may have had the name at, at or past this lease's own, on the other side
+  // of a split; zero for none. The holder's next acquire is granted past it.
+  uint64_t passed = 0;
   auto operator<=>(const LeaseEntry&) const = default;
 };
 
@@ -49,11 +62,15 @@ struct LeaseEntryTraits {
   static bool keeps(const LeaseEntry&, const LeaseEntry&) { return false; }
   static void lose(LeaseEntry&, const LeaseEntry&) {}
   static void encode(dannan::net::Writer& writer, const LeaseEntry& entry);
-  // Throws dannan::net::DecodeError for another format or a bad flag.
+  // Throws dannan::net::DecodeError for another format, a bad flag, or a format 2 record that
+  // format 1 would have held.
   static LeaseEntry decode(dannan::net::Reader& reader);
   static void encode_key(dannan::net::Writer& writer, const std::string& name) { writer.string(name); }
   static std::string decode_key(dannan::net::Reader& reader) { return reader.string(max_lease_name); }
-  static constexpr uint32_t max_records = 65536;
+  // What a count may say, not what a table may hold: LeaseSpace::max_leases bounds the taking of a
+  // new name, and a decoder is bounded by the bytes it is given. A bound here would fail the fold
+  // of two sides that each kept to theirs.
+  static constexpr uint32_t max_records = 1u << 31;
   static constexpr std::chrono::milliseconds retention = std::chrono::hours(24 * 7);
 };
 

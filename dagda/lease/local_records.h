@@ -24,6 +24,8 @@ namespace dagda::lease {
 // space the owner owns and are merged and replicated with it. Until then a
 // record is this node's alone: it is not seen by another node, and it does
 // not survive a restart. A join is applied at once and its completion posted.
+// A release takes the record out and raises the scope's epoch floor, as in a
+// lease space, and the same bound refuses a new name.
 // Thread-safe; nothing waits.
 class LocalLeaseRecords final : public LeaseRecords {
  public:
@@ -32,8 +34,13 @@ class LocalLeaseRecords final : public LeaseRecords {
             JoinDone done) override;
 
  private:
+  struct Scope {
+    LeaseTable table;
+    uint64_t epoch_floor = 0;
+  };
+
   mutable dannan::contract::Mutex _mutex;
-  std::map<std::string, LeaseTable> _tables DANNAN_GUARDED_BY(_mutex);
+  std::map<std::string, Scope> _scopes DANNAN_GUARDED_BY(_mutex);
 };
 
 }  // namespace dagda::lease

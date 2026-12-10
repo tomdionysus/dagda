@@ -32,19 +32,25 @@ struct LeaseHead {
   /// The heads a merge folded in: the secondary's hash on a merge commit, empty on a commit of
   /// this node's own.
   std::vector<heads::Hash256> merge_parents;
-  /// One entry per lease name, merged per name by lease::merge.
+  /// One entry per lease held. A release takes its entry out.
   LeaseTable table;
+  /// The highest epoch any release ended at, whatever its name; it only rises. A name with no entry
+  /// reads as released here, and the next grant of it goes past.
+  uint64_t epoch_floor = 0;
+  /// Whether the head was read in the form before dots, whose table keeps releases and which has no
+  /// epoch floor. It is written back in that form, as replay is by hash; every commit and every
+  /// fold writes the new one.
+  bool old_form = false;
   /// Field-wise equality.
   bool operator==(const LeaseHead&) const = default;
 };
 
-/// What a join's attempt found: the entry as the join left it, or as it stood when the join
-/// changed nothing. Filled on every attempt; the last is what is left. Hand one to
-/// LeaseSpace::join and read it after the commit ends.
+/// What a join's attempt found: the head as the join left it, or as it stood when the join changed
+/// nothing. Filled on every attempt; the last is what is left. Hand one to LeaseSpace::join and
+/// read it after the commit ends.
 struct LeaseJoin {
-  /// The entry under the joined name after the attempt: the merge of the parent's entry with the
-  /// proposal. Empty until an attempt has run.
-  std::optional<LeaseEntry> entry;
+  /// The head after the attempt. Null until an attempt has run.
+  std::shared_ptr<const LeaseHead> head;
 };
 
 /// A join that would change nothing: the record already stands at or above the proposal in the
@@ -56,11 +62,14 @@ class JoinChangesNothing final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-/// What an entry reads as: its lease, or none for no lease or a release that stands. A release
-/// (a tombstone, `removed_unix_ms`) stands over the claim it was made after (`removed_unix_ms >=
-/// since_unix_ms`); a claim made after the release, which is a newer epoch, reads again. Pure;
-/// thread-safe; waits on nothing.
-std::optional<Lease> standing_lease(const LeaseEntry& entry);
+/// A name with no record, proposed for while the table holds LeaseSpace::max_leases: nothing is
+/// committed. Taking over, releasing and reading a lease the table holds still work. Thrown from
+/// the mutation's edit.
+class LeaseTableFull final : public std::runtime_error {
+ public:
+  /// Constructs it with the message naming the bound.
+  using std::runtime_error::runtime_error;
+};
 
 /// A lease scope's head space owner (D5, TODO/2026-11-23-head-backed-leases.md): its own owner,
 /// not the register map's, because the lease order (the higher epoch, then the earlier claim,
@@ -68,10 +77,13 @@ std::optional<Lease> standing_lease(const LeaseEntry& entry);
 /// concurrent claim at a lower epoch with a later stamp would win, and a stale holder would
 /// stand again.
 ///
-/// The state is a LeaseTable, one entry per lease name, and the merge of two heads is the
-/// table's merge per name by lease::merge: commutative, associative and idempotent, a pure
-/// function of the two heads (H8), so every reconciler of a pair mints the same commit. No tree:
+/// The state is a LeaseTable, one entry per lease held, and the merge of two heads is fold(): a
+/// pure function of the two (H8), so every reconciler of a pair mints the same commit. No tree:
 /// the head carries the whole table, and a delta carries the records that changed.
+///
+/// An entry carries the dot of the commit that granted it. One side's entry that the other lacks
+/// survives unless the other's clock covers that dot: that side saw the grant and let it go. So a
+/// release takes its entry out at once, and the table's size follows the leases held.
 ///
 /// Stateless, so thread-safe; every call waits on nothing.
 class LeaseSpace {
@@ -83,15 +95,41 @@ class LeaseSpace {
   static heads::SpaceSpec spec(std::string name, heads::Policy policy = heads::Policy::every_node());
   /// The codec of a lease space's heads and deltas, one for the process.
   static const std::shared_ptr<const heads::Codec>& codec();
-  /// The merge of two lease heads: per name, lease::merge of the two entries and nothing else
-  /// (no base, no clock of the merging node's). One for the process.
+  /// The merge of two lease heads: fold(), and nothing else (no base, no clock of the merging
+  /// node's). One for the process.
   static const std::shared_ptr<const heads::Merge>& merge();
-  /// A mutation that joins `entry` into the one held under its name by the table's merge; when
-  /// `joined` is given, each attempt fills it with the entry as it then stands. Throws
-  /// std::invalid_argument at once for an entry with no name or one past max_lease_name; the
-  /// edit throws JoinChangesNothing when the join changes nothing, and nothing is committed.
-  /// Tombstones past LeaseEntryTraits::retention are swept by the same commit.
-  static heads::MutationFactory join(LeaseEntry entry, std::shared_ptr<LeaseJoin> joined = nullptr);
+  /// The leases one table may hold when a new name is taken. A fold may pass it, as each side of a
+  /// split kept to its own; no new name is then taken until enough are released.
+  static constexpr size_t max_leases = 65536;
+  /// A mutation that writes `proposed` under `name`; when `joined` is given, each attempt fills it
+  /// with the head as it then stands.
+  ///
+  /// A claim (a holder named) is granted when no entry of the name stands at the proposal's epoch or
+  /// above. The grant's epoch is the greatest of the proposal's, one past the entry's, one past what
+  /// the entry's `passed` says, and one past the epoch floor: past every epoch this head has seen the
+  /// name at. So one node never grants itself an epoch twice, and an epoch with its holder names one
+  /// grant. Two nodes that have not seen each other's may grant the same epoch; a fence tells them
+  /// apart by the holder (EpochFence).
+  ///
+  /// A release (no holder) takes the entry out when it stands below the proposal's epoch, and raises
+  /// the epoch floor to at least one past it.
+  ///
+  /// Throws std::invalid_argument at once for an empty name or one past max_lease_name. The edit
+  /// throws JoinChangesNothing when neither applies and LeaseTableFull for a new name in a full
+  /// table; nothing is then committed.
+  static heads::MutationFactory join(std::string name, const Lease& proposed, std::shared_ptr<LeaseJoin> joined = nullptr);
+  /// The fold of two heads, whichever is given first. Per name: one entry of one grant is kept; else
+  /// an entry survives when the other side's clock does not cover its dot (one with no dot, when its
+  /// epoch is past the other side's floor), and of two survivors the lease order's is kept. The
+  /// kept entry is marked (`passed`) when the other side knows the name to have reached its epoch or
+  /// past it: by its own entry there, or by its floor when it holds none. No
+  /// entry's epoch changes. merge_parents is left empty.
+  static LeaseHead fold(const LeaseHead& a, const LeaseHead& b);
+  /// What `name` reads as in `head`: its lease; a release at the epoch floor when there is no entry;
+  /// none when nothing was ever released either.
+  static std::optional<Lease> standing(const LeaseHead& head, const std::string& name);
+  /// What `name` reads as in the fold of two heads, without folding the rest.
+  static std::optional<Lease> standing(const LeaseHead& a, const LeaseHead& b, const std::string& name);
   /// The head in a lease space's `state`. The state must be one this owner's codec or merge
   /// made; any other is undefined.
   static const LeaseHead& head_of(const heads::State& state);

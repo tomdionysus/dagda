@@ -21,8 +21,12 @@
 // E9, new: Macha never checks one). Every action taken under a lease carries
 // the lease's epoch, and the receiver refuses one lower than the highest it
 // knows for that lease. Two holders can coexist for one absence window; the
-// fence is what keeps the stale one from acting. An equal epoch is the
-// holder's own and is admitted.
+// fence is what keeps the stale one from acting.
+//
+// An epoch with its holder names one grant. An epoch alone does not: two nodes
+// that cannot reach each other may each be granted a name at the same one. So a
+// receiver is given the holder where it has it, and admits one holder at an
+// epoch. The checks by epoch alone admit an equal epoch whoever brings it.
 namespace dagda::lease {
 
 // A receiver's answer to an action, as evidence: admitted or not, the
@@ -57,6 +61,11 @@ class EpochFence {
   // Admits an action under `epoch` unless a higher one is known; an admitted
   // epoch raises the floor.
   FenceDecision admit(const std::string& name, uint64_t epoch);
+  // Admits an action of `holder` under `epoch` unless a higher one is known, or
+  // the same one of another holder: the first holder known at an epoch, admitted
+  // or observed, is the only one admitted at it. A lease whose holder is refused
+  // this way after a split is granted past that epoch at its next acquire().
+  FenceDecision admit(const std::string& name, uint64_t epoch, const NodeId& holder);
   // Raises the floor from a lease record this node holds (a takeover it has
   // merged), before any action under it arrives.
   void observe(const std::string& name, const Lease& lease);
@@ -68,6 +77,8 @@ class EpochFence {
  private:
   struct Entry {
     uint64_t highest = 0;
+    // Who was first known at `highest`; nil when only the epoch was given.
+    NodeId holder;
     std::list<std::string>::iterator recent;
   };
 
