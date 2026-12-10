@@ -3,8 +3,21 @@
 Branch `feature/extent-sizes`, off develop. Agreed by the coordinator 2026-12-10 ("Taking any object the wire carries is the cause fixed").
 Not in 0.8.4. Ath is told when it is settled; its volume refuses a different size at start until then.
 
-**State (2026-12-10 21:50Z):** the code is read, the design below is drafted from the reading, two tests are written, nothing is built or run. Tests come
-first and must be seen failing.
+**State (2026-12-10 21:55Z):** three tests written. Their red run, at 1cba1021 (no product code), is building on a Pi; none has been seen
+failing yet. The repair push's code is written after it, syntax checked only. Still to write, worked out from the code:
+
+1. `admit_data` charges at most the class's whole budget: an accessor on `DataResourceArbiter` for what a class may hold, which
+   `acquire` and `try_acquire` use too.
+2. `handle_put`: the 413 goes. `StoreRepair.TheServerRefusesInMachasCodes` pins it (extent + 1 bytes is `too_large`): that part is rewritten
+   to say the object is taken, and the rewrite is reported. The comment above it, and `storage_server.h`'s list of codes if it names this one, too.
+3. Read charges: the larger of the extent and `payload_size(id)`, at `get` (with `read_memory` given the bytes), `ensure_local`, `valid_on`,
+   the prompt replicator and repair's push here; `have_object`, `have_valid_objects`, `get_object` and `get_objects` at the server.
+   `payload_size` costs a file size lookup for a loose object, nothing for a packed one. Presence and delete keep the extent.
+4. The cache: `CacheOptions::max_bytes` (0: no bound in bytes), which the node sets to `max_blocks` times its extent at open and at reload.
+   Each entry's size is kept in the index of use, read once at open; `bytes()` and the size of an entry are answered from it. One helper
+   picks the oldest for both eviction loops. An object larger than the whole bound is not cached and evicts nothing. `cache.used_bytes` and
+   the advert's `cache_used` report the bytes held. A cached read is charged by the entry's size.
+5. Pulls and room, as below.
 
 ## The fault
 
@@ -43,8 +56,9 @@ Read in the code, none of it shown by a test yet.
 - **Arbiter:** its rule stays: what is larger than a class may hold is refused at once, which Macha's test moved here pins
   (`StoreDataWork.TheForegroundReserveHoldsAndALoaderIsServedBeforeSpeculation`). The store's one way in, `store::admit_data`, charges
   such an object the class's whole budget, so it is admitted alone rather than never.
-- **Repair's push:** with the bank full and nothing planned, one object starts whatever it costs, and the bank goes into debt for it. The
-  debt is kept (today `_credit` is floored at nothing, `repair.cpp:216`, `:229`), so the link's rate is held over time.
+- **Repair's push:** with the bank full and nothing planned, one object starts whatever it costs, and the bank goes into debt for it
+  (`RepairResult::overdrawn`, `Repair::spend`). Only what was overdrawn is owed. Pulls in flight can still cost more than the credit there is
+  when they land, and that stays forgiven as it is today: to charge it would slow a rejoin, which wants its own measurement.
 - **Repair's pull:** each node advertises the largest object it may answer with: the larger of its extent and the largest it holds. A fetch
   is counted as the larger of the local extent and the advert of whoever may answer it. An absent advert (an older node) counts as the local
   extent, which is right, as an older node takes nothing larger than its own. To settle: what the largest held costs to know at open, and

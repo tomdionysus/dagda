@@ -4145,6 +4145,12 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     const auto capacity = peer.advert_u64(capacity_advert).value_or(0);
     return !capacity || used_of(peer) + extent <= capacity;
   };
+  // Whether the credit covers `bytes` more beside `planned`. The bank holds no more than the
+  // window, so a full one with nothing spent starts one object whatever its copies cost, and
+  // owes the rest: waiting for more credit would be waiting for ever.
+  const auto affords = [&](uint64_t planned, uint64_t bytes) {
+    return spent + planned + bytes <= byte_budget || (!spent && !planned && byte_budget >= limit);
+  };
   // What the diff says a peer holds, or nothing for a peer it did not ask.
   const auto known_present = [&](const NodeId& peer, const ObjectId& id) -> std::optional<bool> {
     if (!state.listed) return std::nullopt;
@@ -4240,7 +4246,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       // under a viewer), nor one the window has no room for.
       if (!lacking.empty()) {
         const uint64_t bytes = _data.payload_size(plan.id) * lacking.size();
-        if (spent + estimated + bytes > byte_budget) {
+        if (!affords(estimated, bytes)) {
           result.credit_limited = true;
           stop_all = true;
           break;
@@ -4377,7 +4383,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       // Credit pays for bytes put on the wire, never for finding out which are
       // needed.
       const uint64_t object_bytes = read->bytes.size() * wanted.size();
-      if (spent + object_bytes > byte_budget) {
+      if (!affords(0, object_bytes)) {
         result.credit_limited = true;
         stop_all = true;
         planned = p;
@@ -4386,6 +4392,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       for (const auto* peer : wanted) send_now(plans[p], *peer, read->bytes);
       spent += object_bytes;
       result.credit_spent += object_bytes;
+      result.overdrawn = spent > byte_budget ? spent - byte_budget : 0;
     }
     // What was offered past here is offered again from here, and the peer's
     // promise renewed.
