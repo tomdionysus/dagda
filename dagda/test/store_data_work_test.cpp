@@ -88,6 +88,43 @@ TEST(StoreDataWork, ACreditWaitSurvivesGenuineContention) {
   EXPECT_TRUE(third.has_value());
 }
 
+// The arbiter refuses what is larger than a class may ever hold; an object that large is
+// still one the wire carries. So the store's one way in charges it the class's whole
+// budget: it is admitted alone, not never, and the foreground's reserve stays free beside it.
+TEST(StoreDataWork, AnObjectLargerThanItsClassMayHoldIsAdmittedAlone) {
+  constexpr uint64_t mib = 1024 * 1024;
+  constexpr uint64_t capacity = 4 * mib;
+  constexpr uint64_t reserve = mib;
+  constexpr uint64_t lower = capacity - reserve;
+  for (const auto frame : {FrameType::loader, FrameType::speculative}) {
+    DataResourceArbiter arbiter(capacity, reserve, 0, 200ms);
+    const auto admit = [&](FrameType as, uint64_t bytes, std::optional<std::chrono::milliseconds> wait) {
+      return admit_data(&arbiter, nullptr, as, bytes, wait);
+    };
+    {
+      const auto small = admit(frame, 1, 0ms);
+      ASSERT_TRUE(small.has_value());
+      // Alone: not while another of its class holds anything.
+      EXPECT_FALSE(admit(frame, lower + 1, 0ms).has_value());
+    }
+    for (const uint64_t bytes : {lower + 1, capacity, capacity * 2})
+      for (const auto wait : {std::optional<std::chrono::milliseconds>(0ms), std::optional<std::chrono::milliseconds>(100ms)}) {
+        const auto large = admit(frame, bytes, wait);
+        ASSERT_TRUE(large.has_value()) << bytes;
+        ASSERT_TRUE(large->credit.has_value());
+        EXPECT_EQ(large->credit->bytes(), lower);
+        EXPECT_FALSE(admit(frame, 1, 0ms).has_value());
+        EXPECT_TRUE(admit(FrameType::foreground, reserve, 0ms).has_value());
+      }
+    EXPECT_EQ(arbiter.stats().used_bytes, 0u);
+  }
+  DataResourceArbiter arbiter(capacity, reserve, 0, 200ms);
+  const auto large = admit_data(&arbiter, nullptr, FrameType::foreground, capacity + 1, 0ms);
+  ASSERT_TRUE(large.has_value());
+  EXPECT_EQ(large->credit->bytes(), capacity);
+  EXPECT_FALSE(admit_data(&arbiter, nullptr, FrameType::foreground, 1, 0ms).has_value());
+}
+
 // A wait's deadline is on the injected time: a stepped clock moved past it
 // ends the wait, with no real time passing.
 TEST(StoreDataWork, ACreditDeadlineIsOnTheInjectedTime) {
