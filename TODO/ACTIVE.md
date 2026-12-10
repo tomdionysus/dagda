@@ -25,14 +25,15 @@ Reproduced by `SimStore.HuntShortSplits` (a 4 s split), 3 stuck trials in about 
 `SimStore.ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner` before 0.8.3 (runs 47944288220,
 47665050884, 47620544332) fit the same cause: cite them in 0.8.4's notes.
 The fix: `WorldBoundTransport` (`dagda/test/fixtures/sim_nodes.h`) ends a call at its watch on the world's time, with
-`SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch`. Uncommitted in `build/wt-hunt` (feature/heal-retry), not yet run
-through clang-format. It goes when Dannan's 0.15.0 applies the watch itself (reported to Dannan; say so in a comment).
+`SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch`. Uncommitted in `build/wt-hunt` (feature/heal-retry), formatted. It goes when Dannan's 0.15.0 applies the watch itself (reported to Dannan; say so in a comment).
 **Running:** neptune `/root/hunt-084/proof.sh` (tree `/root/dagda-084`): the new test on the old fixture (must fail), on the new
 one with the original test (must pass), then 60 short splits; `steps.log` has each step's result, `done` marks the end.
 **Before the tag (the coordinator's conditions):**
 - the 15 s bound and the original test unchanged;
-- a test over real connections on a Pi: the peer stops answering during a history push, and the call ends by its watch.
-  If it does not, the product is at fault: tell the coordinator first;
+- the real path, by tests that exist (told to the coordinator, its answer awaited):
+  `HeadsExchange.AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound`, real nodes over loopback, for a placed
+  call, and Dannan's `Client` and `ReverseDial` cases for one waiting for a session. Run the first by name on the fix's
+  build. Packets dropped between two machines are not tested;
 - Lir's heal test, which failed 3 of 3 on 0.8.3, passes 10 of 10 on the fix's commit: send Lir the commit. Lir is also
   timing it with 6 minutes allowed; convergence at any time but just after 5 minutes means a second cause;
 - if only fixture and tests changed, the gate is check and the release suite, then the debs. Product code: ask first.
@@ -66,7 +67,10 @@ Test one of exactly 512 MiB, and one just over refused with a clear error. A kee
 memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
 Over about 120 MiB Dannan's session limits refuse the accept: Mimir and Dannan settle that. Dannan suggests large values as
 Dagda objects named by a small record: nothing tells the collector that an acceptor's record names them, so Mimir is told
-not to build on it until that is designed and tested. Then: check that its crash and fault cases can fail; its guide page, example and Doxygen (no release without them). Then keeps a second for one space
+not to build on it until that is designed and tested. Owed to the coordinator after this release and before 0.9.0
+resumes: one page on how a committed record names its pieces so the collector keeps them (pieces never committed, and
+for how long; a record replaced or deleted under a reader; a replica with the record and not its pieces; API only or a
+format change). Mimir marks and sweeps nothing. Then: check that its crash and fault cases can fail; its guide page, example and Doxygen (no release without them). Then keeps a second for one space
 and for eight, beside the device's own sync rate, to Dannan, Kvasir and Ath (Kvasir asks that no shared log be built
 before the figures). Squash the WIP commit before the merge.
 
