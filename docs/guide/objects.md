@@ -18,6 +18,26 @@ copy. The level decides when the write answers:
 A write that answers before every member holds a copy leaves the rest to the store, not to the
 caller.
 
+## Object and extent sizes
+
+A node's extent (`DistributedStoreOptions::extent_size`, 16 MiB by default) is the largest object its
+own callers may write, and what its budgets and cache are set out in. It is not the cluster's: a node
+takes, keeps, serves and repairs any object the wire carries, whatever its own extent, so nodes may
+be configured with different ones, and a node's extent may be changed at a restart.
+
+- Each node's admission, repair credit and persistent cache charge an object its own bytes. One
+  larger than a whole budget goes alone, into an empty one; repair then earns it back before it
+  moves anything else.
+- A node advertises the largest object it may answer with (`StoreFigures::largest_object`), its
+  extent or the largest it ever kept, and a peer pulling from it holds that much of its window.
+- The persistent cache is bounded by bytes as well as blocks: `max_blocks` extents of this node's. An
+  object larger than the whole of it is read and not cached.
+
+Every node must run a release that does this before extents differ. An older node refuses an object
+past its own extent: a write then goes to the next owner, and repair tries that peer again at each
+pass. A node still needs the memory for one whole object to read it: one whose transfer budget is
+smaller than an object cannot serve it.
+
 ## Copies owed and counted
 
 A write that ends with a member of its set holding no copy, because the member was down, cut off,
