@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 19:25Z. The fix of 0.8.4 is proven; its short splits, the durable store's tests and 0.8.2's amd64 build are running. (The maintainer: complete the TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10 19:45Z. 0.8.4's gate is queued, its tag waits on Lir's 10 runs; the durable store's suite and 0.8.2's amd64 build are running. (The maintainer: complete the TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -25,12 +25,15 @@ lasted to its 5 minute deadline, not 2.5 s, and held that node's maintenance. No
 the watch, until Dannan's own lands in 0.15.0 (Dannan has the test and will say). On neptune, Release, one run each: both
 `SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch` and `ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` fail on
 0.8.3's fixture and pass on this one. The coordinator's condition 2, the history-push test by name, passes.
-**Still needed before the tag:** the 60 short splits clean (`/root/hunt-084/proof2.sh` on neptune, `hunt.log`, `done` at the
-end; release the claim then); Lir's heal test 10 of 10 on dd8c200 (asked; a failing run's convergence at any time but just
-after 5 minutes means a second cause).
-**Then:** the release commit (version, changelog, README, `LLMS.yaml`: written, uncommitted in `build/wt-hunt`), on top of
-main, which has moved one commit (ed245c4, `deb.yml`); the gate, check and the release suite on a Pi with the Macha
-fixtures, the 3 permission cases as nobody (only fixture and tests changed); merge to main and develop, tag, push to both
+**Short splits: done.** 60 of 60 converged (neptune), the slowest 3.8 s after the heal: one call lost in the split ran out its
+2.5 s watch and the next pass converged. Reported to the coordinator.
+**Still needed before the tag:** the gate, and Lir's heal test 10 of 10 on dd8c200 (Lir has it and runs next; a failing
+run's convergence at any time but just after 5 minutes means a second cause).
+**The gate** is local commit 0c41674 (the release commit bc5ca3e, then main's ed245c4 merged; not pushed). It is shipped to
+saturn, neptune and venus as `/root/gate-084/run.sh` (start detached, nice 19; `steps.log`, `check.log`, `release.log`,
+`done`), on Dannan 0.14.1 with the Macha fixtures (copied to venus). A `claim-board wait` is queued: start it on the machine
+granted, release the claim at `done`.
+**Then:** merge to main and develop, tag, push to both
 remotes; debs with `build/deb-in-trixie.sh`, its log checked (suite counts, "lintian clean", "installed"); `release.sh -n`;
 stage with sha256s; start `deb.yml` for 0.8.4's amd64; ask the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
 0.8.4, about the `pull_request` trigger, and about Lir's need (below); sha256s to the coordinator with
@@ -58,7 +61,8 @@ WIP): `write_note()`, `read_note()` and the header's text, also noted at the end
 tests (the last keep damaged with each copy whole or torn; a torn note alone; a note without its log). Its run is
 `/root/note-run/run.sh` on saturn: red on the store before the note (the first and third
 tests must fail, the torn note alone passes), then green, then the whole suite, in `/root/dagda-083`; results in
-`steps.log`, `red|green|suite.log`, `done` at the end. **Running since 19:18Z** under the `durable` claim; release after. Then send Dannan the result, and the listing test's.
+`steps.log`, `red|green|suite.log`, `done` at the end. **Red is done and right** (three of 21 fail, for want of the note, the torn note with them). The green build and suite run now under the `durable` claim; release
+after. Read the logs, not `steps.log`'s `rc`, which is always 0 (a fault in the script), and check `green.build.log` first. Then send Dannan the result, and the listing test's.
 **The guide and example** are written on the branch (811b343): `docs/guide/agreement.md`, `examples/agreement.cpp`, the
 index and `dagda::agree`'s entry. The example compiles; it runs with the suite in the same run.
 
@@ -124,9 +128,21 @@ were released and commits it beside the sweep: write one (a repeated write reset
   hole by the project's own rule (a call returns evidence for what happened on more than one node), not Lir's alone. Wills
   wait for it. Recommended: ask for a number of holders on the commit, the majority being one choice of it.
 
-**LLMS.yaml, with 0.8.4** (the maintainer's order, below): written and valid in `build/wt-hunt`, linked from README, not
-committed; its path is with the coordinator. The version bump and changelog entry are there too, uncommitted, to be
-committed apart from the fixture's fix; the changelog states the cause as proven, so correct it if the proof fails. It names arm64 alone; add amd64 if the Intel debs are built.
+**Lir's three questions on wills (2026-12-10, sent on the maintainer's word; the first waits on this answer):**
+1. Which base rule allows a hard limit of 65,536 leases that only fills? None: law 4's last case (it degrades without bound
+   and offers no way back) and discipline 4 (live state is a function of what is live) forbid it. So it is a defect of
+   Dagda's, for every project, whatever Lir does. To settle: what a full table does (`claimed_collection.h:227`, the merge
+   and the replica's `encode_after_delta`), and the fix's design. Direction: a released record is dropped after a window,
+   and the names never go back below an epoch already used because the scope keeps one epoch floor, raised as records are
+   dropped; the 65,536 stays a decoder's bound, refused at `acquire` with a reason.
+2. A split: their design has the smaller side publish no wills, for want of a majority. **Wrong after `dead_after`** (the
+   guide on `feature/durable-store`): each side counts only nodes it hears, so both take leases and publish. Ending the
+   connections at the heal is safe; say how soon, and that both sides may publish one will.
+3. Nobody to hold a commit, and nobody answered, must be two answers: part of the holders-on-a-commit call (above).
+
+**LLMS.yaml, with 0.8.4** (the maintainer's order, below): written, valid, in the
+release commit, cleared by the coordinator. After that commit is pushed, send the LLMS.yaml session its path and what the
+format could not say, what was bent and which sections were left out and why. It names arm64 alone; add amd64 if the Intel debs are built.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect: written** on `feature/durable-store`, as its own
 commit so it can ship alone: in a cluster of one, a read of an object the node does not hold ended unavailable, never
