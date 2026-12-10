@@ -1,10 +1,25 @@
 # Changelog
 
-## 0.8.4: the simulation fixture ends a lost call on time
+## 0.8.4: a peer cut off does not hold a heal
 
-On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. The library is 0.8.3's; the
-fixture and its tests are what changed. The tag 0.8.3 failed its package build on the fault below and was never
-packaged. Take 0.8.4.
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. No hosted system changes
+anything. The tag 0.8.3 failed its package build on the fixture's fault below and was never packaged. Take 0.8.4.
+
+Fixed:
+
+- **Head convergence no longer waits for the rest of maintenance.** One thread ran both, and repair's availability
+  survey waits up to 30 s for a peer cut off in the middle of it: no space converged meanwhile, so writes made in a
+  split could be seen on the other side some 25 s after the heal, where the guide promises about 10 s (Lir's finding,
+  in simulation). Convergence now has a thread of its own (`dagda.convergence`). What bounds the survey is unchanged.
+  The same order and limit stand in a real cluster; it was not measured on one.
+- **A peer that does not answer is waited for once a round, not once a space.** Each space paid for it in turn, about
+  5 s each, so one peer cut off could hold eight spaces for 40 s.
+- **A merge no longer waits for the peers to take its claims.** It did so holding the space's locks, up to 30 s for a
+  peer cut off, and writes to the space waited with it. The replicator now delivers them, as it does a write's.
+- **A joiner's survey of the heads is bounded** by `ExchangeOptions::survey_call` (2.5 s), not by the call deadline. A
+  joiner still founds nothing until every peer has answered; it asks again sooner.
+- **A stop no longer waits for maintenance's calls to a peer cut off.** The availability survey's and the CONTROL
+  fetch's calls were outside the stop's reach, up to 30 s.
 
 Fixed, in `dagda::test_fixtures`:
 
@@ -17,6 +32,13 @@ Fixed, in `dagda::test_fixtures`:
 Added:
 
 - `LLMS.yaml`, a map of the project for people and for software, linked from the README.
+- A guide to restoring a node from a backup (`docs/guide/restore.md`): the step before it starts, the same in
+  every 0.8 release, so that it repeats no commit number. A test holds it.
+
+Known fault, in every release with leases and not fixed here:
+
+- **A lease's record never leaves the lease table**, which holds 65,536 names for the whole cluster; past that every
+  lease commit fails. `docs/guide/leases.md` says what is safe until the release that drops them.
 
 ## 0.8.3: a heal converges promptly (never packaged; take 0.8.4)
 
