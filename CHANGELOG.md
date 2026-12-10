@@ -1,5 +1,19 @@
 # Changelog
 
+## Next
+
+Fixed:
+
+- **Repair sends an object that costs more than its credit can bank.** A push costs the object's size times the owners
+  lacking it, and the bank holds the larger of an extent and five seconds of the link, within `max_window_bytes` and the
+  transfer pool. A push that cost more never started, and what was queued behind it on that node waited too. With 16 MiB
+  extents and two owners lacking a copy, that takes a link under 6.4 MiB/s or a window under 32 MiB. Owners that repair
+  pull such an object for themselves; it stayed short where they could not, with their maintenance off or the reference
+  not yet known there. Such a push now starts from a full bank and the rest is owed, so repair still keeps to the link's
+  rate. An older node in this state shows `repair.gate.last` as `credit` and `repair.gate.credit` rising, while
+  `repair.copies_pushed`, `repair.copies_pulled` and `repair.bytes` stand still and `repair.last_credit_bytes` stays at
+  the full bank.
+
 ## 0.8.4: a peer cut off does not hold a heal
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. No hosted system changes
