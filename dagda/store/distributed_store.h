@@ -237,7 +237,8 @@ using ObjectData = std::shared_ptr<const ObjectBuffer>;
 
 /// What asking for an object came to: found; not_found, every online peer
 /// that might hold it said it does not and asking again will not change
-/// that; or try_later, nothing that settles it now.
+/// that, or this node is the whole cluster (DistributedStoreOptions::founder);
+/// or try_later, nothing that settles it now.
 enum class FetchAnswer : uint8_t { ok, not_found, try_later };
 enum class ReadSource : uint8_t { none, local, cache, remote };
 /// How a read ended (read requirement 2): served; not_found, as FetchAnswer's; or,
@@ -348,6 +349,12 @@ struct DAGDA_EXPORT DistributedStoreOptions {
   /// write is checked under when the caller names none. Domain v1, Macha's,
   /// until the catalogue (step 4) hands a store its domain.
   domain::Domain domain = domain::domain_v1_descriptor();
+  /// The host's word that this node is configured with no peers to join (NodeConfig::bootstrap is
+  /// empty). While it has never met one it is then the whole cluster, and a read of what it does not
+  /// hold is not found. Without it that read is unavailable, since a joiner that has not met its
+  /// peers yet looks the same from here. A peer met once counts until it is retired and no longer
+  /// known, down or not. heads::ExchangeOptions::joiner overrides it.
+  bool founder = false;
   /// Copies each object is placed on (Macha's dht.replicas).
   size_t replication = 3;
   /// k of the replicated level: the maintainer's default of 2 (2026-11-04). Macha's own
@@ -1104,6 +1111,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void finish_repair_pass(RepairResult& result);
   void report_repair(RepairResult& result);
   void fetch_next(const std::shared_ptr<SharedFetch>& fetch);
+  // Whether no other node has ever been a member, so this one's word is everyone's.
+  bool whole_cluster() const;
   void fetched(const std::shared_ptr<SharedFetch>& fetch, const dannan::membership::NodeRecord& target, ReplicaWorkClass work,
                std::chrono::steady_clock::time_point started, dannan::net::CallOutcome outcome);
   void finish_fetch(const std::shared_ptr<SharedFetch>& fetch, ObjectData result, FetchAnswer answer, std::optional<dannan::identity::NodeId> served_by);
