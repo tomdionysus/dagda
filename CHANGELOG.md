@@ -51,8 +51,10 @@ Added:
   asked at once under one deadline; who holds it of every node known, who did not answer, who is not present, and
   whether this node still owes CONTROL copies of it. Synchronous and asynchronous forms.
 
-Downgrade: a CONTROL debt's frame is new to the owed-copies journal, and a node older than 0.8.0 refuses a journal
-holding one. Pay the debts (`DistributedStore::control_owed_count` reaches 0) before going back.
+Downgrade: not supported once a node has owed a CONTROL copy (corrected 2026-12-10; this said paying the debts was
+enough). The debt's frame is new to the owed-copies journal and stays there after it is paid, until a compaction. A
+node older than 0.8.0 refuses a journal holding one, and cuts the journal at one longer than 256 bytes, losing the DATA
+debts after it. Back up the node's state directory, with the node stopped, before upgrading it.
 
 Fixed:
 
