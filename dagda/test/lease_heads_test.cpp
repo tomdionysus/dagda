@@ -19,9 +19,14 @@
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/heads/space.h"
+#include "dagda/heads/spaces.h"
 #include "dagda/lease/fence.h"
+#include "dagda/lease/head_records.h"
 #include "dagda/lease/lease_space.h"
+#include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/heads.h"
 
 namespace dagda {
 namespace {
@@ -320,6 +325,85 @@ TEST(LeaseHeads, NamesTakenAndLetGoLeaveAnEmptyTableOnEveryNode) {
   const auto again = a.api().leases().acquire("test", "client-0", deadline);
   ASSERT_EQ(again.outcome, Acquisition::Outcome::taken) << again.why;
   EXPECT_GT(again.lease->epoch, first_epoch);
+}
+
+// Two orders of the same three folds can leave heads with one clock and different leases: a holds a
+// lease the other order let go. The exchange compares heads by hash, not by clock, so the pair must
+// fold to one head on both nodes, and then no node commits again. Either node may hold either head.
+TEST(LeaseHeads, TwoHeadsOfOneClockAndDifferentLeasesFoldToOneAndStop) {
+  for (const bool a_holds : {true, false}) {
+    SCOPED_TRACE(a_holds ? "a holds the lease" : "b holds the lease");
+    Cluster cluster;
+    ClusterNodeOptions options;
+    options.maintenance.automatic = false;
+    auto& a = cluster.add("a", options);
+    auto& b = cluster.add("b", options);
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    const auto before = a.api().leases().acquire("test", "before", deadline);
+    ASSERT_EQ(before.outcome, Acquisition::Outcome::taken) << before.why;
+    ASSERT_TRUE(reads(b, "test", "before", before.lease));
+
+    const auto space_on = [](ClusterNode& node) -> heads::Space& {
+      return *node.dagda_node().spaces()->find(node.api().heads().id_of(lease::HeadLeaseRecords::space_name()));
+    };
+    const auto base = space_on(a).replica().committed();
+    const auto& codec = *lease::LeaseSpace::codec();
+    const auto base_head = lease::LeaseSpace::head_of(codec.decode_full(base.payload));
+    const heads::Dot first{test::author(1), 1};
+    const heads::Dot second{test::author(2), 1};
+    const auto name = lease::HeadLeaseRecords::record_name("test", "contested");
+
+    auto let_go = base_head;
+    let_go.clock[first.author] = first.sequence;
+    let_go.clock[second.author] = second.sequence;
+    let_go.epoch_floor = 2;
+    auto holding = let_go;
+    lease::LeaseTable::Map records;
+    for (const auto& [key, entry] : base_head.table.records()) records.emplace(key, entry);
+    records.emplace(name, lease::LeaseEntry{name, lease::Lease{first.author, 1, 100}, 0, first, 1});
+    holding.table = lease::LeaseTable(std::move(records));
+    ASSERT_EQ(holding.clock, let_go.clock);
+
+    const auto stand = [&](ClusterNode& node, const lease::LeaseHead& head) {
+      const auto record = test::record_after(base, codec.encode_full(std::make_shared<lease::LeaseHead>(head)));
+      auto& space = space_on(node);
+      ASSERT_TRUE(space.replica().store_commit(record));
+      ASSERT_TRUE(space.accept(heads::Acceptance{record.generation, record.hash, 1, {node.id()}}));
+    };
+    stand(a_holds ? a : b, holding);
+    stand(a_holds ? b : a, let_go);
+
+    const auto round = [&] {
+      for (auto* node : {&a, &b}) {
+        (void)node->run_maintenance_once();
+        (void)space_on(*node).converged();
+      }
+    };
+    const auto one_head = [&] {
+      const auto mine = space_on(a).replica().accepted_heads();
+      const auto theirs = space_on(b).replica().accepted_heads();
+      return mine.size() == 1 && theirs.size() == 1 && mine.front().hash == theirs.front().hash;
+    };
+    ASSERT_TRUE(test::wait_until(
+        [&] {
+          round();
+          return one_head();
+        },
+        settle))
+        << "two heads of one clock never became one";
+
+    // Settled: more rounds on both nodes commit nothing.
+    const auto settled = space_on(a).replica().committed();
+    for (int i = 0; i < 10; ++i) round();
+    EXPECT_TRUE(one_head());
+    EXPECT_EQ(space_on(a).replica().committed().hash, settled.hash);
+    EXPECT_EQ(space_on(b).replica().committed().hash, settled.hash);
+    const auto head = lease::LeaseSpace::head_of(codec.decode_full(settled.payload));
+    EXPECT_EQ(head.table.find(name), nullptr) << "a side that knew the grant had let it go";
+    EXPECT_NE(head.table.find(lease::HeadLeaseRecords::record_name("test", "before")), nullptr);
+    EXPECT_GT(settled.generation, base.generation + 1) << "the two were never folded";
+  }
 }
 
 }  // namespace
