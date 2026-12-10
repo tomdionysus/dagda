@@ -159,7 +159,7 @@ Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree
 code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
-test. Owed: the restore test's result to Ilmarinen. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
+test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
 0.8.4 tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 `dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
 byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
@@ -199,7 +199,7 @@ before the merge.
   writes back is not enough. The step: an empty `author-chain-broken` in each `heads/<space>/` before the first start, and
   the node takes a new author id. Guide `docs/guide/restore.md` and
   `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken`, on `feature/durable-store`; the test
-  passed in saturn's suite. Tell Ilmarinen. The `caught_up` wait stays, for reads.
+  passed in saturn's suite, and Ilmarinen is told. The `caught_up` wait stays, for reads.
 
 **Found answering Aonbharr (2026-12-10; answered from the code):** a commit refused because no node holds an object it
 names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
