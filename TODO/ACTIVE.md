@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 21:30Z. In hand: the slow heal's fix (red run as designed, the fix building on jupiter), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 21:40Z. In hand: the slow heal's fix (built and run: one of its tests still fails), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -50,14 +50,13 @@ grant's author in place of the holder, and a node takes a fresh author at its fi
 replaced below. The restore guide is to say that a virtual machine put back with its memory is not covered.
 **`feature/clock-growth` ships with DurableStore**, the release after 0.8.4 (the coordinator: released code may not open its
 store again, so it waits for no lease work). (b) and (c) are done in the guide and the header.
-**Sent to the coordinator for its answer (2026-12-10), no code before it:** `TODO/2026-12-10-authors.md` on `feature/lease-records`.
-Retirement cannot give a bound, as a member away holds it back, so restarts add no clock entry at all: one author a store, and a
-start (an ordinal and a random tag) drawn at its first commit after it opens. The clock keeps one entry a store with the hash of the
-list of its starts; past 1,024 entries the clock is kept in pieces, so no count fails a commit; the release walk replaces a live
-object's covered claims by one of the node's own. The fence becomes (epoch, author, tag). The clock's model is exact
-(`build/author-model/model.py`); **the one-claim rule is modelled
-too** (`claims.py` beside it): no object lost, and it needed one rule more, that a store claims again at a new start what only its
-ledger held, or a restored store keeps objects for ever.
+**The author design is accepted (the coordinator, 2026-12-10), in place of retirement and of a fresh author a start:**
+`TODO/2026-12-10-authors.md` on `feature/lease-records`. One author a store, and a start (an ordinal and a random tag) drawn at its
+first commit after it opens, so restarts add no clock entry; the clock is kept in pieces past 1,024 entries, so no count fails a
+commit; the release walk replaces a live object's covered claims by one of the node's own; the fence is (epoch, author, tag).
+Its conditions are in the note, and modelled exact (`build/author-model/`: `model.py`, `claims.py`, `steps.py`): an earlier start's last number
+comes from the head held, never the number reserved. Left: check in the code that a head is kept before a peer is sent it; tests
+through the real exchange of a wiped store and of a chain that cannot be fetched. It ships in the leases' change of stored form.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
 limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
@@ -114,22 +113,24 @@ destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed c
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
 **State (21:25Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
 (`build/wt-hunt`, tip e975086, not pushed). The WIP is squashed into five commits after 0c41674 (the old tip is kept as the local branch
-`wip/heal-retry-0ff8f366`). The fix passes the syntax check; **it has not been built or run.**
+`wip/heal-retry-0ff8f366`). **Built and run (jupiter, Release, 21:32Z): 35 of 36 pass, one fails.**
 **Red on 0.8.4's own sources: as designed, complete (jupiter, `/root/heal-red/red.log`).** Failed, each on its own bound:
 `TwoNodesThatMeet...`, `AStopDoesNotWait...` (23.4 s of the world against 5 s) and all five `AHealConverges` cases of a space
 founded during the split. Its four cases of a space founded before the split pass there, so the slow heal needs a space founded
-during it; say so in the report. Next, in order: (a) the second job's `out.log`, where `TwoNodesThatMeet...` and
-`HeadsReconcile.AMergeDoesNotWaitForAPeerToTakeItsClaims` must fail: the second hole is proved only by arithmetic until then;
-(b) its `green.log`, the tip, where all pass, with `CollectorBesideAFold/*` (the no-grace case must show it removed something);
-(c) the results into the design note and the plan, then the gate on that commit, whose release step runs the whole suite: no
-separate run of it first. e975086 also holds `availability.h`, `peer_call.h` and the restore page to the docs gate: the docs step
-runs on venus, the one machine with `dot`. Remake `build/gate-084.bundle` (branch `gate-084`) and copy it to the Pis first.
+during it; say so in the report. 
+**With the two second-level parts out** both named tests fail, as they must (`out.log`). **With the fix** (`/root/heal-green/green.log`) all
+nine split moments, the stop, both collector cases and every `HeadsReconcile` case pass; **`SimStore.TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`
+fails** at its 15 s bound (`sim_store_test.cpp:469`), the coordinator's point (2). Its cause is not known. It failed before the fix as well,
+so it does not yet show that "a cut peer is paid for once a round" works. Next, in order: (a) a probe on jupiter's tree
+(`/root/dagda-084`) printing when each space agrees, how long the split's puts took (a put to a cut peer may wait 2.5 s each, long
+enough for nodes 0 and 1 to have declared each other dead, so that the bound also covers their meeting again), and each round's
+length; (b) the fix, or the test if its bound counts what is not convergence's; (c) results into the design note, then the gate
+on that commit, whose release step runs the whole suite: no separate run first. The docs step runs on venus, the one machine
+with `dot`. Remake `build/gate-084.bundle` (branch `gate-084`) and copy it to the Pis first.
 Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
 and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
 **Also in it:** LLMS.yaml is read, checked and in format 0.7.0 on that branch; the leases guide, changelog and LLMS.yaml state the
-65,536-name lease table as a fault being removed. Jupiter's second job, `/root/heal-green/run.sh`, follows the red run by itself:
-the tip with its two second-level parts taken out (by `node.cpp` and `exchange.cpp` alone, in place of building 6665d08e), then the
-tip (`steps.log`, `out.log`, `green.log`, `done`).
+65,536-name lease table as a fault being removed. Jupiter's claim is released.
 **The gate:** check, release, clang and TSan on a new commit, then Lir's heal test 10 times (give the coordinator the commit).
 Ilmarinen 0.1.1 ships on 0.8.4, so this comes before the leases.
 
@@ -372,16 +373,18 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
 - **Extent size** (planned again 2026-12-10; small; before Ath deploys). Nothing makes nodes agree on `extent_size`, and a
   node set smaller refuses a larger DATA object from a peer with 413 (`store/storage_server.cpp:482`), so it lacks that copy and
-  nothing names the cause. **The refusal is the fault:** by then the node holds the bytes, and admits the put by their true size, so
+  nothing names the cause. Agreed by the coordinator: not in 0.8.4; the failing test first; Ath told when it is settled. **The refusal is the fault:** by then the node holds the bytes, and admits the put by their true size, so
   it should take any object the wire carries (`message::max_object_bytes`). That replaces the plan to advertise sizes and warn
   of a difference, which only reported it. No test was found that holds the 413. Each step from a failing test:
   1. A node set to 1 MiB takes, keeps, serves and repairs a 4 MiB object from a peer set to 4 MiB.
   2. `right_size` counts up as well as down, so reading an object larger than the local extent is charged in full
      (`store/distributed_store.cpp:2612`, which returns early when the buffer is the larger).
-  3. To look at first: whether the credit arbiter can admit an object past its configured size (a wait without end would be
-     worse than a 413); `have_object`'s fixed charge; and the cache, whose limit is a count of blocks times the local extent
-     (`storage_server.cpp:117`), so larger blocks hold more than it says. Then what an older node's 413 does to a writer and
-     to repair, and whether repair tries it again without end.
+  3. Read so far: the arbiter refuses at once what is larger than a class's whole budget (`data_work.cpp:155`), so nothing waits without
+     end, and the defaults (128 MiB, 32 kept for viewers) hold any object the wire carries; repair's window lets one transfer of any
+     size start (`distributed_store.cpp:4148`). To change: the read's charge, taken again at the object's own size when it proves
+     larger; the server's own reads (`storage_server.cpp:195`, `:201`); `offer_objects`' room. Still to read: the cache, whose limit is
+     a count of blocks times the local extent (`storage_server.cpp:117`), and what an older node's 413 does to a writer and repair.
+     Branch `feature/extent-sizes`, worktree `build/wt-extent`, empty so far.
   4. Cache and memory figures at 1 and 4 MiB extents get a test: none covers them.
   The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node
   set the same, not gated, and G1's cut undecided.
