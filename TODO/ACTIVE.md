@@ -12,14 +12,14 @@ for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test f
 consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
 **In progress: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; bump af7ad96) is gated, tagged, on main and
-develop, pushed to origin and forge, and merged into wrap2 (f10864d, pushed; not rebuilt). The debs: bundle and
-`deb-in-trixie.sh` are in venus:/root/deb083; waiting in the claim queue (venus, 2 cores). Run there as 0.8.2's were:
-`docker run --rm -v /root/deb083:/work -e REF=0.8.3 -e JOBS=2 -e BUNDLE=/work/dagda.bundle debian:trixie sh -c
-"sh /work/deb-in-trixie.sh && cp /src/build-deb/*.deb /src/build-deb/*.changes /src/build-deb/*.buildinfo /work/out/"`
-(installs only inside the container: the install hold forbids installing 0.8.3 on any Pi until the coordinator lifts
-it). Then `release.sh -n dagda 0.8.3`, stage in tomcully-apt/incoming/dagda/0.8.3/ with sha256s, flag the maintainer
-(AskUserQuestion) to sign and upload 0.8.2 and 0.8.3, and tell the coordinator (gate counts, sha256s, and the
-answers drafted in `build/answers-after-083.md`), Mimir, Lir and Ath.
+develop, pushed to origin and forge, and merged into wrap2 (f10864d, pushed; not rebuilt). The debs are building
+detached on neptune (claim "main", 2 cores, until 18:37Z): `/root/deb083/deb.log`, `/root/deb083/done` holds the
+exit code when it ends, the debs land in `/root/deb083/out/` (installed only inside the container; the install hold
+forbids 0.8.3 on any Pi itself until the coordinator lifts it). When done: release the neptune claim, check the log
+(build-deb suite counts, "lintian clean", "installed"), `release.sh -n dagda 0.8.3`, stage in
+tomcully-apt/incoming/dagda/0.8.3/ with sha256s, flag the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
+0.8.3, and send the coordinator the sha256s plus `build/answers-after-083.md` (extent size, G1, staged hold,
+ExactVersion); the coordinator tells Mimir, Ath and Lir. Then DurableStore.
 
 **Confirmed 2026-12-10 (the coordinator, from the maintainer's 15:55Z answer to Mimir, which replaces "wait for Kvasir"): order 0.8.3, DurableStore, Manannan's pair, 0.9.0.** Owed to the coordinator when 0.8.3 is staged: Ath's G1 and staged hold, what each depends on and whether either can come before the v20 cut. Also from the code, no cores: the maintainer wants a smaller extent size for Ath's volumes ("16MB to throw across a
 dodgy network isn't workable"): (1) is `DistributedStoreOptions::extent_size` of 1 to 4 MiB supported and tested,
