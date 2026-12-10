@@ -39,8 +39,20 @@ Not a fault: `lease::EpochFence` is in memory and forgets the least recent name 
 where no record is known, so a dropped lease must still read as released at or above its epoch.
 The lease design and its first two tests (not yet run) are on `feature/lease-records`, worktree `build/wt-lease`:
 `TODO/2026-12-10-lease-records.md`.
-Next: run those two tests (a wait for cores is queued), settle the design's open points, then build it. Lir builds nothing
+Both tests ran on neptune (2026-12-10, Release, Dannan 0.14.1) and fail as the design says: a released lease stays, and folding
+two tables that are each under the limit throws `too many claimed collection records`. The other 6 lease tests pass.
+Next: settle the design's open points, then build it. Lir builds nothing
 on leases for wills until it is sent the design; it also waits for an answer on a commit that nobody else could hold.
+
+**A heal that waits out a timer (Lir, 2026-12-10), before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but at
+about 24 s after the heal (worked out by Lir, not measured), 30 to 31 s after the split. `docs/guide/registers.md` promises a pass
+of the heal, 10 s at most after a failed run. Its split starts before the space's first commit, so each side founds it alone; our
+heal tests all found it first. The fixture's `dead_after` is 2 s, so the suspects are `ExchangeOptions::retry_backoff` and
+`call_no_progress`, 30 s each. Unproven. Next: a SimStore case with the first commits made under the split, the time to agreement
+and Dagda's log beside it; then the fix, and the coordinator told first if product code changes (its condition on 0.8.4). On a
+real node `dead_after` is 30 s too, and it also sets how long a peer is set aside and how long a new space waits to be founded.
+Lir is owed the answers: which limit a real node uses, and that the heal must end the wait (the bound is not to be stretched).
+
 Still to go through: the other fixed limits in `heads/`, `ledger/`, `store/` and `agree/`.
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
