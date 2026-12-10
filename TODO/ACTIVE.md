@@ -96,73 +96,26 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
      `heads/caught_up.cpp:353`; soon the lease records' dots too. A fold joins clocks, so an author dropped on one side comes
      back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
 
-**The slow heal (Lir, 2026-12-10): first, before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but about
-24 s after the heal. `docs/guide/registers.md` promises a pass of the heal, 10 s at most after a failed run.
-**Cause, proved, a fault of ours.** `Node`'s maintenance loop (`node.cpp:1253`) runs the heads' `repair_turn`, then
-`_repair->pass`, whose availability survey waits on that thread for each peer's trie diff. A peer cut off mid-call holds it for
-`AvailabilityOptions::call_no_progress`, 30 s, and no space converges meanwhile. On neptune (Release, Dannan 0.14.1, the
-simulated time from heal to agreement, space founded during a split held 0.5 s, one run each): as shipped 26.1 s; the
-survey's limit cut to 2.5 s 0.2 s; Dannan's exchange budget alone cut to 2.5 s 26.2 s.
-**The fix, agreed by the coordinator:** head convergence gets its own thread and lock, and publishes what the rest of the pass
-needs. No shorter survey limit; the 15 s bound stays. It must cover: (1) what the collector, repair and survey assume about the
-heads, written down first, above all that nothing a running fold is about to reference is collected, with a rule and a failing
-test if that rests on the single thread; (2) the same fault one level down: one cut peer holding convergence of other spaces or
-with reachable peers, tested with one peer cut mid-exchange and two reachable, and the bound stated; (3) the thread made by the
-composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
-destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
-The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
-**State (21:25Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
-(`build/wt-hunt`, tip e975086, not pushed). The WIP is squashed into five commits after 0c41674 (the old tip is kept as the local branch
-`wip/heal-retry-0ff8f366`). **Built and run (jupiter, Release, 21:32Z): 35 of 36 pass, one fails.**
-**Red on 0.8.4's own sources: as designed, complete (jupiter, `/root/heal-red/red.log`).** Failed, each on its own bound:
-`TwoNodesThatMeet...`, `AStopDoesNotWait...` (23.4 s of the world against 5 s) and all five `AHealConverges` cases of a space
-founded during the split. Its four cases of a space founded before the split pass there, so the slow heal needs a space founded
-during it; say so in the report. 
-**With the two second-level parts out** both named tests fail, as they must (`out.log`). **With the fix** (`/root/heal-green/green.log`) all
-nine split moments, the stop, both collector cases and every `HeadsReconcile` case pass; **`SimStore.TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`
-
-fails** (`sim_store_test.cpp:469`). **The test was wrong, not the fix (21:40Z):** Dannan's `SimNetwork::partition` only adds to what is cut
-(`sim/nodes.h:166`), so the second partition left nodes 0 and 1 cut from each other as well, and they never met in 60 s. It now heals
-first, in the same moment of the world, and says so if the two never met; no other test partitions twice without a heal. **So its
-earlier failures, on the old code and with the parts out, proved nothing about the second level** (the coordinator's point 2): it has to
-be seen failing again. Running on jupiter (claim `heal`, `/root/heal-green/run3.sh`, `steps.log`): the corrected test on 0.8.4's own
-sources (`old.log`: **failed as intended, 21:42Z**, the two nodes having met), with the two second-level parts out (`out.log`), to fail too, then the green set on the fix (`green.log`). The
-correction is in `build/wt-hunt`, not committed until it has run. Next, in order: (a) read those; (b) results into the design note, commit,
-push; (c) the gate on that commit, whose release step runs the whole suite: no separate run first. The docs step runs on venus, the one
-machine with `dot`. Remake `build/gate-084.bundle` (branch `gate-084`) and copy it to the Pis first.
-Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
-and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
-**Also in it:** LLMS.yaml is read, checked and in format 0.7.0 on that branch; the leases guide, changelog and LLMS.yaml state the
-65,536-name lease table as a fault being removed. Jupiter's claim is released.
-**The gate:** check, release, clang and TSan on a new commit, then Lir's heal test 10 times (give the coordinator the commit).
-Ilmarinen 0.1.1 ships on 0.8.4, so this comes before the leases.
-
-**1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
-`SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`. The tag does not move.
-**Cause, proven:** Dannan's simulated transport drops a call's no-progress watch, so a history push lost as a split began
-lasted to its 5 minute deadline, not 2.5 s, and held that node's maintenance. No product code is at fault.
-**The fix:** dd8c200 on `feature/heal-retry` (worktree `build/wt-hunt`, off tag 0.8.3, pushed): `WorldBoundTransport` keeps
-the watch, until Dannan's own lands in 0.15.0 (it is on Dannan's feature/crypto-ports, 0ce33e7: drop ours at the move). On neptune, Release, one run each: both
-`SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch` and `ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` fail on
-0.8.3's fixture and pass on this one. The coordinator's condition 2, the history-push test by name, passes.
-**Short splits: done.** 60 of 60 converged (neptune), the slowest 3.8 s after the heal: one call lost in the split ran out its
-2.5 s watch and the next pass converged. Reported to the coordinator.
-**Still needed before the tag:** the slow heal's results above, the WIP commits squashed, a new gate commit.
-The gate script is remade and on saturn, neptune and venus: `/root/gate-084/run.sh <name> <step>...` (steps check, release,
-clang, tsan, docs; a tree and logs per name; the local copy is `build/gate-084.sh`). It checks out branch `gate-084` of
-`/root/gate-084/dagda.bundle`, which is still the old commit's and must be replaced.
-**For Ilmarinen's rehearsal:** `NodeHeads.ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider` (8886488 on
-`feature/heal-retry`, after the tip that jupiter is building; syntax checked, not built): a tree space beside a register
-space with no provider keeps its objects and claims, and an unclaimed CONTROL object stays. Tell Ilmarinen the result.
-**Then:** merge to main and develop, tag, push to both
-remotes; debs with `build/deb-in-trixie.sh`, its log checked (suite counts, "lintian clean", "installed"); `release.sh -n`;
-stage with sha256s; start `deb.yml` for 0.8.4's amd64; ask the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
-0.8.4, about the `pull_request` trigger, and about Lir's need (below); sha256s to the coordinator with
-`build/answers-after-083.md`. Waiting: Mimir, Ath, Lir, Ilmarinen 0.1.1.
-Not the cause, and open: a peer that missed an ask in a split stays set aside for `dead_after` (30 s) after the heal
-(`_stalled_until`, `exchange.cpp:340`, `:568`), so the first push after it is refused here. Should an answer clear it?
-The probes are in `build/hunt-probes`, not to commit.
-**Install hold:** neither 0.8.3 nor 0.8.4 is installed on a Pi itself until the coordinator lifts it.
+**1. First: 0.8.4, the slow heal.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed the heal test. The tag does
+not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); design, waits and runs: `TODO/2026-12-10-convergence-thread.md` there.
+- **Two causes, proved.** Dannan's simulated transport dropped a call's no-progress watch (fixture: `WorldBoundTransport` keeps it; drop
+  ours at 0.15.0). And ours: maintenance's availability survey waited up to 30 s for a cut peer on the thread that converges the heads.
+- **The fix is written and proved at both levels** (jupiter, Release, 2026-12-10): convergence on its own thread, a cut peer paid for once
+  a round, a merge's claims owed to the replicator. Red on 0.8.4's own sources and with each part out, green with all: 36 of 36. The slow
+  heal needs a space founded during the split: the four cases founded before it passed on the old code.
+- **Next, in order:** (a) how near its 15 s bound the second-level test runs; (b) the gate, check, release, clang, TSan, and docs on venus
+  (the one with `dot`): remake `build/gate-084.bundle` (branch `gate-084`), copy it to the Pis, `/root/gate-084/run.sh <name> <step>...`
+  (local copy `build/gate-084.sh`); the release step runs the whole suite; (c) the commit to the coordinator, for Lir's heal test 10
+  times; (d) merge to main and develop, tag, push both; debs with `build/deb-in-trixie.sh`, its log checked; `release.sh -n`; stage with
+  sha256s; ask the maintainer (below); sha256s to the coordinator with `build/answers-after-083.md`; `deb.yml` for amd64.
+- **For the report:** the five points' answers (the note); rewritten tests `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and
+  `AStopInAMergeGoesThroughAndSetsNothingAside`; the second-level test was wrong twice before it showed anything (the note); the
+  changelog's "the same order and limit, not measured on a real cluster"; the clock and ledger fixes stay out; LLMS.yaml is done.
+- **For Ilmarinen:** the result of `NodeHeads.ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider`, when the suite has run.
+- **To ask the maintainer:** sign and upload 0.8.2 and 0.8.4; the `pull_request` trigger; Lir's need (below); range erase (above).
+- Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
+- Open, not the cause: a peer that missed an ask stays set aside for `dead_after` (30 s) after the heal (`_stalled_until`), so the first
+  push after it is refused here. Should an answer clear it?
 
 **GitHub CI** (the maintainer, 2026-12-10: "There absolutely should be Github CI. But it should work properly"; the order is
 the coordinator's `github-ci-order.md`). The latest runs on develop and main passed; the old failures were the heal test
