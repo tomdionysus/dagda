@@ -120,8 +120,6 @@ before the merge.
   the node takes a new author id. Guide `docs/guide/restore.md` and
   `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken`, on `feature/durable-store`; the test
   has not run (saturn's suite runs it). Ilmarinen is told. The `caught_up` wait stays, for reads.
-- A lone node is its own majority 30 s after its peers fall silent, so two can hold one lease: the roster is the
-  active nodes. Same root as Ath's lone-node read, below; settle both there.
 
 **Found answering Aonbharr (2026-12-10; answered from the code):** a commit refused because no node holds an object it
 names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
@@ -277,6 +275,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- 2026-12-10: a lease's majority stays that of the active nodes, so both sides of a split longer than `dead_after` can
+  hold one name. Why: the lease is a soft claim by design, fenced by its epoch, and counting every member instead would
+  stop leases wherever most nodes are down. A host that needs the minority refused uses Dannan's agreement with
+  `DurableStore`. `docs/guide/leases.md` says so, on `feature/durable-store`.
 - 2026-12-10: `founder` is the host's explicit word, off by default. Why: `heads` is on and `joiner` off by default, so
   deriving it from them would turn a host's silence into a wrong not_found, which a host may take for a deletion. Unset,
   the read stays unavailable, as before; `joiner` overrides it.
