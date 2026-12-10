@@ -116,16 +116,22 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
   a round, a merge's claims owed to the replicator. Red on 0.8.4's own sources and with each part out, green with all: 36 of 36. The slow
   heal needs a space founded during the split: the four cases founded before it passed on the old code.
 - **Within its bound, with room:** 15 s allowed; agreement took 5.5 s at most over the nine split moments, 5.2 s in the second-level test.
-- **Next, in order:** (a) done; (b) running: the gate, check, release, clang, TSan, and docs on venus
-  (the one with `dot`): remake `build/gate-084.bundle` (branch `gate-084`), copy it to the Pis, `/root/gate-084/run.sh <name> <step>...`
-  (local copy `build/gate-084.sh`); the release step runs the whole suite; (c) the commit to the coordinator, for Lir's heal test 10
-  times; (d) merge to main and develop, tag, push both; debs with `build/deb-in-trixie.sh`, its log checked; `release.sh -n`; stage with
-  sha256s; ask the maintainer (below); sha256s to the coordinator with `build/answers-after-083.md`; `deb.yml` for amd64.
-- **For the report** (drafted, `build/report-084.md`, results to fill in): the five points' answers (the note); rewritten tests `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and
-  `AStopInAMergeGoesThroughAndSetsNothingAside`; the second-level test was wrong twice before it showed anything (the note); the
-  changelog's "the same order and limit, not measured on a real cluster"; the clock and ledger fixes stay out; LLMS.yaml is done.
+- **Gated on 5fc3567e (2026-12-10), accepted by the coordinator:** check; clang 1329 passed (saturn); release 1329 passed and TSan 1329
+  passed with no race reports (jupiter); the 3 permission cases passed as nobody; docs passed with 1d9ab558's comments (venus).
+  Branch tip 3fae3aa4: documents only since 1d9ab558 (the changelog's two known faults, `objects.md` on the grace, LLMS.yaml as the
+  coordinator cleared it).
+- **Next, in order:** (a) **waiting on Lir's heal test, 10 times on 1d9ab558 (saturn); any failed run stops the release.** On 10 of 10 the
+  coordinator's word is already given: (b) merge to main and develop, tag, push both; (c) debs with `build/deb-in-trixie.sh`, its log
+  checked; lintian; `release.sh -n`; stage with sha256s; ask the maintainer (below); sha256s to the coordinator with
+  `build/answers-after-083.md`; word to Ilmarinen; (d) `gh workflow run deb.yml --ref main -f version=0.8.4` for amd64.
+- **For the report** (sent 23:36Z, kept for the release): the two rewritten tests, `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail`
+  and `AStopInAMergeGoesThroughAndSetsNothingAside`, are accepted as a change of specification.
+- **The collector's gap, for the next release (DurableStore's or 0.8.5; the coordinator agrees):** `Collector::data_step` (`ledger/collector.cpp:249`) and the CONTROL step read
+  the generation gate once a pass, then check only claims before each delete, so a head accepted during a sweep can name an object the sweep
+  deletes: past the grace, unclaimed, its claim not yet arrived. Fix: the generation checked again beside each claim check, the object left if it
+  moved. Tests on a peer's collector, seen failing first: merges and mutations, DATA and CONTROL. By reading only so far.
 - **For Ilmarinen:** the result of `NodeHeads.ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider`, when the suite has run.
-- **To ask the maintainer:** sign and upload 0.8.2 and 0.8.4; the `pull_request` trigger; Lir's need (below); range erase (above).
+- **To ask the maintainer:** sign and upload 0.8.4; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
 - Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
 - Open, not the cause: a peer that missed an ask stays set aside for `dead_after` (30 s) after the heal (`_stalled_until`), so the first
   push after it is refused here. Should an answer clear it?
@@ -211,6 +217,9 @@ were released and commits it beside the sweep: write one (a repeated write reset
   too. Today `RegisterEvidence` names no peer and `RegisterOptions` offers no majority (`SpaceSpec::majority` does). It is a
   hole by the project's own rule (a call returns evidence for what happened on more than one node), not Lir's alone. Wills
   wait for it. Recommended: ask for a number of holders on the commit, the majority being one choice of it.
+  **Aonbharr asks the same (its G9, 2026-12-10):** an upload answered as durable can lose its register entry with the one node that took
+  it. It wants the choice per commit, the count in the evidence, and "stands here, short of the holders" apart from "refused". It is told
+  the recommendation and no release. With it, a fault in SimStore that leaves a commit unfinished: there is none.
 
 **Lir's three questions on wills (2026-12-10, sent on the maintainer's word; the first waits on this answer):**
 1. The lease limit: answered, a defect of Dagda's (law 4's last case, discipline 4); item 0.
@@ -374,9 +383,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     say how a node shows it: `repair.gate.last` is credit and `repair.gate.credit` rises while the copies stand still and
     `repair.last_credit_bytes` stays at the full bank.
     Branch `feature/repair-credit`, 3c99e501 on the candidate, worktree `build/wt-credit`: the fix, and tests for its four
-    conditions, the three nodes, and owners that do not pull (the red test). Syntax checked, not built. `credit-red` (local) is the same tests on
-    the old code. Next, in 0.8.4's finished release tree on jupiter: `/root/gate-084/credit-run.sh credit-red red "<filter>"`, then
-    `feature/repair-credit green`.
+    conditions, the three nodes, and owners that do not pull (the red test).
+    **On the released code all five fail (jupiter, release, 2026-12-10), the three nodes too: 6 copies of 9 after 307 s of repair's time.** By
+    the code it is for good while the cluster is quiet, which corrects the above: a node asks its peers again when they shrink, when membership
+    or its inventory changes, not when they gain (`AvailabilityService::refresh`), so one whose owners have pulled the object still counts it owed twice
+    and waits. The run on the fix (8622b18a) is going: `/root/gate-084/credit-green`. Then the coordinator is told, and 0.8.5 is its ruling.
   - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
   - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
     not gated, and G1's cut undecided.
