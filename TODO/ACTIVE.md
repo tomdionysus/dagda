@@ -44,11 +44,11 @@ show it settles without endless commits. (3) One change of stored form: the head
 before this form is fixed, with a version number (not a patch). (4) Show that a fold of several full sides fits the
 message limit, or what happens when it does not. The two old-rule tests may be rewritten, reported by name.
 **The epoch rule is accepted (the coordinator, 2026-12-10)**, with the mark's test to be seen failing with the mark taken
-out, and three more points before the form is fixed: (a) a node that returns under its id with an empty or older store could
-grant an epoch it already used, and repeat a dot: **read, and the hole is real in part; the rule proposed is in the lease
-note, "A node that lost its store", to send before building;** (b) `docs/guide/leases.md:172-174` disagrees with the rule for splits: say which holds, and who counts as
-active on the smaller side after the absence time; (c) `LocalLeaseRecords` starting again at epoch 1 holds only for a receiver
-in the process: say so in the guide and the header.
+out. **Its three further points are settled (2026-12-10; the lease note, "A node that lost its store"):** (a) the fence takes the
+grant's author in place of the holder, and a node takes a fresh author at its first commit in a space after every start, which
+**must not be built before authors can be retired** (682 authors in an object's record, 65,536 in a head); the retirement design,
+with its bound as a number, goes to the coordinator before any code. (b) and (c) are done in the guide and the header.
+**Next here, with no cores:** write that retirement design.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
 limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
@@ -103,15 +103,16 @@ with reachable peers, tested with one peer cut mid-exchange and two reachable, a
 composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
 destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
-**State (21:15Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
-(`build/wt-hunt`, tip 8886488, not pushed). The fix is written there and passes the syntax check; **it has not been built or run.**
-**Red on 0.8.4's own sources (jupiter, `/root/heal-red/red.log`, the last two cases still running): as designed.** Failed, each on
-its own bound: `TwoNodesThatMeet...`, `AStopDoesNotWait...` (23.4 s of the world against 5 s) and `AHealConverges` for a space founded
-during the split, held 0.1, 0.5 and 1.5 s. Passed there: the four cases of a space founded before the split, so the slow heal
-needs a space founded during it; say so in the report. Next, in order: (a) its last two cases; (b) the second job's `out.log`,
-where `TwoNodesThatMeet...` and `HeadsReconcile.AMergeDoesNotWaitForAPeerToTakeItsClaims` must fail: the second hole is proved
-only by arithmetic until then; (c) its `green.log`, the tip, where all pass, with `CollectorBesideAFold/*` (the no-grace case must
-show it removed something); (d) the whole suite on 8886488; (e) squash the WIP into commits, and the gate.
+**State (21:25Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
+(`build/wt-hunt`, tip 0ff8f36, not pushed). The fix is written there and passes the syntax check; **it has not been built or run.**
+**Red on 0.8.4's own sources: as designed, complete (jupiter, `/root/heal-red/red.log`).** Failed, each on its own bound:
+`TwoNodesThatMeet...`, `AStopDoesNotWait...` (23.4 s of the world against 5 s) and all five `AHealConverges` cases of a space
+founded during the split. Its four cases of a space founded before the split pass there, so the slow heal needs a space founded
+during it; say so in the report. Next, in order: (a) the second job's `out.log`, where `TwoNodesThatMeet...` and
+`HeadsReconcile.AMergeDoesNotWaitForAPeerToTakeItsClaims` must fail: the second hole is proved only by arithmetic until then;
+(b) its `green.log`, the tip, where all pass, with `CollectorBesideAFold/*` (the no-grace case must show it removed something);
+(c) the whole suite on 0ff8f36, which adds Ilmarinen's `heads_node` test and the restore page with its test (the coordinator
+asked for the page in 0.8.4); (d) squash the WIP into commits, and the gate.
 Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
 and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
 **Also in it:** LLMS.yaml is read, checked and in format 0.7.0 on that branch; the leases guide, changelog and LLMS.yaml state the
