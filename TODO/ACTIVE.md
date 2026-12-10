@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 21:20Z. In hand: the slow heal's tests on jupiter (no result yet), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 21:15Z. In hand: the slow heal's fix (red run as designed, the fix building on jupiter), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -103,13 +103,15 @@ with reachable peers, tested with one peer cut mid-exchange and two reachable, a
 composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
 destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
-**State (20:57Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
-(`build/wt-hunt`, not pushed). Product code, tests, guide and changelog are written there and pass the syntax check; **none of it
-has been built or run.** The tests of the original fault, on 0.8.4's own sources, are building on jupiter (`/root/heal-red/`:
-`steps.log`, `red.log`, `done`). Next, in order: (a) read that red run; (b) build 6665d08e (the thread alone) with the tests of
-26dc3b11, where `TwoNodesThatMeet...` (now eight spaces) and `HeadsReconcile.AMergeDoesNotWaitForAPeerToTakeItsClaims` must fail:
-the second hole is proved only by arithmetic until then; (c) the branch's tip, where all pass, with `CollectorBesideAFold/*` (its
-no-grace case must show it removed something); (d) the whole suite; (e) squash the WIP into commits, and the gate.
+**State (21:15Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
+(`build/wt-hunt`, tip 8886488, not pushed). The fix is written there and passes the syntax check; **it has not been built or run.**
+**Red on 0.8.4's own sources (jupiter, `/root/heal-red/red.log`, the last two cases still running): as designed.** Failed, each on
+its own bound: `TwoNodesThatMeet...`, `AStopDoesNotWait...` (23.4 s of the world against 5 s) and `AHealConverges` for a space founded
+during the split, held 0.1, 0.5 and 1.5 s. Passed there: the four cases of a space founded before the split, so the slow heal
+needs a space founded during it; say so in the report. Next, in order: (a) its last two cases; (b) the second job's `out.log`,
+where `TwoNodesThatMeet...` and `HeadsReconcile.AMergeDoesNotWaitForAPeerToTakeItsClaims` must fail: the second hole is proved
+only by arithmetic until then; (c) its `green.log`, the tip, where all pass, with `CollectorBesideAFold/*` (the no-grace case must
+show it removed something); (d) the whole suite on 8886488; (e) squash the WIP into commits, and the gate.
 Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
 and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
 **Also in it:** LLMS.yaml is read, checked and in format 0.7.0 on that branch; the leases guide, changelog and LLMS.yaml state the
