@@ -223,9 +223,12 @@ by the node's maintenance, never by a host's poll. The bound, with the default o
   merged head committed and offered. A healed pair is level within a pass of the heal.
 - A run that fails (a peer not answering, a merge that cannot yet be made) is retried once the
   events after it settle (`ExchangeOptions::convergence_settle`, 1 s after the last), and at
-  most `ExchangeOptions::convergence_max_delay` (10 s) after the first of them.
-- With no new event, a failed run waits `ExchangeOptions::retry_backoff` (30 s), doubling to
-  `ExchangeOptions::retry_backoff_most` (300 s).
+  most `ExchangeOptions::convergence_max_delay` (10 s) after the first of them. A run that fails
+  within the settle of the events that started it is retried once they settle, even if nothing
+  arrives after it: a heal is such a burst, and both sides' first runs may fail on it.
+- With no new event, a run that failed after its burst had settled waits
+  `ExchangeOptions::retry_backoff` (30 s), doubling to `ExchangeOptions::retry_backoff_most`
+  (300 s).
 
 The merged head moves each node's committed head, so a host's watch posts it and `changed()`
 from the head the host loaded at shows the winner. Maintenance must run for any of this: a test
