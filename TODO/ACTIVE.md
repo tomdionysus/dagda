@@ -158,8 +158,8 @@ neptune), merge to develop, and report develop's and main's runs to the coordina
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
 code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
-skipped (rerun them as nobody). Owed from that run: the results to Dannan (the note, and the listing test), the restore
-test's to Ilmarinen. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
+skipped (rerun them as nobody). Dannan has the results of the note and the listing
+test. Owed: the restore test's result to Ilmarinen. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
 0.8.4 tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 `dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
 byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
@@ -338,7 +338,8 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
 
 - DurableStore, from Dannan (2026-12-10, its 0.15.0, 975ce49, not tagged): names that hold only a promise are listed and loaded
   too; `recover()` waits 11 s and refuses a deadline within that; a store that forgot an answer must recover, from a majority of
-  ready peers; the `agree.names` answer has a new field. Dannan waits for our promise-only test's result.
+  ready peers; the `agree.names` answer has a new field. Our promise-only test
+  (`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue`) passes, and Dannan is told (2026-12-10).
 
 Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
