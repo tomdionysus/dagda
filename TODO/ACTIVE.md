@@ -126,10 +126,11 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
   `build/answers-after-083.md`; word to Ilmarinen; (d) `gh workflow run deb.yml --ref main -f version=0.8.4` for amd64.
 - **For the report** (sent 23:36Z, kept for the release): the two rewritten tests, `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail`
   and `AStopInAMergeGoesThroughAndSetsNothingAside`, are accepted as a change of specification.
+- **LLMS.yaml is live on main** (3e89c7ee, 2026-12-10, the maintainer's order; it describes 0.8.3), merged into develop and
+  `feature/heal-retry` (54bdcb1f, which keeps 0.8.4's text; its product code is the gated commit's). The LLMS.yaml session gets the three answers after the tag.
 - **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
-  convergence changes. Owed with it: both three-node results (9 of 9 on the fix); whether the released code is stuck for good or slow, what would
-  free it and whether an ordinary run does that; the link speed and window at which it starts. DurableStore then goes on top.
+  convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
 - **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on 0.8.4's branch; syntax by `bash ../syntax-collect.sh <file>`).
   Both faults need an object past the grace whose claim has not arrived. Settled design:
   - *Two standing heads, the cause.* `RegisterReachability`'s stamp covers every usable head's generation and hash (one helper for `generation()` and
@@ -402,7 +403,14 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     **On the released code all five fail (jupiter, release, 2026-12-10), the three nodes too: 6 copies of 9 after 307 s of repair's time.** By
     the code it is for good while the cluster is quiet, which corrects the above: a node asks its peers again when they shrink, when membership
     or its inventory changes, not when they gain (`AvailabilityService::refresh`), so one whose owners have pulled the object still counts it owed twice
-    and waits. The run on the fix (8622b18a) is going: `/root/gate-084/credit-green`. Then the coordinator is told.
+    and waits. An ordinary commit changes the inventory, so a cluster being written to gets past it by steps: slow when busy, stuck when idle.
+    **On the fix (8622b18a, jupiter, release) all five pass, and `StoreRepair.*` with them: 96 passed, 1 skipped (a permission case, root).**
+    Added since, 4374009f: the three nodes at 16 MiB extents over 3 MiB/s (Ilmarinen's links), run on the fix and the old code on jupiter:
+    `/root/gate-084/credit-live-{green,red}`.
+    It starts where size x lacking owners passes the bank: the larger of an extent and five seconds of the link, under `max_window_bytes` and the
+    buffer pool less four extents. Two lacking owners and 16 MiB: below 6.4 MiB/s, or any speed with a pool under 96 MiB.
+    A new object's first spread does not go this way: prompt replication sends the second copy, and from 0.6.0 the owed-copies thread the rest.
+    Repair's push is left with copies lost later, objects from before 0.6.0, and debts whose record was lost. Say so in the release notes.
   - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
   - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
     not gated, and G1's cut undecided.
