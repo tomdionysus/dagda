@@ -118,19 +118,15 @@ Kvasir also needs `ready()`/`caught_up()` before a replica votes, and the sync b
 Both are in the contract above. So: no `value(since)`; segments with compaction replace whole checkpoints; the store
 folds chains at 64 links or 1 MiB; frames to 16 MiB plus the record. Kvasir, Ath and Lugh need it, so it qualifies.
 
-## Values to 256 MiB (agreed with Mimir 2026-12-10)
+## Large values (2026-12-10; as built)
 
-Mimir's cap is 256 MiB (the maintainer, 2026-12-08), past the 16 MiB frame bound above. Proposed: a value over 4 MiB
-is a run of sealed chunk frames, then one commit frame naming them with the slot's record, ballots and floor. The keep
-counts only once the commit frame is synced; chunks no commit names are dead at open and reclaimed. Small keeps may go
-between chunks. Chosen over 256 MiB frames (one huge seal and read) and over Dagda objects named by the frame (a vote
-would depend on the object store). `max_value_bytes` is an option, 16 MiB by default; past it a keep is refused whole.
-Extra tests: a crash between chunks and commit keeps nothing; a small keep completes while a large one is written.
+A value that does not fit its keep's frame (4 MiB) is a run of sealed chunk frames, then the keep's frame naming them.
+The keep counts only once that frame is synced; chunks no keep names are dead and compaction takes them. Chosen over one
+huge frame (one huge seal and read) and over Dagda objects named by the frame (a vote would depend on the object store).
+`max_value_bytes` is an option, 16 MiB by default; past it a keep is refused whole.
 
-Not the store's: Dannan's `SessionLimits` default `max_message_bytes` to 128 MiB and `max_incomplete_bytes` to 256 MiB
-(`dannan/net/session.h:104`), so by reading (not tested) a value near 128 MiB reaches no other acceptor unless the
-nodes raise both. Mimir raises neither; whether the network carries
-such values is Mimir's, Dannan's and the maintainer's to settle and holds nothing here. Dannan is asked.
+What the network carries is less, and not the store's: see Dannan's answers below. Mimir asked for 256 MiB, then chose to
+ship 0.3.0 with a lower, measured limit; its figure says whether the default here is enough.
 
 ## Settled 2026-12-10 (Mimir's answers, and a reading of Dannan 0.14.1)
 
@@ -146,8 +142,8 @@ such values is Mimir's, Dannan's and the maintainer's to settle and holds nothin
 - **Damage is not a tear.** `SealedJournal::replay` truncates at the first frame that will not open, which would drop
   acknowledged votes in silence. Each frame here carries its sequence number and the highest sequence known synced
   when it was written; a later frame that authenticates and vouches for a missing one proves loss: not ready until
-  `caught_up()`. A hole nothing vouches for is an unacknowledged tail and is cut. Limit, to document: damage to the
-  last synced batch, with nothing written after it, looks like a tear.
+  `caught_up()`. A hole nothing vouches for is an unacknowledged tail and is cut. Damage to the
+  last synced batch, with nothing written after it, is what the note below is for.
 - **On Dannan's `storage::FileSystem`** (in 0.14.1), not raw descriptors, so crashes are tested on its simulated disk;
   frames by `heads::seal_frame`, whose associated data is any length (`SealedJournal`'s is 8 bytes): domain, space and
   segment.
@@ -174,8 +170,14 @@ Where this differs from "Shape" above, this holds.
   or a place (segment, frame offset and length, position, length), so a keep that leaves a value alone names where it
   lies and replay never depends on an earlier frame. Bytes go in the keep's own frame while it stays under 4 MiB, else
   in chunk frames before it.
+- **The note** (settled with Dannan, 2026-12-10). The file `note`: two sealed copies, 4096 bytes apart, written in turn,
+  each saying how far the log has been synced; its associated data is segment 0's plus "note". Written without a sync
+  when the store falls idle, and at the end of an open. At open the larger of the note and the marker vouches for the
+  log, so a log that ends before it is lost state, not a tear. A torn note counts as no note; a note with no log is lost
+  state even where the host says fresh. Still exposed: the last batch damaged before its note reached the disk, and a
+  disk that lied about the sync and lost the note too. Reasons for this over the alternatives: the plan's Decisions.
 - **A batch never spans segments.** At open the sequences must run on without a gap from the marker's first. A gap above
-  every last-synced sequence read anywhere is a torn tail: cut there, synced. Any other, or a missing segment, or a
+  every last-synced sequence read anywhere, the note included, is a torn tail: cut there, synced. Any other, or a missing segment, or a
   live value in a frame that is gone, is loss: what can be read is kept (a name whose value is gone is dropped), copied
   into new segments, and the store is not ready. What is read at open is synced before anything is answered from it. A
   read that fails refuses the open and cuts nothing. No frame opening and the marker not either is the wrong key: refused.
