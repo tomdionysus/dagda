@@ -1,8 +1,10 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 22:48Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
-saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). The first candidate, d9b486c2, did not build
-under GCC (three shadowed names; names only changed). Check passed on the new one (saturn). Docs running on venus (claim `extent`, log `/root/gate-084/docs/`). (The maintainer: complete the
+Last updated: 2026-12-10 23:02Z. In hand: 0.8.4's gate. The commit for Lir's heal test is **1d9ab558** (`feature/heal-retry`), two comment
+lines above **5fc3567e**, which the builds run on. Check passed (saturn, 22:22Z); docs failed on 5fc3567e (two undocumented options) and
+passed with 1d9ab558's header (venus, 22:51Z). At 23:01Z: clang is built and its suite running (saturn), `release` 186 of 204 and `tsan` 159
+of 204 built (jupiter); logs in `/root/gate-084/<name>/`, claims of those names. Then: the report, and repair's credit tests red and green in
+the release tree (`/root/gate-084/credit-run.sh`). (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
