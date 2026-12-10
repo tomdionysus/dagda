@@ -40,6 +40,9 @@ installed in-process cluster fixture (`dagda::test_fixtures`, the headers under
 `dagda/test/fixtures/`), as Lugh's and Lir's multi-node tests use it. Run it; it
 exits 0 when the case passes.
 
+It compiles every installed fixture header alone as well, so one that includes a
+header the install lacks fails the build.
+
 ## Building
 
 On Debian trixie, natively for the machine's architecture, from a git
