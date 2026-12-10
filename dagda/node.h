@@ -629,7 +629,7 @@ class Node {
   /// History truncation on each space, and the node-local spaces' upkeep; held while busy.
   void history_truncate(LocalTurn& turn);
   /// One turn of metadata repair on each space, first in Macha's pass. Empty with
-  /// NodeOptions::heads off. Serialised with the thread's passes.
+  /// NodeOptions::heads off. Serialised with the convergence thread's rounds.
   std::vector<heads::RepairTurn> metadata_repair(std::stop_token stop = {});
 
   /// Takes `reload` now: a new backend is locked and opened, a removed one goes
@@ -704,7 +704,21 @@ class Node {
   void startup_stage(std::string_view stage);
   void arm_status();
   void maintenance_loop(std::stop_token stop);
+  // Joins both threads. The exchanges', the store's and the survey's begin_stop() come first.
   void stop_maintenance();
+  // Head convergence, on a thread of its own: every space's repair_turn as it falls due, so a wait
+  // of the collector's, the survey's or repair's on a peer never holds a space's convergence.
+  void convergence_loop(std::stop_token stop);
+  // What the rest of a maintenance pass needs to know of convergence's last round.
+  struct ConvergenceState {
+    // A space has no head to stand on: nothing that depends on the heads proceeds.
+    bool hold_pass = true;
+    // Demand stands in a space, or came since the round began.
+    bool dirty = true;
+  };
+  ConvergenceState convergence_state() const DANNAN_EXCLUDES(_converged_mutex);
+  // The metadata and membership events so far: each is a round's demand.
+  uint64_t convergence_events() const;
   // One GC pass on the provider registered now. `forced`: due whatever the node's
   // activity and quiet window; `metadata_dirty` holds garbage marking either way
   // (Macha's !metadata_dirty). Whether the collector is settled: its sweep complete
@@ -733,9 +747,14 @@ class Node {
   void ledger_verify_locked(LocalTurn& turn) DANNAN_REQUIRES(_maintenance_mutex);
   void head_repair_locked(LocalTurn& turn) DANNAN_REQUIRES(_maintenance_mutex);
   void history_truncate_locked(LocalTurn& turn) DANNAN_REQUIRES(_maintenance_mutex);
-  std::vector<heads::RepairTurn> metadata_repair_locked(std::stop_token stop, bool forced) DANNAN_REQUIRES(_maintenance_mutex);
+  // One round: a turn of every space, then what it left published for convergence_state().
+  std::vector<heads::RepairTurn> convergence_round_locked(std::stop_token stop, bool forced) DANNAN_REQUIRES(_convergence_mutex)
+      DANNAN_EXCLUDES(_converged_mutex);
   void enter_stage(std::string_view stage) const;
+  // Wakes both threads: a head set moved, or a space opened.
   void wake_maintenance();
+  // Wakes the maintenance thread alone.
+  void kick_maintenance();
   void note_local(const std::function<void(LocalFigures&)>& change);
   void persist_scrub_due() DANNAN_REQUIRES(_maintenance_mutex);
 
@@ -810,9 +829,10 @@ class Node {
   };
   std::shared_ptr<HealthHold> _health = std::make_shared<HealthHold>();
 
-  // Lock order: _maintenance_mutex, then _providers_mutex, then
+  // Lock order: _maintenance_mutex, then _convergence_mutex, then _providers_mutex, then
   // _gc_figures_mutex. A pass holds _maintenance_mutex across the devices
-  // and the provider.
+  // and the provider. The convergence thread takes _convergence_mutex alone, and nothing that
+  // holds it takes _maintenance_mutex. _converged_mutex is a leaf.
   mutable dannan::contract::Mutex _providers_mutex;
   std::map<domain::DomainId, contract::ReachabilityProvider*> _providers DANNAN_GUARDED_BY(_providers_mutex);
 
@@ -860,12 +880,25 @@ class Node {
   std::optional<dannan::contract::TimePoint> _verify_at DANNAN_GUARDED_BY(_maintenance_mutex);
   dannan::contract::TimePoint _verify_due DANNAN_GUARDED_BY(_maintenance_mutex){};
 
+  // repair_turn()'s one owner is whoever holds this: the convergence thread, or a forced pass.
+  // Held across its calls to peers, each bounded.
+  dannan::contract::IoMutex _convergence_mutex;
+  mutable dannan::contract::Mutex _converged_mutex;
+  // The last round's, and the events it had seen as it began.
+  ConvergenceState _converged DANNAN_GUARDED_BY(_converged_mutex);
+  uint64_t _converged_events DANNAN_GUARDED_BY(_converged_mutex) = 0;
+  // As _maintenance_kicked and its wait, for the convergence thread.
+  std::atomic_bool _convergence_kicked{false};
+  std::mutex _convergence_wait;
+  std::condition_variable_any _convergence_wake;
+
   // A metadata event since the thread last looked: it wakes for those, and polls the rest.
   std::atomic_bool _maintenance_kicked{false};
   // Guards nothing; the maintenance thread waits on it.
   std::mutex _maintenance_wait;
   std::condition_variable_any _maintenance_wake;
   std::jthread _maintenance;
+  std::jthread _convergence;
 };
 
 }  // namespace dagda

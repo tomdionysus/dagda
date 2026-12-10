@@ -39,3 +39,4 @@ what happened, never as a bare yes or no.
 - @ref leases "Leases": holding a name, epochs, and fencing writes with them.
 - @ref simulation "Testing on simulated nodes": the SimStore fixture.
 - @ref caught_up "Caught up": whether a node holds what its peers hold, watched or asked.
+- @ref restore "Restoring a node from a backup": what to do before a node put back from an old copy starts.

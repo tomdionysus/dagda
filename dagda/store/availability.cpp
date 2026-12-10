@@ -15,6 +15,7 @@
 
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/store/messages.h"
+#include "dagda/store/peer_call.h"
 #include "dagda/store/placement.h"
 
 namespace dagda::store {
@@ -32,8 +33,9 @@ using ledger::TrieQuestionKind;
 // snapshot its root question pinned there.
 class RemoteTrie final : public ledger::TrieSource {
  public:
-  RemoteTrie(dannan::Routes& routes, NodeRecord peer, std::chrono::milliseconds deadline, std::chrono::milliseconds no_progress)
-      : _routes(routes), _peer(std::move(peer)), _deadline(deadline), _watch{no_progress, std::nullopt} {}
+  RemoteTrie(dannan::Context& context, contract::InFlightCalls& calls, NodeRecord peer, std::chrono::milliseconds deadline,
+             std::chrono::milliseconds no_progress)
+      : _context(context), _calls(calls), _peer(std::move(peer)), _deadline(deadline), _watch{no_progress, std::nullopt} {}
 
   ObjectTrie::Summary root() override {
     const auto summary = ledger::decode_trie_root(ask(question(TrieQuestionKind::root, {})));
@@ -74,8 +76,8 @@ class RemoteTrie final : public ledger::TrieSource {
   }
   Bytes ask(const TrieQuestion& question) {
     const auto started = std::chrono::steady_clock::now();
-    auto outcome =
-        _routes.call_and_wait(_peer, message::trie_diff, ledger::encode_trie_question(question), dannan::sched::FrameType::speculative, _deadline, _watch);
+    auto outcome = call_and_wait(_context, _calls, _peer, message::trie_diff, ledger::encode_trie_question(question), dannan::sched::FrameType::speculative,
+                                 _deadline, _watch);
     _waited += std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
     ++_questions;
     if (!outcome.reply) throw std::runtime_error("peer did not answer trie_diff: " + (outcome.failure.empty() ? std::string("no reply") : outcome.failure));
@@ -88,7 +90,8 @@ class RemoteTrie final : public ledger::TrieSource {
     return std::move(outcome.reply->payload);
   }
 
-  dannan::Routes& _routes;
+  dannan::Context& _context;
+  contract::InFlightCalls& _calls;
   const NodeRecord _peer;
   const std::chrono::milliseconds _deadline;
   const dannan::net::CallWatch _watch;
@@ -189,7 +192,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     std::vector<RemoteTrie> tries;
     tries.reserve(hosts.size());
     std::vector<ledger::TrieSource*> sources;
-    for (const auto& host : hosts) sources.push_back(&tries.emplace_back(_context.routes(), host, _options.call, _options.call_no_progress));
+    for (const auto& host : hosts) sources.push_back(&tries.emplace_back(_context, _calls, host, _options.call, _options.call_no_progress));
     std::vector<ledger::PeerDiff> diffs;
     next.survey = ledger::survey_by_diff(view.trie, *missing_here, inventory->lookup(contract::RetentionClass::data), sources, diffs, pause, _options.diff);
     ledger::PeerLacks lacks;

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 
+#include "dagda/contract/in_flight.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/object_id.h"
 #include "dannan/context.h"
@@ -55,6 +56,10 @@ class ControlObjectFetch final : public ControlObjectSource {
   /// peers do, so a message handler may call it: no bounded work hides an unbounded wait
   /// (docs/principles-and-laws.md, the end-to-end invariant).
   bool pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
+  /// The owner begins to stop: pull()'s call in flight ends at once, and neither form asks a peer
+  /// after, so a peer that does not answer never holds the stop (law 4). A pull_within() under way
+  /// ends at its bound. Idempotent; thread-safe; waits on nothing.
+  void begin_stop() noexcept { _calls.stop(); }
 
  private:
   dannan::Context& _context;
@@ -62,6 +67,8 @@ class ControlObjectFetch final : public ControlObjectSource {
   const std::chrono::milliseconds _per_peer;
   const dannan::net::CallWatch _watch;
   const dannan::status::ScopedLogger _logger;
+  /// The calls pull() waits on, which the stop ends.
+  contract::InFlightCalls _calls{"the store is stopping; the control object's call was cancelled"};
 };
 
 }  // namespace dagda::store

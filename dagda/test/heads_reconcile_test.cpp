@@ -18,6 +18,7 @@
 #include <chrono>
 #include <exception>
 #include <filesystem>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -37,8 +38,10 @@
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_merge.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/reachability.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/test/fixtures/gate.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
 namespace {
@@ -751,8 +754,9 @@ TEST(HeadsReconcile, AMergeClaimsWhatItIntroduces) {
   EXPECT_TRUE(holds(node, "films/right"));
 }
 
-// H22, mgr:1254-1270: the peers' share of a merge's claims is done before the merge is offered, and
-// its failing defers it, so the merge is published all the same.
+// H22, and not Macha's order (mgr:1254-1270, before the merge is offered): the peers' share of a
+// merge's claims is the replicator's, as a mutation's is, and its failing defers it, so the merge is
+// published all the same.
 class PeersRefuse final : public heads::ClaimBarrier {
  public:
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
@@ -788,11 +792,125 @@ TEST(HeadsReconcile, AMergesClaimsOnPeersAreDeferredIfTheyFail) {
   EXPECT_TRUE(holds(node, "left"));
   EXPECT_TRUE(holds(node, "right"));
   EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u);
+  ASSERT_TRUE(exchange_on(node).wait_replicated(10s));
   EXPECT_GT(barrier.peers.load(), peers_before);
   EXPECT_GT(barrier.control_here.load(), 0u);
 }
 
-// Nothing swallows a stop: from a merge's walk, from the claims on peers, or at the top of the fold.
+// A barrier whose peers' share a case holds, as a peer cut off in the middle of it does.
+class PeersHang final : public heads::ClaimBarrier {
+ public:
+  explicit PeersHang(dannan::test::Gate& gate) : _gate(gate) {}
+  std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
+  std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
+  bool retain_control_here(const std::vector<ObjectId>&, const heads::Dot&) override { return true; }
+  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&) override { _gate.enter_and_wait(); }
+
+ private:
+  dannan::test::Gate& _gate;
+};
+
+// A peer cut off as a merge's claims reach it holds neither the merge nor the space: the merge ran
+// them under the space's locks, up to the store's 30 s on each such peer.
+TEST(HeadsReconcile, AMergeDoesNotWaitForAPeerToTakeItsClaims) {
+  dannan::test::Gate gate;
+  PeersHang barrier(gate);
+  auto options = solo();
+  options.exchange.claims = &barrier;
+  Cluster cluster;
+  dannan::test::GateOpener open_on_exit(gate);
+  auto& node = cluster.add("node", options);
+  node.start();
+  write_key(node, "base");
+  const auto base = replica_on(node).committed();
+  (void)sibling_on(node, base, new_dot(), {{"left", make_group(1)}});
+  (void)sibling_on(node, base, new_dot(), {{"right", make_group(2)}});
+  auto merged = std::async(std::launch::async, [&] {
+    exchange_on(node).repair_once();
+    write_key(node, "after");
+  });
+  EXPECT_EQ(merged.wait_for(10s), std::future_status::ready) << "the merge, or the write after it, waited on the peers' claims";
+  gate.open();
+  merged.get();
+  EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u);
+  EXPECT_TRUE(holds(node, "left"));
+  EXPECT_TRUE(holds(node, "right"));
+}
+
+// The collector beside a fold. It runs at every point a fold pauses at, so also between the fold's
+// staging its tree nodes and its claiming them, each time in a CONTROL epoch of its own, which is the
+// worst an owner can do: an epoch alone then keeps nothing. Convergence and the collector are on two
+// threads, so nothing may rest on their taking turns.
+class CollectorBesideAFold : public testing::TestWithParam<std::chrono::milliseconds> {};
+
+TEST_P(CollectorBesideAFold, LeavesNoAcceptedHeadWithoutItsNodes) {
+  const auto grace = GetParam();
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestProvider owner;
+  owner.answer.complete = true;
+  auto merge = std::make_shared<NeutralMerge>();
+  auto options = solo(merge);
+  options.wall = &wall;
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  node.start();
+  (void)space_on(node).mutate_delta(stamped_mutation([&](NeutralEditing& editing) {
+    for (int i = 0; i < 60; ++i) editing.delta.upsert_keys["films/" + std::to_string(i)] = make_group(static_cast<uint64_t>(i));
+  }));
+  auto& replica = replica_on(node);
+  const auto base = replica.committed();
+  (void)sibling_on(node, base, new_dot(), {{"films/left", make_group(1)}});
+  (void)sibling_on(node, base, new_dot(), {{"films/right", make_group(2)}});
+  ASSERT_EQ(replica.accepted_heads().size(), 2u);
+
+  const auto nodes_of_accepted = [&] {
+    std::vector<ObjectId> out;
+    const auto reader = heads::ControlTreeNodeStore::for_reading(node.control(), node.store());
+    for (const auto& head : replica.accepted_heads()) neutral_tree().collect_changes(std::nullopt, *decoded(head)->root, reader, out);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+  };
+  // What the heads refer to as the fold begins, which is all a collector can know of.
+  const auto live = nodes_of_accepted();
+  ASSERT_FALSE(live.empty());
+
+  node.dagda_node().register_reachability(domain::domain_v1, owner);
+  auto* collector = node.dagda_node().collector();
+  ASSERT_NE(collector, nullptr);
+  uint64_t epoch = 0;
+  size_t removed = 0;
+  size_t passes = 0;
+  const heads::TreePause collects = [&] {
+    if (merge->calls.load() == 0) return;
+    for (int round = 0; round < 2; ++round) {
+      wall.advance(1s);
+      owner.epoch = contract::ControlEpoch{++epoch, dannan::contract::steady_time_source().now()};
+      removed += collector->control_gc_step(live, grace, 4096, nullptr, wall.unix_ms());
+      ++passes;
+    }
+  };
+  try {
+    exchange_on(node).repair_once(collects);
+  } catch (const std::exception& error) {
+    // A fold that lost what it staged fails; it is the accepted heads that may lose nothing.
+    EXPECT_EQ(grace, 0ms) << error.what();
+  }
+  EXPECT_GT(passes, 0u);
+  if (grace > 0ms) {
+    EXPECT_EQ(removed, 0u) << "a fold's staged nodes went within the grace";
+    EXPECT_EQ(replica.accepted_heads().size(), 1u);
+  } else {
+    EXPECT_GT(removed, 0u) << "the collector was never between a staging and its claim, and this case shows nothing";
+  }
+  for (const auto& id : nodes_of_accepted()) EXPECT_TRUE(node.control().has(id));
+  node.dagda_node().unregister_reachability(domain::domain_v1);
+}
+
+INSTANTIATE_TEST_SUITE_P(HeadsReconcile, CollectorBesideAFold, testing::Values(std::chrono::milliseconds(0), std::chrono::milliseconds(std::chrono::hours(1))),
+                         [](const auto& tested) { return std::string(tested.param.count() ? "AnHoursGrace" : "NoGrace"); });
+
+// Nothing swallows a stop: from a merge's walk, at the top of the fold, or from the claims on peers.
 // Nothing is set aside for it, and the two heads stand for the next run.
 TEST(HeadsReconcile, AStopInAMergeGoesThroughAndSetsNothingAside) {
   auto merge = std::make_shared<NeutralMerge>();
@@ -825,19 +943,18 @@ TEST(HeadsReconcile, AStopInAMergeGoesThroughAndSetsNothingAside) {
   EXPECT_EQ(replica_on(node).accepted_heads().size(), 2u);
   merge->before = nullptr;
 
-  // From the claims on peers, whose other failures are deferred.
-  barrier.stopping = true;
-  EXPECT_THROW(exchange.repair_once(), MaintenanceStopping);
-  EXPECT_EQ(replica_on(node).accepted_heads().size(), 2u);
-  EXPECT_EQ(space_on(node).set_aside_count(), 0u);
-  barrier.stopping = false;
-
   // A read does not turn it into its own head's answer: it was never a failure to read.
   merge->before = [] { throw MaintenanceStopping{}; };
   EXPECT_THROW((void)space_on(node).converged(), MaintenanceStopping);
   merge->before = nullptr;
+
+  // From the claims on peers, which the replicator makes: the merge stands, and nothing is set aside.
+  const auto asked = barrier.peers.load();
+  barrier.stopping = true;
   (void)space_on(node).converged();
   EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u);
+  EXPECT_TRUE(wait_until([&] { return barrier.peers.load() > asked; }));
+  EXPECT_EQ(space_on(node).set_aside_count(), 0u);
 }
 
 // C2, a merge's half (mgr:1244). A delta strictly smaller than the record: a delta frame. Equal or

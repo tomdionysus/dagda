@@ -700,17 +700,29 @@ void Space::owe(Record head, std::optional<OwedClaims> claims) {
     Lock lock(_owed_mutex);
     // Only the newest head is offered: its history carries the others.
     _owed_head = std::move(head);
-    if (claims && (!claims->claims.data.empty() || !claims->claims.control.empty())) {
-      _owed_claim_bytes += claims->claims.bytes();
-      _owed_claims.push_back(std::move(*claims));
-      while (_owed_claim_bytes > owed_claim_bytes_max && _owed_claims.size() > 1) {
-        _owed_claim_bytes -= _owed_claims.front().claims.bytes();
-        _owed_claims.pop_front();
-        _owed_dropped.fetch_add(1, std::memory_order_relaxed);
-      }
-    }
+    if (claims) queue_owed(std::move(*claims));
   }
   if (_services.owed_changed) _services.owed_changed();
+}
+
+void Space::owe_claims(OwedClaims claims) {
+  if (_spec.policy.is_node_local()) return;
+  {
+    Lock lock(_owed_mutex);
+    queue_owed(std::move(claims));
+  }
+  if (_services.owed_changed) _services.owed_changed();
+}
+
+void Space::queue_owed(OwedClaims claims) {
+  if (claims.claims.data.empty() && claims.claims.control.empty()) return;
+  _owed_claim_bytes += claims.claims.bytes();
+  _owed_claims.push_back(std::move(claims));
+  while (_owed_claim_bytes > owed_claim_bytes_max && _owed_claims.size() > 1) {
+    _owed_claim_bytes -= _owed_claims.front().claims.bytes();
+    _owed_claims.pop_front();
+    _owed_dropped.fetch_add(1, std::memory_order_relaxed);
+  }
 }
 
 OwedWork Space::take_owed() {
