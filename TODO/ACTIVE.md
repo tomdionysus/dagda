@@ -49,10 +49,11 @@ grant an epoch it already used, and repeat a dot (`head_records.cpp:106-116`): s
 before building it; (b) `docs/guide/leases.md:172-174` disagrees with the rule for splits: say which holds, and who counts as
 active on the smaller side after the absence time; (c) `LocalLeaseRecords` starting again at epoch 1 holds only for a receiver
 in the process: say so in the guide and the header.
-**Found for Ath, by reading, to test (2026-12-10):** a commit's delta past the 128 MiB message limit is accepted here
-and `Exchange::store_commit_on` (exchange.cpp:728) catches the failed send without trying the full record, so it may
-never reach a peer. Gaps: no range erase on a tree; `Space::changed` works the whole difference out again each page;
-a register space's collector pass walks its whole tree. Ath is told all four.
+**Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
+page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
+limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
+full record (`heads/space.cpp:450`, `heads/exchange.cpp:1121`), which in a register space is the head alone. A space whose
+record holds all its entries, as the lease space's does, can still pass the limit: point (4) of the lease work.
 **For the maintainer's next round of questions, range erase (Ath's decision 41: a large erase is atomic):** one change
 whatever its span, in the tree update and the delta, composing with upserts in one commit. The fold shows the caller's
 merge the erase as a change, with its range and side; a key is otherwise judged on its own, as today. The commit and
