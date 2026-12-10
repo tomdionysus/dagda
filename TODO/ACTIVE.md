@@ -344,14 +344,16 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   - **0.8.5, a fault of the releases, proved by a red test (2026-12-10): repair never pushes an object that costs more than its credit can
     bank**, and pushes nothing queued behind it. The cost is the size times the owners lacking it, the bank the larger of an extent and five
     seconds of the link, capped by the window and the transfer pool. **Narrower than first said (read from the code):** it needs two or more
-    lacking owners and a small bank (16 MiB extents, two owners: a link under 6.4 MiB/s or a window under 32 MiB), and an owner that can
-    still pull clears it; it stays stuck when every such owner is behind a blocked push of its own, as a node's pulls queue behind its
-    pushes. The coordinator is told, with how a node shows it (`repair.gate.last` credit, `repair.last_credit_bytes` still at the full bank),
+    lacking owners and a small bank (16 MiB extents, two owners: a link under 6.4 MiB/s or a window under 32 MiB). Every node queues in one
+    order (fewest copies, then id), so owners that repair pull the object themselves and it clears; it lasts only where the lacking owners
+    cannot or do not pull (maintenance off, no device, the reference not known there), as in the red test, where only the writer repairs.
+    The coordinator is told, with how a node shows it (`repair.gate.last` credit, `repair.last_credit_bytes` still at the full bank),
+    and that the fix could ship with DurableStore instead,
     and asked whether the order stands. **Decision (the coordinator, before that): the fix ships alone, straight after 0.8.4 and before
     DurableStore.** Branch `feature/repair-credit`, e2a6fc7b on the candidate, worktree `build/wt-credit`: the fix, and tests for its four
     conditions (the push and its queue land; the bytes keep to the rate and to its fraction beside a viewer; debts never stack; a debt outlives
-    a quiet pass), syntax checked, not built. Next: see the new tests fail on the old code, a test of three nodes each behind its own blocked
-    push, version, changelog, LLMS.yaml; then check, release, clang, TSan.
+    a quiet pass), syntax checked, not built. Next: see the new tests fail on the old code, a test of all three nodes repairing on
+    slow links, run on the released code and its result sent to the coordinator; then version, changelog, LLMS.yaml; then check, release, clang, TSan.
   - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
   - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
     not gated, and G1's cut undecided.
