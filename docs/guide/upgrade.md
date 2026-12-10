@@ -1,0 +1,88 @@
+# Upgrading a cluster {#upgrade}
+
+Within 0.7.0 to 0.8.6 nodes are upgraded one at a time, and the cluster serves while they are. The
+move to 0.9.0 is not made that way: see the next section.
+
+**No test of Dagda's runs two versions together.** What follows is read from the code of both sides.
+Rehearse it on a copy of the cluster first, the way back included.
+
+## The move to 0.9.0 is one way and stops the whole cluster
+
+0.9.0 wraps domain keys only by wrap/2, the post-quantum wrap, and runs on Dannan 0.15.0, whose custody is
+version 2 after `dannan-custody upgrade`. A node on 0.8.x cannot read what 0.9.0 wraps, and 0.9.0 refuses
+wrap/1, so the two do not serve one cluster. Stop every node, copy each state directory, move every node,
+then start them. None goes back to 0.8.x except from its copy, and then all together. 0.10.0, the layout
+v20, is a second one-way move of the same kind.
+
+## Versions that meet
+
+`Context::require_version` compares a hosted system with the library it is linked with, on one node.
+Nodes do not compare contract versions with each other, so a cluster of two versions is not refused.
+A call added by the newer contract does its work on the nodes that have it: see "What the old version
+did not record" below.
+
+## Before each node: a copy of its state
+
+Stop the node and copy its whole state directory, then upgrade it. The copy is the only way back:
+
+- **A node that has owed a CONTROL copy goes back below 0.8.0 only with care.** An older node refuses to
+  open an owed-copies journal (`ledger/owed-copies.bin`) holding such a debt's frame, paid or not; a frame
+  longer than 256 bytes it takes for a torn tail, and cuts it off with every DATA debt after it. From 0.8.5
+  the frames go once the last debt is paid, so let the node owe nothing first. 0.8.0 to 0.8.4 kept them for
+  good: from those, go back only from the copy. Expect such debts during an upgrade, since a node is away
+  each time.
+- **A node that votes through `dagda::agree::DurableStore` does not go back to a store in memory.** It
+  would come up with no votes, having cast some, and could vote against them
+  (@ref agreement "Agreement kept on disk").
+
+A node put back from its copy has forgotten what it did since: follow @ref restore "Restoring a node from a backup"
+before it starts.
+
+## Before the next node
+
+"Started" is not "caught up". On every node that is up, wait until the status surface shows:
+
+| Name | Value |
+|---|---|
+| `dagda.heads.<space>.head_holders_present` | equal to `head_holders` |
+| `dagda.heads.<space>.convergence.completed_epoch` | equal to `convergence.requested_epoch` |
+| `dagda.heads.<space>.claims_owed_commits` | 0 |
+| `dagda.store.owed` and `dagda.store.owed_control` | 0 |
+| `dagda.repair.push_phase_complete` | true |
+| `dagda.repair.unsourceable` | 0 |
+
+The two owed counts are the copies this node still owes to others, DATA and CONTROL; 0 says there is no
+such debt on record. A node before the release that added them does not publish them: there, read
+`DistributedStore::owed_count()` and, from 0.8.0, `control_owed_count()`.
+
+## While a node is down
+
+If the node being upgraded is the one through which two others reach each other, they are apart until it
+returns. A node that has heard nothing from its peers for Dannan's `dead_after` (30 s by default) counts
+itself the majority, and two such nodes can each take the same lease (@ref leases "Leases"). Check that
+the nodes left up stay connected without it, or keep the outage shorter than that, or pause the work that
+takes leases.
+
+## What the old version did not record {#upgrade_reclaim}
+
+Before 0.8.0, a CONTROL object offered or claimed while a node was away never reached that node, and
+nothing recorded it. Upgrading does not bring it back. Once every node runs 0.8.0 or later, claim each
+such object again, on a node that holds it:
+
+```cpp
+const auto evidence = context.claims().retain(dagda::contract::RetentionClass::control, ids, dot, writer,
+                                              std::chrono::seconds(30), dagda::Context::Claims::Scope::every_node);
+```
+
+- **Claim, not only offer.** An offer puts the object on a node and claims nothing there, and repair
+  restores only what a node claims.
+- **`Scope::every_node`.** The default, `Scope::everywhere`, stops at `metadata_write_copies` nodes.
+- **`dot` is that of the commit that first named the object**, so there is one call for each such commit. A
+  claim is released only when the collector's clock has observed its dot: a dot no commit had may never be
+  observed, and the object is then kept for ever.
+- **Check first that this node holds each object.** One it lacks and cannot fetch is left out of the claim,
+  and the evidence does not say so.
+
+Each object is sent to every node present and claimed there; a node that is away is owed both. Repeating
+the call is safe. To check the result, ask `Context::Claims::retained` on every node: it reads that node
+alone. `Context::Control::copies` says who holds the object, which is not the same as who claims it.
