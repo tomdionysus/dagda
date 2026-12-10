@@ -118,7 +118,11 @@ together; the changelog and the upgrade page say so. A new node reads both:
   always did); to be tested over every order.
 - Two sides that each take one name during a split longer than `dead_after` both hold it, as today, until the fold leaves
   one. The guide says so.
-- `HeadLeaseRecords::Shared::unconfirmed` drops a name only when its commit is confirmed: prune it.
+- `HeadLeaseRecords::Shared::unconfirmed` drops a name only when its commit is confirmed, so a name whose claim fell short and was
+  then lost to another holder stays for good. Design: in the refresh's job, after the converged read, drop every name whose
+  standing record is no longer that holder's live lease; what is left is bounded by the table. Check first that `Space::current()`
+  is published before the commit is confirmed: judged on a view that lags this node's own commit, a name would be dropped
+  early and an unconfirmed claim then read as held.
 - A holder gone for good without releasing leaves a held record. It may be dropped only where the agreed roster says
   the node is retired; being unheard is not enough.
 - The dots lean on the clock, so when authors are retired from it (the second fault in `ACTIVE.md`) an author named by

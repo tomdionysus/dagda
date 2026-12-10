@@ -37,6 +37,9 @@ lease::LeaseTable sample_table() {
   lease::LeaseTable table;
   table.join({"repair", sample_lease(1, 2), 0});
   table.join({"collector", std::nullopt, 1'800'000'000'000});
+  // As written now: the commit that granted it, and an epoch another side may have had it at.
+  table.join({"sweeper", sample_lease(3, 4), 0, heads::Dot{sample_node(3), 7}, 0});
+  table.join({"tally", sample_lease(4, 5), 0, heads::Dot{sample_node(4), 9}, 6});
   return table;
 }
 
@@ -99,7 +102,7 @@ const Registration table_delta(
       const auto before = sample_table();
       auto after = before;
       after.join({"repair", sample_lease(4, 3), 0});
-      after.join({"sweeper", sample_lease(5, 1), 0});
+      after.join({"sweeper", sample_lease(5, 5), 0, heads::Dot{sample_node(5), 2}, 0});
       (void)after.erase(std::string("collector"));
       dannan::net::Writer writer;
       lease::LeaseTable::encode(writer, lease::LeaseTable::diff(before, after));
