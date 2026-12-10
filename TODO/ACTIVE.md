@@ -46,8 +46,11 @@ message limit, or what happens when it does not. The two old-rule tests may be r
 **The epoch rule is accepted (the coordinator, 2026-12-10)**, with the mark's test to be seen failing with the mark taken
 out. **Its three further points are settled (2026-12-10; the lease note, "A node that lost its store"):** (a) the fence takes the
 grant's author in place of the holder, and a node takes a fresh author at its first commit in a space after every start, which
-**must not be built before authors can be retired** (682 authors in an object's record, 65,536 in a head); the retirement design,
-with its bound as a number, goes to the coordinator before any code. (b) and (c) are done in the guide and the header.
+**must not ship before `feature/clock-growth` and retirement are both in**. **The design goes to the coordinator before any code**,
+with: the bound as a number and what happens at it; a member that stays away; the 682 authors on one object; the list of a
+node's last 64 authors. The restore guide is to say that a virtual machine put back with its memory is not covered.
+**`feature/clock-growth` ships with DurableStore**, the release after 0.8.4 (the coordinator: released code may not open its
+store again, so it waits for no lease work). (b) and (c) are done in the guide and the header.
 **Drafted, not sent:** `TODO/2026-12-10-authors.md` on
 `feature/lease-records`: restarts add no entry (a start, with a random tag, within one author a store), so only new, wiped or
 copied stores do. **Next here, with no cores:** its five checks, the model first, then send it.
