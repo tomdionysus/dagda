@@ -356,6 +356,76 @@ TEST(AgreeDurableStore, DamageBeforeASyncedKeepIsLostStateAndWhatIsLeftIsKept) {
   EXPECT_EQ(rig.state("c").value, Bytes{3});
 }
 
+// Damage to the last keep reads as a write cut short by a crash; the note beside the log says it
+// was synced. Its copies lie at 0 and 4096, written in turn.
+TEST(AgreeDurableStore, DamageToTheLastSyncedKeepIsLostStateWhileEitherCopyOfTheNoteSaysSo) {
+  struct Case {
+    const char* what;
+    std::vector<uint64_t> torn;
+    bool ready;
+  };
+  // Keeps 1 and 3 are noted at 0, keep 2 at 4096: the newest is the copy at 0.
+  for (const auto& [what, torn, ready] :
+       {Case{"both whole", {}, false}, Case{"the older torn", {4096}, false}, Case{"the newest torn", {0}, true}, Case{"both torn", {0, 4096}, true}}) {
+    SCOPED_TRACE(what);
+    Rig rig;
+    rig.options.segment_bytes = 1 << 20;
+    rig.open();
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+    const auto at = rig.store->figures().file_bytes;
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"c", whole(4, {3})}})).kept);
+    rig.store.reset();
+    rig.run();
+    rig.damage(rig.segments().at(0), at + 50);
+    for (const auto offset : torn) rig.damage(root / "note", offset + 20);
+    rig.open();
+    EXPECT_EQ(rig.store->ready(), ready);
+    EXPECT_EQ(rig.state("a").value, Bytes{1});
+    EXPECT_EQ(rig.state("b").value, Bytes{2});
+    EXPECT_EQ(rig.state("c"), AcceptorState{});
+    // Behind it once caught up, and the keeps that follow are noted above what was lost.
+    rig.store->caught_up();
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"d", whole(5, {4})}})).kept);
+    rig.open();
+    EXPECT_TRUE(rig.store->ready());
+    EXPECT_EQ(rig.state("d").value, Bytes{4});
+  }
+}
+
+TEST(AgreeDurableStore, ATornNoteAloneLosesNothing) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+  rig.store.reset();
+  rig.run();
+  rig.damage(root / "note", 20);
+  rig.damage(root / "note", 4096 + 20);
+  rig.open();
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("a").value, Bytes{1});
+  EXPECT_EQ(rig.state("b").value, Bytes{2});
+}
+
+TEST(AgreeDurableStore, ANoteWithoutItsLogIsLostStateWhateverTheHostSays) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  rig.store.reset();
+  rig.run();
+  for (const auto& path : rig.segments()) rig.disk.remove(path).or_throw();
+  rig.disk.remove(root / "state").or_throw();
+  ASSERT_TRUE(rig.options.fresh);
+  rig.open();
+  EXPECT_FALSE(rig.store->ready());
+  rig.store->caught_up();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+  rig.open();
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("b").value, Bytes{2});
+}
+
 TEST(AgreeDurableStore, AMissingSegmentIsLostState) {
   for (const bool newest : {false, true}) {
     Rig rig;
