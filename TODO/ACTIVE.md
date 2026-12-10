@@ -25,46 +25,44 @@ still fills. Lir is told not to design round it.
 Steps: (a) a failing test of a full table, and of release then re-acquire never reusing an epoch; (b) the design and fix,
 with no change to the lease calls; (c) the same two questions (what removes a record, what happens when it is full) asked of
 everything Dagda stores or merges, each fault fixed here.
-Found so far (each needs a failing test, then the fix):
-1. **The clock every head carries gains authors and never loses one, and the claims ledger copied it. The worst: first.**
-   Branch `feature/clock-growth` (worktree `build/wt-clock`, off develop). **Two of three parts are written with tests, parsed
-   here, not yet built or run** (run them on neptune's `/root/dagda-084` after the heal probe: its ledger files are this
-   branch's base; tests first alone, to see them fail, then with the fix):
+The audit is finished: `agree/`, `store/`, `node.cpp` and the rest bound one message, one value or the disk, or are swept.
+`lease::EpochFence` is in memory and forgets the least recent name at its bound. Two faults, in this order:
+1. **Lease records: urgent.** They grow with every name ever used. Proven on neptune (2026-12-10, Release, Dannan 0.14.1; 6 of
+   the 8 lease tests pass, the two new ones fail as designed): a released lease stays for good and comes back on a fold, and
+   folding two tables each under the limit throws `too many claimed collection records`. Lugh's plan has a lease per user
+   for TOTP (no code yet): the fix must serve names without end, with no change asked of Lugh. Only Ilmarinen and Manannan
+   call leases today. **The design is settled here and its code not started:** `TODO/2026-12-10-lease-records.md` on
+   `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
+   judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
+   an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold. Next: the remaining
+   failing tests, then the code. Then Lir, which builds nothing on leases for wills until then, is sent the design.
+2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
+   `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
+   (worktree `build/wt-clock`, off develop): two of three parts are written with tests, parsed here, **not yet built or run**
+   (neptune's `/root/clock-run/run.sh` is shipped, to start after the heal probe; then the whole suite):
    - The ledger. A release copied the whole clock into the record of each object it named, 24 bytes an author; the trie
      refuses a record over 16 KiB, 682 authors; and the frame was journalled before that refusal, so the node would not open
      its store again. Now a record names only origins whose claim a release took, and every change is worked out before its
-     frame is journalled. `LedgerRetention.AReleaseUnderALongClock...`, `...AClaimThatDoesNotFit...`. One assertion changed:
-     `AClaimFromAnUnseenBranchSurvivesAPartition` no longer expects a remove entry for an origin nothing was taken from.
-   - `remove_objects` refused a clock of more than 4,096 authors, the bound meant for its object ids: no delete worked on any
-     other node past it. Now 65,536, a head's own bound (`message::max_remove_clock`).
-   - **Not written, needs a design: the clock itself.** A head holds 65,536 authors (`heads/record.cpp:210`, `:222`), past
-     which every commit of that space fails; and an object claimed by 682 different authors still takes no more claims (now a
-     refused commit, not a lost node). New authors: a new or wiped node, a replaced head set (`heads/replica.cpp:390`,
-     `:409`), and every `ExternalIdentity` origin a host picks (`heads/space.h:51`), which is the unbounded one. Read for
-     the design: a register merge takes the greater register per key and never asks the clock, so the clock serves only
-     whether a mutation is already held (`heads/space.cpp:403`), which claims a release may take, this node's own head
-     (`own_head`, its own authors only) and `heads/caught_up.cpp:353`. A fold joins clocks, so an author dropped on one side
-     comes back from the other unless both agree it is retired; a claim of a retired author must still be releasable.
-2. **Lease records.** Proven on neptune (2026-12-10, Release, Dannan 0.14.1; 6 of the 8 lease tests pass, the two new ones
-   fail as designed): a released lease stays for good and comes back on a fold, and folding two tables each under the limit
-   throws `too many claimed collection records`. Lugh's plan has a lease per user for TOTP (no code yet): the fix must serve
-   names without end, with no change asked of Lugh. The proposed design and its open points are
-   `TODO/2026-12-10-lease-records.md`, with the tests, on `feature/lease-records` (worktree `build/wt-lease`, pushed).
-Not a fault: `lease::EpochFence` is in memory and forgets the least recent name at its bound. But `fence()` admits anything
-where no record is known, so a dropped lease must still read as released at or above its epoch.
-Lir builds nothing on leases for wills until it is sent the design.
+     frame is journalled. One assertion changed: `AClaimFromAnUnseenBranchSurvivesAPartition` no longer expects a remove entry
+     for an origin nothing was taken from.
+   - `remove_objects` refused a clock of more than 4,096 authors, the bound meant for its object ids. Now 65,536, a head's own
+     bound (`message::max_remove_clock`).
+   - **Not written, needs a design: retiring authors.** A head holds 65,536 authors (`heads/record.cpp:210`, `:222`), past
+     which every commit of that space fails, and an object claimed by 682 different authors takes no more claims. The clock
+     serves only whether a mutation is already held (`heads/space.cpp:403`), which claims a release may take, `own_head` and
+     `heads/caught_up.cpp:353`; soon the lease records' dots too. A fold joins clocks, so an author dropped on one side comes
+     back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
 
 **A heal that waits out a timer (Lir, 2026-12-10), before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but at
 about 24 s after the heal (worked out by Lir, not measured), 30 to 31 s after the split. `docs/guide/registers.md` promises a pass
 of the heal, 10 s at most after a failed run. Its split starts before the space's first commit, so each side founds it alone; our
 heal tests all found it first. The fixture's `dead_after` is 2 s, so the suspects are `ExchangeOptions::retry_backoff` and
-`call_no_progress`, 30 s each. Unproven. Next: a SimStore case with the first commits made under the split, the time to agreement
-and Dagda's log beside it; then the fix, and the coordinator told first if product code changes (its condition on 0.8.4). On a
+`call_no_progress`, 30 s each. Unproven. Running: a probe of four cases on neptune
+(`/root/heal-run/`: the space founded before or during the split, held 0.5 s or 6 s), timed with Dagda's log; then the fix, and the coordinator told first if product code changes (its condition on 0.8.4). On a
 real node `dead_after` is 30 s too, and it also sets how long a peer is set aside and how long a new space waits to be founded.
 Lir is owed the answers: which limit a real node uses, and that the heal must end the wait (the bound is not to be stretched).
 
-Still to go through: the fixed limits in `agree/`. Read already: `heads/`, `ledger/`, `store/`, `node.cpp`; the rest there
-bounds one message, one value or the disk.
+
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
 **1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
