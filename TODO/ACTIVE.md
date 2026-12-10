@@ -48,7 +48,9 @@ out. **Its three further points are settled (2026-12-10; the lease note, "A node
 grant's author in place of the holder, and a node takes a fresh author at its first commit in a space after every start, which
 **must not be built before authors can be retired** (682 authors in an object's record, 65,536 in a head); the retirement design,
 with its bound as a number, goes to the coordinator before any code. (b) and (c) are done in the guide and the header.
-**Next here, with no cores:** write that retirement design.
+**Drafted, not sent:** `TODO/2026-12-10-authors.md` on
+`feature/lease-records`: restarts add no entry (a start, with a random tag, within one author a store), so only new, wiped or
+copied stores do. **Next here, with no cores:** its five checks, the model first, then send it.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
 limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
