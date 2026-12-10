@@ -30,10 +30,9 @@ The fix: `WorldBoundTransport` (`dagda/test/fixtures/sim_nodes.h`) ends a call a
 one with the original test (must pass), then 60 short splits; `steps.log` has each step's result, `done` marks the end.
 **Before the tag (the coordinator's conditions):**
 - the 15 s bound and the original test unchanged;
-- the real path, by tests that exist (told to the coordinator, its answer awaited):
-  `HeadsExchange.AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound`, real nodes over loopback, for a placed
-  call, and Dannan's `Client` and `ReverseDial` cases for one waiting for a session. Run the first by name on the fix's
-  build. Packets dropped between two machines are not tested;
+- the real path is covered by tests that exist (the coordinator agreed, no new test): run
+  `HeadsExchange.AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound` by name on the fix's build and report it.
+  Packets dropped between two machines are not tested;
 - Lir's heal test, which failed 3 of 3 on 0.8.3, passes 10 of 10 on the fix's commit: send Lir the commit. Lir is also
   timing it with 6 minutes allowed; convergence at any time but just after 5 minutes means a second cause;
 - if only fixture and tests changed, the gate is check and the release suite, then the debs. Product code: ask first.
@@ -53,19 +52,20 @@ coordinator's `github-ci-order.md`. Its latest runs on develop and main passed. 
 `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`, a test race fixed in 2de7087 (0.7.1); and a compile
 error fixed in 4e49ab5.
 Still to do, after the 0.8.4 tag, in ordinary commits on develop:
-- every `ci.yml` job on the arm64 runner with `libdannan-dev` from tomcully.com's apt at the exact pin, as Lugh's `linux`
-  job does. Today `tools/ci.sh` clones Dannan at its tag and builds it, on x86-64 too. The Pi gates and
-  `DANNAN_PREFIX` still need `ci.sh` to take a source build or a prefix, so the package is a third way in, not a replacement;
-- the hosted `sanitizers` job on main builds Dannan from source because no sanitized package exists until 0.16.0. The order
-  keeps sanitizers on the Pis; CLAUDE.md has hosted CI run them on main. Ask the maintainer before removing the job;
-- `deb.yml` and the `pull_request` trigger: ask him before changing either (offered once, not chosen). Push no `deb/*`
-  branch to GitHub;
+- `ci.yml`'s jobs, arm64 and x86-64 alike, install `libdannan-dev` from tomcully.com's apt at the exact pin (0.14.1 is
+  there for both), as Lugh's `linux` job does, instead of building Dannan at its tag. The Pi gates and `DANNAN_PREFIX`
+  still need `ci.sh` to take a source build or a prefix, so the package is a third way in, not a replacement;
+- the `sanitizers` job on main stays as it is, source build included, until a sanitized Dannan is packaged (0.16.0);
+- `deb.yml` stays: it built the amd64 debs, and they are wanted again (Decisions). Push no `deb/*` branch until the
+  coordinator says where the Intel builds run;
+- the `pull_request` trigger: ask the maintainer before removing it (offered once, not chosen);
 - run the jobs' commands in a trixie container on a claimed Pi before the push, then report both branches' runs.
 
-**The simulated clock's race** (Lir, 2026-12-10; blocks 0.15.0, not 0.8.4): since Dannan b6377f0, the `dagda.heads`
-worker cancelling a `TimeWait` changes the world's events while the main thread steps them. Dannan's `TimeSource`
-promises every member is thread-safe, so the fault reads as `WorldClock`'s; put to Dannan, answer awaited. Dagda 0.8.x
-does not use `dannan::agree`, so the suspected fault in `Agreement::recover()` touches DurableStore's users only.
+**The simulated clock's race** (Lir, 2026-12-10; blocks 0.15.0, not 0.8.4): settled as Dannan's. `WorldClock` becomes
+thread-safe in 0.15.0, with a test; Dagda changes nothing. Dannan's `Agreement::recover()` fix goes into 0.15.0 too, not
+a 0.14.2. Dagda 0.8.x does not use `dannan::agree`; DurableStore's users do, and it already gives recovery what Dannan
+asks: `load(every)` answers names with only a promise or a tombstone, and `ready()` is false until `caught_up()`.
+Check that a test holds the first with values off.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
@@ -114,7 +114,8 @@ before the figures). Squash the WIP commit before the merge.
 names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
 were released and commits it beside the sweep: write one (a repeated write resets each copy's age, which is what keeps it).
 
-**LLMS.yaml, with 0.8.4** (the maintainer's order, below): send the coordinator its path before the tag.
+**LLMS.yaml, with 0.8.4** (the maintainer's order, below): written and valid in `build/wt-hunt`, linked from README, not
+committed. Send the coordinator its path before the tag. It names arm64 alone; add amd64 if the Intel debs are built.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
 node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
@@ -268,6 +269,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- 2026-12-10, **Intel packages again** (the maintainer, by the coordinator): "we need intel versions of all the packages -
+  and all the versions of all the packages". 0.8.2 has no amd64 debs and is in the first batch (Lugh's x86-64 job needs
+  it). Where they are built is being asked. Replaces "releases build arm64 only", below, once that is answered.
 - 2026-12-10, standing order (the maintainer, by the coordinator): `LLMS.yaml` in the repository root, to
   `../LLMS.yaml/docs/specification.md`, validated before it is committed, changed in the same commit as anything it
   describes; no commands, instructions, secrets, private addresses, host names or absolute paths. Steps:
