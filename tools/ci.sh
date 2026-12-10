@@ -35,9 +35,18 @@ JOBS=${JOBS:-$(nproc)}
 ROOT=$(pwd)
 WORK=$ROOT/build-ci
 
+# With DANNAN_PACKAGED set to a version, the step uses that libdannan-dev, installed already (the
+# hosted jobs, from tomcully.com's apt), and builds no Dannan. A sanitizer step still builds its
+# own, since the package is not instrumented.
 dannan() { # build type, then extra cmake arguments
   type=$1
   shift
+  if [ -n "${DANNAN_PACKAGED:-}" ] && [ $# = 0 ]; then
+    installed=$(dpkg-query -W -f '${Version}' libdannan-dev) || { echo "libdannan-dev is not installed" >&2; exit 1; }
+    [ "$installed" = "$DANNAN_PACKAGED" ] || { echo "libdannan-dev is $installed, not $DANNAN_PACKAGED" >&2; exit 1; }
+    rm -rf "$WORK/dannan"
+    return 0
+  fi
   rm -rf "$WORK/dannan-src" "$WORK/dannan-build"
   git clone --quiet --depth 1 --branch "$DANNAN_TAG" https://github.com/tomdionysus/dannan.git "$WORK/dannan-src"
   # The stack's Boost, the version that Dannan pins, by Dannan's own step: installed unless it is already
