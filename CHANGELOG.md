@@ -33,6 +33,11 @@ Added:
 
 - `LLMS.yaml`, a map of the project for people and for software, linked from the README.
 
+Known fault, in every release with leases and not fixed here:
+
+- **A lease's record never leaves the lease table**, which holds 65,536 names for the whole cluster; past that every
+  lease commit fails. `docs/guide/leases.md` says what is safe until the release that drops them.
+
 ## 0.8.3: a heal converges promptly (never packaged; take 0.8.4)
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
