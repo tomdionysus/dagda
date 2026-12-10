@@ -28,8 +28,8 @@ rest on sharing a thread with `repair_turn`, and by reading, nothing does:
    move of any committed generation, or any event, starts the quiet window (`maintenance_gates.h`).
 5. **Repair and the survey** read the published inventory, never the heads.
 
-Still to show by test, not by reading: a collector pass with no grace, run while a fold is between staging its nodes and claiming
-them, removes nothing the fold then references.
+Shown by test too: a collector pass with no grace, run at every point a fold pauses at, removes nothing the fold then references
+(`CollectorBesideAFold`). It does not rest on the thread.
 
 ## The shape
 
@@ -64,7 +64,7 @@ What bounds each wait of a turn on a peer (read 2026-12-10):
 - `repair_once`'s offers (`exchange.cpp:1476`), one peer after another: a peer that moves nothing for `write_stall` (2.5 s) ends
   `commit_call`, and is set aside **in that space only** for `dead_after` (30 s).
 - So one cut peer costs each space a survey (2.5 s) and once an offer (2.5 s), in turn: eight spaces, 40 s for the first round and
-  20 s for each after, past the 10 s promised. This is the same fault one level down, by arithmetic; the eight-space test is to show it.
+  20 s for each after, past the 10 s promised. This is the same fault one level down, and the eight-space test shows it.
 - A merge's claims on peers (`retain_on_peers`, `spaces.cpp:39`) were made inside `reconcile`, under the space's mutation and
   reconciliation locks, each bounded only by the store's control call, about 30 s: the first fault again, on the merge's path.
 - `repair_unreconstructable_heads` asks with `call` (30 s a peer and head), but on maintenance and without the mutation lock: it
@@ -89,9 +89,21 @@ The survey's calls join a `contract::InFlightCalls` of `AvailabilityService`'s o
 `DistributedStore::ensure_control_local` (`pull`) is in no stop registry either; its callers are `context.cpp:957` and
 `repair.cpp:35`, so maintenance could wait in it at a stop: covered the same way (`store/peer_call.h` is the one helper).
 
-**Code state:** all of it is written, with its tests, guide and changelog, and passes the syntax check; nothing is built or run.
+**Code state (2026-12-10):** written, with its tests, guide and changelog; built on a Pi and its tests run as below. The gate (check,
+release, clang, TSan) is not run yet.
 
-## Tests (in `sim_store_test.cpp`, written; being seen failing on 0.8.4's own sources)
+| Run (release build) | Result |
+|---|---|
+| 0.8.4's own sources, before the fix | the tests for the fault fail, 7 of 11 |
+| The fix without `Space::owe_claims` | `AMergeDoesNotWaitForAPeerToTakeItsClaims` fails |
+| The fix without the round's `PeersPassedOver` | `TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff` fails: not within 15 s |
+| The fix | all 36 pass: the nine split moments, the stop, the collector cases, every `HeadsReconcile` case |
+
+`TwoNodesThatMeet...` was wrong twice before it showed anything. It split the nodes a second time without a heal, and a partition adds to
+the last, so all three were alone. Then it passed with the part left out, because the fixture calls a node dead after 2 s and a dead node
+is asked nothing: it now keeps a deployed node's 30 s.
+
+## Tests (in `sim_store_test.cpp`, seen failing on 0.8.4's own sources)
 
 - `AHealConverges`: nine split moments, founded before or during the split, held 0.1 to 6 s, 15 s bound.
 - `TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`: eight spaces, so that a wait each pays in turn shows.
