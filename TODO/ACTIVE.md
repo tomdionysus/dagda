@@ -128,6 +128,15 @@ before the merge.
 names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
 were released and commits it beside the sweep: write one (a repeated write resets each copy's age, which is what keeps it).
 
+**Found answering Lir on wills (2026-12-10; answered from the code, no test), two gaps, neither in 0.8.4:**
+
+- A released lease's record is never dropped: a release writes no holder at epoch + 1, and nothing ever writes a lease
+  tombstone, so the 7-day sweep takes none. The table holds 65,536 names (`lease/lease_table.h`), past which the head does
+  not encode. A host that leases by a name its clients choose (Lir's MQTT client ids; asked how it names them) reaches it.
+  The epoch is the fence, so a dropped record must not let one be reused: needs a design, with a test of the bound first.
+- `RegisterEvidence` names no peer that holds the commit, and `RegisterOptions` offers no majority (`SpaceSpec::majority`
+  does). Lir is told to ask a peer itself (`get_register` there). Add to Dagda only if more than one host needs it.
+
 **LLMS.yaml, with 0.8.4** (the maintainer's order, below): written and valid in `build/wt-hunt`, linked from README, not
 committed; its path is with the coordinator. The version bump and changelog entry are there too, uncommitted, to be
 committed apart from the fixture's fix; the changelog states the cause as proven, so correct it if the proof fails. It names arm64 alone; add amd64 if the Intel debs are built.
