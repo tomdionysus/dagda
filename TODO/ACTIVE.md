@@ -13,7 +13,7 @@ consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
 **In progress: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; bump af7ad96) is gated, tagged, on main and
 develop, pushed to origin and forge, and merged into wrap2 (f10864d, pushed; not rebuilt). The debs are building
-detached on neptune (claim "main", 2 cores, until 18:37Z): `/root/deb083/deb.log`, `/root/deb083/done` holds the
+detached on neptune (claim "main", 2 cores, until 19:07Z): `/root/deb083/deb.log`, `/root/deb083/done` holds the
 exit code when it ends, the debs land in `/root/deb083/out/` (installed only inside the container; the install hold
 forbids 0.8.3 on any Pi itself until the coordinator lifts it). When done: release the neptune claim, check the log
 (build-deb suite counts, "lintian clean", "installed"), `release.sh -n dagda 0.8.3`, stage in
@@ -35,9 +35,9 @@ line; value-bearing keeps first (Mimir: one space "mimir", 256 slots, values up 
 supersedes "AcceptorStore: wait for Kvasir" only on the coordinator's confirmation. Recommended order: 0.8.3,
 DurableStore, Manannan's pair, 0.9.0. Mimir's answers: values whole, hard cap 256 MiB (the maintainer, 2026-12-08),
 almost all under 4 KiB; well under 100 keeps/s/node live, 256 slots, tens of thousands of names per node; one store
-per space beside the Node's state, Dagda's fsync group commit; built on Dannan 0.14.1's AcceptorStore. Open: the
-design's 16 MiB frame bound is below the cap (frames to 256 MiB, or large values as Dagda objects named by the frame,
-or a lower cap): propose one to Mimir, which takes it to the maintainer.
+per space beside the Node's state, Dagda's fsync group commit; built on Dannan 0.14.1's AcceptorStore. Large
+values: chunk frames under one commit frame, and the API shape, proposed to Mimir 2026-12-10 (the design's last
+section, with Dannan's 128 MiB message limit); its answer awaited.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
 node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,

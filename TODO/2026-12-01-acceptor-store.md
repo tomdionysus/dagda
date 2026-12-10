@@ -117,3 +117,16 @@ commit ids. Each change is one proposer batch as a delta. Figures are its design
 Kvasir also needs `ready()`/`caught_up()` before a replica votes, and the sync before `done` (its replicated level).
 Both are in the contract above. So: no `value(since)`; segments with compaction replace whole checkpoints; the store
 folds chains at 64 links or 1 MiB; frames to 16 MiB plus the record. Kvasir, Ath and Lugh need it, so it qualifies.
+
+## Values to 256 MiB (proposed to Mimir 2026-12-10, its answer awaited)
+
+Mimir's cap is 256 MiB (the maintainer, 2026-12-08), past the 16 MiB frame bound above. Proposed: a value over 4 MiB
+is a run of sealed chunk frames, then one commit frame naming them with the slot's record, ballots and floor. The keep
+counts only once the commit frame is synced; chunks no commit names are dead at open and reclaimed. Small keeps may go
+between chunks. Chosen over 256 MiB frames (one huge seal and read) and over Dagda objects named by the frame (a vote
+would depend on the object store). `max_value_bytes` is an option, 16 MiB by default; past it a keep is refused whole.
+Extra tests: a crash between chunks and commit keeps nothing; a small keep completes while a large one is written.
+
+Not the store's: Dannan's `SessionLimits` default `max_message_bytes` to 128 MiB and `max_incomplete_bytes` to 256 MiB
+(`dannan/net/session.h:104`), so by reading (not tested) a value near 128 MiB reaches no other acceptor unless the
+nodes raise both. Mimir is asked whether it does.
