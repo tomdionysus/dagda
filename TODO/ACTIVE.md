@@ -45,6 +45,11 @@ message limit, or what happens when it does not. The two old-rule tests may be r
 and `Exchange::store_commit_on` (exchange.cpp:728) catches the failed send without trying the full record, so it may
 never reach a peer. Gaps: no range erase on a tree; `Space::changed` works the whole difference out again each page;
 a register space's collector pass walks its whole tree. Ath is told all four.
+**For the maintainer's next round of questions, range erase (Ath's decision 41: a large erase is atomic):** one change
+whatever its span, in the tree update and the delta, composing with upserts in one commit. The fold shows the caller's
+merge the erase as a change, with its range and side; a key is otherwise judged on its own, as today. The commit and
+delta cost log n and two edges; the fold and the collector still grow with the span, outside the commit, which Ath
+accepts. Not promised until answered; Ath builds on a fake meanwhile and deploys large truncates only on its release.
 **Extent sizes that differ between nodes:** nodes are to tell each other their size and report a mismatch, before Ath
 deploys; after the leases unless small (the coordinator).
 **Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers is recorded
