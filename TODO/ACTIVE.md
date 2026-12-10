@@ -376,11 +376,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
 - **Extent size** (small; before Ath deploys; not in 0.8.4). Nothing makes nodes agree on `extent_size`, and a peer refuses (413) an object
   larger than its own. Design, what assumes one size, and the tests to write: `TODO/2026-12-10-extent-sizes.md` on `feature/extent-sizes`
-  (1cba1021, pushed, worktree `build/wt-extent`). Three tests written, no product code: repair's push past the bank, an object past its
+  (pushed, worktree `build/wt-extent`). Three tests written at 1cba1021: repair's push past the bank, an object past its
   class's budget, two nodes of different extents. They run on venus now (claim "extent", `/root/extent-red/{steps,run}.log`) and must be
-  seen failing; then the code, then the rest of the note's list.
+  seen failing. Repair's push is written after them, not built; what is left is listed in the note's State.
   - **Decision (2026-12-10):** the arbiter keeps its refusal of what a class can never hold, because a test moved from Macha pins it. The
     store's one way in, `store::admit_data`, charges such an object the class's whole budget instead.
+  - **Decision (2026-12-10):** repair owes only for an object started past a full bank. What pulls in flight cost past the credit stays
+    forgiven, as today: charging it would slow a rejoin, and needs its own measurement.
   - **Found while reading, not proved by a test: repair may never push an object that costs more than its credit can bank**, and then pushes
     nothing queued behind it. The cost is the size times the owners lacking it (`distributed_store.cpp:4242`), the bank the larger of an
     extent and five seconds of the link (`repair.cpp:109`). Equal extents are enough, so released versions would have it. Prove it first.
