@@ -1,8 +1,8 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 20:10Z. In hand: why Lir's split heals slowly (a probe builds on neptune), then the growth faults
-in item 0. 0.8.4 waits on both the answer and the maintainer's word. (The maintainer: complete the TODO autonomously, flag
-him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10 20:30Z. In hand: the slow heal's cause (a wait in Dagda's own survey, to be proved by one more
+probe), then the growth faults in item 0. 0.8.4 waits on both that and the maintainer's word. (The maintainer: complete the
+TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -34,9 +34,12 @@ The audit is finished: `agree/`, `store/`, `node.cpp` and the rest bound one mes
    folding two tables each under the limit throws `too many claimed collection records`. Lugh's plan has a lease per user
    for TOTP (no code yet): the fix must serve names without end, with no change asked of Lugh. Only Ilmarinen and Manannan
    call leases today. **The coordinator's review of the design (2026-12-10):** the approach is accepted; the fold, the commit rules and the
-tests may be written; the stored form is not merged until these are settled. (1) A node that is behind takes a name at
-an epoch already used elsewhere (its floor 3, the name held to 10 and released at 11, taken at 4): its record outlives
-the fold below the floor. A test first, then the design changed and sent. (2) Folds in different orders can end with
+tests may be written; the stored form is not merged until these are settled. (1) A node that is behind reuses an epoch.
+**Answered by a new epoch rule (not yet sent or built):** a grant's epoch, set at commit, is the greatest of the proposal,
+the standing epoch + 1, the floor + 1 and the wall clock in microseconds. No fold changes a held record's epoch. The rule
+first written, raising a record past the floor at a fold, was wrong: any release elsewhere would have made receivers refuse
+a holder whose lease still stood. Epochs stop being small numbers: of the hosted systems checked only a Louhi test expects 1
+(`louhi/test/api_test.cpp:295`); Mimir, Manannan and Macha are not checked. (2) Folds in different orders can end with
 equal clocks and different leases, and a pair that compares clocks never meets: test it through the real exchange, and
 show it settles without endless commits. (3) One change of stored form: the head clock's fix is designed, and sent,
 before this form is fixed, with a version number (not a patch). (4) Show that a fold of several full sides fits the
@@ -49,7 +52,8 @@ a register space's collector pass walks its whole tree. Ath is told all four.
 whatever its span, in the tree update and the delta, composing with upserts in one commit. The fold shows the caller's
 merge the erase as a change, with its range and side; a key is otherwise judged on its own, as today. The commit and
 delta cost log n and two edges; the fold and the collector still grow with the span, outside the commit, which Ath
-accepts. Not promised until answered; Ath builds on a fake meanwhile and deploys large truncates only on its release.
+accepts. Ath needs no special rule for a write beside a range erase: judged per key is right for it. Not promised until
+answered; Ath builds on a fake meanwhile and deploys large truncates only on its release.
 **Extent sizes that differ between nodes:** nodes are to tell each other their size and report a mismatch, before Ath
 deploys; after the leases unless small (the coordinator).
 **Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers is recorded
@@ -61,8 +65,8 @@ by name and tip, then deleted on both. Squashed branches wait for the maintainer
    failing tests, then the code. Then Lir, which builds nothing on leases for wills until then, is sent the design.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
-   (worktree `build/wt-clock`, off develop): two of three parts are written with tests, parsed here, **not yet built or run**
-   (neptune's `/root/clock-run/run.sh` is shipped, to start after the heal probe; then the whole suite):
+   (worktree `build/wt-clock`, off develop): two of three parts are written with tests, **not yet seen passing**
+   (neptune's `/root/clock-run/`: the new tests fail without the fix, 4 of them; the build with it runs; then the whole suite):
    - The ledger. A release copied the whole clock into the record of each object it named, 24 bytes an author; the trie
      refuses a record over 16 KiB, 682 authors; and the frame was journalled before that refusal, so the node would not open
      its store again. Now a record names only origins whose claim a release took, and every change is worked out before its
@@ -76,15 +80,18 @@ by name and tip, then deleted on both. Squashed branches wait for the maintainer
      `heads/caught_up.cpp:353`; soon the lease records' dots too. A fold joins clocks, so an author dropped on one side comes
      back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
 
-**A heal that waits out a timer (Lir, 2026-12-10), before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but at
-about 24 s after the heal (worked out by Lir, not measured), 30 to 31 s after the split. `docs/guide/registers.md` promises a pass
-of the heal, 10 s at most after a failed run. Its split starts before the space's first commit, so each side founds it alone; our
-heal tests all found it first. The fixture's `dead_after` is 2 s, so the suspects are `ExchangeOptions::retry_backoff` and
-`call_no_progress`, 30 s each. Unproven. Running: a probe of four cases on neptune
-(`/root/heal-run/`: the space founded before or during the split, held 0.5 s or 6 s), timed with Dagda's log; then the fix, and the coordinator told first if product code changes (its condition on 0.8.4). On a
-real node `dead_after` is 30 s too, and it also sets how long a peer is set aside and how long a new space waits to be founded.
-Lir is owed the answers: which limit a real node uses, and that the heal must end the wait (the bound is not to be stretched).
-
+**A heal that waits out a timer (Lir, 2026-12-10), before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but
+about 24 s after the heal. `docs/guide/registers.md` promises a pass of the heal, 10 s at most after a failed run.
+**Measured** (neptune `/root/heal-run/`, Release, Dannan 0.14.1, the simulated world's time from heal to agreement), against a
+bound of 15 s: space founded before the split, held 0.5 s, 4.8 s; held 6 s, 0.3 s; founded by each side during the split, held
+0.5 s, 26.1 s; held 6 s, 25.1 s. `retry_backoff` and the heads' own `call_no_progress`, suspected first, are not it.
+**Likely cause, a fault of ours:** `Node`'s maintenance loop (`node.cpp:1260`) runs the heads' `repair_turn`, then
+`_repair->pass`, whose availability survey asks each peer for a trie diff and waits for it on that thread. A peer cut off
+mid-call holds it for `AvailabilityOptions::call_no_progress`, 30 s, and no space converges meanwhile. In the log the heads
+agree 0.2 s after that call gives up. Dannan's own exchange runs out at about the same moment, so one more probe is to separate
+them (the survey's limit shortened, Dannan's left alone). Splits after the space was founded miss it only by when they fall.
+Then: the coordinator is told before product code changes, the loop must not wait on a peer while heads have work, and Lir is
+answered: which limit a real node uses (30 s), and that the heal must end the wait (the bound is not to be stretched).
 
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
