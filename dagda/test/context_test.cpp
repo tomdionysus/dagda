@@ -150,6 +150,22 @@ TEST(Context, EachNounCompletesOnTheCallersStrandOnATwoNodeCluster) {
   EXPECT_TRUE(claim.unheld.empty());
   EXPECT_TRUE(a.api().claims().retained(contract::RetentionClass::data, id) || b.api().claims().retained(contract::RetentionClass::data, id));
 
+  // A CONTROL claim names what it could not claim, and does not call a claim of nothing held.
+  const auto node = test::numbered(45);
+  const auto kept = store::object_id(node);
+  const auto missing = store::object_id(test::numbered(46));
+  ASSERT_TRUE(a.api().control().put(kept, node));
+  const auto partly = a.api().claims().retain(contract::RetentionClass::control, {kept, missing}, {a.id(), 3}, {}, deadline);
+  EXPECT_TRUE(partly.finished) << partly.why;
+  EXPECT_TRUE(partly.held_here);
+  EXPECT_EQ(partly.unheld, std::vector<ObjectId>{missing});
+  EXPECT_TRUE(a.api().claims().retained(contract::RetentionClass::control, kept));
+  EXPECT_FALSE(a.api().claims().retained(contract::RetentionClass::control, missing));
+  const auto none = a.api().claims().retain(contract::RetentionClass::control, {missing}, {a.id(), 4}, {}, deadline);
+  EXPECT_TRUE(none.finished) << none.why;
+  EXPECT_FALSE(none.held_here);
+  EXPECT_EQ(none.unheld, std::vector<ObjectId>{missing});
+
   // A lease: taken by a, then held.
   const auto taken = on_strand<lease::Acquisition>(strand, [&](boost::asio::any_io_executor executor, Context::Leases::Done done) {
     a.api().leases().acquire("test", "work", deadline, executor, std::move(done));

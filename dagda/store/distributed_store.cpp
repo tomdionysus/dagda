@@ -3961,7 +3961,13 @@ void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectI
         outcome.given_up = std::move(claim.given_up);
       } else {
         auto claim = retain_control(ids, dot, scope, writer, deadline);
-        outcome.held_here = claim.held_here;
+        // The barrier lets a commit pass with every object dropped; a caller is told that
+        // nothing was claimed, and which objects were not.
+        std::vector<ObjectId> asked = ids;
+        std::sort(asked.begin(), asked.end());
+        asked.erase(std::unique(asked.begin(), asked.end()), asked.end());
+        outcome.held_here = claim.held_here && (asked.empty() || claim.not_local.size() < asked.size());
+        outcome.unheld = std::move(claim.not_local);
         outcome.given_up = std::move(claim.given_up);
         outcome.owed = claim.owed;
       }

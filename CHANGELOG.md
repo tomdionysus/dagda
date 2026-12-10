@@ -90,6 +90,9 @@ Fixed:
   clock into its record. Past 682 authors the record did not fit, and since the release was journalled first, the node
   refused to open its store afterwards. A record now names only the origins whose claims were released, and no change is
   journalled that cannot be applied. A store stopped by such a frame opens with this version.
+- **A CONTROL claim says what it left out.** `Context::Claims::retain` skipped an object this node lacked and could not
+  fetch, and answered `held_here` true with nothing named, even when it had claimed nothing. `ClaimEvidence::unheld` now
+  names those objects for CONTROL as for DATA, and `held_here` is false when none was claimed. Commits are unchanged.
 - **A delete works whatever the length of the clock.** Other nodes refused a delete whose clock named more than 4,096
   authors. They now read any clock a head can carry (65,536).
 - **What is owed to a member away past Dannan's horizon stays owed.** The pass that pays owed copies worked out who

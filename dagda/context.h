@@ -117,16 +117,18 @@ using store::WriteOptions;
 using store::WriteScope;
 
 /// What a claim came to. `finished`: it ran to its end before the deadline;
-/// then `unheld` (DATA) names, sorted, the objects no node claimed (none present
-/// holds them, or those that may are in `given_up`), and `held_here` (CONTROL) whether this node's own claim held. Otherwise
+/// then `unheld` names, sorted, the objects left unclaimed (DATA: no node claimed it, since none
+/// present holds it or those that may are in `given_up`; CONTROL: this node lacks it and could not
+/// fetch it), and `held_here` (CONTROL) whether the rest are claimed here, false when there is no
+/// rest. Otherwise
 /// `why` says what stopped it or that the deadline passed; a claim still
 /// running then may yet land, and claiming again is harmless.
 struct DAGDA_EXPORT ClaimEvidence {
   contract::RetentionClass type = contract::RetentionClass::data;  ///< The class claimed, as asked.
   size_t sought = 0;                                               ///< How many ids were asked for, duplicates counted.
   bool finished = false;                                           ///< The claim ran to its end before the deadline.
-  std::vector<ObjectId> unheld;                                    ///< DATA: the objects, sorted, no node present holds.
-  bool held_here = false;                                          ///< CONTROL: this node's own claim held.
+  std::vector<ObjectId> unheld;                                    ///< The objects, sorted, that were not claimed.
+  bool held_here = false;                                          ///< CONTROL: the rest are claimed here.
   std::string why;                                                 ///< What stopped it, or that the deadline passed.
   /// CONTROL: present nodes asked that had not taken the claim by the deadline; DATA: present
   /// nodes that did not answer in time. Sorted (contract version 9).

@@ -80,8 +80,8 @@ const auto evidence = context.claims().retain(dagda::contract::RetentionClass::c
 - **`dot` is that of the commit that first named the object**, so there is one call for each such commit. A
   claim is released only when the collector's clock has observed its dot: a dot no commit had may never be
   observed, and the object is then kept for ever.
-- **Check first that this node holds each object.** One it lacks and cannot fetch is left out of the claim,
-  and the evidence does not say so.
+- **Read `evidence.unheld`.** It names the objects this node lacks and could not fetch, which are not
+  claimed: claim those on a node that holds them.
 
 Each object is sent to every node present and claimed there; a node that is away is owed both. Repeating
 the call is safe. To check the result, ask `Context::Claims::retained` on every node: it reads that node
