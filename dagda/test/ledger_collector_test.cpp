@@ -450,5 +450,75 @@ TEST(LedgerCollector, TheControlSweepReleasesRemovesAndPrunes) {
   EXPECT_TRUE(gc.retention->claims(control, object).removed.empty());
 }
 
+// A head that arrives while the DATA sweep runs may name what the sweep's
+// inventory does not: the sweep ends before its next delete, keeps what it had
+// seen, and a later pass judges by an inventory that has read the head.
+TEST(LedgerCollector, AHeadArrivingDuringTheDataSweepEndsIt) {
+  GcBed gc;
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = complete_release({});
+  const std::vector<ObjectId> orphans{gc.put_old(1), gc.put_old(2)};
+  const auto held = [&] { return std::count_if(orphans.begin(), orphans.end(), [&](const ObjectId& id) { return gc.pool->has(id); }); };
+  (void)gc.pass();
+  (void)gc.pass();
+  ASSERT_EQ(gc.data_seen->size(), 2u);
+  gc.bed.wall.advance(2h);
+
+  PassDue due;
+  due.garbage_due = true;
+  due.gc_due = true;
+  due.should_yield = [&] {
+    if (held() == 1) gc.provider.current_generation = gc.provider.known = 2;
+    return false;
+  };
+  const auto swept = gc.collector->pass(due);
+  EXPECT_TRUE(swept.data->permitted);
+  ASSERT_EQ(held(), 1);
+  EXPECT_TRUE(swept.swept_data.deferred);
+  EXPECT_FALSE(swept.swept_data.complete);
+  EXPECT_EQ(gc.data_seen->size(), 1u);
+
+  const auto named = gc.pool->has(orphans[0]) ? orphans[0] : orphans[1];
+  gc.provider.answer.data = {named};
+  EXPECT_TRUE(gc.pass().rebuilt_inventory);
+  for (int i = 0; i < 3; ++i) EXPECT_TRUE(gc.pass().data->permitted);
+  EXPECT_TRUE(gc.pool->has(named));
+}
+
+// The CONTROL sweep ends in the same way. The head arrives as the first object
+// is about to go, so that one is past the check; the second is not.
+TEST(LedgerCollector, AHeadArrivingDuringTheControlSweepEndsIt) {
+  GcBed gc;
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = complete_release({});
+  gc.provider.epoch = contract::ControlEpoch{1, gc.bed.time.now()};
+  std::vector<ObjectId> orphans;
+  for (const uint8_t salt : {uint8_t{4}, uint8_t{5}}) {
+    const auto bytes = pattern(2048, salt);
+    orphans.push_back(store::object_id(bytes));
+    ASSERT_TRUE(gc.control_store->put(orphans.back(), bytes));
+  }
+  const auto held = [&] { return std::count_if(orphans.begin(), orphans.end(), [&](const ObjectId& id) { return gc.control_store->has(id); }); };
+  gc.bed.time.advance(1s);
+  (void)gc.pass();
+  (void)gc.pass();
+  ASSERT_EQ(held(), 2);
+  gc.bed.wall.advance(2h);
+  gc.provider.epoch = contract::ControlEpoch{2, gc.bed.time.now()};
+  gc.bed.time.advance(1s);
+  gc.provider.before_hold = [&] { gc.provider.current_generation = gc.provider.known = 2; };
+  EXPECT_EQ(gc.pass().removed_control, 1u);
+  ASSERT_EQ(held(), 1);
+  EXPECT_EQ(gc.control_seen->size(), 1u);
+
+  const auto named = gc.control_store->has(orphans[0]) ? orphans[0] : orphans[1];
+  gc.provider.answer.control = {named};
+  EXPECT_TRUE(gc.pass().rebuilt_inventory);
+  for (int i = 0; i < 3; ++i) EXPECT_TRUE(gc.pass().control->permitted);
+  EXPECT_TRUE(gc.control_store->has(named));
+}
+
 }  // namespace
 }  // namespace dagda::ledger
