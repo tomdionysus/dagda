@@ -42,8 +42,7 @@ sign and upload it and 0.8.2, sha256s to the coordinator with `build/answers-aft
 Ilmarinen 0.1.1.
 Not the cause, and open: a peer that missed an ask in a split stays set aside for `dead_after` (30 s) after the heal
 (`_stalled_until`, `exchange.cpp:340`, `:568`), so the first push after it is refused here. Should an answer clear it?
-The probes are in `build/hunt-probes`, not to commit; saturn `/root/dagda-083` still holds two probe files (originals
-`/root/pre-hunt-*.cpp`: put them back).
+The probes are in `build/hunt-probes`, not to commit.
 **Install hold:** neither 0.8.3 nor 0.8.4 is installed on a Pi itself until the coordinator lifts it.
 
 **GitHub CI** (the maintainer, 2026-12-10, in this session: "Find out why failing, fix if here, and tell coordinator about
@@ -81,7 +80,8 @@ Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree
 code is written and its 17 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), and the whole
 suite with it: 1332 ran, 1329 passed, the 3 permission cases skipped (rerun them as nobody). **It merges after the 0.8.4
 tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
-Test one of exactly 512 MiB, and one just over refused with a clear error. A keep holds about two copies of its value in
+`dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
+byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
 memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
 Over about 120 MiB Dannan's session limits refuse the accept: Mimir and Dannan settle that. Mimir 0.3.0 ships with a lower, measured limit and 512 MiB follows later (Mimir, 2026-12-10): on three
 real nodes over loopback 8 MiB committed in 0.6 s and 64 MiB and up missed the deadline; it will send the figure, which says
@@ -90,9 +90,10 @@ Dagda objects named by a small record: nothing tells the collector that an accep
 not to build on it until that is designed and tested. Owed to the coordinator after this release and before 0.9.0
 resumes: one page on how a committed record names its pieces so the collector keeps them (pieces never committed, and
 for how long; a record replaced or deleted under a reader; a replica with the record and not its pieces; API only or a
-format change). Mimir marks and sweeps nothing. Then: check that its crash and fault cases can fail; its guide page, example and Doxygen (no release without them). Then keeps a second for one space
-and for eight, beside the device's own sync rate, to Dannan, Kvasir and Ath (Kvasir asks that no shared log be built
-before the figures). Squash the WIP commit before the merge.
+format change). Mimir marks and sweeps nothing. Then: check that its crash and fault cases can fail. Then the same bench for keeps a second, one space and eight, beside
+the device's own sync rate (its directory on the disk to measure, nothing else running there), to Dannan, Kvasir and Ath
+(Kvasir asks that no shared log be built before the figures). The changelog entry is written. Squash the WIP commits
+before the merge.
 
 **Found answering Ilmarinen on 0.7.0 to 0.8.2 (2026-12-10; answered), for a release after 0.8.3:**
 
