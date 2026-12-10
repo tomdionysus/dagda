@@ -73,12 +73,8 @@ tests (the last keep damaged with each copy whole or torn; a torn note alone; a 
 tests must fail, the torn note alone passes), then green, then the whole suite, in `/root/dagda-083`; results in
 `steps.log`, `red|green|suite.log`, `done` at the end. Start it detached when the board gives the `durable` claim on
 saturn, release after. Then send Dannan the result, and the listing test's.
-**Also to write:** `docs/guide/agreement.md` (what a host passes, the node-local key from `StorageKey::derive_node_local`,
-`fresh` and `caught_up`, one directory a space, what stays exposed), its line in `index.md` (the list at the top and
-Guides), `dagda::agree` in `namespaces.dox`; `examples/agreement.cpp`, named in `examples/CMakeLists.txt`: one
-`dannan::agree::Agreement` built directly with itself as the genesis set, serving a space from a DurableStore; change a
-register, drop both, open both again (a new epoch), read it back. Still to look up: the real file system adapter in
-Dannan's `storage/file_system.h`. `dannan/test/fixtures/temp_dir.h` gives the directory.
+**The guide and example** are written on the branch (811b343): `docs/guide/agreement.md`, `examples/agreement.cpp`, the
+index and `dagda::agree`'s entry. The example compiles; it runs with the suite in the same run.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
