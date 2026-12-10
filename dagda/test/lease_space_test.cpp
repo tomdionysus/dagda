@@ -15,11 +15,15 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
+#include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
+#include <random>
+#include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "dagda/heads/space.h"
 #include "dagda/heads/tree.h"
@@ -65,18 +69,20 @@ struct Bench {
   BenchNode node(uint8_t id) const { return {author(id), founded, founded_state}; }
 
   // True when the join committed; false when it changed nothing and nothing was made.
-  bool join(BenchNode& node, LeaseEntry entry, int64_t now_ns = 1'000'000) {
+  bool join(BenchNode& node, const std::string& name, const Lease& proposed) {
     const auto& codec = *LeaseSpace::codec();
     const auto fields = codec.head_fields(node.state);
     const auto mine = fields.clock.find(node.id);
     const Dot dot{node.id, mine == fields.clock.end() ? 1 : mine->second + 1};
     const std::optional<ExternalIdentity> identity;
     const TreePause pause;
-    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, now_ns, pause};
-    auto mutation = LeaseSpace::join(std::move(entry))(node.state);
+    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, 1'000'000, pause};
+    const auto joined = std::make_shared<LeaseJoin>();
+    auto mutation = LeaseSpace::join(name, proposed, joined)(node.state);
     try {
       mutation->edit(context);
     } catch (const JoinChangesNothing&) {
+      EXPECT_EQ(*joined->head, LeaseSpace::head_of(node.state));
       return false;
     }
     mutation->stamp(context);
@@ -94,6 +100,7 @@ struct Bench {
     }
     node.record = test::record_after(node.record, payload);
     node.state = std::move(next);
+    EXPECT_EQ(*joined->head, LeaseSpace::head_of(node.state));
     return true;
   }
 
@@ -128,20 +135,26 @@ struct Bench {
   }
 
   static const LeaseEntry* entry(const BenchNode& node, const std::string& name) { return LeaseSpace::head_of(node.state).table.find(name); }
+  // The lease held under `name`, none for a release.
   static std::optional<Lease> read(const BenchNode& node, const std::string& name) {
-    const auto* found = entry(node, name);
-    return found ? standing_lease(*found) : std::nullopt;
+    const auto found = LeaseSpace::standing(LeaseSpace::head_of(node.state), name);
+    return found && !released(*found) ? found : std::nullopt;
+  }
+  static uint64_t epoch_floor(const BenchNode& node) { return LeaseSpace::head_of(node.state).epoch_floor; }
+  // A head made by hand, as `node`'s.
+  static void set(BenchNode& node, LeaseHead head) {
+    node.state = std::make_shared<LeaseHead>(std::move(head));
+    node.record = test::record_after(node.record, LeaseSpace::codec()->encode_full(node.state));
   }
 };
 
-LeaseEntry claim(const std::string& name, const Lease& lease) { return LeaseEntry{name, lease, 0}; }
-LeaseEntry release(const std::string& name, const Lease& lease, uint64_t removed_unix_ms) { return LeaseEntry{name, lease, removed_unix_ms}; }
+Lease release_at(uint64_t epoch) { return Lease{NodeId{}, epoch, 100}; }
 
 // The head round-trips through the codec, genesis included: what replay depends on.
 TEST(LeaseSpace, TheHeadRoundTripsThroughTheCodec) {
   Bench bench;
   auto a = bench.node(1);
-  ASSERT_TRUE(bench.join(a, claim("work", {author(1), 1, 100})));
+  ASSERT_TRUE(bench.join(a, "work", {author(1), 1, 100}));
   const auto& codec = *LeaseSpace::codec();
   const auto payload = codec.encode_full(a.state);
   const auto decoded = codec.decode_full(payload);
@@ -161,8 +174,8 @@ TEST(LeaseSpace, TwoTakersOfOneVacantLeaseFoldToTheOrdersHolder) {
   auto b = bench.node(2);
   const Lease from_a{author(1), 1, 200};
   const Lease from_b{author(2), 1, 100};
-  ASSERT_TRUE(bench.join(a, claim("work", from_a)));
-  ASSERT_TRUE(bench.join(b, claim("work", from_b)));
+  ASSERT_TRUE(bench.join(a, "work", from_a));
+  ASSERT_TRUE(bench.join(b, "work", from_b));
   // Each took it on its own view.
   EXPECT_EQ(Bench::read(a, "work"), from_a);
   EXPECT_EQ(Bench::read(b, "work"), from_b);
@@ -186,16 +199,17 @@ TEST(LeaseSpace, ATakeoverAtTheNextEpochBeatsAConcurrentReclaimInAnyOrder) {
   auto a = bench.node(1);
   auto b = bench.node(2);
   const Lease held{author(2), 2, 100};
-  ASSERT_TRUE(bench.join(b, claim("work", held)));
+  ASSERT_TRUE(bench.join(b, "work", held));
   bench.fold(a, b);
   ASSERT_EQ(Bench::read(a, "work"), held);
 
-  // A takes over late; B re-claims at epoch n with an earlier claim time, twice, so its head
-  // is further along than A's.
+  // A takes over late; B, which holds it, writes two more leases, so its head is further along
+  // than A's. A re-claim at the epoch held is no grant.
   const Lease takeover{author(1), 3, 900};
-  ASSERT_TRUE(bench.join(a, claim("work", takeover)));
-  ASSERT_TRUE(bench.join(b, claim("work", {author(2), 2, 90})));
-  ASSERT_TRUE(bench.join(b, claim("work", {author(2), 2, 80})));
+  ASSERT_TRUE(bench.join(a, "work", takeover));
+  EXPECT_FALSE(bench.join(b, "work", {author(2), 2, 90}));
+  ASSERT_TRUE(bench.join(b, "other", {author(2), 1, 90}));
+  ASSERT_TRUE(bench.join(b, "another", {author(2), 1, 80}));
 
   // Two more nodes take the two heads in opposite orders.
   auto c = bench.node(3);
@@ -209,7 +223,7 @@ TEST(LeaseSpace, ATakeoverAtTheNextEpochBeatsAConcurrentReclaimInAnyOrder) {
 
   // A re-claim at the old epoch on a node that holds n+1 changes nothing and commits nothing.
   const auto before = b.record.hash;
-  EXPECT_FALSE(bench.join(b, claim("work", {author(2), 2, 1})));
+  EXPECT_FALSE(bench.join(b, "work", {author(2), 2, 1}));
   EXPECT_EQ(b.record.hash, before);
   EXPECT_EQ(Bench::read(b, "work"), takeover);
 }
@@ -221,10 +235,10 @@ TEST(LeaseSpace, TheMergeIsAPureFunctionOfTheTwoHeads) {
   auto a = bench.node(1);
   auto b = bench.node(2);
   const auto ancestor = a.state;
-  ASSERT_TRUE(bench.join(a, claim("one", {author(1), 1, 100})));
-  ASSERT_TRUE(bench.join(a, claim("two", {author(1), 4, 100})));
-  ASSERT_TRUE(bench.join(b, claim("two", {author(2), 3, 50})));
-  ASSERT_TRUE(bench.join(b, claim("three", {author(2), 1, 70})));
+  ASSERT_TRUE(bench.join(a, "one", {author(1), 1, 100}));
+  ASSERT_TRUE(bench.join(a, "two", {author(1), 4, 100}));
+  ASSERT_TRUE(bench.join(b, "two", {author(2), 3, 50}));
+  ASSERT_TRUE(bench.join(b, "three", {author(2), 1, 70}));
 
   Record on_a;
   Record on_b;
@@ -244,77 +258,74 @@ TEST(LeaseSpace, TheMergeIsAPureFunctionOfTheTwoHeads) {
 
   // Joining what is held again: nothing changes, nothing is committed.
   const auto before = a.record.hash;
-  EXPECT_FALSE(bench.join(a, claim("one", {author(1), 1, 100})));
+  EXPECT_FALSE(bench.join(a, "one", {author(1), 1, 100}));
   EXPECT_EQ(a.record.hash, before);
-  EXPECT_EQ(LeaseTable::merge(static_cast<const LeaseTable*>(nullptr), table, table), table);
+  const auto again = LeaseSpace::fold(LeaseSpace::head_of(a.state), LeaseSpace::head_of(a.state));
+  EXPECT_EQ(again.table, table);
+  EXPECT_EQ(again.epoch_floor, Bench::epoch_floor(a));
 }
 
-// 5. A release (a tombstone) folds against an older claim and wins; against a newer epoch,
-// claimed after it, it loses.
-TEST(LeaseSpace, AReleaseBeatsAnOlderClaimAndLosesToANewerEpoch) {
+// 5. A release ends the claim it was made of, on every side, and no other: not a takeover made
+// beside it, nor a claim of the name made where neither was ever seen.
+TEST(LeaseSpace, AReleaseEndsTheClaimItWasMadeOfAndNoOther) {
   const Lease held{author(1), 1, 100};
   {
     Bench bench;
     auto a = bench.node(1);
     auto b = bench.node(2);
-    // A claims and releases; B, concurrently and on its own view, claims at the same epoch
-    // later: below A's in the lease order.
-    ASSERT_TRUE(bench.join(a, claim("work", held)));
-    ASSERT_TRUE(bench.join(a, release("work", held, 200)));
-    EXPECT_FALSE(Bench::read(a, "work"));
-    ASSERT_TRUE(bench.join(b, claim("work", {author(2), 1, 150})));
+    ASSERT_TRUE(bench.join(a, "work", held));
     bench.fold(a, b);
-    for (const auto* node : {&a, &b}) {
-      EXPECT_FALSE(Bench::read(*node, "work"));
-      const auto* entry = Bench::entry(*node, "work");
-      ASSERT_NE(entry, nullptr);
-      EXPECT_NE(entry->removed_unix_ms, 0u) << "the tombstone is kept";
-    }
+    ASSERT_TRUE(bench.join(a, "work", release_at(2)));
+    ASSERT_TRUE(bench.join(b, "other", {author(2), 1, 150}));
+    bench.fold(a, b);
+    for (const auto* node : {&a, &b}) EXPECT_FALSE(Bench::read(*node, "work")) << "a head that missed the release brought the lease back";
   }
   {
     Bench bench;
     auto a = bench.node(1);
     auto b = bench.node(2);
-    ASSERT_TRUE(bench.join(a, claim("work", held)));
+    ASSERT_TRUE(bench.join(a, "work", held));
     bench.fold(a, b);
-    ASSERT_TRUE(bench.join(a, release("work", held, 200)));
+    ASSERT_TRUE(bench.join(a, "work", release_at(2)));
     const Lease newer{author(2), 2, 300};
-    ASSERT_TRUE(bench.join(b, claim("work", newer)));
+    ASSERT_TRUE(bench.join(b, "work", newer));
     bench.fold(a, b);
     for (const auto* node : {&a, &b}) EXPECT_EQ(Bench::read(*node, "work"), newer);
   }
+  {
+    Bench bench;
+    auto a = bench.node(1);
+    auto b = bench.node(2);
+    // A claims and releases, so the name went to epoch 2 there; B, apart, is granted it at 1.
+    ASSERT_TRUE(bench.join(a, "work", held));
+    ASSERT_TRUE(bench.join(a, "work", release_at(2)));
+    const Lease apart{author(2), 1, 150};
+    ASSERT_TRUE(bench.join(b, "work", apart));
+    bench.fold(a, b);
+    for (const auto* node : {&a, &b}) {
+      EXPECT_EQ(Bench::read(*node, "work"), apart) << "a lease still held went with the release of another";
+      ASSERT_NE(Bench::entry(*node, "work"), nullptr);
+      EXPECT_EQ(Bench::entry(*node, "work")->passed, 2u) << "its holder is not told that a receiver may refuse it";
+    }
+    // The holder's next grant is past everything the name ever had, and the mark goes.
+    ASSERT_TRUE(bench.join(b, "work", {author(2), 2, 400}));
+    EXPECT_EQ(Bench::read(b, "work"), (Lease{author(2), 3, 400}));
+    EXPECT_EQ(Bench::entry(b, "work")->passed, 0u);
+  }
 }
 
-// A tombstone past its retention is swept by the next commit; a live record never is.
-TEST(LeaseSpace, ACommitSweepsTombstonesPastTheirRetention) {
-  Bench bench;
-  auto a = bench.node(1);
-  ASSERT_TRUE(bench.join(a, claim("live", {author(1), 1, 100})));
-  ASSERT_TRUE(bench.join(a, release("gone", {author(1), 1, 100}, 1'000)));
-  const auto retention_ms = static_cast<int64_t>(std::chrono::milliseconds(LeaseEntryTraits::retention).count());
-  const int64_t past = (1'000 + retention_ms + 1) * 1'000'000;
-  ASSERT_TRUE(bench.join(a, claim("other", {author(1), 1, 100}), past));
-  EXPECT_EQ(Bench::entry(a, "gone"), nullptr);
-  EXPECT_NE(Bench::entry(a, "live"), nullptr);
-}
-
-// State is a function of what is live (discipline 4): a released lease leaves the table once its
-// release is past the retention, and a head that missed that does not bring it back.
+// State is a function of what is live (discipline 4): the commit that releases a lease takes its
+// entry out, and a head that missed it does not bring it back.
 TEST(LeaseSpace, AReleasedLeaseLeavesTheTableAndAStaleHeadDoesNotBringItBack) {
   Bench bench;
   auto a = bench.node(1);
   auto b = bench.node(2);
-  const uint64_t released_ms = 1'000;
-  ASSERT_TRUE(bench.join(a, claim("gone", {author(1), 1, 100})));
-  ASSERT_TRUE(bench.join(a, claim("gone", {NodeId{}, 2, released_ms})));
+  ASSERT_TRUE(bench.join(a, "gone", {author(1), 1, 100}));
+  ASSERT_TRUE(bench.join(a, "live", {author(1), 1, 100}));
   bench.fold(a, b);
   ASSERT_NE(Bench::entry(b, "gone"), nullptr);
-
-  const auto retention_ms = static_cast<int64_t>(std::chrono::milliseconds(LeaseEntryTraits::retention).count());
-  const int64_t past = (static_cast<int64_t>(released_ms) + retention_ms + 1) * 1'000'000;
-  ASSERT_TRUE(bench.join(a, claim("live", {author(1), 1, 100}), past));
-  EXPECT_EQ(Bench::entry(a, "gone"), nullptr) << "a released lease is kept for good";
-  EXPECT_NE(Bench::entry(a, "live"), nullptr);
+  ASSERT_TRUE(bench.join(a, "gone", release_at(2)));
+  EXPECT_EQ(Bench::entry(a, "gone"), nullptr) << "a released lease is kept";
 
   bench.fold(a, b);
   for (const auto* node : {&a, &b}) {
@@ -323,32 +334,256 @@ TEST(LeaseSpace, AReleasedLeaseLeavesTheTableAndAStaleHeadDoesNotBringItBack) {
   }
 }
 
+// However many names were ever used, the head holds what is held now, and no epoch is granted
+// twice for one of them.
+TEST(LeaseSpace, TheHeadDoesNotGrowWithTheNamesEverUsedAndNoEpochIsReused) {
+  Bench bench;
+  auto a = bench.node(1);
+  ASSERT_TRUE(bench.join(a, "first", {author(1), 1, 100}));
+  ASSERT_TRUE(bench.join(a, "first", release_at(2)));
+  const auto size = LeaseSpace::codec()->encode_full(a.state).size();
+  for (int i = 0; i < 200; ++i) {
+    const auto name = "name" + std::to_string(i);
+    ASSERT_TRUE(bench.join(a, name, {author(1), 1, 100}));
+    const auto granted = Bench::read(a, name);
+    ASSERT_TRUE(granted);
+    ASSERT_TRUE(bench.join(a, name, release_at(granted->epoch + 1)));
+  }
+  EXPECT_EQ(LeaseSpace::codec()->encode_full(a.state).size(), size);
+  // The record of "first" is long gone; a proposal at its old epoch is granted past it.
+  ASSERT_TRUE(bench.join(a, "first", {author(1), 1, 100}));
+  EXPECT_GT(Bench::read(a, "first")->epoch, 2u);
+}
+
+// A full table refuses a new name and says so; what it holds can be taken over and released, and a
+// release makes room.
+TEST(LeaseSpace, AFullTableRefusesANewNameAndNothingElse) {
+  Bench bench;
+  auto a = bench.node(1);
+  LeaseTable::Map records;
+  for (size_t i = 0; i < LeaseSpace::max_leases; ++i) {
+    const auto name = "n" + std::to_string(i);
+    records.emplace(name, LeaseEntry{name, Lease{author(1), 1, 100}, 0, Dot{author(1), 1}, 0});
+  }
+  LeaseHead full;
+  full.floor = 1;
+  full.clock[author(1)] = 1;
+  full.table = LeaseTable(std::move(records));
+  Bench::set(a, std::move(full));
+  EXPECT_THROW(bench.join(a, "new", {author(1), 1, 100}), LeaseTableFull);
+  EXPECT_TRUE(bench.join(a, "n7", {author(2), 2, 100}));
+  EXPECT_TRUE(bench.join(a, "n7", release_at(3)));
+  EXPECT_TRUE(bench.join(a, "new", {author(1), 1, 100}));
+}
+
 // Two sides of a split that each hold fewer leases than the bound still fold into one head: a
 // bound that fails the fold leaves the space with no way to converge (law 4).
 TEST(LeaseSpace, TwoTablesUnderTheBoundFoldWhateverTheirSum) {
   const auto side = [](const std::string& prefix, const NodeId& holder) {
     LeaseTable::Map records;
-    for (uint32_t i = 0; i < LeaseEntryTraits::max_records / 2 + 1; ++i) {
+    for (size_t i = 0; i < LeaseSpace::max_leases / 2 + 1; ++i) {
       auto name = prefix + std::to_string(i);
-      records.emplace(name, claim(name, {holder, 1, 100}));
+      records.emplace(name, LeaseEntry{name, Lease{holder, 1, 100}, 0, Dot{holder, 1}, 0});
     }
-    auto head = std::make_shared<LeaseHead>();
-    head->floor = 1;
-    head->clock[holder] = 1;
-    head->table = LeaseTable(std::move(records));
+    LeaseHead head;
+    head.floor = 1;
+    head.clock[holder] = 1;
+    head.table = LeaseTable(std::move(records));
     return head;
   };
   Bench bench;
-  const auto& codec = *LeaseSpace::codec();
   auto a = bench.node(1);
   auto b = bench.node(2);
-  a.state = side("a", a.id);
-  a.record = test::record_after(a.record, codec.encode_full(a.state));
-  b.state = side("b", b.id);
-  b.record = test::record_after(b.record, codec.encode_full(b.state));
+  Bench::set(a, side("a", a.id));
+  Bench::set(b, side("b", b.id));
   ASSERT_NO_THROW(bench.fold(a, b));
   EXPECT_TRUE(Bench::read(a, "b0"));
   EXPECT_TRUE(Bench::read(b, "a0"));
+}
+
+// A head of the form before dots, as 0.8.x writes it: two held leases and two releases, one of
+// each of that form's kinds.
+LeaseHead old_head() {
+  LeaseHead head;
+  head.old_form = true;
+  head.floor = 1;
+  head.clock[author(1)] = 4;
+  LeaseTable::Map records;
+  records.emplace("kept", LeaseEntry{"kept", Lease{author(1), 3, 100}, 0, std::nullopt, 0});
+  records.emplace("let go", LeaseEntry{"let go", Lease{author(1), 6, 100}, 0, std::nullopt, 0});
+  records.emplace("released", LeaseEntry{"released", release_at(9), 0, std::nullopt, 0});
+  records.emplace("swept", LeaseEntry{"swept", Lease{author(1), 12, 100}, 200, std::nullopt, 0});
+  head.table = LeaseTable(std::move(records));
+  return head;
+}
+
+// Replay is by hash, so a head read in the old form is written back byte for byte; the first commit
+// over it writes the new one, with its releases as the floor.
+TEST(LeaseSpace, AHeadOfTheOldFormReplaysAndTheNextCommitWritesTheNew) {
+  const auto& codec = *LeaseSpace::codec();
+  const auto payload = codec.encode_full(std::make_shared<LeaseHead>(old_head()));
+  const auto decoded = codec.decode_full(payload);
+  EXPECT_TRUE(LeaseSpace::head_of(decoded).old_form);
+  EXPECT_EQ(LeaseSpace::head_of(decoded), old_head());
+  EXPECT_EQ(codec.encode_full(decoded), payload);
+
+  Bench bench;
+  auto a = bench.node(1);
+  Bench::set(a, old_head());
+  EXPECT_EQ(Bench::read(a, "kept"), (Lease{author(1), 3, 100}));
+  EXPECT_FALSE(Bench::read(a, "released"));
+  EXPECT_FALSE(Bench::read(a, "swept"));
+  ASSERT_TRUE(bench.join(a, "new", {author(1), 1, 100}));
+  const auto& head = LeaseSpace::head_of(a.state);
+  EXPECT_FALSE(head.old_form);
+  EXPECT_EQ(head.table.size(), 3u);
+  EXPECT_EQ(head.epoch_floor, 12u);
+  EXPECT_EQ(Bench::read(a, "new")->epoch, 13u);
+  ASSERT_NE(Bench::entry(a, "kept"), nullptr);
+  EXPECT_FALSE(Bench::entry(a, "kept")->dot) << "two nodes that each gave it a dot would bring it back after a release";
+}
+
+// Two nodes each write over one old head, and one releases a lease from it: the release stands.
+TEST(LeaseSpace, AReleaseOfALeaseFromTheOldFormStandsAtTheFold) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  Bench::set(a, old_head());
+  Bench::set(b, old_head());
+  ASSERT_TRUE(bench.join(a, "let go", release_at(7)));
+  ASSERT_TRUE(bench.join(b, "from b", {author(2), 1, 100}));
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) {
+    EXPECT_FALSE(Bench::read(*node, "let go"));
+    EXPECT_TRUE(Bench::read(*node, "kept"));
+    EXPECT_TRUE(Bench::read(*node, "from b"));
+  }
+}
+
+// What the codec refuses: an old form that carries what it cannot, and a delta that goes back.
+TEST(LeaseSpace, TheCodecRefusesADeltaThatGoesBack) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto& codec = *LeaseSpace::codec();
+  const auto before = a.state;
+  ASSERT_TRUE(bench.join(a, "work", {author(1), 1, 100}));
+  ASSERT_TRUE(bench.join(a, "work", release_at(2)));
+  EXPECT_TRUE(codec.encode_delta(before, a.state));
+  EXPECT_FALSE(codec.encode_delta(a.state, before));
+  // The old form over the new.
+  auto older = old_head();
+  auto oldest = old_head();
+  older.clock[author(1)] = 5;
+  const auto old_delta = codec.encode_delta(std::make_shared<LeaseHead>(oldest), std::make_shared<LeaseHead>(older));
+  ASSERT_TRUE(old_delta);
+  EXPECT_THROW((void)codec.apply_delta(a.state, *old_delta, nullptr), dannan::net::DecodeError);
+  // A lower epoch floor.
+  ASSERT_TRUE(bench.join(b, "other", {author(2), 1, 100}));
+  const auto low = codec.encode_delta(before, b.state);
+  ASSERT_TRUE(low);
+  EXPECT_THROW((void)codec.apply_delta(a.state, *low, nullptr), dannan::net::DecodeError);
+}
+
+// What holds whatever nodes do apart and in whatever order their heads are folded. Nodes claim,
+// take over and release on their own views, as LeaseKeeper does, and fold in pairs at random.
+TEST(LeaseSpace, EveryOrderOfFoldsKeepsTheRules) {
+  struct Grant {
+    Lease lease;
+    Dot dot;
+  };
+  const std::vector<std::string> names{"a", "b", "c"};
+  size_t orders_apart = 0;
+  for (uint32_t seed = 0; seed < 400; ++seed) {
+    SCOPED_TRACE("seed " + std::to_string(seed));
+    std::mt19937 random(seed);
+    const auto pick = [&random](size_t below) { return static_cast<size_t>(random() % below); };
+    Bench bench;
+    std::vector<BenchNode> nodes;
+    for (uint8_t id = 1; id <= 4; ++id) nodes.push_back(bench.node(id));
+    std::map<std::string, std::vector<Grant>> grants;
+    std::set<Dot> let_go;
+    std::set<std::string> ever_released;
+    // The last name is never released, so it is never without a holder once claimed.
+    const auto grant = [&](BenchNode& node, const std::string& name) {
+      const auto current = LeaseSpace::standing(LeaseSpace::head_of(node.state), name);
+      ASSERT_TRUE(bench.join(node, name, {node.id, current ? current->epoch + 1 : 1, 1 + pick(1000)}));
+      const auto* entry = Bench::entry(node, name);
+      ASSERT_NE(entry, nullptr);
+      ASSERT_TRUE(entry->dot);
+      for (const auto& earlier : grants[name])
+        ASSERT_FALSE(earlier.lease.epoch == entry->lease->epoch && earlier.lease.holder == entry->lease->holder) << "one epoch granted twice to one holder";
+      grants[name].push_back({*entry->lease, *entry->dot});
+    };
+    for (int step = 0; step < 60; ++step) {
+      auto& node = nodes[pick(nodes.size())];
+      const auto& name = names[pick(names.size())];
+      switch (pick(4)) {
+        case 0:
+        case 1:
+          grant(node, name);
+          break;
+        case 2: {
+          const auto* entry = Bench::entry(node, name);
+          if (!entry || entry->lease->holder != node.id || name == names.back()) break;
+          let_go.insert(*entry->dot);
+          ever_released.insert(name);
+          ASSERT_TRUE(bench.join(node, name, release_at(entry->lease->epoch + 1)));
+          break;
+        }
+        default: {
+          auto& other = nodes[pick(nodes.size())];
+          if (&other != &node) bench.fold(node, other);
+        }
+      }
+      if (HasFatalFailure()) return;
+    }
+    // Two observers take the four heads in different orders, then meet: one fold settles them.
+    const auto take_all = [&](std::vector<size_t> order) {
+      auto observer = nodes[order[0]];
+      for (size_t i = 1; i < order.size(); ++i) {
+        auto there = nodes[order[i]];
+        bench.fold(observer, there);
+      }
+      return observer;
+    };
+    std::vector<size_t> order{0, 1, 2, 3};
+    std::shuffle(order.begin(), order.end(), random);
+    auto x = take_all(order);
+    std::shuffle(order.begin(), order.end(), random);
+    auto y = take_all(order);
+    const auto& head_x = LeaseSpace::head_of(x.state);
+    const auto& head_y = LeaseSpace::head_of(y.state);
+    EXPECT_EQ(head_x.clock, head_y.clock);
+    if (head_x.table != head_y.table || head_x.epoch_floor != head_y.epoch_floor) ++orders_apart;
+    const auto met = LeaseSpace::fold(head_x, head_y);
+    EXPECT_EQ(LeaseSpace::fold(met, head_x).table, met.table) << "the two do not settle";
+    EXPECT_EQ(LeaseSpace::fold(head_y, met).table, met.table) << "the two do not settle";
+    Bench::set(x, met);
+    for (const auto& name : names) {
+      SCOPED_TRACE("name " + name);
+      const auto* entry = Bench::entry(x, name);
+      if (!entry) {
+        EXPECT_TRUE(grants[name].empty() || ever_released.count(name)) << "a lease nobody released is gone";
+        for (const auto& earlier : grants[name]) EXPECT_LE(earlier.lease.epoch, Bench::epoch_floor(x));
+        continue;
+      }
+      ASSERT_TRUE(entry->dot);
+      EXPECT_FALSE(let_go.count(*entry->dot)) << "a release was undone";
+      // A receiver may have admitted any other grant: this one is past them all, or is marked so
+      // that its next grant is.
+      const auto reached = std::max(entry->lease->epoch, entry->passed);
+      for (const auto& earlier : grants[name]) {
+        if (earlier.dot == *entry->dot) continue;
+        if (entry->passed)
+          EXPECT_LE(earlier.lease.epoch, reached);
+        else
+          EXPECT_LT(earlier.lease.epoch, entry->lease->epoch);
+      }
+    }
+  }
+  RecordProperty("orders_apart", static_cast<int>(orders_apart));
+  std::cout << "folds in two orders that differed: " << orders_apart << " of 400\n";
 }
 
 }  // namespace

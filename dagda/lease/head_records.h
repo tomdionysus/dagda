@@ -47,11 +47,15 @@ class HeadLeaseRecords final : public LeaseRecords {
   HeadLeaseRecords(heads::Spaces& spaces, dannan::Time& time, heads::Policy policy = heads::Policy::every_node());
 
   /// The lease `name` in `scope` as this node's current view of the lease space holds it: empty
-  /// when the space is not open here yet, the name has no record, or a release stands over its
-  /// claim (standing_lease). Queues, at most one at a time, the space's open and a converged read
+  /// when the space is not open here yet, or the name has no record and nothing was ever released.
+  /// A name with no record otherwise reads as released at the table's epoch floor
+  /// (LeaseSpace::standing). Queues, at most one at a time, the space's open and a converged read
   /// on the spaces' thread, so a later read sees the newest head the peers hold; a refresh that
   /// fails leaves the view where it was. Waits on nothing; thread-safe.
   std::optional<Lease> read(const std::string& scope, const std::string& name) const override;
+  /// The epoch the fold marked the record of `name` in `scope` with, or zero: LeaseEntry::passed as
+  /// this node's current view holds it. Waits on nothing; thread-safe.
+  uint64_t passed(const std::string& scope, const std::string& name) const override;
   /// Joins `proposed` into the record of `name` in `scope` by the lease order, committing on
   /// the spaces' thread (the space opened first if it is not), and answers on `executor`, never
   /// inline. Joined::standing is the record as it then stands: this node's head after the join

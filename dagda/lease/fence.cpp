@@ -52,14 +52,30 @@ FenceDecision EpochFence::admit(const std::string& name, uint64_t epoch) {
   Lock lock(_mutex);
   auto& entry = touch_locked(name);
   auto decision = decide(entry.highest, epoch);
+  if (epoch > entry.highest) entry.holder = NodeId{};
   entry.highest = decision.highest;
+  return decision;
+}
+
+FenceDecision EpochFence::admit(const std::string& name, uint64_t epoch, const NodeId& holder) {
+  Lock lock(_mutex);
+  auto& entry = touch_locked(name);
+  auto decision = decide(entry.highest, epoch);
+  if (!decision.admitted) return decision;
+  if (epoch == entry.highest && entry.holder != NodeId{} && entry.holder != holder)
+    return {false, entry.highest, "epoch " + std::to_string(epoch) + " is another holder's, " + dannan::identity::to_string(entry.holder)};
+  entry.highest = epoch;
+  entry.holder = holder;
   return decision;
 }
 
 void EpochFence::observe(const std::string& name, const Lease& lease) {
   Lock lock(_mutex);
   auto& entry = touch_locked(name);
-  entry.highest = std::max(entry.highest, lease.epoch);
+  if (lease.epoch < entry.highest) return;
+  // A release names no holder, and nobody acts at the epoch it ended at.
+  if (lease.epoch > entry.highest || entry.holder == NodeId{}) entry.holder = lease.holder;
+  entry.highest = lease.epoch;
 }
 
 std::optional<uint64_t> EpochFence::highest(const std::string& name) const {

@@ -85,6 +85,16 @@ Decision LeaseKeeper::takeable(const std::string& name, const std::optional<Leas
   return {Decision::Kind::take, next(current), std::move(why)};
 }
 
+Decision LeaseKeeper::past_the_mark(const LeaseRecords& records, const std::string& scope, const std::string& name, const std::optional<Lease>& current,
+                                    Decision decision) const {
+  if (decision.kind != Decision::Kind::held_here || !current) return decision;
+  const auto mark = records.passed(scope, name);
+  if (mark < current->epoch) return decision;
+  auto proposed = next(current);
+  proposed.epoch = mark + 1;
+  return {Decision::Kind::take, proposed, "held here at epoch " + std::to_string(current->epoch) + ", which the other side of a split may have passed"};
+}
+
 void LeaseKeeper::forget(const std::string& name) {
   Lock lock(_mutex);
   _takeable_since.erase(name);
@@ -103,7 +113,8 @@ void LeaseKeeper::acquire(LeaseRecords& records, const std::string& scope, const
   // Rank waits are kept per lease: the scope and name, apart.
   const auto key = scope + std::string(1, '\0') + name;
   const auto current = records.read(scope, name);
-  claim(records, scope, name, current, decide(key, current, rank, absence), deadline, std::move(executor), std::move(done));
+  claim(records, scope, name, current, past_the_mark(records, scope, name, current, decide(key, current, rank, absence)), deadline, std::move(executor),
+        std::move(done));
 }
 
 void LeaseKeeper::take_over(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
@@ -113,7 +124,7 @@ void LeaseKeeper::take_over(LeaseRecords& records, const std::string& scope, con
   auto decision = current && current->holder == _self
                       ? Decision{Decision::Kind::held_here, std::nullopt, "held here at epoch " + std::to_string(current->epoch)}
                       : vacant(key, current);
-  claim(records, scope, name, current, std::move(decision), deadline, std::move(executor), std::move(done));
+  claim(records, scope, name, current, past_the_mark(records, scope, name, current, std::move(decision)), deadline, std::move(executor), std::move(done));
 }
 
 void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const std::string& name, const Lease& mine, std::chrono::milliseconds deadline,
@@ -133,9 +144,9 @@ void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const
     out.lease = joined.standing;
     if (!joined.failure.empty()) {
       out.why = "not written: " + joined.failure;
-    } else if (joined.standing && released(*joined.standing) && joined.standing->epoch == proposed.epoch) {
+    } else if (joined.standing && released(*joined.standing) && joined.standing->epoch >= proposed.epoch) {
       out.released = true;
-      out.why = "released at epoch " + std::to_string(proposed.epoch);
+      out.why = "released at epoch " + std::to_string(joined.standing->epoch);
     } else {
       out.why = joined.standing ? "stands for " + describe(*joined.standing) : std::string("no record stands");
     }
