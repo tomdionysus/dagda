@@ -162,24 +162,30 @@ such values is Mimir's, Dannan's and the maintainer's to settle and holds nothin
 Where this differs from "Shape" above, this holds.
 
 - **Files**, under the directory the host gives: `lock`, `state` (the marker) and `<16 hex>.seg` segments. The marker is
-  sealed, replaced by write, sync, rename, directory sync; it holds the format version, whether the store is whole, and
-  the newest segment's number. A store opened not ready writes "not whole" before it takes a keep, and `caught_up()`
-  writes "whole", so a restart half way through a recovery is still not ready. A new segment's file is made durable,
-  then named in the marker, before a batch goes into it; a missing segment is then proved lost.
-- **Frames**, by `heads::seal_frame`; associated data "dagda/agree/1", domain, space id, segment number. Each starts with
-  a version, a kind, its sequence, the highest sequence known synced, and the lowest sequence still needed. Kinds: a
-  keep (slot, record, floor, names), a chunk (value bytes), a mark (nothing more).
-- **A name in a keep**: erased, or its ballots, `changed_at`, summary, ancestry, and the value as none, unchanged,
-  inline, in chunks (segment, offset), or a delta on what is held. A value goes inline while the frame stays under
-  4 MiB, else in chunk frames of at most 4 MiB before it, so reading one value never opens a huge frame.
-- **A batch never spans segments**, and its frames name the last synced sequence, so any frame of a later batch
-  vouches for every earlier one. At open, a hole is cut as a torn tail when nothing after it vouches for it; is ignored
-  when it lies below the lowest sequence still needed; else is loss: what can be read is kept, rewritten into new
-  segments, and the store is not ready. A read that fails refuses the open and cuts nothing.
+  sealed under segment number 0 and replaced by write, sync, rename, directory sync. It holds: version, whether the
+  store is whole, the oldest segment needed and its first sequence, the newest segment, the last synced sequence, the
+  floor. A store opened not ready writes "not whole" before it takes a keep, and `caught_up()` writes "whole", so a
+  restart half way through a recovery is still not ready. A new segment is made durable, then named in the marker, then
+  written to; so a missing one is proved lost.
+- **Frames**, by `heads::seal_frame`; associated data "dagda/agree/1", domain, space id, segment number (u64). Each
+  starts with a version, a kind, its sequence (one on from the last), and the last sequence then known synced. Kinds: a
+  keep (slot, record, floor, names) and a chunk (value bytes).
+- **A name in a keep** is erased, or its state and its value's pieces: base pieces, then deltas. A piece is bytes here,
+  or a place (segment, frame offset and length, position, length), so a keep that leaves a value alone names where it
+  lies and replay never depends on an earlier frame. Bytes go in the keep's own frame while it stays under 4 MiB, else
+  in chunk frames before it.
+- **A batch never spans segments.** At open the sequences must run on without a gap from the marker's first. A gap above
+  every last-synced sequence read anywhere is a torn tail: cut there, synced. Any other, or a missing segment, or a
+  live value in a frame that is gone, is loss: what can be read is kept (a name whose value is gone is dropped), copied
+  into new segments, and the store is not ready. What is read at open is synced before anything is answered from it. A
+  read that fails refuses the open and cuts nothing. No frame opening and the marker not either is the wrong key: refused.
 - **Compaction is oldest first only**, when the files exceed twice the live bytes plus one segment: names, values and
-  slot records still in the oldest segment are copied to the head in steps of about 4 MiB, synced, then a mark raises
-  the lowest sequence needed, then the file goes. Oldest first makes an erasure in it safe to drop. This replaces "under
-  half live" and the index snapshot: open replays at most twice the live bytes. Reconsider the snapshot for Kvasir.
+  slot records with anything in the oldest segment are written whole to the newest in steps of about 4 MiB, between
+  keeps; synced; the marker moves on; the file goes. Oldest first makes an erasure in it safe to drop. This replaces
+  "under half live", the index snapshot and the mark frame: open replays at most twice the live bytes. Reconsider the
+  snapshot for Kvasir.
+- **A full disk refuses the keep, and nothing else**: what was written of the batch is cut off, and the store still votes.
+  Any other failed write or sync stops it.
 - **Folding happens in the keep**: a delta is applied there anyway (its summary is over the whole value), so past 64
   links, 1 MiB, or half the value's size, the whole value is written instead. Each delta keep therefore reads its
   value; no cache until a measurement asks for one.
