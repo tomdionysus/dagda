@@ -97,6 +97,11 @@ release unless that is held up); Ath and the coordinator told.
 builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
 seven headers taking a clock instead of `steady_time_source()` (the 0.9.0 port onto the tip, below). Send it the
 Dagda hash, the Dannan hash and the suite count.
+Manannan found (2026-12-10) that wrap2 installs the fixture `cluster.h` without the `crypto.h` it includes; it must be
+right in 0.9.0. `test/package` would have caught it, but wrap2's gate did not run it. Fixed in `build/wt-wrap2`
+(`crypto.h` in `DAGDA_INSTALLED_FIXTURES`; `test/package` compiles each installed fixture header alone): committed
+there, not pushed, not built. First run `test/package` against the prefix, seeing it fail without `crypto.h`, then push
+and tell Manannan. The pair's gate and 0.9.0's run `test/package` too.
 
 **wrap2 gated (2026-12-08), pushed, not merged:** feature/wrap2 8f429dd (0.8.1 and 0.8.2 merged in; the collector's
 register-space classes exported for the hidden-visibility build) against Dannan ea4a465 by commit, built into a
