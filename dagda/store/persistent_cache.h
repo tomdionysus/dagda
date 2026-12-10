@@ -29,15 +29,15 @@ namespace dagda::store {
 struct CacheOptions {
   std::filesystem::path path{};
   size_t max_blocks = 0;
-  // The bytes it may hold besides; zero is no bound in bytes. A node sets max_blocks of
-  // its own extents, whatever is here, since a peer's objects may be larger.
-  uint64_t max_bytes = 0;
   // Whether a head owner may keep its recovery seed beside the cache
   // (Macha's prefer_metadata).
   bool seed = true;
   // The domain its objects are sealed for; v1 by default. The cache keeps no
   // ledger: its index is rebuilt from its directory at every open.
   SealingScheme sealing{};
+  // The bytes it may hold besides; zero is no bound in bytes. A node sets max_blocks of
+  // its own extents, whatever is here, since a peer's objects may be larger.
+  uint64_t max_bytes = 0;
 };
 
 // A node-local, persistent read cache (requirement S19). Cached objects are
@@ -75,8 +75,9 @@ class PersistentBlockCache {
   void reconfigure(CacheOptions options);
   bool enabled() const;
 
-  // Never fails: false if the cache is off or could not keep it, or the object is
-  // larger than the whole of max_bytes, which evicts nothing. Makes room first; issues no durability barrier.
+  // Never fails: false if the cache is off or could not keep it, or the object is larger
+  // than the whole of max_bytes, which evicts nothing. Makes room first; issues no
+  // durability barrier.
   bool put(const ObjectId& id, std::span<const uint8_t> data);
   // A hit marks it used; a corrupt entry is removed and counted a miss.
   std::optional<Bytes> get(const ObjectId& id);

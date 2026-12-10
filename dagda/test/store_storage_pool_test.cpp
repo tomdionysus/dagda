@@ -712,6 +712,47 @@ TEST(StoreStoragePool, ALatchedFailureIsNotReassertedAfterAReopenOrARestart) {
   EXPECT_TRUE(pool.reassert_durable(object_id(good), good_ticket).has_value());
 }
 
+// What a node may answer a pull with is its extent, or the largest object it ever kept past
+// that: noted before the object is kept, to a power of two, and known after a restart. A
+// pool whose state lost the note learns it again from the first such object it reads.
+TEST(StoreStoragePool, TheLargestObjectKeptIsNotedAndOutlivesARestart) {
+  StoreBed bed;
+  const auto disk = bed.dir.path() / "disk";
+  const auto state = bed.dir.path() / "state";
+  std::filesystem::create_directories(disk);
+  StoragePoolOptions options;
+  options.backends = {{disk, 64 * mib}};
+  options.ledger_key = bed.node_local;
+  options.expected_object_bytes = mib;
+  const auto node = NodeId::random();
+  const auto expected = pattern(mib, 21);
+  const auto larger = pattern(3 * mib, 22);
+  const auto within = pattern(4 * mib, 23);
+  {
+    StoragePool pool(state, node, NodeId::random(), options, bed.key, bed.pool_services());
+    ASSERT_TRUE(pool.put(object_id(expected), expected));
+    EXPECT_EQ(pool.largest_object(), 0u);
+    EXPECT_FALSE(std::filesystem::exists(state / largest_object_name));
+    ASSERT_TRUE(pool.put(object_id(larger), larger));
+    EXPECT_EQ(pool.largest_object(), 4 * mib);
+    const auto written = std::filesystem::last_write_time(state / largest_object_name);
+    ASSERT_TRUE(pool.put_deferred(object_id(within), within).has_value());
+    EXPECT_EQ(pool.largest_object(), 4 * mib);
+    EXPECT_EQ(std::filesystem::last_write_time(state / largest_object_name), written) << "covered already, not written again";
+  }
+  {
+    StoragePool pool(state, node, NodeId::random(), options, bed.key, bed.pool_services());
+    EXPECT_EQ(pool.largest_object(), 4 * mib);
+  }
+  ASSERT_TRUE(std::filesystem::remove(state / largest_object_name));
+  StoragePool pool(state, node, NodeId::random(), options, bed.key, bed.pool_services());
+  EXPECT_EQ(pool.largest_object(), 0u);
+  ASSERT_TRUE(wait_until([&] { return pool.has(object_id(larger)); }));
+  EXPECT_EQ(pool.get(object_id(larger)), larger);
+  EXPECT_EQ(pool.largest_object(), 4 * mib);
+  EXPECT_TRUE(std::filesystem::exists(state / largest_object_name));
+}
+
 // Requirement L21 and the seam step 2's claims attach to: a claimed copy is
 // never swept, however old and long unreferenced; the claim is asked again
 // just before the delete; and an unreferenced object goes only once this
