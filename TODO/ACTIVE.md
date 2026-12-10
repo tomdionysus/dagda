@@ -136,7 +136,7 @@ peers, read before it has met them, unavailable (on the fallback mark; with a pe
 not start with a roster of itself alone). Ships in the next patch after 0.8.3 (with DurableStore's
 release unless that is held up); Ath and the coordinator told.
 
-**3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (a89c743) needs a Dagda commit that
+**3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (now 90b8193; its history was rewritten 2026-12-10) needs a Dagda commit that
 builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
 seven headers taking a clock instead of `steady_time_source()` (the 0.9.0 port onto the tip, below). Send it the
 Dagda hash, the Dannan hash and the suite count.
