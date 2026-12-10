@@ -118,7 +118,7 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
 - **Within its bound, with room:** 15 s allowed; agreement took 5.5 s at most over the nine split moments, 5.2 s in the second-level test.
 - **Gated on 5fc3567e (2026-12-10), accepted by the coordinator:** check; clang 1329 passed (saturn); release 1329 passed and TSan 1329
   passed with no race reports (jupiter); the 3 permission cases passed as nobody; docs passed with 1d9ab558's comments (venus).
-  Branch tip 3fae3aa4: documents only since 1d9ab558 (the changelog's two known faults, `objects.md` on the grace, LLMS.yaml as the
+  Branch tip 1c0dece8: documents only since 1d9ab558 (the changelog's two known faults, `objects.md` on the grace, LLMS.yaml as the
   coordinator cleared it).
 - **Next, in order:** (a) **waiting on Lir's heal test, 10 times on 1d9ab558 (saturn); any failed run stops the release.** On 10 of 10 the
   coordinator's word is already given: (b) merge to main and develop, tag, push both; (c) debs with `build/deb-in-trixie.sh`, its log
@@ -126,11 +126,21 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
   `build/answers-after-083.md`; word to Ilmarinen; (d) `gh workflow run deb.yml --ref main -f version=0.8.4` for amd64.
 - **For the report** (sent 23:36Z, kept for the release): the two rewritten tests, `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail`
   and `AStopInAMergeGoesThroughAndSetsNothingAside`, are accepted as a change of specification.
-- **The collector's gap, for the next release (DurableStore's or 0.8.5; the coordinator agrees):** `Collector::data_step` (`ledger/collector.cpp:249`) and the CONTROL step read
-  the generation gate once a pass, then check only claims before each delete, so a head accepted during a sweep can name an object the sweep
-  deletes: past the grace, unclaimed, its claim not yet arrived. Fix: the generation checked again beside each claim check, the object left if it
-  moved. Tests on a peer's collector, seen failing first: merges and mutations, DATA and CONTROL. By reading only so far.
-- **For Ilmarinen:** the result of `NodeHeads.ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider`, when the suite has run.
+- **The collector's gap, for the next release (DurableStore's or 0.8.5; the coordinator agrees):** branch `feature/collector-check`
+  (`build/wt-collect`, from 3fae3aa4), no code written yet. By reading only, two parts, both of an object past the grace whose claim has not arrived:
+  - *Within a sweep.* `Collector::data_step` and `control_step` read the known generation once, then check only claims before each delete.
+    Fix: ask the gate's question again (`known_generation()` against the inventory's) once the object is marked by `claim_locks().deletion`,
+    holding no stripe, just before the remove in `StoragePool::gc_step` (`storage_pool.cpp:1279`) and `control_gc_step` (`collector.cpp:343`);
+    if it has moved, the sweep ends and the sightings stay.
+  - *Across passes, wider than the coordinator was first told.* `RegisterReachability::generation()` and `inventory()` stamp the view's generation and
+    revision, which move only with the view's root. A second head accepted at the same or a lower generation moves neither, and
+    `Exchange::known_generation()` is the highest generation, so the gate stays open on an inventory that lacks what that head names until the two
+    are merged. Fix: the stamp covers every usable head (as `release_head()`'s digest does). Check the same for `test::NeutralSpaceProvider` and say
+    in `contract/reachability.h` that an owner's generation must move when its set of heads does.
+  - Tests, seen failing first: `ledger_collector_test.cpp` (a provider whose `known` moves as the first of two deletes is made, DATA and CONTROL,
+    by `before_control_removal` for the second), `heads_register_map_test` or `node_maintenance_test.cpp:281` for two standing heads, and a peer's
+    collector with the claims held back, for a mutation and for a merge.
+  - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
 - **To ask the maintainer:** sign and upload 0.8.4; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
 - Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
 - Open, not the cause: a peer that missed an ask stays set aside for `dead_after` (30 s) after the heal (`_stalled_until`), so the first
@@ -414,6 +424,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- **0.8.4 ships with the collector's gap documented, and the next release closes it (2026-12-10, the coordinator):** it is older than 0.8.4,
+  found by reading and never seen, and needs an object past the 30-day grace; a fix would have reopened a passed gate.
+- **A commit's holders will be a number asked for per commit (recommended, not agreed; 2026-12-10):** a majority is counted over the nodes seen
+  as active, so a split side can shrink to itself and still be one.
 - **CI was skipped on ed245c4 (2026-12-10):** a push to main runs the sanitizers, which run once for a release only, and that
   commit changed the packaging workflow alone.
 - **Head convergence has its own thread, and a cut peer is paid for once a round (2026-12-10):** a wait of the survey's or of one
