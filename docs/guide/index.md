@@ -15,6 +15,8 @@ What it keeps:
   logical clock stamp and the writer's node id. See @ref registers "Registers".
 - **Leases**: one holder per name, cluster-wide, with an epoch that fences a holder that has
   lost it. See @ref leases "Leases".
+- **Agreement's votes**: what a node promised and accepted in Dannan's agreement, kept on disk for
+  a hosted system that decides by majority. See @ref agreement "Agreement kept on disk".
 
 For a hosted system's tests there are two installed fixtures: an in-process cluster of real
 nodes on loopback, and a store on each of Dannan's simulated nodes. See
@@ -37,5 +39,6 @@ what happened, never as a bare yes or no.
 - @ref objects "Objects": where an object lives, the copies a write owes, and the copy count.
 - @ref registers "Registers": the register map, its order, and reading at a head.
 - @ref leases "Leases": holding a name, epochs, and fencing writes with them.
+- @ref agreement "Agreement kept on disk": a durable store for Dannan's agreement, and when it votes.
 - @ref simulation "Testing on simulated nodes": the SimStore fixture.
 - @ref caught_up "Caught up": whether a node holds what its peers hold, watched or asked.
