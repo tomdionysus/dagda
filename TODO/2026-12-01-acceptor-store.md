@@ -118,7 +118,7 @@ Kvasir also needs `ready()`/`caught_up()` before a replica votes, and the sync b
 Both are in the contract above. So: no `value(since)`; segments with compaction replace whole checkpoints; the store
 folds chains at 64 links or 1 MiB; frames to 16 MiB plus the record. Kvasir, Ath and Lugh need it, so it qualifies.
 
-## Values to 256 MiB (proposed to Mimir 2026-12-10, its answer awaited)
+## Values to 256 MiB (agreed with Mimir 2026-12-10)
 
 Mimir's cap is 256 MiB (the maintainer, 2026-12-08), past the 16 MiB frame bound above. Proposed: a value over 4 MiB
 is a run of sealed chunk frames, then one commit frame naming them with the slot's record, ballots and floor. The keep
@@ -129,4 +129,30 @@ Extra tests: a crash between chunks and commit keeps nothing; a small keep compl
 
 Not the store's: Dannan's `SessionLimits` default `max_message_bytes` to 128 MiB and `max_incomplete_bytes` to 256 MiB
 (`dannan/net/session.h:104`), so by reading (not tested) a value near 128 MiB reaches no other acceptor unless the
-nodes raise both. Mimir and Dannan are both asked.
+nodes raise both. Mimir raises neither; whether the network carries
+such values is Mimir's, Dannan's and the maintainer's to settle and holds nothing here. Dannan is asked.
+
+## Settled 2026-12-10 (Mimir's answers, and a reading of Dannan 0.14.1)
+
+- **`fresh`, default false.** No files and no marker: ready only if the host says the space is new, else not ready
+  until `caught_up()`. A node upgrading from `MemoryStore` has voted and has no files; opening ready would forget its
+  promises. Test it.
+- **Enumeration.** An asynchronous page of a slot's names in order, resuming after a name, bounded by names and by
+  value bytes (a value past the bound comes alone); names without values from the index. In place of
+  `MemoryStore::each_held`.
+- **The small-value bound is an option** (4 KiB by default).
+- **A failed append or sync** answers every keep waiting on it not kept, refuses every later keep, and makes `ready()`
+  false until the store is reopened: the file's contents are unknown after it.
+- **Damage is not a tear.** `SealedJournal::replay` truncates at the first frame that will not open, which would drop
+  acknowledged votes in silence. Each frame here carries its sequence number and the highest sequence known synced
+  when it was written; a later frame that authenticates and vouches for a missing one proves loss: not ready until
+  `caught_up()`. A hole nothing vouches for is an unacknowledged tail and is cut. Limit, to document: damage to the
+  last synced batch, with nothing written after it, looks like a tear.
+- **On Dannan's `storage::FileSystem`** (in 0.14.1), not raw descriptors, so crashes are tested on its simulated disk;
+  frames by `heads::seal_frame`, whose associated data is any length (`SealedJournal`'s is 8 bytes): domain, space and
+  segment.
+- **Group commit cannot batch today.** Dannan serves one request at a time per space and takes the next only after
+  `keep`'s `done` (`dannan/agree/agreement.cpp:150`, `:513`), so each keep costs a sync and a large keep holds up the
+  small ones. Enough for Mimir (under 100 a second, not measured); not for Kvasir's 5,000 or for Ath. Dannan is asked
+  whether different slots may run at once for a store that allows it. The store batches whatever arrives together, so
+  it is right either way. Tell Kvasir and Ath once Dannan answers.
