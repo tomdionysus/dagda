@@ -150,7 +150,9 @@ What stops a repeated dot today, in `heads/replica.cpp`:
 - A sequence is written to disk before its dot is used (`reserve_mutation_dot`), so a crash repeats none.
 - **An older store, restored from a copy, is not covered.** Its author file says a lower sequence than was used. The
   node goes past what the head it has shows, so it is safe once it has folded a peer's head, and not before: a commit
-  made first repeats a dot that may name another commit elsewhere. This is every space's, not the leases' alone.
+  made first repeats a dot that may name another commit elsewhere. This is every space's, not the leases' alone. The remedy today is by hand:
+  an empty `author-chain-broken` in each `heads/<space>/` before the first start gives a fresh author (`docs/guide/restore.md`
+  and its test, on `feature/durable-store`). It is open when that step is missed, and the step does not stop a repeated epoch.
 
 What stops a repeated (epoch, holder) today: only a head that remembers the name. A node with an empty or older store that
 hears no peer grants itself epochs from its own head again, under the same node id. The commit asks for a majority of the
