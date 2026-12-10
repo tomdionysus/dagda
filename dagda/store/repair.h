@@ -29,167 +29,200 @@
 
 namespace dagda::store {
 
-// The decision trace: `kind` names what was decided and `detail` how,
-// deterministically. Macha's kinds and words ("claim-walk", "data <id>
-// restored").
+/// The decision trace: `kind` names what was decided and `detail` how,
+/// deterministically. Macha's kinds and words ("claim-walk", "data <id>
+/// restored").
 using RepairTrace = std::function<void(std::string_view kind, std::string_view detail)>;
 
-// Macha's maintenance figures that pace repair (config.hpp
-// MaintenanceConfig), with its defaults.
+/// Macha's maintenance figures that pace repair (config.hpp
+/// MaintenanceConfig), with its defaults.
 struct RepairOptions {
-  // Repair shares time with every higher class by weight (Dannan's
-  // DutyShare): while foreground or loader work is present, a turn of
-  // `slice` earns a rest of foreground_weight / repair_weight times the
-  // turn. Both at least 1.
+  /// Repair shares time with every higher class by weight (Dannan's
+  /// DutyShare): while foreground or loader work is present, a turn of
+  /// `slice` earns a rest of foreground_weight / repair_weight times the
+  /// turn. Both at least 1.
   uint32_t foreground_weight = 95;
+  /// Repair's weight against foreground_weight.
   uint32_t repair_weight = 5;
+  /// How long a turn runs, while a higher class is present, before it yields.
   std::chrono::milliseconds slice{25};
-  // A class counts as present this long after its last activity.
+  /// A class counts as present this long after its last activity.
   std::chrono::milliseconds foreground_quiet{2000};
-  // A peer's foreground traffic, in telemetry no older than this, paces
-  // repair as this node's own does: repair shares their links (Macha's
-  // three telemetry intervals, at least 3 s).
+  /// A peer's foreground traffic, in telemetry no older than this, paces
+  /// repair as this node's own does: repair shares their links (Macha's
+  /// three telemetry intervals, at least 3 s).
   std::chrono::milliseconds peer_window{3000};
-  // Repair's byte credit accrues at the link's estimated rate (initial_bandwidth
-  // until one is measured, at most max_bandwidth when set) while nothing of a
-  // higher class is present, here or at a peer, and at this fraction of it while
-  // something is; banked to five seconds of the link or an extent. Macha's key of
-  // the name maps here (the maintainer, 2026-11-19: an idle node's repair uses the link).
+  /// Repair's byte credit accrues at the link's estimated rate (initial_bandwidth
+  /// until one is measured, at most max_bandwidth when set) while nothing of a
+  /// higher class is present, here or at a peer, and at this fraction of it while
+  /// something is; banked to five seconds of the link or an extent. Macha's key of
+  /// the name maps here (the maintainer, 2026-11-19: an idle node's repair uses the link).
   double idle_bandwidth_fraction = 0.10;
+  /// The link's rate until one is measured, in bytes a second.
   uint64_t initial_bandwidth = 32ULL * 1024 * 1024;
+  /// The most the rate is taken to be, in bytes a second; 0: no limit.
   uint64_t max_bandwidth = 0;
-  // Above this share of a CPU in the rest of the process, repair's credit
-  // shrinks in proportion (Macha's cpu_target). No source: not paced by CPU.
+  /// Above this share of a CPU in the rest of the process, repair's credit
+  /// shrinks in proportion (Macha's cpu_target). No source: not paced by CPU.
   double cpu_target = 0.10;
+  /// Where the process's CPU is read.
   dannan::sched::CpuSource cpu = dannan::sched::system_cpu_sample;
-  // The credit's burst is the larger of this and five seconds of the link; it is
-  // also the window of transfers a turn keeps in flight (the repair redesign, stage 4,
-  // where the 16-call count a step went).
+  /// The credit's burst is the larger of this and five seconds of the link; it is
+  /// also the window of transfers a turn keeps in flight (the repair redesign, stage 4,
+  /// where the 16-call count a step went).
   size_t extent_size = 16 * 1024 * 1024;
-  // The burst's bound in bytes, whatever the link's estimate: what one step may read and
-  // hold, so a wrong estimate costs no more memory than this (live-a's OOM, 2026-11-21: an
-  // estimate of 20 GiB/s made a five-second burst of 100 GiB). A host sets it from its memory
-  // budget; at least an extent. It is also held under the node's transfer pool's bound
-  // (Context::buffers) less four extents, so every buffer the window moves can go back to the
-  // pool rather than be freed to glibc.
+  /// The burst's bound in bytes, whatever the link's estimate: what one step may read and
+  /// hold, so a wrong estimate costs no more memory than this (live-a's OOM, 2026-11-21: an
+  /// estimate of 20 GiB/s made a five-second burst of 100 GiB). A host sets it from its memory
+  /// budget; at least an extent. It is also held under the node's transfer pool's bound
+  /// (Context::buffers) less four extents, so every buffer the window moves can go back to the
+  /// pool rather than be freed to glibc.
   uint64_t max_window_bytes = 256ULL * 1024 * 1024;
-  // The clock repair's credit and share run on. None: the node's. An owner's
-  // pass on its own clock gives it, as Macha's trace fixtures move its pass's
-  // time while reachability stays on real time.
+  /// The clock repair's credit and share run on. None: the node's. An owner's
+  /// pass on its own clock gives it, as Macha's trace fixtures move its pass's
+  /// time while reachability stays on real time.
   const dannan::contract::TimeSource* time = nullptr;
-  // The claim walk's restorer reports each missing claim here.
+  /// The claim walk's restorer reports each missing claim here.
   RepairTrace trace;
 };
 
-// Why a pass's repair did or did not run: it ran; a higher class held it to
-// its share; it is waiting for an event after a pass with nothing to do; or
-// its credit could not cover the next extent.
+/// Why a pass's repair did or did not run: it ran; a higher class held it to
+/// its share; it is waiting for an event after a pass with nothing to do; or
+/// its credit could not cover the next extent.
 enum class RepairGate : uint8_t { ran, share, quiescent, credit };
 
-// The higher classes whose activity held repair to its share.
+/// The higher classes whose activity held repair to its share.
 enum RepairPacedBy : uint8_t { paced_by_foreground = 1, paced_by_loader = 2, paced_by_peer_foreground = 4 };
 
+/// What one pass() did.
 struct RepairPass {
+  /// Whether the survey asked peers.
   bool surveyed = false;
+  /// Why repair did or did not run.
   RepairGate gate = RepairGate::ran;
+  /// The higher classes present, as RepairPacedBy bits.
   uint8_t paced_by = 0;
-  // The credit when the pass decided, in bytes.
+  /// The credit when the gate was noted, in bytes: after the step, when one ran.
   uint64_t credit = 0;
-  // Claimed objects the claim walks brought back.
+  /// Claimed objects the claim walks brought back.
   size_t restored = 0;
+  /// What the repair step did; empty when none ran.
   RepairResult step;
 };
 
-// What earn_credit() found: the credit now, in bytes, the rate it earns at and
-// the seconds it earned for.
+/// What earn_credit() found: the credit now, in bytes, the rate it earns at and
+/// the seconds it earned for.
 struct RepairCredit {
+  /// Bytes; zero while repair owes.
   uint64_t credit = 0;
+  /// Bytes a second, after the fraction and the CPU's scale.
   double rate = 0.0;
+  /// Seconds earned for.
   double seconds = 0.0;
 };
 
-// What claim_walks() did: the claims each class's walk examined, those not
-// held, those brought back. `waiting_for_credit`: a walk met a missing claim
-// it could not afford, and stays before it. `unfinished`: a walk reached its
-// bound with claims left.
+/// What claim_walks() did: the claims each class's walk examined, those not
+/// held, those brought back. `waiting_for_credit`: a walk met a missing claim
+/// it could not afford, and stays before it. `unfinished`: a walk reached its
+/// bound with claims left.
 struct RepairWalks {
+  /// Claims examined, both classes.
   size_t examined = 0;
+  /// Of those, claimed objects not held here.
   size_t missing = 0;
+  /// Of those, brought back.
   size_t restored = 0;
+  /// A walk stopped before a missing claim it could not afford.
   bool waiting_for_credit = false;
+  /// A walk reached its bound with claims left.
   bool unfinished = false;
 };
 
-// What a turn leaves owing, in Macha's order of asking: the transfer ran out of
-// credit, and earning the next extent's is what to wait for; it yielded to a
-// higher class; there is work left, or work was done, so another turn is due
-// after one interval; only a claim walk still waits for credit; or nothing to
-// do, the credit is dropped and repair waits for an event.
-//
-// Yielded owes another turn after one interval too, as more_work does. The class
-// it yielded to may have arrived after the turn began, so a wake computed from
-// what the pass found when it began (a busy wake, the share's next turn) may not
-// be set, and with the credit past an extent no credit wake is either: a caller
-// that waits only on those sleeps until an unrelated event (Macha 0.93.6).
+/// What a turn leaves owing, in Macha's order of asking: the transfer ran out of
+/// credit, and earning the next extent's is what to wait for; it yielded to a
+/// higher class; there is work left, or work was done, so another turn is due
+/// after one interval; only a claim walk still waits for credit; or nothing to
+/// do, the credit is dropped and repair waits for an event.
+///
+/// Yielded owes another turn after one interval too, as more_work does. The class
+/// it yielded to may have arrived after the turn began, so a wake computed from
+/// what the pass found when it began (a busy wake, the share's next turn) may not
+/// be set, and with the credit past an extent no credit wake is either: a caller
+/// that waits only on those sleeps until an unrelated event (Macha 0.93.6).
 enum class RepairSettled : uint8_t { credit, yielded, more_work, waiting_for_credit, quiescent };
 
-// How a turn reads a peer's foreground traffic, whenever it asks whether a higher
-// class is present: from telemetry each time, or as the pass found it when it
-// began the turn, as Macha's does (maintenance.cpp:710-714).
+/// How a turn reads a peer's foreground traffic, whenever it asks whether a higher
+/// class is present: from telemetry each time, or as the pass found it when it
+/// began the turn, as Macha's does (maintenance.cpp:710-714).
 enum class PeerReading : uint8_t { each_time, as_begun };
 
+/// How often each gate was noted since the start, and the last one.
 struct RepairGates {
+  /// Times RepairGate::ran was noted.
   uint64_t ran = 0;
+  /// Times RepairGate::share was noted.
   uint64_t share = 0;
+  /// Times RepairGate::quiescent was noted.
   uint64_t quiescent = 0;
+  /// Times RepairGate::credit was noted.
   uint64_t credit = 0;
+  /// The last gate noted; none before the first.
   std::optional<RepairGate> last;
+  /// The higher classes present when it was, as RepairPacedBy bits.
   uint8_t paced_by = 0;
-  // The credit when a gate was last noted, in bytes (Macha's last_credit_bytes).
+  /// The credit when a gate was last noted, in bytes (Macha's last_credit_bytes).
   uint64_t last_credit_bytes = 0;
 };
 
-// The repair stage of a node's maintenance pass (Macha's
-// service/maintenance.cpp:309-313 and :674-852): the availability survey
-// brought up to date, the claim walks with a restorer that spends network
-// credit, then one repair step from the survey's lists, paced against
-// foreground and loader work by a duty share and never stopped (law 3: a
-// node that is always busy still repairs). The rest of Macha's pass (its
-// metadata and catalogue stages, scrub, local rebalance) is not here.
-//
-// pass() is these steps in Dagda's order, public so that an owner's pass can put
-// its own stages between them and decide for itself when repair is due, as
-// Macha's does: earn_credit() every pass, then paced_by(), may_start() and
-// note_gate() to decide, the collector's inventory step, survey(), and on a turn
-// begin_turn(), claim_walks(), lists(), transfer() and settle(). Whether repair
-// is quiet is the caller's: settle() says when it may be, and pass() alone keeps
-// its own state for that. No step looks at the owner's stop: only `pause`, inside
-// the survey's walks, may end one early with MaintenanceStopping, and no step
-// catches that or anything else, so what the rest of the pass does then is the
-// caller's.
-//
-// Single owner: one thread calls pass() and the steps. gates() is thread-safe.
+/// The repair stage of a node's maintenance pass (Macha's
+/// service/maintenance.cpp:309-313 and :674-852): the availability survey
+/// brought up to date, the claim walks with a restorer that spends network
+/// credit, then one repair step from the survey's lists, paced against
+/// foreground and loader work by a duty share and never stopped (law 3: a
+/// node that is always busy still repairs). The rest of Macha's pass (its
+/// metadata and catalogue stages, scrub, local rebalance) is not here.
+///
+/// pass() is these steps in Dagda's order, public so that an owner's pass can put
+/// its own stages between them and decide for itself when repair is due, as
+/// Macha's does: earn_credit() every pass, then paced_by(), may_start() and
+/// note_gate() to decide, the collector's inventory step, survey(), and on a turn
+/// begin_turn(), claim_walks(), lists(), transfer() and settle(). Whether repair
+/// is quiet is the caller's: settle() says when it may be, and pass() alone keeps
+/// its own state for that. No step looks at the owner's stop: only `pause`, inside
+/// the survey's walks, may end one early with MaintenanceStopping, and no step
+/// catches that or anything else, so what the rest of the pass does then is the
+/// caller's.
+///
+/// Single owner: one thread calls pass() and the steps. gates() is thread-safe.
 class Repair {
  public:
-  // `activity`: the clocks the store notes object work on. None: the node's.
+  /// `activity`: the clocks the store notes object work on. None: the node's.
   Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options = {},
          dannan::status::ActivityClocks* activity = nullptr);
+  /// Waits for nothing: an owner that wants what is in flight calls drain() first.
   ~Repair();
+  /// Not copied.
   Repair(const Repair&) = delete;
+  /// Not copied.
   Repair& operator=(const Repair&) = delete;
 
+  /// What pass() waits on.
   static constexpr dannan::sched::Waits pass_waits = AvailabilityService::refresh_waits | dannan::sched::Waits::data_device;
-  // Throws MaintenanceStopping out of the survey's walks once `stop` is
-  // requested.
+  /// One whole pass: credit, survey, and a turn when one is due. Throws MaintenanceStopping out of the survey's walks once `stop` is
+  /// requested.
   RepairPass pass(std::stop_token stop = {});
+  /// The gates noted so far. Thread-safe.
   RepairGates gates() const;
 
-  // A turn of repair: begun against the duty share, and closed when this goes,
-  // whatever ended it, so a throw cannot leave the share counting it active.
+  /// A turn of repair: begun against the duty share, and closed when this goes,
+  /// whatever ended it, so a throw cannot leave the share counting it active.
   class Turn {
    public:
+    /// Not copied: one turn is closed once.
     Turn(const Turn&) = delete;
+    /// Not copied: one turn is closed once.
     Turn& operator=(const Turn&) = delete;
+    /// Closes the turn against the duty share.
     ~Turn();
 
    private:
@@ -200,70 +233,84 @@ class Repair {
     const std::optional<bool> _peer;
   };
 
+  /// The steps below are for the one thread that owns the pass.
   static constexpr dannan::sched::ThreadSafety step_safety = dannan::sched::ThreadSafety::single_owner;
 
-  // Accrues credit for the time since the last call, at `now` on repair's
-  // clock. `when_no_time_passed`: what to earn for instead when none has, as
-  // Macha's pass earns a whole interval (maintenance.cpp:388-390); none earns
-  // nothing, as pass() does. Reads the process's CPU.
+  /// What earn_credit() waits on.
   static constexpr dannan::sched::Waits earn_credit_waits = dannan::sched::Waits::none;
+  /// Accrues credit for the time since the last call, at `now` on repair's
+  /// clock. `when_no_time_passed`: what to earn for instead when none has, as
+  /// Macha's pass earns a whole interval (maintenance.cpp:388-390); none earns
+  /// nothing, as pass() does. Reads the process's CPU.
   RepairCredit earn_credit(dannan::contract::TimePoint now, std::optional<std::chrono::milliseconds> when_no_time_passed = std::nullopt);
-  // The credit now, in bytes; zero while repair owes for an object larger than the credit
-  // can bank. Single owner.
+  /// The credit now, in bytes; zero while repair owes for an object larger than the credit
+  /// can bank. Single owner.
   uint64_t credit() const noexcept { return _credit > 0.0 ? static_cast<uint64_t>(_credit) : 0; }
 
-  // Brings the availability survey up to date; whether peers were asked.
-  // `pause` is called between pages and rounds. A peer that cannot answer is the
-  // survey's own; anything else, and what `pause` throws, is thrown from here.
+  /// What survey() waits on.
   static constexpr dannan::sched::Waits survey_waits = AvailabilityService::refresh_waits;
+  /// Brings the availability survey up to date; whether peers were asked.
+  /// `pause` is called between pages and rounds. A peer that cannot answer is the
+  /// survey's own; anything else, and what `pause` throws, is thrown from here.
   bool survey(const std::function<void()>& pause = {});
 
-  // The higher classes present now, as RepairPacedBy bits.
+  /// What paced_by() waits on.
   static constexpr dannan::sched::Waits paced_by_waits = dannan::sched::Waits::none;
+  /// The higher classes present now, as RepairPacedBy bits.
   uint8_t paced_by() const;
-  // Whether the duty share lets a turn start, against `paced`. Macha's gate.repair
-  // "share".
+  /// What may_start() waits on.
   static constexpr dannan::sched::Waits may_start_waits = dannan::sched::Waits::none;
+  /// Whether the duty share lets a turn start, against `paced`. Macha's gate.repair
+  /// "share".
   bool may_start(dannan::contract::TimePoint now, uint8_t paced);
-  // How long until may_start() can say yes; zero now. What a pass parks for.
+  /// What turn_wait() waits on.
   static constexpr dannan::sched::Waits turn_wait_waits = dannan::sched::Waits::none;
+  /// How long until may_start() can say yes; zero now. What a pass parks for.
   std::chrono::milliseconds turn_wait(dannan::contract::TimePoint now, uint8_t paced);
-  // Counts a pass's gate in gates(), with the credit there is now. A pass may note
-  // more than one, as Macha's notes `credit` after `ran`; pass() notes one.
+  /// What note_gate() waits on.
   static constexpr dannan::sched::Waits note_gate_waits = dannan::sched::Waits::none;
+  /// Counts a pass's gate in gates(), with the credit there is now. A pass may note
+  /// more than one, as Macha's notes `credit` after `ran`; pass() notes one.
   void note_gate(RepairGate gate, uint8_t paced);
 
+  /// What begin_turn() waits on.
   static constexpr dannan::sched::Waits begin_turn_waits = dannan::sched::Waits::none;
+  /// Begins a turn at `now`; `paced` as paced_by() gave it, `reading` how the turn reads peers.
   [[nodiscard]] Turn begin_turn(dannan::contract::TimePoint now, uint8_t paced, PeerReading reading = PeerReading::each_time);
 
-  // One bounded step of the DATA claim walk, then one of the CONTROL walk, a
-  // missing claim spending an extent of credit and traced through
-  // RepairOptions::trace. Runs to its bound: nothing here looks at a stop.
+  /// What claim_walks() waits on.
   static constexpr dannan::sched::Waits claim_walks_waits =
       dannan::sched::Waits::state_device | dannan::sched::Waits::data_device | dannan::sched::Waits::network | dannan::sched::Waits::locks;
+  /// One bounded step of the DATA claim walk, then one of the CONTROL walk, a
+  /// missing claim spending an extent of credit and traced through
+  /// RepairOptions::trace. Runs to its bound: nothing here looks at a stop.
   RepairWalks claim_walks(Turn& turn);
 
-  // What a transfer works from, as the ledger and the survey stand now.
+  /// What lists() waits on.
   static constexpr dannan::sched::Waits lists_waits = dannan::sched::Waits::none;
+  /// What a transfer works from, as the ledger and the survey stand now.
   RepairLists lists() const;
 
-  // One repair step from `lists` on the credit there is, which it spends: it tops up
-  // the window of transfers (the credit's burst) and returns without waiting for what
-  // it started, reporting what landed since the last (DistributedStore::repair_step).
-  // Yields at an operation boundary on the duty share, and otherwise runs until the
-  // credit or the window is spent: nothing here looks at a stop.
+  /// What transfer() waits on.
   static constexpr dannan::sched::Waits transfer_waits = claim_walks_waits;
+  /// One repair step from `lists` on the credit there is, which it spends: it tops up
+  /// the window of transfers (the credit's burst) and returns without waiting for what
+  /// it started, reporting what landed since the last (DistributedStore::repair_step).
+  /// Yields at an operation boundary on the duty share, and otherwise runs until the
+  /// credit or the window is spent: nothing here looks at a stop.
   RepairResult transfer(Turn& turn, const RepairLists& lists);
 
-  // Waits up to `deadline` for what the transfers have in flight, then reports what
-  // landed since the last step, its pulls paid for from the credit, and starts nothing:
-  // for an owner's orderly stop, before its transport goes.
+  /// What drain() waits on.
   static constexpr dannan::sched::Waits drain_waits = dannan::sched::Waits::network | dannan::sched::Waits::data_device;
+  /// Waits up to `deadline` for what the transfers have in flight, then reports what
+  /// landed since the last step, its pulls paid for from the credit, and starts nothing:
+  /// for an owner's orderly stop, before its transport goes.
   RepairResult drain(std::chrono::milliseconds deadline);
 
-  // What the turn leaves owing; drops the credit, never a debt, when that is nothing. Anything in
-  // flight is more work: a node never goes quiet with copies on the wire.
+  /// What settle() waits on.
   static constexpr dannan::sched::Waits settle_waits = dannan::sched::Waits::none;
+  /// What the turn leaves owing; drops the credit, never a debt, when that is nothing. Anything in
+  /// flight is more work: a node never goes quiet with copies on the wire.
   RepairSettled settle(const RepairWalks& walks, const RepairResult& step);
 
  private:
