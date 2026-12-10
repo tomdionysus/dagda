@@ -18,6 +18,7 @@
 #include <utility>
 
 #include "dagda/store/messages.h"
+#include "dagda/store/peer_call.h"
 #include "dagda/store/placement.h"
 #include "dannan/net/outbound.h"
 #include "dannan/placement/placement.h"
@@ -143,22 +144,6 @@ struct Request {
 };
 
 constexpr const char* store_stopping = "the store is stopping; the call to the peer was cancelled";
-
-// Waits for one call's outcome: by its deadline, with the margin that covers only the executor, or
-// at once when a stop gives it through `calls` (law 4: a stop never waits out a call to a peer that
-// does not answer). One wait: nothing polls a flag, and the stop needs no executor to run.
-CallOutcome await_outcome(const std::shared_ptr<contract::CallWait>& wait, const std::shared_ptr<dannan::net::CallHandle>& handle,
-                          std::chrono::milliseconds deadline, contract::InFlightCalls* calls) {
-  CallOutcome out;
-  if (auto given = wait->wait_for(deadline + std::chrono::seconds(5))) {
-    out = std::move(*given);
-  } else {
-    if (handle) handle->cancel();
-    out.failure = "no answer";
-  }
-  if (calls) calls->remove(wait);
-  return out;
-}
 
 std::vector<CallOutcome> call_all(dannan::Routes& routes, const boost::asio::any_io_executor& executor, std::vector<Request> requests, size_t window,
                                   std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {}, contract::InFlightCalls* calls = nullptr) {
@@ -802,12 +787,7 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
 
 CallOutcome DistributedStore::call_and_wait(const NodeRecord& target, dannan::net::MessageType type, Bytes payload, FrameType frame,
                                             std::chrono::milliseconds deadline, dannan::net::CallWatch watch) {
-  if (_stopping.load(std::memory_order_acquire)) return CallOutcome{std::nullopt, store_stopping, {}};
-  auto wait = std::make_shared<contract::CallWait>();
-  const auto handle = _context.routes().call(
-      target, type, std::move(payload), frame, deadline, _executor, [wait](CallOutcome outcome) { wait->give(std::move(outcome)); }, watch);
-  _calls.add(handle, wait);
-  return await_outcome(wait, handle, deadline, &_calls);
+  return store::call_and_wait(_context, _calls, target, type, std::move(payload), frame, deadline, watch);
 }
 
 DistributedStore::~DistributedStore() {
@@ -815,6 +795,7 @@ DistributedStore::~DistributedStore() {
   _stopping = true;
   // Every call a worker waits on completes at once, cancelled.
   _calls.stop();
+  _control_fetch.begin_stop();
   {
     WriteLock lock(_shared->alive);
     _shared->store = nullptr;
