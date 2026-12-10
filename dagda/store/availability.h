@@ -34,6 +34,7 @@ struct AvailabilityOptions {
   /// call_deadline.hpp, the maintainer 2026-11-11), waited on synchronously, so it ends sooner
   /// when it moves no byte for call_no_progress (control_no_progress_deadline).
   std::chrono::milliseconds call{std::chrono::minutes(2)};
+  /// How long such a question may go without moving a byte before it ends.
   std::chrono::milliseconds call_no_progress{30000};
   /// A survey reads the whole referenced set, so the next waits this many
   /// times the last one's cost: a twentieth of the node's time.
@@ -44,6 +45,7 @@ struct AvailabilityOptions {
   /// A peer that could not answer is asked again after this, doubling to the
   /// ceiling; an answer clears it.
   std::chrono::milliseconds retry_floor{1000};
+  /// The longest wait between two questions to a peer that does not answer.
   std::chrono::milliseconds retry_ceiling{300000};
   /// Each peer's trie diff: the prefixes one may make this node ask before it counts as unable to
   /// answer (a peer's counts steer the descent, so they are bounded).
