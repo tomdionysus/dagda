@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 20:46Z. In hand: the slow heal's fix (cause proved, fix agreed), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 21:20Z. In hand: the slow heal's tests on jupiter (no result yet), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -45,8 +45,8 @@ before this form is fixed, with a version number (not a patch). (4) Show that a 
 message limit, or what happens when it does not. The two old-rule tests may be rewritten, reported by name.
 **The epoch rule is accepted (the coordinator, 2026-12-10)**, with the mark's test to be seen failing with the mark taken
 out, and three more points before the form is fixed: (a) a node that returns under its id with an empty or older store could
-grant an epoch it already used, and repeat a dot (`head_records.cpp:106-116`): say what stops it, test it, or propose the rule
-before building it; (b) `docs/guide/leases.md:172-174` disagrees with the rule for splits: say which holds, and who counts as
+grant an epoch it already used, and repeat a dot: **read, and the hole is real in part; the rule proposed is in the lease
+note, "A node that lost its store", to send before building;** (b) `docs/guide/leases.md:172-174` disagrees with the rule for splits: say which holds, and who counts as
 active on the smaller side after the absence time; (c) `LocalLeaseRecords` starting again at epoch 1 holds only for a receiver
 in the process: say so in the guide and the header.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
@@ -129,9 +129,13 @@ the watch, until Dannan's own lands in 0.15.0 (it is on Dannan's feature/crypto-
 0.8.3's fixture and pass on this one. The coordinator's condition 2, the history-push test by name, passes.
 **Short splits: done.** 60 of 60 converged (neptune), the slowest 3.8 s after the heal: one call lost in the split ran out its
 2.5 s watch and the next pass converged. Reported to the coordinator.
-**Still needed before the tag:** the slow heal's fix above, LLMS.yaml read and rationalised, a new gate commit.
-Worktree `build/wt-hunt` is at 0c41674 (the release commit bc5ca3e, then main's ed245c4 merged; not pushed). The old gate on
-saturn, neptune and venus (`/root/gate-084/run.sh`) is for that commit and is remade for the new one.
+**Still needed before the tag:** the slow heal's results above, the WIP commits squashed, a new gate commit.
+The gate script is remade and on saturn, neptune and venus: `/root/gate-084/run.sh <name> <step>...` (steps check, release,
+clang, tsan, docs; a tree and logs per name; the local copy is `build/gate-084.sh`). It checks out branch `gate-084` of
+`/root/gate-084/dagda.bundle`, which is still the old commit's and must be replaced.
+**For Ilmarinen's rehearsal:** `NodeHeads.ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider` (8886488 on
+`feature/heal-retry`, after the tip that jupiter is building; syntax checked, not built): a tree space beside a register
+space with no provider keeps its objects and claims, and an unclaimed CONTROL object stays. Tell Ilmarinen the result.
 **Then:** merge to main and develop, tag, push to both
 remotes; debs with `build/deb-in-trixie.sh`, its log checked (suite counts, "lintian clean", "installed"); `release.sh -n`;
 stage with sha256s; start `deb.yml` for 0.8.4's amd64; ask the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
