@@ -1,5 +1,27 @@
 # Changelog
 
+## Next: lease records that leave when the lease does
+
+The lease space's stored form changes: a node of an earlier release refuses a head written by this one. No lease call
+changes.
+
+Fixed:
+
+- **A released lease leaves the cluster's table.** Every name ever leased kept its record for ever, and the table
+  refused new names for the whole cluster at 65,536. Now the table holds the leases held, and a release takes its
+  record out at once (`docs/guide/leases.md`). Each record carries the commit that granted it and a fold judges a
+  missing one by the two heads' clocks, so a head that was away does not bring a released lease back. A lease taken
+  before the upgrade keeps its old record until it is next granted or released.
+- **A fold of two tables never fails for their size.** Two sides of a split that each kept within the bound could not
+  be folded when their sum passed it, and the lease space then never converged. The bound now refuses a new name and
+  nothing else.
+- **The table is bounded by its bytes too,** 16 MiB of records, as 65,536 of the longest names would not fit in one
+  message. With names of 100 bytes the count is reached first.
+- **No epoch is granted twice by one node for a name, whatever it remembers.** One floor for the table, the highest
+  epoch any release ended at, stands for every name with no record, so a name's next epoch can skip ahead: it is
+  higher than the last, and no longer always one more.
+- A node no longer keeps the name of a claim it lost before a majority held it.
+
 ## 0.8.3: a heal converges promptly
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes

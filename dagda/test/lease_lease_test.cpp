@@ -15,7 +15,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include "dagda/lease/lease_table.h"
@@ -103,6 +105,60 @@ TEST(LeaseTable, AnEntryIsDagdasFormat) {
   bad[0] = 2;
   Reader refused(bad);
   EXPECT_THROW(LeaseEntryTraits::decode(refused), DecodeError);
+}
+
+// Format 2, pinned: the name, the lease, a flag and the dot that granted it, the epoch passed. A
+// head is replayed by its hash, so an entry has one form and every other is refused.
+TEST(LeaseTable, AGrantedEntryIsFormatTwo) {
+  const Lease lease{a, 3, 1793700000000};
+  const heads::Dot dot{b, 7};
+  struct Case {
+    LeaseEntry entry;
+    const char* expected;
+  };
+  const std::vector<Case> cases{
+      {LeaseEntry{"athena/sweep", lease, 0, dot, 4},
+       "020000000c617468656e612f7377656570111111111111111111111111111111110000000000000003000001a1a0d9f10001222222222222222222222222222222220000000000000007000"
+       "0000000000004"},
+      {LeaseEntry{"athena/sweep", lease, 0, std::nullopt, 4},
+       "020000000c617468656e612f7377656570111111111111111111111111111111110000000000000003000001a1a0d9f100000000000000000004"},
+  };
+  for (const auto& [entry, expected] : cases) {
+    Writer writer;
+    LeaseEntryTraits::encode(writer, entry);
+    EXPECT_EQ(hex(writer.data()), expected);
+    Reader reader(writer.data());
+    EXPECT_EQ(LeaseEntryTraits::decode(reader), entry);
+    reader.finish();
+  }
+
+  const auto refused = [](Bytes bytes) {
+    Reader reader(bytes);
+    EXPECT_THROW(LeaseEntryTraits::decode(reader), DecodeError);
+  };
+  Writer dotted;
+  LeaseEntryTraits::encode(dotted, cases[0].entry);
+  // After the format, the name with its length, and the lease.
+  constexpr size_t flag_at = 1 + 4 + 12 + 32;
+  auto unknown = dotted.data();
+  unknown[0] = 3;
+  refused(unknown);
+  auto bad_flag = dotted.data();
+  bad_flag[flag_at] = 2;
+  refused(bad_flag);
+  auto empty_dot = dotted.data();
+  std::fill_n(empty_dot.begin() + flag_at + 1, 24, uint8_t{0});
+  refused(empty_dot);
+  // Neither a dot nor an epoch passed: format 1 holds that entry.
+  Writer undotted;
+  LeaseEntryTraits::encode(undotted, cases[1].entry);
+  auto wrong_form = undotted.data();
+  wrong_form.back() = 0;
+  refused(wrong_form);
+
+  Writer none;
+  EXPECT_THROW(LeaseEntryTraits::encode(none, LeaseEntry{"athena/sweep", std::nullopt, 0, dot, 0}), std::invalid_argument);
+  EXPECT_THROW(LeaseEntryTraits::encode(none, LeaseEntry{"athena/sweep", lease, 5, dot, 0}), std::invalid_argument);
 }
 
 // The table is a claimed collection: joined per name by the lease order,
