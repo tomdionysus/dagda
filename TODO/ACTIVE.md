@@ -33,7 +33,23 @@ The audit is finished: `agree/`, `store/`, `node.cpp` and the rest bound one mes
    the 8 lease tests pass, the two new ones fail as designed): a released lease stays for good and comes back on a fold, and
    folding two tables each under the limit throws `too many claimed collection records`. Lugh's plan has a lease per user
    for TOTP (no code yet): the fix must serve names without end, with no change asked of Lugh. Only Ilmarinen and Manannan
-   call leases today. **The design goes to the coordinator before it is built; code not started:** `TODO/2026-12-10-lease-records.md` on
+   call leases today. **The coordinator's review of the design (2026-12-10):** the approach is accepted; the fold, the commit rules and the
+tests may be written; the stored form is not merged until these are settled. (1) A node that is behind takes a name at
+an epoch already used elsewhere (its floor 3, the name held to 10 and released at 11, taken at 4): its record outlives
+the fold below the floor. A test first, then the design changed and sent. (2) Folds in different orders can end with
+equal clocks and different leases, and a pair that compares clocks never meets: test it through the real exchange, and
+show it settles without endless commits. (3) One change of stored form: the head clock's fix is designed, and sent,
+before this form is fixed, with a version number (not a patch). (4) Show that a fold of several full sides fits the
+message limit, or what happens when it does not. The two old-rule tests may be rewritten, reported by name.
+**Found for Ath, by reading, to test (2026-12-10):** a commit's delta past the 128 MiB message limit is accepted here
+and `Exchange::store_commit_on` (exchange.cpp:728) catches the failed send without trying the full record, so it may
+never reach a peer. Gaps: no range erase on a tree; `Space::changed` works the whole difference out again each page;
+a register space's collector pass walks its whole tree. Ath is told all four.
+**Extent sizes that differ between nodes:** nodes are to tell each other their size and report a mismatch, before Ath
+deploys; after the leases unless small (the coordinator).
+**Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers is recorded
+by name and tip, then deleted on both. Squashed branches wait for the maintainer.
+**The design is:** `TODO/2026-12-10-lease-records.md` on
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold. Next: the remaining
