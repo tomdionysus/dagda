@@ -208,8 +208,9 @@ class Repair {
   // nothing, as pass() does. Reads the process's CPU.
   static constexpr dannan::sched::Waits earn_credit_waits = dannan::sched::Waits::none;
   RepairCredit earn_credit(dannan::contract::TimePoint now, std::optional<std::chrono::milliseconds> when_no_time_passed = std::nullopt);
-  // The credit now, in bytes. Single owner.
-  uint64_t credit() const noexcept { return static_cast<uint64_t>(_credit); }
+  // The credit now, in bytes; zero while repair owes for an object larger than the credit
+  // can bank. Single owner.
+  uint64_t credit() const noexcept { return _credit > 0.0 ? static_cast<uint64_t>(_credit) : 0; }
 
   // Brings the availability survey up to date; whether peers were asked.
   // `pause` is called between pages and rounds. A peer that cannot answer is the
@@ -260,7 +261,7 @@ class Repair {
   static constexpr dannan::sched::Waits drain_waits = dannan::sched::Waits::network | dannan::sched::Waits::data_device;
   RepairResult drain(std::chrono::milliseconds deadline);
 
-  // What the turn leaves owing; drops the credit when that is nothing. Anything in
+  // What the turn leaves owing; drops the credit, never a debt, when that is nothing. Anything in
   // flight is more work: a node never goes quiet with copies on the wire.
   static constexpr dannan::sched::Waits settle_waits = dannan::sched::Waits::none;
   RepairSettled settle(const RepairWalks& walks, const RepairResult& step);
@@ -271,6 +272,9 @@ class Repair {
   // The link's rate as the credit takes it, and the credit's burst at that rate.
   double bandwidth() const;
   uint64_t burst() const;
+  // Takes what a step or a drain spent from the credit: never below zero, or below what was
+  // owed already, but for what the step overdrew.
+  void spend(const RepairResult& out);
   // A step's or a drain's figures in the node's observations.
   void observe(const RepairResult& out, const std::string& load);
   // A peer's telemetry shows foreground traffic now.
@@ -289,6 +293,7 @@ class Repair {
   ledger::ClaimWalk _data_walk;
   ledger::ClaimWalk _control_walk;
   dannan::sched::CpuPacer _cpu;
+  // Below zero by what is owed for an object started past the bank (RepairResult::overdrawn).
   double _credit = 0.0;
   // What this turn's claim walks restored, for the transfer's figures.
   size_t _walks_restored = 0;
