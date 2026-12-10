@@ -118,7 +118,7 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
 - **Within its bound, with room:** 15 s allowed; agreement took 5.5 s at most over the nine split moments, 5.2 s in the second-level test.
 - **Gated on 5fc3567e (2026-12-10), accepted by the coordinator:** check; clang 1329 passed (saturn); release 1329 passed and TSan 1329
   passed with no race reports (jupiter); the 3 permission cases passed as nobody; docs passed with 1d9ab558's comments (venus).
-  Branch tip 1c0dece8: documents only since 1d9ab558 (the changelog's two known faults, `objects.md` on the grace, LLMS.yaml as the
+  Branch tip 54bdcb1f: documents only since 1d9ab558 (the changelog's two known faults, `objects.md` on the grace, LLMS.yaml as the
   coordinator cleared it).
 - **Next, in order:** (a) **waiting on Lir's heal test, 10 times on 1d9ab558 (saturn); any failed run stops the release.** On 10 of 10 the
   coordinator's word is already given: (b) merge to main and develop, tag, push both; (c) debs with `build/deb-in-trixie.sh`, its log
@@ -131,6 +131,9 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
 - **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
+  **Open: the new 16 MiB, 3 MiB/s case FAILS on the fix: 8 copies of 9 after 160 s of repair's time (5 s of real time; the small-extent case passes).
+  Cause not known. Next: have the test say, on failure, which copy is missing and each node's gate and log, then run it on a Pi. To
+  look at first: a call or an admission that failed and waits on the real clock, against a node that went quiescent owing a copy.**
 - **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on 0.8.4's branch; syntax by `bash ../syntax-collect.sh <file>`).
   Both faults need an object past the grace whose claim has not arrived. Settled design:
   - *Two standing heads, the cause.* `RegisterReachability`'s stamp covers every usable head's generation and hash (one helper for `generation()` and
@@ -144,6 +147,9 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
     `before_hold`); `node_maintenance_test.cpp` beside `WithNoOwnerTheRegisterSpacesFeedTheCollector`, a sibling register head made as
     `heads_register_map_test.cpp`'s `Bench::commit` does and stood as `heads_reconcile_test.cpp`'s `stand()` does, naming an object past the grace with
     no claim here; the same for a merge's head; then a peer's collector in a cluster.
+  - State: the two sweep tests are written (c9862f8c, local, syntax checked, not run); no product code yet. Also found: an accepted head this node
+    cannot read is left out of `usable_heads()`, so today's inventory calls itself complete without it. Fix with the rest: an identity with no
+    head read makes the inventory incomplete. A superseded slice sets `deferred`, leaves `complete` and `yielded` false (`node.cpp:832`).
   - Measure the inventories built over a run of sibling heads, before and after, and tell the coordinator before settling if a head costs a full one.
   - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
 - **To ask the maintainer:** sign and upload 0.8.4; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
@@ -406,7 +412,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     and waits. An ordinary commit changes the inventory, so a cluster being written to gets past it by steps: slow when busy, stuck when idle.
     **On the fix (8622b18a, jupiter, release) all five pass, and `StoreRepair.*` with them: 96 passed, 1 skipped (a permission case, root).**
     Added since, 4374009f: the three nodes at 16 MiB extents over 3 MiB/s (Ilmarinen's links), run on the fix and the old code on jupiter:
-    `/root/gate-084/credit-live-{green,red}`.
+    `/root/gate-084/credit-live-{green,red}`. **It fails on the fix (8 of 9); see 0.8.5 under "Resume here".** The coordinator is not told yet.
     It starts where size x lacking owners passes the bank: the larger of an extent and five seconds of the link, under `max_window_bytes` and the
     buffer pool less four extents. Two lacking owners and 16 MiB: below 6.4 MiB/s, or any speed with a pool under 96 MiB.
     A new object's first spread does not go this way: prompt replication sends the second copy, and from 0.6.0 the owed-copies thread the rest.
