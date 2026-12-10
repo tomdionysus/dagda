@@ -80,6 +80,9 @@ Added:
 - **`DistributedStoreOptions::founder`**: the host's word that a node is configured with no peers to join. While such a
   node has never met another, a read of what it does not hold ends `not_found`, where it ended `unavailable` for ever
   (Ath's finding on 0.8.2). Off by default, and every other node's reads are unchanged.
+- A node publishes `dagda.store.owed`, the objects whose copies it still owes nodes that were away, and
+  `dagda.store.owed_control`, the same for CONTROL offers and claims. Both at 0 means it has no such debt on
+  record. The counts were kept before and not published.
 
 Fixed:
 
