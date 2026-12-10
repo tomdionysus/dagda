@@ -126,20 +126,24 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
   `build/answers-after-083.md`; word to Ilmarinen; (d) `gh workflow run deb.yml --ref main -f version=0.8.4` for amd64.
 - **For the report** (sent 23:36Z, kept for the release): the two rewritten tests, `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail`
   and `AStopInAMergeGoesThroughAndSetsNothingAside`, are accepted as a change of specification.
-- **The collector's gap, for the next release (DurableStore's or 0.8.5; the coordinator agrees):** branch `feature/collector-check`
-  (`build/wt-collect`, from 3fae3aa4), no code written yet. By reading only, two parts, both of an object past the grace whose claim has not arrived:
-  - *Within a sweep.* `Collector::data_step` and `control_step` read the known generation once, then check only claims before each delete.
-    Fix: ask the gate's question again (`known_generation()` against the inventory's) once the object is marked by `claim_locks().deletion`,
-    holding no stripe, just before the remove in `StoragePool::gc_step` (`storage_pool.cpp:1279`) and `control_gc_step` (`collector.cpp:343`);
-    if it has moved, the sweep ends and the sightings stay.
-  - *Across passes, wider than the coordinator was first told.* `RegisterReachability::generation()` and `inventory()` stamp the view's generation and
-    revision, which move only with the view's root. A second head accepted at the same or a lower generation moves neither, and
-    `Exchange::known_generation()` is the highest generation, so the gate stays open on an inventory that lacks what that head names until the two
-    are merged. Fix: the stamp covers every usable head (as `release_head()`'s digest does). Check the same for `test::NeutralSpaceProvider` and say
-    in `contract/reachability.h` that an owner's generation must move when its set of heads does.
-  - Tests, seen failing first: `ledger_collector_test.cpp` (a provider whose `known` moves as the first of two deletes is made, DATA and CONTROL,
-    by `before_control_removal` for the second), `heads_register_map_test` or `node_maintenance_test.cpp:281` for two standing heads, and a peer's
-    collector with the claims held back, for a mutation and for a merge.
+- **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
+  (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
+  convergence changes. Owed with it: both three-node results (9 of 9 on the fix); whether the released code is stuck for good or slow, what would
+  free it and whether an ordinary run does that; the link speed and window at which it starts. DurableStore then goes on top.
+- **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on 0.8.4's branch; syntax by `bash ../syntax-collect.sh <file>`).
+  Both faults need an object past the grace whose claim has not arrived. Settled design:
+  - *Two standing heads, the cause.* `RegisterReachability`'s stamp covers every usable head's generation and hash (one helper for `generation()` and
+    `inventory()`, the heads `inventory()` read, not read again) beside the view's generation and revision. It needs `Space::usable_head_identities()`:
+    `usable_heads()`'s set-aside rule without copying records. `inventory()` refers every usable head that is not the view, also when there is only one.
+    `contract/reachability.h` and the guide say an owner's generation must move when its set of heads does; `test::NeutralSpaceProvider` breaks that rule.
+  - *A sweep already running.* `StoragePool::gc_step` takes a `superseded` predicate, asked after `claim_locks().deletion` and before the remove;
+    `control_gc_step` takes the inventory's generation and asks BEFORE `within_control_epoch`, as an owner may hold its epoch lock there and a second
+    call would deadlock. `superseded` is `known_generation()` past the inventory's. Then the sweep ends, deferred, and the sightings stay.
+  - Tests, red first: `ledger_collector_test.cpp` (`GcBed`: `known` moves after the first of two deletes, DATA through `should_yield`, CONTROL through
+    `before_hold`); `node_maintenance_test.cpp` beside `WithNoOwnerTheRegisterSpacesFeedTheCollector`, a sibling register head made as
+    `heads_register_map_test.cpp`'s `Bench::commit` does and stood as `heads_reconcile_test.cpp`'s `stand()` does, naming an object past the grace with
+    no claim here; the same for a merge's head; then a peer's collector in a cluster.
+  - Measure the inventories built over a run of sibling heads, before and after, and tell the coordinator before settling if a head costs a full one.
   - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
 - **To ask the maintainer:** sign and upload 0.8.4; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
 - Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
@@ -390,7 +394,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     order (fewest copies, then id), so owners that repair pull the object themselves and it clears; it lasts only where the lacking owners
     cannot or do not pull (maintenance off, no device, the reference not known there), as in the red test, where only the writer repairs.
     **Decision (the coordinator, 2026-12-10, replacing the release of its own): it ships with DurableStore**, if a test of three nodes that all
-    repair over slow links converges on the released code; if that sticks, the coordinator is told and 0.8.5 is back on. The release notes
+    repair over slow links sticks on the released code, so 0.8.5 is back on. The release notes
     say how a node shows it: `repair.gate.last` is credit and `repair.gate.credit` rises while the copies stand still and
     `repair.last_credit_bytes` stays at the full bank.
     Branch `feature/repair-credit`, 3c99e501 on the candidate, worktree `build/wt-credit`: the fix, and tests for its four
@@ -398,7 +402,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     **On the released code all five fail (jupiter, release, 2026-12-10), the three nodes too: 6 copies of 9 after 307 s of repair's time.** By
     the code it is for good while the cluster is quiet, which corrects the above: a node asks its peers again when they shrink, when membership
     or its inventory changes, not when they gain (`AvailabilityService::refresh`), so one whose owners have pulled the object still counts it owed twice
-    and waits. The run on the fix (8622b18a) is going: `/root/gate-084/credit-green`. Then the coordinator is told, and 0.8.5 is its ruling.
+    and waits. The run on the fix (8622b18a) is going: `/root/gate-084/credit-green`. Then the coordinator is told.
   - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
   - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
     not gated, and G1's cut undecided.
@@ -424,6 +428,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- **0.8.5 comes before DurableStore (2026-12-10, the coordinator):** repair's blockage stays on released code (6 copies of 9 after 307 s), and both
+  its fixes concern lost or missing copies, so they do not wait for a larger release.
 - **0.8.4 ships with the collector's gap documented, and the next release closes it (2026-12-10, the coordinator):** it is older than 0.8.4,
   found by reading and never seen, and needs an object past the 30-day grace; a fix would have reopened a passed gate.
 - **A commit's holders will be a number asked for per commit (recommended, not agreed; 2026-12-10):** a majority is counted over the nodes seen
