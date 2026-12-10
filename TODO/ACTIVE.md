@@ -73,7 +73,8 @@ what cannot be proved. Pull requests 1 and 2's heads go to the forge only, as `g
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
    (worktree `build/wt-clock`, off develop): two of three parts are written with tests, **the new tests seen passing, the suite not yet run**
-   (neptune's `/root/clock-run/`: without the fix 4 of the new tests fail, with it they pass; the whole suite runs after the heal probe):
+   (neptune's `/root/clock-run/`: without the fix 4 of the new tests fail, with it they pass; the whole suite, 2026-12-10: 1320 ran,
+   1315 passed, 3 skipped, 2 failed, the two `LeaseSpace` tests written to fail until the lease records are done):
    - The ledger. A release copied the whole clock into the record of each object it named, 24 bytes an author; the trie
      refuses a record over 16 KiB, 682 authors; and the frame was journalled before that refusal, so the node would not open
      its store again. Now a record names only origins whose claim a release took, and every change is worked out before its
@@ -102,11 +103,12 @@ with reachable peers, tested with one peer cut mid-exchange and two reachable, a
 composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
 destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
-**State (20:46Z):** what bounds each wait of a turn is read and in the note (a joiner's checkpoint survey still waits 30 s on a
-cut peer: to be bounded; a merge's peer claims and the publish still to read). The design, with point (1) answered by reading (the collector rests on claims and the claim lock, not on the
-thread), is `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry` (`build/wt-hunt`, committed, not pushed). The failing
-tests are written and building on jupiter (`/root/heal-red/`: `steps.log`, `red.log`, `done`). Next: read the red run, raise the
-cut-peer test to eight spaces, write the collector-beside-a-fold test, then the thread.
+**State (20:55Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
+(`build/wt-hunt`, not pushed). The thread, its lock, the stop order and the stop of the survey's and the control fetch's calls are
+written there (WIP 6665d08e, syntax-checked, not built). The failing tests, on 0.8.4's own sources, are building on jupiter
+(`/root/heal-red/`: `steps.log`, `red.log`, `done`). Next, in order: (a) read the red run; (b) the cut-peer test raised to eight
+spaces and seen failing; (c) a peer that misses an ask passed over for the rest of that round (decided, in the note); (d) the
+joiner's checkpoint survey bounded; (e) the collector-beside-a-fold test; (f) the guide and changelog; (g) build and run.
 **The gate:** check, release, clang and TSan on a new commit, then Lir's heal test 10 times (give the coordinator the commit).
 Ilmarinen 0.1.1 ships on 0.8.4, so this comes before the leases.
 
@@ -320,6 +322,10 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
 
 ## Open items
 
+- DurableStore, from Dannan (2026-12-10, its 0.15.0, 975ce49, not tagged): names that hold only a promise are listed and loaded
+  too; `recover()` waits 11 s and refuses a deadline within that; a store that forgot an answer must recover, from a majority of
+  ready peers; the `agree.names` answer has a new field. Dannan waits for our promise-only test's result.
+
 Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 - **IoC fixes** (audit with the coordinator, 12 items): after the mission, but items 2-6, 8, 9 with the lease secret.
@@ -362,6 +368,8 @@ Each still governs; reopened only by asking.
 
 - **CI was skipped on ed245c4 (2026-12-10):** a push to main runs the sanitizers, which run once for a release only, and that
   commit changed the packaging workflow alone.
+- **Head convergence has its own thread, and a cut peer is paid for once a round (2026-12-10):** a wait of the survey's or of one
+  space's must not hold another's convergence; a longer shared set-aside would outlive the heal.
 - **A heal's documented bound is not stretched to cover a timer (2026-12-10):** the wait is found and fixed instead.
 - 2026-12-10: a lease's majority stays that of the active nodes, so both sides of a split longer than `dead_after` can
   hold one name. Why: the lease is a soft claim by design, fenced by its epoch, and counting every member instead would
