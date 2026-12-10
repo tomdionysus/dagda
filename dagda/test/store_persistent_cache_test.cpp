@@ -118,6 +118,46 @@ TEST(StorePersistentCache, TheCacheMakesNoCallForStableStorage) {
   EXPECT_EQ(seen.count(), 0u);
 }
 
+// A peer's objects may be larger than this node's extent, so a count of blocks alone does
+// not bound the cache's disk: the bytes do, across a reopen too, and what it reports is the
+// bytes it holds. An object larger than the whole bound is refused and evicts nothing.
+TEST(StorePersistentCache, TheBytesBoundTheCacheBesideItsBlocks) {
+  StoreBed bed;
+  CacheOptions options;
+  options.path = bed.dir.path() / "cache";
+  options.max_blocks = 8;
+  options.max_bytes = 100 * 1024;
+  const auto a = pattern(40 * 1024, 51);
+  const auto b = pattern(40 * 1024, 52);
+  const auto c = pattern(50 * 1024, 53);
+  {
+    PersistentBlockCache cache(options, bed.key, bed.services());
+    ASSERT_TRUE(cache.put(object_id(a), a));
+    ASSERT_TRUE(cache.put(object_id(b), b));
+    EXPECT_EQ(cache.bytes(), a.size() + b.size());
+    ASSERT_TRUE(cache.put(object_id(c), c));
+    EXPECT_FALSE(cache.has(object_id(a)));
+    EXPECT_EQ(cache.bytes(), b.size() + c.size());
+    EXPECT_EQ(cache.stats().evictions, 1u);
+
+    const auto whole = pattern(101 * 1024, 54);
+    EXPECT_FALSE(cache.put(object_id(whole), whole));
+    EXPECT_EQ(cache.blocks(), 2u);
+    // Kept once, counted once.
+    ASSERT_TRUE(cache.put(object_id(c), c));
+    EXPECT_EQ(cache.bytes(), b.size() + c.size());
+    ASSERT_TRUE(cache.remove(object_id(b)));
+    EXPECT_EQ(cache.bytes(), c.size());
+    ASSERT_TRUE(cache.put(object_id(b), b));
+  }
+  PersistentBlockCache reopened(options, bed.key, bed.services());
+  EXPECT_EQ(reopened.bytes(), b.size() + c.size());
+  options.max_bytes = 60 * 1024;
+  reopened.reconfigure(options);
+  EXPECT_EQ(reopened.blocks(), 1u);
+  EXPECT_LE(reopened.bytes(), options.max_bytes);
+}
+
 // Macha (tests/test_storage_metadata.cpp): test_storage_pool_and_persistent_cache,
 // its cache half. Least recently used out; reopened with what it held;
 // disabled and enabled live. The seed's place is offered while the cache is
