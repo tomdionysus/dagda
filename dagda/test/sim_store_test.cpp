@@ -450,6 +450,9 @@ TEST(SimStore, TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff) {
   faults.max_delay_ms = 20;
   faults.in_order = true;
   SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A deployed node's, past the bound: the fixture's 2 s would have node 2 dead, and asked nothing,
+  // before its silence cost more than the first space.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(30); };
   test::SimStoreOptions options;
   options.maintenance = true;
   test::SimStore stores(nodes, options);
@@ -465,8 +468,13 @@ TEST(SimStore, TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff) {
     ASSERT_TRUE(put_key(world, stores, 1, space, "one"));
   }
   test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
+  // A partition only adds to what is cut: the first is healed, in the same moment of the world.
+  nodes.network().heal();
   nodes.network().partition({{0, 1}, {2}});
   EXPECT_TRUE(agree_by_maintenance(world, stores, spaces)) << "not within 15 s of the world, node 2 still cut off";
+  const auto met = nodes.node(0).context().nodes().active();
+  EXPECT_TRUE(std::any_of(met.begin(), met.end(), [&](const auto& record) { return record.id == nodes.id(1); })) << "nodes 0 and 1 never met";
+  EXPECT_TRUE(std::any_of(met.begin(), met.end(), [&](const auto& record) { return record.id == nodes.id(2); })) << "node 2 was dead, so nobody asked it";
   nodes.network().heal();
 }
 
