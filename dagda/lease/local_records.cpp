@@ -49,9 +49,9 @@ void LocalLeaseRecords::join(const std::string& scope, const std::string& name, 
       } else {
         joined.standing = before;
       }
-    } else if (!entry && held.table.size() >= LeaseSpace::max_leases) {
+    } else if (!entry && !LeaseSpace::has_room(held.table, name)) {
       joined.standing = before;
-      joined.failure = "this node holds " + std::to_string(held.table.size()) + " leases, the most it takes a new name at";
+      joined.failure = "this node holds " + std::to_string(held.table.size()) + " leases and has no room for a new name";
     } else if (entry && entry->lease->epoch >= proposed.epoch) {
       joined.standing = before;
     } else {

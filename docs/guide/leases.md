@@ -15,7 +15,7 @@ recognised and refused.
 A lease (`dagda::lease::Lease`) is three fields:
 
 - `holder`: the node id that holds it;
-- `epoch`: from 1, raised by one at every takeover;
+- `epoch`: from 1, higher at every grant of the name;
 - `since_unix_ms`: when the holder claimed it, on the holder's wall clock.
 
 Leases are named within a *scope*. A scope is usually one hosted system, or one part of it, and
@@ -41,17 +41,38 @@ under the *lease order*:
 2. within an epoch, the earlier claim (`since_unix_ms`);
 3. then the lower node id.
 
-This is a strict order on distinct leases, and the merge of two records (`lease::merge`) is
-commutative, associative and idempotent. Each record carries its own place in the order, so the
-merge of two heads of the lease space depends only on those two heads (per name, the record that
-wins), and not on the node doing the merge, its clock, or the order in which the heads arrive.
-Every node that folds the same pair makes the same commit, and every node that has seen the same
-claims reads the same holder.
+A record stands only while its lease is held: a release takes it out, so the space's size follows the
+leases held and not the names ever used. That leaves a missing record to explain, and the heads explain
+it. Each head carries a clock of the commits it has seen, and each record the commit that granted it.
+When one side of a fold has a record the other lacks, it is dropped only if the other side's clock
+covers that grant: that side saw the lease and let it go. Otherwise that side has not seen it yet, and
+it is kept. Where both sides hold the name by different grants, each is judged so, and of two that
+survive the lease order's is kept.
+
+Released names are forgotten, but their epochs are not used again: the head keeps an *epoch floor*, the
+highest epoch any release ended at, and a name with no record is next granted past it. Epochs so rise by
+more than one at times, and `read` gives a released name as released at the floor.
+
+The fold of two heads depends only on those two heads, and not on the node doing it, its clock, or
+which is given first, so every node that folds the same pair makes the same commit.
 
 A lease space is not a register space, and that is on purpose. Registers are ordered by
 (stamp, node id), so the later write wins. Under that order a concurrent claim at a lower epoch
 with a later stamp would win, and a stale holder would stand again. Under the lease order an epoch
 never goes back, and the fence depends on that.
+
+## How many leases there may be
+
+There is no limit on how many names are used over time. What is limited is how many leases are held at
+once, in the whole cluster: a *new* name is refused when the space holds 65,536 leases, or when their
+records would pass 16 MiB, counting 96 bytes for each and its scope and name. With scope and name
+together at 30 bytes that is the count; at the longest, 4,096 bytes, it is about 4,000 leases. The
+`acquire` answers `failed` and says so in `why`. Leases held can still be released and taken over, and a
+release makes room at once. So release a lease when its work has ended for good.
+
+The limit in bytes is there because every head carries all the leases held, in one message of at most
+128 MiB. The two sides of a split can each fill their own, and the fold holds both: up to seven full
+sides still fit.
 
 ## Taking a lease
 
@@ -89,8 +110,8 @@ preferred node goes first. Rank 0, the default, does not wait.
 A lease has no expiry time and needs no renewal: it holds while its holder is a member of the
 cluster, as Dannan's roster says. Once the holder has been absent for the *absence window*
 (`LeaseOptions::absence`, set through `NodeOptions::leases`; ten minutes by default, so a restart
-or a brief drop does not move the work), another member's `acquire` takes it, at the old epoch
-plus one. When the old holder comes back it reads the higher epoch, its `standing()` no longer
+or a brief drop does not move the work), another member's `acquire` takes it, at a
+higher epoch. When the old holder comes back it reads the higher epoch, its `standing()` no longer
 holds, and its own `acquire` answers `held_elsewhere`.
 
 Two nodes can each take a free lease on their own view before either has seen the other's
@@ -154,14 +175,11 @@ of a client's connection rather than a node's absence (Lir's client ids and will
 2026-12-01).
 
 - **Release.** `Context::Leases::release(scope, name, mine)` lets a holder go when its work ends:
-  it writes no holder (the zero node id) at the epoch after its own, so the next `acquire` on any
-  node takes the lease at once, one epoch further on. It is refused, and writes nothing, unless
-  `mine` still stands. A release is an ordinary record in the lease order, not a tombstone: the
-  head-backed records refuse to commit a proposal that does not account for another holder's
-  lease at its epoch or above, and when a stale holder's release and a takeover at the same epoch
-  are both committed before either is seen, the lease order keeps one and the other's writer
-  learns it lost. At worst nobody holds the lease until the next `acquire`; never two at once.
-- **Take-over.** `Context::Leases::take_over(scope, name)` takes the lease at epoch + 1 whoever
+  it takes the lease's record out and raises the epoch floor past its epoch, so the next `acquire` on
+  any node takes the lease at once, at a higher epoch. It is refused, and writes nothing, unless `mine`
+  still stands. When a stale holder's release and a takeover are both committed before either is seen,
+  the takeover stands: the release ends the claim it was made of and no other.
+- **Take-over.** `Context::Leases::take_over(scope, name)` takes the lease at a higher epoch whoever
   holds it, present or not, on the caller's word that the holder's work has ended: for example,
   after its call to the old holder ended the old connection. The old holder's `standing()` turns
   false and the fence refuses its epoch, exactly as after a takeover on absence.

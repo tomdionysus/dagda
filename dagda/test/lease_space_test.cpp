@@ -376,6 +376,36 @@ TEST(LeaseSpace, AFullTableRefusesANewNameAndNothingElse) {
   EXPECT_TRUE(bench.join(a, "new", {author(1), 1, 100}));
 }
 
+// The longest names fill the table by their bytes long before its count: the head that carries them
+// must stay a message that can be sent, a split's sides folded together included.
+TEST(LeaseSpace, TheLongestNamesFillATableByItsBytes) {
+  Bench bench;
+  auto a = bench.node(1);
+  const auto long_name = [](size_t i) {
+    auto name = std::to_string(i);
+    name.resize(max_lease_name, 'x');
+    return name;
+  };
+  LeaseTable::Map records;
+  const auto fit = LeaseSpace::max_table_bytes / (LeaseSpace::entry_bytes + max_lease_name);
+  for (size_t i = 0; i < fit; ++i) {
+    const auto name = long_name(i);
+    records.emplace(name, LeaseEntry{name, Lease{author(1), 1, 100}, 0, Dot{author(1), 1}, 1});
+  }
+  LeaseHead full;
+  full.floor = 1;
+  full.clock[author(1)] = 1;
+  full.table = LeaseTable(std::move(records));
+  ASSERT_LT(full.table.size(), LeaseSpace::max_leases);
+  Bench::set(a, std::move(full));
+  EXPECT_THROW(bench.join(a, long_name(fit), {author(1), 1, 100}), LeaseTableFull);
+  // Seven sides as full as this one, against the 128 MiB a message may be.
+  EXPECT_LT(LeaseSpace::codec()->encode_full(a.state).size() * 7, size_t{128} << 20);
+  EXPECT_TRUE(bench.join(a, long_name(0), {author(2), 2, 100}));
+  EXPECT_TRUE(bench.join(a, long_name(0), release_at(3)));
+  EXPECT_TRUE(bench.join(a, long_name(fit), {author(1), 1, 100}));
+}
+
 // Two sides of a split that each hold fewer leases than the bound still fold into one head: a
 // bound that fails the fold leaves the space with no way to converge (law 4).
 TEST(LeaseSpace, TwoTablesUnderTheBoundFoldWhateverTheirSum) {
