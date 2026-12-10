@@ -1,7 +1,8 @@
 # Lease records that end: the design
 
 State (2026-12-10): the coordinator accepts the approach and raised four points ("Review" below); the fold, the commit
-rules and the tests may be written, the stored form not merged until points 1 to 3 are settled. Code not started. Two
+rules and the tests may be written, the stored form not merged until points 1 to 3 are settled. The code is being
+written on this branch, tests with it. Two
 tests of the fault are written, built and seen failing on 0.8.4's library (Release, Dannan 0.14.1; the other six of `LeaseSpace` pass). The maintainer's ruling
 behind it: state that only grows under a hard limit is a fault, Dagda fixes its own, and no other project changes its
 code for it.
@@ -80,8 +81,11 @@ within 6 folds. It is a model, not the code: the C++ tests are still to be writt
 
 **One gap left.** After a split a holder can survive a fold at an epoch below one its name was used at on the other side,
 where that lease was released before the heal (3,496 of 153,278 folds, clocks in step). A receiver that saw the higher epoch
-refuses the holder, though its lease stands. Proposed: the fold marks the record with the other side's floor, kept as a
-maximum and never shown as its epoch; the holder's next acquire then grants itself an epoch past the mark and clears it.
+refuses the holder, though its lease stands. Decided: the fold marks the record with the other side's floor, kept as a
+maximum and never shown as its epoch; the holder's next acquire then grants itself an epoch past the mark, which clears it.
+It marks only a record the other side never saw, where that side holds none of the name and its floor is at or past the
+record's epoch. A record of the name still held there bounds that side's history of it. A mark may be needless, when the
+floor rose for another name: it costs one commit, and the holder's older epoch still stands.
 
 ### Why not the floor alone
 
@@ -96,13 +100,19 @@ together; the changelog and the upgrade page say so. A new node reads both:
 
 - A head read in the old form is kept as it was read, releases included, and is written back in the old form, because
   Dagda replays its journal by hash and a converted head would not match. Every commit and every fold writes the new form.
-- A record from the old form has no dot. The first new commit over it gives it that commit's dot, and drops its releases
-  into the epoch floor. A fold judges one with no dot by the floor: gone at or below the other side's, kept above it.
+- A record from the old form has no dot, and keeps none until its lease is next granted. Giving it the dot of the first
+  new commit over it was wrong: two nodes would each do that, one lease would have two dots, and a release on one side
+  would be undone at the fold, since its clock does not cover the other's dot. The first new commit and every fold drop
+  the old releases into the epoch floor.
+- A fold judges a record with no dot by the floor: the same lease on both sides is kept; held on one side only, it is gone
+  at or below the other side's floor (or its release of that name) and kept above it.
 - The cost, during the upgrade only: a lease taken by an old node just before, on a side that has not folded, can be
   lost to the floor. Its holder's `standing()` turns false, and the next epoch is higher.
 
 ## Open
 
+- A node with no heads keeps its leases in memory (`LocalLeaseRecords`), with the same fault: a released name is kept, and
+  a restart begins again at epoch 1. It takes the same rules: a release removes the record, one floor, the clock's term.
 - Folding three heads in different orders can differ for a moment: a fold keeps one record for a name, so a loser it
   discarded may survive in another order. The results have equal clocks and must fold to one head (in the model they
   always did); to be tested over every order.
