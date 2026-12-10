@@ -1,4 +1,4 @@
-//
+///
 // Dagda - The Distributed Object Store
 //
 // Copyright (C) 2026 Tom Cully <mail@tomcully.com>
@@ -76,7 +76,9 @@ class DurableStore final : public dannan::agree::AcceptorStore {
  public:
   /// The owner's summary of a value and how a delta is applied: MemoryStore's, with its defaults.
   using Codec = dannan::agree::MemoryStore::Codec;
+  /// One of the agreement's slots.
   using Slot = dannan::agree::Slot;
+  /// One register's name within a slot.
   using Name = dannan::agree::Name;
 
   /// What the store is made with; the references and executors outlive it.
@@ -112,7 +114,9 @@ class DurableStore final : public dannan::agree::AcceptorStore {
   void load(Slot slot, std::span<const Name> names, bool every, bool values, std::function<void(dannan::agree::Held)> done) override;
   /// The space's floor only rises: the higher of the one held and the one given.
   void keep(Slot slot, const dannan::agree::Held& held, std::function<void(Kept)> done) override;
+  /// Whether the store may vote: it has caught up, now or before a restart, and has not failed.
   bool ready() const override;
+  /// Every slot held, each with its state, for recovery and for a caller that lists them.
   void records(std::function<void(std::vector<std::pair<Slot, dannan::agree::SlotState>>)> done) override;
   /// The store may vote from now on, and after a restart.
   void caught_up() override;

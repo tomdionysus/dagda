@@ -98,195 +98,219 @@ inline constexpr uint32_t max_offer_batch = 4096;
 inline constexpr uint32_t max_fetch_batch = max_offer_batch;
 
 // Registers every store type's wire rules (not their handlers) on `routes`.
-// Before the node starts: Dannan refuses registration after. Throws as
-// Routes::add does.
+/// Before the node starts: Dannan refuses registration after. Throws as
+/// Routes::add does.
 DAGDA_EXPORT void register_types(dannan::Routes& routes);
 
-// have_object, get_object, get_control_object, delete_object: the id.
+/// have_object, get_object, get_control_object, delete_object: the id.
 DAGDA_EXPORT Bytes encode_id(const ObjectId& id);
 DAGDA_EXPORT ObjectId decode_id(std::span<const uint8_t> payload);
 
-// Who a write or a claim is for and under what prefix (dannan/contract/
-// scope.h), as put_object, put_object_deferred and retain_objects carry it
-// to the storing replicas (the maintainer, 2026-11-04 evening): appended after
-// protocol 23's fields, whose bytes stay, as u8 kind, the id as a string,
-// the prefix as a string. A payload without it is the sending node's own
-// write under the domain's name, which is what every protocol 23 payload
-// was.
+/// Who a write or a claim is for and under what prefix (dannan/contract/
+/// scope.h), as put_object, put_object_deferred and retain_objects carry it
+/// to the storing replicas (the maintainer, 2026-11-04 evening): appended after
+/// protocol 23's fields, whose bytes stay, as u8 kind, the id as a string,
+/// the prefix as a string. A payload without it is the sending node's own
+/// write under the domain's name, which is what every protocol 23 payload
+/// was.
 struct DAGDA_EXPORT WritePrincipal {
+  /// Who it is for.
   dannan::contract::Principal principal;
+  /// Under what prefix.
   std::string prefix;
+  /// Equal when both are.
   bool operator==(const WritePrincipal&) const = default;
 };
 DAGDA_EXPORT void encode_principal(dannan::net::Writer& writer, const WritePrincipal& principal);
-// Throws dannan::net::DecodeError for a kind out of range.
+/// Throws dannan::net::DecodeError for a kind out of range.
 DAGDA_EXPORT WritePrincipal decode_principal(dannan::net::Reader& reader);
 
-// put_object, put_object_deferred, put_control_object, object_reply,
-// control_object_reply: the id, then the bytes as a blob; for the two puts,
-// the principal when given.
+/// put_object, put_object_deferred, put_control_object, object_reply,
+/// control_object_reply: the id, then the bytes as a blob; for the two puts,
+/// the principal when given.
 struct DAGDA_EXPORT ObjectPayload {
+  /// The object.
   ObjectId id{};
+  /// Its bytes.
   Bytes data;
+  /// Who it is written for, when the sender named one.
   std::optional<WritePrincipal> principal;
 };
-// The most encode_object adds to an object's bytes: the id, the length, and a principal
-// of the longest id and prefix decode_principal takes. A buffer this much larger than the
-// object is never grown.
+/// The most encode_object adds to an object's bytes: the id, the length, and a principal
+/// of the longest id and prefix decode_principal takes. A buffer this much larger than the
+/// object is never grown.
 inline constexpr size_t object_overhead = 32 + 4 + 1 + (4 + 4096) + (4 + 4096);
-// Written into `into` (its bytes replaced, its capacity kept): a buffer taken from the node's
-// transfer pool (Context::buffers), which Dannan gives back once the message is written.
-DAGDA_EXPORT Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal = std::nullopt,
-                                 Bytes into = {});
-// Throws dannan::net::DecodeError past max_object_bytes.
+/// Written into `into` (its bytes replaced, its capacity kept): a buffer taken from the node's
+/// transfer pool (Context::buffers), which Dannan gives back once the message is written.
+DAGDA_EXPORT Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal = std::nullopt, Bytes into = {});
+/// Throws dannan::net::DecodeError past max_object_bytes.
 DAGDA_EXPORT ObjectPayload decode_object(std::span<const uint8_t> payload);
-// The same, the bytes borrowed from `payload` rather than copied: an extent received is
-// stored from the message that carried it, never from a second buffer of its size.
+/// The same, the bytes borrowed from `payload` rather than copied: an extent received is
+/// stored from the message that carried it, never from a second buffer of its size.
 struct DAGDA_EXPORT ObjectView {
+  /// The object.
   ObjectId id{};
+  /// Its bytes, in the payload decoded.
   std::span<const uint8_t> data;
+  /// Who it is written for, when the sender named one.
   std::optional<WritePrincipal> principal;
 };
 DAGDA_EXPORT ObjectView decode_object_view(std::span<const uint8_t> payload);
-// object_reply laid out for its bytes to be read straight into it: `payload` is
-// made the id and the length with room for `size` bytes, and the room is
-// returned for the caller to fill. Filled, it is encode_object(id, data).
+/// object_reply laid out for its bytes to be read straight into it: `payload` is
+/// made the id and the length with room for `size` bytes, and the room is
+/// returned for the caller to fill. Filled, it is encode_object(id, data).
 DAGDA_EXPORT std::span<uint8_t> object_room(Bytes& payload, const ObjectId& id, uint64_t size);
 
-// bool_reply: one byte, 0 or 1.
+/// bool_reply: one byte, 0 or 1.
 DAGDA_EXPORT Bytes encode_bool(bool value);
 DAGDA_EXPORT bool decode_bool(std::span<const uint8_t> payload);
 
-// have_objects, have_control_objects: u32 count, then the ids. Throws
-// dannan::net::DecodeError for none or more than `maximum`.
+/// have_objects, have_control_objects: u32 count, then the ids. Throws
+/// dannan::net::DecodeError for none or more than `maximum`.
 DAGDA_EXPORT Bytes encode_ids(std::span<const ObjectId> ids);
 DAGDA_EXPORT std::vector<ObjectId> decode_ids(std::span<const uint8_t> payload, uint32_t maximum = max_presence_batch);
 
-// have_objects_reply, have_control_objects_reply: u32 count, then a byte
-// each. Throws dannan::net::DecodeError unless it answers `expected` ids.
+/// have_objects_reply, have_control_objects_reply: u32 count, then a byte
+/// each. Throws dannan::net::DecodeError unless it answers `expected` ids.
 DAGDA_EXPORT Bytes encode_presence(const std::vector<bool>& present);
 DAGDA_EXPORT std::vector<bool> decode_presence(std::span<const uint8_t> payload, size_t expected);
 
-// have_valid_objects_reply: u32 count, then a byte each: 1 held and read
-// back intact, 0 not held, 2 cannot say now. Any other byte reads as
-// cannot say, as Macha reads it. Throws dannan::net::DecodeError unless it
-// answers `expected` ids. The request is encode_ids, at most max_valid_batch.
+/// have_valid_objects_reply: u32 count, then a byte each: 1 held and read
+/// back intact, 0 not held, 2 cannot say now. Any other byte reads as
+/// cannot say, as Macha reads it. Throws dannan::net::DecodeError unless it
+/// answers `expected` ids. The request is encode_ids, at most max_valid_batch.
 enum class Validity : uint8_t { absent = 0, intact = 1, cannot_say = 2 };
 DAGDA_EXPORT Bytes encode_validity(const std::vector<Validity>& answers);
 DAGDA_EXPORT std::vector<Validity> decode_validity(std::span<const uint8_t> payload, size_t expected);
 
-// put_object_deferred's reply: the ticket. durability_covered's request is
-// the same bytes.
+/// put_object_deferred's reply: the ticket. durability_covered's request is
+/// the same bytes.
 DAGDA_EXPORT Bytes encode_ticket(const DurabilityTicket& ticket);
 DAGDA_EXPORT DurabilityTicket decode_ticket(std::span<const uint8_t> payload);
 
-// object_durability_barrier: the ticket, then, to ask again after the
-// peer's process changed, u32 count and the ids (at most max_barrier_probe).
+/// object_durability_barrier: the ticket, then, to ask again after the
+/// peer's process changed, u32 count and the ids (at most max_barrier_probe).
 struct DAGDA_EXPORT BarrierRequest {
+  /// What the barrier is to cover.
   DurabilityTicket ticket;
+  /// The objects to look for afresh; empty for a first ask.
   std::vector<ObjectId> probe;
 };
 DAGDA_EXPORT Bytes encode_barrier(const BarrierRequest& request);
 DAGDA_EXPORT BarrierRequest decode_barrier(std::span<const uint8_t> payload);
 
-// The reply to a probe: the peer's current epoch, u32 count, then each id it
-// holds with its fresh domain, generation and backend instance.
+/// The reply to a probe: the peer's current epoch, u32 count, then each id it
+/// holds with its fresh domain, generation and backend instance.
 struct DAGDA_EXPORT BarrierProbeAnswer {
+  /// The peer's process, new at each start.
   dannan::identity::NodeId epoch;
+  /// The objects it holds, each with a ticket of now.
   std::vector<std::pair<ObjectId, DurabilityTicket>> present;
 };
 DAGDA_EXPORT Bytes encode_probe_answer(const BarrierProbeAnswer& answer);
-// Each ticket carries the answer's epoch.
+/// Each ticket carries the answer's epoch.
 DAGDA_EXPORT BarrierProbeAnswer decode_probe_answer(std::span<const uint8_t> payload);
 
-// retain_objects: u8 class, the dot's origin (16) and sequence (u64), u32
-// count, then the ids; then the principal when given.
+/// retain_objects: u8 class, the dot's origin (16) and sequence (u64), u32
+/// count, then the ids; then the principal when given.
 struct DAGDA_EXPORT RetainRequest {
+  /// DATA or CONTROL.
   contract::RetentionClass object_class = contract::RetentionClass::data;
+  /// The claim's dot, one for them all.
   contract::RetentionDot dot;
+  /// The objects claimed.
   std::vector<ObjectId> ids;
+  /// Who they are claimed for, when the sender named one.
   std::optional<WritePrincipal> principal;
 };
 DAGDA_EXPORT Bytes encode_retain(const RetainRequest& request);
-// Throws dannan::net::DecodeError for a class out of range, or no ids or
-// more than max_retain_batch.
+/// Throws dannan::net::DecodeError for a class out of range, or no ids or
+/// more than max_retain_batch.
 DAGDA_EXPORT RetainRequest decode_retain(std::span<const uint8_t> payload);
 
-// remove_objects: u32 n, then (node 16, u64 sequence) x n, the caller's
-// observed clock as the claims' release frame carries it; u32 count and the
-// ids; the writer (always present).
+/// remove_objects: u32 n, then (node 16, u64 sequence) x n, the caller's
+/// observed clock as the claims' release frame carries it; u32 count and the
+/// ids; the writer (always present).
 struct DAGDA_EXPORT RemoveRequest {
+  /// The claims the caller has seen, which are those removed.
   contract::RetentionClock observed;
+  /// The objects.
   std::vector<ObjectId> ids;
+  /// Who asks.
   WritePrincipal writer;
 };
 DAGDA_EXPORT Bytes encode_remove(const RemoveRequest& request);
-// Throws dannan::net::DecodeError for a clock entry with no node or
-// sequence, a repeated node, no ids or more than max_remove_batch.
+/// Throws dannan::net::DecodeError for a clock entry with no node or
+/// sequence, a repeated node, no ids or more than max_remove_batch.
 DAGDA_EXPORT RemoveRequest decode_remove(std::span<const uint8_t> payload);
 
-// remove_objects_reply: u8 refused; refused, u64 scope generation and the
-// reason as a string; otherwise u32 count, then per object the id, u8 state
-// (RemoveState), u16 n and the remaining claims (origin 16, u64 sequence) x n.
+/// remove_objects_reply: u8 refused; refused, u64 scope generation and the
+/// reason as a string; otherwise u32 count, then per object the id, u8 state
+/// (RemoveState), u16 n and the remaining claims (origin 16, u64 sequence) x n.
 DAGDA_EXPORT Bytes encode_removal(const ReplicaRemoval& removal);
-// Throws dannan::net::DecodeError for a state out of range or past the
-// bounds.
+/// Throws dannan::net::DecodeError for a state out of range or past the
+/// bounds.
 DAGDA_EXPORT ReplicaRemoval decode_removal(std::span<const uint8_t> payload);
 
-// offer_objects: encode_ids, at most max_offer_batch. offer_objects_reply: u32
-// count, then a byte each: what the receiver says of the copy offered.
+/// offer_objects: encode_ids, at most max_offer_batch. offer_objects_reply: u32
+/// count, then a byte each: what the receiver says of the copy offered.
 enum class OfferAnswer : uint8_t {
-  // Send it: the receiver has said it wants it from this sender, and will not
-  // fetch it meanwhile.
+  /// Send it: the receiver has said it wants it from this sender, and will not
+  /// fetch it meanwhile.
   wanted = 0,
-  // It holds a copy already: the sender counts it a keeper.
+  /// It holds a copy already: the sender counts it a keeper.
   held = 1,
-  // Its own repair is fetching it, or another sender has been told it is
-  // wanted: nothing is sent, and the sender asks again later.
+  /// Its own repair is fetching it, or another sender has been told it is
+  /// wanted: nothing is sent, and the sender asks again later.
   fetching = 2,
-  // It could not store it: no disk online, or no room for an extent.
+  /// It could not store it: no disk online, or no room for an extent.
   no_room = 3,
 };
 DAGDA_EXPORT Bytes encode_offer_answers(const std::vector<OfferAnswer>& answers);
-// Throws dannan::net::DecodeError unless it answers `expected` ids, each with
-// one of the four answers.
+/// Throws dannan::net::DecodeError unless it answers `expected` ids, each with
+/// one of the four answers.
 DAGDA_EXPORT std::vector<OfferAnswer> decode_offer_answers(std::span<const uint8_t> payload, size_t expected);
 
-// get_objects: encode_ids, at most max_fetch_batch. get_objects_reply: u32 count, then
-// for each id asked, in order, a byte saying what became of it and, for one sent, its
-// bytes as a blob. The holder sends in order until the next would take the reply past
-// an extent, and always sends the first it holds.
+/// get_objects: encode_ids, at most max_fetch_batch. get_objects_reply: u32 count, then
+/// for each id asked, in order, a byte saying what became of it and, for one sent, its
+/// bytes as a blob. The holder sends in order until the next would take the reply past
+/// an extent, and always sends the first it holds.
 enum class Fetched : uint8_t {
   sent = 0,
-  // Not held, with every disk online: this holder will not have it.
+  /// Not held, with every disk online: this holder will not have it.
   absent = 1,
-  // Not on the disks online, or not readable now: ask again later.
+  /// Not on the disks online, or not readable now: ask again later.
   unavailable = 2,
-  // Past the reply's extent: ask again.
+  /// Past the reply's extent: ask again.
   left = 3,
 };
+/// One id's part of the reply.
 struct DAGDA_EXPORT FetchedObject {
+  /// What became of it.
   Fetched as = Fetched::left;
+  /// Its bytes when sent; otherwise empty.
   Bytes data;
 };
 DAGDA_EXPORT Bytes encode_fetched(const std::vector<FetchedObject>& objects);
-// The same reply built in place, each object read straight into it: the count
-// first, then per id asked either fetched_answer for one not sent or
-// fetched_room for one sent. fetched_room cuts `payload` back to `mark` (its
-// size before this object), writes the sent byte and the length with room for
-// `size` bytes, and returns the room for the caller to fill; asked again for
-// the same object it starts again from `mark`. Built in order, it is
-// encode_fetched's bytes.
+/// The same reply built in place, each object read straight into it: the count
+/// first, then per id asked either fetched_answer for one not sent or
+/// fetched_room for one sent. fetched_room cuts `payload` back to `mark` (its
+/// size before this object), writes the sent byte and the length with room for
+/// `size` bytes, and returns the room for the caller to fill; asked again for
+/// the same object it starts again from `mark`. Built in order, it is
+/// encode_fetched's bytes.
 DAGDA_EXPORT void fetched_count(Bytes& payload, uint32_t count);
 DAGDA_EXPORT void fetched_answer(Bytes& payload, Fetched as);
 DAGDA_EXPORT std::span<uint8_t> fetched_room(Bytes& payload, size_t mark, uint64_t size);
-// Throws dannan::net::DecodeError unless it answers `expected` ids, each with one of
-// the four answers, none past max_object_bytes, and only a sent one with bytes.
+/// Throws dannan::net::DecodeError unless it answers `expected` ids, each with one of
+/// the four answers, none past max_object_bytes, and only a sent one with bytes.
 DAGDA_EXPORT std::vector<FetchedObject> decode_fetched(std::span<const uint8_t> payload, size_t expected);
-// The same, each object's bytes borrowed from `payload` rather than copied: a
-// fetch of an extent is stored from the reply that carried it.
+/// The same, each object's bytes borrowed from `payload` rather than copied: a
+/// fetch of an extent is stored from the reply that carried it.
 struct DAGDA_EXPORT FetchedView {
+  /// What became of it.
   Fetched as = Fetched::left;
+  /// Its bytes when sent, in the payload decoded; otherwise empty.
   std::span<const uint8_t> data;
 };
 DAGDA_EXPORT std::vector<FetchedView> decode_fetched_view(std::span<const uint8_t> payload, size_t expected);
