@@ -23,7 +23,8 @@ a name is one lease within it. Every record lives in one head space, `lease`, wh
 opens when it starts, keyed by the scope and the name. A record kept in a head space is
 replicated to every node that holds the space, so it is cluster-wide, and it survives a restart.
 A node opened with `NodeOptions::heads` off keeps its lease records in its own memory instead: no
-other node sees them and a restart forgets them.
+other node sees them and a restart forgets them. Its epochs start again at 1 after a restart, so they
+fence only a receiver in the same process, which forgets with it: never pass one to another process.
 
 Why one space that every node holds, rather than one per scope opened when first used: a space is
 held only by the nodes that open it. With a space per scope, a node that had never used a scope

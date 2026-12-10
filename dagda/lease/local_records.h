@@ -26,6 +26,9 @@ namespace dagda::lease {
 // not survive a restart. A join is applied at once and its completion posted.
 // A release takes the record out and raises the scope's epoch floor, as in a
 // lease space, and the same bound refuses a new name.
+// Epochs start again at 1 after a restart, so an epoch from here fences only a
+// receiver in this process, which forgets with it. A receiver outside it would
+// refuse the first holders after a restart, or take one for an older one.
 // Thread-safe; nothing waits.
 class LocalLeaseRecords final : public LeaseRecords {
  public:
