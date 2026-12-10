@@ -2521,7 +2521,7 @@ void DistributedStore::prompt_replication_loop(std::stop_token stop) {
       {
         std::optional<DataAdmission> admitted;
         if (_options.prompt_read_admission) {
-          admitted = admit_data(FrameType::speculative, _options.extent_size, no_caller_deadline);
+          admitted = admit_data(FrameType::speculative, read_bytes(*id), no_caller_deadline);
           if (!admitted) throw std::runtime_error("DATA resource admission busy or stopping");
         }
         data = read_local(_data, _context.buffers(), *id);
@@ -2620,11 +2620,12 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   std::shared_ptr<ObjectBuffer> local;
   std::optional<dannan::sched::RetainedMemoryLedger::Lease> local_memory;
   {
-    const auto admitted = admit_data(options.frame, _options.extent_size, wait(), options.cancelled.get());
+    const auto bytes = read_bytes(id);
+    const auto admitted = admit_data(options.frame, bytes, wait(), options.cancelled.get());
     if (!admitted) return {};
     // The reader's class of memory, held by the buffer until its last reader lets
     // it go (Macha's ds:1749-1753 at f0597a4).
-    local_memory = read_memory(options, own_deadline, until);
+    local_memory = read_memory(options, bytes, own_deadline, until);
     if (!local_memory) return {};
     local = read_local(_data, _context.buffers(), id);
   }
@@ -2641,9 +2642,10 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   std::optional<Bytes> cached;
   std::optional<dannan::sched::RetainedMemoryLedger::Lease> cache_memory;
   {
-    const auto admitted = admit_data(options.frame, _options.extent_size, wait(), options.cancelled.get());
+    const auto bytes = std::max<uint64_t>(_options.extent_size, _cache.payload_size(id));
+    const auto admitted = admit_data(options.frame, bytes, wait(), options.cancelled.get());
     if (!admitted) return {};
-    cache_memory = read_memory(options, own_deadline, until);
+    cache_memory = read_memory(options, bytes, own_deadline, until);
     if (!cache_memory) return {};
     cached = _cache.get(id);
   }
@@ -2663,7 +2665,9 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   return result;
 }
 
-std::optional<dannan::sched::RetainedMemoryLedger::Lease> DistributedStore::read_memory(const ReadOptions& options, bool own_deadline,
+uint64_t DistributedStore::read_bytes(const ObjectId& id) const { return std::max<uint64_t>(_options.extent_size, _data.payload_size(id)); }
+
+std::optional<dannan::sched::RetainedMemoryLedger::Lease> DistributedStore::read_memory(const ReadOptions& options, uint64_t bytes, bool own_deadline,
                                                                                         dannan::contract::TimePoint until) {
   // The budget waits on the steady clock and only sees a cancel when woken, so the
   // wait is taken in slices, the flag read between them, as the arbiter polls it. A
@@ -2676,14 +2680,14 @@ std::optional<dannan::sched::RetainedMemoryLedger::Lease> DistributedStore::read
   const auto left = own_deadline ? std::chrono::ceil<std::chrono::milliseconds>(until - _time.now()) : _options.call_no_progress;
   const auto end = dannan::contract::Clock::now() + std::max(left, std::chrono::milliseconds::zero());
   auto& budget = _context.budget();
-  // An extent no class but control could ever hold is refused at once, not waited on.
-  if (const auto stats = budget.stats(); _options.extent_size > stats.capacity_bytes - stats.control_reserve_bytes) return std::nullopt;
+  // What no class but control could ever hold is refused at once, not waited on.
+  if (const auto stats = budget.stats(); bytes > stats.capacity_bytes - stats.control_reserve_bytes) return std::nullopt;
   while (true) {
     if (options.cancelled && options.cancelled->load(std::memory_order_relaxed)) return std::nullopt;
     const auto now = dannan::contract::Clock::now();
-    if (now >= end) return budget.reserve(work, object_payload_owner, _options.extent_size);
+    if (now >= end) return budget.reserve(work, object_payload_owner, bytes);
     const auto until_slice = std::min(end, now + slice);
-    if (auto lease = budget.acquire(work, object_payload_owner, _options.extent_size, until_slice)) return lease;
+    if (auto lease = budget.acquire(work, object_payload_owner, bytes, until_slice)) return lease;
     // Empty well inside its slice: the budget is stopping, which asking again does not
     // change. A timed wait may wake a little early; that is a slice, not a refusal.
     if (dannan::contract::Clock::now() < now + slice / 2 && until_slice > now + slice / 2) return std::nullopt;
@@ -3646,7 +3650,7 @@ std::map<ObjectId, bool> DistributedStore::valid_on(const NodeRecord& target, co
   std::map<ObjectId, bool> out;
   if (target.id == _self) {
     for (const auto& id : ids) {
-      const auto admitted = admit_data(FrameType::speculative, _options.extent_size, no_caller_deadline);
+      const auto admitted = admit_data(FrameType::speculative, read_bytes(id), no_caller_deadline);
       if (admitted) out[id] = _data.valid(id);
     }
     return out;
@@ -3710,7 +3714,7 @@ void DistributedStore::erase_all(const ObjectId& id) {
 bool DistributedStore::ensure_local(const ObjectId& id, bool foreground) {
   const auto frame = foreground ? FrameType::foreground : FrameType::speculative;
   {
-    const auto admitted = admit_data(frame, _options.extent_size, no_caller_deadline);
+    const auto admitted = admit_data(frame, read_bytes(id), no_caller_deadline);
     if (!admitted) return false;
     if (_data.valid(id)) return true;
   }
@@ -4367,7 +4371,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       if (wanted.empty()) continue;
       ObjectData read;
       {
-        const auto admitted = admit_data(FrameType::speculative, extent, no_caller_deadline);
+        const auto admitted = admit_data(FrameType::speculative, read_bytes(plan.id), no_caller_deadline);
         if (!admitted) {
           stop_all = true;
           planned = p;

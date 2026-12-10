@@ -3598,8 +3598,9 @@ TEST(StoreRepair, ARootQuestionWhileHoldingsSeedIsRefused) {
 }
 
 // S30: the serving side refuses in Macha's codes (storage_server.cpp at
-// 98b816d, :204-205, :236, :247, :395): a DATA object past the extent size is
-// 413 too_large; a put to a full store 507 storage_full; a delete of a claimed
+// 98b816d, :204-205, :236, :247, :395), but for one: a DATA object past this
+// node's extent, Macha's 413 too_large, is taken, since a peer may cut its
+// writes larger. A put to a full store 507 storage_full; a delete of a claimed
 // object 409 claimed, the object kept, and of an unclaimed one done; a get of
 // what is not held 404 with every backend online and 503 storage_unavailable
 // with one offline, since that one could hold it.
@@ -3621,10 +3622,8 @@ TEST(StoreRepair, TheServerRefusesInMachasCodes) {
   };
 
   const auto large = pattern(extent + 1, 81);
-  const auto too_large = call(b, message::put_object, message::encode_object(object_id(large), large));
-  ASSERT_TRUE(too_large.has_value());
-  EXPECT_EQ(*too_large, (std::pair<uint16_t, std::string>{413, "too_large"}));
-  EXPECT_FALSE(b.data().has(object_id(large)));
+  EXPECT_FALSE(call(b, message::put_object, message::encode_object(object_id(large), large)).has_value());
+  EXPECT_TRUE(b.data().has(object_id(large)));
 
   const auto kept = pattern(64 * 1024, 82);
   const auto loose = pattern(64 * 1024, 83);

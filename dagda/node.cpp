@@ -416,6 +416,7 @@ void Node::open() {
     startup_stage("cache");
     auto cache = _options.cache;
     cache.sealing = scheme;
+    cache.max_bytes = static_cast<uint64_t>(cache.max_blocks) * _options.store.extent_size;
     if (cache_disabled) cache.path.clear();
     _cache = std::make_unique<store::PersistentBlockCache>(cache, _options.key, services("dagda.cache"));
     _cache_max_blocks.store(_options.cache.max_blocks, std::memory_order_relaxed);
@@ -880,6 +881,7 @@ void Node::reconfigure(const NodeReload& reload) {
   _data->refresh();
   auto cache = reload.cache;
   cache.sealing = store::SealingScheme::v19(_options.domain.id);
+  cache.max_bytes = static_cast<uint64_t>(cache.max_blocks) * _options.store.extent_size;
   if (cache_refused) cache.path.clear();
   _cache->reconfigure(cache);
   // What has been let go, its lock with it.
@@ -1505,7 +1507,7 @@ void Node::publish_status() {
   put("cache.enabled", _cache->enabled());
   put("cache.blocks", u64(_cache->blocks()));
   put("cache.capacity_bytes", u64(_cache_max_blocks.load(std::memory_order_relaxed) * _options.store.extent_size));
-  put("cache.used_bytes", u64(_cache->blocks() * _options.store.extent_size));
+  put("cache.used_bytes", _cache->bytes());
   put("cache.hits", u64(cache.hits));
   put("cache.misses", u64(cache.misses));
   put("cache.evictions", u64(cache.evictions));

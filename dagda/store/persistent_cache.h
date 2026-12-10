@@ -29,6 +29,9 @@ namespace dagda::store {
 struct CacheOptions {
   std::filesystem::path path{};
   size_t max_blocks = 0;
+  // The bytes it may hold besides; zero is no bound in bytes. A node sets max_blocks of
+  // its own extents, whatever is here, since a peer's objects may be larger.
+  uint64_t max_bytes = 0;
   // Whether a head owner may keep its recovery seed beside the cache
   // (Macha's prefer_metadata).
   bool seed = true;
@@ -41,14 +44,14 @@ struct CacheOptions {
 // deliberately outside placement and replica accounting: losing the cache
 // never reduces durability. An ephemeral LocalStore of loose objects: no
 // durability domain, no barriers, no accounting checkpoint; least recently
-// used out past max_blocks; a corrupt entry removed on read (crash matrix
+// used out past max_blocks or max_bytes; a corrupt entry removed on read (crash matrix
 // "Cache missing/corrupt": discard and rebuild).
 //
 // The seed. Macha keeps the last committed metadata record beside the cache
 // (`<cache>/metadata/current.meta`, persistent_cache.cpp:325-390) to recover a
 // head set from. Reading and writing that record is the heads step's
 // (requirement H25, step 4), so the cache keeps none of it: with_seed() is
-// where the seed attaches. The seed is not charged against max_blocks.
+// where the seed attaches. The seed is not charged against either.
 //
 // Thread-safe. Lock order: the writer lock, then the seed lock, then the
 // state lock. A read never waits on the writer lock or on another read.
@@ -67,19 +70,23 @@ class PersistentBlockCache {
   // never an error. Waits on the device.
   PersistentBlockCache(CacheOptions options, std::shared_ptr<const domain::StorageKey> key, LocalStore::Services services);
 
-  // Takes effect at once: a new path reopens, fewer blocks evicts, no path or
+  // Takes effect at once: a new path reopens, fewer blocks or bytes evicts, no path or
   // no blocks disables. Waits on the device.
   void reconfigure(CacheOptions options);
   bool enabled() const;
 
-  // Never fails: false if the cache is off or could not keep it. Makes room
-  // first; issues no durability barrier.
+  // Never fails: false if the cache is off or could not keep it, or the object is
+  // larger than the whole of max_bytes, which evicts nothing. Makes room first; issues no durability barrier.
   bool put(const ObjectId& id, std::span<const uint8_t> data);
   // A hit marks it used; a corrupt entry is removed and counted a miss.
   std::optional<Bytes> get(const ObjectId& id);
   bool has(const ObjectId& id) const;
   bool remove(const ObjectId& id);
   size_t blocks() const;
+  // The objects' bytes it holds.
+  uint64_t bytes() const;
+  // An object's bytes, from the index; zero when it is not held.
+  uint64_t payload_size(const ObjectId& id) const;
   // The blocks it may hold: zero when off.
   size_t max_blocks() const;
 
@@ -104,7 +111,17 @@ class PersistentBlockCache {
   void open_locked() DANNAN_REQUIRES(_state_mutex);
   void rebuild_lru_locked() DANNAN_REQUIRES(_state_mutex);
   void mark_used(const std::shared_ptr<LocalStore>&, const ObjectId&) DANNAN_EXCLUDES(_state_mutex);
-  void trim_to_limit(const std::shared_ptr<LocalStore>&, size_t) DANNAN_EXCLUDES(_state_mutex);
+  void trim_to_limit(const std::shared_ptr<LocalStore>&) DANNAN_EXCLUDES(_state_mutex);
+  struct Entry {
+    std::list<ObjectId>::iterator at;
+    uint64_t bytes = 0;
+  };
+  // Takes the least recently used out of the index, counted evicted, when `blocks` more
+  // holding `bytes` would be past either bound; nothing when they fit. The caller removes
+  // it from the store.
+  std::optional<ObjectId> evict_locked(size_t blocks, uint64_t bytes) DANNAN_REQUIRES(_state_mutex);
+  void forget_locked(const ObjectId& id) DANNAN_REQUIRES(_state_mutex);
+  void clear_locked() DANNAN_REQUIRES(_state_mutex);
 
   const std::shared_ptr<const domain::StorageKey> _key;
   const LocalStore::Services _services;
@@ -122,8 +139,9 @@ class PersistentBlockCache {
   uint64_t _opening DANNAN_GUARDED_BY(_state_mutex) = 0;
   std::shared_ptr<LocalStore> _store DANNAN_GUARDED_BY(_state_mutex);
   std::list<ObjectId> _lru DANNAN_GUARDED_BY(_state_mutex);
-  std::map<ObjectId, std::list<ObjectId>::iterator> _lru_index DANNAN_GUARDED_BY(_state_mutex);
+  std::map<ObjectId, Entry> _lru_index DANNAN_GUARDED_BY(_state_mutex);
   std::atomic<size_t> _block_count{0};
+  std::atomic<uint64_t> _byte_count{0};
   // Since process start; monotonic, never reset, so consumers diff two reads.
   std::atomic<uint64_t> _hits{0};
   std::atomic<uint64_t> _misses{0};

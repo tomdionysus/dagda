@@ -146,13 +146,16 @@ DataResourceArbiter::Lease DataResourceArbiter::admit_locked(FrameType frame, ui
   return Lease(*this, frame, bytes);
 }
 
+uint64_t DataResourceArbiter::class_capacity(FrameType frame) const noexcept {
+  return foreground(frame) ? _capacity_bytes : _capacity_bytes - _foreground_reserve_bytes;
+}
+
 std::optional<DataResourceArbiter::Lease> DataResourceArbiter::acquire(const DataWorkContext& work, uint64_t requested_bytes) {
   const auto frame = work.frame_type();
   if (work.work() == WorkClass::control) throw std::invalid_argument("control cannot acquire DATA resource credit");
   const auto bytes = charge(requested_bytes);
-  const auto class_capacity = foreground(frame) ? _capacity_bytes : _capacity_bytes - _foreground_reserve_bytes;
   // Larger than the whole class budget: never admissible, so not waited for.
-  if (bytes > class_capacity) return std::nullopt;
+  if (bytes > class_capacity(frame)) return std::nullopt;
   const auto work_class = dannan::sched::work_class(frame);
   std::string abandoned;
   {
@@ -205,8 +208,7 @@ std::optional<DataResourceArbiter::Lease> DataResourceArbiter::try_acquire(const
   const auto frame = work.frame_type();
   if (work.work() == WorkClass::control) throw std::invalid_argument("control cannot acquire DATA resource credit");
   const auto bytes = charge(requested_bytes);
-  const auto class_capacity = foreground(frame) ? _capacity_bytes : _capacity_bytes - _foreground_reserve_bytes;
-  if (bytes > class_capacity || work.cancelled() || work.expired(_time.now())) return std::nullopt;
+  if (bytes > class_capacity(frame) || work.cancelled() || work.expired(_time.now())) return std::nullopt;
   Lock lock(_mutex);
   bool refused_for_pressure = false;
   if (_stopping || !available_locked(frame, bytes, &refused_for_pressure)) {
@@ -404,7 +406,8 @@ std::optional<DataAdmission> admit_data(DataResourceArbiter* credit, IoReserve* 
     // No deadline here is the arbiter's no-progress window, not an unbounded wait.
     const bool once = wait && *wait <= std::chrono::milliseconds::zero();
     const DataWorkContext work(frame, bytes, wait && !once ? credit->now() + *wait : TimePoint{}, cancelled);
-    out.credit = once ? credit->try_acquire(work, bytes) : credit->acquire(work, bytes);
+    const auto charged = std::min(bytes, credit->class_capacity(frame));
+    out.credit = once ? credit->try_acquire(work, charged) : credit->acquire(work, charged);
     if (!out.credit) return std::nullopt;
   }
   if (io) {
