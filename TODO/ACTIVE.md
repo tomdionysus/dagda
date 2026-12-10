@@ -1,7 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 20:30Z. In hand: the slow heal's cause (a wait in Dagda's own survey, to be proved by one more
-probe), then the growth faults in item 0. 0.8.4 waits on both that and the maintainer's word. (The maintainer: complete the
+Last updated: 2026-12-10 21:20Z. In hand: the slow heal's fix (cause proved, fix agreed), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -44,6 +43,12 @@ equal clocks and different leases, and a pair that compares clocks never meets: 
 show it settles without endless commits. (3) One change of stored form: the head clock's fix is designed, and sent,
 before this form is fixed, with a version number (not a patch). (4) Show that a fold of several full sides fits the
 message limit, or what happens when it does not. The two old-rule tests may be rewritten, reported by name.
+**The epoch rule is accepted (the coordinator, 2026-12-10)**, with the mark's test to be seen failing with the mark taken
+out, and three more points before the form is fixed: (a) a node that returns under its id with an empty or older store could
+grant an epoch it already used, and repeat a dot (`head_records.cpp:106-116`): say what stops it, test it, or propose the rule
+before building it; (b) `docs/guide/leases.md:172-174` disagrees with the rule for splits: say which holds, and who counts as
+active on the smaller side after the absence time; (c) `LocalLeaseRecords` starting again at epoch 1 holds only for a receiver
+in the process: say so in the guide and the header.
 **Found for Ath, by reading, to test (2026-12-10):** a commit's delta past the 128 MiB message limit is accepted here
 and `Exchange::store_commit_on` (exchange.cpp:728) catches the failed send without trying the full record, so it may
 never reach a peer. Gaps: no range erase on a tree; `Space::changed` works the whole difference out again each page;
@@ -82,20 +87,23 @@ what cannot be proved. Pull requests 1 and 2's heads go to the forge only, as `g
      `heads/caught_up.cpp:353`; soon the lease records' dots too. A fold joins clocks, so an author dropped on one side comes
      back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
 
-**A heal that waits out a timer (Lir, 2026-12-10), before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but
-about 24 s after the heal. `docs/guide/registers.md` promises a pass of the heal, 10 s at most after a failed run.
-**Measured** (neptune `/root/heal-run/`, Release, Dannan 0.14.1, the simulated world's time from heal to agreement), against a
-bound of 15 s: space founded before the split, held 0.5 s, 4.8 s; held 6 s, 0.3 s; founded by each side during the split, held
-0.5 s, 26.1 s; held 6 s, 25.1 s. `retry_backoff` and the heads' own `call_no_progress`, suspected first, are not it.
-**Likely cause, a fault of ours:** `Node`'s maintenance loop (`node.cpp:1260`) runs the heads' `repair_turn`, then
-`_repair->pass`, whose availability survey asks each peer for a trie diff and waits for it on that thread. A peer cut off
-mid-call holds it for `AvailabilityOptions::call_no_progress`, 30 s, and no space converges meanwhile. In the log the heads
-agree 0.2 s after that call gives up. Dannan's own exchange runs out at about the same moment, so one more probe is to separate
-them (the survey's limit shortened, Dannan's left alone). Splits after the space was founded miss it only by when they fall.
-Then: the coordinator is told before product code changes, the loop must not wait on a peer while heads have work, and Lir is
-answered: which limit a real node uses (30 s), and that the heal must end the wait (the bound is not to be stretched).
-
-0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
+**The slow heal (Lir, 2026-12-10): first, before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but about
+24 s after the heal. `docs/guide/registers.md` promises a pass of the heal, 10 s at most after a failed run.
+**Cause, proved, a fault of ours.** `Node`'s maintenance loop (`node.cpp:1253`) runs the heads' `repair_turn`, then
+`_repair->pass`, whose availability survey waits on that thread for each peer's trie diff. A peer cut off mid-call holds it for
+`AvailabilityOptions::call_no_progress`, 30 s, and no space converges meanwhile. On neptune (Release, Dannan 0.14.1, the
+simulated time from heal to agreement, space founded during a split held 0.5 s, one run each): as shipped 26.1 s; the
+survey's limit cut to 2.5 s 0.2 s; Dannan's exchange budget alone cut to 2.5 s 26.2 s.
+**The fix, agreed by the coordinator:** head convergence gets its own thread and lock, and publishes what the rest of the pass
+needs. No shorter survey limit; the 15 s bound stays. It must cover: (1) what the collector, repair and survey assume about the
+heads, written down first, above all that nothing a running fold is about to reference is collected, with a rule and a failing
+test if that rests on the single thread; (2) the same fault one level down: one cut peer holding convergence of other spaces or
+with reachable peers, tested with one peer cut mid-exchange and two reachable, and the bound stated; (3) the thread made by the
+composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
+destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
+The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
+**The gate:** check, release, clang and TSan on a new commit, then Lir's heal test 10 times (give the coordinator the commit).
+Ilmarinen 0.1.1 ships on 0.8.4, so this comes before the leases.
 
 **1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
 `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`. The tag does not move.
@@ -107,11 +115,9 @@ the watch, until Dannan's own lands in 0.15.0 (it is on Dannan's feature/crypto-
 0.8.3's fixture and pass on this one. The coordinator's condition 2, the history-push test by name, passes.
 **Short splits: done.** 60 of 60 converged (neptune), the slowest 3.8 s after the heal: one call lost in the split ran out its
 2.5 s watch and the next pass converged. Reported to the coordinator.
-**Still needed before the tag:** the slow heal in item 0 explained, the coordinator's gate, and the maintainer's word to start it.
-Lir's heal test passed 10 of 10 on dd8c200.
-**The gate** is local commit 0c41674 (the release commit bc5ca3e, then main's ed245c4 merged; not pushed). It is shipped to
-saturn, neptune and venus as `/root/gate-084/run.sh` (start detached, nice 19; `steps.log`, `check.log`, `release.log`,
-`done`), on Dannan 0.14.1 with the Macha fixtures (copied to venus). Not queued: wait for cores again when it is to run.
+**Still needed before the tag:** the slow heal's fix above, LLMS.yaml read and rationalised, a new gate commit.
+Worktree `build/wt-hunt` is at 0c41674 (the release commit bc5ca3e, then main's ed245c4 merged; not pushed). The old gate on
+saturn, neptune and venus (`/root/gate-084/run.sh`) is for that commit and is remade for the new one.
 **Then:** merge to main and develop, tag, push to both
 remotes; debs with `build/deb-in-trixie.sh`, its log checked (suite counts, "lintian clean", "installed"); `release.sh -n`;
 stage with sha256s; start `deb.yml` for 0.8.4's amd64; ask the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
