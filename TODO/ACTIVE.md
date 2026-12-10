@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 22:37Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
+Last updated: 2026-12-10 22:45Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
 saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). The first candidate, d9b486c2, did not build
 under GCC (three shadowed names; names only changed). Check passed on the new one (saturn). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
@@ -63,8 +63,8 @@ through the real exchange of a wiped store and of a chain that cannot be fetched
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
 limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
-full record (`heads/space.cpp:450`, `heads/exchange.cpp:1121`), which in a register space is the head alone. A space whose
-record holds all its entries, as the lease space's does, can still pass the limit: point (4) of the lease work.
+full record (`heads/space.cpp:450`, `heads/exchange.cpp:1121`), which in a register space is the head alone. The lease space's
+record holds all its entries and could pass it: bounded on `feature/lease-records` (below).
 **For the maintainer's next round of questions, range erase (Ath's decision 41: a large erase is atomic):** one change
 whatever its span, in the tree update and the delta, composing with upserts in one commit. The fold shows the caller's
 merge the erase as a change, with its range and side; a key is otherwise judged on its own, as today. The commit and
@@ -79,8 +79,15 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
 **The design is:** `TODO/2026-12-10-lease-records.md` on
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
-   an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold. Next: the remaining
-   failing tests, then the code. Then Lir, which builds nothing on leases for wills until then, is sent the design.
+   an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
+   **State (c3268864, syntax checked, nothing built or run):** the fold, the commit rules, the codec, the tests, the fuzz corpus
+   and the guide (all but the fence) are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
+   on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
+   refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
+   **Next:** build and run `HeadsClock.*` and the lease tests when cores are free (each rule seen failing with it taken out); two
+   tests through the contract (many names taken and released leave an empty table; equal clocks with different leases fold and stop,
+   counting commits); then the clock's users, the fence's (epoch, author, tag) and the ledger's rule, best after
+   DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
    (worktree `build/wt-clock`, off develop): two of three parts are written with tests, **the new tests seen passing, the suite not yet run**
@@ -112,7 +119,7 @@ not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); 
   (local copy `build/gate-084.sh`); the release step runs the whole suite; (c) the commit to the coordinator, for Lir's heal test 10
   times; (d) merge to main and develop, tag, push both; debs with `build/deb-in-trixie.sh`, its log checked; `release.sh -n`; stage with
   sha256s; ask the maintainer (below); sha256s to the coordinator with `build/answers-after-083.md`; `deb.yml` for amd64.
-- **For the report:** the five points' answers (the note); rewritten tests `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and
+- **For the report** (drafted, `build/report-084.md`, results to fill in): the five points' answers (the note); rewritten tests `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and
   `AStopInAMergeGoesThroughAndSetsNothingAside`; the second-level test was wrong twice before it showed anything (the note); the
   changelog's "the same order and limit, not measured on a real cluster"; the clock and ledger fixes stay out; LLMS.yaml is done.
 - **For Ilmarinen:** the result of `NodeHeads.ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider`, when the suite has run.
