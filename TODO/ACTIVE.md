@@ -103,12 +103,15 @@ with reachable peers, tested with one peer cut mid-exchange and two reachable, a
 composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
 destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
-**State (20:55Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
-(`build/wt-hunt`, not pushed). The thread, its lock, the stop order and the stop of the survey's and the control fetch's calls are
-written there (WIP 6665d08e, syntax-checked, not built). The failing tests, on 0.8.4's own sources, are building on jupiter
-(`/root/heal-red/`: `steps.log`, `red.log`, `done`). Next, in order: (a) read the red run; (b) the cut-peer test raised to eight
-spaces and seen failing; (c) a peer that misses an ask passed over for the rest of that round (decided, in the note); (d) the
-joiner's checkpoint survey bounded; (e) the collector-beside-a-fold test; (f) the guide and changelog; (g) build and run.
+**State (20:53Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
+(`build/wt-hunt`, not pushed). Written there, syntax-checked, never built or run: the thread, its lock, the stop order and the
+stop of the survey's and the control fetch's calls; a peer that misses an ask passed over for the rest of that round; a joiner's
+surveys bounded by `survey_call`; a merge's claims on peers owed to the replicator. The failing tests, on 0.8.4's own sources,
+are building on jupiter (`/root/heal-red/`: `steps.log`, `red.log`, `done`). Next, in order: (a) read the red run; (b) the
+cut-peer test raised to eight spaces, and a peer cut during a merge's claims, both seen failing; (c) the collector-beside-a-fold
+test; (d) `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and the claims part of
+`HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` rewritten, named in the report; (e) the guide and changelog;
+(f) build and run the new tests, then the suite.
 **The gate:** check, release, clang and TSan on a new commit, then Lir's heal test 10 times (give the coordinator the commit).
 Ilmarinen 0.1.1 ships on 0.8.4, so this comes before the leases.
 
@@ -213,6 +216,9 @@ were released and commits it beside the sweep: write one (a repeated write reset
 **LLMS.yaml, with 0.8.4** (the maintainer's order, below): written, valid, in the
 release commit, cleared by the coordinator. After that commit is pushed, send the LLMS.yaml session its path and what the
 format could not say, what was bent and which sections were left out and why. It names arm64 alone; add amd64 if the Intel debs are built.
+Before the tag it moves to format 0.7.0 (links between projects, identifiers on standards, `checked_against`, a checker): seven
+points at the end of `../lir-develop-cluster/build/llms-yaml-order.md`, section 5.6 of `../LLMS.yaml/docs/specification.md`. Others
+will refer to our interfaces by the names in it, so choose names to keep. It names or links only projects public on GitHub.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect: written** on `feature/durable-store`, as its own
 commit so it can ship alone: in a cluster of one, a read of an object the node does not hold ended unavailable, never
@@ -370,6 +376,9 @@ Each still governs; reopened only by asking.
   commit changed the packaging workflow alone.
 - **Head convergence has its own thread, and a cut peer is paid for once a round (2026-12-10):** a wait of the survey's or of one
   space's must not hold another's convergence; a longer shared set-aside would outlive the heal.
+- **A merge owes its claims on peers to the replicator, as a mutation does (2026-12-10; changes H22's order):** they were made
+  before the merge was offered, under the space's locks, up to 30 s on a peer cut off after the survey. A mutation's head can
+  already reach a peer before its claims, and a failure there was only logged, so nothing is lost.
 - **A heal's documented bound is not stretched to cover a timer (2026-12-10):** the wait is found and fixed instead.
 - 2026-12-10: a lease's majority stays that of the active nodes, so both sides of a split longer than `dead_after` can
   hold one name. Why: the lease is a soft claim by design, fenced by its epoch, and counting every member instead would
