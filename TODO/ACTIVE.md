@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 20:50Z. In hand: the slow heal's fix (cause proved, fix agreed), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 20:46Z. In hand: the slow heal's fix (cause proved, fix agreed), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -102,7 +102,8 @@ with reachable peers, tested with one peer cut mid-exchange and two reachable, a
 composition root's rules with a stop order: a hung survey call holds no stop for 30 s, and convergence never uses what is
 destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
-**State (20:50Z):** the design, with point (1) answered by reading (the collector rests on claims and the claim lock, not on the
+**State (20:46Z):** what bounds each wait of a turn is read and in the note (a joiner's checkpoint survey still waits 30 s on a
+cut peer: to be bounded; a merge's peer claims and the publish still to read). The design, with point (1) answered by reading (the collector rests on claims and the claim lock, not on the
 thread), is `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry` (`build/wt-hunt`, committed, not pushed). The failing
 tests are written and building on jupiter (`/root/heal-red/`: `steps.log`, `red.log`, `done`). Next: read the red run, raise the
 cut-peer test to eight spaces, write the collector-beside-a-fold test, then the thread.
