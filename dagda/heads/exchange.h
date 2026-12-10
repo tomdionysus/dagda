@@ -93,7 +93,9 @@ struct ExchangeOptions {
   /// dht.metadata_cache: a decoded view is reused this long with no notice (H31).
   std::chrono::milliseconds view_ttl{250};
   /// maintenance.convergence_settle and .convergence_max_delay: after a failed run, when
-  /// a burst of events has settled, or at the latest, the run is retried.
+  /// a burst of events has settled, or at the latest, the run is retried. A run that failed
+  /// within the settle of the burst's last event is retried once the burst settles, even if
+  /// nothing arrives after it (a heal); a run that failed after the settle waits the backoff.
   std::chrono::milliseconds convergence_settle{1000};
   std::chrono::milliseconds convergence_max_delay{10000};  ///< The latest a failed run is retried.
   /// The wait after a failed run, doubling to the most: maintenance_background_interval
@@ -436,7 +438,7 @@ class Exchange {
   void notify_metadata();
   void observe_roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_roster_mutex);
   void replication_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
-  void absorb_events();
+  bool absorb_events();
   void note_retry_trigger(dannan::contract::TimePoint now);
   std::optional<dannan::contract::TimePoint> retry_trigger_due() const;
   void enter_stage(std::string_view stage) const;
@@ -527,6 +529,9 @@ class Exchange {
   std::optional<dannan::contract::TimePoint> _retry_first;
   dannan::contract::TimePoint _retry_last{};
   bool _failed = false;
+  // When a turn last saw an event: a run begun within the settle of it had not seen the burst
+  // settle, and failing, is retried once it has (a heal's burst, which nothing may follow).
+  std::optional<dannan::contract::TimePoint> _last_event;
 
   std::unique_ptr<CaughtUpTracker> _caught_up;
   std::jthread _replicator;
