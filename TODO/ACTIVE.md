@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10, 0.8.3's failing heal test traced to the simulation fixture, proof running for 0.8.4 (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10, the proof of 0.8.4's fixture fix is running (red built at 19:09Z) (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -51,7 +51,10 @@ the rest"; relayed the same day: "There absolutely should be Github CI. But it s
 coordinator's `github-ci-order.md`. Its latest runs on develop and main passed. The causes were the heal test (above);
 `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`, a test race fixed in 2de7087 (0.7.1); and a compile
 error fixed in 4e49ab5.
-Still to do, after the 0.8.4 tag, in ordinary commits on develop:
+Written, not run or pushed: `build/wt-ci`, branch `feature/ci-packages` (a745a8c, off develop): `DANNAN_PACKAGED` in
+`ci.sh` and `ci.yml`, for every job but the sanitizers. After the 0.8.4 tag: run the jobs' commands in a trixie container
+on a claimed Pi (docker is on neptune), then merge to develop, and report develop's and main's runs to the coordinator.
+What was asked:
 - `ci.yml`'s jobs, arm64 and x86-64 alike, install `libdannan-dev` from tomcully.com's apt at the exact pin (0.14.1 is
   there for both), as Lugh's `linux` job does, instead of building Dannan at its tag. The Pi gates and `DANNAN_PREFIX`
   still need `ci.sh` to take a source build or a prefix, so the package is a third way in, not a replacement;
@@ -135,7 +138,8 @@ not_found. Dannan 0.14.1 has the roster the fix needed (`Nodes::members()`: pers
 peer asked, not_found now needs that roster and the known nodes to be this node alone, and the host's word
 (`DistributedStoreOptions::founder`, Decisions). Three tests (`DistributedStore.ANodeThatIsTheWholeCluster...`,
 `...ThatMayHavePeersItHasNotMet...`, `...WhosePeersAreDown...`), compiled here, not run; they run with saturn's suite. See
-the first fail with `whole_cluster()` answering false. Ath must set `founder`: tell it when this passes.
+the first fail with `whole_cluster()` answering false. Ath must set `founder`: tell it when this passes. The same branch
+has the guide to restoring a node (tell Ilmarinen its test's result, owed) and the lease guide's word on splits.
 
 **3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (now 90b8193; its history was rewritten 2026-12-10) needs a Dagda commit that
 builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
