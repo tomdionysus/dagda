@@ -61,12 +61,23 @@ What bounds each wait of a turn on a peer (read 2026-12-10):
 - A joiner's checkpoint survey (`recover_from_committed_checkpoints`, `exchange.cpp:1184`): `call_deadline` with the no-progress
   watch, so 30 s for a cut peer, and every other space waits behind it. It must stay complete (a joiner may not form a space that
   exists elsewhere), but incomplete after `survey_call` is the same answer, "waiting", and is tried again. To be bounded.
-- Still to read: a merge's `retain_on_peers` (`exchange.cpp:1139`, under the reconciliation mutex), `publish_commit` and
-  `repair_once`'s offers, and what `_stalled_until` spares the second of them.
+- `repair_once`'s offers (`exchange.cpp:1476`), one peer after another: a peer that moves nothing for `write_stall` (2.5 s) ends
+  `commit_call`, and is set aside **in that space only** for `dead_after` (30 s).
+- So one cut peer costs each space a survey (2.5 s) and once an offer (2.5 s), in turn: eight spaces, 40 s for the first round and
+  20 s for each after, past the 10 s promised. This is the same fault one level down, by arithmetic; the eight-space test is to show it.
+- Still to read: a merge's `retain_on_peers` (`exchange.cpp:1139`, under the reconciliation mutex; `spaces.cpp:39`), and
+  `repair_unreconstructable_heads`, which stays on maintenance and may hold a space's mutation lock across a peer.
+
+**Decided: a cut peer is paid for once a round.** A peer that misses a space's survey or offer in a round is passed over by the
+spaces after it in that round, as one that did not answer (their runs stay incomplete and are tried again). The next round asks
+it afresh, so nothing learned in a split outlives the heal, as a set-aside shared for 30 s would.
 
 The survey's calls join a `contract::InFlightCalls` of `AvailabilityService`'s own, with a `begin_stop()`.
 `DistributedStore::ensure_control_local` (`pull`) is in no stop registry either; its callers are `context.cpp:957` and
-`repair.cpp:35`, so maintenance can wait in it at a stop: to be covered the same way.
+`repair.cpp:35`, so maintenance could wait in it at a stop: covered the same way (`store/peer_call.h` is the one helper).
+
+**Code state (6665d08e, WIP):** the thread, its lock and published state, the wake, the stop order, and the two stop registries are
+written and pass the syntax check; nothing is built or run. The round's passed-over peers and the joiner's bound are not written.
 
 ## Tests (in `sim_store_test.cpp`, written; being seen failing on 0.8.4's own sources)
 
