@@ -1,7 +1,7 @@
 # Dagda - Active Work
 
 Last updated: 2026-12-10 22:05Z. In hand: 0.8.4's gate, running on d9b486c2 since 22:03Z (jupiter: `release` = check and release, `tsan`;
-saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
+saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). Check passed (saturn, `check`; jupiter has no clang-format). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -333,7 +333,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   larger than its own. Design, what assumes one size, and the tests to write: `TODO/2026-12-10-extent-sizes.md` on `feature/extent-sizes`
   (pushed, worktree `build/wt-extent`). Three tests written at 1cba1021: repair's push past the bank, an object past its
   class's budget, two nodes of different extents. They run on venus now (claim "extent", `/root/extent-red/{steps,run}.log`) and must be
-  seen failing. All the code is written after them, the pulls included (the largest object each node may answer with is kept in its state and advertised), syntax checked, not built. Left: the last tests, guide, changelog, a build and the suite (the note).
+  seen failing. All the code is written after them, the pulls included (the largest object each node may answer with is kept in its state and advertised), syntax checked, not built. Every test, the guide and the changelog are written too. Left: the red run of the first three tests (venus), a build, the suite (the note).
   - **Decision (2026-12-10):** the arbiter keeps its refusal of what a class can never hold, because a test moved from Macha pins it. The
     store's one way in, `store::admit_data`, charges such an object the class's whole budget instead.
   - **Decision (2026-12-10):** repair owes only for an object started past a full bank. What pulls in flight cost past the credit stays
