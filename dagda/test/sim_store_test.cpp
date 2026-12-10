@@ -22,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #include "dagda/context.h"
 #include "dagda/test/fixtures/heads_space.h"
@@ -59,9 +60,9 @@ bool everyone_knows_everyone(SimNodes& nodes) {
   return true;
 }
 
-heads::SpaceId open_registers(World& world, test::SimStore& stores, size_t i) {
+heads::SpaceId open_registers(World& world, test::SimStore& stores, size_t i, const std::string& name = "test/sim") {
   const auto opened = call<SpaceOpened>(
-      world, [&](auto executor, auto done) { stores.api(i).registers().open("test/sim", Context::Registers::defaults(), deadline, executor, done); });
+      world, [&](auto executor, auto done) { stores.api(i).registers().open(name, Context::Registers::defaults(), deadline, executor, done); });
   EXPECT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
   return opened ? opened->space : heads::SpaceId{};
 }
@@ -369,6 +370,130 @@ TEST(SimStore, ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed) {
   }
   ASSERT_TRUE(agreed) << "the two nodes did not converge within 15 s of the world after the heal";
   EXPECT_TRUE(*agreed == written[0] || *agreed == written[1]);
+}
+
+bool put_key(World& world, test::SimStore& stores, size_t i, const heads::SpaceId& space, std::string_view value) {
+  const auto written = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put("k", bytes(value))}, deadline, executor, done); });
+  return written && written->mutation.finished;
+}
+
+// Whether nodes 0 and 1 come to hold one value of "k" in every space of `spaces`, by maintenance
+// alone, within fifteen seconds of the world: convergence_max_delay (10 s) and a maintenance
+// interval. Read at each node's current view, which asks no peer.
+bool agree_by_maintenance(World& world, test::SimStore& stores, const std::vector<heads::SpaceId>& spaces) {
+  const auto began = world.now_ms();
+  const auto agreed = [&](const heads::SpaceId& space) {
+    const auto zero = read(world, stores, 0, space, "k");
+    const auto one = read(world, stores, 1, space, "k");
+    return zero && one && zero->value == one->value;
+  };
+  while (!std::all_of(spaces.begin(), spaces.end(), agreed)) {
+    if (world.now_ms() - began > 15000) return false;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+  }
+  return true;
+}
+
+// A heal converges within its bound whenever the split fell: before or after the space was founded,
+// and held for moments or for seconds. Maintenance's availability survey, asking the peer as it was
+// cut off, waited out its 30 s no-progress limit and no space converged meanwhile (Lir's finding,
+// 2026-12-10: about 24 s after the heal).
+struct SplitMoment {
+  bool founded_before;
+  int held_ms;
+};
+class AHealConverges : public testing::TestWithParam<SplitMoment> {};
+
+TEST_P(AHealConverges, WithinItsBoundWheneverTheSplitFell) {
+  World world(1);
+  NetworkFaults faults;
+  faults.max_delay_ms = 20;
+  faults.in_order = true;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+  if (GetParam().founded_before) {
+    ASSERT_TRUE(put_key(world, stores, 0, space, "first"));
+    ASSERT_TRUE(reads(world, stores, 1, space, "k", bytes("first")));
+  }
+
+  nodes.network().partition({{0}, {1}});
+  const auto split_at = world.now_ms();
+  ASSERT_TRUE(put_key(world, stores, 0, space, "zero"));
+  ASSERT_TRUE(put_key(world, stores, 1, space, "one"));
+  while (world.now_ms() - split_at < static_cast<uint64_t>(GetParam().held_ms)) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  nodes.network().heal();
+  EXPECT_TRUE(agree_by_maintenance(world, stores, {space})) << "not within 15 s of the world after the heal";
+}
+
+INSTANTIATE_TEST_SUITE_P(SimStore, AHealConverges,
+                         testing::Values(SplitMoment{true, 100}, SplitMoment{true, 500}, SplitMoment{true, 1500}, SplitMoment{true, 6000},
+                                         SplitMoment{false, 100}, SplitMoment{false, 500}, SplitMoment{false, 1500}, SplitMoment{false, 3000},
+                                         SplitMoment{false, 6000}),
+                         [](const auto& info) {
+                           return std::string(info.param.founded_before ? "FoundedBefore" : "FoundedDuring") + "Held" + std::to_string(info.param.held_ms) +
+                                  "ms";
+                         });
+
+// One peer cut off in the middle of its exchanges holds back neither the peers that answer nor the
+// other spaces: nodes 0 and 1 meet again at the moment node 2 goes, and agree on every space within
+// the same bound while it stays away. Eight spaces, so that a wait each space pays in turn shows.
+TEST(SimStore, TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff) {
+  World world(41);
+  NetworkFaults faults;
+  faults.max_delay_ms = 20;
+  faults.in_order = true;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  std::vector<heads::SpaceId> spaces(8);
+  for (size_t i = 0; i < 3; ++i)
+    for (size_t s = 0; s < spaces.size(); ++s) spaces[s] = open_registers(world, stores, i, "test/sim-" + std::to_string(s));
+
+  nodes.network().partition({{0, 2}, {1}});
+  for (const auto& space : spaces) {
+    ASSERT_TRUE(put_key(world, stores, 0, space, "zero"));
+    ASSERT_TRUE(put_key(world, stores, 1, space, "one"));
+  }
+  test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
+  nodes.network().partition({{0, 1}, {2}});
+  EXPECT_TRUE(agree_by_maintenance(world, stores, spaces)) << "not within 15 s of the world, node 2 still cut off";
+  nodes.network().heal();
+}
+
+// Law 4: a stop does not wait on maintenance's survey of a peer cut off. The survey's own limit is
+// 30 s of the world; the stop cancels the call.
+TEST(SimStore, AStopDoesNotWaitOutASurveyOfAPeerCutOff) {
+  World world(42);
+  NetworkFaults faults;
+  faults.max_delay_ms = 20;
+  faults.in_order = true;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+  nodes.network().partition({{0}, {1}});
+  // What node 0 now references is surveyed at its next pass, and node 1 answers nothing.
+  ASSERT_TRUE(put_key(world, stores, 0, space, "zero"));
+  test::run_paced(world, [] { return false; }, std::chrono::milliseconds(2500));
+
+  const auto began = world.now_ms();
+  nodes.stop(0);
+  EXPECT_LT(world.now_ms() - began, 5000u) << "the stop waited on the peer cut off";
+  nodes.network().heal();
 }
 
 // A majority commit on the two-node side of a three-node split lands whichever node is cut off,

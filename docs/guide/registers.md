@@ -215,12 +215,17 @@ its stamps and takes it. The other node then reads the same register with the sa
 
 A commit offered as it is made reaches the peers that answer then. A peer that missed it, one
 cut off by a split or one that heals into the space with commits of its own, is brought level
-by the node's maintenance, never by a host's poll. The bound, with the default options:
+by the node's maintenance, never by a host's poll, on a thread of its own, so nothing else maintenance
+does holds it back. The bound, with the default options:
 
 - A peer's advert of a newer generation, or a roster event (a node joining, leaving or coming
-  back), leaves demand on the space. The next maintenance pass (`MaintenanceOptions::interval`,
+  back), leaves demand on the space. The next convergence round (`MaintenanceOptions::interval`,
   1 s) runs it: the heads are surveyed, the two branches merged by the space's merge, and the
-  merged head committed and offered. A healed pair is level within a pass of the heal.
+  merged head committed and offered. A healed pair is level within a round of the heal.
+- A peer that does not answer is waited for once a round, whatever the number of spaces: one survey
+  (`ExchangeOptions::survey_call`, 2.5 s) and, if it stops answering after that, one offer
+  (`ExchangeOptions::write_stall`, 2.5 s). It is then passed over until the next round, and the peers
+  that do answer converge without it.
 - A run that fails (a peer not answering, a merge that cannot yet be made) is retried once the
   events after it settle (`ExchangeOptions::convergence_settle`, 1 s after the last), and at
   most `ExchangeOptions::convergence_max_delay` (10 s) after the first of them. A run that fails
