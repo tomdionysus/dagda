@@ -1052,9 +1052,7 @@ void Node::history_truncate_locked(LocalTurn& turn) {
   throw_if_stopped(turn);
 }
 
-uint64_t Node::convergence_events() const {
-  return _context.events().count(_metadata_event) + _context.events().count(dannan::status::NodeEvents::membership);
-}
+uint64_t Node::convergence_events() const { return _context.events().count(_metadata_event) + _context.events().count(dannan::status::NodeEvents::membership); }
 
 Node::ConvergenceState Node::convergence_state() const {
   const auto events = convergence_events();

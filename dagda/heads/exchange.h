@@ -264,7 +264,7 @@ class Exchange {
   void stop() DANNAN_EXCLUDES(_owed_mutex);
   /// The exchange begins to stop: every call to a peer waited on is answered at once, as stopping,
   /// and none is placed after. A node calls it before it joins the threads that call through the
-  /// exchange (maintenance), so a peer that does not answer never holds the stop (law 4).
+  /// exchange (convergence and maintenance), so a peer that does not answer never holds the stop (law 4).
   /// Idempotent; thread-safe; waits on nothing.
   void begin_stop() noexcept;
 
@@ -342,7 +342,7 @@ class Exchange {
   void truncate_history();
   /// truncate_history at the options' thresholds, its waits checked against `work`'s (truncate_waits).
   void truncate_history(const dannan::sched::WorkContext& work);
-  /// One turn of the maintenance loop's metadata half, Macha's maintenance.cpp:344-542:
+  /// One turn of the node's convergence thread, the metadata half of Macha's loop (maintenance.cpp:344-542):
   /// events absorbed, then a run if demand stands and it is due. `forced` ignores the
   /// settle and the backoff, as run_maintenance_once does. `round` is the round's own, shared by the
   /// turns of its spaces: the peers in it are passed over, and those that leave an ask of this turn's

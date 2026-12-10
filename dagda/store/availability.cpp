@@ -33,7 +33,8 @@ using ledger::TrieQuestionKind;
 // snapshot its root question pinned there.
 class RemoteTrie final : public ledger::TrieSource {
  public:
-  RemoteTrie(dannan::Context& context, contract::InFlightCalls& calls, NodeRecord peer, std::chrono::milliseconds deadline, std::chrono::milliseconds no_progress)
+  RemoteTrie(dannan::Context& context, contract::InFlightCalls& calls, NodeRecord peer, std::chrono::milliseconds deadline,
+             std::chrono::milliseconds no_progress)
       : _context(context), _calls(calls), _peer(std::move(peer)), _deadline(deadline), _watch{no_progress, std::nullopt} {}
 
   ObjectTrie::Summary root() override {

@@ -34,7 +34,8 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
     if (_calls.stopped()) return false;
     ++asked;
     const auto started = std::chrono::steady_clock::now();
-    const auto outcome = call_and_wait(_context, _calls, target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
+    const auto outcome =
+        call_and_wait(_context, _calls, target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
     if (!outcome.reply) {
       // Macha's transport threw here, and its catch said so (control_objects.cpp:56).
       _logger.debug("control object read " + target.host + ": " + outcome.failure);
