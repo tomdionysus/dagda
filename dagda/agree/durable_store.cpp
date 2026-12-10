@@ -422,7 +422,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     return out;
   }
 
-  Page gather_page(Slot slot, const std::optional<Name>& after, PageBounds bounds, bool& from_disk, std::vector<std::pair<size_t, Ref>>* reads = nullptr) const {
+  Page gather_page(Slot slot, const std::optional<Name>& after, PageBounds bounds, bool& from_disk,
+                   std::vector<std::pair<size_t, Ref>>* reads = nullptr) const {
     Lock lock(_mutex);
     Page out;
     const auto found = _slots.find(slot);
@@ -1073,8 +1074,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     _ready.store(_marker.whole);
     Lock lock(_mutex);
     count_files();
-    _logger.info("the acceptor store " + _directory.string() + " holds " + std::to_string(_figures.names) + " names in " +
-                 std::to_string(_figures.file_bytes) + " bytes" + (_marker.whole ? "" : ", and waits to catch up"));
+    _logger.info("the acceptor store " + _directory.string() + " holds " + std::to_string(_figures.names) + " names in " + std::to_string(_figures.file_bytes) +
+                 " bytes" + (_marker.whole ? "" : ", and waits to catch up"));
   }
 
   void open_new(const std::map<uint64_t, uint64_t>& empties) {
@@ -1232,8 +1233,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     std::istringstream stream(std::move(bytes));
     bool failed = false;
     const auto out = heads::next_frame_from(
-        stream, segment.bytes, from, heads::max_history_frame_bytes,
-        [&](std::span<const uint8_t> envelope) { return heads::open_frame(*_key, aad, envelope); }, failed);
+        stream, segment.bytes, from, heads::max_history_frame_bytes, [&](std::span<const uint8_t> envelope) { return heads::open_frame(*_key, aad, envelope); },
+        failed);
     if (failed) throw std::runtime_error("cannot read a segment file");
     return out;
   }
@@ -1320,8 +1321,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     for (auto& [slot, held] : _slots) {
       std::vector<std::string> gone;
       for (const auto& [key, entry] : held.names)
-        if (entry.ref && !(std::all_of(entry.ref->base.begin(), entry.ref->base.end(), there) &&
-                           std::all_of(entry.ref->deltas.begin(), entry.ref->deltas.end(), there)))
+        if (entry.ref &&
+            !(std::all_of(entry.ref->base.begin(), entry.ref->base.end(), there) && std::all_of(entry.ref->deltas.begin(), entry.ref->deltas.end(), there)))
           gone.push_back(key);
       for (const auto& key : gone) set_entry(held, key, std::nullopt);
       out += gone.size();
