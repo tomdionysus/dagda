@@ -14,7 +14,7 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 amd64, for his signed upload. Every consumer is told of arm64, the coordinator of both; Aonbharr, Kvasir, Manannan 0.5.2 and
 Lugh's x86-64 job wait for apt. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
 
-**The order (the coordinator, 2026-12-10):** 0.8.4; 0.8.5, repair's credit fix alone (below); DurableStore's merge and its own release, on Dannan 0.14.x (Mimir's
+**The order (the coordinator, 2026-12-10):** 0.8.4; DurableStore's merge and its own release, with repair's credit fix (below), on Dannan 0.14.x (Mimir's
 live nodes hold every key in memory and Dannan 0.15.0 restarts all three at once, so their keys go to disk first); the
 lease records and the head clock together; Manannan's pair; 0.9.0. Ath's lone-node read ships with DurableStore, or
 alone if that is held up. If 0.8.4's fix changes product code, its gate is check, release, clang and TSan, and Lir's
@@ -341,19 +341,20 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     store's one way in, `store::admit_data`, charges such an object the class's whole budget instead.
   - **Decision (2026-12-10):** repair owes only for an object started past a full bank. What pulls in flight cost past the credit stays
     forgiven, as today: charging it would slow a rejoin, and needs its own measurement.
-  - **0.8.5, a fault of the releases, proved by a red test (2026-12-10): repair never pushes an object that costs more than its credit can
+  - **A fault of the releases, proved by a red test (2026-12-10): repair never pushes an object that costs more than its credit can
     bank**, and pushes nothing queued behind it. The cost is the size times the owners lacking it, the bank the larger of an extent and five
     seconds of the link, capped by the window and the transfer pool. **Narrower than first said (read from the code):** it needs two or more
     lacking owners and a small bank (16 MiB extents, two owners: a link under 6.4 MiB/s or a window under 32 MiB). Every node queues in one
     order (fewest copies, then id), so owners that repair pull the object themselves and it clears; it lasts only where the lacking owners
     cannot or do not pull (maintenance off, no device, the reference not known there), as in the red test, where only the writer repairs.
-    The coordinator is told, with how a node shows it (`repair.gate.last` credit, `repair.last_credit_bytes` still at the full bank),
-    and that the fix could ship with DurableStore instead,
-    and asked whether the order stands. **Decision (the coordinator, before that): the fix ships alone, straight after 0.8.4 and before
-    DurableStore.** Branch `feature/repair-credit`, e2a6fc7b on the candidate, worktree `build/wt-credit`: the fix, and tests for its four
-    conditions (the push and its queue land; the bytes keep to the rate and to its fraction beside a viewer; debts never stack; a debt outlives
-    a quiet pass), syntax checked, not built. Next: see the new tests fail on the old code, a test of all three nodes repairing on
-    slow links, run on the released code and its result sent to the coordinator; then version, changelog, LLMS.yaml; then check, release, clang, TSan.
+    **Decision (the coordinator, 2026-12-10, replacing the release of its own): it ships with DurableStore**, if a test of three nodes that all
+    repair over slow links converges on the released code; if that sticks, the coordinator is told and 0.8.5 is back on. The release notes
+    say how a node shows it: `repair.gate.last` is credit and `repair.gate.credit` rises while the copies stand still and
+    `repair.last_credit_bytes` stays at the full bank.
+    Branch `feature/repair-credit`, 3c99e501 on the candidate, worktree `build/wt-credit`: the fix, and tests for its four
+    conditions, the three nodes, and owners that do not pull (the red test). Syntax checked, not built. `credit-red` (local) is the same tests on
+    the old code. Next, in 0.8.4's finished release tree on jupiter: `/root/gate-084/credit-run.sh credit-red red "<filter>"`, then
+    `feature/repair-credit green`.
   - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
   - The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node set the same,
     not gated, and G1's cut undecided.
