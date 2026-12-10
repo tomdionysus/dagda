@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 21:15Z. In hand: the slow heal's fix (red run as designed, the fix building on jupiter), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 21:30Z. In hand: the slow heal's fix (red run as designed, the fix building on jupiter), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -46,14 +46,17 @@ message limit, or what happens when it does not. The two old-rule tests may be r
 **The epoch rule is accepted (the coordinator, 2026-12-10)**, with the mark's test to be seen failing with the mark taken
 out. **Its three further points are settled (2026-12-10; the lease note, "A node that lost its store"):** (a) the fence takes the
 grant's author in place of the holder, and a node takes a fresh author at its first commit in a space after every start, which
-**must not ship before `feature/clock-growth` and retirement are both in**. **The design goes to the coordinator before any code**,
-with: the bound as a number and what happens at it; a member that stays away; the 682 authors on one object; the list of a
-node's last 64 authors. The restore guide is to say that a virtual machine put back with its memory is not covered.
+**adds an author for ever**, so it is
+replaced below. The restore guide is to say that a virtual machine put back with its memory is not covered.
 **`feature/clock-growth` ships with DurableStore**, the release after 0.8.4 (the coordinator: released code may not open its
 store again, so it waits for no lease work). (b) and (c) are done in the guide and the header.
-**Drafted, not sent:** `TODO/2026-12-10-authors.md` on
-`feature/lease-records`: restarts add no entry (a start, with a random tag, within one author a store), so only new, wiped or
-copied stores do. **Next here, with no cores:** its five checks, the model first, then send it.
+**Sent to the coordinator for its answer (2026-12-10), no code before it:** `TODO/2026-12-10-authors.md` on `feature/lease-records`.
+Retirement cannot give a bound, as a member away holds it back, so restarts add no clock entry at all: one author a store, and a
+start (an ordinal and a random tag) drawn at its first commit after it opens. The clock keeps one entry a store with the hash of the
+list of its starts; past 1,024 entries the clock is kept in pieces, so no count fails a commit; the release walk replaces a live
+object's covered claims by one of the node's own. The fence becomes (epoch, author, tag). The clock's model is exact
+(`build/author-model/model.py`); **the one-claim rule is not modelled yet: do that before its code**, with a peer's
+instant delete and a restored store.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
 limit lost to peers, was wrong and is withdrawn with Ath and the coordinator: a delta is kept only when smaller than the
@@ -65,8 +68,8 @@ merge the erase as a change, with its range and side; a key is otherwise judged 
 delta cost log n and two edges; the fold and the collector still grow with the span, outside the commit, which Ath
 accepts. Ath needs no special rule for a write beside a range erase: judged per key is right for it. Not promised until
 answered; Ath builds on a fake meanwhile and deploys large truncates only on its release.
-**Extent sizes that differ between nodes:** nodes are to tell each other their size and report a mismatch, before Ath
-deploys; after the leases unless small (the coordinator).
+**Extent sizes that differ between nodes:** a node is to take a peer's larger object instead of refusing it (Open items), before
+Ath deploys; after the leases unless small (the coordinator, whom the changed plan must reach).
 **Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers, squashed ones
 after a check, is recorded by name and tip in COMPLETED.md, then deleted on both. The squash-merged ones were done on
 2026-12-10; `feature/repair-bound` and `feature/replicator-rounds` are kept, not proved landed.
@@ -109,15 +112,17 @@ composition root's rules with a stop order: a hung survey call holds no stop for
 destroyed; (4) the red test seen failing on 0.8.4's own sources; (5) the fixed case run across the split moments that were slow.
 The changelog says "the same order and limit, not measured on a real cluster". The clock and ledger fixes stay out of 0.8.4.
 **State (21:25Z):** design and what bounds each wait: `TODO/2026-12-10-convergence-thread.md` on `feature/heal-retry`
-(`build/wt-hunt`, tip 0ff8f36, not pushed). The fix is written there and passes the syntax check; **it has not been built or run.**
+(`build/wt-hunt`, tip e975086, not pushed). The WIP is squashed into five commits after 0c41674 (the old tip is kept as the local branch
+`wip/heal-retry-0ff8f366`). The fix passes the syntax check; **it has not been built or run.**
 **Red on 0.8.4's own sources: as designed, complete (jupiter, `/root/heal-red/red.log`).** Failed, each on its own bound:
 `TwoNodesThatMeet...`, `AStopDoesNotWait...` (23.4 s of the world against 5 s) and all five `AHealConverges` cases of a space
 founded during the split. Its four cases of a space founded before the split pass there, so the slow heal needs a space founded
 during it; say so in the report. Next, in order: (a) the second job's `out.log`, where `TwoNodesThatMeet...` and
 `HeadsReconcile.AMergeDoesNotWaitForAPeerToTakeItsClaims` must fail: the second hole is proved only by arithmetic until then;
 (b) its `green.log`, the tip, where all pass, with `CollectorBesideAFold/*` (the no-grace case must show it removed something);
-(c) the whole suite on 0ff8f36, which adds Ilmarinen's `heads_node` test and the restore page with its test (the coordinator
-asked for the page in 0.8.4); (d) squash the WIP into commits, and the gate.
+(c) the results into the design note and the plan, then the gate on that commit, whose release step runs the whole suite: no
+separate run of it first. e975086 also holds `availability.h`, `peer_call.h` and the restore page to the docs gate: the docs step
+runs on venus, the one machine with `dot`. Remake `build/gate-084.bundle` (branch `gate-084`) and copy it to the Pis first.
 Rewritten tests, to name in the report: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` (waits for the replicator)
 and `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside` (the claims' stop now reaches the replicator, not the merge).
 **Also in it:** LLMS.yaml is read, checked and in format 0.7.0 on that branch; the leases guide, changelog and LLMS.yaml state the
@@ -364,18 +369,19 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, with the first Dagda on Dannan's sanitized
   debs: Dagda's first release on Dannan 0.16.0, not 0.9.0 (Dannan, 2026-12-07; consumers told), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
-- **Extent size** (read from the code and planned 2026-12-10; small; before Ath deploys). Nothing makes nodes agree on
-  `extent_size`. A node set smaller refuses a larger DATA object from a peer with 413 (`store/storage_server.cpp:482`), so
-  that object lacks a copy there and nothing names the cause. The plan, each step from a failing test:
-  1. A node advertises its extent size beside its other figures (`StorageServer::advertise`, `storage_server.cpp:107`), as
-     a new advert; an older node sends none, which is "not known", not a mismatch.
-  2. Each node compares its own with every active peer's. A difference is warned of once per peer and size, and Status
-     gives this node's size and the peers that differ, each with its size. It is reported, not refused: a cluster whose
-     sizes are being changed node by node must keep running.
-  3. `right_size` counts up as well as down, so a read of an object larger than the local extent is charged in full
+- **Extent size** (planned again 2026-12-10; small; before Ath deploys). Nothing makes nodes agree on `extent_size`, and a
+  node set smaller refuses a larger DATA object from a peer with 413 (`store/storage_server.cpp:482`), so it lacks that copy and
+  nothing names the cause. **The refusal is the fault:** by then the node holds the bytes, and admits the put by their true size, so
+  it should take any object the wire carries (`message::max_object_bytes`). That replaces the plan to advertise sizes and warn
+  of a difference, which only reported it. No test was found that holds the 413. Each step from a failing test:
+  1. A node set to 1 MiB takes, keeps, serves and repairs a 4 MiB object from a peer set to 4 MiB.
+  2. `right_size` counts up as well as down, so reading an object larger than the local extent is charged in full
      (`store/distributed_store.cpp:2612`, which returns early when the buffer is the larger).
-  4. Cache and memory figures at 1 and 4 MiB extents get a test: none covers them. The guide says to set every node the same.
-  To look at first: what a writer and repair do with a 413, and whether repair tries that peer again without end.
+  3. To look at first: whether the credit arbiter can admit an object past its configured size (a wait without end would be
+     worse than a 413); `have_object`'s fixed charge; and the cache, whose limit is a count of blocks times the local extent
+     (`storage_server.cpp:117`), so larger blocks hold more than it says. Then what an older node's 413 does to a writer and
+     to repair, and whether repair tries it again without end.
+  4. Cache and memory figures at 1 and 4 MiB extents get a test: none covers them.
   The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node
   set the same, not gated, and G1's cut undecided.
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
