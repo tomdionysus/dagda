@@ -3,6 +3,17 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-08: 0.8.2 staged; 0.8.1 never packaged
+
+Tag 0.8.1's suite did not compile in the deb build (`node_maintenance_test.cpp:195`, an optional dot passed as a
+dot): the gated tree had carried 21b07b6, committed four minutes after the squash. Tags are never moved, so 0.8.2
+(9b6a42c, 4e49ab5 the fix) is 0.8.1's library as gated; its dagda/ tree is the gated tree. Main and tag 0.8.2 at
+9b6a42c, pushed to origin and forge. Five arm64 debs (libdagda0.8.2 and dbgsym, libdagda-dev, dagda-tools and
+dbgsym) built in a trixie container on venus: build-deb suite 1313 ran, 1242 passed, 71 skipped (68 need Macha's
+fixtures, the 3 permission cases as root); lintian clean, installed, `release.sh -n dagda 0.8.2` clean. Gate of
+record (saturn, Macha's fixtures): 1313 ran, 1310 passed, the 3 permission cases passed as nobody. Staged in
+tomcully-apt/incoming/dagda/0.8.2/; the coordinator and every consumer told.
+
 ## 2026-12-07: 0.8.1 tagged, register spaces feed the collector
 
 The collector over register spaces (feature/register-gc, squashed onto develop as 8279a51, develop's TODO kept):
