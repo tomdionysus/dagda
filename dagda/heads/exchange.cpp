@@ -1513,15 +1513,17 @@ void Exchange::request_demand() {
   if (_services.wake) _services.wake();
 }
 
-void Exchange::absorb_events() {
+bool Exchange::absorb_events() {
   const auto& events = _context.events();
   const auto metadata = events.count(_services.metadata_event);
   const auto topology = events.count(dannan::status::NodeEvents::membership);
-  if (metadata != _absorbed_metadata || topology != _absorbed_topology) {
+  const bool changed = metadata != _absorbed_metadata || topology != _absorbed_topology;
+  if (changed) {
     if (!_demand.request(known_generation())) note_retry_trigger(_time.now());
   }
   _absorbed_metadata = metadata;
   _absorbed_topology = topology;
+  return changed;
 }
 
 void Exchange::note_retry_trigger(dannan::contract::TimePoint now) {
@@ -1550,13 +1552,14 @@ void Exchange::enter_stage(std::string_view stage) const {
 RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced) {
   RepairTurn turn;
   const auto now = _time.now();
-  absorb_events();
+  if (absorb_events()) _last_event = now;
   turn.dirty = _demand.pending();
 
   // Whether this node's generation moved while a run stood: a burst's trigger.
   const auto local_generation = _space->replica().committed_generation();
   if (local_generation != _last_local_generation) {
     if (turn.dirty) note_retry_trigger(now);
+    _last_event = now;
     _last_local_generation = local_generation;
   }
   std::vector<NodeId> active_nodes;
@@ -1573,6 +1576,7 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced) {
   if (epoch != _last_remote_epoch || topology_changed) {
     if (turn.dirty) note_retry_trigger(now);
     if (topology_changed) _formation_settle_due = now + _options.dead_after;
+    _last_event = now;
     _last_remote_epoch = epoch;
     _last_active = std::move(active_nodes);
   }
@@ -1607,7 +1611,11 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced) {
   }
 
   const auto run = _demand.begin();
-  // This run covers every demand so far.
+  // This run covers every demand so far, but begun within the settle of the last event it has
+  // not seen its burst settle: failing, it is retried once the burst has, not after the backoff,
+  // even if nothing more arrives. A heal is such a burst, on both sides at once (Lir's finding
+  // on 0.8.2). Once per burst: a run begun after the settle backs off.
+  const auto unsettled_burst = _last_event && now < *_last_event + _options.convergence_settle ? _last_event : std::nullopt;
   _retry_first.reset();
   _failed = false;
   if (!run) {
@@ -1628,6 +1636,7 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced) {
     turn.why = why.empty() ? validation : why;
     const auto failed_at = _time.now();
     _retry_due = failed_at + _retry.failed(retry_policy(), failed_at).value_or(_options.retry_backoff_most);
+    if (unsettled_burst) note_retry_trigger(*unsettled_burst);
     // Failing to reconcile every active head must not stall non-destructive repair: a
     // locally committed branch is still a valid reachability source.
     if (replica.recovery_required() || replica.committed_generation() <= 1)
