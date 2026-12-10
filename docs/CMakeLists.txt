@@ -28,12 +28,14 @@ set(DAGDA_DOC_HEADERS
   lease/lease_space.h
   ledger/owed_copies.h
   node.h
+  store/availability.h
   store/control_objects.h
   store/control_store.h
   store/distributed_store.h
   store/durability_ticket.h
   store/local_store.h
   store/object_id.h
+  store/peer_call.h
   store/remove.h
   store/storage_pool.h
   test/fixtures/sim_nodes.h
@@ -43,6 +45,7 @@ set(DAGDA_DOC_GUIDES
   guide/objects.md
   guide/registers.md
   guide/leases.md
+  guide/restore.md
   guide/simulation.md
   guide/caught-up.md
   guide/namespaces.dox

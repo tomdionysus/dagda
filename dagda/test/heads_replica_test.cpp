@@ -1122,6 +1122,38 @@ TEST(HeadsReplica, ABrokenAuthorChainStartsANewAuthor) {
   EXPECT_EQ(reopened->reserve_mutation_dot(node, {{second, 2}}), (Dot{second, 3}));
 }
 
+// docs/guide/restore.md: a node put back from a backup has forgotten the numbers it used since, and the
+// heads it holds do not show them. The operator's empty author-chain-broken file makes it a new author;
+// without the file it would count on from the backup.
+TEST(HeadsReplica, ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken) {
+  ReplicaBed bed;
+  const auto node = NodeId::random();
+  const auto author_file = bed.path() / "author.meta";
+  const auto backup = bed.path() / "author.backup";
+  Dot before{};
+  Dot after{};
+  {
+    auto replica = bed.open();
+    before = replica->reserve_mutation_dot(node, {});
+    std::filesystem::copy_file(author_file, backup);
+    after = replica->reserve_mutation_dot(node, {{before.author, 1}});
+  }
+  const auto restore = [&] { std::filesystem::copy_file(backup, author_file, std::filesystem::copy_options::overwrite_existing); };
+
+  restore();
+  EXPECT_EQ(bed.open()->reserve_mutation_dot(node, {{before.author, 1}}), after) << "the number its peers have already seen";
+
+  restore();
+  const auto mark = bed.path() / "author-chain-broken";
+  std::ofstream(mark).close();
+  auto restored = bed.open();
+  const auto fresh = restored->reserve_mutation_dot(node, {{before.author, 1}});
+  EXPECT_NE(fresh.author, before.author);
+  EXPECT_EQ(fresh.sequence, 1U);
+  EXPECT_EQ(restored->author_ids(node, {}), (std::vector<NodeId>{fresh.author, before.author, node}));
+  EXPECT_FALSE(std::filesystem::exists(mark));
+}
+
 // test_a_lost_author_record_starts_a_new_author (SM:2291).
 TEST(HeadsReplica, ALostAuthorRecordStartsANewAuthor) {
   ReplicaBed bed;

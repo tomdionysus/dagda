@@ -582,8 +582,10 @@ void Node::open() {
   }
   publish_status();
   arm_status();
-  if (_options.maintenance.automatic)
+  if (_options.maintenance.automatic) {
+    _convergence = std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.convergence", stop, [this, stop] { convergence_loop(stop); }); });
     _maintenance = std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.maintenance", stop, [this, stop] { maintenance_loop(stop); }); });
+  }
   _logger.debug("node open: domain " + _options.domain.name + " (" + domain::to_string(_options.domain.id) + "), " + std::to_string(_data->online_backends()) +
                 " backends online, used " + std::to_string(_data->used()) + " of " + std::to_string(_data->limit()));
 }
@@ -594,11 +596,14 @@ void Node::stop() {
   _stop_requested.store(true, std::memory_order_release);
   std::unique_lock opening(_open_mutex, std::defer_lock);
   if (_opener.load(std::memory_order_acquire) != std::this_thread::get_id()) opening.lock();
-  // The maintenance thread first: nothing it reaches has gone yet. Its calls to peers through the
-  // head exchanges are answered as stopping before it is joined, so a peer that does not answer
-  // holds neither it nor the stop (law 4).
+  // The convergence and maintenance threads first: nothing they reach has gone yet. Their calls to
+  // peers, through the head exchanges, the store and the survey, are answered as stopping before
+  // they are joined, so a peer that does not answer holds neither them nor the stop (law 4). The
+  // head replicator's claims, on a thread of the spaces', end with the store's.
   if (_spaces)
     for (auto* exchange : _spaces->exchanges()) exchange->begin_stop();
+  if (_store) _store->begin_stop();
+  if (_availability) _availability->begin_stop();
   stop_maintenance();
   {
     dannan::contract::Lock lock(_health->mutex);
@@ -635,9 +640,6 @@ void Node::stop() {
     part.reset();
     step("stop " + std::string(what));
   };
-  // The store's calls to peers end now: the head replicator's claims run through it on a thread
-  // of the spaces', and a peer that does not answer must not hold the stop (law 4).
-  if (_store) _store->begin_stop();
   // A reload in progress finishes before what it changes goes, and none starts after.
   dannan::contract::Lock reloading(_reload_mutex);
   _api.reset();
@@ -911,13 +913,22 @@ void Node::enter_stage(std::string_view stage) const {
   if (_options.maintenance.stage) _options.maintenance.stage(stage);
 }
 
-void Node::wake_maintenance() {
+void Node::kick_maintenance() {
   _maintenance_kicked.store(true, std::memory_order_release);
   // Taken so the thread between its check and its wait cannot miss this.
   {
     std::lock_guard lock(_maintenance_wait);
   }
   _maintenance_wake.notify_all();
+}
+
+void Node::wake_maintenance() {
+  kick_maintenance();
+  _convergence_kicked.store(true, std::memory_order_release);
+  {
+    std::lock_guard lock(_convergence_wait);
+  }
+  _convergence_wake.notify_all();
 }
 
 void Node::note_local(const std::function<void(LocalFigures&)>& change) {
@@ -1041,16 +1052,70 @@ void Node::history_truncate_locked(LocalTurn& turn) {
   throw_if_stopped(turn);
 }
 
-std::vector<heads::RepairTurn> Node::metadata_repair_locked(std::stop_token stop, bool forced) {
+uint64_t Node::convergence_events() const { return _context.events().count(_metadata_event) + _context.events().count(dannan::status::NodeEvents::membership); }
+
+Node::ConvergenceState Node::convergence_state() const {
+  const auto events = convergence_events();
+  dannan::contract::Lock lock(_converged_mutex);
+  auto state = _converged;
+  // An event the last round had not seen as it began: the round that absorbs it has not ended.
+  state.dirty = state.dirty || events != _converged_events;
+  return state;
+}
+
+std::vector<heads::RepairTurn> Node::convergence_round_locked(std::stop_token stop, bool forced) {
+  const auto events = convergence_events();
+  ConvergenceState state{false, false};
   std::vector<heads::RepairTurn> turns;
-  if (!_spaces) return turns;
-  for (auto* exchange : _spaces->exchanges()) turns.push_back(exchange->repair_turn(stop, forced));
+  // A peer that does not answer is waited for once a round, not once a space.
+  heads::PeersPassedOver passed_over;
+  if (_spaces)
+    for (auto* exchange : _spaces->exchanges()) {
+      turns.push_back(exchange->repair_turn(stop, forced, &passed_over));
+      state.hold_pass = state.hold_pass || turns.back().hold_pass;
+      state.dirty = state.dirty || turns.back().dirty;
+    }
+  dannan::contract::Lock lock(_converged_mutex);
+  _converged = state;
+  _converged_events = events;
   return turns;
 }
 
 std::vector<heads::RepairTurn> Node::metadata_repair(std::stop_token stop) {
-  dannan::contract::Lock lock(_maintenance_mutex);
-  return metadata_repair_locked(stop, false);
+  dannan::contract::Lock lock(_convergence_mutex);
+  return convergence_round_locked(stop, false);
+}
+
+void Node::convergence_loop(std::stop_token stop) {
+  const auto& time = pass_time();
+  const auto interval = std::max(_options.maintenance.interval, std::chrono::milliseconds(1));
+  while (!stop.stop_requested()) {
+    _convergence_kicked.store(false, std::memory_order_release);
+    const auto before = convergence_state();
+    std::optional<dannan::contract::TimePoint> next;
+    {
+      dannan::contract::Lock lock(_convergence_mutex);
+      try {
+        (void)convergence_round_locked(stop, false);
+      } catch (const contract::MaintenanceStopping&) {
+        return;
+      }
+      if (_spaces)
+        for (auto* exchange : _spaces->exchanges())
+          if (const auto due = exchange->turn_due()) next = next ? std::min(*next, *due) : *due;
+    }
+    // What held maintenance back may have gone: it looks again now, not at its next interval.
+    const auto after_round = convergence_state();
+    if ((before.hold_pass && !after_round.hold_pass) || (before.dirty && !after_round.dirty)) kick_maintenance();
+    // Waits in real time for at most an interval, then reads the node's time again, as the
+    // maintenance loop does.
+    const auto after = time.now();
+    const auto due = next ? std::min(*next, after + interval) : after + interval;
+    if (due <= after) continue;
+    const auto wait = std::min(std::chrono::duration_cast<std::chrono::milliseconds>(due - after) + std::chrono::milliseconds(1), interval);
+    std::unique_lock lock(_convergence_wait);
+    _convergence_wake.wait_for(lock, stop, wait, [this] { return _convergence_kicked.load(std::memory_order_acquire); });
+  }
 }
 
 void Node::head_repair(LocalTurn& turn) {
@@ -1232,7 +1297,10 @@ MaintenanceReport Node::run_maintenance_once() {
   MaintenanceReport report;
   dannan::contract::Lock lock(_maintenance_mutex);
   if (!_repair) return report;
-  report.metadata = metadata_repair_locked({}, true);
+  {
+    dannan::contract::Lock converging(_convergence_mutex);
+    report.metadata = convergence_round_locked({}, true);
+  }
   bool metadata_dirty = false;
   for (const auto& turn : report.metadata) {
     metadata_dirty = metadata_dirty || turn.dirty;
@@ -1259,25 +1327,16 @@ void Node::maintenance_loop(std::stop_token stop) {
   while (!stop.stop_requested()) {
     const auto now = time.now();
     bool hold_pass = false;
-    bool metadata_dirty = false;
-    std::optional<dannan::contract::TimePoint> metadata_due;
     {
       dannan::contract::Lock lock(_maintenance_mutex);
       _maintenance_kicked.store(false, std::memory_order_release);
-      try {
-        for (const auto& turn : metadata_repair_locked(stop, false)) {
-          hold_pass = hold_pass || turn.hold_pass;
-          metadata_dirty = metadata_dirty || turn.dirty;
-        }
-      } catch (const contract::MaintenanceStopping&) {
-        return;
-      }
+      // Convergence runs on its own thread: what this pass may do rests on its last round.
+      const auto heads = convergence_state();
+      hold_pass = heads.hold_pass;
+      const bool metadata_dirty = heads.dirty;
       uint64_t generations = 0;
       if (_spaces)
-        for (auto* exchange : _spaces->exchanges()) {
-          if (const auto due = exchange->turn_due()) metadata_due = metadata_due ? std::min(*metadata_due, *due) : *due;
-          generations += exchange->space().replica().committed_generation();
-        }
+        for (auto* exchange : _spaces->exchanges()) generations += exchange->space().replica().committed_generation();
       // An event or a generation move since the last pass starts the sweep's quiet window.
       _gates->observe(now, _context.events().total(), generations);
       if (hold_pass) {
@@ -1336,8 +1395,7 @@ void Node::maintenance_loop(std::stop_token stop) {
     // Waits in real time for at most an interval, then reads the node's time
     // again: a stepped clock moved meanwhile is seen within an interval.
     const auto after = time.now();
-    auto due = hold_pass ? after + interval : std::min(next_gc, next_repair);
-    if (metadata_due) due = std::min(due, *metadata_due);
+    const auto due = hold_pass ? after + interval : std::min(next_gc, next_repair);
     if (due <= after) continue;
     const auto wait = std::min(std::chrono::duration_cast<std::chrono::milliseconds>(due - after) + std::chrono::milliseconds(1), interval);
     std::unique_lock lock(_maintenance_wait);
@@ -1346,10 +1404,12 @@ void Node::maintenance_loop(std::stop_token stop) {
 }
 
 void Node::stop_maintenance() {
-  if (!_maintenance.joinable()) return;
+  _convergence.request_stop();
   _maintenance.request_stop();
+  _convergence_wake.notify_all();
   _maintenance_wake.notify_all();
-  _maintenance.join();
+  if (_convergence.joinable()) _convergence.join();
+  if (_maintenance.joinable()) _maintenance.join();
 }
 
 // Every figure is under "dagda.":
