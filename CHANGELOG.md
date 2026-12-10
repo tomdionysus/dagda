@@ -73,6 +73,9 @@ Added:
   caller gives, never less than the collector's retry window. A page at a time, in id order, each with its size and
   age. It deletes nothing: a host that wants the space before the grace has run passes what it chooses to
   `Objects::remove`. It is refused, with the reason, while the inventory is missing, incomplete or behind.
+- **`DistributedStoreOptions::founder`**: the host's word that a node is configured with no peers to join. While such a
+  node has never met another, a read of what it does not hold ends `not_found`, where it ended `unavailable` for ever
+  (Ath's finding on 0.8.2). Off by default, and every other node's reads are unchanged.
 
 Fixed:
 
