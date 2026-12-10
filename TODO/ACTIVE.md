@@ -36,8 +36,8 @@ supersedes "AcceptorStore: wait for Kvasir" only on the coordinator's confirmati
 DurableStore, Manannan's pair, 0.9.0. Mimir's answers: values whole, hard cap 256 MiB (the maintainer, 2026-12-08),
 almost all under 4 KiB; well under 100 keeps/s/node live, 256 slots, tens of thousands of names per node; one store
 per space beside the Node's state, Dagda's fsync group commit; built on Dannan 0.14.1's AcceptorStore. Large
-values: chunk frames under one commit frame, and the API shape, proposed to Mimir 2026-12-10 (the design's last
-section, with Dannan's 128 MiB message limit); its answer awaited.
+values: chunk frames under one commit frame, and the API shape, drafted 2026-12-10 (the design's last section,
+with Dannan's 128 MiB message limit) but NOT SENT: Mimir had no session open. Send `build/mimir-durablestore.md` when it returns.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
 node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
