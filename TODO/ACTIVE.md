@@ -339,7 +339,8 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
 - DurableStore, from Dannan (2026-12-10, its 0.15.0, 975ce49, not tagged): names that hold only a promise are listed and loaded
   too; `recover()` waits 11 s and refuses a deadline within that; a store that forgot an answer must recover, from a majority of
   ready peers; the `agree.names` answer has a new field. Our promise-only test
-  (`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue`) passes, and Dannan is told (2026-12-10).
+  (`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue`) passes, and Dannan is told (2026-12-10). 201eabc fixes `Agreement::forget()` purging a name written
+  after its tombstone: no interface change, but an answer may be committed and not forgotten, with the newer value and why.
 
 Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
