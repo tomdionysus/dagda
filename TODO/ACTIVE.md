@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10, 0.8.3 tagged (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -11,17 +11,15 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test fix). The coordinator and every
 consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
-**In progress: 0.8.3, the post-heal convergence fix alone, ahead of everything (the coordinator, 2026-12-08; resumed 2026-12-10).**
-Lir's ClientIds.AfterAHealTheOlderConnectionEnds saw the other side's write about 120 s after a heal. Mechanism
-(probe on saturn): right after the heal, both sides' register-space runs begin within milliseconds of the burst's last
-event, fail ("metadata accepted-head replication incomplete") and, with nothing arriving later, wait out the 30 s
-backoff, doubling. Fix (feature/heal-convergence, `build/wt-heal`, uncommitted on 0557ea7): a run begun within
-`convergence_settle` of the last event a turn saw that fails re-arms the retry trigger at that event, so it is retried
-when the burst settles, once per burst (`Exchange::_last_event`, `repair_turn`). Proved by
-`HeadsExchange.ARunThatFailsBeforeItsBurstSettlesIsRetriedOnceItSettles`, which failed 2 of 3 runs unfixed on saturn.
-Version, README, debian/control, CHANGELOG and docs/guide/registers.md bumped. Then: the fixed runs, commit, full
-gate on a Pi with fixtures, tag, debs staged in tomcully-apt/incoming/dagda/0.8.3/, the maintainer flagged for the
-apt upload, the coordinator (gate counts and sha256s), Mimir, Lir, Ath and consumers told; 0.8.3 merged into wrap2.
+**In progress: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; bump af7ad96) is gated, tagged, on main and
+develop, pushed to origin and forge, and merged into wrap2 (f10864d, pushed; not rebuilt). The debs: bundle and
+`deb-in-trixie.sh` are in venus:/root/deb083; waiting in the claim queue (venus, 2 cores). Run there as 0.8.2's were:
+`docker run --rm -v /root/deb083:/work -e REF=0.8.3 -e JOBS=2 -e BUNDLE=/work/dagda.bundle debian:trixie sh -c
+"sh /work/deb-in-trixie.sh && cp /src/build-deb/*.deb /src/build-deb/*.changes /src/build-deb/*.buildinfo /work/out/"`
+(installs only inside the container: the install hold forbids installing 0.8.3 on any Pi until the coordinator lifts
+it). Then `release.sh -n dagda 0.8.3`, stage in tomcully-apt/incoming/dagda/0.8.3/ with sha256s, flag the maintainer
+(AskUserQuestion) to sign and upload 0.8.2 and 0.8.3, and tell the coordinator (gate counts, sha256s, and the
+answers drafted in `build/answers-after-083.md`), Mimir, Lir and Ath.
 
 **Confirmed 2026-12-10 (the coordinator, from the maintainer's 15:55Z answer to Mimir, which replaces "wait for Kvasir"): order 0.8.3, DurableStore, Manannan's pair, 0.9.0.** Owed to the coordinator when 0.8.3 is staged: Ath's G1 and staged hold, what each depends on and whether either can come before the v20 cut. Also from the code, no cores: the maintainer wants a smaller extent size for Ath's volumes ("16MB to throw across a
 dodgy network isn't workable"): (1) is `DistributedStoreOptions::extent_size` of 1 to 4 MiB supported and tested,
