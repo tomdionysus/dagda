@@ -784,7 +784,8 @@ TEST(DistributedStore, TheCacheIsAdvertisedWithItsActivity) {
   EXPECT_TRUE(wait_until([&] { return figures() && figures()->cache_capacity == 8 * extent; }));
   ASSERT_TRUE(figures().has_value());
   EXPECT_TRUE(figures()->has_cache);
-  EXPECT_EQ(figures()->cache_used, extent);
+  EXPECT_EQ(figures()->cache_used, bytes.size()) << "the bytes it holds, not its blocks at an extent each";
+  EXPECT_EQ(figures()->largest_object, extent);
   EXPECT_GE(figures()->cache_hits, 1u);
 }
 
@@ -835,10 +836,17 @@ TEST(DistributedStore, TheStoresFiguresTravelAsOneAdvert) {
   written.cache_hits = 5;
   written.cache_misses = 1;
   written.cache_evictions = 4;
+  written.largest_object = 9;
   bare.adverts[figures_advert] = encode_figures(written);
   ASSERT_TRUE(figures_of(bare).has_value());
   EXPECT_EQ(*figures_of(bare), written);
   EXPECT_EQ(used_of(bare), 7u);
+  // An older node's advert ends before the largest object, which then reads as unknown.
+  auto& advert = bare.adverts[figures_advert];
+  advert.resize(advert.size() - 8);
+  written.largest_object = 0;
+  ASSERT_TRUE(figures_of(bare).has_value());
+  EXPECT_EQ(*figures_of(bare), written);
 }
 
 // A foreground copy put to a peer is foreground work moved, as Macha's put_on notes

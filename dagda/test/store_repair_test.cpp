@@ -706,6 +706,95 @@ TEST(StoreRepair, APullInFlightWhenItsTurnEndsIsKept) {
   EXPECT_EQ(writer.data().get(id), bytes);
 }
 
+// Nodes of different extents (TODO/2026-12-10-extent-sizes.md): what a pull may bring is
+// its holder's to say, so the window counts each answer as the largest object the holder
+// may serve. Four objects of four extents each are wanted and the window covers two.
+TEST(StoreRepair, APullFromANodeOfLargerExtentsStaysInsideTheWindow) {
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& small = cluster.add("small", options(2));
+  auto larger = options(2);
+  larger.store.extent_size = 4 * extent;
+  auto& large = cluster.add("large", larger);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] {
+    const auto figures = figures_of(record_of(small, large.id()));
+    return figures && figures->largest_object == 4 * extent;
+  }));
+  const auto wanted = local_objects(large, 4, 4 * extent, 91);
+  const RepairLists lists{inventory_of(wanted), list_of(wanted), lacks_of({{large.id(), {}}}), {}, holds_of({{large.id(), wanted}})};
+
+  dannan::test::GateOpener opener(gate);
+  large.interpose([&](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type == message::get_object || type == message::get_objects) gate.enter_and_wait();
+    return std::nullopt;
+  });
+  const auto step = small.store().repair_step(lists, 64 * extent, RepairWindow{8 * extent});
+  EXPECT_EQ(step.in_flight, 8 * extent) << "two answers of four extents fill it";
+  gate.open();
+  EXPECT_TRUE(wait_until(
+      [&] {
+        (void)small.store().repair_step(lists, 64 * extent, RepairWindow{8 * extent});
+        EXPECT_LE(small.store().repair_diagnostics().in_flight, 8 * extent);
+        return std::all_of(wanted.begin(), wanted.end(), [&](const ObjectId& id) { return small.data().has(id); });
+      },
+      30s));
+  (void)small.store().repair_drain(30s);
+}
+
+// The same when one answer is more than the credit can bank: a full bank with nothing in
+// flight starts one, as it does a push, or the object would wait for ever.
+TEST(StoreRepair, APullLargerThanTheBankStartsFromAFullOne) {
+  Cluster cluster;
+  auto& small = cluster.add("small", options(2));
+  auto larger = options(2);
+  larger.store.extent_size = 4 * extent;
+  auto& large = cluster.add("large", larger);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] {
+    const auto figures = figures_of(record_of(small, large.id()));
+    return figures && figures->largest_object == 4 * extent;
+  }));
+  const auto wanted = local_objects(large, 2, 4 * extent, 92);
+  const RepairLists lists{inventory_of(wanted), list_of(wanted), lacks_of({{large.id(), {}}}), {}, holds_of({{large.id(), wanted}})};
+  const RepairWindow bank{extent};
+
+  const auto part = small.store().repair_step(lists, extent / 2, bank);
+  EXPECT_TRUE(part.credit_limited) << "a bank half full starts nothing it cannot pay for";
+  EXPECT_EQ(part.in_flight, 0u);
+  for (size_t turn = 0; turn < 8; ++turn) {
+    (void)small.store().repair_step(lists, extent, bank);
+    (void)small.store().repair_drain(30s);
+  }
+  for (const auto& id : wanted) EXPECT_TRUE(small.data().has(id));
+}
+
+// A peer's room is for the object in hand, not for this node's extent: one of four extents
+// is not sent to a peer with three free, and one of two is.
+TEST(StoreRepair, APushIsJudgedByTheObjectsSizeAgainstThePeersRoom) {
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options(2));
+  auto& nearly_full = cluster.add("nearly-full", options(2, 1, 6 * extent));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)local_objects(nearly_full, 3, extent - 64 * 1024, 93);
+  nearly_full.server().advertise();
+  ASSERT_TRUE(wait_until([&] { return used_of(record_of(writer, nearly_full.id())) > 2 * extent; }));
+  ASSERT_LT(used_of(record_of(writer, nearly_full.id())), 4 * extent) << "or neither fits";
+
+  const auto too_large = local_objects(writer, 1, 4 * extent, 94);
+  for (size_t turn = 0; turn < 4; ++turn)
+    (void)landed_step(writer.store(), {inventory_of(too_large), {}, lacks_of({{nearly_full.id(), too_large}}), {}}, 64 * extent);
+  EXPECT_EQ(nearly_full.calls_of(message::put_object), 0u);
+
+  const auto fits = local_objects(writer, 1, 2 * extent, 95);
+  for (size_t turn = 0; turn < 4 && !nearly_full.data().has(fits.front()); ++turn)
+    (void)landed_step(writer.store(), {inventory_of(fits), {}, lacks_of({{nearly_full.id(), fits}}), {}}, 64 * extent);
+  EXPECT_TRUE(nearly_full.data().has(fits.front()));
+}
+
 // test_repair_step_is_bounded_and_yields (test_storage_metadata.cpp): a step
 // that must yield moves nothing; one whose budget cannot cover the transfer
 // says it is incomplete rather than quiescent; then the push completes
