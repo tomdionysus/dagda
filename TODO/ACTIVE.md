@@ -355,10 +355,20 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, with the first Dagda on Dannan's sanitized
   debs: Dagda's first release on Dannan 0.16.0, not 0.9.0 (Dannan, 2026-12-07; consumers told), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
-- **Extent size** (a reading of the code, 2026-12-10; small): nothing makes nodes agree on `extent_size`; `right_size`
-  under-counts a lease for an object larger than the local extent (`store/distributed_store.cpp:2611-2613`); no test
-  covers cache and memory figures at 1 to 4 MiB extents. The maintainer set the largest piece of Ath's first volume at
-  1 MiB, to be measured. Ath is told: supported, every node set the same, not gated, and G1's cut undecided.
+- **Extent size** (read from the code and planned 2026-12-10; small; before Ath deploys). Nothing makes nodes agree on
+  `extent_size`. A node set smaller refuses a larger DATA object from a peer with 413 (`store/storage_server.cpp:482`), so
+  that object lacks a copy there and nothing names the cause. The plan, each step from a failing test:
+  1. A node advertises its extent size beside its other figures (`StorageServer::advertise`, `storage_server.cpp:107`), as
+     a new advert; an older node sends none, which is "not known", not a mismatch.
+  2. Each node compares its own with every active peer's. A difference is warned of once per peer and size, and Status
+     gives this node's size and the peers that differ, each with its size. It is reported, not refused: a cluster whose
+     sizes are being changed node by node must keep running.
+  3. `right_size` counts up as well as down, so a read of an object larger than the local extent is charged in full
+     (`store/distributed_store.cpp:2612`, which returns early when the buffer is the larger).
+  4. Cache and memory figures at 1 and 4 MiB extents get a test: none covers them. The guide says to set every node the same.
+  To look at first: what a writer and repair do with a 413, and whether repair tries that peer again without end.
+  The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node
+  set the same, not gated, and G1's cut undecided.
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
 - **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
   (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
