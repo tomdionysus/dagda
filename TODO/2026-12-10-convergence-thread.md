@@ -1,0 +1,61 @@
+# Head convergence on its own thread (0.8.4)
+
+**The fault.** `Node::maintenance_loop` (`node.cpp:1253`) runs every space's `Exchange::repair_turn`, then the collector, then
+`_repair->pass`, whose availability survey (`store/availability.cpp:75`) waits for each peer's trie diff. A peer cut off mid-call
+holds that thread for `AvailabilityOptions::call_no_progress`, 30 s, and no space converges meanwhile: 26 s measured from heal to
+agreement, where `docs/guide/registers.md` promises 10 s and a pass.
+
+**The fix.** Convergence runs on a thread of its own, `dagda.convergence`, with its own lock. The survey's limit stays.
+
+## What the rest of maintenance assumes about the heads (read in the code, 2026-12-10)
+
+Folds already run beside the collector today: `Exchange::read_base` calls `read_group` on a caller's thread
+(`heads/exchange.cpp:1249`), as a mutation does, and a peer's push is applied in its handler. So nothing the collector keeps may
+rest on sharing a thread with `repair_turn`, and by reading, nothing does:
+
+1. **An object a running fold is about to reference.** A commit claims what it references before it is accepted
+   (`ClaimBarrier::retain_*_here`, `heads/space.h:223`). The collector asks for claims again just before each delete, under the
+   object's claim lock (`claim_locks().deletion`, `ledger/collector.cpp:343`; the pool's `gc_step` for DATA): a claim that came
+   first keeps the object, and one that comes after finds it absent, so the fold fails and is tried again rather than referencing
+   what is gone. Before the claim, an object just staged is kept by its touch (`older_than`, `remove_if_older_than`), the CONTROL
+   epoch, and the grace.
+2. **Claims released.** `release_unreferenced` releases only dots the sole accepted head's clock dominates
+   (`collector.cpp:155-174`). A fold in progress has a dot no accepted head's clock covers. With several heads there is no
+   release head and nothing is released.
+3. **Tombstones** (`garbage_due`) wait for `metadata_dirty` to be false. That is read once a pass, and a push that lands after it
+   is read is already possible. The erasing goes through the owner's own commit, which folds like any other.
+4. **The inventory** is rebuilt only when metadata is not dirty, and is never used destructively in the pass that built it. A
+   move of any committed generation, or any event, starts the quiet window (`maintenance_gates.h`).
+5. **Repair and the survey** read the published inventory, never the heads.
+
+Still to show by test, not by reading: a collector pass with no grace, run while a fold is between staging its nodes and claiming
+them, removes nothing the fold then references.
+
+## The shape
+
+- `_convergence` (a jthread made where `_maintenance` is, only when `maintenance.automatic`), and `_convergence_mutex`. Lock
+  order: `_maintenance_mutex`, then `_convergence_mutex`. The convergence thread takes only its own. `repair_turn`'s one owner
+  becomes the holder of `_convergence_mutex`; `metadata_repair()` and `run_maintenance_once()` take it for their turns, so forced
+  passes stay serialised.
+- The thread runs the turns, then publishes to a leaf: `hold_pass`, `metadata_dirty`, the next `turn_due`, and the event count its
+  round began at. Maintenance reads that. Before the first round it reads held and dirty, so nothing is collected before the heads
+  were looked at once. A metadata or membership event newer than the published count reads as dirty: the round that would have
+  absorbed it has not ended.
+- `head_repair` and `history_truncate` stay on maintenance: they take the space's mutation lock themselves.
+- `wake_maintenance` wakes both.
+- Stop order: every exchange's and the store's `begin_stop()`, the survey's calls cancelled, then convergence joined, then
+  maintenance joined, then the collector, then the spaces as today. Nothing convergence uses is closed before it is joined.
+
+## The same fault one level down
+
+Turns run one space after another. `survey_call` bounds a survey at 2.5 s, but the peers set aside are kept for each space, so
+one cut peer can cost each space its own 2.5 s: with many spaces, more than the bound. Measure with eight spaces, then either
+share what is known of an unanswering peer among the spaces' exchanges, or give the turns a round that a cut peer holds once.
+
+## Tests (in `sim_store_test.cpp`, written; being seen failing on 0.8.4's own sources)
+
+- `AHealConverges`: nine split moments, founded before or during the split, held 0.1 to 6 s, 15 s bound.
+- `TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`: to be raised from two spaces to eight.
+- `AStopDoesNotWaitOutASurveyOfAPeerCutOff`: `_store->begin_stop()` comes after `stop_maintenance()` today, and the survey's
+  `call_and_wait` is in neither's registry.
+- To write: the collector beside a fold (above).
