@@ -16,16 +16,20 @@ set(DAGDA_DOC_HEADERS
   context.h
   contract/in_flight.h
   heads/caught_up.h
+  heads/clock.h
   heads/codec.h
   heads/exchange.h
   heads/record.h
   heads/register_map.h
   heads/space.h
   heads/spaces.h
+  lease/fence.h
   lease/head_records.h
   lease/keeper.h
   lease/lease.h
   lease/lease_space.h
+  lease/lease_table.h
+  lease/local_records.h
   ledger/owed_copies.h
   node.h
   store/control_objects.h
