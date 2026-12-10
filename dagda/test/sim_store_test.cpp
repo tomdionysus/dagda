@@ -442,8 +442,8 @@ INSTANTIATE_TEST_SUITE_P(SimStore, AHealConverges,
                          });
 
 // One peer cut off in the middle of its exchanges holds back neither the peers that answer nor the
-// other spaces: nodes 0 and 1 meet again at the moment node 2 goes, and agree on both spaces within
-// the same bound while it stays away.
+// other spaces: nodes 0 and 1 meet again at the moment node 2 goes, and agree on every space within
+// the same bound while it stays away. Eight spaces, so that a wait each space pays in turn shows.
 TEST(SimStore, TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff) {
   World world(41);
   NetworkFaults faults;
@@ -455,7 +455,7 @@ TEST(SimStore, TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff) {
   test::SimStore stores(nodes, options);
   nodes.start_all();
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
-  std::vector<heads::SpaceId> spaces(2);
+  std::vector<heads::SpaceId> spaces(8);
   for (size_t i = 0; i < 3; ++i)
     for (size_t s = 0; s < spaces.size(); ++s) spaces[s] = open_registers(world, stores, i, "test/sim-" + std::to_string(s));
 

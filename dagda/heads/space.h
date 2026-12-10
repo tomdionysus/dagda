@@ -232,7 +232,7 @@ class ClaimBarrier {
   virtual bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
   /// A commit's claims on this node stand: what a claim's waiters wake on. Does nothing here.
   virtual void claimed() {}
-  /// The peers' share of a commit already accepted here, from the replicator. An object no
+  /// The peers' share of a commit or merge already accepted here, from the replicator. An object no
   /// node present holds is repair's to find, not a reason to stop. May throw, leaving it owed.
   /// Does nothing here.
   virtual void retain_on_peers(const Dot& dot, const CommitClaims& claims) {
