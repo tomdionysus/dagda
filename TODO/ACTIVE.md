@@ -47,11 +47,20 @@ The probes are in `build/hunt-probes`, not to commit; saturn `/root/dagda-083` s
 `/root/pre-hunt-*.cpp`: put them back).
 **Install hold:** neither 0.8.3 nor 0.8.4 is installed on a Pi itself until the coordinator lifts it.
 
-**GitHub CI** (the maintainer, 2026-12-10, asked whether to switch workflows off: "Find out why failing, fix if here, and
-tell coordinator about the rest"). It stays on, and passes on develop and main. The causes were the heal test (above);
+**GitHub CI** (the maintainer, 2026-12-10, in this session: "Find out why failing, fix if here, and tell coordinator about
+the rest"; relayed the same day: "There absolutely should be Github CI. But it should work properly"). The order is the
+coordinator's `github-ci-order.md`. Its latest runs on develop and main passed. The causes were the heal test (above);
 `HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`, a test race fixed in 2de7087 (0.7.1); and a compile
-error fixed in 4e49ab5. Open: his relayed order also wants CI on develop and main only, which would remove `deb.yml` and the
-`pull_request` trigger. He was offered that and did not choose it: ask before changing either. Push no `deb/*` branch.
+error fixed in 4e49ab5.
+Still to do, after the 0.8.4 tag, in ordinary commits on develop:
+- every `ci.yml` job on the arm64 runner with `libdannan-dev` from tomcully.com's apt at the exact pin, as Lugh's `linux`
+  job does. Today `tools/ci.sh` clones Dannan at its tag and builds it, on x86-64 too. The Pi gates and
+  `DANNAN_PREFIX` still need `ci.sh` to take a source build or a prefix, so the package is a third way in, not a replacement;
+- the hosted `sanitizers` job on main builds Dannan from source because no sanitized package exists until 0.16.0. The order
+  keeps sanitizers on the Pis; CLAUDE.md has hosted CI run them on main. Ask the maintainer before removing the job;
+- `deb.yml` and the `pull_request` trigger: ask him before changing either (offered once, not chosen). Push no `deb/*`
+  branch to GitHub;
+- run the jobs' commands in a trixie container on a claimed Pi before the push, then report both branches' runs.
 
 **The simulated clock's race** (Lir, 2026-12-10; blocks 0.15.0, not 0.8.4): since Dannan b6377f0, the `dagda.heads`
 worker cancelling a `TimeWait` changes the world's events while the main thread steps them. Dannan's `TimeSource`
@@ -65,7 +74,9 @@ suite with it: 1332 ran, 1329 passed, the 3 permission cases skipped (rerun them
 tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 Test one of exactly 512 MiB, and one just over refused with a clear error. A keep holds about two copies of its value in
 memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
-Over about 120 MiB Dannan's session limits refuse the accept: Mimir and Dannan settle that. Dannan suggests large values as
+Over about 120 MiB Dannan's session limits refuse the accept: Mimir and Dannan settle that. Mimir 0.3.0 ships with a lower, measured limit and 512 MiB follows later (Mimir, 2026-12-10): on three
+real nodes over loopback 8 MiB committed in 0.6 s and 64 MiB and up missed the deadline; it will send the figure, which says
+whether the 16 MiB default of `max_value_bytes` will do. Small keeps waiting behind a large one matters to it, and does not hold the merge. Dannan suggests large values as
 Dagda objects named by a small record: nothing tells the collector that an acceptor's record names them, so Mimir is told
 not to build on it until that is designed and tested. Owed to the coordinator after this release and before 0.9.0
 resumes: one page on how a committed record names its pieces so the collector keeps them (pieces never committed, and
