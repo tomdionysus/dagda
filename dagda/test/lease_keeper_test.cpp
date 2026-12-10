@@ -394,6 +394,62 @@ TEST_F(LeaseKeeperTest, ATakeOverTakesAPresentHoldersLeaseAndFencesIt) {
   EXPECT_EQ(head.joins(), joins);
 }
 
+// A receiver on the other side of a split may have admitted epochs past the holder's, so a holder
+// that asks again is granted past the mark, and a receiver that refused it then admits it. A mark
+// below its epoch, or a lease of another's, changes nothing.
+TEST_F(LeaseKeeperTest, AHolderWhoseEpochWasPassedIsGrantedPastTheMark) {
+  struct Marked final : LeaseRecords {
+    MemoryLeaseRecords records;
+    uint64_t mark = 0;
+    std::optional<Lease> read(const std::string& scope, const std::string& name) const override { return records.read(scope, name); }
+    uint64_t passed(const std::string&, const std::string&) const override { return mark; }
+    void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline,
+              boost::asio::any_io_executor executor, JoinDone done) override {
+      records.join(scope, name, proposed, deadline, std::move(executor), std::move(done));
+    }
+  };
+  Node node_a(a, time, wall);
+  Node node_b(b, time, wall);
+  node_a.members.join(b);
+  node_b.members.join(a);
+  boost::asio::thread_pool pool(1);
+  for (const bool by_take_over : {false, true}) {
+    SCOPED_TRACE(by_take_over ? "take_over" : "acquire");
+    Marked head;
+    EpochFence receiver;
+    const auto ask = [&](Node& node) {
+      return by_take_over ? take_over(node.keeper, head, "will", pool.get_executor())
+                          : dagda::test::acquire(node.keeper, head, "athena", "will", pool.get_executor());
+    };
+    const auto first = ask(node_a);
+    ASSERT_EQ(first.outcome, Acquisition::Outcome::taken) << first.why;
+    ASSERT_EQ(first.lease->epoch, 1u);
+    EXPECT_EQ(ask(node_a).outcome, Acquisition::Outcome::held) << "no mark";
+
+    // The other side granted and released up to epoch 7, and the receiver saw it.
+    head.mark = 7;
+    EXPECT_TRUE(receiver.admit("will", 7, b).admitted);
+    EXPECT_FALSE(receiver.admit("will", first.lease->epoch, a).admitted);
+    if (!by_take_over) {
+      EXPECT_EQ(ask(node_b).outcome, Acquisition::Outcome::held_elsewhere) << "the mark moves nobody else's lease";
+    }
+    const auto again = ask(node_a);
+    ASSERT_EQ(again.outcome, Acquisition::Outcome::taken) << again.why;
+    EXPECT_EQ(again.lease->holder, a);
+    EXPECT_EQ(again.lease->epoch, 8u);
+    EXPECT_TRUE(receiver.admit("will", again.lease->epoch, a).admitted);
+
+    // Once past it, the mark asks for nothing more.
+    const auto joins = head.records.joins();
+    EXPECT_EQ(ask(node_a).outcome, Acquisition::Outcome::held);
+    EXPECT_EQ(head.records.joins(), joins);
+    // A mark at the very epoch held is past it too: another holder may have been admitted there.
+    head.mark = 8;
+    EXPECT_EQ(ask(node_a).lease->epoch, 9u);
+  }
+  pool.join();
+}
+
 // A lease asked for with its own window is taken after that window, not the node's ten minutes.
 TEST_F(LeaseKeeperTest, ALeaseCarriesItsOwnAbsenceWindow) {
   Node node_b(b, time, wall);

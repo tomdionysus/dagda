@@ -50,6 +50,7 @@ add_executable(dagda_tests
   lease_heads_test.cpp
   lease_keeper_test.cpp
   lease_lease_test.cpp
+  lease_local_records_test.cpp
   lease_membership_test.cpp
   lease_space_test.cpp
   ledger_availability_test.cpp
