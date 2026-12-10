@@ -89,14 +89,14 @@ The survey's calls join a `contract::InFlightCalls` of `AvailabilityService`'s o
 `DistributedStore::ensure_control_local` (`pull`) is in no stop registry either; its callers are `context.cpp:957` and
 `repair.cpp:35`, so maintenance could wait in it at a stop: covered the same way (`store/peer_call.h` is the one helper).
 
-**Code state:** all of the above is written and passes the syntax check; nothing is built or run.
+**Code state:** all of it is written, with its tests, guide and changelog, and passes the syntax check; nothing is built or run.
 
 ## Tests (in `sim_store_test.cpp`, written; being seen failing on 0.8.4's own sources)
 
 - `AHealConverges`: nine split moments, founded before or during the split, held 0.1 to 6 s, 15 s bound.
-- `TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`: to be raised from two spaces to eight.
+- `TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`: eight spaces, so that a wait each pays in turn shows.
 - `AStopDoesNotWaitOutASurveyOfAPeerCutOff`: `_store->begin_stop()` comes after `stop_maintenance()` today, and the survey's
   `call_and_wait` is in neither's registry.
-- To write: a peer cut during a merge's claims; the collector beside a fold (above).
-- To rewrite: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail`, and the claims part of
-  `HeadsReconcile.AStopInAMergeGoesThroughAndSetsNothingAside`.
+- In `heads_reconcile_test.cpp`: `AMergeDoesNotWaitForAPeerToTakeItsClaims`; `CollectorBesideAFold` (with no grace, and with an
+  hour's: a pass at every point a fold pauses at, each in a CONTROL epoch of its own).
+- Rewritten: `AMergesClaimsOnPeersAreDeferredIfTheyFail`, and the claims part of `AStopInAMergeGoesThroughAndSetsNothingAside`.
