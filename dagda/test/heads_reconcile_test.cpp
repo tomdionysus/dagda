@@ -908,7 +908,7 @@ TEST_P(CollectorBesideAFold, LeavesNoAcceptedHeadWithoutItsNodes) {
 }
 
 INSTANTIATE_TEST_SUITE_P(HeadsReconcile, CollectorBesideAFold, testing::Values(std::chrono::milliseconds(0), std::chrono::milliseconds(std::chrono::hours(1))),
-                         [](const auto& info) { return std::string(info.param.count() ? "AnHoursGrace" : "NoGrace"); });
+                         [](const auto& tested) { return std::string(tested.param.count() ? "AnHoursGrace" : "NoGrace"); });
 
 // Nothing swallows a stop: from a merge's walk, at the top of the fold, or from the claims on peers.
 // Nothing is set aside for it, and the two heads stand for the next run.
