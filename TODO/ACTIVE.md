@@ -25,18 +25,19 @@ and merged into wrap2 (f10864d, not rebuilt). The debs are building detached on 
 against 0.8.2).
 
 **2. DurableStore, started** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with Mimir).
-On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, no code yet. What the
-reading found, for the first commit (tests first):
-- Implement `dannan::agree::AcceptorStore` in `dagda/agree/`, over Dannan's `storage::FileSystem` (in 0.14.1), with
-  `heads::seal_frame` for frames and Dannan's `net/codec.h` Writer and Reader for their contents (Dannan has no public
-  encoding of an `AcceptorState`). Match `MemoryStore`'s rules: its Codec (summary, apply), a default state erases the
-  name, every delta and summary checked before any change, `each_held` gives only names with a value, in byte order.
-- The disk work runs on an executor the store is given; it makes no thread. One batch is in flight, the rest queue.
-- The index changes only once a batch is synced.
-- Tests use Dannan's simulated disk (`dannan/test/fixtures/sim/disk.h`: `cut_after`, `crash(tear)`,
-  `fail_syncs_one_in`, `lie_on_syncs`). Check first that 0.14.1's package installs it; no Dagda test includes it yet.
-- Asked of Dannan 2026-12-10, neither blocking: its 128 MiB message limit (pass the answer to Mimir), and its one
-  request at a time per space, which defeats group commit (tell Kvasir and Ath when it answers).
+On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, no code yet. The
+format and the code's shape are in the design's "The format and the code's shape"; write `dagda/agree/durable_store.{h,cpp}`
+and `dagda/test/agree_durable_store_test.cpp` from it, tests first, on the simulated disk of Dannan's installed fixtures
+(`dannan/test/fixtures/sim/disk.h`; its `Random` is in `sim/world.h`). Dannan has answered both questions (same document);
+Mimir, Kvasir and Ath are told. Owed after it passes: keeps a second over one space and over eight, to Dannan, Kvasir
+and Ath. Then its guide page, example and Doxygen (no release without them).
+
+**Ilmarinen's question (2026-12-10), answer owed:** a live three-node cluster going from 0.7.0 (contract 7) to 0.8.2
+(contract 8) one node at a time: do the two talk, does everything converge after, can a node go back, what to wait for.
+An agent is reading both tags (`build/wt-070`, `build/wt-082`; remove them after). Say for each answer whether a test
+covers it. Needed before Ilmarinen deploys, after its 0.1.0.
+
+**LLMS.yaml, with the release after 0.8.3** (the maintainer's order, below): after DurableStore's code, before its tag.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
 node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
@@ -185,6 +186,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- 2026-12-10, standing order (the maintainer, by the coordinator): `LLMS.yaml` in the repository root, to
+  `../LLMS.yaml/docs/specification.md`, validated before it is committed, changed in the same commit as anything it
+  describes; no commands, instructions, secrets, private addresses, host names or absolute paths. Steps:
+  `../lir-develop-cluster/build/llms-yaml-order.md`. First in the release after 0.8.3; no release or gate for it alone.
 - 2026-12-10, the maintainer (to Mimir, 15:55Z; confirmed by the coordinator): "Dagda builds it next":
   `agree::DurableStore` comes after 0.8.3 and before Manannan's pair and 0.9.0, on the 0.8.x line against Dannan
   0.14.1, values kept whole (cap 256 MiB). Replaces "AcceptorStore: wait for Kvasir". Why: tomcully.com's only live
