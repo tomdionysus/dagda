@@ -339,6 +339,10 @@ documentation:
     path: docs/guide/caught-up.md
     kind: guide
     authority: informative
+  - title: Restoring a node from a backup
+    path: docs/guide/restore.md
+    kind: guide
+    authority: informative
   - title: Testing on simulated nodes
     path: docs/guide/simulation.md
     kind: guide

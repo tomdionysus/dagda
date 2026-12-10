@@ -32,6 +32,8 @@ Fixed, in `dagda::test_fixtures`:
 Added:
 
 - `LLMS.yaml`, a map of the project for people and for software, linked from the README.
+- A guide to restoring a node from a backup (`docs/guide/restore.md`): the step before it starts, the same in
+  every 0.8 release, so that it repeats no commit number. A test holds it.
 
 Known fault, in every release with leases and not fixed here:
 
