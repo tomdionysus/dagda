@@ -31,8 +31,9 @@ namespace dagda::agree {
 
 /// How a DurableStore opens, and its bounds.
 struct DurableStoreOptions {
-  /// The host knows this node has never voted in this space. Only then may a store that finds no
-  /// files vote at once. False is always safe: the store waits for caught_up().
+  /// The host knows this node id has never voted in this space. Only then may a store that finds no
+  /// files vote at once. Never true for a node whose disk was lost or replaced, though its directory
+  /// is empty: its votes still count elsewhere. False is always safe: the store waits for caught_up().
   bool fresh = false;
   /// A value longer than this is refused, with everything kept beside it.
   size_t max_value_bytes = 16 * 1024 * 1024;

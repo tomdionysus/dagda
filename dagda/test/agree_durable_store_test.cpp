@@ -5,8 +5,6 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-#include "dagda/agree/durable_store.h"
-
 #include <gtest/gtest.h>
 
 #include <boost/asio/io_context.hpp>
@@ -16,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/agree/durable_store.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/agree/memory_store.h"
@@ -115,10 +114,9 @@ struct Rig {
   void open(uint8_t fill = 9) {
     store.reset();
     run();
-    store = std::make_unique<DurableStore>(
-        DurableStore::Parts{disk, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(), io.get_executor(),
-                            dannan::status::ScopedLogger(sink, "agree")},
-        appending(), options);
+    store = std::make_unique<DurableStore>(DurableStore::Parts{disk, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(), io.get_executor(),
+                                                               dannan::status::ScopedLogger(sink, "agree")},
+                                           appending(), options);
   }
   // Open as after a power cut: only what was durable remains.
   void crash_and_open(bool tear) {
