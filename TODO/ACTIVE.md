@@ -66,11 +66,21 @@ thread-safe in 0.15.0, with a test; Dagda changes nothing. Dannan's `Agreement::
 a 0.14.2. Dagda 0.8.x does not use `dannan::agree`; DurableStore's users do, and it already gives recovery what Dannan
 asks: `load(every)` answers names with only a promise or a tombstone, and `ready()` is false until `caught_up()`.
 `AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue` holds the first (written, not run).
-**Open, put to Dannan before the merge:** a damaged last write reads as one cut short by a crash, so a store that answered
-from it still opens ready (`open()` in `durable_store.cpp`; its header says so). A crash alone is safe: nothing unsynced was
-answered. Calling every cut tail lost is safe for one node, but after a power cut of the whole cluster no node might be
-ready for the others to recover from. Suggested: after a sync, when idle, note the synced sequence, which leaves the gap
-only to the writes since that note.
+**The damaged last write, to build before the merge** (settled with Dannan, 2026-12-10; Decisions): today a synced keep
+damaged before anything followed it reads as one cut short by a crash, and the store opens ready. A `note` file in the
+store's directory, beside `state`, holds the last synced sequence, sealed under its own associated data (not a segment's
+number, nor the marker's 0), as two copies at offsets 0 and 4096 written in turn. `run()` writes it when the queue is
+empty and `_synced` has moved since the last note; no sync of its own (an older or torn note only claims less). `open()`
+takes the newest whole copy into `replay.vouched` beside the marker's `synced`: a log ending before it is lost state, at
+or after it a dropped tail opens ready, no whole copy changes nothing. No files but a note above 0 is lost state even
+with `fresh`, and sequences go on from it (`_next`, the marker's `first` and `synced`). A full disk skips the note; any
+other failed write stops the store, as elsewhere. Header: what stays exposed is the last batch, damaged before its note
+reached the disk, and a disk that lies about a sync; it **may lose a committed write**. Tests: the last keep damaged
+after its note (not ready); both copies damaged (ready, all held); one copy torn; files gone but the note; the crash at
+every operation still opens ready. Send Dannan the result, and the listing test's.
+**Also to write:** `docs/guide/` page (agreement on a durable store: what a host passes, the node-local key from
+`StorageKey::derive_node_local`, `fresh` and `caught_up`, one directory a space), its line in `index.md`, an
+`examples/` program in `examples/CMakeLists.txt`'s list that keeps, reopens and reads back.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
@@ -120,7 +130,8 @@ names says so only in `MutationEvidence::why`. Give it a typed reason. No test w
 were released and commits it beside the sweep: write one (a repeated write resets each copy's age, which is what keeps it).
 
 **LLMS.yaml, with 0.8.4** (the maintainer's order, below): written and valid in `build/wt-hunt`, linked from README, not
-committed. Send the coordinator its path before the tag. It names arm64 alone; add amd64 if the Intel debs are built.
+committed; its path is with the coordinator. The version bump and changelog entry are there too, uncommitted, to be
+committed apart from the fixture's fix; the changelog states the cause as proven, so correct it if the proof fails. It names arm64 alone; add amd64 if the Intel debs are built.
 
 **Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
 node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
@@ -274,6 +285,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- 2026-12-10, DurableStore, with Dannan: the last synced sequence is noted when idle, in two copies. Why not call every
+  dropped tail lost: recovery needs a majority of the slot's replicas ready, so a power cut that dropped a tail
+  everywhere would lock the cluster for good. Why not in the log: one bad sector would take the keep and its note.
 - 2026-12-10, **Intel packages again** (the maintainer, by the coordinator): "we need intel versions of all the packages -
   and all the versions of all the packages". 0.8.2 has no amd64 debs and is in the first batch (Lugh's x86-64 job needs
   it). Where they are built is being asked. Replaces "releases build arm64 only", below, once that is answered.
