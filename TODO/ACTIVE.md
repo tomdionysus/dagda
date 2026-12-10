@@ -20,15 +20,19 @@ main and develop, and merged into wrap2 (f10864d, not rebuilt). The deb build in
 (`sim_store_test.cpp:330`, 257.9 s), the test of 0.8.3's own fix: two nodes had not converged within 15 s of the
 heal. 1243 passed, that one failed, no debs. It had passed in the gate on saturn. Cause not known: find it (run the
 test alone, repeated, with the store's log) before anything is staged; no rerun until it happens to pass. If the fix is
-at fault, it is a new patch, and the tag stays where it is. Log: neptune `/root/deb083/deb.log`. Ilmarinen is told;
-tell the coordinator (Mimir, Ath and Lir wait on the debs; Lir builds 0.8.3 from source).
+at fault, it is 0.8.4 with a test that fails without the fix, and the tag stays where it is; if only the test is, tell
+the coordinator before choosing. Log: neptune `/root/deb083/deb.log`. Ilmarinen and the coordinator are told (Mimir,
+Ath and Lir wait on the debs; Lir builds 0.8.3 from source).
 The hunt: worktree `build/wt-hunt` (branch `feature/heal-retry`, off the 0.8.3 tag) holds probes and the test
 `SimStore.HuntShortSplits` (60 splits of 4 s), uncommitted and not to keep; copies wait on saturn as
-`/root/hunt-exchange.cpp` and `/root/hunt-sim_store_test.cpp`, to go into `/root/dagda-083` once its suite ends.
+`/root/hunt-exchange.cpp` and `/root/hunt-sim_store_test.cpp`, now in `/root/dagda-083` there (building, then running;
+`hunt-build.log`, `hunt.log`, `hunt.done`). The files they replaced are `/root/pre-hunt-*.cpp`: put them back after.
 Suspects, none shown yet, all in `heads/exchange.cpp`: (a) a failed run is retried once per burst and both nodes retry
 together, so a second failure waits out 30 s or more; (b) a head whose certificate is not accepted is ignored for 30 s
 (`_unacceptable_until`); (c) a head whose merge cannot read a tree node is set aside until membership changes; (d) the
-world falling behind real time in the test. Passing runs take 240 or 243 s, the failed one 258 s.
+world falling behind real time in the test; (e) Dannan 0.14.1's `TimeWait` ends by real time on the simulation's clocks
+(fixed in b6377f0, for 0.15.0; Dannan and the coordinator). It looks again about every 5 ms of real time and this test
+keeps the world level with real time, so 15 s from it is unlikely (read, not tested). Passing runs take 240 or 243 s, the failed one 258 s.
 Once it passes for a known reason: build the debs again (`build/deb-in-trixie.sh`), check the log (suite counts,
 "lintian clean", "installed"), `release.sh -n`, stage in tomcully-apt/incoming with sha256s, flag the maintainer
 (AskUserQuestion) to sign and upload it and 0.8.2, and send the coordinator the sha256s with
@@ -38,8 +42,9 @@ against 0.8.2).
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
-code is written and its 17 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10). The whole suite
-is running there with it (claim "durable"; `/root/dagda-083/suite.log`, `suite.done`). Next: its guide page, example and Doxygen (no release without them). Then keeps a second for one space
+code is written and its 17 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), and the whole
+suite with it: 1332 ran, 1329 passed, the 3 permission cases skipped (not rerun as nobody). **Its merge is held until
+the heal failure is settled** (the coordinator). Then: check that its crash and fault cases can fail; its guide page, example and Doxygen (no release without them). Then keeps a second for one space
 and for eight, beside the device's own sync rate, to Dannan, Kvasir and Ath (Kvasir asks that no shared log be built
 before the figures). Squash the WIP commit before the merge.
 
@@ -67,6 +72,10 @@ before the figures). Squash the WIP commit before the merge.
   lease space) reuse a number first? Then a guide page on restoring a node.
 - A lone node is its own majority 30 s after its peers fall silent, so two can hold one lease: the roster is the
   active nodes. Same root as Ath's lone-node read, below; settle both there.
+
+**Found answering Aonbharr (2026-12-10; answered from the code):** a commit refused because no node holds an object it
+names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
+were released and commits it beside the sweep: write one (a repeated write resets each copy's age, which is what keeps it).
 
 **LLMS.yaml, with the release after 0.8.3** (the maintainer's order, below): after DurableStore's code, before its tag.
 
