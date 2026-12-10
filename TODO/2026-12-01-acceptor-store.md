@@ -156,3 +156,49 @@ such values is Mimir's, Dannan's and the maintainer's to settle and holds nothin
   small ones. Enough for Mimir (under 100 a second, not measured); not for Kvasir's 5,000 or for Ath. Dannan is asked
   whether different slots may run at once for a store that allows it. The store batches whatever arrives together, so
   it is right either way. Tell Kvasir and Ath once Dannan answers.
+
+## The format and the code's shape (2026-12-10, before the first commit)
+
+Where this differs from "Shape" above, this holds.
+
+- **Files**, under the directory the host gives: `lock`, `state` (the marker) and `<16 hex>.seg` segments. The marker is
+  sealed, replaced by write, sync, rename, directory sync; it holds the format version, whether the store is whole, and
+  the newest segment's number. A store opened not ready writes "not whole" before it takes a keep, and `caught_up()`
+  writes "whole", so a restart half way through a recovery is still not ready. A new segment's file is made durable,
+  then named in the marker, before a batch goes into it; a missing segment is then proved lost.
+- **Frames**, by `heads::seal_frame`; associated data "dagda/agree/1", domain, space id, segment number. Each starts with
+  a version, a kind, its sequence, the highest sequence known synced, and the lowest sequence still needed. Kinds: a
+  keep (slot, record, floor, names), a chunk (value bytes), a mark (nothing more).
+- **A name in a keep**: erased, or its ballots, `changed_at`, summary, ancestry, and the value as none, unchanged,
+  inline, in chunks (segment, offset), or a delta on what is held. A value goes inline while the frame stays under
+  4 MiB, else in chunk frames of at most 4 MiB before it, so reading one value never opens a huge frame.
+- **A batch never spans segments**, and its frames name the last synced sequence, so any frame of a later batch
+  vouches for every earlier one. At open, a hole is cut as a torn tail when nothing after it vouches for it; is ignored
+  when it lies below the lowest sequence still needed; else is loss: what can be read is kept, rewritten into new
+  segments, and the store is not ready. A read that fails refuses the open and cuts nothing.
+- **Compaction is oldest first only**, when the files exceed twice the live bytes plus one segment: names, values and
+  slot records still in the oldest segment are copied to the head in steps of about 4 MiB, synced, then a mark raises
+  the lowest sequence needed, then the file goes. Oldest first makes an erasure in it safe to drop. This replaces "under
+  half live" and the index snapshot: open replays at most twice the live bytes. Reconsider the snapshot for Kvasir.
+- **Folding happens in the keep**: a delta is applied there anyway (its summary is over the whole value), so past 64
+  links, 1 MiB, or half the value's size, the whole value is written instead. Each delta keep therefore reads its
+  value; no cache until a measurement asks for one.
+- **No thread and no factory**: the constructor opens (and may wait on the disk and throw); disk work runs in order on a
+  strand over an executor the host gives; completions are posted to the other executor. The codec is `MemoryStore::Codec`
+  and is called on the disk executor.
+- **The floor only rises**: the maximum of what is held and what `keep` is given, never assigned (`MemoryStore` assigns).
+  Dannan: `keep` is handed the floor its own `load` saw, and recovery keeps outside the queue.
+- **A value that cannot be read back** (an I/O error, a frame that will not open) stops the store voting; `load` answers
+  the state as holding a value it does not carry, never as empty, and `value` answers nothing.
+- **Not built: a small keep overtaking a large one.** Dannan takes the next request only after `done`, so nothing could
+  use it. Its test goes with it.
+
+## Dannan's answers (2026-12-10, from reading its develop; nothing run)
+
+- At the defaults one accept over 120 MiB is refused by the sender's outbound queue (128 MiB less 8 MiB), and the caller
+  sees only a missed deadline. `session_limits` raises it, receivers first. Dannan advises values to about 8 MiB. Mimir
+  is told; its 256 MiB cap is its own, Dannan's and the maintainer's to settle.
+- Different slots at once is sound, in order within a slot, if the store takes the floor's maximum; proposed for Dannan
+  0.16.0, the maintainer's decision. Until then a system can split its keys over several spaces, each with its own
+  queue; sharing one sync between them needs stores sharing one log, which this one does not do. Kvasir and Ath are told.
+- Owed: keeps a second over one space and over eight, to Dannan, Kvasir and Ath.
