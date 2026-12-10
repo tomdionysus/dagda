@@ -52,7 +52,9 @@ project:
       Dagda is the store of the Tir stack. It was extracted from the Macha media
       filesystem and made general, and runs inside each node's process on Dannan.
     environment:
-      - Debian 13 on arm64 is what the packages are published for.
+      - >-
+        Debian 13 on arm64 and amd64 is what the packages are published for. On amd64 the suite runs without the cases
+        that need recorded Macha data (68 of them in 0.8.2's build), so those are proved on arm64 alone.
     assumptions:
       - The nodes of a cluster trust one another. The store does not defend against a member that lies.
       - The nodes' clocks agree within a bound. A register write is refused on a node whose clock is outside it.
@@ -71,8 +73,9 @@ project:
         It is a fault, to be removed in a later release.
       - >-
         Set NodeOptions::garbage_grace (30 days unless set) no shorter than the longest time a node may be away. Past it,
-        a sweep already running on a node can delete its copy of an object that a head it has just accepted names. It is
-        a fault, to be removed in the next release.
+        a sweep already running on a node can delete its copy of an object that a head it has just accepted names, and an
+        object's last copy can be lost so. It is a fault, to be removed in the next release. docs/guide/objects.md
+        explains it.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 
 stack:
@@ -93,10 +96,33 @@ stack:
       description: A clustered MQTT broker.
       relationship: sister
       repository: https://github.com/tomdionysus/lir
+      manifest: https://raw.githubusercontent.com/tomdionysus/lir/HEAD/LLMS.yaml
     - name: Macha
       description: The media filesystem that Dagda was extracted from, and that keeps its data in Dagda.
       relationship: foundation-of
       repository: https://github.com/tomdionysus/macha
+    - name: Ilmarinen
+      description: A distributed git server. It keeps repositories, accounts and configuration in Dagda.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/ilmarinen
+      manifest: https://raw.githubusercontent.com/tomdionysus/ilmarinen/HEAD/LLMS.yaml
+    - name: Manannan
+      description: Keeps DNS records pointed at a public IP address, on a cluster that stores its state in Dagda.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/manannan
+    - name: Louhi
+      description: Container compute for a cluster of machines, with its state in Dagda.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/louhi
+    - name: Ath
+      description: A distributed POSIX filesystem, in development. File data and metadata live in Dagda.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/ath
+      manifest: https://raw.githubusercontent.com/tomdionysus/ath/HEAD/LLMS.yaml
+    - name: Aonbharr
+      description: A file server and CDN edge, in development, that keeps its files in Dagda.
+      relationship: foundation-of
+      repository: https://github.com/tomdionysus/aonbharr
 
 integration:
   - kind: library
@@ -114,7 +140,7 @@ integration:
   - kind: package
     name: Development package
     description: Install the headers, the CMake package and the test fixtures from the apt repository.
-    use_when: You build on Debian 13 on arm64. This is the normal route to the library.
+    use_when: You build on Debian 13, on arm64 or amd64. This is the normal route to the library.
     interfaces: [Store contract, Test fixtures]
     documentation: docs/packaging.md
     examples: test/package/
@@ -159,7 +185,7 @@ interfaces:
     kind: wire-format
     direction: provides
     role: peer
-    description: The messages one node's store sends another's. Every byte between nodes travels on Dannan's connections.
+    description: The messages one node's store sends another's. Every byte between nodes travels on Dannan's connections, which encrypt it with AES-256-GCM under keys agreed with X25519. That agreement is classical, not post-quantum.
     transports: [Dannan node API]
     specification:
       - path: dagda/store/messages.h
@@ -248,13 +274,13 @@ distribution:
       manager: apt
       registry: https://tomcully.com/apt/tomcully.sources
       platforms: [debian-13]
-      architectures: [arm64]
+      architectures: [arm64, amd64]
       description: The headers, the CMake package and the test fixtures. It brings in the shared library, whose package name carries the whole version.
     - name: dagda-tools
       manager: apt
       registry: https://tomcully.com/apt/tomcully.sources
       platforms: [debian-13]
-      architectures: [arm64]
+      architectures: [arm64, amd64]
       description: dagda-migrate and its manual page.
 
 dependencies:
