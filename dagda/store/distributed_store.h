@@ -291,13 +291,15 @@ struct DAGDA_EXPORT DataLocal {
 };
 
 /// What an asynchronous claim came to. `ran`: it ran to its end, and then
-/// for DATA `unheld` names, sorted, the objects no node present holds, and
-/// for CONTROL `held_here` says whether the local claim held. Otherwise `why`
-/// says what stopped it, and nothing is known to be claimed.
+/// `unheld` names, sorted, the objects left unclaimed: for DATA those no node
+/// claimed, for CONTROL those this node lacked and could not fetch in time
+/// (ControlClaim::not_local). For CONTROL `held_here` says whether the rest are
+/// claimed here, false when there is no rest. Otherwise `why` says what stopped
+/// it, and nothing is known to be claimed.
 struct DAGDA_EXPORT RetainOutcome {
   bool ran = false;              ///< It ran to its end.
-  std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
-  bool held_here = false;        ///< CONTROL: the local claim held.
+  std::vector<ObjectId> unheld;  ///< The objects, sorted, that were not claimed.
+  bool held_here = false;        ///< CONTROL: the rest are claimed here.
   std::string why;               ///< What stopped it.
   /// CONTROL: present nodes asked that had not taken the claim by the deadline; DATA: present
   /// nodes that did not answer in time. Sorted (contract version 9).
