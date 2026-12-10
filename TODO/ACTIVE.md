@@ -175,8 +175,9 @@ before the merge.
   need comments before those releases: durable's, repair.h's (on feature/repair-credit) and the lease headers' are
   written, each checked against the code, and those three branches pass docs-check.py; extent's other four are written too, and it passes
   once repair.h's comments reach it with the credit branch. Check from `build/` with `python3 docs-check.py wt-<name>` (the Mac's Doxygen, a second).
-- No test runs two versions together, and there is no upgrade page in the guide. Write the page from the answer.
-- That page carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
+- The upgrade page is written on `feature/durable-store` (`docs/guide/upgrade.md`, listed, docs-check passes). No test runs two
+  versions together, and the page says so.
+- It carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
   under the dot of the commit that first named the index. `Scope::everywhere` stops at `metadata_write_copies` despite
   its name, and `retain_control` drops an id it cannot make local yet answers true with nothing in the evidence: both
   to be looked at.
