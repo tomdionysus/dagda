@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-10 22:45Z. In hand: 0.8.4's gate on **5fc3567e** since 22:22Z (jupiter: `release`, `tsan`;
 saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). The first candidate, d9b486c2, did not build
-under GCC (three shadowed names; names only changed). Check passed on the new one (saturn). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
+under GCC (three shadowed names; names only changed). Check passed on the new one (saturn). Docs running on venus (claim `extent`, log `/root/gate-084/docs/`). (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -72,7 +72,8 @@ delta cost log n and two edges; the fold and the collector still grow with the s
 accepts. Ath needs no special rule for a write beside a range erase: judged per key is right for it. Not promised until
 answered; Ath builds on a fake meanwhile and deploys large truncates only on its release.
 **Extent sizes that differ between nodes:** a node is to take a peer's larger object instead of refusing it (Open items), before
-Ath deploys; after the leases unless small (the coordinator, whom the changed plan must reach).
+Ath deploys. Agreed with the coordinator, not in 0.8.4. Written on `feature/extent-sizes`; its three tests seen failing without the
+code, and with it the store's tests pass (venus, release, 22:43Z: 183 passed, 1 skipped as root). Left: the whole suite.
 **Branches, part of every merge:** the forge holds every commit GitHub does; a branch merged on both servers, squashed ones
 after a check, is recorded by name and tip in COMPLETED.md, then deleted on both. The squash-merged ones were done on
 2026-12-10; `feature/repair-bound` and `feature/replicator-rounds` are kept, not proved landed.
