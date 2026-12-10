@@ -121,7 +121,9 @@ during it; say so in the report.
 **With the two second-level parts out** both named tests fail, as they must (`out.log`). **With the fix** (`/root/heal-green/green.log`) all
 nine split moments, the stop, both collector cases and every `HeadsReconcile` case pass; **`SimStore.TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff`
 fails** at its 15 s bound (`sim_store_test.cpp:469`), the coordinator's point (2). Its cause is not known. It failed before the fix as well,
-so it does not yet show that "a cut peer is paid for once a round" works. Next, in order: (a) a probe on jupiter's tree
+so it does not yet show that "a cut peer is paid for once a round" works. **A probe (21:45Z) shows it is not slowness:** with
+the bound at 60 s no space agreed at all, while every turn after the meeting reported success, most in 0 ms, so they asked nobody:
+either nodes 0 and 1 do not hold each other active again, or a peer that answers is passed over. Next, in order: (a) a probe on jupiter's tree
 (`/root/dagda-084`) printing when each space agrees, how long the split's puts took (a put to a cut peer may wait 2.5 s each, long
 enough for nodes 0 and 1 to have declared each other dead, so that the bound also covers their meeting again), and each round's
 length; (b) the fix, or the test if its bound counts what is not convergence's; (c) results into the design note, then the gate
