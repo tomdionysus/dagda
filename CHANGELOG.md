@@ -16,6 +16,8 @@ Added:
 - `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
 - The guide to restoring a node from a backup has a second step, for an agreement store: it is not restored, so that the
   node denies no vote (`docs/guide/restore.md`).
+- A guide to upgrading a cluster a node at a time (`docs/guide/upgrade.md`): what to wait for, what does not go back,
+  and the claims a node before 0.8.0 never recorded.
 - **`DistributedStoreOptions::founder`**: the host's word that a node is configured with no peers to join. While such a
   node has never met another, a read of what it does not hold ends `not_found`, where it ended `unavailable` for ever
   (Ath's finding on 0.8.2). Off by default, and every other node's reads are unchanged.

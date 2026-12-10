@@ -50,6 +50,7 @@ set(DAGDA_DOC_GUIDES
   guide/leases.md
   guide/agreement.md
   guide/restore.md
+  guide/upgrade.md
   guide/simulation.md
   guide/caught-up.md
   guide/namespaces.dox

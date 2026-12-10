@@ -81,5 +81,5 @@ if (count.owed) {
 }
 ```
 
-A node older than 0.8.0 refuses an owed-copies journal holding a CONTROL debt: let
-`control_owed_count()` reach 0 before downgrading.
+A node older than 0.8.0 refuses an owed-copies journal that has held a CONTROL debt, paid or not, so a
+node does not go back below 0.8.0 without its backup (@ref upgrade "Upgrading a cluster").
