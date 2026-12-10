@@ -18,6 +18,18 @@ copy. The level decides when the write answers:
 A write that answers before every member holds a copy leaves the rest to the store, not to the
 caller.
 
+## What a read that brings nothing means
+
+`ReadResult::end` says why. `not_found` is every node online that might hold the object saying it
+does not, so asking again will not help; `unavailable` is that nothing which answered could settle
+it now: a peer failed or was busy, or every peer is down.
+
+A cluster of one has no peer to ask. A host that configures a node with no peers to join sets
+`DistributedStoreOptions::founder`, and while that node has never met another, what it does not
+hold is `not_found`. Without `founder` the read is `unavailable`, since a node that has yet to meet
+its peers looks the same. Once a peer has joined, its silence is never read as an absence, across
+restarts too, until an operator retires it and its record is gone.
+
 ## Copies owed and counted
 
 A write that ends with a member of its set holding no copy, because the member was down, cut off,
