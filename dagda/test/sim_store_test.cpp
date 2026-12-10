@@ -625,6 +625,15 @@ store::WriteEvidence write_persisted(World& world, test::SimStore& stores, size_
   return written.value_or(store::WriteEvidence{});
 }
 
+// The count node `i` publishes as `name`, as an operator reads it.
+std::optional<uint64_t> published(SimNodes& nodes, test::SimStore& stores, size_t i, const std::string& name) {
+  stores.node(i).publish_status();
+  const auto snapshot = nodes.node(i).context().status().snapshot();
+  const auto found = snapshot.values.find(name);
+  if (found == snapshot.values.end()) return std::nullopt;
+  return std::get<uint64_t>(found->second);
+}
+
 std::optional<store::Bytes> read_object(World& world, test::SimStore& stores, size_t i, const ObjectId& id) {
   const auto got = call<ReadResult>(world, [&](auto executor, auto done) { stores.api(i).objects().read(id, {}, deadline, executor, done); });
   if (!got || !got->object) return std::nullopt;
@@ -653,6 +662,7 @@ TEST(SimStore, AnObjectWrittenAloneIsCopiedWhenItsPeersReturnAndReadAfterItsWrit
   ASSERT_TRUE(written.met) << "the persisted write did not land here";
   const auto id = written.id;
   EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the write records the copies it owes";
+  EXPECT_EQ(published(nodes, stores, 2, "dagda.store.owed"), 1u);
 
   nodes.start(0);
   nodes.start(1);
@@ -660,6 +670,7 @@ TEST(SimStore, AnObjectWrittenAloneIsCopiedWhenItsPeersReturnAndReadAfterItsWrit
   ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
       << "the owed copies never reached the returning nodes";
   ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "the debt was never paid";
+  EXPECT_EQ(published(nodes, stores, 2, "dagda.store.owed"), 0u);
 
   const auto count =
       call<store::DistributedStore::CopyCount>(world, [&](auto executor, auto done) { stores.api(2).objects().copies(id, deadline, executor, done); });
@@ -704,6 +715,7 @@ TEST(SimStore, AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyRetur
   ASSERT_TRUE(claimed) << "the claim never answered";
   EXPECT_TRUE(stores.api(2).claims().retained(contract::RetentionClass::control, id));
   EXPECT_GT(stores.node(2).store().control_owed_count(), 0u) << "the offer and the claim record what they owe";
+  EXPECT_EQ(published(nodes, stores, 2, "dagda.store.owed_control"), stores.node(2).store().control_owed_count());
 
   nodes.start(0);
   nodes.start(1);
@@ -714,6 +726,7 @@ TEST(SimStore, AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyRetur
     return true;
   })) << "the owed object or claim never reached the returning nodes";
   ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().control_owed_count() == 0; })) << "the debt was never paid";
+  EXPECT_EQ(published(nodes, stores, 2, "dagda.store.owed_control"), 0u);
 
   const auto count =
       call<store::DistributedStore::CopyCount>(world, [&](auto executor, auto done) { stores.api(2).control().copies(id, deadline, executor, done); });
