@@ -28,6 +28,8 @@ project:
   status: alpha
   license: GPL-3.0-only
   repository: https://github.com/tomdionysus/dagda
+  manifest: https://raw.githubusercontent.com/tomdionysus/dagda/HEAD/LLMS.yaml
+  checked_against: "0.8.4"
   intent:
     goals:
       - A write is acknowledged only once the durability the caller asked for holds, with the nodes that hold it named.
@@ -64,6 +66,9 @@ project:
       - >-
         A lease needs a majority of the nodes that are active, as each node sees them, so both sides of a long split
         can come to hold one name. Data is fenced by the lease's epoch, as docs/guide/leases.md explains.
+      - >-
+        A cluster can lease 65,536 different names in its life, because a released lease's record is never dropped.
+        It is a fault, to be removed in a later release.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 
 stack:
@@ -79,6 +84,7 @@ stack:
       description: The directory and single sign-on service. It persists through Dagda.
       relationship: foundation-of
       repository: https://github.com/tomdionysus/lugh
+      manifest: https://raw.githubusercontent.com/tomdionysus/lugh/HEAD/LLMS.yaml
     - name: Lir
       description: A clustered MQTT broker.
       relationship: sister
@@ -194,6 +200,8 @@ interfaces:
   - name: Dannan node API
     kind: api
     direction: consumes
+    provided_by:
+      project: Dannan
     role: hosted system
     description: How the store learns the cluster's members, calls them, keeps time, logs and publishes status.
     specification: https://github.com/tomdionysus/dannan
@@ -250,6 +258,7 @@ dependencies:
     kind: project
     relationship: requires
     needed_for: [build, runtime]
+    version: ">=0.14.0 <0.15.0"
     url: https://github.com/tomdionysus/dannan
     description: Membership, calls between nodes, key custody, cryptography, time, durable files and logging. Its simulated network carries the tests.
   - name: Boost
@@ -328,6 +337,10 @@ documentation:
     authority: informative
   - title: Whether a node holds what its peers hold
     path: docs/guide/caught-up.md
+    kind: guide
+    authority: informative
+  - title: Restoring a node from a backup
+    path: docs/guide/restore.md
     kind: guide
     authority: informative
   - title: Testing on simulated nodes
