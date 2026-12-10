@@ -1,15 +1,17 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10, the proof of 0.8.4's fixture fix is running (red built at 19:09Z) (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10 19:25Z. The fix of 0.8.4 is proven; its short splits, the durable store's tests and 0.8.2's amd64 build are running. (The maintainer: complete the TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
 
 ## Resume here
 
-**Done, awaiting the maintainer:** 0.8.2 (tag and main at 9b6a42c) is staged in tomcully-apt/incoming/dagda/0.8.2/
-for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test fix). The coordinator and every
-consumer are told; Aonbharr and Kvasir repin once it is on apt.
+**Done, awaiting the maintainer:** 0.8.2 (tag at 9b6a42c) is staged for arm64 in tomcully-apt/incoming/dagda/0.8.2/ for
+his signed upload. The coordinator and every consumer are told; Aonbharr and Kvasir repin once it is on apt.
+**Its amd64 debs are building:** hosted run 48626541821 (`deb.yml` on main, ed245c4). On a pass: `gh run download`, stage
+only `*_amd64.deb` beside the arm64 ones, and send the coordinator the run, its result and the sha256s (Manannan 0.5.2 and
+Lugh wait). A test that fails on amd64 is a finding. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
 
 **The order (the coordinator, 2026-12-10, from the maintainer's answer to Mimir):** 0.8.4, DurableStore's merge and
 release, Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up. Mimir 0.3.0
@@ -17,65 +19,46 @@ waits on DurableStore.
 
 **1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
 `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`. The tag does not move.
-**Likely cause, being proven:** Dannan's simulated transport (`SimTransport::call`, 0.14.1 and its current tree) drops a
-call's no-progress watch. A `put_history_entry` lost as a split begins then lasts to its 5 minute deadline, not 2.5 s, and
-holds that node's maintenance, so `Space::current` does not move. By reading, the real client applies the watch and
-bounds the wait for a session. So the fixture is at fault and 0.8.3's product code is not, if the proof holds.
-Reproduced by `SimStore.HuntShortSplits` (a 4 s split), 3 stuck trials in about 70. Three hosted failures of
-`SimStore.ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWinner` before 0.8.3 (runs 47944288220,
-47665050884, 47620544332) fit the same cause: cite them in 0.8.4's notes.
-The fix: `WorldBoundTransport` (`dagda/test/fixtures/sim_nodes.h`) ends a call at its watch on the world's time, with
-`SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch`. Uncommitted in `build/wt-hunt` (feature/heal-retry), formatted. It goes when Dannan's 0.15.0 applies the watch itself (reported to Dannan; say so in a comment).
-**Running:** neptune `/root/hunt-084/proof2.sh` (tree `/root/dagda-084`; the first run stopped on the new test's own compile
-error, fixed): the new test on the old fixture (must fail), on the new one with the original test (must pass), the history-push
-test below by name, then 60 short splits; `steps.log` ("second attempt" on) has each result, `done` marks the end.
-**Before the tag (the coordinator's conditions):**
-- the 15 s bound and the original test unchanged;
-- the real path is covered by tests that exist (the coordinator agreed, no new test): run
-  `HeadsExchange.AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound` by name on the fix's build and report it.
-  Packets dropped between two machines are not tested;
-- Lir's heal test, which failed 3 of 3 on 0.8.3, passes 10 of 10 on the fix's commit: send Lir the commit. Lir is also
-  timing it with 6 minutes allowed; convergence at any time but just after 5 minutes means a second cause;
-- if only fixture and tests changed, the gate is check and the release suite, then the debs. Product code: ask first.
-Then: changelog, LLMS.yaml (below), `build/deb-in-trixie.sh`, check its log (suite counts, "lintian clean",
-"installed"), `release.sh -n`, stage in tomcully-apt/incoming with sha256s, flag the maintainer (AskUserQuestion) to
-sign and upload it and 0.8.2, sha256s to the coordinator with `build/answers-after-083.md`. Waiting: Mimir, Ath, Lir,
-Ilmarinen 0.1.1.
+**Cause, proven:** Dannan's simulated transport drops a call's no-progress watch, so a history push lost as a split began
+lasted to its 5 minute deadline, not 2.5 s, and held that node's maintenance. No product code is at fault.
+**The fix:** dd8c200 on `feature/heal-retry` (worktree `build/wt-hunt`, off tag 0.8.3, pushed): `WorldBoundTransport` keeps
+the watch, until Dannan's own lands in 0.15.0 (Dannan has the test and will say). On neptune, Release, one run each: both
+`SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch` and `ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` fail on
+0.8.3's fixture and pass on this one. The coordinator's condition 2, the history-push test by name, passes.
+**Still needed before the tag:** the 60 short splits clean (`/root/hunt-084/proof2.sh` on neptune, `hunt.log`, `done` at the
+end; release the claim then); Lir's heal test 10 of 10 on dd8c200 (asked; a failing run's convergence at any time but just
+after 5 minutes means a second cause).
+**Then:** the release commit (version, changelog, README, `LLMS.yaml`: written, uncommitted in `build/wt-hunt`), on top of
+main, which has moved one commit (ed245c4, `deb.yml`); the gate, check and the release suite on a Pi with the Macha
+fixtures, the 3 permission cases as nobody (only fixture and tests changed); merge to main and develop, tag, push to both
+remotes; debs with `build/deb-in-trixie.sh`, its log checked (suite counts, "lintian clean", "installed"); `release.sh -n`;
+stage with sha256s; start `deb.yml` for 0.8.4's amd64; ask the maintainer (AskUserQuestion) to sign and upload 0.8.2 and
+0.8.4, about the `pull_request` trigger, and about Lir's need (below); sha256s to the coordinator with
+`build/answers-after-083.md`. Waiting: Mimir, Ath, Lir, Ilmarinen 0.1.1.
 Not the cause, and open: a peer that missed an ask in a split stays set aside for `dead_after` (30 s) after the heal
 (`_stalled_until`, `exchange.cpp:340`, `:568`), so the first push after it is refused here. Should an answer clear it?
 The probes are in `build/hunt-probes`, not to commit.
 **Install hold:** neither 0.8.3 nor 0.8.4 is installed on a Pi itself until the coordinator lifts it.
 
-**GitHub CI** (the maintainer, 2026-12-10, in this session: "Find out why failing, fix if here, and tell coordinator about
-the rest"; relayed the same day: "There absolutely should be Github CI. But it should work properly"). The order is the
-coordinator's `github-ci-order.md`. Its latest runs on develop and main passed. The causes were the heal test (above);
-`HeadsExchange.AStopIsNotHeldByMaintenanceWaitingOnASilentPeer`, a test race fixed in 2de7087 (0.7.1); and a compile
-error fixed in 4e49ab5.
-Written, not run or pushed: `build/wt-ci`, branch `feature/ci-packages` (a745a8c, off develop): `DANNAN_PACKAGED` in
-`ci.sh` and `ci.yml`, for every job but the sanitizers. After the 0.8.4 tag: run the jobs' commands in a trixie container
-on a claimed Pi (docker is on neptune), then merge to develop, and report develop's and main's runs to the coordinator.
-What was asked:
-- `ci.yml`'s jobs, arm64 and x86-64 alike, install `libdannan-dev` from tomcully.com's apt at the exact pin (0.14.1 is
-  there for both), as Lugh's `linux` job does, instead of building Dannan at its tag. The Pi gates and `DANNAN_PREFIX`
-  still need `ci.sh` to take a source build or a prefix, so the package is a third way in, not a replacement;
-- the `sanitizers` job on main stays as it is, source build included, until a sanitized Dannan is packaged (0.16.0);
-- `deb.yml` stays: it built the amd64 debs, and they are wanted again (Decisions). Push no `deb/*` branch until the
-  coordinator says where the Intel builds run;
-- the `pull_request` trigger: ask the maintainer before removing it (offered once, not chosen);
-- run the jobs' commands in a trixie container on a claimed Pi before the push, then report both branches' runs.
+**GitHub CI** (the maintainer, 2026-12-10: "There absolutely should be Github CI. But it should work properly"; the order is
+the coordinator's `github-ci-order.md`). The latest runs on develop and main passed; the old failures were the heal test
+(above), a test race fixed in 0.7.1 and a compile error fixed in 0.8.2.
+Written, not run or pushed: `build/wt-ci`, branch `feature/ci-packages` (a745a8c): `ci.sh` and `ci.yml` install Dannan's
+package at the exact pin, for every job but `sanitizers`, which stays on a source build until a sanitized Dannan is
+packaged (0.16.0). After the 0.8.4 tag: run the jobs' commands in a trixie container on a claimed Pi (docker is on
+neptune), merge to develop, and report develop's and main's runs to the coordinator.
 
 **The simulated clock's race** (Lir, 2026-12-10; blocks 0.15.0, not 0.8.4): settled as Dannan's. `WorldClock` becomes
 thread-safe in 0.15.0, with a test; Dagda changes nothing. Dannan's `Agreement::recover()` fix goes into 0.15.0 too, not
 a 0.14.2. Dagda 0.8.x does not use `dannan::agree`; DurableStore's users do, and it already gives recovery what Dannan
 asks: `load(every)` answers names with only a promise or a tombstone, and `ready()` is false until `caught_up()`.
-`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue` holds the first (written, not run).
+`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue` holds the first (in the run below).
 **The damaged last write** (settled with Dannan, 2026-12-10; Decisions): written on `feature/durable-store` (7a44793,
-WIP, not yet built on a Pi): `write_note()`, `read_note()` and the header's text, also noted at the end of `open()`; three
+WIP): `write_note()`, `read_note()` and the header's text, also noted at the end of `open()`; three
 tests (the last keep damaged with each copy whole or torn; a torn note alone; a note without its log). Its run is
-`build/note-run.sh`, shipped as `/root/note-run/run.sh` on saturn: red on the store before the note (the first and third
+`/root/note-run/run.sh` on saturn: red on the store before the note (the first and third
 tests must fail, the torn note alone passes), then green, then the whole suite, in `/root/dagda-083`; results in
-`steps.log`, `red|green|suite.log`, `done` at the end. Start it detached when the board gives the `durable` claim on
-saturn, release after. Then send Dannan the result, and the listing test's.
+`steps.log`, `red|green|suite.log`, `done` at the end. **Running since 19:18Z** under the `durable` claim; release after. Then send Dannan the result, and the listing test's.
 **The guide and example** are written on the branch (811b343): `docs/guide/agreement.md`, `examples/agreement.cpp`, the
 index and `dagda::agree`'s entry. The example compiles; it runs with the suite in the same run.
 
@@ -304,7 +287,9 @@ Each still governs; reopened only by asking.
   everywhere would lock the cluster for good. Why not in the log: one bad sector would take the keep and its note.
 - 2026-12-10, **Intel packages again** (the maintainer, by the coordinator): "we need intel versions of all the packages -
   and all the versions of all the packages". 0.8.2 has no amd64 debs and is in the first batch (Lugh's x86-64 job needs
-  it). Where they are built is being asked. Replaces "releases build arm64 only", below, once that is answered.
+  it). Built on GitHub's runners (the maintainer's answer) by `deb.yml`, started by hand for a version, amd64 only, from
+  the tag or its `deb/<version>` branch; arm64 stays on a Pi and does not wait for it. The order is the coordinator's
+  `intel-packages-order.md`. Replaces "releases build arm64 only", below.
 - 2026-12-10, standing order (the maintainer, by the coordinator): `LLMS.yaml` in the repository root, to
   `../LLMS.yaml/docs/specification.md`, validated before it is committed, changed in the same commit as anything it
   describes; no commands, instructions, secrets, private addresses, host names or absolute paths. Steps:
@@ -369,7 +354,7 @@ Each still governs; reopened only by asking.
   build the sibling from its tag, and switch when they land. The harness's Macha half, which built Macha's sources, is retired
   (his ruling). Why: one copy of each project, the packages consumers really get.
 
-- **Cluster priority is Dannan, Ilmarinen, Dagda, Manannan; releases build arm64 only, with no hosted CI; Tir ML
+- **Cluster priority is Dannan, Ilmarinen, Dagda, Manannan; releases build arm64 only, with no hosted CI (replaced 2026-12-10, above); Tir ML
   holds 1 core a node** (the maintainer, relayed by the coordinator, 2026-12-07). Why: P0 leads, and the Pis are
   the build machines. Release steps drop amd64 and build their debs on a Pi; finished debs are staged to
   tomcully-apt/incoming.
