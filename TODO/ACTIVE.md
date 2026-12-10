@@ -32,10 +32,15 @@ and `dagda/test/agree_durable_store_test.cpp` from it, tests first, on the simul
 Mimir, Kvasir and Ath are told. Owed after it passes: keeps a second over one space and over eight, to Dannan, Kvasir
 and Ath. Then its guide page, example and Doxygen (no release without them).
 
-**Ilmarinen's question (2026-12-10), answer owed:** a live three-node cluster going from 0.7.0 (contract 7) to 0.8.2
-(contract 8) one node at a time: do the two talk, does everything converge after, can a node go back, what to wait for.
-An agent is reading both tags (`build/wt-070`, `build/wt-082`; remove them after). Say for each answer whether a test
-covers it. Needed before Ilmarinen deploys, after its 0.1.0.
+**Found answering Ilmarinen on 0.7.0 to 0.8.2 (2026-12-10; answered), for a release after 0.8.3:**
+
+- A node cannot go back below 0.8.0 after owing a CONTROL copy, even paid. The changelog is corrected. Compacting the
+  owed-copies journal when its last CONTROL debt is paid would make it true; decide whether it is worth the rewrite.
+- Status does not publish the two owed-copies counts, so an operator cannot see when the next node may be taken. Add
+  `dagda.store.owed` and `owed_control`.
+- No test runs two versions together, and there is no upgrade page in the guide. Write the page from the answer.
+- A lone node is its own majority 30 s after its peers fall silent, so two can hold one lease: the roster is the
+  active nodes. Same root as Ath's lone-node read, below; settle both there.
 
 **LLMS.yaml, with the release after 0.8.3** (the maintainer's order, below): after DurableStore's code, before its tag.
 
@@ -192,6 +197,8 @@ Each still governs; reopened only by asking.
   `../lir-develop-cluster/build/llms-yaml-order.md`. First in the release after 0.8.3; no release or gate for it alone.
   Schema improvements found on the way go to the LLMS.yaml session as they are found (what, a real example, who would
   use it); until the maintainer has reviewed one, a field of ours begins with `x-`.
+  It refers, it does not contain: one interface entry per contract, pointing at the header or page that lists its members;
+  a missing page is a gap for this plan, not text for the file. A size limit is coming.
 - 2026-12-10, the maintainer (to Mimir, 15:55Z; confirmed by the coordinator): "Dagda builds it next":
   `agree::DurableStore` comes after 0.8.3 and before Manannan's pair and 0.9.0, on the 0.8.x line against Dannan
   0.14.1, values kept whole (cap 256 MiB). Replaces "AcceptorStore: wait for Kvasir". Why: tomcully.com's only live
