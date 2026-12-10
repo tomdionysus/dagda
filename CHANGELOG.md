@@ -1,5 +1,11 @@
 # Changelog
 
+## Next: what a node still owes is in its status
+
+- A node publishes `dagda.store.owed`, the objects whose copies it still owes nodes that were away, and
+  `dagda.store.owed_control`, the same for CONTROL offers and claims. Both at 0 means it has no such debt on
+  record. The counts were kept before and not published.
+
 ## 0.8.4: a peer cut off does not hold a heal
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. No hosted system changes

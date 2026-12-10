@@ -1574,6 +1574,10 @@ void Node::publish_status() {
   put("references.entries", u64(totals.entries));
   put("references.extents", u64(totals.extent_count));
 
+  // What this node's writes, offers and claims still owe the nodes that were away.
+  put("store.owed", u64(_store->owed_count()));
+  put("store.owed_control", u64(_store->control_owed_count()));
+
   const auto repair = _store->repair_diagnostics();
   put("repair.passes", u64(repair.passes_completed));
   put("repair.copies_pushed", u64(repair.copies_pushed));
