@@ -3,9 +3,11 @@
 Branch `feature/extent-sizes`, off develop. Agreed by the coordinator 2026-12-10 ("Taking any object the wire carries is the cause fixed").
 Not in 0.8.4. Ath is told when it is settled; its volume refuses a different size at start until then.
 
-**State (2026-12-10 22:05Z):** three tests written; their red run, at 1cba1021 (no product code), is on a Pi. Written after it, syntax
-checked only: the repair push, `admit_data`, the put bound (with the 413 part of `StoreRepair.TheServerRefusesInMachasCodes` rewritten: to
-be reported), the read charges, the cache's bound in bytes, and the room check. Still to write: pulls, and the last three tests below.
+**State (2026-12-10 22:35Z):** all the code, every test, the guide and the changelog are written. The first three tests were seen failing at
+1cba1021 (no product code), each for its own reason: repair's push past the bank, an object past its class's budget, two nodes of different
+extents. The first build of the code is running on a Pi with the store's tests; the whole suite follows. Two older assertions changed, to be
+reported: `StoreRepair.TheServerRefusesInMachasCodes` (the 413 part) and `DistributedStore.TheCacheIsAdvertisedWithItsActivity` (bytes held).
+The repair push at equal extents is a fault of the releases and ships first, from `feature/repair-credit`.
 
 ## The fault
 
