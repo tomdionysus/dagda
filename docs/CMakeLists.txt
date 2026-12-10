@@ -30,12 +30,17 @@ set(DAGDA_DOC_HEADERS
   node.h
   store/control_objects.h
   store/control_store.h
+  store/data_work.h
   store/distributed_store.h
   store/durability_ticket.h
   store/local_store.h
   store/object_id.h
+  store/persistent_cache.h
+  store/placement.h
   store/remove.h
+  store/repair.h
   store/storage_pool.h
+  store/storage_server.h
   test/fixtures/sim_nodes.h
 )
 set(DAGDA_DOC_GUIDES
