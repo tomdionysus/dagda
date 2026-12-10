@@ -26,8 +26,9 @@ Reproduced by `SimStore.HuntShortSplits` (a 4 s split), 3 stuck trials in about 
 47665050884, 47620544332) fit the same cause: cite them in 0.8.4's notes.
 The fix: `WorldBoundTransport` (`dagda/test/fixtures/sim_nodes.h`) ends a call at its watch on the world's time, with
 `SimStore.ACallTheNetworkLostEndsAtItsNoProgressWatch`. Uncommitted in `build/wt-hunt` (feature/heal-retry), formatted. It goes when Dannan's 0.15.0 applies the watch itself (reported to Dannan; say so in a comment).
-**Running:** neptune `/root/hunt-084/proof.sh` (tree `/root/dagda-084`): the new test on the old fixture (must fail), on the new
-one with the original test (must pass), then 60 short splits; `steps.log` has each step's result, `done` marks the end.
+**Running:** neptune `/root/hunt-084/proof2.sh` (tree `/root/dagda-084`; the first run stopped on the new test's own compile
+error, fixed): the new test on the old fixture (must fail), on the new one with the original test (must pass), the history-push
+test below by name, then 60 short splits; `steps.log` ("second attempt" on) has each result, `done` marks the end.
 **Before the tag (the coordinator's conditions):**
 - the 15 s bound and the original test unchanged;
 - the real path is covered by tests that exist (the coordinator agreed, no new test): run
@@ -128,19 +129,13 @@ were released and commits it beside the sweep: write one (a repeated write reset
 committed; its path is with the coordinator. The version bump and changelog entry are there too, uncommitted, to be
 committed apart from the fixture's fix; the changelog states the cause as proven, so correct it if the proof fails. It names arm64 alone; add amd64 if the Intel debs are built.
 
-**Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
-node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
-and a lone node asks no one). Fix: with no candidate asked, not_found only when the agreed roster (Dannan's known
-nodes, down ones included until forgotten) holds this node alone; a node whose peers are down, unreachable or
-undiscovered stays unavailable. The coordinator's catch: Dannan's known set may be discovery-filled at 0.14.1, so a
-restarted or cut-off-then-forgotten member of three would know only itself. Needed: a roster that survives restart
-and forget (check Dannan 0.14.1 for a persisted agreed roster; else Dagda's own durable "a peer has been seen in this
-domain" mark in its state, cleared only by retirement; when in doubt, unavailable, and ask Dannan). Tests: lone
-node reads not_found; member of three with peers down reads unavailable; member of three restarted alone, read before
-discovery, unavailable; member of three whose peers were forgotten by timeout, unavailable; a joiner configured with seeds or
-peers, read before it has met them, unavailable (on the fallback mark; with a persisted roster, check a joiner does
-not start with a roster of itself alone). Ships in the next patch after 0.8.3 (with DurableStore's
-release unless that is held up); Ath and the coordinator told.
+**Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect: written** on `feature/durable-store`, as its own
+commit so it can ship alone: in a cluster of one, a read of an object the node does not hold ended unavailable, never
+not_found. Dannan 0.14.1 has the roster the fix needed (`Nodes::members()`: persisted, only a retire shortens it). With no
+peer asked, not_found now needs that roster and the known nodes to be this node alone, and the host's word
+(`DistributedStoreOptions::founder`, Decisions). Three tests (`DistributedStore.ANodeThatIsTheWholeCluster...`,
+`...ThatMayHavePeersItHasNotMet...`, `...WhosePeersAreDown...`), compiled here, not run; they run with saturn's suite. See
+the first fail with `whole_cluster()` answering false. Ath must set `founder`: tell it when this passes.
 
 **3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (now 90b8193; its history was rewritten 2026-12-10) needs a Dagda commit that
 builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
@@ -280,6 +275,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- 2026-12-10: `founder` is the host's explicit word, off by default. Why: `heads` is on and `joiner` off by default, so
+  deriving it from them would turn a host's silence into a wrong not_found, which a host may take for a deletion. Unset,
+  the read stays unavailable, as before; `joiner` overrides it.
 - 2026-12-10, DurableStore, with Dannan: the last synced sequence is noted when idle, in two copies. Why not call every
   dropped tail lost: recovery needs a majority of the slot's replicas ready, so a power cut that dropped a tail
   everywhere would lock the cluster for good. Why not in the log: one bad sector would take the keep and its note.
