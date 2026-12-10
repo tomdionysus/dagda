@@ -158,15 +158,28 @@ What stops a repeated (epoch, holder) today: only a head that remembers the name
 hears no peer grants itself epochs from its own head again, under the same node id. The commit asks for a majority of the
 nodes active, so this needs the node to count itself alone, as after the absence time.
 
-Proposed, to be sent before it is built:
+Settled with the coordinator (2026-12-10), not built:
 
-1. A grant is named by its epoch, its holder and the author of its dot. The fence takes the author too. An emptied store
-   has a fresh author, so its grants are never taken for the old ones.
-2. After it opens a store, a node goes on with its author only once it has folded a head from a peer (or is the only
-   member of the roster). If it must commit before that, it takes a fresh author first. The cost is an author in the
-   clock for each start that commits before hearing a peer, so it needs authors to be retired: the two ship together.
+1. **The fence takes the grant's author in place of its holder.** An author is drawn at random by one node for one space, so
+   (epoch, author) says all that (epoch, holder) does, and an emptied store's grants are never taken for the old ones. The
+   holder stays in the record, for membership. `LocalLeaseRecords` has no dots: it draws an author for each process.
+2. **A node takes a fresh author at its first commit in a space after every start.** No question to peers is exact: a dot may
+   have reached none of them while its grant's token reached a receiver. Taken at the commit and not the start it is as
+   exact, since an author is only used to commit, and an idle start costs nothing. Cheaper and not exact: the boot id (a
+   restore within one boot), the author file's inode and times (an image or a snapshot rollback keeps them), a start count
+   confirmed by a majority (the other side could not commit). Not covered: a virtual machine put back with its memory.
 
-Open in 2: a peer that is itself behind may not show the sequence; whether one peer is enough, or it takes a majority.
+**Not to be built before authors can be retired**, or it is growth with no removal under a hard limit: 24 bytes for each
+start that commits, in each space; one start every 5 s is 415 KB a day, the 128 MiB message in some 11 months. Also
+`author.meta` keeps only the last 64 authors as the node's own.
+
+Retirement, what is necessary and what is open:
+
+- Its node has finished with the author; every member holding the space has shown a head that covers its last number; no live
+  record names it (one that does is given a new dot first).
+- Dropped sooner, a member that returns with a dot of it has a deleted entry taken for a new one, or the reverse.
+- **Open:** a member away holds every retirement back, so that rule alone is no bound. The design must give the bound as a
+  number and say what happens at it. It goes to the coordinator before any code.
 
 ## Tests
 
@@ -177,7 +190,8 @@ their sum; an old head replays and the next commit writes the new form; a releas
 the codec refuses what goes back; and `EveryOrderOfFoldsKeepsTheRules`, 400 random runs of four nodes, checking the
 pair's uniqueness, releases, loss without a release, the mark, and that two orders settle.
 
-Still to write: the keeper's acquire past a mark; the fence with the holder; the local records; point 2 through the real
+Written 2026-12-10, not built: the keeper's acquire past a mark (`lease_keeper_test.cpp`), the fence with the holder
+(`lease_fence_test.cpp`, to change to the author), the local records (`lease_local_records_test.cpp`). Still to write: point 2 through the real
 exchange, counting commits; names without end through the contract; point 4's size.
 
 Rewritten for the new rule, to be reported: `AReleaseBeatsAnOlderClaimAndLosesToANewerEpoch` (now
