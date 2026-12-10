@@ -55,6 +55,11 @@ Read in the code, none of it shown by a test yet.
   it is kept, so it is written a few times in a node's life. It never falls: too high only pulls with less at once. With no number yet
   (an upgrade) it starts at the node's extent, the most an older release took; a larger object left by an extent lowered since raises it the
   first time it is served.
+  **Written 2026-12-10, syntax checked, not built:** `StoragePool::note_object_size` and `largest_object()` (`<state>/largest-object`), the
+  eighth field of the store's figures (`StoreFigures::largest_object`; a reader of the first form ignores it, and its absence reads as 0),
+  and in `repair_step` `most_from(peer)`, `most_from_any()` and `hold(most)`. A fetch of many holds its peer's figure, a fetch of one the
+  greatest of the present peers'. A full bank with nothing spent starts one pull whatever it holds, as it does one push: at a window
+  smaller than one object it would else wait for ever. The figure travels with the roster, so an answer can be ahead of it, once.
 - **Room:** the sender judges a peer's room by the object's own size. The size is looked up only for a peer that could be too full for the
   largest the wire carries, as it costs a file lookup and the question is asked of every object.
 - **Cache:** a bound in bytes beside the one in blocks: blocks times the extent, which is what it reports. Used bytes are counted, not derived.

@@ -4155,9 +4155,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   // Whether the credit covers `bytes` more beside `planned`. The bank holds no more than the
   // window, so a full one with nothing spent starts one object whatever its copies cost, and
   // owes the rest: waiting for more credit would be waiting for ever.
-  const auto affords = [&](uint64_t planned, uint64_t bytes) {
-    return spent + planned + bytes <= byte_budget || (!spent && !planned && byte_budget >= limit);
-  };
+  const auto affords = [&](uint64_t planned, uint64_t bytes) { return spent + planned + bytes <= byte_budget || (!spent && !planned && byte_budget >= limit); };
   // What the diff says a peer holds, or nothing for a peer it did not ask.
   const auto known_present = [&](const NodeId& peer, const ObjectId& id) -> std::optional<bool> {
     if (!state.listed) return std::nullopt;
@@ -4430,21 +4428,20 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     return offset;
   };
 
-  // ---- Pulling: starts fetching one object, holding an extent of the window until it
-  // lands, and does not wait. The fetch runs to completion and is kept whatever
+  // ---- Pulling: starts fetching one object, holding the most its answer may bring of the
+  // window until it lands, and does not wait. The fetch runs to completion and is kept whatever
   // repair's turn does meanwhile, so a node that is never quiet still pulls: the
   // store's workers store it as it lands (nothing stored when this node's device will
   // not admit it, which the owner then tries again), and the next step applies it.
-  // false when neither the credit nor the window covers an extent.
-  // An extent of the credit and the window for a fetch; false when either is spent.
-  const auto hold_extent = [&] {
-    if (spent + extent > byte_budget) {
+  // `most` of the credit and the window for a fetch; false when either is spent.
+  const auto hold = [&](uint64_t most) {
+    if (!affords(0, most)) {
       result.credit_limited = true;
       return false;
     }
-    if (!fits(0, extent)) return false;
-    spent += extent;
-    state.enter(extent);
+    if (!fits(0, most)) return false;
+    spent += most;
+    state.enter(most);
     return true;
   };
   // `id` is in flight: the book's mark that this node is fetching it ends once its
@@ -4454,8 +4451,8 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     state.fetching.erase(id);
     state.fetching.emplace(id, std::move(marked));
   };
-  // Starts fetching `id` alone, from whichever owner answers, its extent held.
-  const auto fetch_one = [&](const ObjectId& id) {
+  // Starts fetching `id` alone, from whichever owner answers, `most` held for it.
+  const auto fetch_one = [&](const ObjectId& id, uint64_t most) {
     const auto seq = state.started++;
     ++result.remote_operations;
     ReadOptions options;
@@ -4464,14 +4461,14 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     // The link is sampled from the window, not from this fetch alone.
     (void)start_fetch(
         id, options, false,
-        [weak = std::weak_ptr<Shared>(_shared), id, seq, extent](ObjectData data, FetchAnswer answer) {
+        [weak = std::weak_ptr<Shared>(_shared), id, seq, most](ObjectData data, FetchAnswer answer) {
           const auto shared = weak.lock();
           if (!shared) return;
           ReadLock alive(shared->alive);
           auto* store = shared->store;
           if (!store) return;
           store->time_repair("pull " + to_string(id).substr(0, 8) + " answered " + std::to_string(data ? data->bytes.size() : 0));
-          auto job = [store, id, seq, extent, data = std::move(data), answer]() mutable {
+          auto job = [store, id, seq, most, data = std::move(data), answer]() mutable {
             RepairLanded landed;
             landed.seq = seq;
             landed.id = id;
@@ -4497,19 +4494,13 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
             // leaves the window, so a drained window holds no buffer of it.
             const uint64_t brought = data ? data->bytes.size() : 0;
             data.reset();
-            store->repair_landed(store->_repair->land(extent, brought, extent, std::move(landed)));
+            store->repair_landed(store->_repair->land(most, brought, most, std::move(landed)));
           };
           // The store going: what has not been stored is lost, and the next survey lists
           // it again.
           (void)store->submit(std::move(job));
         },
         false);
-  };
-  const auto pull = [&](const ObjectId& id, OfferBook::Fetch& marked) {
-    if (!hold_extent()) return false;
-    mark_moving(id, marked);
-    fetch_one(id);
-    return true;
   };
   // Nothing is pulled while no local backend could store it.
   const bool can_store = _data.online_backends() > 0;
@@ -4525,10 +4516,34 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     return found == present_nodes->end() ? nullptr : &found->second;
   };
   const auto present = [&](const NodeId& peer) { return present_node(peer) != nullptr; };
+  // The most one answer of `peer` may bring: an extent, or the largest object it says it
+  // may hold. The figure travels with the roster, so an answer can be ahead of it, and then
+  // brings more than was held, once.
+  const auto most_from = [&](const NodeRecord& peer) {
+    const auto figures = figures_of(peer);
+    return std::max(extent, std::min<uint64_t>(figures ? figures->largest_object : 0, message::max_object_bytes));
+  };
+  std::optional<uint64_t> most_of_any;
+  const auto most_from_any = [&] {
+    if (!most_of_any) {
+      most_of_any = extent;
+      (void)present_node(_self);
+      for (const auto& [peer, node] : *present_nodes)
+        if (peer != _self) most_of_any = std::max(*most_of_any, most_from(node));
+    }
+    return *most_of_any;
+  };
+  const auto pull = [&](const ObjectId& id, OfferBook::Fetch& marked) {
+    const auto most = most_from_any();
+    if (!hold(most)) return false;
+    mark_moving(id, marked);
+    fetch_one(id, most);
+    return true;
+  };
 
   // ---- Pulling many (stage 4): what the survey says a present peer holds is fetched
-  // from it many to a message (get_objects), each message an extent of the credit and
-  // the window, an owner asked first. What no holder is known for is fetched alone; so
+  // from it many to a message (get_objects), each message the most that peer may answer
+  // with of the credit and the window, an owner asked first. What no holder is known for is fetched alone; so
   // is what a fetch of many could not bring, on the retry's backoff. A fetch of one id
   // is get_object's.
   const auto holder_of = [&](const ObjectId& id) -> const NodeRecord* {
@@ -4548,16 +4563,20 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   struct Many {
     NodeRecord peer;
     std::vector<ObjectId> ids;
+    uint64_t most = 0;  // held for each of its answers
   };
   std::map<NodeId, Many> fetching_many;
   const auto send_many = [&](Many& many, uint64_t allowance) {
     if (many.ids.size() == 1) {
-      fetch_one(many.ids.front());
+      // Any owner may answer it, not only the peer held for.
+      const auto most = std::max(many.most, most_from_any());
+      if (most > many.most) state.enter(most - many.most);
+      fetch_one(many.ids.front(), most);
       return;
     }
     const auto seq = state.started++;
     ++result.remote_operations;
-    fetch_many_from(many.peer, std::move(many.ids), seq, extent, allowance);
+    fetch_many_from(many.peer, std::move(many.ids), seq, many.most, allowance);
   };
   const auto pull_many = [&](const ObjectId& id, OfferBook::Fetch& marked) {
     const auto* holder = holder_of(id);
@@ -4569,8 +4588,9 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       open = fetching_many.end();
     }
     if (open == fetching_many.end()) {
-      if (!hold_extent()) return false;
-      open = fetching_many.emplace(holder->id, Many{*holder, {}}).first;
+      const auto most = most_from(*holder);
+      if (!hold(most)) return false;
+      open = fetching_many.emplace(holder->id, Many{*holder, {}, most}).first;
     }
     open->second.ids.push_back(id);
     mark_moving(id, marked);
@@ -4748,7 +4768,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     if (state.queue_at >= state.queue.size() && !stopped && !result.yielded && !result.credit_limited) state.walk_complete = true;
   }
   // The fetches of many gathered go out together. Each holder's ids go in as many
-  // fetches as the credit and the window still cover, an extent each beside the one
+  // fetches as the credit and the window still cover, its peer's most each beside the one
   // already held, so a step brings a window's worth of large objects and not one
   // extent's; a part of one id is a fetch of one.
   struct Part {
@@ -4758,13 +4778,13 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   std::vector<Part> parts_out;
   for (auto& [peer, many] : fetching_many) {
     size_t parts = 1;
-    while (parts < many.ids.size() && spent + extent <= byte_budget && fits(0, extent)) {
-      spent += extent;
-      state.enter(extent);
+    while (parts < many.ids.size() && spent + many.most <= byte_budget && fits(0, many.most)) {
+      spent += many.most;
+      state.enter(many.most);
       ++parts;
     }
     for (size_t part = 0; part < parts; ++part) {
-      Part out{Many{many.peer, {}}, 0};
+      Part out{Many{many.peer, {}, many.most}, 0};
       const size_t first = many.ids.size() * part / parts;
       const size_t end = many.ids.size() * (part + 1) / parts;
       out.many.ids.assign(many.ids.begin() + static_cast<std::ptrdiff_t>(first), many.ids.begin() + static_cast<std::ptrdiff_t>(end));
@@ -4776,8 +4796,8 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
   // stays full between steps (the redesign document, "The holder's side, traced").
   for (auto& part : parts_out) {
     // Every id past the first extent's worth may be left.
-    const size_t extents = std::min<uint64_t>(part.many.ids.size() - 1, (byte_budget - std::min(spent, byte_budget)) / extent);
-    part.allowance = extents * extent;
+    const size_t extents = std::min<uint64_t>(part.many.ids.size() - 1, (byte_budget - std::min(spent, byte_budget)) / part.many.most);
+    part.allowance = extents * part.many.most;
     spent += part.allowance;
   }
   for (auto& part : parts_out) send_many(part.many, part.allowance);

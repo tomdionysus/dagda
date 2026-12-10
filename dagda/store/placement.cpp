@@ -26,12 +26,13 @@ dannan::membership::NodeRecord placement_candidate(const dannan::identity::NodeI
 
 namespace {
 constexpr uint8_t figures_version = 1;
-constexpr size_t figures_count = 7;
+constexpr size_t figures_count = 8;
+constexpr size_t figures_needed = 7;  // what the first form had
 }  // namespace
 
 std::vector<uint8_t> encode_figures(const StoreFigures& figures) {
-  const uint64_t values[figures_count] = {figures.used,       figures.backends_online, figures.cache_capacity, figures.cache_used,
-                                          figures.cache_hits, figures.cache_misses,    figures.cache_evictions};
+  const uint64_t values[figures_count] = {figures.used,       figures.backends_online, figures.cache_capacity,  figures.cache_used,
+                                          figures.cache_hits, figures.cache_misses,    figures.cache_evictions, figures.largest_object};
   std::vector<uint8_t> out;
   out.reserve(2 + 8 * figures_count);
   out.push_back(figures_version);
@@ -45,9 +46,9 @@ std::optional<StoreFigures> figures_of(const dannan::membership::NodeRecord& nod
   const auto found = node.adverts.find(figures_advert);
   if (found == node.adverts.end()) return std::nullopt;
   const auto& bytes = found->second;
-  if (bytes.size() < 2 + 8 * figures_count || bytes[0] < figures_version) return std::nullopt;
+  if (bytes.size() < 2 + 8 * figures_needed || bytes[0] < figures_version) return std::nullopt;
   uint64_t values[figures_count] = {};
-  for (size_t i = 0; i < figures_count; ++i)
+  for (size_t i = 0; i < figures_count && 2 + 8 * (i + 1) <= bytes.size(); ++i)
     for (size_t b = 0; b < 8; ++b) values[i] = (values[i] << 8) | bytes[2 + 8 * i + b];
   StoreFigures out;
   out.has_cache = (bytes[1] & 1) != 0;
@@ -58,6 +59,7 @@ std::optional<StoreFigures> figures_of(const dannan::membership::NodeRecord& nod
   out.cache_hits = values[4];
   out.cache_misses = values[5];
   out.cache_evictions = values[6];
+  out.largest_object = values[7];
   return out;
 }
 
