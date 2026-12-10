@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10, 0.8.3's debs building, DurableStore written and not yet run (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10, 0.8.3's deb build stopped by a failing test, DurableStore's own tests passing (resumed on the maintainer's word: complete the TODO autonomously, flag him for the apt upload). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
@@ -14,21 +14,25 @@ consumer are told; Aonbharr and Kvasir repin once it is on apt.
 **The order (the coordinator, 2026-12-10, from the maintainer's answer to Mimir):** 0.8.3's debs, DurableStore,
 Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up.
 
-**1. In progress: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; af7ad96) is gated, tagged, on main and develop,
-and merged into wrap2 (f10864d, not rebuilt). The debs are building detached on neptune (claim "main", 2 cores, until
-19:07Z, extend it if needed): `/root/deb083/deb.log`; `/root/deb083/done` holds the exit code at the end; output in
-`/root/deb083/out/`. When done: release the claim; check the log (suite counts, "lintian clean", "installed");
-`release.sh -n dagda 0.8.3`; stage in tomcully-apt/incoming/dagda/0.8.3/ with sha256s; flag the maintainer
-(AskUserQuestion) to sign and upload 0.8.2 and 0.8.3; send the coordinator the sha256s with
-`build/answers-after-083.md` (extent size, G1, staged hold, Louhi's ExactVersion). It tells Mimir, Ath and Lir.
+**1. Blocked by a failing test: 0.8.3's debs.** 0.8.3 (the post-heal retry, 94bd6f5; af7ad96) is gated, tagged, on
+main and develop, and merged into wrap2 (f10864d, not rebuilt). The deb build in a trixie container on neptune
+(2026-12-10) stopped in its suite: `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`
+(`sim_store_test.cpp:330`, 257.9 s), the test of 0.8.3's own fix: two nodes had not converged within 15 s of the
+heal. 1243 passed, that one failed, no debs. It had passed in the gate on saturn. Cause not known: find it (run the
+test alone, repeated, with the store's log) before anything is staged; no rerun until it happens to pass. If the fix is
+at fault, it is a new patch, and the tag stays where it is. Log: neptune `/root/deb083/deb.log`. Ilmarinen is told;
+tell the coordinator (Mimir, Ath and Lir wait on the debs; Lir builds 0.8.3 from source).
+Once it passes for a known reason: build the debs again (`build/deb-in-trixie.sh`), check the log (suite counts,
+"lintian clean", "installed"), `release.sh -n`, stage in tomcully-apt/incoming with sha256s, flag the maintainer
+(AskUserQuestion) to sign and upload it and 0.8.2, and send the coordinator the sha256s with
+`build/answers-after-083.md`.
 **Install hold:** 0.8.3 is installed on no Pi itself until the coordinator lifts it (Lugh and Ilmarinen build
 against 0.8.2).
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
-code and its 17 tests (`AgreeDurableStore.*`) are written and compile; none has been run yet. Next: build and run them
-on saturn (claim "durable", over the built tree in `/root/dagda-083`; copy with scp and touch), fix what fails, then
-the whole suite, then its guide page, example and Doxygen (no release without them). Then keeps a second for one space
+code is written and its 17 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10). The whole suite
+is running there with it (claim "durable"; `/root/dagda-083/suite.log`, `suite.done`). Next: its guide page, example and Doxygen (no release without them). Then keeps a second for one space
 and for eight, beside the device's own sync rate, to Dannan, Kvasir and Ath (Kvasir asks that no shared log be built
 before the figures). Squash the WIP commit before the merge.
 
@@ -43,6 +47,10 @@ before the figures). Squash the WIP commit before the merge.
   under the dot of the commit that first named the index. `Scope::everywhere` stops at `metadata_write_copies` despite
   its name, and `retain_control` drops an id it cannot make local yet answers true with nothing in the evidence: both
   to be looked at.
+- Ilmarinen's second question (2026-12-10; answered from the code): with no provider registered nothing on 0.8.3 frees
+  a CONTROL object, claimed or not (`collector.cpp:346` needs an owner's control epoch). No test puts an unclaimed
+  CONTROL object before that collector, and none shows that adopting a head leaves its tree nodes unclaimed: write both.
+  A version that collects without a provider must make the missing claims good first, or not need them.
 - A lone node is its own majority 30 s after its peers fall silent, so two can hold one lease: the roster is the
   active nodes. Same root as Ath's lone-node read, below; settle both there.
 
