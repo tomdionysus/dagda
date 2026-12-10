@@ -203,8 +203,9 @@ the codec refuses what goes back; and `EveryOrderOfFoldsKeepsTheRules`, 400 rand
 pair's uniqueness, releases, loss without a release, the mark, and that two orders settle.
 
 Written 2026-12-10, not built: the keeper's acquire past a mark (`lease_keeper_test.cpp`), the fence with the holder
-(`lease_fence_test.cpp`, to change to the author), the local records (`lease_local_records_test.cpp`). Still to write: point 2 through the real
-exchange, counting commits; names without end through the contract; point 4's size.
+(`lease_fence_test.cpp`, to change to the author), the local records (`lease_local_records_test.cpp`). Through the contract and the
+real exchange (`lease_heads_test.cpp`): `NamesTakenAndLetGoLeaveAnEmptyTableOnEveryNode`, and point 2's
+`TwoHeadsOfOneClockAndDifferentLeasesFoldToOneAndStop`. Point 4's size: `TheLongestNamesFillATableByItsBytes`.
 
 Rewritten for the new rule, to be reported: `AReleaseBeatsAnOlderClaimAndLosesToANewerEpoch` (now
 `AReleaseEndsTheClaimItWasMadeOfAndNoOther`), `ACommitSweepsTombstonesPastTheirRetention` (now the head's size and no
