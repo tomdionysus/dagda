@@ -1,10 +1,12 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 23:02Z. In hand: 0.8.4's gate. The commit for Lir's heal test is **1d9ab558** (`feature/heal-retry`), two comment
-lines above **5fc3567e**, which the builds run on. Check passed (saturn, 22:22Z); docs failed on 5fc3567e (two undocumented options) and
-passed with 1d9ab558's header (venus, 22:51Z). At 23:01Z: clang is built and its suite running (saturn), `release` 186 of 204 and `tsan` 159
-of 204 built (jupiter); logs in `/root/gate-084/<name>/`, claims of those names. Then: the report, and repair's credit tests red and green in
-the release tree (`/root/gate-084/credit-run.sh`). (The maintainer: complete the
+Last updated: 2026-12-10 23:21Z. In hand: 0.8.4's gate. The commit for Lir's heal test is **1d9ab558** (`feature/heal-retry`), two comment
+lines above **5fc3567e**, which the builds run on. Passed: check (saturn, 22:22Z); docs with 1d9ab558's header (venus, 22:51Z); clang
+(saturn, 23:16Z) and release (jupiter, 23:18Z), each 1329 passed, 0 failed, the 3 permission cases skipped as root and passed as nobody.
+Left: TSan, its suite running on jupiter (`/root/gate-084/tsan/`, claim `tsan`). Then send `build/report-084.md` to the coordinator.
+Beside it on jupiter (claim `main`): repair's credit tests on the old code (`/root/gate-084/credit-red/`), then on
+`feature/repair-credit` (label `green`, filter `StoreRepair.*`), both by `credit-run.sh` in the release tree; the result goes to the coordinator.
+(The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -59,8 +61,8 @@ store again, so it waits for no lease work). (b) and (c) are done in the guide a
 first commit after it opens, so restarts add no clock entry; the clock is kept in pieces past 1,024 entries, so no count fails a
 commit; the release walk replaces a live object's covered claims by one of the node's own; the fence is (epoch, author, tag).
 Its conditions are in the note, and modelled exact (`build/author-model/`: `model.py`, `claims.py`, `steps.py`): an earlier start's last number
-comes from the head held, never the number reserved. That a head is kept before a peer is sent it is checked in the code. **Next there, needing no cores:** the pure clock
-(`dagda/heads/clock.{h,cpp}`, its shape in the note) with its tests, then the fence's (epoch, author, tag). Left for later: tests
+comes from the head held, never the number reserved. That a head is kept before a peer is sent it is checked in the code. The pure clock
+(`dagda/heads/clock.{h,cpp}`) is written with its tests (syntax checked, not built); next the fence's (epoch, author, tag). Left for later: tests
 through the real exchange of a wiped store and of a chain that cannot be fetched. It ships in the leases' change of stored form.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
