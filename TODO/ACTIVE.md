@@ -35,11 +35,13 @@ The audit is finished: `agree/`, `store/`, `node.cpp` and the rest bound one mes
    for TOTP (no code yet): the fix must serve names without end, with no change asked of Lugh. Only Ilmarinen and Manannan
    call leases today. **The coordinator's review of the design (2026-12-10):** the approach is accepted; the fold, the commit rules and the
 tests may be written; the stored form is not merged until these are settled. (1) A node that is behind reuses an epoch.
-**Answered by a new epoch rule (not yet sent or built):** a grant's epoch, set at commit, is the greatest of the proposal,
+**Answered by a new epoch rule (sent to the coordinator 2026-12-10; being written on the branch, not built):** a grant's epoch, set at commit, is the greatest of the proposal,
 the standing epoch + 1, the floor + 1 and the wall clock in microseconds. No fold changes a held record's epoch. The rule
 first written, raising a record past the floor at a fold, was wrong: any release elsewhere would have made receivers refuse
 a holder whose lease still stood. Epochs stop being small numbers: of the hosted systems checked only a Louhi test expects 1
-(`louhi/test/api_test.cpp:295`); Mimir, Manannan and Macha are not checked. (2) Folds in different orders can end with
+(`louhi/test/api_test.cpp:295`); Macha's five hits are its own records; tell Louhi when the form is settled. Two more rules decided
+while writing it, in the note: an old-form record keeps no dot until its lease is next granted, and a fold marks a lease the
+other side never saw when that side's floor is past it, so the holder's next acquire goes past the mark. (2) Folds in different orders can end with
 equal clocks and different leases, and a pair that compares clocks never meets: test it through the real exchange, and
 show it settles without endless commits. (3) One change of stored form: the head clock's fix is designed, and sent,
 before this form is fixed, with a version number (not a patch). (4) Show that a fold of several full sides fits the
