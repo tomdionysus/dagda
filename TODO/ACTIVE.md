@@ -66,21 +66,19 @@ thread-safe in 0.15.0, with a test; Dagda changes nothing. Dannan's `Agreement::
 a 0.14.2. Dagda 0.8.x does not use `dannan::agree`; DurableStore's users do, and it already gives recovery what Dannan
 asks: `load(every)` answers names with only a promise or a tombstone, and `ready()` is false until `caught_up()`.
 `AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue` holds the first (written, not run).
-**The damaged last write, to build before the merge** (settled with Dannan, 2026-12-10; Decisions): today a synced keep
-damaged before anything followed it reads as one cut short by a crash, and the store opens ready. A `note` file in the
-store's directory, beside `state`, holds the last synced sequence, sealed under its own associated data (not a segment's
-number, nor the marker's 0), as two copies at offsets 0 and 4096 written in turn. `run()` writes it when the queue is
-empty and `_synced` has moved since the last note; no sync of its own (an older or torn note only claims less). `open()`
-takes the newest whole copy into `replay.vouched` beside the marker's `synced`: a log ending before it is lost state, at
-or after it a dropped tail opens ready, no whole copy changes nothing. No files but a note above 0 is lost state even
-with `fresh`, and sequences go on from it (`_next`, the marker's `first` and `synced`). A full disk skips the note; any
-other failed write stops the store, as elsewhere. Header: what stays exposed is the last batch, damaged before its note
-reached the disk, and a disk that lies about a sync; it **may lose a committed write**. Tests: the last keep damaged
-after its note (not ready); both copies damaged (ready, all held); one copy torn; files gone but the note; the crash at
-every operation still opens ready. Send Dannan the result, and the listing test's.
-**Also to write:** `docs/guide/` page (agreement on a durable store: what a host passes, the node-local key from
-`StorageKey::derive_node_local`, `fresh` and `caught_up`, one directory a space), its line in `index.md`, an
-`examples/` program in `examples/CMakeLists.txt`'s list that keeps, reopens and reads back.
+**The damaged last write** (settled with Dannan, 2026-12-10; Decisions): written on `feature/durable-store` (7a44793,
+WIP, not yet built on a Pi): `write_note()`, `read_note()` and the header's text, also noted at the end of `open()`; three
+tests (the last keep damaged with each copy whole or torn; a torn note alone; a note without its log). Its run is
+`build/note-run.sh`, shipped as `/root/note-run/run.sh` on saturn: red on the store before the note (the first and third
+tests must fail, the torn note alone passes), then green, then the whole suite, in `/root/dagda-083`; results in
+`steps.log`, `red|green|suite.log`, `done` at the end. Start it detached when the board gives the `durable` claim on
+saturn, release after. Then send Dannan the result, and the listing test's.
+**Also to write:** `docs/guide/agreement.md` (what a host passes, the node-local key from `StorageKey::derive_node_local`,
+`fresh` and `caught_up`, one directory a space, what stays exposed), its line in `index.md` (the list at the top and
+Guides), `dagda::agree` in `namespaces.dox`; `examples/agreement.cpp`, named in `examples/CMakeLists.txt`: one
+`dannan::agree::Agreement` built directly with itself as the genesis set, serving a space from a DurableStore; change a
+register, drop both, open both again (a new epoch), read it back. Still to look up: the real file system adapter in
+Dannan's `storage/file_system.h`. `dannan/test/fixtures/temp_dir.h` gives the directory.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
