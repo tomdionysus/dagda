@@ -683,5 +683,69 @@ TEST(NodeHeads, AStaleRetirementInABatchIsErasedOnce) {
   a.dagda_node().unregister_reachability(domain::domain_v1);
 }
 
+// A hosted system's tree space beside a register space on one node, no owner's provider
+// registered: the collector runs on what the register spaces answer, and their clock speaks for
+// their own authors alone. What the tree space names keeps its claims and stays whatever its age,
+// and so does a CONTROL object that nothing claims, as the tree of a head adopted from a peer is.
+// What the register space let go is freed, so the passes did remove.
+TEST(NodeHeads, ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.spaces = {neutral_spec()};
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  auto& space = space_on(a);
+  found(a, space);
+  const auto nodes_of_head = [&] {
+    std::vector<store::ObjectId> nodes;
+    const auto view = space.local();
+    const auto reader = reader_of(a)();
+    neutral_tree().collect_nodes(*head_of(view).root, *reader, nodes);
+    return nodes;
+  };
+  // Founded by hand: in the head, and claimed by no one here.
+  const auto unclaimed = nodes_of_head();
+  ASSERT_FALSE(unclaimed.empty());
+  for (const auto& id : unclaimed) ASSERT_FALSE(a.claims().retained(contract::RetentionClass::control, id));
+
+  const auto named = write_object(a, 300);
+  const auto tree_commit = space.mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys["b"] = item_naming({named}, false); }));
+  ASSERT_TRUE(tree_commit.dot);
+  const auto nodes = nodes_of_head();
+  ASSERT_NE(nodes, unclaimed);
+
+  // The register space commits more often than the tree space, so its sequence is the higher:
+  // were the two to share an author, its clock would cover the tree space's claims.
+  const auto registers = a.api().registers().open("test/beside", Context::Registers::defaults(), 10s);
+  ASSERT_TRUE(registers.opened) << registers.why;
+  const auto let_go = write_object(a, 301);
+  std::optional<Dot> last;
+  for (uint64_t i = 0; i < 5; ++i) {
+    std::vector<store::ObjectId> refs;
+    refs.push_back(i == 0 ? let_go : write_object(a, 302 + i));
+    const auto evidence = a.api().registers().commit(registers.space, {heads::RegisterOp::put("k", store::Bytes{'v'}, std::move(refs))}, 10s);
+    ASSERT_TRUE(evidence.mutation.finished && evidence.mutation.outcome) << evidence.mutation.why;
+    last = evidence.mutation.outcome->dot;
+  }
+  ASSERT_TRUE(last);
+  EXPECT_NE(last->author, tree_commit.dot->author);
+  EXPECT_GT(last->sequence, tree_commit.dot->sequence);
+
+  for (int pass = 0; pass < 6; ++pass) {
+    const auto report = a.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+    wall.advance(pass < 3 ? std::chrono::milliseconds(10min) : std::chrono::milliseconds(24h * 60));
+  }
+  EXPECT_FALSE(a.data().has(let_go)) << "the collector removed nothing, so the rest proves nothing";
+  EXPECT_TRUE(a.data().has(named));
+  EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, named));
+  for (const auto& id : nodes) EXPECT_TRUE(a.control().has(id));
+  for (const auto& id : tree_commit.claims.control) EXPECT_TRUE(a.claims().retained(contract::RetentionClass::control, id));
+  for (const auto& id : unclaimed) EXPECT_TRUE(a.control().has(id));
+}
+
 }  // namespace
 }  // namespace dagda
