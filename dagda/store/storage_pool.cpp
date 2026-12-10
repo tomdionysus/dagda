@@ -154,6 +154,7 @@ StoragePool::StoragePool(std::filesystem::path state, NodeId node, NodeId epoch,
       _pack_threshold(options.pack_threshold),
       _pack_target_size(options.pack_target_size),
       _ledger_cache_bytes(options.ledger_cache_bytes),
+      _expected_object_bytes(options.expected_object_bytes),
       _service_monitor(_services.logger.child("pressure"), options.service_thresholds),
       _before_sync(options.before_sync) {
   if (_role == domain::Role::member && !_key) throw std::invalid_argument("storage pool needs a storage key");
@@ -177,6 +178,8 @@ StoragePool::StoragePool(std::filesystem::path state, NodeId node, NodeId epoch,
       failure.epoch = *parsed;
       _durability_failures.push_back(failure);
     }
+    uint64_t largest = 0;
+    if (std::ifstream kept(_state / largest_object_name); kept >> largest) _largest_object.store(largest, std::memory_order_relaxed);
   }
   reconfigure(options.backends);
   refresh();
@@ -226,6 +229,23 @@ void StoragePool::record_durability_failure(uint64_t domain, uint64_t durable) {
     // Held in memory for this process still; a restart without it would trust the cache.
     _services.logger.error("cannot record the durability failure under " + _state.string() + ": " + error.what());
   }
+}
+
+void StoragePool::note_object_size(uint64_t bytes) const {
+  if (bytes <= std::max(_expected_object_bytes, largest_object())) return;
+  Lock lock(_largest_mutex);
+  if (bytes <= largest_object()) return;
+  const uint64_t raised = std::bit_ceil(bytes);
+  if (!_state.empty()) {
+    try {
+      std::filesystem::create_directories(_state);
+      dannan::identity::durable_replace_file(_state / largest_object_name, std::to_string(raised) + "\n");
+    } catch (const std::exception& error) {
+      // Held in memory for this process still; after a restart the object's next read raises it.
+      _services.logger.warn("cannot record the largest object under " + _state.string() + ": " + error.what());
+    }
+  }
+  _largest_object.store(raised, std::memory_order_relaxed);
 }
 
 bool StoragePool::durability_failed() const {
@@ -580,6 +600,7 @@ std::optional<DurabilityTicket> StoragePool::put_deferred_in_place(const ObjectI
 
 bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable) {
   if (_role != domain::Role::member) throw std::logic_error("a blind pool holds ciphertext only: put_sealed");
+  note_object_size(data.size());
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;
     std::filesystem::path path;
@@ -612,6 +633,7 @@ bool StoragePool::put_impl(const ObjectId& id, std::span<const uint8_t> data, st
 
 std::optional<DurabilityTicket> StoragePool::put_deferred_impl(const ObjectId& id, std::span<const uint8_t> data, std::span<uint8_t> writable) {
   if (_role != domain::Role::member) throw std::logic_error("a blind pool holds ciphertext only: put_sealed");
+  note_object_size(data.size());
   // The provisional write path: a deferred write puts every extent here.
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;
@@ -736,6 +758,7 @@ void StoragePool::observe_get(size_t bytes, uint64_t elapsed_ms) const {
 bool StoragePool::put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed) {
   // The record's fault, not a backend's.
   if (sealed.ciphertext.size() != sealed.plain_size) throw std::invalid_argument("sealed object size mismatch");
+  note_object_size(sealed.plain_size);
   for (const auto& backend : ranked(id)) {
     std::shared_ptr<LocalStore> store;
     std::filesystem::path path;
@@ -767,7 +790,10 @@ std::optional<LocalStore::SealedObject> StoragePool::get_sealed(const ObjectId& 
       path = backend->options.path;
     }
     try {
-      if (auto sealed = store->get_sealed(id)) return sealed;
+      if (auto sealed = store->get_sealed(id)) {
+        note_object_size(sealed->plain_size);
+        return sealed;
+      }
     } catch (const std::exception& error) {
       _services.logger.warn("unreadable local record " + to_string(id) + " on " + path.string() + ": " + error.what());
     }
@@ -843,6 +869,7 @@ std::optional<uint64_t> StoragePool::get_into(const ObjectId& id, const LocalSto
         _services.logger.trace("DIAG backend-get path=" + path.string() + " id=" + to_string(id) + " result=" + std::to_string(size ? 1 : 0) +
                                " bytes=" + std::to_string(size.value_or(0)) + " ms=" + std::to_string(elapsed.count()));
       observe_get(size.value_or(0), static_cast<uint64_t>(elapsed.count()));
+      note_object_size(size.value_or(0));
       return size;
     } catch (const ObjectCorrupt& error) {
       // Corrupt content is an object failure, not a backend failure, once the

@@ -53,10 +53,15 @@ struct StoreFigures {
   uint64_t cache_hits = 0;
   uint64_t cache_misses = 0;
   uint64_t cache_evictions = 0;
+  // The largest object it may answer with: its extent, or the largest it has kept if that
+  // is larger, to the next power of two. Zero from a node that does not say, which holds
+  // nothing larger than its own extent.
+  uint64_t largest_object = 0;
   bool operator==(const StoreFigures&) const = default;
 };
-// A version byte, a flags byte (bit 0: has_cache), then the seven figures as
-// big-endian u64s; a reader takes the fields it knows and ignores what follows.
+// A version byte, a flags byte (bit 0: has_cache), then the eight figures as
+// big-endian u64s; a reader takes the fields it knows and ignores what follows. The
+// eighth, the largest object, is absent from an older node and read as zero.
 std::vector<uint8_t> encode_figures(const StoreFigures& figures);
 // A node's figures; nothing without the advert or with one it cannot read. Waits on
 // nothing.

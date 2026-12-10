@@ -321,6 +321,7 @@ void Node::open() {
   pool.sealing = scheme;
   pool.role = _options.domain.role;
   pool.ledger_key = _node_local;
+  pool.expected_object_bytes = _options.store.extent_size;
   pool.ledger_cache_bytes = ledger_cache_share(cache_bytes, LedgerShare::data_held);
   pool.lock_root = [this](const std::filesystem::path& root) { hold_root(root); };
   {
