@@ -3,7 +3,7 @@
 Branch `feature/extent-sizes`, off develop. Agreed by the coordinator 2026-12-10 ("Taking any object the wire carries is the cause fixed").
 Not in 0.8.4. Ath is told when it is settled; its volume refuses a different size at start until then.
 
-**State (2026-12-10 21:50Z):** the code is read, the design below is drafted from the reading, nothing is written, built or run. Tests come
+**State (2026-12-10 21:50Z):** the code is read, the design below is drafted from the reading, two tests are written, nothing is built or run. Tests come
 first and must be seen failing.
 
 ## The fault
@@ -40,7 +40,9 @@ Read in the code, none of it shown by a test yet.
 - **Put:** the 413 goes. The wire's decoder is the one bound.
 - **Reads, here and at the server:** charge the larger of the extent and the object's size. The size is known before the read:
   `StoragePool::payload_size` answers from the index, as `get_objects` already uses it. One read, no second attempt.
-- **Arbiter:** a request larger than its class's budget is charged the whole of that budget, so it is admitted alone rather than never.
+- **Arbiter:** its rule stays: what is larger than a class may hold is refused at once, which Macha's test moved here pins
+  (`StoreDataWork.TheForegroundReserveHoldsAndALoaderIsServedBeforeSpeculation`). The store's one way in, `store::admit_data`, charges
+  such an object the class's whole budget, so it is admitted alone rather than never.
 - **Repair's push:** with the bank full and nothing planned, one object starts whatever it costs, and the bank goes into debt for it. The
   debt is kept (today `_credit` is floored at nothing, `repair.cpp:216`, `:229`), so the link's rate is held over time.
 - **Repair's pull:** each node advertises the largest object it may answer with: the larger of its extent and the largest it holds. A fetch
@@ -63,9 +65,9 @@ node, to be stated in the guide, not worked round.
 ## Tests, to be seen failing first
 
 - `store_repair_test.cpp`: a push whose cost is past the bank's cap goes, the queue behind it goes, and the bytes over time stay at the
-  link's rate. Equal extents, so it proves point 1 alone.
+  link's rate. Equal extents, so it proves point 1 alone. Written.
 - `store_distributed_store_test.cpp`: a 1 MiB node takes, keeps and serves a 4 MiB object from a 4 MiB node, and reads it back itself.
 - `store_repair_test.cpp`: a 1 MiB node pulls 4 MiB objects with the window's bytes never past its bound.
-- The arbiter's own tests: a request between the class's budget and the capacity is admitted alone, for each class.
+- `store_data_work_test.cpp`: through `admit_data`, an object past its class's budget is admitted alone, for each class. Written.
 - The cache's: larger blocks evict to the byte bound, and the figure reported is the bytes held.
 - A nearly full peer is not sent an object it has no room for.
