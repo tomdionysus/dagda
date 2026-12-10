@@ -30,7 +30,8 @@ context a deletion is judged by:
 - Otherwise a record survives when the other side's clock does not cover its dot (that side never saw it), and goes when
   it does (that side saw it, and removed or replaced it). Of two survivors, the winner by the lease order, with its dot.
 
-So a release removes the record in the release commit itself. There is no retention and no wall clock in the rule.
+So a release removes the record in the release commit itself. There is no retention, and whether a record
+survives never depends on a wall clock.
 
 **One epoch floor in the head**, the highest epoch any release ended at: a release of a lease at epoch e raises it to at
 least e + 1, the epoch a release has today (named "epoch floor"; `LeaseHead::floor` is already the write floor). A fold
@@ -40,38 +41,47 @@ fence that asks for the record still refuses a holder from before the drop. At a
 Epochs still only rise for a name; they may jump. Dannan's agreement keeps the same shape for the names it purges
 (`dannan/agree/caspaxos.h`).
 
-**An epoch for a name with no record is set at commit**, from the parent head's floor plus one, not from the view the
-caller read. The floor moves with every release of any name, so a proposal made from an older view would otherwise be
-refused on a busy table. The release answers the epoch it ended at, as now. A name that has a record keeps today's
-rule: the proposal must be past it, and another holder's lease at the proposal's epoch or above stands. So a takeover
-and a release that meet at one epoch leave the taker holding.
+**A grant's epoch is set at commit**: the greatest of
+
+- the epoch proposed (the standing one plus one, or the floor plus one for a name with no record);
+- the standing record's epoch plus one, and the floor plus one, read from the parent head;
+- the wall clock in microseconds (about 2^51 now, so it stays exact in a JSON number).
+
+A fold never changes a record's epoch. The first three terms put every grant past all that its own head has seen, whatever
+the clocks say. The clock's term is for what the head has not seen: a node that is behind, and two sides of a split, which
+today grant one name at one epoch. A clock far ahead only makes the epochs after it rise by one. The grant answers its
+epoch, and the release the one it ended at, as now.
+
+Another holder's lease at the proposal's epoch or above still stands, so a taker that reads a held name is refused as
+today. A release compares "at or past my proposal", since the granted epoch may be higher than the one proposed. What
+changes for a hosted system: epochs are large numbers and jump. Nothing may expect the first to be 1.
 
 **The bound is on taking a new name**, checked in the commit, with a reason. The codec has no count bound: a decoder is
 bounded by the bytes it is given.
 
 ### A record below the other side's floor
 
-Point 1 of the review: a node that is behind (floor 3) takes n at epoch 4, while elsewhere n was held to epoch 10 and
-released, floor 11. The dots keep the record, at an epoch below ones n has already used. The floor cannot say whether n
-or other names raised it, so dropping the record would lose leases to traffic on other names, and keeping it as it is
-breaks rule 2. So the record is kept and its epoch goes up:
+Point 1 of the review: a node that is behind (floor 3) took n at epoch 4, while elsewhere n was held to epoch 10 and
+released, floor 11. The clock's term puts the late grant past both, so the fence orders them rightly.
 
-- A record has two epochs: the one it was **granted** at, which never changes, and the one it **stands** at.
-- When a fold keeps a record the other side's clock does not cover, it stands at no less than that side's floor + 1.
-  The same grant on both sides stands at the higher of the two. Nothing else in a fold moves it.
-- Of two survivors the winner is judged by the granted epochs (then `since`, then node id), never by the raised ones:
-  a floor raised by other names must not let a late claim at 4 beat a holder at 10. The next grant goes past the epoch
-  the record stands at.
+**Withdrawn: raising a kept record past the other side's floor.** The floor rises with any release of any name, so a fold
+would have moved a holder's epoch for traffic that had nothing to do with it, and receivers would refuse its token while its
+lease still stood. A model of the rules (60,000 random runs each, 2 to 4 nodes, 1 or 2 names) did that 21,434 times.
 
-By reasoning, to be proved by the test over every order: a record's final epoch is the greatest of its own and one past
-the floor of every head that had not seen it, so the order of folding does not change it.
+| rule | two nodes granted one epoch | epoch moved under a holder |
+|---|---|---|
+| floor and dots only | 43,192 of 155,802 grants | 0 |
+| raised at a fold | 42,912 of 155,804 | 21,434 |
+| clock at the grant | 0 of 155,714 | 0 |
+| the same, clocks skewed | 476 of 155,966 | 0 |
 
-What a holder sees: its lease stands, by its grant. `read()` answers the raised epoch. A resource that has seen a later
-epoch refuses the old token, and the holder takes the new one from `read()`. To check in the code before it is built:
-what `standing()` and `release()` compare, and that a hosted system which treats a fence refusal as a lost lease and
-acquires again is given its own lease at the raised epoch.
+Under every rule no lease was lost without a contender, each next grant passed its name's history, and every run settled
+within 6 folds. It is a model, not the code: the C++ tests are still to be written.
 
-Not changed by this: two sides apart can each grant one name at one epoch, as today.
+**One gap left.** After a split a holder can survive a fold at an epoch below one its name was used at on the other side,
+where that lease was released before the heal (3,496 of 153,278 folds, clocks in step). A receiver that saw the higher epoch
+refuses the holder, though its lease stands. Proposed: the fold marks the record with the other side's floor, kept as a
+maximum and never shown as its epoch; the holder's next acquire then grants itself an epoch past the mark and clears it.
 
 ### Why not the floor alone
 
@@ -94,11 +104,11 @@ together; the changelog and the upgrade page say so. A new node reads both:
 ## Open
 
 - Folding three heads in different orders can differ for a moment: a fold keeps one record for a name, so a loser it
-  discarded may survive in another order. The results have equal clocks and must fold to one head; to be tested over
-  every order.
-- Two sides that each take one name during a split longer than `dead_after` can both hold it at one epoch, as today.
-  The fold leaves one holder, and the fence cannot tell the other's late action at that same epoch from the winner's.
-  This design does not make it better or worse. It is written down in the guide, not solved here.
+  discarded may survive in another order. The results have equal clocks and must fold to one head (in the model they
+  always did); to be tested over every order.
+- Two sides that each take one name during a split longer than `dead_after` both hold it, as today, until the fold leaves
+  one. Their epochs now differ unless the clocks agree to the microsecond, so a fence that has seen the higher refuses the
+  other. The guide says so.
 - A holder gone for good without releasing leaves a held record. It may be dropped only where the agreed roster says
   the node is retired; being unheard is not enough.
 - The dots lean on the clock, so when authors are retired from it (the second fault in `ACTIVE.md`) an author named by
@@ -108,7 +118,7 @@ together; the changelog and the upgrade page say so. A new node reads both:
 
 ## Review (the coordinator, 2026-12-10)
 
-1. Reuse of an epoch by a node that is behind: real, by the rule as first written. Changed above; test first.
+1. Reuse of an epoch by a node that is behind: real, by the rule as first written. Answered by the clock's term above; test first.
 2. Equal clocks, different leases. A holds L1; B a winning L2; C saw L2 and released it. (A+B)+C holds nothing, (B+C)+A
    holds L1. Folding those two results gives nothing, since the first covers L1. Keeping the losers would make the order
    not matter, but a released winner would then bring back a lease whose holder had been told it was lost, so losers
@@ -125,8 +135,9 @@ together; the changelog and the upgrade page say so. A new node reads both:
 - `LeaseSpace.AReleasedLeaseLeavesTheTableAndAStaleHeadDoesNotBringItBack` (failing, as it should; its retention step
   goes, as a release drops the record at once)
 - `LeaseSpace.TwoTablesUnderTheBoundFoldWhateverTheirSum` (failing, as it should)
-- To write first: `n` taken at 4 on a node that is behind, folded with a head that released it at 11, stands past 11 and
-  its old token is refused; the same with `n` held elsewhere at 10, where 10 wins; point 2 through the real exchange.
+- To write first: `n` taken on a node that is behind, beside a head that held and released it at a higher number, is
+  granted past it; the epoch of a held lease is the same after every fold; a clock set back still grants past the record and
+  the floor; the gap's mark; point 2 through the real exchange.
 - To write: the fold in every order over random tables, clocks and floors; a lease taken beside a floor raised past it
   by other names survives the fold; a dropped name taken again is past its old epoch and the fence refuses the old
   holder; a full table refuses a new name and still serves those it holds; a node back after a long time; names without
