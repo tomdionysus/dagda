@@ -1,17 +1,17 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 19:45Z. 0.8.4's gate is queued, its tag waits on Lir's 10 runs; the durable store's suite and 0.8.2's amd64 build are running. (The maintainer: complete the TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-10 20:00Z. In hand: why Lir's split heals slowly (a probe builds on neptune), then the growth faults
+in item 0. 0.8.4 waits on both the answer and the maintainer's word. (The maintainer: complete the TODO autonomously, flag
+him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
 nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
 
 ## Resume here
 
-**Done, awaiting the maintainer:** 0.8.2 (tag at 9b6a42c) is staged for arm64 in tomcully-apt/incoming/dagda/0.8.2/ for
-his signed upload. The coordinator and every consumer are told; Aonbharr and Kvasir repin once it is on apt.
-**Its amd64 debs are building:** hosted run 48626541821 (`deb.yml` on main, ed245c4). On a pass: `gh run download`, stage
-only `*_amd64.deb` beside the arm64 ones, and send the coordinator the run, its result and the sha256s (Manannan 0.5.2 and
-Lugh wait). A test that fails on amd64 is a finding. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
+**Done, awaiting the maintainer:** 0.8.2 (tag at 9b6a42c) is staged in tomcully-apt/incoming/dagda/0.8.2/ for arm64 and
+amd64, for his signed upload. Every consumer is told of arm64, the coordinator of both; Aonbharr, Kvasir, Manannan 0.5.2 and
+Lugh's x86-64 job wait for apt. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
 
 **The order (the coordinator, 2026-12-10, from the maintainer's answer to Mimir):** 0.8.4, DurableStore's merge and
 release, Manannan's pair, 0.9.0. Ath's lone-node read ships with DurableStore, or alone if that is held up. Mimir 0.3.0
@@ -26,30 +26,26 @@ Steps: (a) a failing test of a full table, and of release then re-acquire never 
 with no change to the lease calls; (c) the same two questions (what removes a record, what happens when it is full) asked of
 everything Dagda stores or merges, each fault fixed here.
 Found so far (each needs a failing test, then the fix):
-1. **Lease records**, as above. Read in the code, not yet run: a full table fails every lease commit in the cluster
-   (`claimed_collection.h:229`), and the merge checks no size (`:192`), so two tables each under the limit can join into one
-   over it. Nothing writes `removed_unix_ms`, so `expired()` never finds a record. Lugh's plan has a lease per user for TOTP
-   (agreed with Dagda 2026-11-13; no code yet): the fix must serve names without end, with no change asked of Lugh.
-   The merge takes no base on purpose (H8), so a dropped record returns from the other side unless the head itself says it
-   was dropped. A per-scope epoch floor alone does not settle it: a record on one side only may be new there or dropped
-   here. To compare: each record carrying the dot of its commit, judged against the other head's clock.
-2. **A head's clock** (`heads/record.cpp:210`, `:222`): 65,536 authors, none ever removed (`ExternalIdentity` origins too),
-   in every register space and the lease space; past it every commit fails. The audit's D4 fixed only where it fails.
-   New authors come from a new or wiped node, a replaced head set (`heads/replica.cpp:390`, `:409`), and every
-   `ExternalIdentity` origin a host picks. The first two are slow; a host that takes an origin per client is not bounded.
-3. **The claims ledger copies that clock into every object it releases** (`ledger/retention.cpp:170`): a claimed object's
-   `removed` side keeps 24 bytes per author for good, so the record of a shared object grows with the clock long before any
-   limit. The limit is 65,535 per object (`:73`), and the release is journalled before it is applied, so past it the replay
-   refuses the frame and the node may not start again. Read in the code, not run. Retiring authors from the clock must also
-   retire them here.
+1. **The clock every head carries gains authors and never loses one, and the claims ledger copies it. The worst: fix first.**
+   Read in the code, not run; each line needs a failing test:
+   - A release writes the whole clock into the record of each object it names (`ledger/retention.cpp:170`), 24 bytes an
+     author, and a claimed object keeps it. The trie refuses a record over 16 KiB (`ledger/object_trie.h:96`), about 680
+     authors. The release is journalled before it is applied (`:429`, `:447`), so the replay would meet the same
+     refusal and the node would not open its store again.
+   - `remove_objects` sends the whole clock, and the peer refuses more than 4,096 entries (`store/messages.cpp:342`): from
+     there no delete works on any other node.
+   - A head holds 65,536 (`heads/record.cpp:210`, `:222`); past it every commit of that space fails.
+   New authors: a new or wiped node, a replaced head set (`heads/replica.cpp:390`, `:409`), and every `ExternalIdentity`
+   origin a host picks. The first two are slow; a host with an origin per client is not bounded.
+   First the journal order (check, then journal) and a failing test; then retiring authors, from the clock and the ledger.
+2. **Lease records.** Proven on neptune (2026-12-10, Release, Dannan 0.14.1; 6 of the 8 lease tests pass, the two new ones
+   fail as designed): a released lease stays for good and comes back on a fold, and folding two tables each under the limit
+   throws `too many claimed collection records`. Lugh's plan has a lease per user for TOTP (no code yet): the fix must serve
+   names without end, with no change asked of Lugh. The proposed design and its open points are
+   `TODO/2026-12-10-lease-records.md`, with the tests, on `feature/lease-records` (worktree `build/wt-lease`, pushed).
 Not a fault: `lease::EpochFence` is in memory and forgets the least recent name at its bound. But `fence()` admits anything
 where no record is known, so a dropped lease must still read as released at or above its epoch.
-The lease design and its first two tests (not yet run) are on `feature/lease-records`, worktree `build/wt-lease`:
-`TODO/2026-12-10-lease-records.md`.
-Both tests ran on neptune (2026-12-10, Release, Dannan 0.14.1) and fail as the design says: a released lease stays, and folding
-two tables that are each under the limit throws `too many claimed collection records`. The other 6 lease tests pass.
-Next: settle the design's open points, then build it. Lir builds nothing
-on leases for wills until it is sent the design; it also waits for an answer on a commit that nobody else could hold.
+Lir builds nothing on leases for wills until it is sent the design.
 
 **A heal that waits out a timer (Lir, 2026-12-10), before 0.8.4 is tagged.** Lir's heal test passes 10 of 10 on dd8c200, but at
 about 24 s after the heal (worked out by Lir, not measured), 30 to 31 s after the split. `docs/guide/registers.md` promises a pass
@@ -60,8 +56,8 @@ and Dagda's log beside it; then the fix, and the coordinator told first if produ
 real node `dead_after` is 30 s too, and it also sets how long a peer is set aside and how long a new space waits to be founded.
 Lir is owed the answers: which limit a real node uses, and that the heal must end the wait (the bound is not to be stretched).
 
-Still to go through: the fixed limits in `store/`, `agree/`, `ledger/object_trie.cpp`, `ledger/trie_diff.cpp` and `node.cpp`
-(`heads/record.cpp`, `heads/register_map.cpp` and `ledger/retention.cpp` are read: the rest there bounds one message or one value).
+Still to go through: the fixed limits in `agree/`. Read already: `heads/`, `ledger/`, `store/`, `node.cpp`; the rest there
+bounds one message, one value or the disk.
 0.8.4's gate is not started and its cores were given back: the maintainer stopped the work and has not said to start it.
 
 **1. In progress: 0.8.4, the heal failure.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed
@@ -97,25 +93,13 @@ package at the exact pin, for every job but `sanitizers`, which stays on a sourc
 packaged (0.16.0). After the 0.8.4 tag: run the jobs' commands in a trixie container on a claimed Pi (docker is on
 neptune), merge to develop, and report develop's and main's runs to the coordinator.
 
-**The simulated clock's race** (Lir, 2026-12-10; blocks 0.15.0, not 0.8.4): settled as Dannan's. `WorldClock` becomes
-thread-safe in 0.15.0, with a test; Dagda changes nothing. Dannan's `Agreement::recover()` fix goes into 0.15.0 too, not
-a 0.14.2. Dagda 0.8.x does not use `dannan::agree`; DurableStore's users do, and it already gives recovery what Dannan
-asks: `load(every)` answers names with only a promise or a tombstone, and `ready()` is false until `caught_up()`.
-`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue` holds the first (in the run below).
-**The damaged last write** (settled with Dannan, 2026-12-10; Decisions): written on `feature/durable-store` (7a44793,
-WIP): `write_note()`, `read_note()` and the header's text, also noted at the end of `open()`; three
-tests (the last keep damaged with each copy whole or torn; a torn note alone; a note without its log). Its run is
-`/root/note-run/run.sh` on saturn: red on the store before the note (the first and third
-tests must fail, the torn note alone passes), then green, then the whole suite, in `/root/dagda-083`; results in
-`steps.log`, `red|green|suite.log`, `done` at the end. **Red is done and right** (three of 21 fail, for want of the note); **green passes, 21 of 21**. The whole suite is still running
-on saturn under the `durable` claim: release it at `/root/note-run/done`, and judge by `suite.log`, not `steps.log`'s `rc`.
-**0.8.2 for amd64:** hosted run 48626541821 passed. Not yet downloaded, staged or reported to the coordinator.
-
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed. The
-code is written and its 17 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), and the whole
-suite with it: 1332 ran, 1329 passed, the 3 permission cases skipped (rerun them as nobody). **It merges after the 0.8.4
-tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
+code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
+damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
+skipped (rerun them as nobody). Owed from that run: the results to Dannan (the note, and the listing test), the restore
+test's to Ilmarinen. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
+0.8.4 tag** (the coordinator). Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 `dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
 byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
 memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
@@ -154,7 +138,7 @@ before the merge.
   writes back is not enough. The step: an empty `author-chain-broken` in each `heads/<space>/` before the first start, and
   the node takes a new author id. Guide `docs/guide/restore.md` and
   `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken`, on `feature/durable-store`; the test
-  has not run (saturn's suite runs it). Ilmarinen is told. The `caught_up` wait stays, for reads.
+  passed in saturn's suite. Tell Ilmarinen. The `caught_up` wait stays, for reads.
 
 **Found answering Aonbharr (2026-12-10; answered from the code):** a commit refused because no node holds an object it
 names says so only in `MutationEvidence::why`. Give it a typed reason. No test writes an object again after its claims
@@ -162,11 +146,7 @@ were released and commits it beside the sweep: write one (a repeated write reset
 
 **Found answering Lir on wills (2026-12-10; answered from the code, no test), two gaps, neither in 0.8.4:**
 
-- A released lease's record is never dropped: a release writes no holder at epoch + 1, and nothing ever writes a lease
-  tombstone, so the 7-day sweep takes none. The table holds 65,536 names (`lease/lease_table.h`), past which the head does
-  not encode. A host that leases by a name its clients choose reaches it (no host does: Lir's client ids are registers with
-  an expiry, its wills will take one lease per node). The epoch is the fence, so a dropped record must not let one be
-  reused: needs a design, with a test of the bound first.
+- The lease table's limit: item 0.
 - **Lir's need, after 0.8.4, for the maintainer to agree first:** a register commit that answers once another present node
   holds it, naming that node in `RegisterEvidence`, by the deadline and without a majority, the object it names held there
   too. Today `RegisterEvidence` names no peer and `RegisterOptions` offers no majority (`SpaceSpec::majority` does). It is a
@@ -174,13 +154,8 @@ were released and commits it beside the sweep: write one (a repeated write reset
   wait for it. Recommended: ask for a number of holders on the commit, the majority being one choice of it.
 
 **Lir's three questions on wills (2026-12-10, sent on the maintainer's word; the first waits on this answer):**
-1. Which base rule allows a hard limit of 65,536 leases that only fills? None: law 4's last case (it degrades without bound
-   and offers no way back) and discipline 4 (live state is a function of what is live) forbid it. So it is a defect of
-   Dagda's, for every project, whatever Lir does. To settle: what a full table does (`claimed_collection.h:227`, the merge
-   and the replica's `encode_after_delta`), and the fix's design. Direction: a released record is dropped after a window,
-   and the names never go back below an epoch already used because the scope keeps one epoch floor, raised as records are
-   dropped; the 65,536 stays a decoder's bound, refused at `acquire` with a reason.
-2. A split: their design has the smaller side publish no wills, for want of a majority. **Wrong after `dead_after`** (the
+1. The lease limit: answered, a defect of Dagda's (law 4's last case, discipline 4); item 0.
+2. A split (answered): their design has the smaller side publish no wills, for want of a majority. **Wrong after `dead_after`** (the
    guide on `feature/durable-store`): each side counts only nodes it hears, so both take leases and publish. Ending the
    connections at the heal is safe; say how soon, and that both sides may publish one will.
 3. Nobody to hold a commit, and nobody answered, must be two answers: part of the holders-on-a-commit call (above).
@@ -194,9 +169,9 @@ commit so it can ship alone: in a cluster of one, a read of an object the node d
 not_found. Dannan 0.14.1 has the roster the fix needed (`Nodes::members()`: persisted, only a retire shortens it). With no
 peer asked, not_found now needs that roster and the known nodes to be this node alone, and the host's word
 (`DistributedStoreOptions::founder`, Decisions). Three tests (`DistributedStore.ANodeThatIsTheWholeCluster...`,
-`...ThatMayHavePeersItHasNotMet...`, `...WhosePeersAreDown...`), compiled here, not run; they run with saturn's suite. See
+`...ThatMayHavePeersItHasNotMet...`, `...WhosePeersAreDown...`), passed in saturn's suite. See
 the first fail with `whole_cluster()` answering false. Ath must set `founder`: tell it when this passes. The same branch
-has the guide to restoring a node (tell Ilmarinen its test's result, owed) and the lease guide's word on splits.
+has the guide to restoring a node and the lease guide's word on splits.
 
 **3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (now 90b8193; its history was rewritten 2026-12-10) needs a Dagda commit that
 builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
@@ -336,6 +311,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- **CI was skipped on ed245c4 (2026-12-10):** a push to main runs the sanitizers, which run once for a release only, and that
+  commit changed the packaging workflow alone.
+- **A heal's documented bound is not stretched to cover a timer (2026-12-10):** the wait is found and fixed instead.
 - 2026-12-10: a lease's majority stays that of the active nodes, so both sides of a split longer than `dead_after` can
   hold one name. Why: the lease is a soft claim by design, fenced by its epoch, and counting every member instead would
   stop leases wherever most nodes are down. A host that needs the minority refused uses Dannan's agreement with
