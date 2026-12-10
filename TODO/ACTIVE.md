@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 22:05Z. In hand: 0.8.4's gate, running on d9b486c2 since 22:03Z (jupiter: `release` = check and release, `tsan`;
+Last updated: 2026-12-10 22:20Z. In hand: 0.8.4's gate, running on d9b486c2 since 22:03Z (jupiter: `release` = check and release, `tsan`;
 saturn: `clang`; logs in `/root/gate-084/<name>/`, then `done`; claims of those names). Check passed (saturn, `check`; jupiter has no clang-format). Docs still to run, on venus when its claim `extent` ends. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
@@ -56,7 +56,8 @@ store again, so it waits for no lease work). (b) and (c) are done in the guide a
 first commit after it opens, so restarts add no clock entry; the clock is kept in pieces past 1,024 entries, so no count fails a
 commit; the release walk replaces a live object's covered claims by one of the node's own; the fence is (epoch, author, tag).
 Its conditions are in the note, and modelled exact (`build/author-model/`: `model.py`, `claims.py`, `steps.py`): an earlier start's last number
-comes from the head held, never the number reserved. Left: check in the code that a head is kept before a peer is sent it; tests
+comes from the head held, never the number reserved. That a head is kept before a peer is sent it is checked in the code. **Next there, needing no cores:** the pure clock
+(`dagda/heads/clock.{h,cpp}`, its shape in the note) with its tests, then the fence's (epoch, author, tag). Left for later: tests
 through the real exchange of a wiped store and of a chain that cannot be fetched. It ships in the leases' change of stored form.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
