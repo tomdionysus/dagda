@@ -21,6 +21,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 
 #include "dagda/context.h"
 #include "dagda/test/fixtures/heads_space.h"
@@ -283,6 +284,45 @@ TEST(SimStore, ASplitsTwoWritesConvergeByMaintenanceAndTheLosersWatchShowsTheWin
   EXPECT_EQ(changes->page.items[0].before->value, written[loser]);
   EXPECT_EQ(changes->page.items[0].after->value, *agreed);
   for (size_t i = 0; i < 2; ++i) stores.api(i).heads().unwatch(space, watches[i].token);
+}
+
+// A call the network loses ends at its own no-progress watch, as the real client's does, not at
+// its deadline: made on the world's thread and on another, as Dagda's own threads make theirs.
+// Without it a history push cut by a split held maintenance for its five minutes, and the two
+// nodes of ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed could not agree in fifteen seconds.
+TEST(SimStore, ACallTheNetworkLostEndsAtItsNoProgressWatch) {
+  World world(20);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto roster = nodes.node(0).context().nodes().active();
+  const auto peer = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); });
+  ASSERT_TRUE(peer != roster.end());
+
+  constexpr dannan::net::MessageType unhandled{60000};  // the peer answers it 501
+  const auto start = [&](auto executor, auto done) {
+    (void)nodes.node(0).context().routes().call(*peer, unhandled, {}, dannan::sched::FrameType::control, std::chrono::seconds(30), executor, done,
+                                                dannan::net::CallWatch{std::chrono::milliseconds(500)});
+  };
+  const auto from_another_thread = [&](auto executor, auto done) { std::thread([&] { start(executor, done); }).join(); };
+
+  const auto answered = call<dannan::net::CallOutcome>(world, start);
+  ASSERT_TRUE(answered);
+  EXPECT_TRUE(answered->reply) << "a call answered in time is not the watch's: " << answered->failure;
+
+  nodes.network().partition({{0}, {1}});
+  for (const bool threaded : {false, true}) {
+    const auto began = world.now_ms();
+    const auto lost = threaded ? call<dannan::net::CallOutcome>(world, from_another_thread) : call<dannan::net::CallOutcome>(world, start);
+    ASSERT_TRUE(lost) << "never ended";
+    EXPECT_FALSE(lost->reply);
+    EXPECT_NE(lost->failure.find("no progress"), std::string::npos) << lost->failure;
+    EXPECT_GE(world.now_ms() - began, 500u);
+    EXPECT_LT(world.now_ms() - began, 5000u) << "held past its watch, towards its 30 s deadline";
+  }
 }
 
 // A split held long enough for maintenance's failed runs to double their backoff (30, 60, 120 s)
