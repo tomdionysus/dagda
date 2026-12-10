@@ -1,27 +1,26 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-07 night (0.8.1 at its gate, wrap2 ready to rerun). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-08 (0.8.2 staged; wrap2's rerun being fixed). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
-nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.1 first, then wrap2, then 0.9.0 and 0.10.0.
+nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
 
 ## Resume here
 
-**In progress:**
-- **0.8.1, the critical path.** develop holds 8279a51 (the collector, squashed from feature/register-gc, develop's
-  TODO kept) and f01d91c (the release: CMakeLists, README, debian/control `libdagda0.8.1`, CHANGELOG), local, not
-  pushed. The register-gc Release build passed on saturn (`/root/dagda-regc`); its full suite runs there now with
-  Macha's fixtures. On a pass: the 3 permission cases unprivileged, push develop, merge to main, tag 0.8.1, push to
-  origin and forge, arm64 debs in a trixie container on a Pi (`build/deb-in-trixie.sh` pointed at the tag), staged to
-  tomcully-apt/incoming/dagda/0.8.1/, then the coordinator, Ath, Lugh and Macha at once, then Tir ML, Manannan,
-  Ilmarinen, Aonbharr, Kvasir and Louhi.
-- **feature/wrap2, local only** (`build/wt-wrap2`, head 3049ffb): 16da92d certifies the sim fixture's ML-DSA-65 keys
-  through `Suite::certificates` and holds the floor case's prompt copy at its own gate with exact counts (the
-  coordinator accepted it; 87ffa30's loosened bound was rejected as masking); 3049ffb fixes the README's suite line
-  and the install comment (Manannan's notes). 7ee4201's sanitizer steps stay reverted (0b16b81) until Dannan
-  0.16.0's sanitized debs. Rerun after 0.8.1 is staged: `sh build/pi-wrap2-d015.sh <rev> <host> ea4a465`, which
-  refuses to run unless Dannan's crypto-ports tip is ea4a465 (the last gate built c7c21c4). On a pass: merge 0.8.1
-  in, push (origin, forge), send Manannan the pair (wrap2 hash, Dannan ea4a465), acknowledge to Dannan.
+**Done, awaiting the maintainer:** 0.8.2 (tag and main at 9b6a42c) is staged in tomcully-apt/incoming/dagda/0.8.2/
+for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test fix). The coordinator and every
+consumer are told; Aonbharr and Kvasir repin once it is on apt.
+
+**In progress: feature/wrap2, local only** (`build/wt-wrap2`, head ee036e1: 0.8.1 and 0.8.2 merged in, not yet
+compiled; 16da92d the ML-DSA fixture through `Suite::certificates` and the floor case's exact-count gate; 3049ffb
+Manannan's README and install-comment notes). 7ee4201's sanitizer steps stay reverted (0b16b81) until Dannan
+0.16.0's sanitized debs. The rerun pins Dannan ea4a465 by commit, since crypto-ports moved on to b0be855 (Ports),
+which wrap2 does not build against: `sh build/pi-wrap2-d015.sh <rev> <host> ea4a465` rewrites the shipped ci.sh's
+clone to check the commit out (`build/pin-dannan.sed`). The first try (jupiter) failed at compile: ci.sh's release
+step now links the installed Dannan (/usr, 0.14.x) unless `DANNAN_PREFIX` names one, so the script must build and
+install Dannan ea4a465 into a prefix on the Pi and pass it. On a pass: push (origin, forge), send Manannan the pair
+(wrap2 hash, Dannan ea4a465; Manannan has pinned Dagda 3049ffb with it, 7eff5b3, and moves to the tested hash),
+acknowledge to Dannan, tell the coordinator.
 
 **Next, in order:**
 1. Any live fault from Ilmarinen.
@@ -73,10 +72,12 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.1 first, then wrap2,
    (Aonbharr's streamed writer, Macha's extents, Lugh), then the port shape to the maintainer before it goes to Ath.
 
 **Waiting on others:**
-- Dannan: 0.15.0's tag; step 4's Ports commit (shape agreed, Dannan e6c8dd7: `storage::FaultingFileSystem(FileSystem&)`,
-  public, faults per operation and path prefix with an errno, armed and cleared live, which the 3 permission cases
-  move onto and then run as root unskipped; MemoryFileSystem shares its fault type; PosixFileSystem is constructed by
-  the root and every `FileSystem&` default goes, durable_* and StateLock included, so Dagda passes the root's); then
+- Dannan: 0.15.0's tag. Step 4's Ports commit landed on crypto-ports as b0be855 (untagged, Dannan's 1550 passed):
+  `Ports{time, wall, environment, files, log, crypto}`, `Node(io, const Ports&, NodeConfig)` (NodeConfig loses time,
+  wall and log), `storage::PosixFileSystem` built by the root with every `FileSystem&` default and
+  `posix_file_system()` gone, `storage::FaultingFileSystem(FileSystem& inner)` faulting per path prefix (give the
+  errno explicitly), `storage::Location(files, path)`. Dagda ports onto it in 0.9.0, the 3 permission cases onto
+  FaultingFileSystem, run as root unskipped. Then
   a separate commit removing the `steady_time_source()` overloads, which Dagda's own default arguments use: `register_map.h:255`,
   `replica.h:109`, `collector.h:68`, `retention_ledger.h:25`, `data_work.h:141,284`, `durability_domain.h:62`,
   `local_store.h:209`, and fixtures); libdannan-asan-dev and libdannan-tsan-dev (`/opt/dannan/{asan,tsan}`) and
