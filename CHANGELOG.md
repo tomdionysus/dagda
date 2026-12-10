@@ -15,7 +15,8 @@ Fixed:
 - **A peer that does not answer is waited for once a round, not once a space.** Each space paid for it in turn, about
   5 s each, so one peer cut off could hold eight spaces for 40 s.
 - **A merge no longer waits for the peers to take its claims.** It did so holding the space's locks, up to 30 s for a
-  peer cut off, and writes to the space waited with it. The replicator now delivers them, as it does a write's.
+  peer cut off, and writes to the space waited with it. The replicator now delivers them, as it does a write's, so a
+  peer may hold the merge before its claims.
 - **A joiner's survey of the heads is bounded** by `ExchangeOptions::survey_call` (2.5 s), not by the call deadline. A
   joiner still founds nothing until every peer has answered; it asks again sooner.
 - **A stop no longer waits for maintenance's calls to a peer cut off.** The availability survey's and the CONTROL
@@ -35,10 +36,16 @@ Added:
 - A guide to restoring a node from a backup (`docs/guide/restore.md`): the step before it starts, the same in
   every 0.8 release, so that it repeats no commit number. A test holds it.
 
-Known fault, in every release with leases and not fixed here:
+Known faults, not fixed here:
 
-- **A lease's record never leaves the lease table**, which holds 65,536 names for the whole cluster; past that every
-  lease commit fails. `docs/guide/leases.md` says what is safe until the release that drops them.
+- **A sweep already running on a node may delete an object that a head it has just accepted names.** It takes an object
+  that node has seen unreferenced and unclaimed for longer than `NodeOptions::garbage_grace` (30 days unless set), so
+  a split or an absence longer than that, and the object's claim not yet arrived. Its bytes are lost only if no other
+  node holds a copy. Earlier releases have it for writes; here it is slightly wider for merges, whose claims used to be
+  tried first. Found by reading the code, not seen. Until the next release closes it, do not set `garbage_grace` shorter
+  than the longest time a node may be away.
+- **In every release with leases, a lease's record never leaves the lease table**, which holds 65,536 names for the
+  whole cluster; past that every lease commit fails. `docs/guide/leases.md` says what is safe until the release that drops them.
 
 ## 0.8.3: a heal converges promptly (never packaged; take 0.8.4)
 
