@@ -157,7 +157,9 @@ TEST(LedgerRetention, AClaimFromAnUnseenBranchSurvivesAPartition) {
     const auto claims = retention.claims(data, object);
     EXPECT_EQ(claims.adds, (std::map<NodeId, uint64_t>{{away, 4}}));
     EXPECT_EQ(claims.removed.at(here), 1u);
-    EXPECT_EQ(claims.removed.at(away), 3u);
+    // Nothing of away's was taken: its own later claim is what keeps a replay
+    // of 3 from counting, below.
+    EXPECT_EQ(claims.removed.count(away), 0u);
     // A clock that never saw the other node at all leaves it too.
     retention.release_unreferenced(data, {}, RetentionClock{{here, 9}}, 16);
     EXPECT_TRUE(retention.retained(data, object));
@@ -205,6 +207,67 @@ TEST(LedgerRetention, ARemovesReleaseTakesOnlyWhatItsClockDominatesOnTheObjectsN
   EXPECT_TRUE(reopened.retained(data, other));
   EXPECT_EQ(reopened.release_observed(data, {named}, RetentionClock{{away, 5}}), 1u);
   EXPECT_FALSE(reopened.retained(data, named));
+}
+
+// New (law 4, discipline 4): a head's clock names every author its space ever
+// had, and an object's record only those that claimed the object. A release
+// under a clock of any length takes the claim, leaves a record no larger than
+// the claims it took, and reopens: a record past the trie's bound would be
+// refused only after its frame was journalled, and the node would not start.
+TEST(LedgerRetention, AReleaseUnderALongClockTakesTheClaimAndReopens) {
+  dannan::test::TempDir t;
+  const auto state = t.path() / "state";
+  const auto here = NodeId::random();
+  const auto away = NodeId::random();
+  RetentionClock clock{{here, 1}, {away, 3}};
+  while (clock.size() < 5000) clock[NodeId::random()] = 9;
+  {
+    auto retention = open_store(state);
+    for (uint8_t n = 1; n <= 4; ++n) retention.retain(data, id(n), {here, 1});
+    // Claimed again past the clock: the later claim stays, whatever the clock.
+    retention.retain(data, id(2), {away, 4});
+    EXPECT_EQ(retention.release_unreferenced(data, std::vector<ObjectId>{id(3), id(4)}, clock, 16), 2u);
+    EXPECT_EQ(retention.release_observed(data, {id(3)}, clock), 1u);
+  }
+  auto reopened = open_store(state);
+  EXPECT_FALSE(reopened.retained(data, id(1)));
+  EXPECT_EQ(reopened.claims(data, id(2)).adds, (std::map<NodeId, uint64_t>{{away, 4}}));
+  EXPECT_FALSE(reopened.retained(data, id(3)));
+  EXPECT_TRUE(reopened.retained(data, id(4)));
+  for (uint8_t n = 1; n <= 3; ++n) EXPECT_EQ(reopened.claims(data, id(n)).removed, (std::map<NodeId, uint64_t>{{here, 1}})) << int{n};
+  // What was released stays released, and what the clock had seen of the
+  // later claim's author is no claim either.
+  reopened.retain(data, id(1), {here, 1});
+  EXPECT_FALSE(reopened.retained(data, id(1)));
+  reopened.retain(data, id(2), {away, 3});
+  EXPECT_EQ(reopened.claims(data, id(2)).adds, (std::map<NodeId, uint64_t>{{away, 4}}));
+}
+
+// New (discipline 3): a claim the object's record has no room for is refused
+// before it is journalled, so the claims already made and the next start are
+// untouched, and a release still frees a full record.
+TEST(LedgerRetention, AClaimThatDoesNotFitIsRefusedBeforeItIsJournalled) {
+  dannan::test::TempDir t;
+  const auto state = t.path() / "state";
+  constexpr size_t origins = (ObjectTrie::value_max - 4) / 24;
+  RetentionClock clock;
+  while (clock.size() < origins) clock[NodeId::random()] = 2;
+  const auto late = NodeId::random();
+  {
+    auto retention = open_store(state);
+    for (const auto& [origin, sequence] : clock) retention.retain(data, id(1), {origin, sequence});
+    EXPECT_THROW(retention.retain(data, id(1), {late, 1}), std::runtime_error);
+    retention.retain(data, id(2), {late, 1});
+  }
+  auto reopened = open_store(state);
+  EXPECT_EQ(reopened.claims(data, id(1)).adds, clock);
+  EXPECT_TRUE(reopened.retained(data, id(2)));
+  // A clock behind every claim takes none and needs no room.
+  auto behind = clock;
+  for (auto& [origin, sequence] : behind) sequence = 1;
+  EXPECT_EQ(reopened.release_observed(data, {id(1)}, behind), 0u);
+  EXPECT_EQ(reopened.release_observed(data, {id(1)}, clock), 1u);
+  EXPECT_FALSE(reopened.retained(data, id(1)));
 }
 
 // Macha: test_retention_prune_cursor_cannot_starve_later_tombstones.

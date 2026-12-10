@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+Fixed:
+
+- **A claim's record no longer grows with the space's authors.** Releasing an object's claims copied the head's whole
+  clock into its record. Past 682 authors the record did not fit, and since the release was journalled first, the node
+  refused to open its store afterwards. A record now names only the origins whose claims were released, and no change is
+  journalled that cannot be applied. A store stopped by such a frame opens with this version.
+- **A delete works whatever the length of the clock.** Other nodes refused a delete whose clock named more than 4,096
+  authors. They now read any clock a head can carry (65,536).
+
 ## 0.8.3: a heal converges promptly
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
