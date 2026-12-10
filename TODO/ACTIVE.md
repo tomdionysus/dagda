@@ -12,22 +12,53 @@ for his signed upload; 0.8.1 was never packaged (its tag missed 4e49ab5's test f
 consumer are told; Aonbharr and Kvasir repin once it is on apt.
 
 **In progress: 0.8.3, the post-heal convergence fix alone, ahead of everything (the coordinator, 2026-12-08; resumed 2026-12-10).**
-Lir's ClientIds.AfterAHealTheOlderConnectionEnds: after a heal the register watch saw the other side's write about
-120 s late. Dagda's case `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed` (feature/heal-convergence,
-`build/wt-heal`, 0557ea7, local: a split held 240 s of world time, agreement required within 15 s of the heal)
-failed on saturn once, as Lir found, and passed on a second run with a probe in exchange.cpp (/root/dagda-probe.log
-on saturn; the probe is removed). What the probe showed: no
-repair run at all during the split; right after the heal, two register-space exchanges each fail a run with
-"metadata accepted-head replication incomplete" and set `_retry_due` 30 s on, with no later trigger noted. That is the
-likely 120 s: a run failing at the heal backs off while no further event arrives. Resume with, in order: (1) make the
-case deterministic (it is timing-dependent as written: no flaky tests), for instance by asserting on the
-exchange's own retry state or forcing the failing run; (2) prove the mechanism on it; (3) the fix (a peer's
-advert or reconnect after a failed run counts as a retry trigger, or a heal re-announces). Suspects in `dagda/heads/exchange.cpp`, to prove before the fix: the commit's notice
-(`announce`) is lost during the split and never resent; `observe_roster` on a peer's advert raising the remote
-generation only calls `notify_metadata()`, not counting as a retry trigger while the RetryPolicy backoff (30 s
-doubling to 300 s) stands. Bound promised to Lir: convergence_max_delay plus one maintenance interval after the
-heal. Then the full gate, 0.8.3 tagged and staged; Lir, the coordinator and consumers told (all register and head
-users are affected; Lir and Ath need a prompt repin, Ath before its three-node gate); 0.8.3 merged into wrap2 and Manannan sent the new pair.
+Lir's ClientIds.AfterAHealTheOlderConnectionEnds saw the other side's write about 120 s after a heal. Mechanism
+(probe on saturn): right after the heal, both sides' register-space runs begin within milliseconds of the burst's last
+event, fail ("metadata accepted-head replication incomplete") and, with nothing arriving later, wait out the 30 s
+backoff, doubling. Fix (feature/heal-convergence, `build/wt-heal`, uncommitted on 0557ea7): a run begun within
+`convergence_settle` of the last event a turn saw that fails re-arms the retry trigger at that event, so it is retried
+when the burst settles, once per burst (`Exchange::_last_event`, `repair_turn`). Proved by
+`HeadsExchange.ARunThatFailsBeforeItsBurstSettlesIsRetriedOnceItSettles`, which failed 2 of 3 runs unfixed on saturn.
+Version, README, debian/control, CHANGELOG and docs/guide/registers.md bumped. Then: the fixed runs, commit, full
+gate on a Pi with fixtures, tag, debs staged in tomcully-apt/incoming/dagda/0.8.3/, the maintainer flagged for the
+apt upload, the coordinator (gate counts and sha256s), Mimir, Lir, Ath and consumers told; 0.8.3 merged into wrap2.
+
+**Confirmed 2026-12-10 (the coordinator, from the maintainer's 15:55Z answer to Mimir, which replaces "wait for Kvasir"): order 0.8.3, DurableStore, Manannan's pair, 0.9.0.** Owed to the coordinator when 0.8.3 is staged: Ath's G1 and staged hold, what each depends on and whether either can come before the v20 cut. Also from the code, no cores: the maintainer wants a smaller extent size for Ath's volumes ("16MB to throw across a
+dodgy network isn't workable"): (1) is `DistributedStoreOptions::extent_size` of 1 to 4 MiB supported and tested,
+repair, the cache and retained memory included; (2) must nodes agree, and what refuses one that does not; (3) will
+G1 cut to the configured size so no transfer moves a larger unit; (4) could it be per space. Say which need work and
+whether any changes the wire or stored format. And Louhi's: the CMake package config uses ExactVersion, so find_package(dagda 0.8.2) refuses 0.8.3; is that
+deliberate, or should it match within a minor (SameMinorVersion)? **Install hold (the coordinator, 2026-12-10):** 0.8.3
+is installed on no build Pi until the coordinator lifts it (Lugh and Ilmarinen build against 0.8.2); build and stage
+the debs without installing them. The request: Mimir relays the maintainer's ruling that Dagda builds
+`agree::DurableStore` next (`2026-12-01-acceptor-store.md`: keep durable before done, group commit, ready() false
+until caught_up() after lost state, one store per space under the state directory), ahead of 0.9.0, on the current
+line; value-bearing keeps first (Mimir: one space "mimir", 256 slots, values up to 16 MiB, written whole). It
+supersedes "AcceptorStore: wait for Kvasir" only on the coordinator's confirmation. Recommended order: 0.8.3,
+DurableStore, Manannan's pair, 0.9.0. Mimir's answers: values whole, hard cap 256 MiB (the maintainer, 2026-12-08),
+almost all under 4 KiB; well under 100 keeps/s/node live, 256 slots, tens of thousands of names per node; one store
+per space beside the Node's state, Dagda's fsync group commit; built on Dannan 0.14.1's AcceptorStore. Open: the
+design's 16 MiB frame bound is below the cap (frames to 256 MiB, or large values as Dagda objects named by the frame,
+or a lower cap): propose one to Mimir, which takes it to the maintainer.
+
+**Ath's finding on 0.8.2 (2026-12-10, via the coordinator), a defect:** in a cluster of one, a read of an object the
+node does not hold ends unavailable, never not_found (`distributed_store.cpp:2841`: not_found needs `fetch->asked`,
+and a lone node asks no one). Fix: with no candidate asked, not_found only when the agreed roster (Dannan's known
+nodes, down ones included until forgotten) holds this node alone; a node whose peers are down, unreachable or
+undiscovered stays unavailable. The coordinator's catch: Dannan's known set may be discovery-filled at 0.14.1, so a
+restarted or cut-off-then-forgotten member of three would know only itself. Needed: a roster that survives restart
+and forget (check Dannan 0.14.1 for a persisted agreed roster; else Dagda's own durable "a peer has been seen in this
+domain" mark in its state, cleared only by retirement; when in doubt, unavailable, and ask Dannan). Tests: lone
+node reads not_found; member of three with peers down reads unavailable; member of three restarted alone, read before
+discovery, unavailable; member of three whose peers were forgotten by timeout, unavailable; a joiner configured with seeds or
+peers, read before it has met them, unavailable (on the fallback mark; with a persisted roster, check a joiner does
+not start with a roster of itself alone). Ships in the next patch after 0.8.3 (with DurableStore's
+release unless that is held up); Ath and the coordinator told.
+
+**Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (a89c743) needs a Dagda commit that
+builds and passes the suite on Dannan crypto-ports 5a52e08 (ba71d8a, b4f9240, b0be855): wrap2 with 0.8.3 and the
+seven headers taking a clock instead of `steady_time_source()` (the 0.9.0 port onto the tip, below). Send it the
+Dagda hash, the Dannan hash and the suite count.
 
 **wrap2 gated (2026-12-08), pushed, not merged:** feature/wrap2 8f429dd (0.8.1 and 0.8.2 merged in; the collector's
 register-space classes exported for the hidden-visibility build) against Dannan ea4a465 by commit, built into a
