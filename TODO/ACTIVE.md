@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 21:45Z. In hand: the slow heal's fix (built and run; one of its tests was wrong, corrected, running again), then 0.8.4's gate. (The maintainer: complete the
+Last updated: 2026-12-10 21:55Z. In hand: the slow heal's fix (built and run; one of its tests was wrong, corrected, running again), then 0.8.4's gate. (The maintainer: complete the
 TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 
 The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
@@ -126,7 +126,7 @@ fails** (`sim_store_test.cpp:469`). **The test was wrong, not the fix (21:40Z):*
 first, in the same moment of the world, and says so if the two never met; no other test partitions twice without a heal. **So its
 earlier failures, on the old code and with the parts out, proved nothing about the second level** (the coordinator's point 2): it has to
 be seen failing again. Running on jupiter (claim `heal`, `/root/heal-green/run3.sh`, `steps.log`): the corrected test on 0.8.4's own
-sources (`old.log`), with the two second-level parts out (`out.log`), both to fail, then the green set on the fix (`green.log`). The
+sources (`old.log`: **failed as intended, 21:42Z**, the two nodes having met), with the two second-level parts out (`out.log`), to fail too, then the green set on the fix (`green.log`). The
 correction is in `build/wt-hunt`, not committed until it has run. Next, in order: (a) read those; (b) results into the design note, commit,
 push; (c) the gate on that commit, whose release step runs the whole suite: no separate run first. The docs step runs on venus, the one
 machine with `dot`. Remake `build/gate-084.bundle` (branch `gate-084`) and copy it to the Pis first.
@@ -374,23 +374,14 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   libdagda-asan-dev and libdagda-tsan-dev under `/opt/dagda/{asan,tsan}`, with the first Dagda on Dannan's sanitized
   debs: Dagda's first release on Dannan 0.16.0, not 0.9.0 (Dannan, 2026-12-07; consumers told), in the deb workflow. No backport (Macha). Send Macha, Ath, Aonbharr and Lugh the names when on apt.
 - **SimStore majority-split case** (`build/sim_store_majority_split.cpp.txt`): rerun before Ilmarinen relies on it.
-- **Extent size** (planned again 2026-12-10; small; before Ath deploys). Nothing makes nodes agree on `extent_size`, and a
-  node set smaller refuses a larger DATA object from a peer with 413 (`store/storage_server.cpp:482`), so it lacks that copy and
-  nothing names the cause. Agreed by the coordinator: not in 0.8.4; the failing test first; Ath told when it is settled. **The refusal is the fault:** by then the node holds the bytes, and admits the put by their true size, so
-  it should take any object the wire carries (`message::max_object_bytes`). That replaces the plan to advertise sizes and warn
-  of a difference, which only reported it. No test was found that holds the 413. Each step from a failing test:
-  1. A node set to 1 MiB takes, keeps, serves and repairs a 4 MiB object from a peer set to 4 MiB.
-  2. `right_size` counts up as well as down, so reading an object larger than the local extent is charged in full
-     (`store/distributed_store.cpp:2612`, which returns early when the buffer is the larger).
-  3. Read so far: the arbiter refuses at once what is larger than a class's whole budget (`data_work.cpp:155`), so nothing waits without
-     end, and the defaults (128 MiB, 32 kept for viewers) hold any object the wire carries; repair's window lets one transfer of any
-     size start (`distributed_store.cpp:4148`). To change: the read's charge, taken again at the object's own size when it proves
-     larger; the server's own reads (`storage_server.cpp:195`, `:201`); `offer_objects`' room. Still to read: the cache, whose limit is
-     a count of blocks times the local extent (`storage_server.cpp:117`), and what an older node's 413 does to a writer and repair.
-     Branch `feature/extent-sizes`, worktree `build/wt-extent`, empty so far.
-  4. Cache and memory figures at 1 and 4 MiB extents get a test: none covers them.
-  The maintainer set the largest piece of Ath's first volume at 1 MiB, to be measured. Ath is told: supported, every node
-  set the same, not gated, and G1's cut undecided.
+- **Extent size** (small; before Ath deploys; not in 0.8.4). Nothing makes nodes agree on `extent_size`, and a peer refuses (413) an object
+  larger than its own. Design, what assumes one size, and the tests to write: `TODO/2026-12-10-extent-sizes.md` on `feature/extent-sizes`
+  (ea4f547d, pushed, worktree `build/wt-extent`). No code or test written yet. Next: the first test, in `store_repair_test.cpp` on
+  `windowed()` (a 1 MiB extent at 100 KiB/s), then the rest of the note's list.
+  - **Found while reading, not proved by a test: repair may never push an object that costs more than its credit can bank**, and then pushes
+    nothing queued behind it. The cost is the size times the owners lacking it (`distributed_store.cpp:4242`), the bank the larger of an
+    extent and five seconds of the link (`repair.cpp:109`). Equal extents are enough, so released versions would have it. Prove it first.
+  - Also there at equal extents: the arbiter refuses for ever what is larger than a class's whole budget (`data_work.cpp:155`).
 - **Docs backfill**, most-used first: `Context` and the contract versions, heads, durability and AckLevel, repair.
 - **Later work, unscheduled:** the notifying TimeSource for the TSan stalls and `dagda.spaces` readiness; D9 logs
   (Lir, Lugh, AthenaSIP), D1/D2 placement per space, contract v2 (Mimir); FetchContent beside a FetchContent'd
