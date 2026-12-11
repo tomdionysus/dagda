@@ -691,6 +691,14 @@ fewer records. Over 256 and quiet: a fault here.
 `foreground_quiet` keeps all its history, with no bound. Wanted: past some multiple of the threshold it runs busy or not. Which release: to
 ask the coordinator.
 
+**Rulings by the coordinator (2026-12-11, second set).** (1) 0.8.5 is the next version any host moves to; 0.8.4's running arm64 build is let finish,
+staged and reported, and goes on apt with 0.8.5; no new 0.8.4 job. (2) 0.8.5's scope is closed: repair credit, the retry wake-up, the collector with
+shared authors and the mirror case, the log line at open, the owed-copies journal rewritten at the last CONTROL debt and at open. (3) The truncation
+bound goes in 0.8.6 (test first: foreground work that never pauses, history stays under the bound), unless Lir's figures show it is why its test
+fails on 1d9ab558, then in 0.8.5; that cause is known before 0.8.5 is tagged. (4) Moving `owed-copies.bin` aside is not published until Ilmarinen's
+rehearsal has shown it; the docs say a return from 0.8.0 to 0.8.4 to 0.7.0 is not supported once a CONTROL debt has existed. (5) The full list
+of 0.8.5's changes goes to the coordinator when its head is fixed, before the gate.
+
 **0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
 Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
 state kept and state lost. Likely fix for DATA: where nothing can say what is garbage, everything held counts; cost not known. Draft for
