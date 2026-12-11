@@ -10,7 +10,9 @@ from an older copy brings both back, so the node gives new commits numbers it ha
 
 1. **Dagda drops a head.** Where history does not join two heads, `accepted_head_is_ancestor_locked` (912-936) decides by the clocks alone. The restored node
    is at 11 again and its peers hold 13 from it: its new head is "behind" and goes. If it has passed them, at 15, their head goes, and with it whatever only
-   that head held: commits 11 to 13 of its earlier self. At equal numbers neither goes and the heads are merged.
+   that head held: commits 11 to 13 of its earlier self. At equal numbers neither goes and the heads
+   are merged: a merge that goes by the clock (Macha's, Ath's `merged/merge.cpp:136-149`) then loses both sides, run red; the
+   register and lease merges keep what one head lacks.
 2. **A number names two commits.** A host's own merge may take a covered number as proof that a change was seen (Ath removes a file by it).
 
 ## What cannot work
