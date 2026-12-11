@@ -38,6 +38,10 @@ acknowledged. What that does:
 A failed `fsync` followed by a good one is the same fault after a power cut: the kernel may have dropped the pages of the failed one, so a hole stands
 before frames that were acknowledged. The code is the same in 0.5.0 and 0.7.0. The extent store is right already (`local_store.cpp:508` cuts back to the last boundary).
 
+**No step by hand ends it.** The claims log is written anew only by volume: 4,096 frames or 64 MiB when the node is idle (`node.cpp:1008`), or 8,192
+changed claims or 4 MiB at the next claim or release. Nothing does it at a stop, and a restart is what loses the claims. Keeping the state disk from
+filling is the only advice there is until the mend.
+
 **The mend.** The journal keeps the length its last good sync covered. A write or a sync that fails marks it. Before the next frame, and at once where the
 disk lets it, the file is cut back to that length and synced; until that has worked, every append fails. A batch is refused whole, as its caller already
 takes it. The same for `history.log`. Nothing is written that an older version cannot read. About 60 lines in two files, and the six tests.
