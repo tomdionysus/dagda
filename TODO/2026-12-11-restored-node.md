@@ -1,6 +1,6 @@
 # A restored node loses acknowledged writes: the guard for 0.8.6
 
-Draft, 2026-12-11. No product code. Red on 0.8.5's code (2fbf7ce7) and on 0.7.0 (87eec176), two nodes and a tree space that merges by the clock: 3 commits lost and 1 since, the
+Draft, 2026-12-11, sent to the coordinator about 07:20Z. No product code. Red on 0.8.5's code (2fbf7ce7) and on 0.7.0 (87eec176), two nodes and a tree space that merges by the clock: 3 commits lost and 1 since, the
 acknowledged write is gone on both nodes; 1 and 1, both sides' writes are; with `author-chain-broken` nothing is lost, on either version. 0.8.2 (499f391f) is the same.
 Twelve cases on 0.8.5's code (2e5e71a2): more since than lost, the writes between copy and restore go on both nodes, in register spaces too; as many, a register space keeps all. This goes to the coordinator before anything is built. The order and its conditions: `ACTIVE.md`, "Two findings".
 
@@ -73,8 +73,8 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 - **Both further harms are red on 0.8.5's code** (f3815f00, saturn, arm64, Clang Release, 2026-12-11 07:10Z, 2 cases of 2 failed, each at its own assertion):
   `HeadsReconcile.ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt` (the commit is answered as held by two, the peer has dropped it, and in the end it is on neither
   node) and `NodeMaintenance.ARestoredPeersClaimOutlivesTheWaitForItsHead` (the peer's collector releases the claim and then removes the DATA object before the head comes).
-- Cases written for C (d0b1cb42, not run): `HeadsReplica.AHeadThatWholeHistoryDoesNotJoinIsNoAncestorWhateverItsClockSays`, red expected today, and
-  `WhereHistoryIsCutAboveTheEarlierHeadTheClocksDecide`, which must pass before and after. Those for A and B need the new calls and are written with the code.
+- **Cases for C, run on 0.8.5's code** (3b15de3c, the same run; 2 red of 4 with the lease's, as expected): `HeadsReplica.AHeadThatWholeHistoryDoesNotJoinIsNoAncestorWhateverItsClockSays`, red, in both orders, and
+  `WhereHistoryIsCutAboveTheEarlierHeadTheClocksDecide`, green, which must stay so. Those for A and B need the new calls and are written with the code.
 - A cut is an entry with a parent id the index does not hold (replica.cpp:1312-1334 passes over it in silence). A merge parent has no generation of its own in
   the entry, so only an entry at or below the earlier head's generation ends the question.
 - **Settled, the walk's cost:** C adds none. The clocks are asked only after `history_is_ancestor_locked` has answered false (913), and it answers false only once it
@@ -98,11 +98,13 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
     peer's head is merged, though another node has taken it since. No author rule mends that: it is an old view, as for any node cut off, but here the node does not know.
     The sign to the host is the mend (a host that fences by lease waits for its peers' heads after it). What the confirming peers answer to such a commit is the point
     above: a covered commit must not count as held.
-  - *A free lease whose epoch has been given out since the backup, by reading:* the node takes it again at that same epoch. The join brings the record up to date first and
-    would refuse, but where that fails it goes on with what the node holds (`head_records.cpp:106-108`), and the peer then answers yes to a head it drops, or takes beside its
-    own. Both nodes are told they hold it at one epoch, which no fence by epoch can tell apart. The case is written (`LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince`,
-    3b15de3c, not run). It needs the peer's heads to be unreadable while its answers to commits arrive. If it is red, the mend to propose is at that line: a claim is
-    not made on a view that could not be compared with the active peers', and the caller is told to try again. A node alone has no active peer and goes on as now.
+  - *A free lease whose epoch has been given out since the backup: RED* (3b15de3c, saturn, Clang Release, 07:12Z; `LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince`). Both nodes
+    are told they hold it at epoch 3, also where the claim's commit number was never used before, so A, B and C do not mend it, and a node that was only stopped or cut off
+    meanwhile can do the same. It needs the peer's heads to be unreadable while its answers to commits arrive. The join means to bring the record up to date first, but
+    `Space::converged()` answers the node's own view when it cannot read a peer (space.cpp:169-175) and the join goes on (`head_records.cpp:98-108`).
+    **The mend to propose:** a claim is made only on a view compared with a majority of the active nodes, this one included, which is what a claim is confirmed by: any two
+    majorities share a node, so a claim confirmed before is seen. Where they cannot be compared, `acquire` fails, says so, and changes nothing; the caller tries again.
+    A node alone is its own majority and goes on as now. `caught_up` already does this comparison (heads/caught_up.cpp).
   - *Owed copies.* A debt bears its commit's number and is keyed by it (owed_copies.h:110, 123). One paid since the backup comes back and is paid again: a claim at an
     old number, which the collector there releases as soon as nothing names the object. That costs a message and loses nothing. One taken on since the backup is
     forgotten, as is the commit it belonged to on this node; the peers that hold the commit made their own claims. No number is given out from this file.
