@@ -280,8 +280,9 @@ neptune), merge to develop, and report develop's and main's runs to the coordina
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed, tip 4a247983: the gate commit
 5fc3567e, `feature/clock-growth` and `feature/owed-counts` are merged into it, 0.8.5's work still to come. **Its first build since those merges,
 and the suites they touched, pass:** 226 of 226, none skipped (saturn, Clang Release, 4a247983, 2026-12-11 10:27Z, fixtures set; agreement, context, retention,
-SimStore, DistributedStore, messages, owed copies, clocks, registers). Running since 10:28Z: four rules taken out in turn (`/root/collect/durable-broken/`), among them the old
-CONTROL claim's answer and `whole_cluster()` answering false. The whole suite waits until it stands on 0.8.6. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
+SimStore, DistributedStore, messages, owed copies, clocks, registers). Four rules taken out in turn, each
+failing its one test and no other of the five run (10:29 to 10:31Z, `/root/collect/durable-broken/`): the old CONTROL claim's answer (`Context.EachNounCompletesOnTheCallersStrandOnATwoNodeCluster`), `whole_cluster()` answering
+false, `founder` ignored, the rosters ignored (the three lone-node cases). The whole suite waits until it stands on 0.8.6. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
 test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after 0.8.6** (the coordinator). What is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
@@ -332,8 +333,8 @@ commit so it can ship alone: in a cluster of one, a read of an object the node d
 not_found. Dannan 0.14.1 has the roster the fix needed (`Nodes::members()`: persisted, only a retire shortens it). With no
 peer asked, not_found now needs that roster and the known nodes to be this node alone, and the host's word
 (`DistributedStoreOptions::founder`, Decisions). Three tests (`DistributedStore.ANodeThatIsTheWholeCluster...`,
-`...ThatMayHavePeersItHasNotMet...`, `...WhosePeersAreDown...`), passed in saturn's suite. See
-the first fail with `whole_cluster()` answering false. Ath must set `founder`: tell it when this passes. The same branch
+`...ThatMayHavePeersItHasNotMet...`, `...WhosePeersAreDown...`), passed in saturn's suite, and each seen failing
+with its rule out (2026-12-11). Ath is told (10:32Z) that it must set `founder`, and that it is in no release yet. The same branch
 has the guide to restoring a node and the lease guide's word on splits.
 
 **3. Then Manannan's pair (asked 2026-12-10):** Manannan's feature/dannan-0.15-tip (now 90b8193; its history was rewritten 2026-12-10) needs a Dagda commit that

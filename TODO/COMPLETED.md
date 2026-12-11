@@ -43,8 +43,8 @@ shipped and the gate counts.
   under the dot of the commit that first named the index. `Scope::everywhere` stops at
   `metadata_write_copies` nodes despite its name; its comment now says so, and the name stays (renaming it breaks callers).
 - A CONTROL claim answered `held_here` true with nothing named when it had dropped an object it could not fetch. Fixed on
-  `feature/durable-store`: `ClaimEvidence::unheld` names them. Syntax checked, not built or run; its case in
-  `context_test.cpp` is still to be seen failing on the old code. The owed counts are merged there too.
+  `feature/durable-store`: `ClaimEvidence::unheld` names them. Built and passed on 2026-12-11, and its case in
+  `context_test.cpp` seen failing with the old answer put back (saturn, 10:29Z). The owed counts are merged there too.
 - Decided: the owed-copies journal is not compacted when its last CONTROL debt is paid. It would only serve going back below
   0.8.0, and the guide says to use the backup.
 - Ilmarinen's second question (2026-12-10; answered from the code): with no provider registered nothing on 0.8.3 frees
