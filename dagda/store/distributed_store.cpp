@@ -718,6 +718,18 @@ struct DistributedStore::RepairState {
       retries.emplace(id, Retry{now + retry_first, retry_first});
     }
   }
+  // Until the first retry is due, rounded up so that waiting it out reaches the retry.
+  // Nothing is pulled while nothing here could store it, and a disk coming back is an
+  // event of its own: without one the pulls' are not counted.
+  std::optional<std::chrono::milliseconds> retry_in(TimePoint now, bool can_store) const {
+    std::optional<TimePoint> first;
+    for (const auto* retries : {&push_retries, &pull_retries}) {
+      if (retries == &pull_retries && !can_store) continue;
+      for (const auto& [id, retry] : *retries) first = first ? std::min(*first, retry.due) : retry.due;
+    }
+    if (!first) return std::nullopt;
+    return std::chrono::ceil<std::chrono::milliseconds>(std::max(*first - now, TimePoint::duration::zero()));
+  }
   // Schedules `id` again after retry_first, the delay not doubled: a pull a promise
   // holds back fetches as soon as the promise lapses.
   static void retry_soon(std::map<ObjectId, Retry>& retries, const ObjectId& id, TimePoint now) {
@@ -3878,6 +3890,7 @@ void DistributedStore::finish_repair_pass(RepairResult& result) {
   // A pass a list changed under may have passed objects before they were
   // listed: another runs rather than report settled.
   result.complete = !state.spans_change;
+  result.retry_in = state.retry_in(_time.now(), _data.online_backends() > 0);
   state.spans_change = false;
   state.passes.fetch_add(1, std::memory_order_relaxed);
   state.queue_at = 0;

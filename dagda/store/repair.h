@@ -87,7 +87,7 @@ struct RepairOptions {
 };
 
 /// Why a pass's repair did or did not run: it ran; a higher class held it to
-/// its share; it is waiting for an event after a pass with nothing to do; or
+/// its share; it is waiting for an event, or the first retry due, after a pass with nothing to do; or
 /// its credit could not cover the next extent.
 enum class RepairGate : uint8_t { ran, share, quiescent, credit };
 
@@ -142,7 +142,7 @@ struct RepairWalks {
 /// credit, and earning the next extent's is what to wait for; it yielded to a
 /// higher class; there is work left, or work was done, so another turn is due
 /// after one interval; only a claim walk still waits for credit; or nothing to
-/// do, the credit is dropped and repair waits for an event.
+/// do, the credit is dropped and repair waits for an event or for RepairResult::retry_in.
 ///
 /// Yielded owes another turn after one interval too, as more_work does. The class
 /// it yielded to may have arrived after the turn began, so a wake computed from
@@ -345,8 +345,10 @@ class Repair {
   // What this turn's claim walks restored, for the transfer's figures.
   size_t _walks_restored = 0;
   std::optional<dannan::contract::TimePoint> _last;
-  // Quiet after a pass with nothing to do, until an event or new lists.
+  // Quiet after a pass with nothing to do, until an event, new lists, or the first retry
+  // the pass left waiting is due.
   bool _quiescent = false;
+  std::optional<dannan::contract::TimePoint> _quiescent_until;
   uint64_t _quiescent_events = 0;
   // The lists it went quiet on, held so another made at a freed one's
   // address is never taken for it.
