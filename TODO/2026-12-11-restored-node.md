@@ -150,3 +150,17 @@ the head (`Exchange::repair_round`) and reads the peer's head at its next round,
 - **`Space::commit_path`:** a commit keeps its number over its attempts, so one in flight when B finds the copy must not be answered `covered` by a clock that holds another commit at that number. Where its author has been
   left, it is covered only if its own proposal stands in the head's history; otherwise it takes a new number. A commit of this node let go by the clocks alone is tried again, not acknowledged.
 - **For the host:** four answers kept apart in a versioned enum, per space and one for the state directory, with the marks, the count of peers compared, a status key, a warning line, and a watch on the caller's executor.
+
+### B worked out (2026-12-11, by reading; nothing written)
+
+- **`accept_commit`:** with the held head materialised and past its two refusals, a held clock that shows the recorded author above `reserved` makes the mark and rotates. No false alarm is possible: `reserved` is persisted before
+  each commit. An equal number is not seen, a documented limit.
+- **`reserve_mutation_dot`:** a number observed above `reserved` is the same proof. It also covers the merge path, which reserves only to claim under. `HeadsReplica.AnAuthorSequenceNeverRegresses` reserves above its record and meets this:
+  first choice, act only where an identity reader is handed in.
+- **An own commit has its own entry point** (`accept_own_commit`: accepted, refused, author left). Author left, nothing taken: the dot's author is no longer the current one, or the commit would be let go by the clocks alone.
+- **`commit_path` keeps a flag `stands`,** set as soon as the replica took one of this mutation's proposals. A retry whose number the clock covers: `stands` and the same author, covered as today; `stands` and the author left,
+  covered unless history still holds the proposal and it is no ancestor of the head; not `stands`, the number is another commit's, which is proof: leave the author, take a new number. Such an attempt is not counted against the retries.
+- **`MutationContext::dot`** says "the same on every attempt": no longer so where the node finds itself restored. Ath and Lir are told.
+- **The event** queues its marks in order under the watch lock. A host registers first and reads the answer after. The state directory has no author, so it has the call only.
+- **Cases first:** no birth time and a peer's head past `reserved` gives a mark by peer and a new author before the next commit; a commit in flight then is not answered covered by the other's number; two commits at one number both
+  survive; an own commit let go by the clocks is made again under the new author; the event reaches its executor; the mark outlives a restart.

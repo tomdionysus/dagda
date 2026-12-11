@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 13:12Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 14:10Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -14,40 +14,59 @@ are installed on no Pi until the coordinator lifts the hold.
 check. Reasons and rulings: `2026-12-11-notes-085.md`. 0.8.5 is closed: a new finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking again; only tests, notes and LLMS.yaml may differ from the gated commit, and
 the coordinator gets that list.
 
-0. **The mend's last evidence:** the small real disk without the mend (`full-small-red`, 1ed963fc, saturn, building at 13:11Z). Expected: the first case fails (claims lost at the restart), the second passes (a running node's
-   checkpoint mends the log; then CHANGELOG.md's remedy is tested, not only read: change the notes only). What is built, and every run so far: `COMPLETED.md`, "The full-disk mend". To tell the coordinator with it: the check's form and
-   size, the begin and end lines, the red and green counts, condition 5 for both files, and one line each on Ilmarinen's B and C (answered), the released CONTROL object given back (0.8.6) and Macha's counter S (answered).
-   - Seen for 0.8.6: `NodePack::compact` leaves no journal open if its rename or directory sync fails; `OwedCopies::compact` goes on after a failed directory sync. Say with them whether either can lose a node or a debt that was acknowledged.
-   - **Dannan pinned to 0.14.1** in `deb.yml` and `gate-085/deb-in-trixie.sh` (both packages named); the packages must still install beside `libdannan0.14` 0.14.2: check the dependency line on the built debs.
+**Pushes to the forge are held since 13:18Z** (the coordinator; its nodes are being measured): push to origin only, and bring the forge level when the hold is released.
+
 1. **The gate.** The bundle on all four Pis is a6081514. Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
    - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
-   - State at 13:11Z: `asan` builds on venus since 12:56Z; `gcc` starts on saturn when `full-small-red` ends. Then clang, docs and TSan once, on the same commit; the crash case's four forms are in those suites. The repair runs stand.
+   - State at 14:04Z: `check` passed (13:27Z). `gcc`'s release suite runs on saturn since 13:27Z (claim `mend`), `asan` on venus since 12:56Z (claim `gate085`). Then clang, docs and TSan, each once, on the same commit; the crash
+     case's four forms are in those suites. The repair runs stand. `run.sh` and `tools/ci.sh` run each step once and repeat no case.
    - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5: `feature/ci-named-cases` 0c92bc4e, local, `build/wt-named`). Four cases owe no red run, 0.8.4 lacking what they
      call (three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a
      build, so this gate first proves the collector's and the shared author's mends together: name both suites with their counts). D does not cover a roll with heads on. C tried 0.7.1, not 0.7.0, which the live forge runs.
      The crash case's first three forms prove lines 255-256, not 257; the fourth proves 257 (lines before the mend). No process was killed and no power cut.
-2. **Release:** docs check; LLMS.yaml check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages (`deb-run.sh` on a Pi, the `deb` workflow for amd64); `release.sh -n`; stage; report by `build/staging-085.md`,
+   - **Text still to go into 0.8.5** (text only; each file goes on the list of files that differ): `registers.md`, start again from a new head when a head is not held, and read at the head a notice names; `leases.md`, beside
+     the lease call, two nodes that reach each other only through a third can both be granted a free lease at one epoch when the third is away longer than about 30 s; the notes on 0.8.4: "on 0.8.4 for amd64, move to 0.8.5; stop the
+     node and wait if its package is not there yet", nothing about going back to 0.8.2; the upgrade text on a full state disk, where a running node's mend is tested now and not only read.
+2. **Release.** Order for amd64 (the coordinator): the tag, the arm64 packages staged, the hosted x86-64 job runs the whole suite on the tagged commit and every failure is read (it stands in for `-fsigned-char`), only then the
+   amd64 packages are built and their sha256s sent. Only Dannan's own amd64 packages wait for its mend. Both packages of Dannan are pinned at 0.14.1 in `deb.yml` and `gate-085/deb-in-trixie.sh`; check on the built debs that they
+   admit `libdannan0.14` 0.14.2. The steps: docs check; LLMS.yaml check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages (`deb-run.sh` on a Pi, the `deb` workflow for amd64); `release.sh -n`; stage; report by `build/staging-085.md`,
    then `build/answers-after-083.md`. The report names the path, the sha256s of both architectures, the counts with the 3 and the 2, and that the step by hand after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5. At the tag
-   check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch). Then the two answers owed (below).
+   check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch). Then the two answers owed (below), and a size each, no design, for Aonbharr's G3 (a register condition decided
+   cluster-wide, or a write with an older lease epoch refused elsewhere) and G9 (a register commit that waits for a majority).
 3. **Then 0.8.6. Both designs are accepted (about 11:20Z), in this order:**
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
-     **Started** (`feature/restore-guard`, local, `build/wt-guard`, on 6d13f0a6 with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
+     **Started** (`feature/restore-guard`, local, `build/wt-guard`, 9e35eeb4, on the mended 0.8.5, with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
      link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. **The peer's answer is written too** (866f5365, WIP, its test before it,
      `HeadsMessages.AHeadBehindByItsClockAloneIsNotAnsweredAsHeld`; not run): `Replica::accept_commit` and `Space::accept` say when a head was dropped by the clocks alone, and only the frame's handler turns that into a no. Their bool
      stays, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. **Next in C:** the whole case, a majority space with a restored
      node and peers whose history is cut. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
      **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
      `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
-     on a Pi; then B, the rest of C, D. The branch is to be brought onto the mended 0.8.5.
+     on a Pi; then B (worked out in the design's last section; its cases first), the rest of C, D.
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
      a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
    - **Repair of what nothing names** (`2026-12-11-repair-unnamed.md`): the filter at the push, claims sent after the copy, CONTROL with one sender and the message bound. A copy left unclaimed when the holder stops between the two is
      accepted and documented; no wire change. The claim walk charges what came, not an extent. The returning-holder case is seen to fail once with the claims left off.
 
-   - **One test more** (Ilmarinen's question, answered by reading 12:34Z): three nodes in a row, the ends never connected; a commit at one end reaches the other though the push between the ends times out. The middle node carries it: its
-     round to a direct peer is incomplete until that peer has the head, and is retried.
+   - **A cancelled majority offer is taken for a silent peer** (accepted; by reading, 0.7.0 and 0.8.5 alike). Once a majority stands, `Exchange::confirm` stops the other calls; `push_history_to_peer` reads its own cancellation as
+     "did not answer within 2500 ms" and sets a healthy peer aside for 30 s. Most such lines at Ilmarinen's B and C are this. Conditions: the third node still gets the commit, by push or the next round, within a stated time and with no
+     further write; and every other place that cancels its own call and counts the missing reply against the peer (survey, object fetch, claims) is listed and goes into the same mend. The warning names space and generation. Test:
+     three nodes, one slower, a majority commit; no warning, no setting aside.
+   - **Small calls behind a bulk copy:** three nodes in a row, the ends never connected: a commit at one end reaches the other (the middle node carries it), and an entry sent while a large copy runs through the middle is
+     answered inside its deadline. The cure is not a longer deadline.
+   - **DATA credit held while waiting for memory** (by reading, 0.7.0 and 0.8.5; nothing is lost for good, so not for 0.8.5; told 14:08Z). A local read (`read_stages`) takes the credit, then waits in `read_memory` for an extent of
+     Dannan's retained memory, up to `call_no_progress` (300 s) where the read has no deadline. Four background reads fill the 4 background leases, 64 of 128 MiB, and everything behind them waits. Mend: memory first, then credit.
+     Test: the budget filled by held buffers, four such reads, and background work that needs no buffer is still admitted. Ilmarinen's eight lines in full are asked for.
+   - **Louhi's two** (accepted; a design note to the coordinator before the code). 1: a head a read or a notice names can be let go between two pages. Hold it, bounded by number, age and bytes, with a typed "head not held". 2: a notice
+     can arrive before the view has moved. Post it after, queued in order under the watch lock. Conditions: a reader's hold outranks a notice's, tested by a paged load under writes that fill the bound; the cost in memory on a 4 GB node
+     is stated, and the bound answers, never waits; no handler runs under the lock, with tests that read `current()`, commit and close the space from one; a hold ends with the space and the node's stop; a held head named in the
+     inventory moves the generation numbers, or the note says why not. Also a test of two branches: the notice names the peer's, `local` gives the own, `get_register_at(after)` sees the key and `changed` lacks it.
+   - **Tests that rely on repetition** (the maintainer's rule, under Decisions): `LeaseFence.ConcurrentActionsNeverLowerTheFloor`, `LeaseKeeperTest.OneKeeperDecidesFromManyThreads` and the threaded half of the object trie's snapshot
+     case become forced cases. `DeleteStress` (a soak, disabled) goes only on the coordinator's or the maintainer's word. **Still to read and report:** the other tests that start threads, and the seeded model tests.
+   - **Guide and LLMS.yaml on registers** (the coordinator, for Manannan): a value made from an earlier read is written with `RegisterExpect` for the version read, or absent; on a conflict the whole decision is made again from a new
+     read; the condition does not cover two nodes committing at once, until G3. A removed and remade register never shows an old version: `next_stamp` is above the highest stamp the head has carried (told Manannan; no test yet).
 
    - **To consider:** a register space's `known_generation()` sees only a peer at a HIGHER generation (register_reachability.cpp:141), not one at the same or a lower generation whose head is known and not accepted. Claims and the
      grace protect its objects then, not the gate. Found while answering Macha's counter (13:08Z: one number that moves with the accepted set, plus one while a peer is ahead, is sound for the gates, the sweeps and the union).
@@ -543,6 +562,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- **A test runs once (the maintainer, 2026-12-11):** "brute force 1000 run testing is poor engineering and will not be tolerated". A race or a crash is found by reading and shown by a test that forces the order or the failure,
+  red without the mend and green with it. Where it cannot be forced, the missing seam is the work. No loops over seeds, no `--gtest_repeat`, no soak.
+- **The gate has one run with `-fsigned-char` on a Pi, from 0.8.6 (2026-12-11, the coordinator):** Dannan 0.9.0 to 0.14.2 can lose data where `char` is signed. Dagda's own code was read for the same mistake and has none;
+  `harness_macha.cpp` is read when next touched. For 0.8.5 the hosted x86-64 suite on the tagged commit stands in. DurableStore ships only on a Dannan with that mend.
 - **A register space releases only what a commit has proved to be a space's own author (2026-12-11, 0.8.5, accepted):** the proof is a peer's own commit read as a head, never history, and never holds up an open.
   Why: no list of node ids can be whole, since ids are forgotten and changed. The price: a quiet peer's garbage waits after a restart. The fallback (own authors only) is not needed.
 - **0.8.6 makes no wire change for a copy left unclaimed (2026-12-11, the coordinator):** it is garbage kept, not data lost; documented.
