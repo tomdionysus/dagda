@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -361,6 +362,36 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
   }
   EXPECT_TRUE(before && after);
   a.stop();
+}
+
+// SCRATCH, never merged: what an inventory of a large register space costs after a start.
+TEST(NodeMaintenance, ZInventoryCostAfterAStart) {
+  for (const size_t count : {size_t{10000}, size_t{100000}}) {
+    Cluster cluster;
+    auto& a = cluster.add("a");
+    a.start();
+    const std::string name = "test/inventory-cost";
+    auto space = open_registers(a, name);
+    std::vector<heads::RegisterOp> ops;
+    for (size_t n = 0; n < count; ++n) {
+      ops.push_back(heads::RegisterOp::put("key/" + std::to_string(n), bytes_of("a value of some length, as a record has")));
+      if (ops.size() < 2000 && n + 1 < count) continue;
+      const auto evidence = a.api().registers().commit(space, std::exchange(ops, {}), std::chrono::milliseconds(120000));
+      ASSERT_TRUE(evidence.mutation.finished) << evidence.mutation.why;
+    }
+    for (int n = 0; n < 1000; ++n) (void)commit_refs(a, space, "key/" + std::to_string(n), {});
+    a.restart();
+    space = open_registers(a, name);
+    heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+    for (int pass = 0; pass < 4; ++pass) {
+      const auto from = std::chrono::steady_clock::now();
+      const auto inventory = provider.inventory({});
+      const auto took = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - from).count();
+      ASSERT_TRUE(inventory.complete);
+      std::printf("COST registers=%zu pass=%d control=%zu us=%lld\n", count, pass, inventory.control.size(), static_cast<long long>(took));
+    }
+    a.stop();
+  }
 }
 
 // What a peer's new head is to the one held here: a child of it, as a commit is, or a second head
