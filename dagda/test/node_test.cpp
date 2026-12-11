@@ -336,8 +336,8 @@ TEST(Node, TheStorageLockRefusesASecondNodeAndTheMigration) {
   const auto scratch = cluster.dir() / "migration";
   test::legacy::write_state_layout_v18(scratch / "state");
   const auto& suite = cluster.crypto().dannan();
-  (void)dannan::identity::KeyCustody::create(scratch / "custody", Cluster::custody_source(), suite);
-  const auto custody = dannan::identity::KeyCustody::open(scratch / "custody", Cluster::custody_source(), suite);
+  (void)dannan::identity::KeyCustody::create(dannan::storage::posix_file_system(), scratch / "custody", Cluster::custody_source(), suite);
+  const auto custody = dannan::identity::KeyCustody::open(dannan::storage::posix_file_system(), scratch / "custody", Cluster::custody_source(), suite);
   const auto node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody, suite.kdf_v1));
   const auto backend_before = test::legacy::tree_digest(a.backend());
   try {

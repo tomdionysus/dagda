@@ -31,6 +31,7 @@
 #include "dannan/identity/node_identity.h"
 #include "dannan/net/codec.h"
 #include "dannan/node.h"
+#include "dannan/test/fixtures/root_ports.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::domain {
@@ -336,11 +337,12 @@ TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
     config.version = "dagda-test";
     return config;
   };
-  (void)dannan::identity::KeyCustody::create(dir.path() / "a", source, crypto.dannan());
+  (void)dannan::identity::KeyCustody::create(dannan::storage::posix_file_system(), dir.path() / "a", source, crypto.dannan());
   auto with = config_of(dir.path() / "a");
   with.custody = source;
-  dannan::Node a(io, crypto.dannan(), with);
-  dannan::Node b(io, crypto.dannan(), config_of(dir.path() / "b"));
+  dannan::test::RootPorts ports(crypto.dannan());
+  dannan::Node a(io, ports.ports(), with);
+  dannan::Node b(io, ports.ports(), config_of(dir.path() / "b"));
 
   const auto local = StorageKey::derive_node_local(a.context().identity());
   ASSERT_TRUE(local.has_value());

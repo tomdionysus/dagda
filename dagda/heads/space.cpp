@@ -54,7 +54,7 @@ Space::Space(SpaceSpec spec, ReplicaOptions replica, SpaceServices services)
       _time(replica.time),
       _costs(replica.costs),
       _logger(replica.logger ? *replica.logger
-                             : dannan::status::ScopedLogger(dannan::status::console_sink(dannan::status::LogFormat::text, dannan::status::LogLevel::info),
+                             : dannan::status::ScopedLogger(dannan::status::console_sink(dannan::status::LogFormat::text, dannan::status::LogLevel::info, dannan::contract::system_wall_clock()),
                                                             "dagda.heads")) {
   if (const auto why = policy_refusal(_spec.policy)) throw std::invalid_argument(*why);
   if (!_spec.codec) throw std::invalid_argument("a head space needs its owner's codec");

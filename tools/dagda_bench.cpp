@@ -61,6 +61,7 @@
 #include "dannan/crypto/openssl/adapters.h"
 #include "dannan/crypto/openssl/standard.h"
 #include "dannan/identity/cluster_key.h"
+#include "dannan/config/environment.h"
 #include "dannan/node.h"
 #include "dannan/storage/file_system.h"
 
@@ -276,6 +277,8 @@ struct Running {
   std::vector<std::thread> threads;
   // The root's crypto: Dannan's standard suite, ES256 certificates until Dannan's handshake v3.
   dannan::crypto::openssl::StandardSuite crypto{dannan::crypto::algorithm::es256};
+  dannan::config::ProcessEnvironment environment;
+  std::shared_ptr<dannan::status::LogSink> log = dannan::status::console_sink(dannan::status::LogFormat::text, dannan::status::LogLevel::info, dannan::contract::system_wall_clock());
   std::unique_ptr<dannan::Node> node;
 
   explicit Running(const Options& options, const std::string& name) {
@@ -298,7 +301,7 @@ struct Running {
     config.heartbeat = 1000ms;
     config.dead_after = 6000ms;
     config.version = "dagda-bench";
-    node = std::make_unique<dannan::Node>(io, crypto.suite(), config);
+    node = std::make_unique<dannan::Node>(io, dannan::Ports{dannan::contract::steady_time_source(), dannan::contract::system_wall_clock(), environment, dannan::storage::posix_file_system(), *log, crypto.suite()}, config);
   }
   // Stops the node and joins the io threads, so no handler or completion runs after;
   // called before a mode's figures and locals go.

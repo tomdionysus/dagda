@@ -39,7 +39,7 @@ constexpr auto bound = 10s;
 struct Bed {
   dannan::test::TempDir dir;
   std::filesystem::path root = dir.path() / "objects";
-  dannan::supervise::SupervisedThreads threads;
+  dannan::supervise::SupervisedThreads threads{&dannan::contract::system_wall_clock(), &dannan::contract::steady_time_source(), std::make_shared<dannan::status::NullSink>()};
   dannan::status::Observations observations;
   dannan::test::SteppedTime time;
 
@@ -68,7 +68,7 @@ TEST(StoreDurabilityDomain, ABarrierIsTimedPerFilesystem) {
   dannan::test::TempDir t;
   const auto root = t.path() / "barrier-timed-objects";
   std::filesystem::create_directories(root);
-  dannan::supervise::SupervisedThreads threads;
+  dannan::supervise::SupervisedThreads threads{&dannan::contract::system_wall_clock(), &dannan::contract::steady_time_source(), std::make_shared<dannan::status::NullSink>()};
   dannan::status::Observations observations;
   auto& series = observations.histogram("durability.barrier_us.barrier-timed-objects");
   const auto before = series.snapshot().count;

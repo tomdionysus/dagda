@@ -63,7 +63,7 @@ inline constexpr std::string_view storage_lock_name = ".macha.lock";
 class DAGDA_EXPORT StorageLock final : public dannan::identity::StateLock {
  public:
   /// Takes the lock on `root`. Throws std::runtime_error if it is held.
-  explicit StorageLock(const std::filesystem::path& root) : StateLock(root, storage_lock_name) {}
+  explicit StorageLock(const std::filesystem::path& root) : StateLock(root, storage_lock_name, dannan::storage::posix_file_system()) {}
 };
 
 enum class LocalStoreMode : uint8_t {

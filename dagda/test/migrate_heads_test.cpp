@@ -86,7 +86,7 @@ struct HeadsBed {
     std::filesystem::create_directories(cache);
     std::filesystem::create_directories(manifests);
     (void)test::v18::cluster_key_from(cluster_key_file, macha::fixture_cluster_key);
-    (void)dannan::identity::KeyCustody::create(node_state, custody_source(), crypto.dannan());
+    (void)dannan::identity::KeyCustody::create(dannan::storage::posix_file_system(), node_state, custody_source(), crypto.dannan());
     std::ofstream(node_state / "node-id") << dannan::identity::to_string(node) << "\n";
     if (marker == "v19") macha::write_file(state / "storage-layout", bytes_of(v19_marker()));
     if (marker == "v18") macha::write_file(state / "storage-layout", bytes_of("macha-state-layout-v18\n"));
@@ -100,7 +100,7 @@ struct HeadsBed {
   std::shared_ptr<const domain::StorageKey> local_key() const {
     return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), crypto.dannan().kdf_v1));
   }
-  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source(), crypto.dannan()); }
+  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(dannan::storage::posix_file_system(), node_state, custody_source(), crypto.dannan()); }
 
   std::filesystem::path v18_dir() const { return state / "metadata"; }
   std::filesystem::path v19_dir() const { return heads::space_directory(state, machas_space()); }

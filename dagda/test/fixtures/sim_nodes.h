@@ -102,7 +102,7 @@ class WorldBoundTransport final : public dannan::net::Transport {
     if (on_world()) return _inner->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch);
     boost::asio::post(_io, [inner = _inner, peer, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
                             watch]() mutable { (void)inner->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
-    return std::make_shared<dannan::net::CallHandle>();
+    return std::make_shared<dannan::net::CallHandle>(&dannan::contract::steady_time_source());
   }
   /// The call to an endpoint, as the other.
   std::shared_ptr<dannan::net::CallHandle> call(const dannan::net::Endpoint& endpoint, dannan::net::MessageType type, dannan::net::Bytes payload,
@@ -111,7 +111,7 @@ class WorldBoundTransport final : public dannan::net::Transport {
     if (on_world()) return _inner->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(done), watch);
     boost::asio::post(_io, [inner = _inner, endpoint, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
                             watch]() mutable { (void)inner->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
-    return std::make_shared<dannan::net::CallHandle>();
+    return std::make_shared<dannan::net::CallHandle>(&dannan::contract::steady_time_source());
   }
   /// The send: at once on the world's thread; posted from any other, answering true.
   bool send(const dannan::identity::NodeId& peer, dannan::net::Lane lane, const dannan::net::Message& message, dannan::sched::FrameType frame,
@@ -341,11 +341,11 @@ class SimStore {
       if (!std::filesystem::exists(config.state_path / "node-id"))
         std::ofstream(config.state_path / "node-id") << dannan::identity::to_string(nodes.id(i)) << "\n";
       const auto source = custody_source();
-      if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source, identities.suite());
-      const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source, identities.suite()).public_key();
+      if (!dannan::identity::KeyCustody::exists(dannan::storage::posix_file_system(), config.state_path)) (void)dannan::identity::KeyCustody::create(dannan::storage::posix_file_system(), config.state_path, source, identities.suite());
+      const auto public_key = dannan::identity::KeyCustody::open(dannan::storage::posix_file_system(), config.state_path, source, identities.suite()).public_key();
       config.custody = source;
       config.ca_certificate = ca.certificate();
-      config.certificate = ca.issue(nodes.id(i), public_key, ++serial, config.wall->unix_ms() - 1000);
+      config.certificate = ca.issue(nodes.id(i), public_key, ++serial, 1'790'000'000'000ull - 1000);
       config.use_cluster_key = true;
       bind_to_world(config);
     }

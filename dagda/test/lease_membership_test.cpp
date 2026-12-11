@@ -102,6 +102,7 @@ class RosterNodes final : public dannan::Nodes {
     return out;
   }
   bool retire(const dannan::identity::NodeId&) override { return false; }
+  dannan::membership::StandDown stand_down(const dannan::identity::NodeId&) override { return {}; }
 
  private:
   NodeRecord _self;

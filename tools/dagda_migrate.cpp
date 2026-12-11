@@ -209,7 +209,7 @@ int main(int argc, char** argv) {
     // through the suite's kdf_v1, which the ledgers are sealed under until the v20 cut.
     const dannan::crypto::openssl::StandardSuite crypto(dannan::crypto::algorithm::es256);
     const auto node_local = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_node_local(
-        dannan::identity::KeyCustody::open(node_state, key_source(arguments), crypto.suite()), crypto.suite().kdf_v1));
+        dannan::identity::KeyCustody::open(dannan::storage::posix_file_system(), node_state, key_source(arguments), crypto.suite()), crypto.suite().kdf_v1));
     dagda::migrate::MigrationOptions options;
     if (arguments.options.contains("control")) options.control = arguments.options.at("control");
     if (arguments.options.contains("cache")) options.cache = arguments.options.at("cache");
@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
     // Read, never made: load_or_create would mint an id no disk carries.
     if (!std::filesystem::exists(node_state / "node-id"))
       throw std::runtime_error("no node-id in " + node_state.string() + ": --node-state is the directory holding the id the node's disks carry");
-    options.node = dannan::identity::load_or_create_node_id(node_state);
+    options.node = dannan::identity::load_or_create_node_id(node_state, dannan::storage::posix_file_system(), crypto.suite().entropy);
     if (arguments.options.contains("write-manifest")) {
       dagda::migrate::ManifestOptions pass;
       pass.backends.assign(arguments.backends.begin(), arguments.backends.end());

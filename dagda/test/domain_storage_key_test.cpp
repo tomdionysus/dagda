@@ -119,7 +119,7 @@ TEST(DomainStorageKey, TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge) {
   const auto source =
       dannan::identity::KeySource::typed_passphrase([&] { return dannan::identity::Secret(passphrase.reveal()); }, dannan::identity::Argon2Costs{1024, 1, 1});
   const dannan::crypto::openssl::EvpAead aead(dannan::crypto::algorithm::aes_256_gcm);
-  const auto custody = dannan::identity::KeyCustody::upgrade(dir.path(), source, crypto.suite(), {crypto.suite().kdf_v1, aead});
+  const auto custody = dannan::identity::KeyCustody::upgrade(dannan::storage::posix_file_system(), dir.path(), source, crypto.suite(), {crypto.suite().kdf_v1, aead});
 
   const auto label = std::span(reinterpret_cast<const uint8_t*>(node_local_label.data()), node_local_label.size());
   const auto expected = dannan::identity::hkdf_sha256_secret(seal_root.reveal(), {}, label);

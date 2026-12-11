@@ -110,7 +110,7 @@ struct StoreBed {
   explicit StoreBed(uint64_t wall_start_ms = dannan::contract::system_wall_clock().unix_ms()) : wall(wall_start_ms) {}
 
   dannan::test::TempDir dir;
-  dannan::supervise::SupervisedThreads threads;
+  dannan::supervise::SupervisedThreads threads{&dannan::contract::system_wall_clock(), &dannan::contract::steady_time_source(), std::make_shared<dannan::status::NullSink>()};
   dannan::status::Observations observations;
   dannan::supervise::StartupProgress progress;
   std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();

@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include "dannan/test/fixtures/root_ports.h"
+
 // An in-process cluster of Dagda nodes on Dannan's node: each a
 // dannan::Node on loopback with a dagda::Node on it, which opens its state,
 // DATA pool, control store, cache, claims, storage server and distributed
@@ -316,6 +318,7 @@ class ClusterNode {
   std::shared_ptr<RecordingSink> _sink = std::make_shared<RecordingSink>();
   // The node's clock as its Dannan node sees it; outlives the node.
   std::unique_ptr<CoarseTime> _coarse;
+  std::unique_ptr<dannan::test::RootPorts> _ports;
   std::unique_ptr<dannan::Node> _node;
   std::unique_ptr<dagda::Node> _dagda;
   mutable dannan::contract::Mutex _mutex;
@@ -586,24 +589,23 @@ inline void ClusterNode::open() {
   config.telemetry_interval = _options.telemetry_interval;
   config.connect_timeout = std::chrono::milliseconds(1000);
   config.version = "dagda-test";
-  config.log = _sink;
   if (_options.time) {
     _coarse = std::make_unique<CoarseTime>(*_options.time, std::chrono::milliseconds(250));
-    config.time = _coarse.get();
   }
   // Custody made once, the certificate issued over its key for this start.
   if (_options.custody) {
     const auto source = Cluster::custody_source();
     const auto& suite = _cluster.crypto().dannan();
-    if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source, suite);
-    const auto id = dannan::identity::load_or_create_node_id(config.state_path);
-    const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source, suite).public_key();
+    if (!dannan::identity::KeyCustody::exists(dannan::storage::posix_file_system(), config.state_path)) (void)dannan::identity::KeyCustody::create(dannan::storage::posix_file_system(), config.state_path, source, suite);
+    const auto id = dannan::identity::load_or_create_node_id(config.state_path, dannan::storage::posix_file_system(), suite.entropy);
+    const auto public_key = dannan::identity::KeyCustody::open(dannan::storage::posix_file_system(), config.state_path, source, suite).public_key();
     config.custody = source;
     config.ca_certificate = _cluster.ca().certificate();
-    config.certificate = _cluster.ca().issue(id, public_key, static_cast<uint64_t>(id.bytes[0]) + 1, config.wall->unix_ms() - 1000);
+    config.certificate = _cluster.ca().issue(id, public_key, static_cast<uint64_t>(id.bytes[0]) + 1, dannan::contract::system_wall_clock().unix_ms() - 1000);
     config.use_cluster_key = true;
   }
-  _node = std::make_unique<dannan::Node>(_cluster.io().context, _cluster.crypto().dannan(), config);
+  if (!_ports) _ports = std::make_unique<dannan::test::RootPorts>(_cluster.crypto().dannan());
+  _node = std::make_unique<dannan::Node>(_cluster.io().context, _ports->ports({.time = _coarse.get(), .log = _sink.get()}), config);
   _id = _node->context().identity().id();
   try {
     if (_options.open_later)

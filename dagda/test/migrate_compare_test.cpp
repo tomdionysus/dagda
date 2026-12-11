@@ -882,7 +882,7 @@ TEST(MigrateComparePass, AStoreANodeHoldsOpenIsRefused) {
   }
   // Dannan's lock on the node's state, too.
   {
-    dannan::identity::StateLock held(bed.v18.node_state);
+    dannan::identity::StateLock held(bed.v18.node_state, ".dannan.lock", dannan::storage::posix_file_system());
     auto options = bed.pass_options();
     options.node_state = bed.v18.node_state;
     EXPECT_THROW((void)bed.pass("m", options), MigrationRefused);

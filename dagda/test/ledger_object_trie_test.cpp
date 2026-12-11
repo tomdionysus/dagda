@@ -616,7 +616,7 @@ TEST(LedgerObjectTrie, DISABLED_ALargeTrieOpensWithinTheBound) {
   const auto warm_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - warm_started).count();
   const auto stats = trie.stats();
   const auto per = static_cast<long long>(sample.size());
-  dannan::status::ScopedLogger(std::make_shared<dannan::status::ConsoleSink>(), "ledger")
+  dannan::status::ScopedLogger(std::make_shared<dannan::status::ConsoleSink>(dannan::contract::system_wall_clock()), "ledger")
       .info("ledger measure records=" + std::to_string(trie.size()) + " built_ms=" + std::to_string(built_ms) + " open_ms=" + std::to_string(open_ms) +
             " cold_lookup_us=" + std::to_string(cold_us / per) + " warm_lookup_us=" + std::to_string(warm_us / per) +
             " node_file_bytes=" + std::to_string(stats.node_file_bytes) + " live_bytes=" + std::to_string(stats.live_bytes) +
