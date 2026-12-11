@@ -12,6 +12,7 @@ shipped and the gate counts.
 - **The link check** (Dannan 9b36f89, jupiter, scratch branch `link-015` from `feature/wrap2` with a shim for the removed defaults): 187 symbols needed, 9 gone by intended changes, none hidden. GCC Release,
   every library, test, example and tool: 206 of 206 steps (09:17Z); install and the packaged consumer (09:18Z); every fuzzer: 224 of 224 (09:52Z); no undefined reference. Nothing was run: symbols only.
   One change its changelog did not name, the clock of a simulated node, is mended in Dannan (c976a24).
+- **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty days. Ilmarinen told 06:21Z.
 
 ## 2026-12-10 and 11: answered questions and finished steps, moved from the plan
 
