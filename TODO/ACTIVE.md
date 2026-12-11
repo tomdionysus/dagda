@@ -66,6 +66,16 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
     tried". Then tell the coordinator, Ilmarinen (it waits for the 0.7.0 result; it has the steps that make the loss certain: peers down, 20 commits against 1) and Ath.
   - **Promise to Ath: a head's clock never loses an author's entry** (its merge deletes by it). Nothing drops one today; no change that does lands before Ath is told.
     Ath is to decide coverage through `clock_covers` only, and is sent the new clock form before it lands.
+- **Asked by the coordinator (2026-12-11), for after 0.8.5's tag: a check of a stopped store before an upgrade.** Macha 0.98.0 and Ilmarinen 0.1.1 (from 0.7.0)
+  need it: a refused start has already changed the store (pack tails, accounting, markers). Not started; nothing of it goes into 0.8.5.
+  - In dagda-tools: the same checks as open, through the same code (layout, markers, packing limit, all three journals decoded, read errors); names every refusal and
+    every cut with its bytes; reads no objects, opens read-only, makes no lock file, refuses if a daemon holds the store; exit status says would open, would open but
+    cut, would refuse, could not tell; runs beside an older installed libdagda without replacing it.
+  - Tests first: one store for each refusal, compared file by file before and after the check, then really opened, so check and open are shown to agree.
+  - To check, Macha's reading of 0.8.4: `dagda-migrate --write-manifest` copies the claims journal's frames undecoded (manifest.cpp:1291), so it passes a journal open
+    refuses (sealed_journal.cpp:156, from retention.cpp:301), and it reads every object; `--dry-run` may leave lock files.
+  - **Owed to the coordinator at the tag:** its size; whether open's checks come apart from its writes with open unchanged; whether it can be built on 0.8.5's own
+    code; a simpler way if there is one. Its preference: second in 0.8.6, after the restore guard, or a release of its own if small.
 - **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
