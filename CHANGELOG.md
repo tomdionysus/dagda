@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.6 (not released)
+
+Fixed:
+
+- **Damage in the middle of a journal no longer cuts off what was written after it.** A frame that did not open ended the
+  replay, whatever stood behind it, and the claims, records or tree nodes there were lost with one warning. Now only what a
+  crash can leave is cut: the last thing written. Where a whole frame stands behind the damage the node does not open,
+  nothing is changed, and the error names the file and both places. `docs/guide/restore.md` says what to do then.
+- **What a full disk left in a journal under 0.8.4 or before is gone past, not cut.** The part of a frame stays in the file, the
+  whole ones behind it are read, and a warning says so at each open until the journal is next written anew.
+- **Records that can be made again are made again.** The record of what the disk holds and the collector's reference counts are
+  emptied when their journal is damaged, with a warning, and are built again from the disk and from the tree. The counts
+  stand at no root until then, so nothing is let go by them.
+- **A journal opened under the wrong key is refused,** where it was cut to nothing.
+
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes

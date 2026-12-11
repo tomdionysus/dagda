@@ -67,6 +67,27 @@ between them hold everything it holds. Keep its old state until that is sure, an
   peer's `ReachabilityProvider` names, and the DATA its open register spaces name. Anything else, a host's own
   CONTROL objects among them, the host must put back itself.
 
+## When a node does not open a damaged journal
+
+From 0.8.6 a node does not open where one of its journals is damaged in the middle: the claims
+(`retention/claims.log` and the journals under `retention/ledger-data` and `retention/ledger-control`),
+or the tree nodes of a head space. What follows the damage was acknowledged, so it is neither cut nor
+gone past. The error names the file, the place that does not open and the whole frame behind it. Nothing
+is changed, and the next start says the same.
+
+1. Keep the state directory as it is. Copy it before anything else is tried.
+2. Look at the disk: a frame that was synced and no longer opens is a fault of the disk or of what wrote to it.
+3. Put the node back from its backup, as above, or start it empty where the rules above allow that.
+
+If every journal is refused at its first frame, the node may have been started with another cluster key or
+on another node's state. Check that first.
+
+Two journals never stop a node. The record of what the disk holds and the collector's counts are made again,
+with a warning. The list of copies still owed is cut at the damage, with a warning: no object and no claim
+is lost, only the note that a copy is still to be made.
+
+Damage in the very last frame looks like a write that a crash cut short, and is cut as one, with a warning.
+
 ## Before the host serves
 
 The node's view of every space is the backup's until its peers' heads arrive. Wait in each space
