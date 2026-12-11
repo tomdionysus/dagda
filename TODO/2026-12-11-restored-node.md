@@ -126,3 +126,13 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
   that the clocks alone decided, at a cut, answers no to an offer that asks for a majority. A true one refused so costs the writer a `CommitNotReplicated` for a commit
   that stands, which that error already means. A case: majority space, restored node, peers with cut history; the commit must not be answered as held.
 - The older `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken` expects the repeated number without the mark. It changes with A.
+
+## Asked by Ath (2026-12-11), for the design
+
+- B's late mark, raised when a peer's head shows this node's author, also as an event the host subscribes to, posted to its executor (as `Space::watch` is), not only by the call.
+- The four answers as a versioned enum, so that a fifth is refused and not misread.
+- A commit dropped by its clocks alone never counts towards a majority (already C's rule; Ath's fsync rests on it).
+- Ath numbers safely without the sign (its decision 50) and does not use `ExternalIdentity`.
+
+**C, the peer's answer (by reading).** `accept_commit` answers no when the clocks alone put the offered head behind one held; the frame stays a yes or no. The repair round then counts that peer as not holding
+the head (`Exchange::repair_round`) and reads the peer's head at its next round, where it finds its own behind that one or merges the two, so the no does not last.
