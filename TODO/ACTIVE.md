@@ -122,7 +122,11 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   failed, with each pass, gate, counter and decision in the failure message, 31c3caab) and `credit-diag-extent` (local branch, the stores' extent put
   right), then 0.8.4's packages. The coordinator waits for: how many nodes lacked the last object, stuck or slow, the four counters, how busy the link
   was; and whether objects acknowledged at `write_copies` 2 lack one live node or two after the writer dies with its disk and is replaced. It decides
-  with those whether Ilmarinen 0.1.1 waits for 0.8.5. Two further suspects in the code, whatever those runs say:
+  with those whether Ilmarinen 0.1.1 waits for 0.8.5. The old code's run stopped at 6 of 9 in both sizes.
+  Read, not traced: pushes and pulls share one queue, a push past the bank stops the whole step, pulls included, and the survey is not asked again when
+  a peer pulls the object itself, so the holder keeps a stale list until an inventory or membership change, or a restart. Told the coordinator
+  (2026-12-11), with: 8 of 9 is one lacking node, so "never sticks at one extent" is not to be relied on until the runs are read.
+  Two further suspects in the code, whatever those runs say:
   (1) ours: **a pass ends complete with objects still waiting on a retry** (`finish_repair_pass` looks only at `redo`, `pull_again` and the window; a pull
   a peer promised to send, a deferred push and a failed pull go to `pull_retries`/`push_retries`), so `Repair::settle` goes quiescent and no pass looks at
   them until an event or a list changes. `Repair` has no due time for them either. On a live node events come often, which would hide it.
@@ -613,3 +617,11 @@ Each still governs; reopened only by asking.
 - **Bound from Dannan's plan:** Dagda is a peer hosted system linking Dannan; heads calls the owner's merge, never
   merges itself; head spaces take `replicas: N` at `open()`; ordered execution is `Registration.ordered`; store
   figures travel as Dannan adverts.
+
+## CONTROL objects are not repaired (found 2026-12-11, by reading)
+
+Repair's survey, pushes and pulls are DATA only (`store/availability.cpp:122`). A CONTROL object reaches a node by the commit's offer, the owed-copies
+journal (0.8.0 on), a read there, or the claim walk where that node holds a claim. A node with neither object nor claim (an empty replacement disk) is
+never sent a host's own CONTROL object, such as Ilmarinen's pack indexes. Register-tree nodes are fetched when the node's inventory walks the tree. Our
+fault, not a host's to work round. Next: a test that replaces a node's disk and finds the object missing, then a design for the release after 0.8.5
+(0.8.5's scope is fixed), agreed with the coordinator.
