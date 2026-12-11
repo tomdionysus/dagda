@@ -643,8 +643,9 @@ TEST(NodeMaintenance, WithAnOwnerBehindARegisterSpaceReleasesNothingATreeSpaceCl
   what_a_tree_space_claimed_stays(Authors::shared, Owner::behind);
 }
 
-// Which spaces' new author a crash kept off the disk, the node having opened both.
-enum class Cut { both, tree, registers };
+// Which spaces' new author a crash kept off the disk, the node having opened both; and, for
+// both_and_the_tree_late, the host opening its tree space only once the collector has run.
+enum class Cut { both, tree, registers, both_and_the_tree_late };
 
 class ACrashWhileSpacesLeaveTheNodesId : public testing::TestWithParam<Cut> {};
 
@@ -711,12 +712,15 @@ TEST_P(ACrashWhileSpacesLeaveTheNodesId, LosesNoClaimAndNoObject) {
   }
 
   a.start();
-  tree = open_tree(a, "test/own-state");
+  const bool late = GetParam() == Cut::both_and_the_tree_late;
+  if (!late) tree = open_tree(a, "test/own-state");
   registers = open_registers(a, "test/directory");
   all_held("at the next open");
-  EXPECT_NE(own_author(tree), a.id());
   EXPECT_NE(own_author(registers), a.id());
-  EXPECT_NE(own_author(tree), own_author(registers));
+  if (!late) {
+    EXPECT_NE(own_author(tree), a.id());
+    EXPECT_NE(own_author(tree), own_author(registers));
+  }
 
   // Written and let go of after the change, so collected: the collector did run.
   const auto later = orphan(a, 82);
@@ -733,12 +737,28 @@ TEST_P(ACrashWhileSpacesLeaveTheNodesId, LosesNoClaimAndNoObject) {
   }
   all_held("after sixty days");
   EXPECT_FALSE(a.data().has(later));
+  if (late) {
+    tree = open_tree(a, "test/own-state");
+    EXPECT_NE(own_author(tree), a.id());
+    EXPECT_NE(own_author(tree), own_author(registers));
+    all_held("at the tree space's late open");
+  }
   a.stop();
 }
 
-INSTANTIATE_TEST_SUITE_P(NodeMaintenance, ACrashWhileSpacesLeaveTheNodesId, testing::Values(Cut::both, Cut::tree, Cut::registers),
+INSTANTIATE_TEST_SUITE_P(NodeMaintenance, ACrashWhileSpacesLeaveTheNodesId, testing::Values(Cut::both, Cut::tree, Cut::registers, Cut::both_and_the_tree_late),
                          [](const testing::TestParamInfo<Cut>& cut) {
-                           return std::string(cut.param == Cut::both ? "Both" : cut.param == Cut::tree ? "TheTreeSpace" : "TheRegisterSpace");
+                           switch (cut.param) {
+                             case Cut::both:
+                               return std::string("Both");
+                             case Cut::tree:
+                               return std::string("TheTreeSpace");
+                             case Cut::registers:
+                               return std::string("TheRegisterSpace");
+                             case Cut::both_and_the_tree_late:
+                               return std::string("BothAndTheTreeOpenedLate");
+                           }
+                           return std::string("Unnamed");
                          });
 
 // Two register spaces on one node, the second far past the first in number. What the first holds
