@@ -642,10 +642,59 @@ struct SlowCluster {
 
 class NodesEachBehindACopyPastTheBank : public testing::TestWithParam<SlowCluster> {};
 
+// What each node's repair decided and how each of its passes ended, told when a case fails.
+class RepairAccount {
+ public:
+  explicit RepairAccount(const dannan::test::SteppedTime& time) : _time(time), _began(time.now()), _began_real(std::chrono::steady_clock::now()) {}
+
+  void note(const std::string& node, std::string_view what) {
+    const auto stepped = std::chrono::duration_cast<std::chrono::seconds>(_time.now() - _began).count();
+    const auto real = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - _began_real).count();
+    std::lock_guard lock(_mutex);
+    _lines.push_back(std::to_string(stepped) + " s (" + std::to_string(real) + " ms real) " + node + ": " + std::string(what));
+  }
+
+  std::function<void(std::string_view, std::string_view)> trace(std::string node) {
+    return [this, node = std::move(node)](std::string_view, std::string_view detail) { note(node, detail); };
+  }
+
+  std::string text() const {
+    std::lock_guard lock(_mutex);
+    std::string out;
+    for (const auto& line : _lines) out += line + "\n";
+    return out;
+  }
+
+ private:
+  const dannan::test::SteppedTime& _time;
+  const dannan::contract::TimePoint _began;
+  const std::chrono::steady_clock::time_point _began_real;
+  mutable std::mutex _mutex;
+  std::vector<std::string> _lines;
+};
+
+std::string told(const RepairPass& pass) {
+  static constexpr const char* names[] = {"ran", "share", "quiescent", "credit"};
+  return "pass " + std::string(names[static_cast<size_t>(pass.gate)]) + " credit=" + std::to_string(pass.credit) + " moved=" +
+         std::to_string(pass.step.bytes_transferred) + " spent=" + std::to_string(pass.step.credit_spent) + " complete=" + std::to_string(pass.step.complete) +
+         " in_flight=" + std::to_string(pass.step.in_flight) + " surveyed=" + std::to_string(pass.surveyed);
+}
+
+std::string told(test::ClusterNode& node) {
+  const auto gates = node.repair().gates();
+  const auto done = node.store().repair_diagnostics();
+  return "ran=" + std::to_string(gates.ran) + " share=" + std::to_string(gates.share) + " quiescent=" + std::to_string(gates.quiescent) +
+         " credit=" + std::to_string(gates.credit) + " last=" + (gates.last ? std::to_string(static_cast<int>(*gates.last)) : "none") +
+         " last_credit_bytes=" + std::to_string(gates.last_credit_bytes) + " pushed=" + std::to_string(done.copies_pushed) +
+         " pulled=" + std::to_string(done.copies_pulled) + " unsourceable=" + std::to_string(done.pull_unsourceable) +
+         " bytes=" + std::to_string(done.bytes_transferred) + " in_flight=" + std::to_string(done.in_flight);
+}
+
 TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
   const auto size = GetParam().object_size;
   const auto rate = GetParam().rate;
   dannan::test::SteppedTime time;
+  RepairAccount account(time);
   Cluster cluster;
   std::vector<test::ClusterNode*> nodes;
   for (const auto* name : {"one", "two", "three"}) {
@@ -655,6 +704,7 @@ TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
     slow.repair.extent_size = size;
     slow.repair.initial_bandwidth = rate;
     slow.repair.max_bandwidth = rate;
+    slow.store.repair_trace = account.trace(name);
     nodes.push_back(&cluster.add(name, slow));
   }
   cluster.start_all();
@@ -680,11 +730,17 @@ TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
   int seconds = 0;
   for (; seconds < bound && held() < 9; ++seconds) {
     time.advance(1s);
-    for (auto* node : nodes) (void)node->repair().pass();
+    for (size_t at = 0; at < nodes.size(); ++at) account.note("node " + std::to_string(at), told(nodes[at]->repair().pass()));
     for (auto* node : nodes) (void)node->repair().drain(10s);
   }
   RecordProperty("seconds", seconds);
-  EXPECT_EQ(held(), 9u) << "after " << seconds << " s of repair's time";
+  std::string lacking;
+  for (size_t at = 0; at < nodes.size(); ++at) {
+    lacking += "node " + std::to_string(at) + " " + told(*nodes[at]) + "\n";
+    for (const auto& id : live)
+      if (!nodes[at]->data().has(id)) lacking += "  lacks " + to_string(id) + "\n";
+  }
+  EXPECT_EQ(held(), 9u) << "after " << seconds << " s of repair's time\n" << lacking << account.text();
 }
 
 INSTANTIATE_TEST_SUITE_P(StoreRepair, NodesEachBehindACopyPastTheBank,
