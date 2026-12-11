@@ -10,7 +10,7 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 version (0.8.2 until 0.8.5 is out); 0.8.5 replaces it, and its notes say so. No arm64 packages of it are built; arm64's newest is 0.8.2 and the Pis stay on it. 0.8.3 and 0.8.4
 are installed on no Pi until the coordinator lifts the hold.
 
-**0.8.5 is the next version any host moves to. Its tag WAITS on one mend** (`2026-12-11-forgotten-node.md`). `release/0.8.5` (local, `build/wt-085`, fb6ddb26) holds everything else in
+**0.8.5 is the next version any host moves to. Its tag WAITS on one mend** (`2026-12-11-forgotten-node.md`). `release/0.8.5` (local, `build/wt-085`, f5f18067) holds everything else in
 scope, and the scope is closed: anything more goes to the coordinator as a finding first. Runs done: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 1. **The forgotten node. RED on both versions** (venus, Release: 0.8.5's code at 9a623d79, 05:16Z; 0.8.4 at a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after
@@ -36,12 +36,14 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
      at the claims or objects. The first three forms prove 255-256, not 257; the fourth proves 257. No process was killed and no power cut.
 3. **Release:** bring `feature/author-crash` in; docs check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages; `release.sh -n`; stage; report the path, the sha256s of both architectures, the
    counts with the 3 and the 2, and whether the step by hand after a restore is still "not tried" in the notes. At the tag check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
-4. **The restored node's cases, running on venus** (claim `collect`, until 08:10Z). **0.7.0 done (87eec176, 06:04Z), as on 0.8.5's code:** 3 lost and 1 since, the write since is gone on both
-   nodes; 1 and 1, both sides' writes gone on both; 3 and 1 with `author-chain-broken`, PASSED. Told Ilmarinen and the coordinator 06:21Z. **0.8.2 done (499f391f, 06:28Z), the same three results.** The notes on `release/0.8.5` say so. Building since 06:28Z: the twelve on 0.8.5 (2e5e71a2, `/root/collect/counts/`, `done`): three counts, marked and not,
-   tree and registers. They do not hold the tag; the notes do say what is not yet tried. Run so far on 0.8.5's code (2fbf7ce7): 3 lost and 1 since, lost as designed; 1 and 1 on a tree space whose merge goes by the clock, both
-   sides lost on both nodes; marked, nothing lost. The cause, by reading (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, so with more commits since the restore the PEERS' head goes; equal clocks go
-   to the space's own merge. The register and lease merges keep what one head lacks. Ilmarinen's repositories are tree spaces, not registers. After the runs: CHANGELOG.md, restore.md and `2026-12-11-restored-node.md` by kind of space;
-   results to the coordinator, Ilmarinen (0.7.0) and Ath; 0.5.0 on neptune.
+4. **The restored node's cases are run** (venus, GCC Release; two nodes; kinds of loss on BOTH nodes). On 0.8.5's code (2e5e71a2, 06:51Z), twelve cases, 5 red and 7 green:
+   - fewer commits since than lost (1 to 3): the writes since go, tree and registers;
+   - as many (2 and 2): both sides' go in a tree whose merge goes by the clock; a register space keeps all;
+   - more (3 to 1): the writes between the copy and the restore go, tree and registers;
+   - with `author-chain-broken`: nothing lost in any of the six.
+   On 0.7.0 (87eec176, 06:04Z) and 0.8.2 (499f391f, 06:28Z), tree only: 3 and 1 and 1 and 1 red, 3 and 1 with the file green. The notes and restore.md say all this. Told: the coordinator, Ilmarinen, Ath.
+   The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. **Left:** 0.5.0, on neptune's probe images
+   (`restored-050`, not compiled); it holds nothing.
 
 **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
 `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
