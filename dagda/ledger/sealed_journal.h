@@ -87,9 +87,14 @@ class SealedJournal {
   // may have written larger ones). Returns the frames applied. Throws
   // std::runtime_error if the file cannot be read, naming it, the offset and
   // the system's error and changing nothing, or cannot be truncated.
-  size_t replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what);
+  // `before_cut` is called before a file whose frames end before it does is truncated:
+  // for an owner that must have marked, durably, what the lost frames leave wrong. One
+  // that throws fails the replay and leaves the file as it was.
+  size_t replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what,
+                const std::function<void()>& before_cut = {});
   // Throws std::runtime_error for a frame over max_frame (writing nothing)
   // or a failed write or sync, or while a file that one left cannot be cut back.
+  // Writes that begin to fail are logged once, and once when one is good again.
   void append(std::span<const uint8_t> plaintext);
   // Appends without syncing; returns the frame's offset. One that fails takes with it every frame
   // since the last good sync, so a caller that appends several holds its own lock until sync().
@@ -181,7 +186,9 @@ class SealedJournal {
   void close_fd() const noexcept;
   void sync_file(int fd) const;
   // Drops every frame since the last good sync, and cuts the file if the disk lets it.
-  void give_up_unsynced() noexcept;
+  void give_up_unsynced(const std::exception& why) noexcept;
+  // Logs `why` if the journal's writes were good until now.
+  void note_failed(const std::exception& why) noexcept;
   // Makes the file what the last good sync covered. Throws if the disk does not let it.
   void cut_back();
 
@@ -203,6 +210,8 @@ class SealedJournal {
   bool _reset_due = false;
   // Frames were given up since the last append began, so a sync has nothing to make durable.
   bool _gave_up = false;
+  // A write failed and none has been good since.
+  bool _failing = false;
   // Opened on first use and kept; closed before a replay or a reset.
   mutable int _fd = -1;
 };

@@ -285,7 +285,7 @@ class Replica {
   static HistoryIndexEntry index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes);
   // Writes a frame at `at`, where the history's good bytes end: what a write that failed left past it
   // is cut off first. One that fails leaves nothing, if the disk lets it be cut, and the next write
-  // cuts it otherwise.
+  // cuts it otherwise. Logged once when writes begin to fail, and once when one is good again.
   void write_history_frame(std::span<const uint8_t> bytes, uint64_t at) const;
   void append_history(const HistoryEntry& entry) DANNAN_REQUIRES(_mutex);
   void load_history() DANNAN_REQUIRES(_mutex);
@@ -393,6 +393,8 @@ class Replica {
   uint64_t _journal_bytes DANNAN_GUARDED_BY(_mutex) = 0;
   size_t _history_records DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _history_bytes DANNAN_GUARDED_BY(_mutex) = 0;
+  // A history write failed and none has been good since.
+  mutable std::atomic_bool _history_failing{false};
   bool _recovery_required DANNAN_GUARDED_BY(_mutex) = false;
   // True only inside the constructor, where a pause under the mutex abandons
   // nothing: the replica never existed.

@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -24,9 +25,24 @@ using dannan::contract::Lock;
 using dannan::net::Reader;
 using dannan::net::Writer;
 
-ObjectTrie::Options options_for(size_t cache_bytes) {
+// Before a trie's journal is cut. Under a dirty state that is a crash during a change. Under a clean one the frames cut
+// off are changes the state stands on, so the counts may be too low, and an object still named would be let go: the
+// state is removed first, which leaves no root. Removed, not rewritten: that needs no room on a full disk.
+void distrust_clean_state(const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger) {
+  const auto path = dir / "state";
+  std::ifstream in(path, std::ios::binary);
+  if (!in) return;
+  in.seekg(static_cast<std::streamoff>(reference_counts_magic.size()));
+  if (in.get() == 0) return;
+  logger.warn("reference counts lost changes they were said to hold, and are counted again from the start path=" + dir.string());
+  std::filesystem::remove(path);
+  dannan::identity::durable_sync_directory(dir);
+}
+
+ObjectTrie::Options options_for(size_t cache_bytes, const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger) {
   ObjectTrie::Options options;
   options.cache_bytes = cache_bytes;
+  options.before_cut = [dir, logger] { distrust_clean_state(dir, logger); };
   return options;
 }
 
@@ -78,8 +94,8 @@ ReferenceCounts::ReferenceCounts(std::filesystem::path dir, std::shared_ptr<cons
                                  dannan::status::ScopedLogger logger)
     : _dir(std::move(dir)),
       _logger(std::move(logger)),
-      _extents(_dir / "extents", key, options_for(cache_bytes - cache_bytes / 4), _logger),
-      _nodes(_dir / "nodes", key, options_for(cache_bytes / 4), _logger) {
+      _extents(_dir / "extents", key, options_for(cache_bytes - cache_bytes / 4, _dir, _logger), _logger),
+      _nodes(_dir / "nodes", key, options_for(cache_bytes / 4, _dir, _logger), _logger) {
   std::ifstream in(_dir / "state", std::ios::binary);
   if (!in) return;
   const Bytes bytes{std::istreambuf_iterator<char>(in), {}};

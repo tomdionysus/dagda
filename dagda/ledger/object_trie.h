@@ -91,6 +91,9 @@ class ObjectTrie {
     // The node file is rewritten once its superseded bytes exceed both its
     // live bytes and this.
     uint64_t rewrite_floor_bytes = 16ULL * 1024 * 1024;
+    // Called at the open before a journal that ends in a part of a frame is cut there, so
+    // changes may be lost with it (SealedJournal::replay).
+    std::function<void()> before_cut;
   };
   static constexpr size_t leaf_max = 128;
   static constexpr size_t value_max = 16 * 1024;

@@ -1684,6 +1684,36 @@ TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullIsReadBackHere) {
   EXPECT_EQ(read->record.payload, second.payload);
 }
 
+// The operator is told once when the history takes no writes, and once when it takes them again.
+TEST(HeadsReplica, AHistoryThatCannotBeWrittenIsSaidOnceAndSoIsItsReturn) {
+  ReplicaBed bed;
+  const auto sink = std::make_shared<test::RecordingSink>();
+  auto options = bed.options("node");
+  options.accept_pristine_genesis_authority = true;
+  options.logger = test::logger_into(sink);
+  Replica replica(std::move(options));
+  auto head = head_with({"item"}, {{author(1), 7}});
+  commit_record(replica, record_after(replica.current(), neutral_payload(head)));
+  head.notes.set("item", "2");
+  head.clock[author(1)] = 8;
+  const auto second = record_after(replica.current(), neutral_payload(head));
+  for (int i = 0; i < 3; ++i) {
+    const test::FullAt full(bed.path("node") / "history.log", 10);
+    try {
+      EXPECT_FALSE(replica.store_commit(second));
+    } catch (const std::exception&) {
+    }
+  }
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, "history.log takes no writes: "), 1u) << sink->text();
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "history.log takes writes again"), 0u) << sink->text();
+  commit_record(replica, second);
+  head.notes.set("item", "3");
+  head.clock[author(1)] = 9;
+  commit_record(replica, record_after(replica.current(), neutral_payload(head)));
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, "history.log takes no writes: "), 1u) << sink->text();
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "history.log takes writes again"), 1u) << sink->text();
+}
+
 // A history entry the disk had no room for leaves nothing before the next one: what is accepted once there is room
 // again is whole after a restart, and none of it is set aside as a damaged tail.
 TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullOutlivesARestart) {

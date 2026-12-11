@@ -43,7 +43,8 @@ class ReferenceCounts {
  public:
   // Opens or creates the counts in `dir`, `cache_bytes` shared by the tries,
   // three quarters to the DATA one. A missing, damaged or dirty state leaves
-  // no root, so the next count walks.
+  // no root, so the next count walks; so does a trie's journal cut short at
+  // this open under a clean state, which is removed, durably, before the cut.
   ReferenceCounts(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, size_t cache_bytes, dannan::status::ScopedLogger logger);
 
   struct Totals {
