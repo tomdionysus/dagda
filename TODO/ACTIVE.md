@@ -49,7 +49,9 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
   error refuses the open and changes nothing.** In all three journals. Tests first, the error injected through the file port at the first, a
   middle and the last frame: refused, the file byte for byte the same, a second open finds every claim. End of file and an interrupted read are
   no errors; a crash tail still opens. The refusal names path, offset and the system's error. If it needs more than the shared reader and its
-  callers, stop and tell the coordinator. The scope closes again after it.
+  callers, stop and tell the coordinator. The scope closes again after it. `SealedJournal::rekey`, the migration's, has the same fault in the
+  same file (a read error after the first frame leaves the rest out of the new journal): mended with it, the coordinator to be told. In hand on
+  `feature/journal-read-error` (local, `build/wt-journal`): the port and the tests first, then the mend.
 - 0.8.6: at a cut, a later frame that decrypts proves damage in the middle, so refuse. **To settle first, design to the coordinator before
   building:** after a power cut a later unsynced frame can be on the disk and an earlier one not; that is an ordinary crash and must open. Show
   where the journal syncs, and refuse only for damage before something that was synced.
@@ -162,9 +164,9 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
   **The 8 of 9 was the case's fault (2026-12-11):** it left `store.extent_size` at 1 MiB, and a store refuses a pushed object past its extent: 26
   pushes to one node, none landed (`/root/gate-084/credit-diag`). With the stores' extent right the fix reaches 9 of 9 (`credit-diag-extent`). Folded
-  into the branch (c4193c24) and told to the coordinator. The old code's 6 of 9 at 16 MiB had the same wrong extent: rerunning as
-  `credit-red-extent`, jupiter; its 1 MiB case stands. A cluster of nodes with different extents does this on real nodes: `feature/extent-sizes`.
-  Running on jupiter, in order: the arm64 packages, `credit-retry-red`, `credit-retry-green` (every repair test), `credit-red-extent`.
+  into the branch (c4193c24) and told to the coordinator. **The old code with the right extent (`credit-red-extent`, jupiter,
+  2026-12-11): 6 of 9 in both cases, and stuck:** no pass ran at all, 307 of 307 s at 1 MiB and 100 KiB/s, 160 of 160 s at 16 MiB and 3 MiB/s,
+  each refused for credit of one extent. To work out for the notes: what would free it, and from which speed and window it starts. A cluster of nodes with different extents does this on real nodes: `feature/extent-sizes`.
   Read, not traced: pushes and pulls share one queue, a push past the bank stops the whole step, pulls included, and the survey is not asked again when
   a peer pulls the object itself, so the holder keeps a stale list until an inventory or membership change, or a restart. Told the coordinator
   (2026-12-11), with: 8 of 9 is one lacking node, so "never sticks at one extent" is not to be relied on until the runs are read.
