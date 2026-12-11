@@ -51,12 +51,16 @@ Fixed:
   fault. In 0.5.0 every space of a node wrote under the node's own id, and a store it wrote kept doing so after an
   upgrade. A claim does not say which space made it, so the collector took the register space's clock to answer for
   the other space's claims too, and freed objects that space still named. A space first written by 0.5.1 or later has
-  an author of its own and was never open to it. Now, while a register space is open on the node, nothing claimed under
-  a node's own id is released, nor under an author that another open space lists as well. At its first open by 0.8.5 a
-  space that wrote under the node's id takes an author of its own, once, and logs a warning that names it. Each node
-  protects only itself, so the fault is gone from a cluster when every node runs 0.8.5. Going back to 0.8.1 to 0.8.4
-  brings it back for what was claimed before. For a store that ran 0.8.1 to 0.8.4 with a register space open, see
-  "Finding a claim released wrongly" below.
+  an author of its own and was never open to it. Now, while a register space is open on the node, nothing claimed
+  under a node's own id is released, nor under an author that another open space lists as well. Nor is anything
+  released under an author not known to be a space's own. A node knows its own authors. It learns a peer's when the
+  collector sees, as a head, a commit of that peer whose registers name another node than the commit's author. So a
+  node gone or away for more than thirty days, which Dannan then forgets, keeps its claims. At its first open by 0.8.5
+  a space that wrote under the node's id takes an author of its own, once, and logs a warning that names it. So does a
+  space moved from Macha that has not written since: its author record looks the same as a node id's, and a new author
+  is right in either case. Each node protects only itself, so the fault is gone from a cluster when every node runs
+  0.8.5. Going back to 0.8.1 to 0.8.4 brings it back for what was claimed before. For a store that ran 0.8.1 to 0.8.4
+  with a register space open, see "Finding a claim released wrongly" below.
 - **Paid CONTROL debts leave the owed-copies journal.** Their frames stayed in it after the last was paid, and a version
   before 0.8.0 refuses a journal that holds one. They now go when the last is paid, or, with more than 1024 DATA debts
   held, by a later payment or at the next open; the open also takes out those 0.8.0 to 0.8.4 left.
@@ -103,6 +107,14 @@ Known faults, not fixed here:
 - **While a register space is open on a node, what was claimed there under a node's own id is never freed**, deleted or
   not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
   such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
+- **After a restart, what a peer let go of is kept longer.** The collector frees it once it has seen a commit of that
+  peer's own as a register space's head, so in a space nobody writes to it waits, and what a peer gone for good had
+  claimed stays. 0.8.6 narrows this.
+- **Do not change a node's id and keep its store, where 0.5.0 first wrote that store.** The id is the file `node-id`
+  in the state directory: do not delete or replace it under a store in use. A node so changed on 0.5.1 to 0.8.4 went
+  on writing under its old id, and its peers can take that id for a space's own author once no register it wrote under
+  the old id is left. They may then free what its other spaces claimed under it there. A node that must have a new id
+  starts with a new state directory, a new custody and an empty store.
 - **History is not truncated on a node whose foreground work never pauses.**
 - **A node whose state is older than a register space's tombstone window can bring removed keys back** if it has
   commits its peers never saw, and nothing refuses or warns. The state may come from a backup, or the node was switched off or ran cut off from its peers that
