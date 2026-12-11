@@ -46,11 +46,13 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 - **DECIDED (the coordinator, 2026-12-11, about 04:45Z): if the fifth form is red on 0.8.5's code, the mend goes into 0.8.5 before its tag** (0.8.5 would bring the fault to Ilmarinen's live
   cluster; 0.7.0 has not got it). No code before the red run. The rule is accepted with one change: a rise counts only if the commit behind it was WRITTEN after this process started, since a third
-  node that was away can bring the gone node's last commits late. **Answered: no stamp needed** (the draft). A register commit's delta names
-  both its author and the node that wrote it; if they differ, the author is proven no node's id, and a late commit of the gone node proves the opposite. Sent to the coordinator.
+  node that was away can bring the gone node's last commits late. **Answered and ACCEPTED: no stamp needed.** An author is released only
+  once a commit proves it is no node's id: the writer its registers name is another than the author. Rules, two corrections and the conditions are in `2026-12-11-forgotten-node.md`. The fallback (own
+  authors only) stays ready: taken if Ilmarinen or Louhi says a node's id was changed in a live store, or cannot tell. Manannan is not exposed (first written by 0.6.1).
   - Tests with it, each red without: both variants of the fifth form; a third node bringing the gone node's last commits late; this node away over 30 days; a live peer's garbage still released
     after it writes again. Withhold each `version.node` the inventory reads.
-  - Then say which gate stages it touches; expected: check, release suite, sanitizers over the collector and heads suites; not the journal and repair runs. The coordinator asks Manannan about its store.
+  - A sixth test for the changed id. Gate, agreed: check, release suite and the sanitizers again on the final commit; clang, docs and TSan once, there; the journal and repair runs stand. Waits on: the fifth form's two
+    results; Ilmarinen's and Louhi's answers on a changed id.
 
 **Second finding, RUN (venus, 0.8.5's code, 2fbf7ce7, 04:26Z):** the restored-node cases. `...IsNotTakenForOneItsPeersHold` failed as designed. The author-chain-broken case passed: the
   remedy works on 0.8.5's code. **But `...UnderTheSameNumberIsMerged`, expected to pass, failed too, and worse:** with as many commits after the restore as after the backup, the nodes
