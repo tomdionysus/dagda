@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 02:30Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 03:35Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -17,10 +17,8 @@ wrote, then the list of changes (`build/changes-085.md`, a draft) to the coordin
 the collector, repair's credit and retry wake-up, the shared author, the journals (read error, cuts, CONTROL frames). Anything else goes to the
 coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a trial merge with develop conflicts in CHANGELOG.md only.
 
-**Runs done, red on 0.8.4's code and then green (2026-12-11):** the collector (venus: 5 failed as designed, then 58 of 58); the shared author (venus:
-3 failed, then 181 passed, 23 skipped); the owed journal (venus: 3 of 13 failed, then 13 of 13); the retry wake-up (jupiter: red, then 110 of 110).
-**A commit frees a stuck holder** (jupiter, 7f992b32, 0.8.4's repair): stuck at 6 of 9 copies after 307 s (and 160 s at 16 MiB), one commit, 9 of 9
-after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
+**Runs done:** the collector, the shared author, the owed journal, the retry wake-up, the read errors, and the store 0.5.0 wrote (A to D). Counts and
+what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 **In progress:**
 1. **The wider repair case** (`StoreRepair.WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue`): its first runs count for nothing, the
@@ -35,23 +33,8 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
    owner is within the burst where two were not. Any node may make the commit, once the stuck node holds its head and has passed. If no copy has
    landed since the survey, the commit frees nothing. **0.7.0 with no provider is not reached:** only a provider's inventory starts the survey and
    the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
-2. **Read errors: done.** Red at f0e99023, 7 failed as designed, 282 passed; green at 6f886f8a, 289 passed; 21 fixture cases skipped in both.
-   Then, in the same script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
-3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`; started with `bash run.sh <case>`, steps in `steps.log`).
-   The product code probed is `release/0.8.5`'s; only `store_repair_test.cpp` differs.
-   - **A passed** (02:53Z, six steps): 0.5.0 wrote it, then 0.8.5, 0.5.0, 0.8.5 with a checkpoint, 0.5.0, 0.8.5. Every claim the same by object,
-     writer and count, `claims.log` not cut at any open, releases made by both, the zero-clock release read from a frame and from a checkpoint.
-     The condition for the tag is met; going back to 0.5.0 is shown for one node, an owner registered, heads off.
-   - **B passed:** on the shared author's store 0.8.2 loses the piece and 0.8.5 keeps it.
-   - **C: settled, no fault** (03:00Z, `c-rest.sh`, a lone node): 0.7.1 refuses a store while a CONTROL claim is owed, nothing changed, and opens it
-     once none is. A commit's claim on every node runs after the commit returns, so a stop straight after a commit leaves a debt, even on a node
-     alone, and the count still read 0 just before that stop. 0.8.5 pays it at the next open; after 0.8.5 has rested 0.7.1 opens and commits. The
-     notes tell the operator: stop the writes, both counts 0 for a minute, then stop the node.
-   - **D passed** (03:05Z, `d.sh`; 0.5.0 beside 0.8.5, two nodes, an owner each, heads off): each reads and holds what the other wrote, side by
-     side, after its own absence and after both collected; each collector removed the one unclaimed object. CONTROL 0.8.5 wrote while 0.5.0 was
-     away arrives by itself; what 0.5.0 wrote meanwhile does not (no such debt before 0.8.0), and 0.8.5 fetches it with `ensure_local`. Two tries
-     before it are void: Docker refused the host's network, then the case asked `Control::get`, a local read, for that object.
-     The gate record says D does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
+2. In the same script, after 1: the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
+3. The list of changes goes to the coordinator once 1 and 2 are read (`build/changes-085.md`; only their counts and the head are missing).
 4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
