@@ -60,8 +60,9 @@ jobs:
             clang-tidy doxygen  # clang-tidy for tidy; doxygen for docs
           curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
           apt-get update
-          # The pinned release exactly: apt would otherwise take the newest.
-          apt-get install -y --no-install-recommends "libdannan-dev=$DANNAN_PACKAGED"
+          # The pinned release exactly, the library with its headers: apt would otherwise take the
+          # newest library, and the headers need their own version of it.
+          apt-get install -y --no-install-recommends "libdannan-dev=$DANNAN_PACKAGED" "libdannan${DANNAN_PACKAGED%.*}=$DANNAN_PACKAGED"
 
       - uses: actions/checkout@v4
 
@@ -119,8 +120,9 @@ jobs:
             gnupg  # Codecov's uploader verifies its own signature
           curl -fsSLo /etc/apt/sources.list.d/tomcully.sources https://tomcully.com/apt/tomcully.sources
           apt-get update
-          # The pinned release exactly: apt would otherwise take the newest.
-          apt-get install -y --no-install-recommends "libdannan-dev=$DANNAN_PACKAGED"
+          # The pinned release exactly, the library with its headers: apt would otherwise take the
+          # newest library, and the headers need their own version of it.
+          apt-get install -y --no-install-recommends "libdannan-dev=$DANNAN_PACKAGED" "libdannan${DANNAN_PACKAGED%.*}=$DANNAN_PACKAGED"
 
       - uses: actions/checkout@v4
 
