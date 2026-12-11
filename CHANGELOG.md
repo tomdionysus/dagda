@@ -6,7 +6,8 @@ On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libda
 anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below, a
 disk read error taken for a torn tail, and a write the disk refused lose a copy or leave one missing. Take 0.8.5.
 
-0.8.4 was published for amd64 only, and has those faults. Anyone who took it should move to 0.8.5. On arm64 the version
+0.8.4 was published for amd64 only, and has those faults. Anyone on 0.8.4 for amd64: move to 0.8.5. Stop the node, and wait
+if its package is not there yet. On arm64 the version
 before this one is 0.8.2, which has them too, as the notes on each say.
 
 Fixed:
@@ -120,6 +121,15 @@ Known faults, not fixed here:
 - **Give every node of a cluster the same extent size.** A node refuses an object pushed to it that is longer than its
   own extent size, and repair tries that push again without end, which takes the link's credit from other copies.
 - **A lease's record never leaves the lease table**, as in 0.8.4 below.
+- **A release or a claim of a lease that missed its majority can end a lease another node holds.** It stays on the node that
+  made it and is offered again when the cluster heals. If another node has claimed the lease at the same epoch
+  meanwhile, the earlier time wins, so that node can lose a lease it was rightly granted while it still works under it.
+  The node that made such a release can also be answered `lost` when it asks again, though the lease is free. Found by reading, not by a test; nothing
+  in Dagda acts under a lease, the collector included. A host: check `standing()` before each action, and read
+  `docs/guide/leases.md`. Planned for 0.8.6.
+- **A head that is being read, or that a notice names, is not kept for the reader**, and a notice can arrive before the
+  current view has moved. Start again on a head that is not held, and read at the head the notice names
+  (`docs/guide/registers.md`). Planned for 0.8.6.
 - **While a register space is open on a node, what was claimed there under a node's own id is never freed**, deleted or
   not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
   such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.

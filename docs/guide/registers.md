@@ -185,6 +185,11 @@ load. `get_at`, `get_register_at` and `list_at` take the head to read at. They a
 that head held, whatever has been committed since, for as long as this node holds the head;
 a head it does not hold answers unfinished, saying so.
 
+A head that is read is not kept for the reader. Once the space has moved on, this node may let go of
+the head in the middle of a load that takes several pages, and the next page then answers
+unfinished because the head is not held. Drop what was loaded, take the head as it is now, and load the
+whole from there. Never go on at another head with the pages already read.
+
 @snippet registers.cpp moves
 
 ## Following changes
@@ -192,8 +197,14 @@ a head it does not hold answers unfinished, saying so.
 Once loaded at one head, a host follows the space from there. `Context::heads().watch()` on
 the space's id posts a notice (`heads::HeadMoved`, a `before` and an `after`) to the
 executor given, never inline, each time this node's committed head moves, by a commit here or
-one taken from a peer. The notices are posted in the order of the moves, each one's `before`
-the previous one's `after`, so they chain from the head the host loaded at.
+one taken from a peer. The notices form one chain: each one's `before` is the `after` of the one
+before it. Follow them by those names, not by arrival, since two moves made close together on two
+threads can be posted the other way round: a notice whose `before` is not the head the host stands
+at is early, and waits for the one it follows.
+
+Read at the head the notice names, its `after`, with `get_at`, `get_register_at`, `list_at` or
+`changed`. Do not read the current view for it, with `get`, `list` or a `local` read of the head: a notice can
+arrive before the current view has moved, and such a read then answers the older head.
 
 @snippet registers.cpp watch
 
@@ -202,7 +213,8 @@ whose registers differ between two heads this node holds, with both sides as hel
 tombstone is a register here; a side with nothing is none). It reads only where the two
 trees differ, so it costs the change, not the map. Applying it from the loaded head to a
 notice's `after` brings the host exactly up to that head, and the next notice goes on from
-there.
+there. Both heads must still be held. When either is not, the answer is unfinished: load the whole
+again at the `after` of the newest notice, as for a load cut short.
 
 @snippet registers.cpp changed
 
