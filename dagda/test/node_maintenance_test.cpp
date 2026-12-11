@@ -19,6 +19,8 @@
 #include <atomic>
 #include <chrono>
 #include <limits>
+#include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -27,11 +29,15 @@
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/heads/control_node_store.h"
+#include "dagda/heads/register_map.h"
 #include "dagda/heads/register_reachability.h"
+#include "dagda/heads/register_spaces.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/reachability.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/test/fixtures/stepped_time.h"
@@ -271,6 +277,79 @@ TEST(NodeMaintenance, TheRegisterSpacesAnswerWhatTheirHeadsName) {
   (void)commit_refs(a, space, "more", {});
   EXPECT_NE(provider.generation(), inventory.generation);
   EXPECT_EQ(provider.known_generation(), std::numeric_limits<uint64_t>::max());
+  a.stop();
+}
+
+// Another author's commit on `parent`, as a peer makes it: key `key` naming `refs`.
+heads::Record peer_commit(ClusterNode& node, const heads::SpaceId& space, const heads::SpaceView& parent, const heads::Record& record, const std::string& key,
+                          std::vector<store::ObjectId> refs) {
+  std::shared_ptr<const heads::RegisterMap> map;
+  for (auto& [id, held] : node.dagda_node().register_spaces().snapshot())
+    if (id == space) map = held;
+  if (!map) throw std::runtime_error("register space not open");
+  auto nodes = heads::ControlTreeNodeStore::for_commit(node.control(), node.store());
+  const auto author = dannan::identity::NodeId::random();
+  const auto fields = map->codec()->head_fields(parent.state);
+  const std::optional<heads::ExternalIdentity> identity;
+  const heads::TreePause pause;
+  const heads::MutationContext context{record, parent.state, fields, {author, 1}, identity, nodes, nodes, map->now(), pause, author};
+  auto mutation = map->mutation({heads::RegisterOp::put(key, bytes_of("v"), std::move(refs))}, std::make_shared<heads::RegisterWritten>())(parent.state);
+  mutation->edit(context);
+  mutation->stamp(context);
+  mutation->advance_clock(context);
+  mutation->apply(context);
+  return test::record_after(record, map->codec()->encode_full(mutation->state()));
+}
+
+// A head that comes to stand beside this node's own, at the same generation, names objects the
+// inventory taken before it does not: the stamp moves, so that inventory is used for nothing more,
+// and the next one names what both heads do. A later head of the same generation and either hash
+// order must do it, so it is tried until one of each has stood.
+TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces());
+  const auto mine = orphan(a, 60);
+  const auto space = open_registers(a, "test/gc-siblings");
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(opened, nullptr);
+  (void)commit_refs(a, space, "base", {});
+  const auto parent = opened->current();
+  ASSERT_TRUE(parent);
+  const auto held = opened->replica().accepted_heads();
+  ASSERT_EQ(held.size(), 1u);
+  (void)commit_refs(a, space, "mine", {mine});
+  const auto own = opened->replica().accepted_heads();
+  ASSERT_EQ(own.size(), 1u);
+
+  std::vector<store::ObjectId> expected{mine};
+  bool before = false;
+  bool after = false;
+  for (uint64_t n = 61; n < 93 && !(before && after); ++n) {
+    const auto theirs = orphan(a, n);
+    const auto record = peer_commit(a, space, *parent, held.front(), "theirs", {theirs});
+    ASSERT_EQ(record.generation, own.front().generation);
+    auto& seen = record.hash < own.front().hash ? before : after;
+    if (seen) continue;
+    seen = true;
+
+    const auto inventory = provider.inventory({});
+    ASSERT_TRUE(inventory.complete);
+    ASSERT_EQ(provider.known_generation(), inventory.generation);
+    EXPECT_EQ(sorted_ids(inventory.data), sorted_ids(expected));
+
+    ASSERT_TRUE(opened->replica().store_commit(record));
+    ASSERT_TRUE(opened->accept(heads::Acceptance{record.generation, record.hash, 1, {a.id()}}));
+    EXPECT_NE(provider.generation(), inventory.generation);
+    EXPECT_EQ(provider.known_generation(), std::numeric_limits<uint64_t>::max());
+    expected.push_back(theirs);
+    const auto next = provider.inventory({});
+    EXPECT_TRUE(next.complete);
+    EXPECT_EQ(sorted_ids(next.data), sorted_ids(expected));
+    EXPECT_EQ(provider.known_generation(), next.generation);
+  }
+  EXPECT_TRUE(before && after);
   a.stop();
 }
 
