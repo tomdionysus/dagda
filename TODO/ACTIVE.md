@@ -27,6 +27,8 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
      Rule 2 is `RegisterReachability::prove` with `RegisterMap::sole_author`: without them it is the fallback. Beyond the design: the writers the release's own walk reads are withheld too, at no extra read.
      **Its cost** (saturn, the slowest of four passes over one register space): 10,000 registers 14.1 to 16.6 ms, 100,000 registers 142 to 166 ms; the first pass after a start costs no more than the rest.
      All of it sent to the coordinator at 09:40Z, with the changed assertion. Next: its yes, then merge (no conflict) and the gate.
+     **The tree for the gate is ready** on the scratch branch `rel-085-mend` (ee8293ca, `build/wt-085`): `release/0.8.5` with the mend, its notes and a warning in restore.md about a changed node id; docs check
+     rc 0, syntax check clean but for what only CMake supplies. On the yes `release/0.8.5` moves to it; bundle on venus, `/root/gate-085/mend-gate.bundle`.
    - **The tests are written** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). **Run without the mend** (saturn, Clang Release, 14b39ffb, 06:19Z): 6 of 7 red, at claims and objects; `ALivePeersGarbageGoesOnceItWritesAgain` green, as meant. Sent to the
      coordinator with the replaced-node-id addition; asked for a yes to rules 1, 3, 4, 5 at once if rule 2 must wait for Ilmarinen. With the
      mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
@@ -55,10 +57,10 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. 0.5.0 ran on
    neptune, arm64, in the `dagda-probe:0.5.0` image with Dannan 0.12.4. No version is left to try.
 
-5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
-   (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
-   0.14.1. `check`, `docs` and `release` passed (release 07:43Z: 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody); `tidy` passed 08:41Z; `coverage` runs since (claim `ci` until 10:14Z). Not covered: the Codecov upload, the x86-64 jobs. To consider:
-   `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
+5. **The hosted CI jobs' commands all pass** (venus, 06:52-09:51Z, each in a fresh trixie container with the packaged libdannan-dev 0.14.1; `release/0.8.5` with `feature/ci-packages` and
+   `feature/ci-named-cases` on the scratch branch `ci-try` 777517d9): `check`, `docs`, `release`, `tidy`, `coverage`, all rc 0. 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's
+   fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody. Coverage 93.9% of lines (24156 of 25729), 96.2% of functions. Not covered: the Codecov upload, the x86-64 jobs.
+   Since then `feature/ci-packages` also names Dannan 0.14.1 for the sanitizer jobs (one default in `tools/ci.sh`; a shell syntax check only). Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
 6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
    `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
