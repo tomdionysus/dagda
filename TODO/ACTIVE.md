@@ -54,8 +54,6 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
 2. **Release:** docs check; LLMS.yaml check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages (`deb-run.sh` on a Pi, the `deb` workflow for amd64); `release.sh -n`; stage; report by `build/staging-085.md`,
    then `build/answers-after-083.md`. The report names the path, the sha256s of both architectures, the counts with the 3 and the 2, and that the step by hand after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5. At the tag
    check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch). Then the two answers owed (below).
-   - **Owed to Macha** (asked 12:50Z, no hurry, not for 0.8.5): can a CONTROL claim released while still owed to an absent peer be paid later, and can two nodes keep giving a swept object back to each other until the third returns?
-     Read `settle_control_owed` and the release path, answer, and mend in 0.8.6 if it can.
 3. **Then 0.8.6. Both designs are accepted (about 11:20Z), in this order:**
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
@@ -73,6 +71,10 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
 
    - **One test more** (Ilmarinen's question, answered by reading 12:34Z): three nodes in a row, the ends never connected; a commit at one end reaches the other though the push between the ends times out. The middle node carries it: its
      round to a direct peer is incomplete until that peer has the head, and is retried.
+
+   - **A released CONTROL object given back** (Macha's question, answered by reading 13:00Z; costs space and traffic, loses nothing): a release or a sweep does not drop the CONTROL debt, whose target counts absent nodes, so
+     `settle_control_owed` (distributed_store.cpp:2193-2291) fetches a swept object back from a peer and claims it again, a full grace starting over, until the absent node returns or Dannan forgets it. Offer debts the same. Test first:
+     three nodes, one away, an object released and swept on both others stays gone. The debt must end with the release or the sweep here, without dropping the debt of a commit whose object has not arrived yet.
 
 4. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
    `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
