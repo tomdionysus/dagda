@@ -2,7 +2,7 @@
 
 Draft, 2026-12-11, by reading (release/0.8.5). **The fifth form (`ANodeForgotten`) is red on 0.8.5's code and on 0.8.4's, in both variants**, so the mend goes into 0.8.5.
 
-## The design as sent (05:43Z; waits for the coordinator's yes). It replaces the rules below where they differ
+## The design as sent (05:43Z; accepted about 11:20Z, in 0.8.5). It replaces the rules below where they differ
 
 The head is the only proof; no history is read. In the collector's inventory pass (`RegisterReachability::inventory`):
 
@@ -125,10 +125,10 @@ node's own authors only: every peer's garbage stays until 0.8.6.
 
 Only a store 0.5.0 first wrote (later versions never write under the node's id), and only with a node gone, replaced or reset.
 
-- **Ilmarinen, the one most exposed, by reading.** `ilmarinend` opens the directory (registers) first
-  (`tools/ilmarinend.cpp:196`), then waits for the cluster's shard count and only then opens the repositories, which are tree
-  spaces (`:255-263`). At every start the register space is open and the others are not, for as long as that takes. It has no
-  provider. 0.5.0 was pinned 2026-11-29; whether the live store dates from then, and whether a node has left: asked.
+- **Ilmarinen: not exposed** (first called the most exposed, put right 2026-12-11). Its records, read by the coordinator: the live store was first written
+  on 2026-12-02 by a build against fc97bdc (0.5.1 and 19 commits), and by 0.7.0 from 2026-12-06. fc97bdc takes a random author wherever there is no author
+  record, the node id kept among the past ones (read in its `heads/replica.cpp`), so no space of that store wrote under a node id and a changed id cannot
+  matter there. Its start would otherwise be the open door: it opens the register space first and the tree spaces only after the shard count.
 - Macha: stores since 2026-12-02 on 0.5.0, tree spaces and its own provider, no register space beside them before 0.8.6.
 - Manannan: on 0.5.0 at first, register spaces only, opened one after the other, so the same window. First version of the live
   store to confirm. Louhi has not answered; its one space is registers.

@@ -1,6 +1,6 @@
 # A restored node loses acknowledged writes: the guard for 0.8.6
 
-Draft, 2026-12-11, sent to the coordinator 07:13Z. No product code. Red on 0.8.5's code (2fbf7ce7) and on 0.7.0 (87eec176), two nodes and a tree space that merges by the clock: 3 commits lost and 1 since, the
+Sent 2026-12-11 07:13Z, **accepted about 11:20Z** (A, B, C, D and the state-directory mark; conditions in `ACTIVE.md`). No product code yet. Red on 0.8.5's code (2fbf7ce7) and on 0.7.0 (87eec176), two nodes and a tree space that merges by the clock: 3 commits lost and 1 since, the
 acknowledged write is gone on both nodes; 1 and 1, both sides' writes are; with `author-chain-broken` nothing is lost, on either version. 0.8.2 (499f391f) is the same.
 Twelve cases on 0.8.5's code (2e5e71a2): more since than lost, the writes between copy and restore go on both nodes, in register spaces too; as many, a register space keeps all. This goes to the coordinator before anything is built. The order and its conditions: `ACTIVE.md`, "Two findings".
 
