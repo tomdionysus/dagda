@@ -137,13 +137,13 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 **C, the peer's answer (by reading).** `accept_commit` answers no when the clocks alone put the offered head behind one held; the frame stays a yes or no. The repair round then counts that peer as not holding
 the head (`Exchange::repair_round`) and reads the peer's head at its next round, where it finds its own behind that one or merges the two, so the no does not last.
 
-## The shape of A and B (decided 2026-12-11, not written yet)
+## The shape of A and B (decided 2026-12-11, written on `feature/restore-guard`)
 
 - **One component, `heads/own_files.{h,cpp}`,** used by each space's replica directory and by the node's own state directory. Handed in: `(path) -> optional<{inode, birth}>`, `statx` at the root.
 - **`own.meta`,** sealed under the node-local key with its own magic: inode, birth time, and the wall time it was made. Made at the open of every replica, by a temporary file whose identity is read before it is
   written and renamed. Not written again while the author stands.
 - **`restored.meta`,** the marks: id, when, found by copy or by peer, the old author, the new one, and the identity held by the file that was found to be a copy. **The new author is chosen in the mark,** so
-  a crash after it is finished by the next open: same identity held and the author already the mark's new one means that step is done. Cleared by id; bounded at 64, the oldest dropped with a warning.
+  a crash after it loses nothing. As built, a stop after the mark and before `own.meta` is written again is found at the next open as a second copy: a second mark and one more author, no commit lost. Cleared by id; bounded at 64, the oldest dropped with a warning.
 - **At the open:** no birth time, cannot tell; no file, write it and keep the author (a space just made is this node's own, a store from before 0.8.6 cannot tell for this run); a file that disagrees, the mark, the
   author record, the file, in that order. No author record: only the mark. An author record that cannot be read is left for the first mutation to report.
 - **B in `Replica::accept_commit`,** under its lock: a head whose clock shows this node's author above what it ever reserved makes the mark and the new author at once and posts the event.
