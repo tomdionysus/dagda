@@ -615,10 +615,10 @@ bool Space::hold_introduced(const Hash256& hash) const {
   }
 }
 
-bool Space::accept(const Acceptance& acceptance) {
+bool Space::accept(const Acceptance& acceptance, bool* behind_by_clock) {
   const auto before = _replica->committed_identity();
   bool heads_changed = false;
-  if (!_replica->accept_commit(acceptance, &heads_changed)) return false;
+  if (!_replica->accept_commit(acceptance, &heads_changed, behind_by_clock)) return false;
   const auto after = _replica->committed();
   if (heads_changed && after.hash != before.hash && _services.seed) _services.seed->remember(_services.space, after);
   if (_services.accepted) _services.accepted(acceptance, heads_changed, after);

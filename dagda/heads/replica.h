@@ -213,7 +213,9 @@ class Replica {
   // Accepts a stored commit under a certificate, and moves the heads as it says.
   // `heads_changed` is decided under the lock, so announce from it rather than by
   // comparing copies. A held head under a certificate adding nothing costs a lookup.
-  bool accept_commit(const Acceptance& acceptance, bool* heads_changed = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  // `behind_by_clock`: the head offered was let go because a held head's clock covers its, and no held head's history
+  // reaches it. True is still returned, but this replica cannot say it holds that commit.
+  bool accept_commit(const Acceptance& acceptance, bool* heads_changed = nullptr, bool* behind_by_clock = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
 
   std::vector<Acceptance> accepted_head_certificates() const DANNAN_EXCLUDES(_mutex);
   // A head that cannot be reconstructed is excluded for its cooldown, not thrown.

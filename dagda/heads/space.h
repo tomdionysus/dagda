@@ -494,8 +494,9 @@ class Space {
   const SpaceSpec& spec() const noexcept { return _spec; }
   /// Takes a certificate for a commit this node stores, moving the seed and telling the
   /// exchange what moved: what a peer's acceptance and this node's own go through. False
-  /// when the replica would not hold it. Waits as Replica::accept_commit does.
-  bool accept(const Acceptance& acceptance);
+  /// when the replica would not hold it. `behind_by_clock` says the commit was let go on the
+  /// clocks alone, so this node does not vouch for it. Waits as Replica::accept_commit does.
+  bool accept(const Acceptance& acceptance, bool* behind_by_clock = nullptr);
 
   /// The newest decoded view this node holds, or nothing before the first. current_waits.
   std::optional<SpaceView> current() const DANNAN_EXCLUDES(_view_mutex);

@@ -1735,9 +1735,10 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
   return true;
 }
 
-bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
+bool Replica::accept_commit(const Acceptance& input, bool* heads_changed, bool* behind_by_clock) {
   const RevisionBump bump(_heads_revision);
   if (heads_changed) *heads_changed = false;
+  if (behind_by_clock) *behind_by_clock = false;
   Acceptance value = input;
   std::sort(value.replicas.begin(), value.replicas.end());
   value.replicas.erase(std::unique(value.replicas.begin(), value.replicas.end()), value.replicas.end());
@@ -1774,14 +1775,15 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
 
     bool changed = false;
     // An accepted ancestor is not a head: remove it if already present.
-    bool incoming_is_ancestor = false;
+    auto incoming = Behind::no;
     for (const auto& [head, _] : _accepted_heads) {
-      if (head != value.hash && accepted_head_is_ancestor_locked(value.hash, head) != Behind::no) {
-        incoming_is_ancestor = true;
-        break;
-      }
+      if (head == value.hash) continue;
+      const auto behind = accepted_head_is_ancestor_locked(value.hash, head);
+      if (behind != Behind::no) incoming = behind;
+      if (behind == Behind::by_history) break;
     }
-    if (incoming_is_ancestor) {
+    if (incoming != Behind::no) {
+      if (behind_by_clock) *behind_by_clock = incoming == Behind::by_clock;
       if (_accepted_heads.erase(value.hash) != 0) {
         if (heads_changed) *heads_changed = true;
         persist_heads_locked();
