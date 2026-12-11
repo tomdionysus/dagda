@@ -30,10 +30,12 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
    landed since the survey, the commit frees nothing. **0.7.0 with no provider is not reached:** only a provider's inventory starts the survey and
    the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
 2. In the same script, after 1: the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
-3. The list of changes goes to the coordinator once 1 and 2 are read (`build/changes-085.md`; only their counts are missing). The head is c9a982fa unless a
+3. The list of changes goes to the coordinator once 1 and 2 are read (`build/changes-085.md`; only their counts are missing). The head is 494e3d1b unless a
    run changes something; `build/gate-085/dagda.bundle` holds it as branch `gate-085`, ready to copy to the gate's Pi.
 4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
+   In the gate, count by hand that the permission step ran 3 cases and TSan's second run 2: `tools/ci.sh` names them in a filter, and a renamed case would pass
+   as nothing run. To be made a failure in the script after 0.8.5.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
    four cases owe no red run, since 0.8.4 lacks what they call: the three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`.
 
