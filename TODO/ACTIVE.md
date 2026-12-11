@@ -222,12 +222,12 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
-   **State (the branch's tip 5eeda728, pushed; its first build is running on venus since 10:06Z, results in `/root/lease-run/out-first/`):** the fold, the commit rules, the codec, the tests (the two through the
+   **State (the branch's tip 50da7130, pushed; its first build, of c2e4a491, is running on venus since 10:06Z, results in `/root/lease-run/out-first/`):** the fold, the commit rules, the codec, the tests (the two through the
    contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
    on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
-   **Next:** read that run; then each rule taken out once and seen to fail (`build/lease-broken.py`, 17 cases, to `/root/lease-run/`; needs the first build's tree);
-   a test that a claim refused by peers and lost leaves nothing in `unconfirmed`; then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
+   **Next:** read that run; then each rule taken out once and seen to fail (`lease-broken.py`, 18 cases, in `/root/lease-run/` on venus; needs the
+   first build's tree, brought to the tip by `build/lease.bundle`, made again first: the tip adds `LeaseHeads.AnUnconfirmedClaimThatIsLostIsForgotten`, syntax checked only); then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
    DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
