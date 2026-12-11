@@ -5186,5 +5186,28 @@ TEST(StoreRepair, AReplacedNodeGetsBackTheDataAnInventoryNames) {
   }
 }
 
+// With an owner that names what it keeps, a claim alone is no reason for a copy: an object
+// the owner let go waits for its release, and a node that has none of it is sent none.
+// One of the two unnamed objects here is still claimed, one was never claimed.
+TEST(StoreRepair, AReplacedNodeIsNotSentWhatTheOwnerLetGo) {
+  for (const auto what : {Replaced::disk, Replaced::store}) {
+    SCOPED_TRACE(what == Replaced::disk ? "its DATA disk" : "its whole store");
+    ReplacedNode nodes;
+    ASSERT_NO_FATAL_FAILURE(nodes.fill());
+    ASSERT_NO_FATAL_FAILURE(nodes.replace(what));
+    std::vector<ObjectId> named{nodes.data[1], nodes.data[3]};
+    std::sort(named.begin(), named.end());
+    auto provider = referring_to(named);
+    for (auto& node : nodes.cluster.nodes()) node->publish_inventory(provider);
+    auto& c = nodes.cluster[2];
+    ASSERT_TRUE(nodes.passes_until([&] { return c.data().has(nodes.data[1]) && c.data().has(nodes.data[3]); }));
+    // What is named is there, so repair has had its turns; a few more for whatever comes after it.
+    for (int pass = 0; pass < 5; ++pass)
+      for (auto& node : nodes.cluster.nodes()) (void)node->run_maintenance_once();
+    EXPECT_FALSE(c.data().has(nodes.data[0])) << "claimed, and named by nobody";
+    EXPECT_FALSE(c.data().has(nodes.data[2])) << "neither claimed nor named";
+  }
+}
+
 }  // namespace
 }  // namespace dagda::store
