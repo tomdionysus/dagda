@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 14:25Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 14:50Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -25,9 +25,9 @@ the coordinator gets that list.
      call (three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a
      build, so this gate first proves the collector's and the shared author's mends together: name both suites with their counts). D does not cover a roll with heads on. C tried 0.7.1, not 0.7.0, which the live forge runs.
      The crash case's first three forms prove lines 255-256, not 257; the fourth proves 257 (lines before the mend). No process was killed and no power cut.
-   - **Text still to go into 0.8.5** (text only; each file goes on the list of files that differ): `registers.md`, start again from a new head when a head is not held, and read at the head a notice names; `leases.md`, beside
-     the lease call, two nodes that reach each other only through a third can both be granted a free lease at one epoch when the third is away longer than about 30 s; the notes on 0.8.4: "on 0.8.4 for amd64, move to 0.8.5; stop the
-     node and wait if its package is not there yet", nothing about going back to 0.8.2; the upgrade text on a full state disk, where a running node's mend is tested now and not only read.
+   - **The text is in** (590eb56d on `release/0.8.5`, local): reading at a named head and following notices, two nodes behind a third, the lease release fault and the head faults as known faults, the word on 0.8.4 for amd64. It differs from
+     the gated a6081514 in CHANGELOG.md, LLMS.yaml, docs/guide/leases.md and docs/guide/registers.md only. Docs check and LLMS.yaml check pass on the Mac; the gate's docs step runs on 590eb56d, not on a6081514.
+   - A place for docs and TSan is asked for in the queue (`tsan085`, any machine, 2 cores).
 2. **Release.** Order for amd64 (the coordinator): the tag, the arm64 packages staged, the hosted x86-64 job runs the whole suite on the tagged commit and every failure is read (it stands in for `-fsigned-char`), only then the
    amd64 packages are built and their sha256s sent. Only Dannan's own amd64 packages wait for its mend. Both packages of Dannan are pinned at 0.14.1 in `deb.yml` and `gate-085/deb-in-trixie.sh`; check on the built debs that they
    admit `libdannan0.14` 0.14.2. The steps: docs check; LLMS.yaml check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages (`deb-run.sh` on a Pi, the `deb` workflow for amd64); `release.sh -n`; stage; report by `build/staging-085.md`,
@@ -73,9 +73,14 @@ the coordinator gets that list.
    - **A release of a lease that missed its majority can end another node's live claim** (Aonbharr's finding, confirmed by reading 0.8.5; no test yet). H releases at epoch + 1 without a majority; the commit stays in H's head and is
      offered at the heal; N has claimed that epoch meanwhile, a little later, and `beats()` (lease.cpp:12) lets the earlier time win. The same for a claim that missed its majority against one that has it. Ilmarinen's case is the
      likelier: a run at B or C that ends while A is away. Nothing in Dagda acts under a lease, the collector included, so it does not hold 0.8.5. **Beside it:** after such a release the node's own `read` answers nothing, and its
-     next `acquire` proposes epoch 1 and is `lost` each time, until another holder is recorded or the node restarts (head_records.cpp:71-125). Proposed for 0.8.6, in one design note with Louhi's two: no change of the merge, since
+     next `acquire` proposes epoch 1 and is `lost` each time, until another holder is recorded or the node restarts (head_records.cpp:71-125). **Accepted for 0.8.6** (the coordinator, 14:45Z), in one design note with Louhi's two: no change of the merge, since
      old and new nodes would then fold one pair into two different heads; a release is written with the greatest time, so any claim of that epoch beats it in every version. Check first who reads `since_unix_ms` (the removal
      mark in `standing_lease` compares with it). Claim against claim waits for the lease records. Forced tests, red first: release without a majority, claim across, heal, the claim stands; release so, then acquire at the same node.
+     **The note must answer five points:** (1) the readers of the time field in 0.7.0 to 0.8.5 too: anything that refuses a time far ahead, takes an age from it, carries it into a clock or overflows on it; (2) a claim that missed its
+     majority will then always beat a proper release of that epoch: who ends it, when its node was told it got nothing, and what that node does on finding its own name in the record (a third forced test); (3) the next acquire starts
+     from the highest epoch the node has seen, never from 1, and whether a claim or a renewal that missed its majority meets the same dead end (by reading, the claim's path is sound); (4) what a release answered as done by a majority
+     of the active nodes tells its caller, that it is not a majority of the members included; (5) what `standing()` promises: it reads this node's own record and asks nobody. It says plainly that claim against claim waits for the
+     lease records. Lir, Ath and Louhi use no lease in code (the coordinator searched); Manannan is asked about its coordinator.
    - **Guide and LLMS.yaml on registers** (the coordinator, for Manannan): a value made from an earlier read is written with `RegisterExpect` for the version read, or absent; on a conflict the whole decision is made again from a new
      read; the condition does not cover two nodes committing at once, until G3. A removed and remade register never shows an old version: `next_stamp` is above the highest stamp the head has carried (told Manannan; no test yet).
 
