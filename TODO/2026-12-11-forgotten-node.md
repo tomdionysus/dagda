@@ -7,6 +7,7 @@ Draft, 2026-12-11, by reading (release/0.8.5). **The fifth form (`ANodeForgotten
 The head is the only proof; no history is read. In the collector's inventory pass (`RegisterReachability::inventory`):
 
 1. **Own authors** are read from `author.meta` by a new read that creates nothing (`author_ids` makes a record when there is none): the current one if `past` is not empty, and the past ones but the last.
+   The same read answers the node id among them (the last, or the current one when `past` is empty), and it goes into `_known_nodes`: after a changed id this node's own last commit is a false proof by rule 2.
 2. **Proof:** a usable head with no second parent, its parent held and read, exactly one clock entry raised, its `lamport` above the parent's, and every register in its tree with that stamp (at least one) written by a node other
    than the author. The author goes into a set in memory that only grows.
 3. **Disproof wins:** every writer any register read names goes into `_known_nodes`, which line 257 withholds.
