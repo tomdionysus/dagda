@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 02:20Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 02:40Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -70,9 +70,12 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
   more, from repair's window and from reads of a peer); stuck, only such reads move it. A restart assumes 32 MiB/s again, a bank of 160 MiB, so
   about that much or twice it moves before the first sample closes it again. Seen in 0.7.0 under `dagda.repair.*`: `gate.credit` rises,
   `last_credit_bytes` stands at the bank, `bytes` and `copies_*` stand still, `estimated_network_bps` below the bound.
-  Still to read: why the three-node case ends at 6 of 9 although owners could pull (`store_repair_test.cpp:643-790`, `unavailable`, the offer's
-  promise); the owed-copies drain in 0.7.0 (its own loop, it seems not on repair's credit); Ilmarinen's refill path and whether its peers answer
-  carries these figures; the pool's bound by default. `build/wt-070` is the 0.7.0 source.
+  **Answered to the coordinator (2026-12-11), all five points.** Why 6 of 9: the others do pull the object, but the blocked holder never sees it. It
+  surveys again only when the set of peers changes, a peer's used space shrinks, it loses something, or its inventory is rebuilt
+  (`availability.cpp:135-174` in 0.7.0, the same rule in 0.5.0 and 0.8.2); a peer that gains copies is not enough. So an idle cluster stays stuck, and
+  a commit of new references or a restart frees it (read, not run). Owed copies and `ensure_local` (Ilmarinen's refill) use no repair credit.
+  Proposed for 0.8.6: that stale view (after the credit fix it costs a declined offer, no stall). The retry test is red without its fix
+  (2026-12-11, jupiter); the green run is next. These figures go into 0.8.5's notes.
 - 0.8.6: at a cut, a later frame that decrypts proves damage in the middle, so refuse. **To settle first, design to the coordinator before
   building:** after a power cut a later unsynced frame can be on the disk and an earlier one not; that is an ordinary crash and must open. Show
   where the journal syncs, and refuse only for damage before something that was synced.
