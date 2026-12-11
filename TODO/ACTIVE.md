@@ -47,7 +47,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
    (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
-   0.14.1. `check` and `docs` passed; `release` runs since 06:56Z; `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
+   0.14.1. `check`, `docs` and `release` passed (release 07:43Z: 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody); `tidy` and `coverage` run since 07:44Z (claim `ci` until 10:14Z); `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
 6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, 9d1d2170; results and rule in `2026-12-11-repair-unnamed.md`):
