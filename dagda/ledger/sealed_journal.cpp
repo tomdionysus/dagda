@@ -35,12 +35,20 @@ void write_all(int fd, std::span<const uint8_t> bytes) {
   }
 }
 
+// The device failed a read. Never a tear: what it failed to give may be whole frames.
+class ReadFailed : public std::runtime_error {
+ public:
+  using std::runtime_error::runtime_error;
+};
+
+// False at the end of the file. Throws ReadFailed if the device fails.
 bool pread_all(const JournalRead& read, int fd, std::span<uint8_t> bytes, uint64_t offset) {
   size_t done = 0;
   while (done < bytes.size()) {
     const auto n = read(fd, bytes.subspan(done), offset + done);
     if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) return false;
+    if (n < 0) throw ReadFailed("read at offset " + std::to_string(offset + done) + " failed: " + std::strerror(errno));
+    if (n == 0) return false;
     done += static_cast<size_t>(n);
   }
   return true;
@@ -143,35 +151,59 @@ size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>
   }
   const auto file_size = static_cast<uint64_t>(st.st_size);
   uint64_t offset = 0;
-  uint64_t durable = 0;
-  while (offset + 4 <= file_size) {
-    std::array<uint8_t, 4> length_bytes{};
-    if (!pread_all(_read, fd, length_bytes, offset)) break;
-    const uint32_t length = read_be32(length_bytes.data());
-    if (length > max_read_frame) break;
-    const uint64_t frame_size = frame_header + static_cast<uint64_t>(length);
-    if (offset > std::numeric_limits<uint64_t>::max() - frame_size || offset + frame_size > file_size) break;
-    std::array<uint8_t, 12> nonce{};
-    std::array<uint8_t, 16> tag{};
-    Bytes ciphertext(length);
-    if (!pread_all(_read, fd, nonce, offset + 4) || !pread_all(_read, fd, tag, offset + 16) || !pread_all(_read, fd, ciphertext, offset + 32)) break;
+  // Why the frames end before the file does.
+  std::string cut;
+  while (offset < file_size) {
+    if (offset + 4 > file_size) {
+      cut = "the file ends inside a frame's length";
+      break;
+    }
+    uint64_t frame_size = 0;
     try {
+      std::array<uint8_t, 4> length_bytes{};
+      if (!pread_all(_read, fd, length_bytes, offset)) {
+        cut = "the file ends inside a frame's length";
+        break;
+      }
+      const uint32_t length = read_be32(length_bytes.data());
+      if (length > max_read_frame) {
+        cut = "a frame's length of " + std::to_string(length) + " bytes is past the limit of " + std::to_string(max_read_frame);
+        break;
+      }
+      frame_size = frame_header + static_cast<uint64_t>(length);
+      if (frame_size > file_size - offset) {
+        cut = "a frame of " + std::to_string(frame_size) + " bytes runs past the end of the file";
+        break;
+      }
+      std::array<uint8_t, 12> nonce{};
+      std::array<uint8_t, 16> tag{};
+      Bytes ciphertext(length);
+      if (!pread_all(_read, fd, nonce, offset + 4) || !pread_all(_read, fd, tag, offset + 16) || !pread_all(_read, fd, ciphertext, offset + 32)) {
+        cut = "the file ends inside a frame";
+        break;
+      }
       apply(dannan::identity::aes_gcm_open(_key->bytes(), nonce, tag, ciphertext, _aad));
+    } catch (const ReadFailed& error) {
+      // This file's, or one `apply` reads: a trie's nodes.
+      ::close(fd);
+      throw std::runtime_error(std::string(what) + " " + _path.string() + " cannot be replayed past offset " + std::to_string(offset) + ": " + error.what() +
+                               "; nothing was changed");
     } catch (const Refused& error) {
       // Authenticated, so not a tear: what follows it may be claims, and is kept.
       ::close(fd);
       throw Refused(std::string(what) + " " + _path.string() + " holds a frame at offset " + std::to_string(offset) +
                     " this version cannot read: " + error.what() + "; nothing was changed");
     } catch (const std::exception& error) {
-      _logger.warn(std::string(what) + " recovered path=" + _path.string() + " offset=" + std::to_string(offset) + " reason=" + error.what());
+      cut = error.what();
       break;
     }
     offset += frame_size;
-    durable = offset;
     ++_frames;
   }
-  if (durable != file_size) {
-    if (::ftruncate(fd, static_cast<off_t>(durable)) != 0) {
+  if (offset != file_size) {
+    _logger.warn(std::string(what) + " recovered path=" + _path.string() + " offset=" + std::to_string(offset) +
+                 " dropped_bytes=" + std::to_string(file_size - offset) + " reason=" + cut);
+    if (::ftruncate(fd, static_cast<off_t>(offset)) != 0) {
       const auto error = errno;
       ::close(fd);
       throw std::runtime_error("cannot truncate " + std::string(what) + ": " + std::strerror(error));
@@ -184,7 +216,7 @@ size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>
     }
   }
   if (::close(fd) != 0) throw std::runtime_error("cannot close " + std::string(what));
-  _bytes = durable;
+  _bytes = offset;
   return _frames;
 }
 
@@ -246,7 +278,13 @@ bool SealedJournal::holds_only_a_torn_frame(const std::filesystem::path& path, u
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) throw std::runtime_error("cannot open journal " + path.string() + ": " + std::strerror(errno));
   std::array<uint8_t, 4> length_bytes{};
-  const bool read = pread_all(read_journal_file, fd, length_bytes, 0);
+  bool read = false;
+  try {
+    read = pread_all(read_journal_file, fd, length_bytes, 0);
+  } catch (const ReadFailed& error) {
+    ::close(fd);
+    throw std::runtime_error("cannot read journal " + path.string() + ": " + error.what());
+  }
   ::close(fd);
   if (!read) throw std::runtime_error("cannot read journal " + path.string());
   const uint32_t length = read_be32(length_bytes.data());
@@ -272,6 +310,8 @@ SealedJournal::Rekeyed SealedJournal::rekey(const std::filesystem::path& path, c
       Bytes plain;
       try {
         plain = read_frame(fd, from, aad, max_read_frame, size, offset, read);
+      } catch (const ReadFailed&) {
+        throw;
       } catch (const std::exception& error) {
         if (offset == 0) throw std::runtime_error("journal " + path.string() + " does not open under the key it is said to be sealed with: " + error.what());
         break;
@@ -281,6 +321,10 @@ SealedJournal::Rekeyed SealedJournal::rekey(const std::filesystem::path& path, c
       offset += frame_header + length;
       ++out.frames;
     }
+  } catch (const ReadFailed& error) {
+    ::close(fd);
+    throw std::runtime_error("journal " + path.string() + " cannot be rekeyed past offset " + std::to_string(offset) + ": " + error.what() +
+                             "; nothing was changed");
   } catch (...) {
     ::close(fd);
     throw;
@@ -315,6 +359,8 @@ SealedJournal::ReadOnlyScan SealedJournal::read_only(const std::filesystem::path
       if (length > max_read_frame || offset + frame_header + length > size) break;
       try {
         visit(read_frame(fd, key, aad, max_read_frame, size, offset));
+      } catch (const ReadFailed&) {
+        throw;
       } catch (const std::exception&) {
         out.stopped_at_a_whole_frame = true;
         break;
@@ -322,6 +368,9 @@ SealedJournal::ReadOnlyScan SealedJournal::read_only(const std::filesystem::path
       offset += frame_header + length;
       ++out.frames;
     }
+  } catch (const ReadFailed& error) {
+    ::close(fd);
+    throw std::runtime_error("cannot read journal " + path.string() + ": " + error.what());
   } catch (...) {
     ::close(fd);
     throw;
