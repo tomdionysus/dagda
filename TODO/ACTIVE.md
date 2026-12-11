@@ -134,23 +134,14 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   and a retry's delays are 1, 2, 4 s. Next: on failure print which copy is missing, each node's `repair().gates()`, `repair_diagnostics()` and
   trace (`store.repair_trace`); give the store the same stepped clock; run on a Pi. If (1) stands: its own small test first (a promised pull whose
   sender never sends, nothing else happening), then pending retries keep the pass from settling, or repair wakes when the first is due.**
-- **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on 0.8.4's branch; syntax by `bash ../syntax-collect.sh <file>`).
-  Both faults need an object past the grace whose claim has not arrived. Settled design:
-  - *Two standing heads, the cause.* `RegisterReachability`'s stamp covers every usable head's generation and hash (one helper for `generation()` and
-    `inventory()`, the heads `inventory()` read, not read again) beside the view's generation and revision. It needs `Space::usable_head_identities()`:
-    `usable_heads()`'s set-aside rule without copying records. `inventory()` refers every usable head that is not the view, also when there is only one.
-    `contract/reachability.h` and the guide say an owner's generation must move when its set of heads does; `test::NeutralSpaceProvider` breaks that rule.
-  - *A sweep already running.* `StoragePool::gc_step` takes a `superseded` predicate, asked after `claim_locks().deletion` and before the remove;
-    `control_gc_step` takes the inventory's generation and asks BEFORE `within_control_epoch`, as an owner may hold its epoch lock there and a second
-    call would deadlock. `superseded` is `known_generation()` past the inventory's. Then the sweep ends, deferred, and the sightings stay.
-  - Tests, red first: `ledger_collector_test.cpp` (`GcBed`: `known` moves after the first of two deletes, DATA through `should_yield`, CONTROL through
-    `before_hold`); `node_maintenance_test.cpp` beside `WithNoOwnerTheRegisterSpacesFeedTheCollector`, a sibling register head made as
-    `heads_register_map_test.cpp`'s `Bench::commit` does and stood as `heads_reconcile_test.cpp`'s `stand()` does, naming an object past the grace with
-    no claim here; the same for a merge's head; then a peer's collector in a cluster.
-  - State: the two sweep tests are written (c9862f8c, local, syntax checked, not run); no product code yet. Also found: an accepted head this node
-    cannot read is left out of `usable_heads()`, so today's inventory calls itself complete without it. Fix with the rest: an identity with no
-    head read makes the inventory incomplete. A superseded slice sets `deferred`, leaves `complete` and `yielded` false (`node.cpp:832`).
-  - Measure the inventories built over a run of sibling heads, before and after, and tell the coordinator before settling if a head costs a full one.
+- **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on the 0.8.4 tag, local). Both faults need an object past the grace whose
+  claim has not arrived. Written: the register spaces' stamp covers every usable head (a head this node cannot read makes the inventory incomplete),
+  and both sweeps ask whether the inventory is superseded before each delete, the CONTROL one outside the owner's epoch, and end deferred.
+  - Tests: `LedgerCollector.AHeadArrivingDuring...` (two), `NodeMaintenance.ASecondHeadAtTheSameGenerationMovesTheRegisterStamp`,
+    `AHeadDuringANodesSweep.KeepsWhatTheHeadNames` (child and sibling; the head is stood once the DATA gate has opened, with no claim made).
+  - Running (2026-12-11): red then green on venus, `/root/collect/out` (`collect-run.sh`), with a scratch measurement (`MEASURE` lines, branches
+    `collect-measure` and `collect-red-measure`, never merged): the stamp's cost with 1, 16 and 64 spaces, and the inventories built over 20
+    concurrent commits. The figures go to the coordinator before the design is settled. Then the guide's wording on an owner's generation.
   - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
 - **To ask the maintainer:** sign and upload 0.8.4; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
 - Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
@@ -412,7 +403,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
     and waits. An ordinary commit changes the inventory, so a cluster being written to gets past it by steps: slow when busy, stuck when idle.
     **On the fix (8622b18a, jupiter, release) all five pass, and `StoreRepair.*` with them: 96 passed, 1 skipped (a permission case, root).**
     Added since, 4374009f: the three nodes at 16 MiB extents over 3 MiB/s (Ilmarinen's links), run on the fix and the old code on jupiter:
-    `/root/gate-084/credit-live-{green,red}`. **It fails on the fix (8 of 9); see 0.8.5 under "Resume here".** The coordinator is not told yet.
+    `/root/gate-084/credit-live-{green,red}`. **It fails on the fix (8 of 9); see 0.8.5 under "Resume here".**
     It starts where size x lacking owners passes the bank: the larger of an extent and five seconds of the link, under `max_window_bytes` and the
     buffer pool less four extents. Two lacking owners and 16 MiB: below 6.4 MiB/s, or any speed with a pool under 96 MiB.
     A new object's first spread does not go this way: prompt replication sends the second copy, and from 0.6.0 the owed-copies thread the rest.
