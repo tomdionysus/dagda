@@ -21,11 +21,14 @@ jupiter (`/root/deb084`). Then: `release.sh -n`, stage, sha256s to the coordinat
    passes and 1 rebuild both ways; reading the generation 1.9 and 1.4 us for 1 space, 47.0 and 46.8 us for 64.
 3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check, the
    shared author, the owed-copies journal. Scope closed. Repair's runs are on jupiter behind the packages (`/root/gate-084/credit-*`).
-   Lir's figures on truncation must explain its failures before the tag. The coordinator gets the full list of changes when the
+   The journal's mend is on `feature/owed-journal` (local, `build/wt-journal`: tests, then the mend), queued on venus behind the author's
+   runs (`/root/collect/journal`). Notes and the corrected downgrade advice are in `release/0.8.5`; still to write there: how a host
+   finds a wrong release, whether anything claims such an object again, repair's figures. The coordinator gets the full list of changes when the
    head is fixed, then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes into LLMS.yaml, and
    the faults in the last section into its known faults. Then the 0.5.0 to 0.8.2 reading for Macha (last section).
 4. **0.8.6: repair of what nothing names**, DATA and CONTROL (last section). The survey's cost goes to the coordinator before
    the fix is built.
+   Also in 0.8.6: the truncation bound for a node never idle, and the way out for claims under a node's id (last section).
 5. DurableStore with `feature/clock-growth`, its own release on Dannan 0.14.x (Mimir's live nodes hold every key in memory and
    Dannan 0.15.0 restarts all three at once). Ath's lone-node read ships with it, or alone if it is held up.
 6. Lease records, head clock and author rule, in one change of stored form; Manannan's pair; 0.9.0.
@@ -667,12 +670,9 @@ opened by 0.7.0's own code, seen to refuse, then to open. Correct the advice: `d
 says so, 0.8.4's notes, `build/answers-after-083.md`. Until then, by hand and untested: no writers, both owed counts 0, stop the node, move
 the journal aside. Ilmarinen 0.1.1's rollback rests on it.
 
-**Lir: history not truncated in `ClientIds.ATakeoverInAChangeNoLongerHeldEndsTheFirst` (1d9ab558: 5 of 15 fail; 0.8.2: 10 of 10 pass).** By
-reading: `Replica::compact_history_if_safe` is unchanged and looks at no debt. It needs 256 records or 64 MiB, one accepted head that is the
-committed one, no pending history, and a maintenance pass that is neither busy nor held. What changed: convergence left the maintenance thread
-(`node.cpp:1089`), so truncation no longer follows a round on the same thread. Cause not known; Lir prints node 0's `dagda.heads.<space>.`
-`history_records`, `generation` and `dagda.maintenance.history_truncations` after the quiet. Records under 256: its writes reach node 0 as
-fewer records. Over 256 and quiet: a fault here.
+**Lir's truncation, closed (2026-12-11): no fault of Dagda's.** The test writes on node 1 and watched node 0, which takes commits in batches: 246, 248 and
+218 records in the failing runs, under the 256 at which history is cut. Why 0.8.2 never failed is not shown. It holds nothing in 0.8.5.
+
 **Our own fault, in every version:** truncation is skipped on a busy pass (`node.cpp:1033`), so a node whose foreground never rests for
 `foreground_quiet` keeps all its history, with no bound. Wanted: past some multiple of the threshold it runs busy or not. Which release: to
 ask the coordinator.
@@ -698,6 +698,21 @@ bound goes in 0.8.6 (test first: foreground work that never pauses, history stay
 fails on 1d9ab558, then in 0.8.5; that cause is known before 0.8.5 is tagged. (4) Moving `owed-copies.bin` aside is not published until Ilmarinen's
 rehearsal has shown it; the docs say a return from 0.8.0 to 0.8.4 to 0.7.0 is not supported once a CONTROL debt has existed. (5) The full list
 of 0.8.5's changes goes to the coordinator when its head is fixed, before the gate.
+
+**The shared author, the coordinator's five points (answered 2026-12-11, by reading; 1 to 3 to be tested before the gate).**
+(1) The fresh author is persisted by a file replace before the space finishes opening; add a test of a crash before that replace.
+(2) `heads/replica.cpp` is the same file in 0.5.1, 0.7.0, 0.8.2 and 0.8.4, and 0.5.0 reads the same record, so a return goes on under the new
+author. On 0.8.1 to 0.8.4 the old fault returns with it; 0.5.0 to 0.8.0 have no collector over register spaces. Open one store with each
+in turn. (3) Nothing checks a claim's author against the nodes known, so old nodes take the new one; an old collector reaches only what a
+register clock lists. Run a mixed cluster if one process can hold it, or say it was not run.
+(4) and (5), **proposed for 0.8.6:** while a register space is open, whatever an owner claims under a node's id stays for ever, past and future,
+so Macha must open no register space before 0.8.6 (its move to Ath would). Way out: withhold a node's id only while a register space lists it,
+or while this node cannot show its head of that space is up to date; otherwise the owner answers alone. Claiming again and retiring is
+needed only where a register space really wrote under the id, which no known store has. With it, a count and bytes per node id: a claim
+names no space, and the count needs a walk of the claim ledger, so not at open.
+
+**The owed-copies journal, a second fault (found 2026-12-11, in 0.7.0 too):** a compaction with nothing held wrote no `.next`, so its rename failed and
+the journal grew for good after about 512 debts owed and paid one at a time. Same mend, same branch; the coordinator is told.
 
 **0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
 Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
