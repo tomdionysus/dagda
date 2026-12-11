@@ -164,3 +164,23 @@ the head (`Exchange::repair_round`) and reads the peer's head at its next round,
 - **The event** queues its marks in order under the watch lock. A host registers first and reads the answer after. The state directory has no author, so it has the call only.
 - **Cases first:** no birth time and a peer's head past `reserved` gives a mark by peer and a new author before the next commit; a commit in flight then is not answered covered by the other's number; two commits at one number both
   survive; an own commit let go by the clocks is made again under the new author; the event reaches its executor; the mark outlives a restart.
+
+## D worked out (2026-12-11, 14:32Z, by reading; not yet written as code)
+
+- **Where.** `HeadLeaseRecords::commit_join` (lease/head_records.cpp:89-146) calls `space.converged()` first, which answers this node's own head when no peer could be read (space.cpp:163-179), and goes on.
+  For a claim (`proposed.holder` set) it asks instead for a view compared with a majority. A release is not held back: its faults have their own mend (the lease design note).
+- **The call.** `Space::converged_by_majority()` gives the view and two numbers, the nodes whose heads it covers (this one included) and the active nodes; a new `SpaceServices` function, wired in `spaces.cpp` beside `confirm`,
+  to `Exchange::read_by_majority()`. With no exchange, or a node-local space, it is 1 of 1.
+- **What counts as compared.** A node whose answer to `get_heads` was a heads reply since the call, and whose every head is, after the fold of `read_group`, the selected head or behind it *by history*
+  (`Replica::history_is_ancestor`); never by the clocks alone. A peer that did not answer, that answered that the space is not open (it may have restarted and not opened it yet), whose head was set aside or could not be
+  imported, does not count. The majority is of all active nodes, the count `Exchange::confirm` uses, so the two majorities share a node.
+- **No second survey.** `read_group` already asks every peer; `discover_accepted_heads` says who answered with heads, and `read_group` hands its survey back through an optional argument. A first read (`generation <= 1`) goes
+  through `discover_or_form` before it.
+- **Cost.** None in the good case beyond reading past the cached view: one survey for each claim. A peer cut off but still active costs `survey_call` (2.5 s) once, inside the caller's deadline.
+- **What the caller sees, for the coordinator before the merge.** `Acquisition::Outcome::failed`, as when a claim misses its majority today, with `why` ending "not written: the lease's record was compared with N of M active
+  nodes, and a claim needs K". Nothing is written and the epoch is not used up. It comes from `acquire` and `take_over` only, when fewer than a majority of the active nodes answer with heads this node could take in: the minority
+  side of a split until `dead_after`, a peer starting, a peer whose history cannot be had. The caller tries again, as after any `failed`. `held`, `held_elsewhere` and `waiting` are unchanged, and so is the contract.
+- **What it does not cover.** A peer in the majority that was itself put back from an older copy answers with its old head and counts: a claim confirmed by that peer alone besides its holder is then not seen. Its own mark (A)
+  tells its host; no count can. And two nodes that each see themselves alone after `dead_after` are each a majority of one, as decided 2026-12-10.
+- **Cases.** `LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince` (red on 0.8.5's code; its `again` must be `failed`, and taken at the next epoch once the peer answers). New: a peer that answers that the space is
+  not open does not count; a node alone still takes; the read reports 2 of 3 with one peer cut off, and 1 of 3 with two.
