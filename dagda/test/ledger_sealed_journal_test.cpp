@@ -215,6 +215,40 @@ TEST(LedgerSealedJournal, NothingIsAppendedUntilWhatFailedIsCutOff) {
   EXPECT_EQ(replay_all(reopened), (std::vector<std::string>{"frame-0", "frame-4"}));
 }
 
+// An operator is told when a journal's writes begin to fail and when they are good again, once each, whatever comes
+// between.
+TEST(LedgerSealedJournal, WritesThatFailAndComeBackAreSaidOnceEach) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  const auto sink = std::make_shared<test::RecordingSink>();
+  bool fail = false;
+  SealedJournal journal(path, key_of(1), test_aad, 1U << 20, test::logger_into(sink), read_journal_file, [&](int fd) {
+    if (!fail) return ::fsync(fd);
+    errno = EIO;
+    return -1;
+  });
+  const auto said = [&](dannan::status::LogLevel level, const char* what) { return sink->count(level, "journal " + path.string() + what); };
+  for (size_t spell = 1; spell <= 2; ++spell) {
+    journal.append(frame_text(0));
+    EXPECT_EQ(said(dannan::status::LogLevel::warn, " takes no writes: "), spell - 1) << sink->text();
+    fail = true;
+    for (int i = 1; i < 4; ++i) EXPECT_THROW(journal.append(frame_text(i)), std::runtime_error);
+    EXPECT_EQ(said(dannan::status::LogLevel::warn, " takes no writes: "), spell) << sink->text();
+    EXPECT_EQ(said(dannan::status::LogLevel::info, " takes writes again"), spell - 1) << sink->text();
+    fail = false;
+    for (int i = 4; i < 6; ++i) journal.append(frame_text(i));
+    EXPECT_EQ(said(dannan::status::LogLevel::info, " takes writes again"), spell) << sink->text();
+  }
+  // A reset that fails is a write that fails.
+  {
+    const test::NoMoreFiles none;
+    for (int i = 0; i < 2; ++i) EXPECT_ANY_THROW(journal.reset());
+  }
+  EXPECT_EQ(said(dannan::status::LogLevel::warn, " takes no writes: "), 3u) << sink->text();
+  journal.append(frame_text(6));
+  EXPECT_EQ(said(dannan::status::LogLevel::info, " takes writes again"), 3u) << sink->text();
+}
+
 // Frames appended together go together: one that fails takes those still unsynced before it, and the sync that would
 // have answered for them fails.
 TEST(LedgerSealedJournal, AFrameThatFailsTakesTheUnsyncedOnesBeforeIt) {

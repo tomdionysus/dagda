@@ -195,9 +195,53 @@ TEST(HeadsCensus, AChangeTheDiskCutShortIsNotTakenTwice) {
     const test::FullAt full(extents, 0);
     EXPECT_ANY_THROW(bed.census.count(after, store));
   }
+  // The entry that stays still names the object.
+  const auto shared = entries.at("a/shared two").refs.front().id;
+  EXPECT_FALSE(bed.counts.root());
   bed.census.count(after, store);
+  EXPECT_TRUE(bed.counts.views().extents.get(shared)) << "an object still named counts nothing";
   expect_counts_entries(bed, entries);
   expect_as_walked(bed, tree, after, store);
+}
+
+// A part of a frame an older version left in the counts' journal: the change behind it is cut off at the open, here
+// the second name an object got. The next count walks, so when the first name goes the object is still counted.
+TEST(HeadsCensus, AnObjectStillNamedStaysWhenTheCountsJournalIsCut) {
+  const auto tree = neutral_tree();
+  auto entries = shaped_entries(2, 4);
+  entries["a/shared one"] = make_item(777, 1);
+  MemoryTreeNodeStore store;
+  const auto first = tree.build(entries, store);
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "referenced";
+  const auto journal = path / "extents" / "journal.log";
+  auto before = first;
+  {
+    ReferenceCounts counts(path, key_of(9), 1 << 20, test::quiet_logger());
+    ReferenceCensus<NeutralItem> census(counts, tree, test::quiet_logger());
+    census.count(first, store);
+    entries["a/another"] = make_item(778, 1);
+    census.count(tree.build(entries, store), store);
+    {
+      std::ifstream in(journal, std::ios::binary);
+      std::string part(40, '\0');
+      ASSERT_TRUE(in.read(part.data(), 40));
+      std::ofstream(journal, std::ios::binary | std::ios::app) << part;
+    }
+    entries["a/shared two"] = make_item(777, 1);
+    before = tree.build(entries, store);
+    census.count(before, store);
+    ASSERT_EQ(counts.root(), std::optional(before));
+  }
+  const auto shared = entries.at("a/shared two").refs.front().id;
+  entries.erase("a/shared one");
+  const auto after = tree.build(entries, store);
+  ReferenceCounts counts(path, key_of(9), 1 << 20, test::quiet_logger());
+  ReferenceCensus<NeutralItem> census(counts, tree, test::quiet_logger());
+  EXPECT_FALSE(counts.root());
+  census.count(after, store);
+  EXPECT_EQ(counts.root(), std::optional(after));
+  EXPECT_TRUE(counts.views().extents.get(shared)) << "an object still named counts nothing";
 }
 
 // C34: a tree the counts stand at that cannot be read is no reason to stop.

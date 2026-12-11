@@ -144,7 +144,8 @@ void SealedJournal::sync_file(int fd) const {
   if (rc != 0) throw std::runtime_error("journal sync failed: " + _path.string() + ": " + std::strerror(errno));
 }
 
-size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what) {
+size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what,
+                             const std::function<void()>& before_cut) {
   close_fd();
   _frames = _durable_frames = 0;
   _bytes = _durable_bytes = 0;
@@ -212,12 +213,9 @@ size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>
   if (offset != file_size) {
     _logger.warn(std::string(what) + " recovered path=" + _path.string() + " offset=" + std::to_string(offset) +
                  " dropped_bytes=" + std::to_string(file_size - offset) + " reason=" + cut);
-    if (::ftruncate(fd, static_cast<off_t>(offset)) != 0) {
-      const auto error = errno;
-      ::close(fd);
-      throw std::runtime_error("cannot truncate " + std::string(what) + ": " + std::strerror(error));
-    }
     try {
+      if (before_cut) before_cut();
+      if (::ftruncate(fd, static_cast<off_t>(offset)) != 0) throw std::runtime_error("cannot truncate " + std::string(what) + ": " + std::strerror(errno));
       sync_file(fd);
     } catch (...) {
       ::close(fd);
@@ -242,8 +240,8 @@ uint64_t SealedJournal::append_unsynced(std::span<const uint8_t> plaintext) {
   const auto offset = _bytes;
   try {
     write_all(fd(), frame);
-  } catch (...) {
-    give_up_unsynced();
+  } catch (const std::exception& error) {
+    give_up_unsynced(error);
     throw;
   }
   ++_frames;
@@ -256,23 +254,31 @@ void SealedJournal::sync() {
   if (_fd < 0) return;
   try {
     sync_file(_fd);
-  } catch (...) {
-    give_up_unsynced();
+  } catch (const std::exception& error) {
+    give_up_unsynced(error);
     throw;
   }
+  if (_failing) _logger.info("journal " + _path.string() + " takes writes again");
+  _failing = false;
   _durable_frames = _frames;
   _durable_bytes = _bytes;
 }
 
-void SealedJournal::give_up_unsynced() noexcept {
+void SealedJournal::note_failed(const std::exception& why) noexcept {
+  if (!_failing) _logger.warn("journal " + _path.string() + " takes no writes: " + why.what());
+  _failing = true;
+}
+
+void SealedJournal::give_up_unsynced(const std::exception& why) noexcept {
+  note_failed(why);
   _frames = _durable_frames;
   _bytes = _durable_bytes;
   _gave_up = true;
   _cut_due = true;
   try {
     cut_back();
-  } catch (const std::exception& error) {
-    _logger.warn(error.what());
+  } catch (const std::exception&) {
+    // Tried again before the next append, which says why if it still fails.
   }
 }
 
@@ -453,7 +459,12 @@ Bytes SealedJournal::read_only_frame(int fd, const domain::StorageKey& key, std:
 void SealedJournal::reset() {
   close_fd();
   _reset_due = true;
-  dannan::identity::durable_replace_file(_path, {});
+  try {
+    dannan::identity::durable_replace_file(_path, {});
+  } catch (const std::exception& error) {
+    note_failed(error);
+    throw;
+  }
   _frames = _durable_frames = 0;
   _bytes = _durable_bytes = 0;
   _cut_due = _reset_due = false;
