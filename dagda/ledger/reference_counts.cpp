@@ -25,7 +25,7 @@ using dannan::contract::Lock;
 using dannan::net::Reader;
 using dannan::net::Writer;
 
-// Before a trie's journal is cut. Under a dirty state that is a crash during a change. Under a clean one the frames cut
+// Before a trie's journal is cut, or the trie emptied. Under a dirty state that is a crash during a change. Under a clean one the frames cut
 // off are changes the state stands on, so the counts may be too low, and an object still named would be let go: the
 // state is removed first, which leaves no root. Removed, not rewritten: that needs no room on a full disk.
 void distrust_clean_state(const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger) {
@@ -43,6 +43,7 @@ ObjectTrie::Options options_for(size_t cache_bytes, const std::filesystem::path&
   ObjectTrie::Options options;
   options.cache_bytes = cache_bytes;
   options.before_cut = [dir, logger] { distrust_clean_state(dir, logger); };
+  options.before_emptied = options.before_cut;
   return options;
 }
 

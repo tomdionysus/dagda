@@ -21,11 +21,19 @@ using dannan::contract::Lock;
 // One, as eight big-endian bytes.
 const Bytes held_value{0, 0, 0, 0, 0, 0, 0, 1};
 
+// Emptied, the record is not seeded: its owner seeds it again from the disk.
+ObjectTrie::Options unseeded_if_emptied(ObjectTrie::Options options, const std::filesystem::path& dir) {
+  options.before_emptied = [dir] {
+    if (std::filesystem::remove(dir / "seeded")) dannan::identity::durable_sync_directory(dir);
+  };
+  return options;
+}
+
 }  // namespace
 
 HeldLedger::HeldLedger(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, ObjectTrie::Options options,
                        dannan::status::ScopedLogger logger)
-    : _dir(std::move(dir)), _trie(std::make_unique<ObjectTrie>(_dir, std::move(key), options, std::move(logger))) {
+    : _dir(std::move(dir)), _trie(std::make_unique<ObjectTrie>(_dir, std::move(key), unseeded_if_emptied(std::move(options), _dir), std::move(logger))) {
   _seeded.store(std::filesystem::exists(_dir / "seeded"), std::memory_order_release);
   if (std::ifstream in(_dir / "verify-next"); in) {
     unsigned next = 0;

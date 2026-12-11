@@ -42,15 +42,17 @@ int sync_journal_file(int fd);
 // 16-byte tag | AES-GCM ciphertext, sealed under the key given (the
 // node-local key, for a node's own ledgers) and the journal's own 8-byte
 // associated data; the file has no magic. An append is
-// written and fsynced before it returns. Replay reads frames in order and
-// stops at the first that is torn, short or will not open, or that the
-// caller rejects; the file is truncated there, so the next append follows
-// the last durable frame. A frame that opens but that the caller refuses
-// with Refused is not truncated: the replay throws and the file is left as
-// it is (discipline 3). Nor is a read the device fails, of the journal or of
-// what the caller reads to apply a frame: whole frames may stand behind it. Frames can also be appended unsynced, made durable
-// together by sync(), and read back by offset: the object trie keeps its
-// nodes this way.
+// written and fsynced before it returns, so only the last frame can be torn by
+// a crash. Replay reads frames in order and truncates the file at a frame that
+// will not open with no whole frame behind it, so the next append follows the
+// last durable frame. Anything else is damage to what was acknowledged, and is
+// refused with the file left as it is (discipline 3): a frame that will not
+// open with a whole one behind it, or one that opens and that the caller does
+// not accept. Nor is the file truncated for a read the device fails. Gone past,
+// truncating nothing: a frame cut short with the next one begun inside it, which
+// a disk that filled left before 0.8.5, and a frame whose length alone is damaged,
+// which is read. Frames can also be appended unsynced, made durable together by
+// sync(), and read back by offset: the object trie keeps its nodes this way.
 //
 // A write or a sync that fails takes every frame since the last good sync with it: the file is cut
 // back to what that sync covered before anything is written after it, so no later frame stands behind
@@ -69,29 +71,38 @@ class SealedJournal {
   SealedJournal(const SealedJournal&) = delete;
   SealedJournal& operator=(const SealedJournal&) = delete;
 
-  // What a replay's `apply` throws for a frame that opened, so is no crash's
-  // tear, but whose content this reader cannot accept: an unknown operation
-  // or a bound past its own, from a newer writer. Dropping it would drop
+  // What a replay ends with at damage no crash leaves, or at a frame that
+  // opened and whose content this reader cannot accept: an unknown operation
+  // or a bound past its own, from a newer writer. Cutting there would drop
   // every frame after it.
   class Refused : public std::runtime_error {
    public:
     using std::runtime_error::runtime_error;
   };
 
-  // Calls `apply` with each durable frame's plaintext, oldest first. A frame
-  // `apply` throws on ends the replay as a torn one does. Whatever ends it
-  // before the file does is logged with `what`, the file, the offset, the
-  // bytes dropped and the reason; a frame it throws Refused on ends it with Refused,
-  // naming `what`, the file, the offset and the reason, and nothing is
-  // truncated. Frames up to `max_read_frame` bytes are read (an older writer
-  // may have written larger ones). Returns the frames applied. Throws
-  // std::runtime_error if the file cannot be read, naming it, the offset and
-  // the system's error and changing nothing, or cannot be truncated.
-  // `before_cut` is called before a file whose frames end before it does is truncated:
-  // for an owner that must have marked, durably, what the lost frames leave wrong. One
-  // that throws fails the replay and leaves the file as it was.
+  // How many frames one sync may cover. With several, a crash can leave a later
+  // frame whole and an earlier one not, so damage with a whole frame behind it is
+  // no proof of a loss, and is cut as a tear is.
+  enum class Synced : uint8_t { each, several };
+
+  // Calls `apply` with each durable frame's plaintext, oldest first, and
+  // truncates a torn end. The cut, and each part gone past, is logged with `what`,
+  // the file, the offset, the bytes and the reason. Damage that is no tear, and
+  // whatever `apply` throws, end it with Refused, naming `what`, the file, the
+  // offset and the reason, and nothing is truncated; a first frame that does not
+  // open and is not the last is refused too, as the key may be another's. Frames
+  // up to `max_read_frame` bytes are read (an older writer may have written larger
+  // ones). Returns the frames applied. Throws std::runtime_error if the file
+  // cannot be read, naming it, the offset and the system's error and changing
+  // nothing, or cannot be truncated.
+  // `before_cut` is called before a torn end is truncated: for an owner that must
+  // have marked, durably, what the lost frames leave wrong. One that throws fails
+  // the replay and leaves the file as it was.
   size_t replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what,
-                const std::function<void()>& before_cut = {});
+                const std::function<void()>& before_cut = {}, Synced synced = Synced::each);
+  // The same, `apply` given each frame's offset too, for read_at().
+  size_t replay_with_offsets(const std::function<void(uint64_t, std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what,
+                             const std::function<void()>& before_cut = {}, Synced synced = Synced::each);
   // Throws std::runtime_error for a frame over max_frame (writing nothing)
   // or a failed write or sync, or while a file that one left cannot be cut back.
   // Writes that begin to fail are logged once, and once when one is good again.
@@ -152,8 +163,10 @@ class SealedJournal {
   // the same plaintexts, so every frame keeps its offset and size), written
   // whole to a sibling file and renamed over the journal: a reader sees the
   // old file or the new, never a mixture. Peak extra space: one copy of the
-  // file. Throws std::runtime_error if the first frame does not open under
-  // `from`, or the device fails a read, writing nothing. Waits on the state device.
+  // file. A part replay would go past is copied as it stands. Throws
+  // std::runtime_error, writing nothing, if the first frame does not open under
+  // `from`, at damage replay would refuse, or if the device fails a read. Waits on
+  // the state device.
   static Rekeyed rekey(const std::filesystem::path& path, const domain::StorageKey& from, const domain::StorageKey& to, std::array<uint8_t, 8> aad,
                        uint32_t max_read_frame, const JournalRead& read = read_journal_file);
 
@@ -161,9 +174,14 @@ class SealedJournal {
     uint64_t frames = 0;
     // Bytes after the last frame that opened.
     uint64_t tail_bytes = 0;
-    // A whole frame would not open there, or `visit` threw: damage, or another
-    // key. A tail that is merely short is a torn append.
+    // Replay would refuse the file there, or its first frame is as long as it
+    // claims and does not open: damage, or another key. Any other tail is a torn
+    // append.
     bool stopped_at_a_whole_frame = false;
+    // Parts of frames gone past, and frames read whose length alone is damaged:
+    // read_at() does not open one of those.
+    uint64_t parts_passed = 0;
+    uint64_t damaged_lengths = 0;
   };
   // What replay would read, from a file that is left exactly as it is: nothing
   // is created, truncated or written, and a missing file holds no frames.

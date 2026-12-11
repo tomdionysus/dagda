@@ -94,6 +94,10 @@ class ObjectTrie {
     // Called at the open before a journal that ends in a part of a frame is cut there, so
     // changes may be lost with it (SealedJournal::replay).
     std::function<void()> before_cut;
+    // Set only for a trie its owner can make again from elsewhere: a journal replay refuses is then
+    // dropped with the trie, which opens empty, and not thrown. Called first, for the owner to record,
+    // durably, that the trie holds nothing it can stand on; one that throws fails the open and drops nothing.
+    std::function<void()> before_emptied;
   };
   static constexpr size_t leaf_max = 128;
   static constexpr size_t value_max = 16 * 1024;

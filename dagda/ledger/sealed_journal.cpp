@@ -147,6 +147,8 @@ struct Walk {
   std::string why;
   // Opened, and then not accepted by the caller.
   bool unaccepted = false;
+  // The frame it ended at is as long as it claims.
+  bool fits = false;
 };
 
 struct WalkOf {
@@ -159,8 +161,9 @@ struct WalkOf {
   bool many_to_a_sync;
   // A frame's offset and plaintext.
   std::function<void(uint64_t, std::span<const uint8_t>)> visit;
-  // Bytes passed over as no frame, from and up to, or a frame read by a length that is not its own; with the reason.
-  std::function<void(uint64_t, uint64_t, const std::string&)> passed;
+  // Bytes that are no whole frame, from and up to, with the reason; or, where the last is true, a frame whose length
+  // alone is damaged, which `visit` gets next.
+  std::function<void(uint64_t, uint64_t, const std::string&, bool)> passed;
 };
 
 // An append starts only once the one before it is synced, so damage with a whole frame behind it is damage to what was
@@ -186,6 +189,7 @@ void walk_frames(const WalkOf& of, Walk& walk) {
     if (fits) plain = open_frame(of.read, of.fd, of.key, of.aad, offset, length);
     uint64_t next = offset + claimed;
     if (!plain) {
+      walk.fits = fits;
       walk.why = !possible ? "a frame's length of " + std::to_string(length) + " bytes is past the limit of " + std::to_string(of.max_read_frame)
                  : !fits   ? "a frame of " + std::to_string(claimed) + " bytes runs past the end of the file"
                            : "a frame of " + std::to_string(claimed) + " bytes does not open";
@@ -214,7 +218,8 @@ void walk_frames(const WalkOf& of, Walk& walk) {
         return;
       }
       if (gap > frame_header) plain = open_frame(of.read, of.fd, of.key, of.aad, offset, static_cast<uint32_t>(gap - frame_header));
-      of.passed(offset, *found, plain ? walk.why + ": only its length is damaged, and it was read" : walk.why + ": the next frame begins inside it");
+      of.passed(offset, *found, plain ? walk.why + ": only its length is damaged, and it was read" : walk.why + ": the next frame begins inside it",
+                plain.has_value());
       walk.why.clear();
       next = *found;
     }
@@ -289,6 +294,11 @@ void SealedJournal::sync_file(int fd) const {
 
 size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what,
                              const std::function<void()>& before_cut, Synced synced) {
+  return replay_with_offsets([&](uint64_t, std::span<const uint8_t> plain) { apply(plain); }, max_read_frame, what, before_cut, synced);
+}
+
+size_t SealedJournal::replay_with_offsets(const std::function<void(uint64_t, std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what,
+                             const std::function<void()>& before_cut, Synced synced) {
   close_fd();
   _frames = _durable_frames = 0;
   _bytes = _durable_bytes = 0;
@@ -305,8 +315,8 @@ size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>
   const auto file_size = static_cast<uint64_t>(st.st_size);
   Walk walk;
   try {
-    walk_frames({_read, fd, *_key, _aad, max_read_frame, file_size, synced == Synced::several, [&](uint64_t, std::span<const uint8_t> plain) { apply(plain); },
-                 [&](uint64_t from, uint64_t to, const std::string& why) {
+    walk_frames({_read, fd, *_key, _aad, max_read_frame, file_size, synced == Synced::several, apply,
+                 [&](uint64_t from, uint64_t to, const std::string& why, bool) {
                    _logger.warn(std::string(what) + " goes past a damaged part path=" + _path.string() + " offset=" + std::to_string(from) +
                                 " bytes=" + std::to_string(to - from) + " reason=" + why);
                  }},
@@ -487,25 +497,33 @@ SealedJournal::Rekeyed SealedJournal::rekey(const std::filesystem::path& path, c
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
   if (fd < 0) throw std::runtime_error("cannot open journal " + path.string() + ": " + std::strerror(errno));
   std::string rewritten;
-  uint64_t offset = 0;
+  Walk walk;
   try {
     walk_frames({read, fd, from, aad, max_read_frame, size, false,
                  [&](uint64_t, std::span<const uint8_t> plain) {
                    const auto frame = seal_frame(to, aad, plain, std::numeric_limits<uint32_t>::max(), path);
                    rewritten.append(reinterpret_cast<const char*>(frame.data()), frame.size());
                  },
-                 [&](uint64_t begin, uint64_t end, const std::string&) { parts.emplace_back(begin, end); }},
+                 [&](uint64_t begin, uint64_t end, const std::string&, bool visited) {
+                   if (visited) return;
+                   Bytes part(static_cast<size_t>(end - begin));
+                   if (!pread_all(read, fd, part, begin)) throw std::runtime_error("cannot read journal " + path.string());
+                   rewritten.append(reinterpret_cast<const char*>(part.data()), part.size());
+                 }},
                 walk);
   } catch (const ReadFailed& error) {
     ::close(fd);
-    throw std::runtime_error("journal " + path.string() + " cannot be rekeyed past offset " + std::to_string(offset) + ": " + error.what() +
+    throw std::runtime_error("journal " + path.string() + " cannot be rekeyed past offset " + std::to_string(walk.offset) + ": " + error.what() +
                              "; nothing was changed");
   } catch (...) {
     ::close(fd);
     throw;
   }
   ::close(fd);
-  out.dropped_bytes = size - offset;
+  if (walk.end == Walk::End::refused || walk.frames == 0)
+    throw std::runtime_error("journal " + path.string() + " cannot be rekeyed: it " + refusal(walk) + "; nothing was changed");
+  out.frames = walk.frames;
+  out.dropped_bytes = size - walk.offset;
   dannan::identity::durable_replace_file(path, rewritten);
   return out;
 }
@@ -525,24 +543,12 @@ SealedJournal::ReadOnlyScan SealedJournal::read_only(const std::filesystem::path
     throw std::runtime_error("cannot stat journal " + path.string() + ": " + std::strerror(saved));
   }
   const auto size = static_cast<uint64_t>(st.st_size);
-  uint64_t offset = 0;
+  Walk walk;
   try {
-    while (offset + frame_header <= size) {
-      std::array<uint8_t, 4> length_bytes{};
-      if (!pread_all(read_journal_file, fd, length_bytes, offset)) throw std::runtime_error("cannot read journal " + path.string());
-      const uint32_t length = read_be32(length_bytes.data());
-      if (length > max_read_frame || offset + frame_header + length > size) break;
-      try {
-        visit(read_frame(fd, key, aad, max_read_frame, size, offset));
-      } catch (const ReadFailed&) {
-        throw;
-      } catch (const std::exception&) {
-        out.stopped_at_a_whole_frame = true;
-        break;
-      }
-      offset += frame_header + length;
-      ++out.frames;
-    }
+    const JournalRead read = read_journal_file;
+    walk_frames({read, fd, key, aad, max_read_frame, size, false, [&](uint64_t, std::span<const uint8_t> plain) { visit(plain); },
+                 [&](uint64_t, uint64_t, const std::string&, bool visited) { ++(visited ? out.damaged_lengths : out.parts_passed); }},
+                walk);
   } catch (const ReadFailed& error) {
     ::close(fd);
     throw std::runtime_error("cannot read journal " + path.string() + ": " + error.what());
@@ -551,7 +557,9 @@ SealedJournal::ReadOnlyScan SealedJournal::read_only(const std::filesystem::path
     throw;
   }
   ::close(fd);
-  out.tail_bytes = size - offset;
+  out.frames = walk.frames;
+  out.tail_bytes = size - walk.offset;
+  out.stopped_at_a_whole_frame = walk.end == Walk::End::refused || (walk.end == Walk::End::torn && walk.frames == 0 && walk.fits);
   return out;
 }
 

@@ -31,8 +31,6 @@ using dannan::contract::Lock;
 
 // The journal's own associated data: what kind of file this is.
 constexpr std::array<uint8_t, 8> pack_aad{'D', 'G', 'N', 'P', 'A', 'C', 'K', '1'};
-// be32 length, nonce, tag: what a frame adds to its plaintext.
-constexpr uint64_t frame_overhead = 4 + 12 + 16;
 constexpr size_t binding_bytes = sizeof(ObjectId{}.bytes);
 
 }  // namespace
@@ -55,25 +53,21 @@ Bytes NodePack::frame_of(std::span<const uint8_t> node) const {
 
 void NodePack::replay_locked() {
   const auto path = file(_directory);
-  // Replay cuts at the first frame that will not open or that its reader refuses, which
-  // under the wrong key is the whole file. So look first, changing nothing, and refuse
-  // anything but a torn tail: only that may be cut.
+  // A lone frame that does not open is cut by replay as a torn one, and may be another
+  // key's. So look first, changing nothing, and refuse that too, and a frame whose length
+  // is damaged, since nodes are read back by their offsets.
   const auto bound = [this](std::span<const uint8_t> plaintext) {
     if (plaintext.size() < binding_bytes || !std::equal(_binding.bytes.begin(), _binding.bytes.end(), plaintext.begin()))
       throw std::runtime_error("a node of another space");
   };
   const auto scan = ledger::SealedJournal::read_only(path, *_key, pack_aad, max_node_bytes + binding_bytes, bound);
-  if (scan.stopped_at_a_whole_frame)
+  if (scan.stopped_at_a_whole_frame || scan.damaged_lengths)
     throw std::runtime_error("node pack " + path.string() + " holds a frame that does not open here, at frame " + std::to_string(scan.frames) +
                              ": damaged, another node's or another space's; nothing was changed");
   _journal = std::make_unique<ledger::SealedJournal>(path, _key, pack_aad, max_node_bytes + binding_bytes, _logger);
   std::map<ObjectId, uint64_t> index;
-  uint64_t offset = 0;
-  _journal->replay(
-      [&](std::span<const uint8_t> plaintext) {
-        index.emplace(store::object_id(plaintext.subspan(binding_bytes)), offset);
-        offset += frame_overhead + plaintext.size();
-      },
+  _journal->replay_with_offsets(
+      [&](uint64_t offset, std::span<const uint8_t> plaintext) { index.emplace(store::object_id(plaintext.subspan(binding_bytes)), offset); },
       max_node_bytes + binding_bytes, "node pack");
   _index = std::move(index);
 }

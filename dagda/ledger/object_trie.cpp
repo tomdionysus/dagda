@@ -451,8 +451,17 @@ ObjectTrie::ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::
   _nodes = open_nodes(_generation);
   if (!_root.empty()) _root.node = load(_root);
   _journal = std::make_unique<SealedJournal>(_dir / "journal.log", _key, journal_aad, max_frame, _logger, _read);
-  _journal->replay([&](std::span<const uint8_t> plain) { apply_unjournaled(decode_journal_frame(plain)); }, max_frame, "object trie journal",
-                   _options.before_cut);
+  try {
+    _journal->replay([&](std::span<const uint8_t> plain) { apply_unjournaled(decode_journal_frame(plain)); }, max_frame, "object trie journal",
+                     _options.before_cut);
+  } catch (const SealedJournal::Refused& error) {
+    if (!_options.before_emptied) throw;
+    _logger.warn("a ledger is damaged, and is made again from the start path=" + _dir.string() + " reason=" + error.what());
+    _options.before_emptied();
+    _format1 = false;
+    replace_all({});
+    return;
+  }
   if (_format1) {
     // Each value becomes its eight big-endian bytes, in the current format.
     auto records = next(std::nullopt, _root.count);

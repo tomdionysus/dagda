@@ -97,7 +97,8 @@ OwedCopies::OwedCopies(std::filesystem::path path, std::shared_ptr<const domain:
   std::error_code ignored;
   std::filesystem::remove(_path.string() + ".next", ignored);
   _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger, _read);
-  _frames = _journal->replay([this](std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex) { apply(frame); }, max_frame, "owed copies");
+  _frames = _journal->replay([this](std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex) { apply(frame); }, max_frame, "owed copies", {},
+                             SealedJournal::Synced::several);
   if (!_owed.empty()) _logger.info("owed copies: " + std::to_string(_owed.size()) + " objects still owe copies");
   if (!_control.empty()) _logger.info("owed copies: " + std::to_string(_control.size()) + " CONTROL debts still owed");
   // Whatever its length: it has just been read whole.
@@ -262,7 +263,7 @@ void OwedCopies::compact() {
   }
   // Replayed, so its appends follow the frames it holds.
   _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger, _read);
-  _frames = _journal->replay([](std::span<const uint8_t>) {}, max_frame, "owed copies");
+  _frames = _journal->replay([](std::span<const uint8_t>) {}, max_frame, "owed copies", {}, SealedJournal::Synced::several);
 }
 
 }  // namespace dagda::ledger
