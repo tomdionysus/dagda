@@ -6,6 +6,23 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
+**STOPPED at 15:36Z, 2026-12-11, by the maintainer's order relayed by the coordinator ("Ok, stop all agents except tomcully.com").** Start nothing (no job, push, tag, merge, staging or hosted run) until the maintainer says so, or
+the coordinator passes on their word. The order replaces the coordinator's go-ahead for the rerun and the tag of 0.8.5. Nothing of Dagda's runs on any Pi; all claims are released.
+
+- **Cut off:** the gate's TSan suite on neptune (a6081514), stopped by hand at 922 cases passed of 1398, 1 failed, no race reported; it stood in `DistributedStore.TheCacheIsAdvertisedWithItsActivity`. The log is kept:
+  `/root/gate-085/tsan/tsan.log`. It is NOT a passed step. Passed before the stop: check, release suite, clang, ASan, docs.
+- **Never started:** the journal damage run on saturn (`damage-run.sh`); the rerun of the three mended cases.
+- **Next, once allowed:** (1) finish TSan: the cases not reached, and the three cases mended in 6cd3afcd once, each showing its cause (the writer's stop comes after the whole tree is there); if one still fails, the cause was
+  read wrongly: stop and tell the coordinator. (2) The coordinator's questions on a head held without its tree, its third first, by reading: does it also happen for a while when the writer only restarts, what does a client see
+  at the other nodes, and does it end by itself; then whether a peer's reading of a head can count towards an acknowledgement though the tree is missing (if so, tell it BEFORE the tag). (3) 0.8.5's notes get it as a known limit,
+  found by reading. (4) The tag, as ordered before the stop, only with a new word to go on.
+- **0.8.6, from the coordinator:** forced test first for that head; expected direction: a head fetched by a read is not the base of this node's own commits until its tree is whole, or the node goes back to the last whole head with a
+  loud line, never a silent drop. The restore guard stays off every shared branch until the number borne twice is mended and the unexplained failure is explained; its tests are corrected only where the specification says the
+  test was wrong, each with its reason; it takes no cores from the gate.
+- **Unpushed:** this commit on develop; 6cd3afcd on `release/0.8.5`; the local feature branches.
+
+The text below was written before the stop.
+
 **0.8.4 is tagged** (54bdcb1f) **and live on apt for amd64 only**, since 2026-12-11 02:44Z, by mistake. Nobody uses it (it has the collector's fault); Intel jobs name their Dagda
 version (0.8.2 until 0.8.5 is out); 0.8.5 replaces it, and its notes say so. No arm64 packages of it are built; arm64's newest is 0.8.2 and the Pis stay on it. 0.8.3 and 0.8.4
 are installed on no Pi until the coordinator lifts the hold.
