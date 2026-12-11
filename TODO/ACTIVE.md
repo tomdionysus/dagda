@@ -34,7 +34,8 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
    landed since the survey, the commit frees nothing. **0.7.0 with no provider is not reached:** only a provider's inventory starts the survey and
    the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
 2. In the same script, after 1: the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
-3. The list of changes goes to the coordinator once 1 and 2 are read (`build/changes-085.md`; only their counts and the head are missing).
+3. The list of changes goes to the coordinator once 1 and 2 are read (`build/changes-085.md`; only their counts are missing). The head is c9a982fa unless a
+   run changes something; `build/gate-085/dagda.bundle` holds it as branch `gate-085`, ready to copy to the gate's Pi.
 4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
@@ -57,7 +58,9 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
     (3 commits against 1 must fail; 1 against 1 and the `author-chain-broken` step are expected to pass).
     The same commit on `restored-070`, `restored-082` (syntax checked against their own headers) and `restored-050` (not checked: no Dannan 0.12 headers here), all in
     `build/restored.bundle`; worktrees `build/wt-r070`, `wt-r082`, `wt-r050`. `heads/sealed_file.h`, which gives a space's directory, is the same file from 0.5.0 to 0.8.4.
-    Next: a claim for 2 cores after venus's runs, then `--gtest_filter='HeadsReconcile.ARestoredNode*'` on 0.7.0.
+    **Queued on venus behind the wider runs** (`build/restored-run.sh`, claim `collect`, results in `/root/collect/restored/`): the fix branch, then 0.7.0, then
+    0.8.2. On each the first case must fail and the other two pass. 0.8.5's gate goes before it: stop the script if the gate is cleared and no other cores are free.
+    0.5.0 is not in it: that tree needs Dannan 0.12 (the `dagda-probe` images on neptune have it).
   - **Prove the step by hand** on 0.7.0 first (Ilmarinen's way back), then 0.8.2 and 0.5.0, each with its own directory layout: an older copy restored, the loss
     seen without the file, none with it. After the 0.8.5 runs in hand; it holds neither the gate nor the tag. Until it passes 0.8.5's notes say "by reading, not
     tried". Then tell the coordinator, Ilmarinen (it waits for the 0.7.0 result; it has the steps that make the loss certain: peers down, 20 commits against 1) and Ath.
