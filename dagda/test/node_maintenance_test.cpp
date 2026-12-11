@@ -421,6 +421,74 @@ TEST(NodeMaintenance, ARepairedCopyGoesWithItsRegistersClaim) {
   EXPECT_TRUE(a.data().has(after));
 }
 
+// A holder is away while the register moves on, and the node that stayed releases and sweeps
+// the object. Back, its first passes may still go by the head it left with: whatever they send,
+// the object goes from both nodes for good.
+TEST(NodeMaintenance, AHolderBackAfterTheReleaseLeavesNoCopyBehind) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 2h;
+  options.store.replication = 2;
+  options.store.write_copies = 2;
+  Cluster cluster;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  WriteOptions write;
+  write.ack_level = Durability::durable;
+  const auto put = [&](uint64_t n, size_t copies) {
+    const auto written = a.api().objects().write(test::numbered(n), write, register_deadline);
+    EXPECT_EQ(written.acknowledged(), copies);
+    return written.id;
+  };
+  const auto before = put(140, 2);
+  const auto space = open_registers(a, "test/gc-holder-away");
+  ASSERT_EQ(open_registers(b, "test/gc-holder-away"), space);
+  (void)commit_refs(a, space, "k", {before});
+  EXPECT_TRUE(b.api().heads().read(space, HeadRead::converged, register_deadline).finished);
+  for (int pass = 0; pass < 2; ++pass) {
+    (void)a.run_maintenance_once();
+    (void)b.run_maintenance_once();
+  }
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  const auto after = put(141, 1);
+  (void)commit_refs(a, space, "k", {after});
+  for (int pass = 0; pass < 4; ++pass) (void)a.run_maintenance_once();
+  wall.advance(3h);
+  ASSERT_TRUE(test::wait_until(
+      [&] {
+        (void)a.run_maintenance_once();
+        return !a.data().has(before);
+      },
+      90s))
+      << "the node that stayed never swept it";
+
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(b.data().has(before));
+  (void)b.run_maintenance_once();
+  ASSERT_EQ(open_registers(b, "test/gc-holder-away"), space);
+  for (int pass = 0; pass < 4; ++pass) {
+    (void)b.run_maintenance_once();
+    (void)a.run_maintenance_once();
+  }
+  wall.advance(3h);
+  (void)test::wait_until(
+      [&] {
+        (void)a.run_maintenance_once();
+        (void)b.run_maintenance_once();
+        return !a.data().has(before) && !b.data().has(before);
+      },
+      90s);
+  EXPECT_FALSE(a.data().has(before)) << "the returning holder put it back for good";
+  EXPECT_FALSE(b.data().has(before));
+  EXPECT_TRUE(a.data().has(after));
+}
+
 // What a peer's new head is to the one held here: a child of it, as a commit is, or a second head
 // at the same generation, as a commit made without seeing this node's is.
 enum class Arrives { child, sibling };
