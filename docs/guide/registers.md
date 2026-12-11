@@ -107,8 +107,8 @@ How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
 - **A window**, 30 days by default (`register_tombstone_window`, Dannan's `forget_after`). A
   tombstone whose commit is older than the window is dropped by the next mutation that
   touches its leaf; the merge never drops one. A fold inside the window never revives a
-  removed key. A node away for longer than the window, coming back with an old write of a
-  removed key, does revive it: that node is past Dannan's forget too and rejoins as new.
+  removed key. A node whose state is older than the window, after a long absence or from a
+  backup, can revive a removed key, and nothing in Dagda refuses or warns: see @ref restore "Restoring a node".
 - **Never**: tombstones are kept for good. With `tombstone_wins` as well, a removed key is
   never written again: a put onto its tombstone is refused as a conflict.
 
