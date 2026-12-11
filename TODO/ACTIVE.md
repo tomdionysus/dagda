@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 14:28Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 14:31Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -26,7 +26,8 @@ the coordinator gets that list.
      build, so this gate first proves the collector's and the shared author's mends together: name both suites with their counts). D does not cover a roll with heads on. C tried 0.7.1, not 0.7.0, which the live forge runs.
      The crash case's first three forms prove lines 255-256, not 257; the fourth proves 257 (lines before the mend). No process was killed and no power cut.
    - **The text is in** (590eb56d on `release/0.8.5`, local): reading at a named head and following notices, two nodes behind a third, the lease release fault and the head faults as known faults, the word on 0.8.4 for amd64. It differs from
-     the gated a6081514 in CHANGELOG.md, LLMS.yaml, docs/guide/leases.md and docs/guide/registers.md only. Docs check and LLMS.yaml check pass on the Mac; the gate's docs step runs on 590eb56d, not on a6081514.
+     the gated a6081514 in CHANGELOG.md, LLMS.yaml, docs/guide/leases.md and docs/guide/registers.md only. Docs check and LLMS.yaml check pass on the Mac; the gate's docs step runs on 590eb56d, not on a6081514. Read against the coordinator's last ask (14:30Z): notes and guide name both
+     lease faults, the release and the dead end, and say to check `standing()` before each action. Nothing is owed.
 2. **Release.** Order for amd64 (the coordinator): the tag, the arm64 packages staged, the hosted x86-64 job runs the whole suite on the tagged commit and every failure is read (it stands in for `-fsigned-char`), only then the
    amd64 packages are built and their sha256s sent. Only Dannan's own amd64 packages wait for its mend. Both packages of Dannan are pinned at 0.14.1 in `deb.yml` and `gate-085/deb-in-trixie.sh`; check on the built debs that they
    admit `libdannan0.14` 0.14.2. The steps: docs check; LLMS.yaml check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages (`deb-run.sh` on a Pi, the `deb` workflow for amd64); `release.sh -n`; stage; report by `build/staging-085.md`,
@@ -36,7 +37,7 @@ the coordinator gets that list.
 3. **Then 0.8.6. Both designs are accepted (about 11:20Z), in this order:**
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
-     **Started** (`feature/restore-guard`, local, `build/wt-guard`, 9e35eeb4, on the mended 0.8.5, with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
+     **Started** (`feature/restore-guard`, local, `build/wt-guard`, c2bbacbc, on the mended 0.8.5, with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
      link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. **The peer's answer is written too** (866f5365, WIP, its test before it,
      `HeadsMessages.AHeadBehindByItsClockAloneIsNotAnsweredAsHeld`; not run): `Replica::accept_commit` and `Space::accept` say when a head was dropped by the clocks alone, and only the frame's handler turns that into a no. Their bool
      stays, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. **Next in C:** the whole case, a majority space with a restored
