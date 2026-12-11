@@ -59,17 +59,16 @@ the coordinator gets that list.
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
      a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
-     **State:** `feature/journal-damage` 68db2048 (`build/wt-damage`, local WIP; syntax checked, never built, NO test yet). Written: one walk
-     (`walk_frames`) under `replay`, `rekey` and `read_only`; `Synced::several` for the owed copies; `ObjectTrie::Options::before_emptied`, set by the reference
-     counts (their clean state goes first) and the held ledger (its `seeded` marker goes first), which then open empty; claims refuse; `NodePack` indexes by
-     `replay_with_offsets` and refuses a frame whose length is damaged, since it reads nodes back by offset. Left, in order:
-     1. New `dagda/test/ledger_journal_damage_test.cpp` (and in `dagda/test/CMakeLists.txt`): the design's list, the reference counts' first. The code came before
-        its tests, so each is run red on 590eb56d's code, once, then green.
-     2. `ledger_reference_counts_test.cpp` from line 125: `CountsWithAPartLeft` is a part with a whole change behind it, which is now gone past (root3 kept, `a`
-        counted twice). `AJournalCutUnderACleanStateLeavesNoRoot` and `AStopBetweenTheMarkAndTheCut...` need a bed with a torn LAST frame under a clean state; the old
-        bed becomes the case of nothing lost. `ADamagedOrRefusedFrameEndsTheReplayThere` (sealed journal) asserts the old way too. Report all three.
-     3. Check manifest.cpp 1275 and 1292, `migrate_compare_test.cpp` 1088-1140 against `read_only`'s flag: a last frame that does not open, after good ones, is now a tail.
-     4. Design file: say what changed (below), and the file system's part (an old frame never comes back).
+     **State:** `feature/journal-damage` (`build/wt-damage`, local WIP): the code is 68db2048, its tests follow it; all pass the syntax check, NOTHING of it
+     is built or run. The code: one walk (`walk_frames`) under `replay`, `rekey` and `read_only`; `Synced::several` for the owed copies;
+     `ObjectTrie::Options::before_emptied`, set by the reference counts (their clean state goes first) and the held ledger (its `seeded` marker goes first), which
+     then open empty; claims refuse; `NodePack` refuses a frame whose length is damaged, since it reads nodes back by offset. The tests:
+     `ledger_journal_damage_test.cpp` (new, the design's list). Changed, to report: `ADamagedOrRefusedFrameEndsTheReplayThere` (sealed journal; now
+     `ADamagedLastFrameEndsTheReplayThereAndARefusedOneRefusesIt`), and the bed of the two reference count cases on a cut journal (now a torn last frame, since a part
+     with whole frames behind it is gone past). Left, in order:
+     1. The new tests red on 590eb56d's code, once, then green with the mend, and the ledger, heads and migrate suites with them.
+     2. manifest.cpp 1275 and 1292, `migrate_compare_test.cpp` 1088-1140 against `read_only`'s flag: a last frame that does not open, after good ones, is now a tail.
+     3. Design file: what changed (below), and the file system's part (an old frame never comes back). Guide and changelog. clang-format.
      Found by reading, not shown yet: a claims log that holds frames and no checkpoint, opened under another key, is cut to nothing today. Decided: a first frame
      that does not open and is not the last is refused, because no crash leaves that where each append is synced; not for owed copies, where several
      frames share a sync and a crash can leave it. To tell the coordinator with the design's changes. Needs its own test.
