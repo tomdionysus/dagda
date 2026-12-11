@@ -416,6 +416,14 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
   ready peers; the `agree.names` answer has a new field. Our promise-only test
   (`AgreeDurableStore.ListsEveryNameWithAnyStateThoughItHoldsNoValue`) passes, and Dannan is told (2026-12-10). 201eabc fixes `Agreement::forget()` purging a name written
   after its tombstone: no interface change, but an answer may be committed and not forgotten, with the newer value and why.
+- **Dannan 0.15.0's atomic commit, for DurableStore at 0.9.0** (Dannan, 2026-12-11; feature/crypto-ports ebdc4da, not tagged). The store keeps
+  `AcceptorState::set_version` with the state; one stored before 0.15.0 has none and is given its slot's `served` version on load (DurableStore ships first on 0.14.x, so
+  such stores will exist: a test first, with a store that release wrote). A state older than the serving set's is answered as never accepted. `AcceptorState::replaces`:
+  where it comes with a value, the value replaces what the store holds, is not merged into it, and the flag is never stored; a test for each.
+  Also: wire version 3 only, so a cluster restarts together (for 0.9.0's notes); an own HlcClock supplies `out_of_bounds()` and `now()` can refuse more than 5 s ahead of
+  the machine's clock (with the hybrid clock answer); every component's logger needs a sink (`status::NullSink` for none); a failed `advance_counter` moves nothing.
+  Being built: libdannan exports only what is marked `DANNAN_API`, and Boost.JSON; `dannan/listen/detail.h` and `dannan/http/head.h` go. Dagda names nothing in a
+  `detail` namespace of Dannan's (searched, 2026-12-11); a link of all targets against that build is the real check.
 
 Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
