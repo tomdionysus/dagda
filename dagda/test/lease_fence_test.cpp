@@ -130,6 +130,18 @@ TEST(LeaseFence, TwoGrantsAtOneEpochAreNeverBothAdmitted) {
   }
 }
 
+// The record of a takeover binds the grant that made it before any action under it comes in.
+TEST(LeaseFence, ARecordHoldsItsEpochForItsOwnGrant) {
+  for (const bool earlier : {false, true}) {
+    SCOPED_TRACE(earlier ? "the name known at an earlier epoch" : "the name never seen");
+    EpochFence fence;
+    if (earlier) EXPECT_TRUE(fence.admit("shard/1", 3, grant_of(1, 7)).admitted);
+    fence.observe("shard/1", Lease{node_of(2), 4, 100}, grant_of(2, 7));
+    EXPECT_FALSE(fence.admit("shard/1", 4, grant_of(3, 7)).admitted);
+    EXPECT_TRUE(fence.admit("shard/1", 4, grant_of(2, 7)).admitted);
+  }
+}
+
 // A store emptied or put back from a copy may grant its own node an epoch it granted before. Both
 // leases name one holder, and only the grant tells them apart.
 TEST(LeaseFence, ANodeThatLostItsStoreIsNotTakenForItsOwnEarlierGrant) {
