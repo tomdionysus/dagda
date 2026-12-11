@@ -291,8 +291,8 @@ struct Disk {
   StartClock head;
   std::set<size_t> truth;
   NodeId author;
-  ClockEntry start;       // The start in use and the number reserved.
-  size_t copies_of = 0;   // Which store it is, for putting a copy back.
+  ClockEntry start;      // The start in use and the number reserved.
+  size_t copies_of = 0;  // Which store it is, for putting a copy back.
 };
 
 struct Store {
