@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 10:20Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 11:20Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -69,6 +69,11 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 7. **For 0.9.0's port, from the link check against Dannan 0.15.0** (done, `COMPLETED.md`): a `SimNodes` configure hook reads its node's wall clock from `nodes.clock(i).unix_ms()` (Dannan c976a24);
    the scratch branch `link-015` (`build/wt-015`) is never merged, and no gate of 0.9.0 counts on it.
+
+8. **NEW: a write that failed is left before the ones after it** (found by reading, 2026-12-11 about 11:00Z; `2026-12-11-journal-damage.md`, "A write that failed"). After a full state disk or a failed sync
+   the sealed journals append behind the part that was written; acknowledged claims and owed copies after it are cut off at the next open, a node pack's later nodes cannot be read, a claims trie can be left
+   unusable. The same code in 0.5.0, 0.7.0 and 0.8.5. Six tests on `feature/journal-full-disk` (5a851946, local, `build/wt-full`, on 0.8.5's code with the mend), running on venus (`/root/lease-run/out-full/`,
+   claim `fulldisk`). Seen red, it goes to the coordinator as a finding, which decides between 0.8.5 and 0.8.6. No product code before that.
 
 **Waits:** the coordinator for the forgotten-node mend (green and sent 09:40Z; the one thing between us and the gate), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; the unnamed repair's design;
@@ -222,13 +227,12 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
-   **State (the branch's tip d2cfae31, pushed; all 89 lease, clock and claimed-collection cases pass, venus, Clang Release, 10:43Z, `/root/lease-run/out-third/`):** the fold, the commit rules, the codec, the tests (the two through the
-   contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
-   on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
+   **State (the branch's tip b5a17f76, pushed; 93 of 93 lease, clock and claimed-collection cases pass at a70393dd, venus, Clang Release, 11:02Z; since then formatting only):** the fold, the commit rules,
+   the codec, the tests (the two through the contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet.
+   Two faults of our own found on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
-   **Each rule taken out once** (`build/lease-broken.py`, 18 cases, venus): 11 failed a test; 7 had none and now do (branch a70393dd, local until run): the mark above an epoch
-   (`mark-unused`, `release-keeps-mark`), a name each side let go, starts that numbered nothing (`within-last`, `within-tag`, `equal-entries-both-go`), a record's grant at the fence. Running: the whole
-   of it green (`out-fifth/`), then those 7 red (`broken-2/`, `broken/`); then push and release claim `lease`; then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
+   **Each of the 18 rules taken out once fails a test** (`build/lease-broken.py`, venus, 11:05Z). Next: the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's
+   "Fencing" says to send it) and the ledger's rule, best after
    DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
