@@ -134,6 +134,11 @@ what every open does before the refusal comes (cut a torn tail, bring the accoun
 0.5.0 can open the store again. It does not know `ledger/owed-copies.bin` and ignores it: copies still owed are not made
 while 0.5.0 runs, and are taken up when a later version opens the store. After a refusal do not start it on that store.
 
+Nodes can be moved one at a time. Tested: 0.5.0 beside 0.8.5, two nodes, each with a `ReachabilityProvider` and no heads,
+each away once while the other wrote, and both collecting. Nothing named was lost. A node that was away does not receive
+the CONTROL objects a 0.5.0 node wrote meanwhile, since 0.5.0 keeps no debt for them: fetch them with
+`Context::Control::ensure_local`, as under 0.5.0. A roll with heads on was not part of this test.
+
 Downgrade: a version before 0.8.0 opens the store once no copies are owed, DATA or CONTROL. A commit's claims on the
 other nodes are made after the commit returns, so a node stopped straight after a commit owes one, even a node alone, and
 both counts may still read 0 at that moment. So stop the writes, leave the node running until `owed_count` and
