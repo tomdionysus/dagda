@@ -14,6 +14,8 @@
 
 #include <atomic>
 #include <chrono>
+#include <future>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -243,6 +245,59 @@ TEST(LeaseHeads, AClaimNoMajorityHoldsIsNotTakenUntilOneDoes) {
   EXPECT_EQ(taken.lease->holder, a.id());
   EXPECT_EQ(taken.lease->epoch, 1u);
   EXPECT_TRUE(reads(b, "test", "work", taken.lease)) << "b never held the confirmed claim";
+}
+
+// A claim that fell short of a majority and then lost to another holder is forgotten once the node
+// has seen the loss, though the node never asks for that lease again: a node that claims names once
+// each would otherwise keep every one it lost for as long as it runs.
+TEST(LeaseHeads, AnUnconfirmedClaimThatIsLostIsForgotten) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // Records of the case's own over each node's spaces, so the count is the case's alone.
+  lease::HeadLeaseRecords on_a(*a.dagda_node().spaces(), a.context().time());
+  lease::HeadLeaseRecords on_b(*b.dagda_node().spaces(), b.context().time());
+  const auto join = [](ClusterNode& node, lease::HeadLeaseRecords& records, const lease::Lease& proposed) {
+    auto answer = std::make_shared<std::promise<lease::LeaseRecords::Joined>>();
+    auto joined = answer->get_future();
+    records.join("test", "work", proposed, deadline, node.context().time().executor(),
+                 [answer](lease::LeaseRecords::Joined result) { answer->set_value(std::move(result)); });
+    return joined.get();
+  };
+  // Both nodes hold the lease space before b starts refusing.
+  ASSERT_TRUE(test::wait_until(
+      [&] { return a.api().heads().current(a.api().heads().id_of("lease")).view && b.api().heads().current(b.api().heads().id_of("lease")).view; }));
+
+  const auto accept_commit = a.options().exchange.numbers.accept_commit;
+  b.interpose([accept_commit](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                              const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == accept_commit) return dannan::net::Handled::failed(503, "refused", "this case refuses every head offered");
+    return std::nullopt;
+  });
+  const auto short_of = join(a, on_a, lease::Lease{a.id(), 1, 1});
+  ASSERT_FALSE(short_of.failure.empty()) << "a claim only a holds was acknowledged";
+  ASSERT_EQ(on_a.unconfirmed(), 1u);
+  EXPECT_FALSE(on_a.read("test", "work"));
+  EXPECT_EQ(on_a.unconfirmed(), 1u) << "a claim that still stands here was forgotten";
+
+  b.interpose(nullptr);
+  const lease::Lease winner{b.id(), 5, 2};
+  const auto won = join(b, on_b, winner);
+  ASSERT_TRUE(won.failure.empty()) << won.failure;
+  ASSERT_TRUE(won.standing);
+  ASSERT_EQ(won.standing->holder, b.id());
+
+  // Only reads on a from here: each asks for the newest head, and the one that brings b's forgets.
+  EXPECT_TRUE(test::wait_until([&] { return on_a.read("test", "work") == won.standing; }, settle)) << "a never read b's lease";
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        (void)on_a.read("test", "work");
+        return on_a.unconfirmed() == 0;
+      },
+      settle))
+      << "a still counts the claim it lost";
 }
 
 // Contract version 6 through the lease space: a holder's release lets another node take the
