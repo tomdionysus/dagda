@@ -520,11 +520,12 @@ heads::Dot commit_piece(ClusterNode& node, const heads::SpaceId& space, const st
 }
 
 // The author record 0.5.0 wrote for a space that had none: the node's own id, nothing authored
-// yet. An upgraded store keeps it until it is opened (Replica::leave_node_author). Written before
-// the space's first commit.
-void author_as_0_5_0(ClusterNode& node, const domain::StorageKey& key, const heads::SpaceId& space, const heads::Magic& magic) {
+// yet; or `author`, an id it had before. An upgraded store keeps it until it is opened
+// (Replica::leave_node_author). Written before the space's first commit.
+void author_as_0_5_0(ClusterNode& node, const domain::StorageKey& key, const heads::SpaceId& space, const heads::Magic& magic,
+                     const std::optional<heads::NodeId>& author = std::nullopt) {
   dannan::net::Writer plain;
-  plain.fixed(node.id().bytes);
+  plain.fixed(author.value_or(node.id()).bytes);
   plain.u64(0);
   plain.u64(0);
   plain.u32(0);
@@ -761,6 +762,99 @@ INSTANTIATE_TEST_SUITE_P(NodeMaintenance, ACrashWhileSpacesLeaveTheNodesId, test
                            return std::string("Unnamed");
                          });
 
+// What one node's tree space claimed, as the node it was claimed at is asked for it.
+struct TreeClaims {
+  heads::Dot dot;
+  store::ObjectId piece;
+  std::vector<store::ObjectId> nodes;
+};
+
+TreeClaims claim_in_tree(ClusterNode& node, const heads::SpaceId& tree, const store::ObjectId& piece) {
+  TreeClaims out{commit_piece(node, tree, "pack", piece), piece, {}};
+  auto* space = node.dagda_node().spaces()->find(tree);
+  if (!space) {
+    ADD_FAILURE() << "the tree space is not open";
+    return out;
+  }
+  const auto view = space->current();
+  if (!view) {
+    ADD_FAILURE() << "the tree space has no view after its commit";
+    return out;
+  }
+  space->spec().tree->collect_nodes(*space->fields(*view).root, *space->reader(), out.nodes);
+  EXPECT_FALSE(out.nodes.empty());
+  return out;
+}
+
+// The claims have reached `here`, with the nodes they are on.
+bool claimed_at(ClusterNode& here, const TreeClaims& made) {
+  const auto under = [&](contract::RetentionClass of, const store::ObjectId& id) { return here.claims().claims(of, id).adds.contains(made.dot.author); };
+  return test::wait_until([&] {
+    return under(contract::RetentionClass::data, made.piece) && std::all_of(made.nodes.begin(), made.nodes.end(), [&](const auto& node) {
+             return here.control().has(node) && under(contract::RetentionClass::control, node);
+           });
+  });
+}
+
+void expect_held(ClusterNode& here, const TreeClaims& made, const std::string& when) {
+  EXPECT_TRUE(here.data().has(made.piece)) << when;
+  EXPECT_TRUE(here.claims().retained(contract::RetentionClass::data, made.piece)) << when;
+  for (const auto& node : made.nodes) {
+    EXPECT_TRUE(here.control().has(node)) << when;
+    EXPECT_TRUE(here.claims().retained(contract::RetentionClass::control, node)) << when;
+  }
+}
+
+// The head of `space` at `here` gives `dot`'s author that number or a later one.
+bool lists(ClusterNode& here, const heads::SpaceId& space, const heads::Dot& dot) {
+  return test::wait_until([&] {
+    (void)here.api().heads().read(space, HeadRead::converged, register_deadline);
+    auto* opened = here.dagda_node().spaces()->find(space);
+    const auto view = opened->current();
+    if (!view) return false;
+    const auto clock = opened->fields(*view).clock;
+    const auto found = clock.find(dot.author);
+    return found != clock.end() && found->second >= dot.sequence;
+  });
+}
+
+// Dannan at `here` no longer knows `id` was ever a node.
+bool forgotten_at(ClusterNode& here, const heads::NodeId& id) {
+  return test::wait_until([&] {
+    const auto roster = here.context().nodes().roster();
+    return std::none_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == id; });
+  });
+}
+
+// The collector's passes at `here`, then its graces: `check` after each.
+void collect_for_sixty_days(ClusterNode& here, dannan::test::SteppedWall& wall, const std::function<void(const std::string&)>& check) {
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto report = here.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+  }
+  check("after two passes");
+  for (int pass = 0; pass < 3; ++pass) {
+    wall.advance(24h * 20);
+    (void)here.run_maintenance_once();
+  }
+  check("after sixty days");
+}
+
+ClusterNodeOptions stepped_options(const dannan::test::SteppedWall& wall, size_t copies) {
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.network_wall = &wall;
+  options.garbage_grace = 1min;
+  options.store.replication = copies;
+  options.store.write_copies = copies;
+  return options;
+}
+
+// Both spaces of `node` as 0.5.0 left them, under `author`: the node's own id, or one it had before.
+void both_author_as(ClusterNode& node, std::initializer_list<heads::SpaceId> spaces, const heads::NodeId& author) {
+  for (const auto& space : spaces) author_as_0_5_0(node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author);
+}
+
 // What the node left behind does with the gone node's tree space: opens it only once the
 // collector has run, or never opened it at all and only stores its objects.
 enum class TreeHere { opened_late, never_opened };
@@ -774,14 +868,8 @@ class ANodeForgotten : public testing::TestWithParam<TreeHere> {};
 TEST_P(ANodeForgotten, KeepsWhatItsOtherSpaceClaimedHere) {
   dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
   Cluster cluster;
-  ClusterNodeOptions options;
-  options.wall = &wall;
-  options.network_wall = &wall;
-  options.garbage_grace = 1min;
-  options.store.replication = 2;
-  options.store.write_copies = 2;
-  auto& a = cluster.add("a", options);
-  auto& b = cluster.add("b", options);
+  auto& a = cluster.add("a", stepped_options(wall, 2));
+  auto& b = cluster.add("b", stepped_options(wall, 2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const bool late = GetParam() == TreeHere::opened_late;
@@ -791,85 +879,40 @@ TEST_P(ANodeForgotten, KeepsWhatItsOtherSpaceClaimedHere) {
     ASSERT_EQ(open_tree(b, "test/own-state"), tree);
   }
   ASSERT_EQ(open_registers(b, "test/directory"), registers);
-  for (const auto& space : {tree, registers}) author_as_0_5_0(a, a.node_local_key(), space, a.dagda_node().spaces()->find(space)->spec().magics.author);
+  both_author_as(a, {tree, registers}, a.id());
 
   const auto piece = orphan(a, 90);
   ASSERT_EQ(orphan(b, 90), piece);
-  const auto claimed = commit_piece(a, tree, "pack", piece);
-  ASSERT_EQ(claimed.author, a.id());
+  const auto made = claim_in_tree(a, tree, piece);
+  ASSERT_EQ(made.dot.author, a.id());
   heads::Dot last;
   for (int n = 0; n < 8; ++n) last = commit_refs(a, registers, "k", {});
   ASSERT_EQ(last.author, a.id());
-  ASSERT_GE(last.sequence, claimed.sequence) << "the register space's clock does not reach the claim, so nothing is tested";
-
-  std::vector<store::ObjectId> nodes;
-  {
-    auto* space = a.dagda_node().spaces()->find(tree);
-    ASSERT_NE(space, nullptr);
-    const auto view = space->current();
-    ASSERT_TRUE(view);
-    space->spec().tree->collect_nodes(*space->fields(*view).root, *space->reader(), nodes);
-  }
-  ASSERT_FALSE(nodes.empty());
-  const auto gone = a.id();
-  const auto under_its_id = [&](contract::RetentionClass of, const store::ObjectId& id) { return b.claims().claims(of, id).adds.contains(gone); };
-  ASSERT_TRUE(test::wait_until([&] {
-    return under_its_id(contract::RetentionClass::data, piece) && std::all_of(nodes.begin(), nodes.end(), [&](const auto& node) {
-             return b.control().has(node) && under_its_id(contract::RetentionClass::control, node);
-           });
-  })) << "the peer's claims never reached this node";
-  const auto clocked = [&] {
-    (void)b.api().heads().read(registers, HeadRead::converged, register_deadline);
-    auto* space = b.dagda_node().spaces()->find(registers);
-    const auto view = space->current();
-    if (!view) return false;
-    const auto clock = space->fields(*view).clock;
-    const auto found = clock.find(gone);
-    return found != clock.end() && found->second >= claimed.sequence;
-  };
-  ASSERT_TRUE(test::wait_until(clocked)) << "the register space's head here never listed the peer";
-  const auto all_held = [&](const std::string& when) {
-    EXPECT_TRUE(b.data().has(piece)) << when;
-    EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, piece)) << when;
-    for (const auto& node : nodes) {
-      EXPECT_TRUE(b.control().has(node)) << when;
-      EXPECT_TRUE(b.claims().retained(contract::RetentionClass::control, node)) << when;
-    }
-  };
+  ASSERT_GE(last.sequence, made.dot.sequence) << "the register space's clock does not reach the claim, so nothing is tested";
+  ASSERT_TRUE(claimed_at(b, made)) << "the peer's claims never reached this node";
+  ASSERT_TRUE(lists(b, registers, made.dot)) << "the register space's head here never listed the peer";
 
   // It goes for good, and Dannan forgets it.
+  const auto gone = a.id();
   a.stop();
   ASSERT_TRUE(cluster.dead_to(b, gone));
   wall.advance(24h * 31);
-  const auto listed = [&] {
-    const auto roster = b.context().nodes().roster();
-    return std::any_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == gone; });
-  };
-  ASSERT_TRUE(test::wait_until([&] { return !listed(); })) << "never forgotten, so nothing is tested";
+  ASSERT_TRUE(forgotten_at(b, gone)) << "never forgotten, so nothing is tested";
   b.restart();
-  ASSERT_FALSE(listed());
+  ASSERT_TRUE(forgotten_at(b, gone));
   registers = open_registers(b, "test/directory");
-  ASSERT_TRUE(clocked());
-  all_held("at the restart");
+  ASSERT_TRUE(lists(b, registers, made.dot));
+  expect_held(b, made, "at the restart");
 
   // Written and let go of since, so collected: the collector did run.
   const auto later = orphan(b, 91);
   ASSERT_TRUE(commit_refs(b, registers, "later", {later}));
   ASSERT_TRUE(commit_refs(b, registers, "later", {}));
-  for (int pass = 0; pass < 2; ++pass) {
-    const auto report = b.run_maintenance_once();
-    ASSERT_TRUE(report.gc) << report.gc_skipped;
-  }
-  all_held("after two passes");
-  for (int pass = 0; pass < 3; ++pass) {
-    wall.advance(24h * 20);
-    (void)b.run_maintenance_once();
-  }
-  all_held("after sixty days");
+  collect_for_sixty_days(b, wall, [&](const std::string& when) { expect_held(b, made, when); });
   EXPECT_FALSE(b.data().has(later));
   if (late) {
     EXPECT_EQ(open_tree(b, "test/own-state"), tree);
-    all_held("at the tree space's late open");
+    expect_held(b, made, "at the tree space's late open");
   }
   b.stop();
 }
@@ -878,6 +921,234 @@ INSTANTIATE_TEST_SUITE_P(NodeMaintenance, ANodeForgotten, testing::Values(TreeHe
                          [](const testing::TestParamInfo<TreeHere>& here) {
                            return std::string(here.param == TreeHere::opened_late ? "ItsTreeSpaceOpenedLate" : "ItsTreeSpaceNeverOpenedHere");
                          });
+
+// The gone node's last commits are brought here only after it is forgotten, by a third node that
+// was away too. They raise its number past what its tree space claimed here: a number that moves
+// now does not make the author a space's own.
+TEST(NodeMaintenance, AForgottenNodesLastCommitsBroughtLateReleaseNothingItClaimedHere) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 3));
+  auto& b = cluster.add("b", stepped_options(wall, 3));
+  auto& c = cluster.add("c", stepped_options(wall, 3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto tree = open_tree(a, "test/own-state");
+  auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  ASSERT_EQ(open_registers(c, "test/directory"), registers);
+  both_author_as(a, {tree, registers}, a.id());
+
+  const auto piece = orphan(a, 92);
+  ASSERT_EQ(orphan(b, 92), piece);
+  ASSERT_EQ(orphan(c, 92), piece);
+  for (uint64_t n = 93; n < 97; ++n) ASSERT_TRUE(commit_piece(a, tree, "before", orphan(a, n)));
+  const auto made = claim_in_tree(a, tree, piece);
+  ASSERT_EQ(made.dot.author, a.id());
+  const auto early = commit_refs(a, registers, "k", {});
+  ASSERT_LT(early.sequence, made.dot.sequence) << "the number reaches the claim before the late commits do, so nothing is tested";
+  ASSERT_TRUE(claimed_at(b, made)) << "the peer's claims never reached this node";
+  ASSERT_TRUE(lists(b, registers, early));
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  heads::Dot last;
+  for (int n = 0; n < 8; ++n) last = commit_refs(a, registers, "k", {});
+  ASSERT_EQ(last.author, a.id());
+  ASSERT_GE(last.sequence, made.dot.sequence);
+  ASSERT_TRUE(lists(c, registers, last));
+  const auto gone = a.id();
+  a.stop();
+  c.stop();
+  wall.advance(24h * 31);
+  b.start();
+  ASSERT_TRUE(forgotten_at(b, gone)) << "never forgotten, so nothing is tested";
+  registers = open_registers(b, "test/directory");
+
+  c.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_EQ(open_registers(c, "test/directory"), registers);
+  ASSERT_TRUE(lists(b, registers, last)) << "the late commits never came";
+  ASSERT_TRUE(forgotten_at(b, gone)) << "known again, so nothing is tested";
+  expect_held(b, made, "at the late commits");
+  collect_for_sixty_days(b, wall, [&](const std::string& when) { expect_held(b, made, when); });
+  b.stop();
+  c.stop();
+}
+
+// It is this node that was away over thirty days: what it forgets at its start is a peer that is
+// well and comes back.
+TEST(NodeMaintenance, ANodeLongAwayReleasesNothingAPeerItForgotClaimedHere) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 2));
+  auto& b = cluster.add("b", stepped_options(wall, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto tree = open_tree(a, "test/own-state");
+  auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  both_author_as(a, {tree, registers}, a.id());
+
+  const auto piece = orphan(a, 98);
+  ASSERT_EQ(orphan(b, 98), piece);
+  const auto made = claim_in_tree(a, tree, piece);
+  heads::Dot last;
+  for (int n = 0; n < 8; ++n) last = commit_refs(a, registers, "k", {});
+  ASSERT_EQ(last.author, a.id());
+  ASSERT_GE(last.sequence, made.dot.sequence);
+  ASSERT_TRUE(claimed_at(b, made)) << "the peer's claims never reached this node";
+  ASSERT_TRUE(lists(b, registers, made.dot));
+
+  b.stop();
+  wall.advance(24h * 31);
+  // Not reachable while this node starts.
+  const auto peer = a.id();
+  a.stop();
+  b.start();
+  ASSERT_TRUE(forgotten_at(b, peer)) << "never forgotten, so nothing is tested";
+  registers = open_registers(b, "test/directory");
+  ASSERT_TRUE(lists(b, registers, made.dot));
+  collect_for_sixty_days(b, wall, [&](const std::string& when) { expect_held(b, made, when); });
+
+  a.start();
+  ASSERT_TRUE(cluster.converged());
+  tree = open_tree(a, "test/own-state");
+  ASSERT_EQ(open_registers(a, "test/directory"), registers);
+  const auto next = commit_refs(a, registers, "k", {});
+  EXPECT_NE(next.author, peer);
+  ASSERT_TRUE(lists(b, registers, next));
+  collect_for_sixty_days(b, wall, [&](const std::string& when) { expect_held(b, made, when + " with the peer back"); });
+  expect_held(a, made, "at the peer itself");
+  a.stop();
+  b.stop();
+}
+
+// This node's id was changed while its keys and its store were kept, so its spaces still wrote
+// under the id it had before: no node known has that id, and its registers name another node than
+// their author.
+TEST(NodeMaintenance, ANodeGivenANewIdReleasesNothingItClaimedUnderTheOldOne) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 1));
+  a.start();
+  auto tree = open_tree(a, "test/own-state");
+  auto registers = open_registers(a, "test/directory");
+  const auto before = heads::NodeId::random();
+  both_author_as(a, {tree, registers}, before);
+
+  const auto made = claim_in_tree(a, tree, orphan(a, 99));
+  ASSERT_EQ(made.dot.author, before);
+  heads::Dot last;
+  for (int n = 0; n < 8; ++n) last = commit_refs(a, registers, "k", {});
+  ASSERT_EQ(last.author, before);
+  ASSERT_GE(last.sequence, made.dot.sequence);
+
+  a.restart();
+  registers = open_registers(a, "test/directory");
+  expect_held(a, made, "at the restart");
+  collect_for_sixty_days(a, wall, [&](const std::string& when) { expect_held(a, made, when); });
+
+  // It writes under an author of its own from here, and what it lets go of is collected.
+  const auto later = orphan(a, 100);
+  EXPECT_NE(commit_refs(a, registers, "later", {later}).author, before);
+  ASSERT_TRUE(commit_refs(a, registers, "later", {}));
+  collect_for_sixty_days(a, wall, [&](const std::string& when) { expect_held(a, made, when + " with an author of its own"); });
+  EXPECT_FALSE(a.data().has(later));
+  tree = open_tree(a, "test/own-state");
+  expect_held(a, made, "at the tree space's late open");
+  a.stop();
+}
+
+// A peer whose id was changed writes on under the id it had before, its registers naming the new
+// one. A register it wrote under the old id still stands and names that id as a node's, so the
+// commits made since prove nothing.
+TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 3));
+  auto& b = cluster.add("b", stepped_options(wall, 3));
+  // The same peer under its new id: it keeps the old one's author record.
+  auto& renamed = cluster.add("renamed", stepped_options(wall, 3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto tree = open_tree(a, "test/own-state");
+  auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  ASSERT_EQ(open_registers(renamed, "test/directory"), registers);
+  const auto old_id = a.id();
+  both_author_as(a, {tree, registers}, old_id);
+
+  const auto piece = orphan(a, 101);
+  ASSERT_EQ(orphan(b, 101), piece);
+  ASSERT_EQ(orphan(renamed, 101), piece);
+  const auto made = claim_in_tree(a, tree, piece);
+  heads::Dot last;
+  for (int n = 0; n < 8; ++n) last = commit_refs(a, registers, "k", {});
+  ASSERT_EQ(last.author, old_id);
+  ASSERT_GE(last.sequence, made.dot.sequence);
+  ASSERT_TRUE(claimed_at(b, made)) << "the peer's claims never reached this node";
+  ASSERT_TRUE(lists(renamed, registers, last));
+  a.stop();
+  ASSERT_TRUE(cluster.dead_to(b, old_id));
+  ASSERT_TRUE(cluster.dead_to(renamed, old_id));
+
+  both_author_as(renamed, {registers}, old_id);
+  wall.advance(24h * 31);
+  ASSERT_TRUE(forgotten_at(renamed, old_id));
+  ASSERT_TRUE(forgotten_at(b, old_id)) << "never forgotten, so nothing is tested";
+  b.restart();
+  ASSERT_TRUE(cluster.converged());
+  registers = open_registers(b, "test/directory");
+  const auto since = commit_refs(renamed, registers, "since", {});
+  ASSERT_EQ(since.author, old_id);
+  ASSERT_GT(since.sequence, last.sequence);
+  ASSERT_TRUE(lists(b, registers, since));
+  ASSERT_TRUE(forgotten_at(b, old_id)) << "known again, so nothing is tested";
+  collect_for_sixty_days(b, wall, [&](const std::string& when) { expect_held(b, made, when); });
+  b.stop();
+  renamed.stop();
+}
+
+// What a live peer lets go of is still collected here: after a restart it takes one commit of the
+// peer's own, seen as the head, to know its author for a space's.
+TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 2));
+  auto& b = cluster.add("b", stepped_options(wall, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  const auto garbage = orphan(a, 102);
+  ASSERT_EQ(orphan(b, 102), garbage);
+  const auto kept = orphan(a, 103);
+  ASSERT_EQ(orphan(b, 103), kept);
+  const auto first = commit_refs(a, registers, "k", {garbage});
+  ASSERT_NE(first.author, a.id());
+  ASSERT_TRUE(commit_refs(a, registers, "kept", {kept}));
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(contract::RetentionClass::data, id).adds.contains(first.author); };
+    return under(garbage) && under(kept);
+  })) << "the peer's claims never reached this node";
+  ASSERT_TRUE(commit_refs(a, registers, "k", {}));
+
+  b.restart();
+  ASSERT_TRUE(cluster.converged());
+  registers = open_registers(b, "test/directory");
+  const auto again = commit_refs(a, registers, "again", {});
+  ASSERT_EQ(again.author, first.author);
+  ASSERT_TRUE(lists(b, registers, again));
+  collect_for_sixty_days(b, wall, [&](const std::string& when) {
+    EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when;
+    EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
+  });
+  EXPECT_FALSE(b.data().has(garbage));
+  EXPECT_TRUE(b.data().has(kept));
+  a.stop();
+  b.stop();
+}
 
 // Two register spaces on one node, the second far past the first in number. What the first holds
 // stays, and so does the claim of a commit of its own still in flight, whoever wrote both.
