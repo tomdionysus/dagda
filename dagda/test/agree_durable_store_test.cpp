@@ -308,6 +308,9 @@ TEST(AgreeDurableStore, KeepsWhatItAnsweredForAcrossACrashAtEveryOperation) {
       ASSERT_TRUE(rig.store->ready());
       const auto found = rig.image(*rig.store);
       ASSERT_TRUE(found == *before || (after && found == *after));
+      uint64_t files = 0;
+      for (const auto& path : rig.segments()) files += rig.disk.stat(path).or_throw().size;
+      ASSERT_EQ(files, rig.store->figures().file_bytes) << "a segment nothing reads was left on the disk";
       // And it goes on from there.
       ASSERT_TRUE(rig.keep(0, held_of(900, {{"later", whole(900, {1})}})).kept);
       rig.crash_and_open(tear);
@@ -346,7 +349,8 @@ TEST(AgreeDurableStore, DamageBeforeASyncedKeepIsLostStateAndWhatIsLeftIsKept) {
     ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
     const auto at = rig.store->figures().file_bytes;
     ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
-    ASSERT_TRUE(rig.keep(0, held_of(1, {{"c", whole(4, {3})}})).kept);
+    // More keeps than the few that writing it all again will take: their numbers are not used twice.
+    for (uint64_t i = 0; i < 8; ++i) ASSERT_TRUE(rig.keep(0, held_of(1, {{"c", whole(4 + i, {3})}})).kept);
     rig.store.reset();
     rig.run();
     rig.damage(rig.segments().at(0), at + 50);
