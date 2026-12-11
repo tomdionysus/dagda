@@ -21,7 +21,9 @@ coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a
 what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 **In progress:**
-1. **0.8.5's gate, once, on 494e3d1b** (venus, claim `gate`, `/root/gate-085/`, branch `gate-085` in `dagda.bundle`): `run.sh gcc check release docs` started 03:52Z;
+1. **0.8.5's gate, once, on a3921e37** (venus, claim `gate`, `/root/gate-085/`, branch `gate-085` in `dagda.bundle`): `run.sh gcc check release docs` restarted 04:04Z.
+   The first start, on 494e3d1b, was void: a test case built the register provider without the node ids (the collector check and the shared author merged with no text
+   conflict and did not compile together). Since then `build/syntax-all.sh` (W= the tree) checks every source file after a merge, before cores are claimed;
    clang and TSan follow as `run.sh clang clang` and `run.sh tsan tsan`. The list of changes went to the coordinator first (`build/changes-085.md`).
    **The gate record must say:** the permission step ran 3 cases and TSan's second run 2, counted by hand (`tools/ci.sh` names them in a filter, and a renamed case
    would pass as nothing run: made a failure in the script after 0.8.5); four cases owe no red run, since 0.8.4 lacks what they call (the three `HeadsReplica` ones and
@@ -29,12 +31,11 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
    Also: C tried 0.7.1, not 0.7.0, which the live forge runs. The coordinator read the list whole; nothing comes out.
    **Owed before the tag (the coordinator):** (a) the rekey stopping at a read error: `LedgerSealedJournal.AFailedReadRefusesARekeyAndLeavesTheFile`, one of the 7 that failed
    on 0.8.4's code; tell it. (b) **A crash while a space takes its own author: no test shows claims and objects kept.** `HeadsReplica.ACrashBeforeTheNewAuthorIsRecorded...`
-   covers the author record only. A node case is to be written, on a branch from 494e3d1b, and run alone beside the gate: green, the tag stands on this gate; red, no tag.
-   In `node_maintenance_test.cpp` after `what_a_tree_space_claimed_stays` (its helpers do the setting up): a tree space and a register space written under the node's id, each
-   claiming an object; stop; the open cut by a directory at `author.meta.tmp` (or whatever name Dannan's `durable_replace_file` writes; `replica.cpp:122`) so the open is
-   refused with the old record whole; cut at the first space, then at the second with the first already changed; stop, half a record left as `.tmp`, open again; then both
-   authors are their own, each claim held as before, and after the collector's passes and 60 days nothing named is gone while a superseded object is. Seen to fail once with
-   `register_reachability.cpp:257` taken out.
+   covers the author record only. **Written, not run yet:** `NodeMaintenance/ACrashWhileSpacesLeaveTheNodesId.LosesNoClaimAndNoObject`, three forms (both spaces cut, the
+   tree space only, the register space only), on `feature/author-crash` (local, `build/wt-crash`). It puts the state a crash leaves on the disk back (the old record, half
+   a new one beside it); it cuts no power. Queued on venus (`build/crash-run.sh`, claim `collect`, results in `/root/collect/crash/`): green on the release's code, then
+   red with the node ids not withheld (`crash-red-a`) and with authors listed elsewhere not withheld either (`crash-red-b`). Green, the tag stands on the gate; red on
+   the real code, no tag. Both answers went to the coordinator.
 2. Then: merge to main and develop (CHANGELOG.md conflicts), tag, push to both servers, the packages, stage, report. At the tag check the limits in the notes again
    (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
    At staging the coordinator wants: the path, sha256s for both architectures, the gate's counts with the 3 and the 2, and whether the step by hand after a restore is
@@ -58,7 +59,7 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
     (3 commits against 1 must fail; 1 against 1 and the `author-chain-broken` step are expected to pass).
     The same commit on `restored-070`, `restored-082` (syntax checked against their own headers) and `restored-050` (not checked: no Dannan 0.12 headers here), all in
     `build/restored.bundle`; worktrees `build/wt-r070`, `wt-r082`, `wt-r050`. `heads/sealed_file.h`, which gives a space's directory, is the same file from 0.5.0 to 0.8.4.
-    **Queued on venus behind the wider runs** (`build/restored-run.sh`, claim `collect`, results in `/root/collect/restored/`): the fix branch, then 0.7.0, then
+    **Queued on venus behind the crash case** (the same script and claim, results in `/root/collect/crash/`): the fix branch, then 0.7.0, then
     0.8.2. On each the first case must fail and the other two pass. 0.8.5's gate goes before it: stop the script if the gate is cleared and no other cores are free.
     0.5.0 is not in it: that tree needs Dannan 0.12 (the `dagda-probe` images on neptune have it).
   - **Prove the step by hand** on 0.7.0 first (Ilmarinen's way back), then 0.8.2 and 0.5.0, each with its own directory layout: an older copy restored, the loss
