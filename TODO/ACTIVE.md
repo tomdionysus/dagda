@@ -226,7 +226,7 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
    on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
-   **Running on venus** (claim `lease`): each rule taken out once (`lease-broken.py`, 18 cases, `/root/lease-run/broken/`); without `mark-unused` nothing fails, so it needs a test or a reason; then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
+   **Running on venus** (claim `lease`): each rule taken out once (`lease-broken.py`, 18 cases, `/root/lease-run/broken/`); without `mark-unused` nothing failed: our folds leave no mark above the floor, but a peer's head is taken as it stands, so the rule stays, with `AMarkAboveTheLeasesEpochBindsTheNextGrantAndTheRelease` (local commit, not run); then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
    DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
@@ -299,15 +299,20 @@ format change). Mimir marks and sweeps nothing. **Its crash and fault rules, eac
 once** (saturn, Clang Release, 4a247983, 10:33-10:46Z; 30 rules, `build/agree-broken.py`): about half had no test that failed without them, the whole full-disk path among them. Tests written
 (`feature/durable-store` 34242a42, local): `AFullDiskRefusesTheKeepAndNothingElse`, `OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReadsIsDurable`, `ABatchWithAHoleInItIsCutWhole`,
 `AFrameAfterOnesWrittenLaterIsLostState`, `AnOlderMarkerIsLostState`, and three made stricter; 26 of 26 pass (saturn, 10:46Z). **Running on saturn** (claim `agree`): 15 rules out again
-(`/root/collect/agree-broken/`), then `agree-third.sh`: 3122b069's tests (`durable-clean-pages/`) and the two rules of open's sync out.
+(`agree-next.sh`, `/root/collect/agree-broken/`, moved to `agree-broken-2` after it), then `agree-third.sh`: 3fda988a's tests (`durable-clean-pages/`) and open's three rules and `abandon-not-cut` out.
+Seen so far in the second round: each rule out fails a test, but `abandon-not-cut`. **That one needs a test, not a reason:** a refused batch left in the file keeps its sequences, which are used
+again, so a later keep whose frame is as long as the refused batch's first is followed by the refused batch's second, and a restart takes it for kept. The test: several small keeps in one batch
+(flushed, so at least 400 bytes) and a large one that meets the full disk; then one keep as long as the first; open again; the second of the refused ones must not be there.
 Rules that stay without a test, and why: the directory sync after a new segment (the marker's own directory sync follows; only a disk that keeps a rename and not the earlier create needs it, which
 the simulated disk cannot do), the sync after a cut batch (needs a disk that writes back unasked), and a name whose value is gone (any missing frame is a gap first; a guard against our own compaction).
 One rule was dropped as dead: a gap before the newest segment, which the marker's synced number always catches.
-**Found by reading, being settled:** after a failed sync Linux may mark the pages clean and keep them cached, so the next open's sync succeeds and writes nothing; a vote read from the cache is then
-answered from and lost at a power cut. Dannan (10:50Z) agrees, has no such log of its own, and proposes a `sim::Disk` mode for 0.16.0; until then the test has its own cache over the disk, by the byte
-(`WhatAnOpenReadsAfterAFailedSyncOutlivesAPowerCut`). Mend written (3122b069): open writes again the frames after the last sequence vouched for, then syncs, and refuses to open if that sync fails.
-**Not run yet, nor seen red. Still open:** the frames' sequences vouched for are only known from later frames, the marker and the note, so after an open whose own sync fails the next open must still
-write them again (the test's second case); and the marker's and note's own writes under the same cache are to be read through.
+**Two faults at open, found by reading (2026-12-11), mended on the branch, neither run nor seen red yet:**
+1. After a failed sync Linux may mark the pages clean and keep them cached, so the next open's sync succeeds and writes nothing; a vote read from the cache is answered from and lost at a power cut.
+   Open now writes again the frames after the last sequence vouched for, then syncs, and refuses to open if that sync fails (`WhatAnOpenReadsAfterAFailedSyncOutlivesAPowerCut`, over a cache of
+   the test's own, by the byte). Dannan (10:50Z) agrees, has no such log, and proposes a `sim::Disk` mode for 0.16.0.
+2. A process that died between the marker's rename and the directory's sync left a name nothing made durable: a power cut then brought the older marker back beside a segment it does not know, and the
+   store refused to vote over nothing lost. Open now syncs the directory (`AMarkerReadAtOpenOutlivesAPowerCut`). Read through and sound as they are: the marker's own bytes (always written whole),
+   the floor (an old segment goes only after the marker's directory sync), the note (claims less when lost).
 Then the same bench for keeps a second, one space and eight, beside
 the device's own sync rate (its directory on the disk to measure, nothing else running there), to Dannan, Kvasir and Ath
 (Kvasir asks that no shared log be built before the figures). The changelog entry is written. Squash the WIP commits
