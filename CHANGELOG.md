@@ -7,12 +7,16 @@ Fixed:
 - **Repair sends an object that costs more than its credit can bank.** A push costs the object's size times the owners
   lacking it, and the bank holds the larger of an extent and five seconds of the link, within `max_window_bytes` and the
   transfer pool. A push that cost more never started, and what was queued behind it on that node waited too. With 16 MiB
-  extents and two owners lacking a copy, that takes a link under 6.4 MiB/s or a window under 32 MiB. Owners that repair
-  pull such an object for themselves; it stayed short where they could not, with their maintenance off or the reference
-  not yet known there. Such a push now starts from a full bank and the rest is owed, so repair still keeps to the link's
+  extents and two owners lacking a copy, that takes a link under 6.4 MiB/s or a window under 32 MiB. The
+  step that stopped there started no pull either, so nodes that all repair could hold one another short until something
+  else changed: three nodes, each holding one object the others lacked, stopped at 6 copies of 9. Such a push now starts from a full bank and the rest is owed, so repair still keeps to the link's
   rate. An older node in this state shows `repair.gate.last` as `credit` and `repair.gate.credit` rising, while
   `repair.copies_pushed`, `repair.copies_pulled` and `repair.bytes` stand still and `repair.last_credit_bytes` stays at
   the full bank.
+- **Repair no longer rests while a copy waits on a retry.** An object a peer could not settle at once (a copy promised
+  and lost, a fetch that failed, a peer already fetching it) is tried again after a second, then at doubling delays. A
+  pass that left only such objects counted as finished, and nothing looked at them again until a node event or a new
+  survey. Repair now wakes when the first is due (`RepairResult::retry_in`).
 
 ## 0.8.4: a peer cut off does not hold a heal
 
