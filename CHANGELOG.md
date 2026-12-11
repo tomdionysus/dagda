@@ -85,8 +85,8 @@ Known faults, not fixed here:
   has made as many commits since as it had made after the copy. So do not start a node from an older copy without this step.
   Before it first starts, put an
   empty file `author-chain-broken` in each directory under `heads/` of its state directory (`docs/guide/restore.md`).
-  A test on this version's code shows both losses, and none with the file there. The step is not tried on older versions. A node that was only stopped or switched off is
-  not affected. The fix is planned for 0.8.6.
+  A test on the code of 0.7.0, 0.8.2 and this version shows both losses, and none with the file there; other versions are not tried. A node that was only stopped or
+  switched off is not affected. The fix is planned for 0.8.6.
 - **Repair sends peers nothing that no inventory names.** On a host with no `ReachabilityProvider` registered that is
   everything but the DATA its open register spaces name. Such an object has the copies its write made, the second copy
   sent after it, the copies owed for it, retried every `owed_retry`, and whatever the host refills itself. A node still

@@ -23,8 +23,9 @@ Put an empty file named `author-chain-broken` in each directory under `heads/` o
 directory. At its first commit in that space the node takes a new author id and starts again from
 one, and removes the file. Its earlier commits are still known as its own.
 
-A test on 0.8.5's code restores an older copy, shows the loss without the file and none with it. The
-step is not yet tried on older versions.
+A test on the code of 0.7.0, 0.8.2 and 0.8.5 restores an older copy, shows the loss without the file and
+none with it. It has two nodes and one space, and the step was tried where the node had made fewer
+commits since the restore than after the backup. The step is not tried on other versions.
 
 The host's own counters go back with the backup too: a number the host gives out per node, such as an inode
 number, may already have been used by the node before it was restored, and a new author does not change that.
