@@ -21,7 +21,9 @@
 
 namespace dagda::heads {
 
+class Space;
 class Spaces;
+struct SpaceView;
 
 /// What the register spaces open on this node refer to, as the collector asks it: Dagda's own
 /// ReachabilityProvider, which the node always runs, unioned with an owner's when one is
@@ -39,6 +41,13 @@ class Spaces;
 /// the node's own id, so a clock entry under a node id, or under an author a space that is no
 /// register space lists as well, says nothing of whose the claims are: both are clocked at zero,
 /// in an owner's answer too once the two are unioned, and no claim under them is released.
+///
+/// Nothing says of an id that it WAS a node's once its node is forgotten, so an author is released
+/// only when it is known to be a space's own: this node's by its author records, a peer's once
+/// inventory() has read, as a head, a plain commit of that peer's whose registers name another
+/// node than the commit's author. Any other is clocked at zero. Proof is kept in memory, so after
+/// a start a peer's garbage waits until such a head is read. The node every register read names as
+/// its writer is a node id for good, whatever was proven.
 ///
 /// It answers no retirements, no batches and no CONTROL epoch: with no owner, CONTROL is never
 /// swept.
@@ -67,7 +76,7 @@ class RegisterReachability final : public contract::ReachabilityProvider {
   /// be read here, or a node or object list that cannot, makes it incomplete; `pause`'s
   /// MaintenanceStopping goes through.
   contract::Reachability inventory(const std::function<void()>& pause) override;
-  /// A digest of each open space's id and usable heads, and of the authors withheld; none with
+  /// A digest of each open space's id and usable heads, and of the authors withheld and known; none with
   /// no space open, or while a space's heads cannot be read.
   std::optional<contract::Hash256> release_head() override;
   /// What the heads `head` was answered for refer to, and their clock. Throws
@@ -87,12 +96,13 @@ class RegisterReachability final : public contract::ReachabilityProvider {
     SpaceId id{};
     std::vector<HeadIdentity> heads;
   };
-  // A release head's answer: its spaces, and the authors clocked at zero whatever they list.
+  // A release head's answer: its spaces, the authors listed elsewhere, which are clocked at zero,
+  // and the only ones that are not, those known to be a space's own.
   struct Release {
     contract::Hash256 head{};
     std::vector<HeldSpace> spaces;
-    std::set<NodeId> nodes;
     std::set<NodeId> elsewhere;
+    std::set<NodeId> spaces_own;
   };
   // The open spaces with their maps, in id order.
   struct Open {
@@ -102,12 +112,16 @@ class RegisterReachability final : public contract::ReachabilityProvider {
   std::vector<Open> open() const;
   // The authors the open spaces that are no register space list. Throws when a head cannot be read.
   std::set<NodeId> listed_elsewhere() const;
+  // Takes the author of `head` as a space's own when the commit proves it is no node's id.
+  void prove(const Space& space, const RegisterMap& map, const Record& head, const SpaceView& view, const RegisterWriters& writers);
 
   RegisterSpaces& _registers;
   Spaces* const _spaces;
   const std::function<std::vector<NodeId>()> _nodes;
-  // Every node id `_nodes` has answered.
+  // Every node id `_nodes` has answered, a register read named, or an author record replaced.
   std::set<NodeId> _known_nodes;
+  // The peers' authors a commit has shown to be a space's own.
+  std::set<NodeId> _proven;
   // The release heads answered, the newest last; a few are kept.
   std::vector<Release> _releases;
   std::optional<uint64_t> _last_stamp;

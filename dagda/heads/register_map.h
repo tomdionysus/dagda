@@ -221,6 +221,12 @@ struct RegisterCommit {
   std::map<std::string, RegisterVersion> written;
 };
 
+/// The nodes the registers of one view name as their writers (RegisterVersion::node).
+struct RegisterWriters {
+  std::set<NodeId> all;     ///< Every register's writer.
+  std::set<NodeId> newest;  ///< The writers of the registers stamped with the highest stamp the head has carried.
+};
+
 /// One key a change touched, both sides as held: a tombstone or an expired register is a
 /// register here.
 struct RegisterChange {
@@ -314,8 +320,13 @@ class RegisterMap {
                                                            const TreeNodeStore& nodes) const;
   /// Every object a register in `view` names, sorted and unique: what the space's
   /// reachability answers, so the collector frees an object once no register names it. An
-  /// expired register still names its objects until a mutation drops it.
-  std::vector<ObjectId> named_objects(const SpaceView& view, const TreeNodeStore& nodes, const TreePause& pause = {}) const;
+  /// expired register still names its objects until a mutation drops it. `writers`, when given,
+  /// has every register's writer added to it, from the same walk.
+  std::vector<ObjectId> named_objects(const SpaceView& view, const TreeNodeStore& nodes, const TreePause& pause = {}, RegisterWriters* writers = nullptr) const;
+  /// The author whose commit of at least one register made `view` of `parent`, its parent's view:
+  /// `view` has no merge parent, its clock raises that one author's entry and no other, and it
+  /// has taken a stamp above any `parent` carried. None when any of this does not hold.
+  std::optional<NodeId> sole_author(const SpaceView& parent, const SpaceView& view) const;
 
   /// The expiry clock, in wall nanoseconds: what an owner computes time left against.
   int64_t now() const noexcept;
