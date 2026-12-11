@@ -618,7 +618,12 @@ fault, not a host's to work round. Next: a test that replaces a node's disk and 
 Read for the design (2026-12-11), nothing written. The pieces exist: the inventory names CONTROL (`InventoryHorizon::not_held(control, ...)`), the held
 ledger has a CONTROL view (`held_view`), and `ControlObjectFetch::pull` asks every peer and checks the bytes. Draft: each node pulls what its own
 inventory names and it lacks. No push, no survey and no new message, so old and new nodes mix. Open:
-- An object held only by a claim, named by no provider (a host's own pack index), is in no inventory, so a replaced node still does not know of it. Does
-  the same hole stand for DATA held only by claims? The survey joins on `inventory->lookup(data)`. Check this first: it decides the design.
+- **Repair covers only what the inventory names, DATA too (by reading, 2026-12-11; no test yet).** The survey drops every id no provider lists and no
+  register's `refs` names (`ledger/availability.cpp:74`, `:98`). The claim walk restores a lost copy only where the claim outlived it, so a node that
+  lost its state gets nothing back for an object only claimed. A host with no provider has no repair at all and is not told, while the collector keeps
+  everything for it: Ilmarinen's packs (tree spaces, no provider, no claims). Its copies come from the owed-copies thread alone. Our fault; no host is
+  to register a provider for it. Told to the coordinator and Ilmarinen, correcting the advice that tied the slow-link fault to its packs.
+  Next: the test (no provider, three copies, one lost, maintenance) seen failing. Likely fix: where nothing can say what is garbage, everything held
+  counts. Its cost is not known. Recommended for the release after 0.8.5, with CONTROL; the coordinator decides that, and whether 0.1.1 goes on 0.8.4.
 - CONTROL's copies: every member, or the object's set? And its pace: it is outside the DATA credit, so a replaced node needs a bound of its own.
 It is agreed with the coordinator.
