@@ -1,26 +1,33 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-10 23:37Z. **0.8.4's gate passed** and is reported to the coordinator (23:36Z), who asks Lir for the heal test, 10 times, on
-**1d9ab558** (`feature/heal-retry`), two comment lines above **5fc3567e**, which the builds ran on. Release, clang and TSan each 1329 passed, 0 failed
-(no race report), the 3 permission cases passed as nobody; check and docs passed. After Lir's result: merge, tag, debs, lintian, `release.sh -n`, stage.
-Next needing cores: repair's credit tests on jupiter, in the release tree: `credit-run.sh credit-red red ...`, then `feature/repair-credit` `green` with
-`StoreRepair.*`. Stopped in its build at 23:21Z to lend the cores; queue again only once tomcully.com's build (prioritised by the maintainer) has its own.
-(The maintainer: complete the
-TODO autonomously, flag him for the apt upload.) `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
-
-The maintainer's order (2026-12-07, by the coordinator): every hosted system gets up to date on Dannan and Dagda;
-nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target), then wrap2, then 0.9.0 and 0.10.0.
+Last updated: 2026-12-11 00:55Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
+Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Done, awaiting the maintainer:** 0.8.2 (tag at 9b6a42c) is staged in tomcully-apt/incoming/dagda/0.8.2/ for arm64 and
-amd64, for his signed upload. Every consumer is told of arm64, the coordinator of both; Aonbharr, Kvasir, Manannan 0.5.2 and
-Lugh's x86-64 job wait for apt. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
+**0.8.4 is tagged** (54bdcb1f, main and tag on both servers). Its amd64 packages are staged; the arm64 ones are building on
+jupiter (`/root/deb084`). Then: `release.sh -n`, stage, sha256s to the coordinator, who flags the maintainer to sign.
+0.8.2 is on apt for both architectures. 0.8.3 and 0.8.4 are installed on no Pi until the coordinator lifts the hold.
 
-**The order (the coordinator, 2026-12-10):** 0.8.5 (repair's credit and the collector, below); DurableStore's merge and its own release on Dannan 0.14.x (Mimir's
-live nodes hold every key in memory and Dannan 0.15.0 restarts all three at once, so their keys go to disk first); the
-lease records and the head clock together; Manannan's pair; 0.9.0. Ath's lone-node read ships with DurableStore, or
-alone if that is held up.
+**The order (the coordinator, 2026-12-11):**
+1. 0.8.4's arm64 packages.
+2. **The test Ilmarinen 0.1.1 waits on**, to pass on 0.8.4's tag: a register space and a tree space on one node, no provider,
+   nothing lost after collector passes; and the same with two spaces sharing one author, as stores made before 0.5.1 could.
+   If the shared author loses data, the fix goes in 0.8.5. It goes ahead of the old code's rerun at 16 MiB.
+   Also for 0.1.1: the comparison of 0.7.0 with 0.8.4 (below), and from Ilmarinen the version that first made its live stores.
+3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check.
+   Each test red on 0.8.4's code, then green. Collector runs are on venus (`/root/collect/out`), repair's on jupiter
+   (`/root/gate-084/credit-*`). Then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes
+   into LLMS.yaml, and the fault in the last section into its known faults.
+4. **0.8.6: repair of what nothing names**, DATA and CONTROL (last section). The survey's cost goes to the coordinator before
+   the fix is built.
+5. DurableStore with `feature/clock-growth`, its own release on Dannan 0.14.x (Mimir's live nodes hold every key in memory and
+   Dannan 0.15.0 restarts all three at once). Ath's lone-node read ships with it, or alone if it is held up.
+6. Lease records, head clock and author rule, in one change of stored form; Manannan's pair; 0.9.0.
+
+**For the maintainer, at 0.8.4's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
+per commit; range erase as a general feature.
 
 **0. First: state that only grows (the maintainer, 2026-12-10).** "unbounded growth with a hard limit is just, stupid ... I
 expect you to not make mistakes like this, identify them if you have, and fix them", and never make another project change
@@ -607,23 +614,28 @@ Each still governs; reopened only by asking.
   merges itself; head spaces take `replicas: N` at `open()`; ordered execution is `Registration.ordered`; store
   figures travel as Dannan adverts.
 
-## CONTROL objects are not repaired (found 2026-12-11, by reading)
+## Repair covers only what something names (found 2026-12-11, by reading; no test yet)
 
-Repair's survey, pushes and pulls are DATA only (`store/availability.cpp:122`). A CONTROL object reaches a node by the commit's offer, the owed-copies
-journal (0.8.0 on), a read there, or the claim walk where that node holds a claim. A node with neither object nor claim (an empty replacement disk) is
-never sent a host's own CONTROL object, such as Ilmarinen's pack indexes. Register-tree nodes are fetched when the node's inventory walks the tree. Our
-fault, not a host's to work round. Next: a test that replaces a node's disk and finds the object missing, then a design for the release after 0.8.5
-(0.8.5's scope is fixed, and its changelog and LLMS.yaml name this fault).
+Two holes, one fault of ours; no host is to register a provider or make claims to get round it.
+- **DATA:** the survey drops every id no provider lists and no register's `refs` names (`ledger/availability.cpp:74`, `:98`).
+- **CONTROL:** survey, pushes and pulls are DATA only (`store/availability.cpp:122`).
 
-Read for the design (2026-12-11), nothing written. The pieces exist: the inventory names CONTROL (`InventoryHorizon::not_held(control, ...)`), the held
-ledger has a CONTROL view (`held_view`), and `ControlObjectFetch::pull` asks every peer and checks the bytes. Draft: each node pulls what its own
-inventory names and it lacks. No push, no survey and no new message, so old and new nodes mix. Open:
-- **Repair covers only what the inventory names, DATA too (by reading, 2026-12-11; no test yet).** The survey drops every id no provider lists and no
-  register's `refs` names (`ledger/availability.cpp:74`, `:98`). The claim walk restores a lost copy only where the claim outlived it, so a node that
-  lost its state gets nothing back for an object only claimed. A host with no provider has no repair at all and is not told, while the collector keeps
-  everything for it: Ilmarinen's packs (tree spaces, no provider, no claims). Its copies come from the owed-copies thread alone. Our fault; no host is
-  to register a provider for it. Told to the coordinator and Ilmarinen, correcting the advice that tied the slow-link fault to its packs.
-  Next: the test (no provider, three copies, one lost, maintenance) seen failing. Likely fix: where nothing can say what is garbage, everything held
-  counts. Its cost is not known. Recommended for the release after 0.8.5, with CONTROL; the coordinator decides that, and whether 0.1.1 goes on 0.8.4.
-- CONTROL's copies: every member, or the object's set? And its pace: it is outside the DATA credit, so a replaced node needs a bound of its own.
-It is agreed with the coordinator.
+What does bring an object back: the owed-copies thread; the claim walk (`ledger/claim_walk.cpp`, DATA and CONTROL), where this node
+claimed the object and kept its state; a foreground or read-ahead read, at best effort, into the cache and not the store where
+a block cache is on; and `ensure_local`, which returns true only once the store holds it. Neither read nor `ensure_local` claims.
+So a node that lost objects and state together (Ilmarinen keeps both under one directory) does not refill. Commits do claim
+(`Space::claim`, `heads/space.cpp:490`, from `introduced()`); the earlier note here that Ilmarinen makes no claims was wrong.
+
+**0.7.0 against 0.8.4, by reading, for Ilmarinen 0.1.1.** The claim walk, repair's step and the claim store are the same files. The
+survey differs only in how it calls its peers. The owed-copies journal gained CONTROL debts in 0.8.0, so a node returns to
+0.7.0 only with `control_owed_count` at 0. New for a host without a provider: since 0.8.1 the collector runs where a register
+space is open. With no provider it sweeps no CONTROL, and DATA only if claimed here and fully released. A claim is released when the
+register spaces' clock covers its dot, so what protects a tree space's claims is that each space has an author of its own;
+before 0.5.1 two spaces could share the node's id. Still to compare: the owed thread in `distributed_store.cpp`, and the collector's
+wiring in `node.cpp`.
+
+**0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
+Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
+state kept and state lost. Likely fix for DATA: where nothing can say what is garbage, everything held counts; cost not known. Draft for
+CONTROL: each node pulls what its inventory names and it lacks (`ControlObjectFetch::pull`), with no new message. Open: whether
+CONTROL's copies are every member or the object's set, and its pace, as it is outside the DATA credit.
