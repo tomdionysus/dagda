@@ -59,11 +59,22 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
 
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
 
-- **A restored node loses acknowledged writes (0.5.0 on).** It reuses commit numbers its peers have seen; `accepted_head_is_ancestor_locked` (heads/replica.cpp:923-935)
-  takes its head for an ancestor by the clock and drops it, silently, while it has made fewer commits since the start than after the backup. Step by hand:
-  `author-chain-broken` (restore.md, since 0.8.4). Cure: the author design (with the lease records); a smaller guard proposed for 0.8.6, first in its order if the
-  coordinator agrees: a node that sees its own author in a peer's head above what it ever reserved takes a new author and writes its commits again. Also see what a
-  majority commit's evidence says when the peer drops the head. Test: backup, n commits, restore, fewer than n commits before catching up: none lost.
+- **A restored node loses acknowledged writes (0.5.0 on). First in 0.8.6, ahead of everything there (the coordinator).** It reuses commit numbers its peers have seen;
+  `accepted_head_is_ancestor_locked` (heads/replica.cpp:923-935) takes its head for an ancestor by the clock and drops it, silently, while it has made fewer commits
+  since the start than after the backup. Cure: the author design (with the lease records); for 0.8.6 a smaller guard, its design to the coordinator before code.
+  It must cover: commits acknowledged before any peer's head is seen; the new number already past the old one, so two commits bear one number; what a majority
+  commit's evidence says when the peer drops the head.
+  - The design must also say (the coordinator, from Ath's inode numbers): the sign the host gets that this node was restored and took a new author, per space or
+    per node, readable after a restart, and what it means for commits already acknowledged; when it can come at the earliest, and whether a host can ask at start if
+    its peers' heads have been seen (`caught_up` with `peers_compared` is the likely answer; Dagda refuses no commits); whether the host's values stay byte for byte
+    the same when the node's commits are written again under the new author.
+  - Red test written, syntax checked, not run: `feature/restored-node` (local, `build/wt-restored`), three `HeadsReconcile.ARestoredNode*` cases
+    (3 commits against 1 must fail; 1 against 1 and the `author-chain-broken` step are expected to pass).
+  - **Prove the step by hand** on 0.7.0 first (Ilmarinen's way back), then 0.8.2 and 0.5.0, each with its own directory layout: an older copy restored, the loss
+    seen without the file, none with it. After the 0.8.5 runs in hand; it holds neither the gate nor the tag. Until it passes 0.8.5's notes say "by reading, not
+    tried". Then tell the coordinator, Ilmarinen and Ath.
+  - **Promise to Ath: a head's clock never loses an author's entry** (its merge deletes by it). Nothing drops one today; no change that does lands before Ath is told.
+    Ath is to decide coverage through `clock_covers` only, and is sent the new clock form before it lands.
 - **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
