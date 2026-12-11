@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 07:02Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 07:18Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -50,6 +50,13 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    0.14.1. `check` passed; `docs` and `release` run; `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
+6. **In hand, needs no cores:** the first test of 0.8.6's "repair what nothing names", on `feature/repair-unnamed` (local, `build/wt-unnamed`, from f5f18067; nothing written yet).
+   What it does, and a simpler rule to propose (without a provider everything held counts), are in `2026-12-11-repair-unnamed.md`. Claim cores only once it is written and syntax-checked.
+
+**Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
+that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Macha for whether its start can read this node's old head only (asked 07:15Z); Dannan's export step,
+after which Dagda links every target against it and Dannan may tag.
+
 **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
 `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
 days. Ilmarinen told 06:21Z.
@@ -61,8 +68,8 @@ days. Ilmarinen told 06:21Z.
   since the start than after the backup. Cure: the author design (with the lease records); for 0.8.6 a smaller guard, its design to the coordinator before code.
   It must cover: commits acknowledged before any peer's head is seen; the new number already past the old one, so two commits bear one number; what a majority
   commit's evidence says when the peer drops the head.
-  - **Design drafted: `TODO/2026-12-11-restored-node.md`.** The node sees that its files are a copy (a file that holds its own inode and birth time) and takes a
-    new author before its first commit; clocks stop deciding ancestry where history can. The red runs are in; it goes out with the result of the run below.
+  - **Design with the coordinator since 07:13Z: `TODO/2026-12-11-restored-node.md`.** The node sees that its files are a copy (a file that holds its own inode and birth time) and takes a
+    new author before its first commit; clocks stop deciding ancestry where history can. All its red runs are in.
   - The design must also say (the coordinator, from Ath's inode numbers): the sign the host gets that this node was restored and took a new author, per space or
     per node, readable after a restart, and what it means for commits already acknowledged; when it can come at the earliest, and whether a host can ask at start if
     its peers' heads have been seen (`caught_up` with `peers_compared` is the likely answer; Dagda refuses no commits); whether the host's values stay byte for byte
