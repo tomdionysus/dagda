@@ -76,6 +76,10 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 out): the fourth form and that test fail, the first three forms pass. Red-b 020e1821 (255-257 out): all 5 fail. Every failure of the forms is at the DATA object or the DATA and CONTROL claims
 (`node_maintenance_test.cpp:688-693`), none at a step before. The first three forms prove lines 255-256, the fourth proves 257. No process was killed and no power cut.
 
+**The gate's check and release steps PASSED on a3921e37 (venus, 04:04-05:08Z, arm64, GCC Release):** check rc=0; 1368 cases in 140 suites, 1365 passed, the 3 permission cases skipped and then passed
+as nobody; none skipped for want of the fixtures. First whole suite on the collector and shared-author mends together (494e3d1b never had a build): `NodeMaintenance` 19, `HeadsReplica` 59, `LedgerCollector`
+12, `LedgerUnionReachability` 7, `LedgerSealedJournal` 15, `StoreRepair` 96. Docs had begun by itself and was stopped; docs, clang and TSan are HELD until the fifth form is settled. The `gate` claim is released.
+
 **Order on venus (claim `collect`; `build/late-run.sh`, results `/root/collect/late/steps.log`, `done`, then `all-done`):** the crash case's four forms green (dac4d16a), red-a (1081f23c),
 red-b (020e1821), then the restored-node cases on 0.7.0 and 0.8.2. The coordinator's condition: all four green on the release's code; with line 257 out the fourth fails at the claims or
 objects and the first three pass; with both out the first three fail, and (said before the run) the fourth fails too, at claims and objects, since nothing then withholds the node's id.
