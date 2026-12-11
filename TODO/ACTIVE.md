@@ -15,28 +15,19 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 1. **The forgotten node. RED on both versions** (venus, Release: 0.8.5's code at 9a623d79, 05:16Z; 0.8.4 at a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after
    two passes and the DATA object after sixty days. 0.8.5 is the same as 0.8.4 there, better elsewhere; 0.7.0 has not got the fault. So, as the coordinator decided, the mend goes into 0.8.5.
-   - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. No reply yet.
+   - The simplified design (the head is the only proof, no history read) went to the coordinator at 05:43Z, the result at 09:40Z. No reply yet.
      Rules 1, 3, 4 and 5 are needed either way; without rule 2 they are the fallback (own authors only).
    - **The mend is written and passes its 7 cases** (`feature/author-crash` 1224db02, local; saturn, Clang Release, 09:39Z, with the collector, heads, ledger, lease and register suites and Macha's
      fixtures: 713 of 713, none skipped). **Decision (2026-12-11, 08:50Z):** written before the reply, since both of the coordinator's conditions for product code were met (the fifth form red, both results sent) and four
      rules of five stand in either form. Nothing goes into `release/0.8.5` before its answer; it was told so.
-     **3 failures of the first run settled, no product rule changed.** Two `NodeMaintenance` cases looked for the old words of a warning; words and test now agree. The third,
-     `HeadsReplicaBytes.ASpaceCommitExtendsMachasStateWithTheNextDot`, is now `...UnderAnAuthorOfItsOwn`: **decision (2026-12-11):** a space moved from Macha takes a new author at its first commit, once, since an empty
-     `past` is all that 0.5.0's node id and Macha's own author have in common and nothing on disk tells them apart; the cost is garbage kept, the other choice could release what is in use. A changed assertion: to the coordinator.
+     Two assertions changed, both reported: the words of a warning, and Macha's space under a new author (Decisions).
      **Rule 3 is proven** (`mend-rule3-out`, saturn, 09:08Z): without it only `APeerGivenANewId...` fails, at the claims and the object; the other 6 pass.
      Rule 2 is `RegisterReachability::prove` with `RegisterMap::sole_author`: without them it is the fallback. Beyond the design: the writers the release's own walk reads are withheld too, at no extra read.
      **Its cost** (saturn, the slowest of four passes over one register space): 10,000 registers 14.1 to 16.6 ms, 100,000 registers 142 to 166 ms; the first pass after a start costs no more than the rest.
      All of it sent to the coordinator at 09:40Z, with the changed assertion. Next: its yes, then merge (no conflict) and the gate.
      **The tree for the gate is ready** on the scratch branch `rel-085-mend` (ee8293ca, `build/wt-085`): `release/0.8.5` with the mend, its notes and a warning in restore.md about a changed node id; docs check
      rc 0, syntax check clean but for what only CMake supplies. On the yes `release/0.8.5` moves to it; bundle on venus, `/root/gate-085/mend-gate.bundle`.
-   - **The tests are written** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). **Run without the mend** (saturn, Clang Release, 14b39ffb, 06:19Z): 6 of 7 red, at claims and objects; `ALivePeersGarbageGoesOnceItWritesAgain` green, as meant. Sent to the
-     coordinator with the replaced-node-id addition; asked for a yes to rules 1, 3, 4, 5 at once if rule 2 must wait for Ilmarinen. With the
-     mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
-     this node's own and a peer's; a live peer's garbage still released after it writes again (green today, red under the fallback).
-   - **Waits on Ilmarinen (asked 04:49Z, again 06:21Z with the 0.7.0 result and the collector tests):** was a node's id ever changed over kept custody, which Dagda first wrote the live store, has any node left. "Yes" or "cannot tell" means the fallback. Manannan and Louhi: not exposed.
-   - The notes must name the changed-id remainder, what an operator must not do (change a node's id and keep its custody, on a store 0.5.0 first wrote), and that garbage is kept longer after a restart.
-   - **Found while writing them:** this node's own changed id is a false proof at the restart (its last commit is a plain head whose registers name the new id). So the read of the author record also answers the replaced
-     NODE id (the last of `past`, or the current one when `past` is empty), and that goes into `_known_nodes` with the disproofs.
+   - **Waits on Ilmarinen (asked 04:49Z, 06:21Z, 06:52Z, 09:40Z):** was a node's id ever changed over kept custody, which Dagda first wrote the live store, has any node left. "Yes" or "cannot tell" means the fallback. Manannan and Louhi: not exposed.
 2. **The gate.** On a3921e37 the check and the release suite PASSED (venus, arm64, GCC Release, 04:04-05:08Z): 1368 cases in 140 suites, 1365 passed, the 3 permission cases skipped and then passed as nobody, none
    skipped for want of fixtures. With the mend in: check, release suite and the sanitizers over the collector and heads suites again, then clang, docs and TSan once, all on the final commit. Journal and repair runs stand.
    `build/gate-085/run.sh`, results in venus `/root/gate-085/`. `build/syntax-all.sh` first. The tagged tree may differ from a gated one in tests, notes and LLMS.yaml only; the coordinator gets the list of files against a3921e37.
@@ -71,17 +62,18 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    **The design's points are settled by reading**, in `2026-12-11-repair-unnamed.md`: the filter is asked at the push, so the survey costs the comparison alone; claims follow the DATA copy
    where only register spaces are open; CONTROL held counts whenever there is no owner. CONTROL's share of the link is settled too
    (the same credit, window and queue; one sender; a bound on messages). One is open, asked of the coordinator: a holder that stops between copy and claims.
-   Found beside it: the claim walk charges a whole extent for each object it brings back, however small; `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (3928b320) is written, not run.
-   The design is sent (about 08:00Z), CONTROL's share not yet. No code before its yes, and the mend for 0.8.5 goes first.
+   Found beside it: the claim walk charges a whole extent for each object it brings back, however small; `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (3928b320) ran on saturn at 09:54Z
+   (Clang Release): both forms fail, but **the run is void**: 0 of 64 objects came back, where a whole extent charged for each predicts about ten. Find why before it counts: a trace of the walk (`RepairOptions::trace`,
+   "claim-walk ... waiting-for-credit / not-restored") and `repair().gates()` after each pass tell whether credit never reached an extent (the measured link rate, `estimated_network_bps`, may be far under
+   `max_bandwidth`; store/repair.cpp:102-107) or the fetch failed. Then set the test right, and see it red for the cause it names.
+   The design is sent (about 08:00Z), CONTROL's share and the walk's charge in short at 09:40Z. No code before its yes, and the mend for 0.8.5 goes first.
 
-7. **The link check against Dannan 0.15.0 is done;** Dannan's tag waits for nothing of ours. Part 1 done and sent (jupiter, 08:25Z): Dagda's objects need 187 symbols of libdannan; 9b36f89's library exports 178, 0 are hidden,
-   9 are gone by intended changes. Part 2: every target, test, example and tool links with no symbol missing (206 of 206, 09:17Z), nor any fuzzer (224 of 224, 09:52Z); sent, nothing run; built against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
-   (`build/wt-015`, from `feature/wrap2` 7e258901, never merged), which gives back the removed defaults through a shim (`build/link015.h`). The `SimNodes` hook that no longer reached its node's wall clock is mended in Dannan (c976a24): the port uses `nodes.clock(i).unix_ms()`. It is a check of symbols only: the port proper (files, clocks and
-   entropy through every constructor) is 0.9.0's, on top of 0.8.6 and DurableStore. Dannan wants to hear of any change its changelog does not name. No gate of 0.9.0 counts on this tree.
+7. **For 0.9.0's port, from the link check against Dannan 0.15.0** (done, `COMPLETED.md`): a `SimNodes` configure hook reads its node's wall clock from `nodes.clock(i).unix_ms()` (Dannan c976a24);
+   the scratch branch `link-015` (`build/wt-015`) is never merged, and no gate of 0.9.0 counts on it.
 
-**Waits:** the coordinator for the forgotten-node mend (asked 06:20Z to 08:50Z, five times), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
+**Waits:** the coordinator for the forgotten-node mend (green and sent 09:40Z; the one thing between us and the gate), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; the unnamed repair's design;
-Ilmarinen for its three answers. Dannan waits on Dagda: item 7.
+Ilmarinen for its three answers. Dannan waits for nothing of ours.
 
 **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
 `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
@@ -534,6 +526,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- **A space moved from Macha takes a new author at its first commit, once (2026-12-11; reported to the coordinator, not yet answered):** its author record has no past authors, and neither has 0.5.0's
+  record of a node id, so nothing on disk tells them apart. A new author costs some garbage kept; going on with the old one could release what is in use.
 - **0.8.5 comes before DurableStore (2026-12-10, the coordinator):** repair's blockage stays on released code (6 copies of 9 after 307 s), and both
   its fixes concern lost or missing copies, so they do not wait for a larger release.
 - **0.8.4 ships with the collector's gap documented, and the next release closes it (2026-12-10, the coordinator):** it is older than 0.8.4,

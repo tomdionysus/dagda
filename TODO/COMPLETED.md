@@ -3,6 +3,16 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## The mend of the forgotten node, and the link check against Dannan 0.15.0 (2026-12-11)
+
+- **The forgotten node's mend** (`feature/author-crash`, local until the coordinator's yes; arm64, Clang Release, Dannan 0.14.1, saturn). Without it (14b39ffb, 06:19Z): 6 of its 7 cases fail at the claims and
+  the objects, `ALivePeersGarbageGoesOnceItWritesAgain` passes as meant. First run with it (430d37c6, 09:07Z): the 7 pass, 3 others fail, all from what the mend changed (a warning's words, twice, and
+  Macha's author). Settled (1224db02, 09:39Z): the collector, heads, ledger, lease and register suites with Macha's fixtures, 713 of 713, none skipped. With rule 3 taken out (09:08Z) only
+  `APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne` fails. Cost of a pass over one register space, slowest of four: 10,000 registers 14.1 to 16.6 ms, 100,000 registers 142 to 166 ms.
+- **The link check** (Dannan 9b36f89, jupiter, scratch branch `link-015` from `feature/wrap2` with a shim for the removed defaults): 187 symbols needed, 9 gone by intended changes, none hidden. GCC Release,
+  every library, test, example and tool: 206 of 206 steps (09:17Z); install and the packaged consumer (09:18Z); every fuzzer: 224 of 224 (09:52Z); no undefined reference. Nothing was run: symbols only.
+  One change its changelog did not name, the clock of a simulated node, is mended in Dannan (c976a24).
+
 ## 2026-12-10 and 11: answered questions and finished steps, moved from the plan
 
 **1. 0.8.4 is tagged (54bdcb1f, 2026-12-10)**, on main and develop, both servers; Lir's heal test 10 of 10. The record is in COMPLETED.md. Left:
