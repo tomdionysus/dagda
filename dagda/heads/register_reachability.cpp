@@ -254,7 +254,6 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
   }
   for (auto& [author, sequence] : out.clock)
     if (found->elsewhere.contains(author)) sequence = 0;
-  for (const auto& node : found->nodes) out.clock[node] = 0;
   return out;
 }
 
