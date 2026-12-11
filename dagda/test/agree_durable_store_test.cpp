@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <boost/asio/io_context.hpp>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -97,7 +98,7 @@ struct Image {
 constexpr Slot slots = 3;
 
 struct Rig {
-  explicit Rig(uint64_t seed = 7) : random(seed), disk(random) {
+  explicit Rig(uint64_t seed = 7, uint64_t capacity = std::numeric_limits<uint64_t>::max()) : random(seed), disk(random, capacity) {
     options.fresh = true;
     // Small, so a short run covers chunks, segments and compaction.
     options.chunk_bytes = 400;
@@ -494,6 +495,58 @@ TEST(AgreeDurableStore, AFailedSyncStopsItUntilItIsOpenedAgain) {
   EXPECT_TRUE(rig.store->ready());
   EXPECT_EQ(rig.state("a").value, Bytes{1});
   EXPECT_EQ(rig.state("c"), AcceptorState{});
+}
+
+// The disk filled by somebody else to within `room` bytes, before a keep that rolls a segment, one
+// that does not, and one that sets off compaction.
+TEST(AgreeDurableStore, AFullDiskRefusesTheKeepAndNothingElse) {
+  constexpr uint64_t capacity = 1 << 20;
+  const dannan::storage::Path other = "/somebody-else";
+  const Bytes late(900, 9);
+  for (const bool reopened : {false, true}) {
+    uint64_t refused = 0;
+    for (uint64_t already = 0; already <= 12; ++already) {
+      for (uint64_t room = 0;; room += 150) {
+        SCOPED_TRACE(std::to_string(already) + " keeps, " + std::to_string(room) + " bytes free" + (reopened ? ", reopened" : ""));
+        Rig rig(7, capacity);
+        rig.open();
+        for (uint64_t i = 0; i < already; ++i)
+          ASSERT_TRUE(rig.keep(0, held_of(1, {{i % 2 == 0 ? "even" : "odd", whole(i + 2, Bytes(700, static_cast<uint8_t>(i)))}})).kept);
+        const auto before = rig.image(*rig.store);
+        {
+          auto file = rig.disk.open(other, dannan::storage::OpenMode::creating()).or_throw();
+          file->write_at(0, Bytes(capacity - rig.disk.used() - room)).or_throw();
+        }
+        const auto got = rig.keep(0, held_of(1, {{"late", whole(50, late)}}));
+        EXPECT_TRUE(got.need_whole.empty());
+        ASSERT_TRUE(rig.store->ready()) << "still votes";
+        ASSERT_FALSE(rig.store->figures().failed);
+        if (!got.kept) ASSERT_TRUE(rig.image(*rig.store) == before) << "something of a refused keep is seen";
+        if (reopened) {
+          // With the disk as full as it was.
+          rig.open();
+          ASSERT_TRUE(rig.store->ready());
+          if (!got.kept) ASSERT_TRUE(rig.image(*rig.store) == before);
+        }
+        // Room again: it goes on, and a crash finds no gap where the refused keep was.
+        rig.disk.remove(other).or_throw();
+        ASSERT_TRUE(rig.keep(0, held_of(1, {{"later", whole(60, {1})}})).kept);
+        rig.crash_and_open(false);
+        ASSERT_TRUE(rig.store->ready());
+        auto after = rig.image(*rig.store);
+        EXPECT_EQ(after.slots[0].second.at(name_of("later")).value, Bytes{1});
+        after.slots[0].second.erase(name_of("later"));
+        if (got.kept) {
+          EXPECT_EQ(after.slots[0].second.at(name_of("late")).value, late);
+          after.slots[0].second.erase(name_of("late"));
+        }
+        ASSERT_TRUE(after.slots[0].second == before.slots.at(0).second);
+        if (got.kept) break;
+        ++refused;
+      }
+    }
+    EXPECT_GT(refused, 26u) << "the disk was never full part way through a keep";
+  }
 }
 
 TEST(AgreeDurableStore, ALongValueIsKeptInPiecesAndOnePastTheLimitIsRefusedWhole) {
