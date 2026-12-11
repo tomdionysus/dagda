@@ -28,8 +28,13 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
    peers was refused; and prompt replication brings only the second copy, the third comes from the owed copies' retry (30 s). Mended in
    `wt-credit`, `wt-collect-red` (0.8.4's repair) and `wt-085` alike; runs red then green on venus (`/root/collect/wider2`), after the read errors.
    With the old hook the other 110 repair tests passed on the fix.
-   The gate record says the first pair of runs was void and why. For the write-up, by reading: why a commit frees a stuck holder, whether it must be
-   made at that node, and whether 0.7.0's repair does the same. No more runs for it, and no commit on a live node.
+   The gate record says the first pair of runs was void and why.
+   **Why a commit freed the stuck holder (by reading, 0.7.0 and 0.8.4 alike; no remedy):** the holder prices its push by the owners its last survey
+   found lacking, and a step stopped for credit never reaches its pulls. A copy that lands elsewhere later changes nothing until it surveys again. A
+   commit changes what the spaces name, the collector publishes a new inventory, the survey is made again (`availability.cpp`), and the push to one
+   owner is within the burst where two were not. Any node may make the commit, once the stuck node holds its head and has passed. If no copy has
+   landed since the survey, the commit frees nothing. **0.7.0 with no provider is not reached:** only a provider's inventory starts the survey and
+   the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
 2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023: 7 failed as designed, 282 passed; green at 6f886f8a is building. Then, in the same
    script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
 3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`): 0.8.2 is built; 0.5.0, 0.8.5 and 0.7.1 build again (0.7.1's failure was
@@ -56,9 +61,16 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
   trie node taken for a tear, `ledger/object_trie.cpp:449`, goes with it); then the stuck holder's stale survey (`availability.cpp`: it surveys again
   only when the peers change, a peer's used space shrinks, it loses something or its inventory is rebuilt). To answer for Ilmarinen: a debt that
   cannot be recorded is only logged and the write stands; still so for both kinds (`note_owed`, `note_control_owed`). Should the evidence say it?
+- **No attempt of a commit stamped after its deadline (Lir's need, by the coordinator, 2026-12-11), in the first release after 0.8.6 that touches
+  commits (DurableStore's).** Lir's reading is right, and the first attempt is open to it too: `Context::Heads::commit` (`context.cpp:411`) answers
+  the caller at the deadline while the work still queued or waiting on the space's mutation lock goes on, and `Space::commit_path`
+  (`heads/space.cpp:369`) is never told the deadline. More than a check: the deadline has to reach `commit_path` (a parameter of `Space::mutate`
+  and `mutate_delta`), checked before each attempt's stamp, after the test that finds an earlier attempt accepted. Test first, stepped clock: an
+  attempt due after the deadline is not made, the caller gets today's answer. Goes with G8's typed reason for a commit that never started.
 - DurableStore with `feature/clock-growth`, its own release on Dannan 0.14.x (Mimir's live nodes hold every key in memory and Dannan 0.15.0
   restarts all three at once). Ath's lone-node read ships with it, or alone if it is held up. After it, measured first: 7.4 syncfs a commit and
-  joining concurrent commits (Lir's measurement, `lir/build/ci/stall/`).
+  joining concurrent commits (Lir's measurements, `lir/build/ci/stall/`, and "The 25 ms" in its `TODO/2026-12-11-joined-claims.md`: the calls rise
+  with the tree nodes written, 8 for one new register and 3775 for 5000 in one commit, not with the commits).
 - Lease records, head clock and author rule, in one change of stored form; Manannan's pair; 0.9.0.
 - With G8's typed reason: a commit whose deadline passes before it starts never runs, yet its evidence says it may yet land (in 0.8.5's known limits).
 
