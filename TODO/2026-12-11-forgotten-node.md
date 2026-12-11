@@ -51,6 +51,41 @@ Proposed: it also leaves an author whose `past` list is empty, since every autho
 while one register or delta of its earlier life is read here. Checked in 0.5.0: its record for the node's
 id has an empty `past`, and every author made at random has the replaced id in it.
 
+## Corrected by reading (2026-12-11, 04:49Z)
+
+**What 0.5.0 wrote.** There a register's `version.node` was the commit's AUTHOR, never the node (0.5.0's
+`heads/register_map.cpp:604`); the node's id from 0.5.1 (CHANGELOG, 0.5.1). So a commit by 0.5.0 always has author = writer, its
+random authors too: never a proof, always a disproof.
+
+**Question 1 of the coordinator: can a plain commit carry another node's version? No.** One place sets it, from the committing
+node's own id (`:609`, 0.7.0 alike); an operation handed in by a host has no field for a version; a merge has a second parent; a
+repair or an import copies a commit whole, its author with it. So only a changed id makes a false proof.
+
+**Question 2: a changed id.** Only commits by 0.5.1 to 0.8.4 can lie, and they stay in a peer's history after that node moves to
+0.8.5. Rule 3 catches the old id while any register or delta 0.5.0 wrote under it is still read. Nothing durable records the
+change: Dannan drops the old id. Accepted for 0.8.5 on three conditions (below).
+
+**History alone proves too little.** A delta is stored only when it is smaller than the whole head (`heads/space.cpp:463`), and a
+register head is small (about 70 bytes and 24 an author), so a commit is mostly stored whole, without its registers. History is also
+re-rooted past 256 records or 64 MiB (`heads/replica.h:223-225`). So a second source of proof:
+
+- A usable head that is a plain commit (no second parent), raising one author over its parent, its stamp high water ABOVE its
+  parent's: every register in its own tree bearing exactly that stamp was written by it (`next_stamp`, `:398-401`, is above all the
+  parent carried). If each names a node other than the author, the author is proven. An empty commit leaves the high water alone
+  and proves nothing. The collector walks that tree already.
+- Never matched against a later tree: two nodes may take one stamp, and the surviving register may be the other's.
+
+Cost, put right: after a restart a peer's garbage waits until a pass sees a head that is that peer's own plain commit, or a stored
+delta of its. In a quiet space only the last writer is proven. What is proven is kept in memory for the process's life.
+
+**Conditions (the coordinator, 2026-12-11):** the notes name the remainder exactly, and what an operator must not do (change a node's
+id and keep its custody, on a store 0.5.0 first wrote); the sixth test shows what is covered; Ilmarinen, Manannan and Louhi answer
+that no id was ever changed in their live stores, or 0.8.5 takes the fallback. History unreadable, cut or unknown proves nothing. The
+reading is the collector's and never delays an open. Measure its cost once at a start on a space with a long history.
+**Manannan answered:** its stores were first written by 0.6.1, each a cluster of one, no reset known: not exposed. A register space
+whose setting is off is never opened in that process (zones without `dns.listen`): its authors are in no clock here, so its claims
+must be kept; the never-opened form of the fifth test covers the rule.
+
 ## Read, and to settle
 
 - With the host's own provider beside it, each author takes the lower of the two clocks (`ledger/union_reachability.cpp:51-56,
