@@ -94,6 +94,9 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
   space, how old and what to do; that nodes all equally old start normally.
+  Draft: `TODO/2026-12-11-tombstone-window.md` (a key on one side only goes if the common base holds it at the same version; no clock).
+- **To read first, perhaps a fault in the lease fence:** a lease name swept past its retention may start again at epoch 1 (`keeper.cpp:99`), where the guide says an epoch
+  only rises. Last section of that draft. If so: the coordinator and Manannan at once.
 
 0.8.5 states both limits (notes, restore.md, registers.md); its scope stays closed.
 
