@@ -80,9 +80,10 @@ Known faults, not fixed here:
 
 - **A node restored from an older copy of its own state can lose writes it has acknowledged, without a log line**, in every
   version from 0.5.0 to this one. It numbers its commits on from the copy, and a commit under a number its peers have already
-  seen from it is dropped when they meet, though the host was told it stands. When it has made exactly as many commits
-  since it was restored as it had made after the copy, both are lost, on every node: those made before the restore too.
-  Before such a node first starts, put an
+  seen from it is dropped when they meet, though the host was told it stands. Writes it made before the restore,
+  acknowledged while the cluster was healthy, can be lost too, on nodes that were never restored: a test shows it where it
+  has made as many commits since as it had made after the copy. So do not start a node from an older copy without this step.
+  Before it first starts, put an
   empty file `author-chain-broken` in each directory under `heads/` of its state directory (`docs/guide/restore.md`).
   A test on this version's code shows both losses, and none with the file there. The step is not tried on older versions. A node that was only stopped or switched off is
   not affected. The fix is planned for 0.8.6.
