@@ -3,8 +3,8 @@
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes
-anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. Earlier releases have all three
-faults below, and each concerns a lost or missing copy. Take 0.8.5.
+anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below lose a
+copy or leave one missing. Take 0.8.5.
 
 Fixed:
 
@@ -28,6 +28,21 @@ Fixed:
   and lost, a fetch that failed, a peer already fetching it) is tried again after a second, then at doubling delays. A
   pass that left only such objects counted as finished, and nothing looked at them again until a node event or a new
   survey. Repair now wakes when the first is due (`RepairResult::retry_in`).
+- **A register space no longer releases what another space claimed under the same author.** 0.8.1 to 0.8.4 have this
+  fault. In 0.5.0 every space of a node wrote under the node's own id, and a store it wrote kept doing so after an
+  upgrade. A claim does not say which space made it, so the collector took the register space's clock to answer for
+  the other space's claims too, and freed objects that space still named. A space first written by 0.5.1 or later has
+  an author of its own and was never open to it. Now, while a register space is open on the node, nothing claimed under
+  a node's own id is released, nor under an author that another open space lists as well. At its first open by 0.8.5 a
+  space that wrote under the node's id takes an author of its own, once, and logs a warning that names it. Each node
+  protects only itself, so the fault is gone from a cluster when every node runs 0.8.5. Going back to 0.8.1 to 0.8.4
+  brings it back for what was claimed before.
+- **Paid CONTROL debts leave the owed-copies journal.** Their frames stayed in it after the last was paid, and a version
+  before 0.8.0 refuses a journal that holds one. They now go when the last is paid, or, with more than 1024 DATA debts
+  held, by a later payment or at the next open; the open also takes out those 0.8.0 to 0.8.4 left.
+- **The owed-copies journal no longer grows when nothing is owed.** A compaction that found no debt held failed, warned
+  (`owed copies: compaction failed`) and kept the old journal, so debts that came and went one at a time grew it for
+  good.
 
 For the owner of a node that registers its own `ReachabilityProvider`: `generation()` and `known_generation()` must move
 whenever the set of heads accepted does, a second head at the same generation included, and `known_generation()` is now
@@ -41,6 +56,14 @@ Known faults, not fixed here:
 - **Give every node of a cluster the same extent size.** A node refuses an object pushed to it that is longer than its
   own extent size, and repair tries that push again without end, which takes the link's credit from other copies.
 - **A lease's record never leaves the lease table**, as in 0.8.4 below.
+- **While a register space is open on a node, what was claimed there under a node's own id is never freed**, deleted or
+  not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
+  such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
+- **History is not truncated on a node whose foreground work never pauses.**
+
+Downgrade: a version before 0.8.0 opens the store once no copies are owed, DATA or CONTROL
+(`DistributedStore::control_owed_count` is 0 and the node owes no DATA). From 0.8.0 to 0.8.4 such a return is not
+supported once a CONTROL debt has existed, paid or not: open the store with 0.8.5 first.
 
 ## 0.8.4: a peer cut off does not hold a heal
 
@@ -142,7 +165,8 @@ Added:
   whether this node still owes CONTROL copies of it. Synchronous and asynchronous forms.
 
 Downgrade: a CONTROL debt's frame is new to the owed-copies journal, and a node older than 0.8.0 refuses a journal
-holding one. Pay the debts (`DistributedStore::control_owed_count` reaches 0) before going back.
+holding one, paid or not. Corrected with 0.8.5: paying the debts is not enough, as was said here. A return from 0.8.0 to
+0.8.4 is not supported once a CONTROL debt has existed; see 0.8.5.
 
 Fixed:
 
