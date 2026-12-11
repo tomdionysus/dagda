@@ -91,16 +91,16 @@ struct Owner {
 const contract::NodeId writer{{1, 2, 3}};
 
 std::vector<Owner> owners() {
-  const auto data = contract::RetentionClass::data;
+  constexpr auto data = contract::RetentionClass::data;
   const auto node = [](uint8_t n) { return Bytes(40, n); };
   const Bytes space{'s'};
   return {
       {"claims", "retention/claims.log",
-       [data](const auto& dir) {
+       [](const auto& dir) {
          RetentionStore claims(dir, key_of(8), quiet_logger());
          for (uint8_t n = 1; n <= frames; ++n) claims.retain(data, numbered(n), {writer, n});
        },
-       [data](const auto& dir) {
+       [](const auto& dir) {
          const RetentionStore claims(dir, key_of(8), quiet_logger());
          uint8_t held = 0;
          while (claims.retained(data, numbered(static_cast<uint8_t>(held + 1)))) ++held;
