@@ -17,7 +17,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    two passes and the DATA object after sixty days. 0.8.5 is the same as 0.8.4 there, better elsewhere; 0.7.0 has not got the fault. So, as the coordinator decided, the mend goes into 0.8.5.
    - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. **No product code before its yes.**
      Rules 1, 3, 4 and 5 are needed either way; without rule 2 they are the fallback (own authors only).
-   - **The tests are written and compile, not run** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). Next: run them on venus without the mend, after the restored node's cases; all red but the last. With the
+   - **The tests are written and compile, not run** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). Running without the mend on saturn since 05:49Z (14b39ffb, Clang Release; claim `mend`, `/root/collect/mend-red/`, `done`; by `build/mend-run.sh` out of `build/mend.bundle`); expected: all red but the last. With the
      mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
      this node's own and a peer's; a live peer's garbage still released after it writes again (green today, red under the fallback).
    - **Waits on Ilmarinen:** was a node's id ever changed over kept custody, which Dagda first wrote the live store, has any node left. "Yes" or "cannot tell" means the fallback. Manannan and Louhi: not exposed.
