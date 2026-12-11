@@ -47,6 +47,8 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   since the start than after the backup. Cure: the author design (with the lease records); for 0.8.6 a smaller guard, its design to the coordinator before code.
   It must cover: commits acknowledged before any peer's head is seen; the new number already past the old one, so two commits bear one number; what a majority
   commit's evidence says when the peer drops the head.
+  - **Design drafted: `TODO/2026-12-11-restored-node.md`.** The node sees that its files are a copy (a file that holds its own inode and birth time) and takes a
+    new author before its first commit; clocks stop deciding ancestry where history can. Its "to check" list and the red run come before it goes out.
   - The design must also say (the coordinator, from Ath's inode numbers): the sign the host gets that this node was restored and took a new author, per space or
     per node, readable after a restart, and what it means for commits already acknowledged; when it can come at the earliest, and whether a host can ask at start if
     its peers' heads have been seen (`caught_up` with `peers_compared` is the likely answer; Dagda refuses no commits); whether the host's values stay byte for byte
