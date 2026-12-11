@@ -648,10 +648,19 @@ The mirror, in every version: a provider's clock that lists an author another sp
 (`ledger/union_reachability.cpp:121`; 0.5.0 asks the provider alone). The fix covers both directions.
 Asked of the fix by the coordinator: it holds for existing stores as they are, matches by space (Aonbharr and Ath will have many register
 spaces a node), and is tested with a store 0.5.0 wrote, with a provider, and with heads off.
-Design, open: release nothing for an author that more than one space on the node writes under. An open space lists its authors in its clock,
-but a closed space and one that is behind do not, so an author equal to a node's id is refused too. Spaces that claim nothing (leases) do
-not count, or a 0.5.0 host would never release. Proposed with it: one log line at open for a space that still writes under the node's id, as
-nothing outside the process can read the sealed author file. To establish: whether anything claims again a live object wrongly released.
+**Design proposed (2026-12-11, not yet agreed with the coordinator, nothing written):**
+The lowest clock over several spaces that write under one author is safe as long as every one of them also names what it holds and
+lists the author (each keeps its own numbers, so a claim in flight is always past its own space's clock). The loss comes from a space that
+claims but is not asked: a tree space with no owner, or an owner that is behind. So:
+(a) `RegisterReachability::release` clocks an author at zero when an open space that claims and is not a register space lists it or writes
+under it, or when it is the id of this node or of one on the roster (a space not open yet, or behind). Lease spaces do not count.
+(b) The same doubt on an author the owner lists and a register space writes under but does not list yet.
+(c) At open, a space whose author is the node's own id takes a fresh one once, the old id going to its past authors, as a lost author
+file already does (`heads/replica.cpp:366`). Otherwise (a) would keep every later claim of such a store for ever: growth with no
+removal. Only claims made before the upgrade then stay, and that is to be said in the notes with how a host frees them, if it can.
+What (a) misses: an old author of a node gone from the roster, shared with a space that is not open here. Say so, or close it.
+One log line when (c) acts, as nothing outside the process can read the sealed author file. To establish: whether anything claims again a
+live object wrongly released; that (c) is safe with commits reserved and not accepted.
 
 **0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
 Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
