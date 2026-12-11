@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 12:37Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 12:48Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -61,6 +61,7 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
      `HeadsMessages.AHeadBehindByItsClockAloneIsNotAnsweredAsHeld`; not run): `Replica::accept_commit` and `Space::accept` say when a head was dropped by the clocks alone, and only the frame's handler turns that into a no. Their bool
      stays, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. **Next in C:** the whole case, a majority space with a restored
      node and peers whose history is cut. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
+     **Part A begun:** `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks), one component for a replica's directory and the node's state directory; shape in the design's last section.
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
      a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
