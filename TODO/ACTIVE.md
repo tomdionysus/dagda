@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 07:18Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 07:36Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -10,7 +10,7 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 version (0.8.2 until 0.8.5 is out); 0.8.5 replaces it, and its notes say so. No arm64 packages of it are built; arm64's newest is 0.8.2 and the Pis stay on it. 0.8.3 and 0.8.4
 are installed on no Pi until the coordinator lifts the hold.
 
-**0.8.5 is the next version any host moves to. Its tag WAITS on one mend** (`2026-12-11-forgotten-node.md`). `release/0.8.5` (local, `build/wt-085`, f5f18067) holds everything else in
+**0.8.5 is the next version any host moves to. Its tag WAITS on one mend** (`2026-12-11-forgotten-node.md`). `release/0.8.5` (local, `build/wt-085`, 324234ac: a3921e37 plus notes) holds everything else in
 scope, and the scope is closed: anything more goes to the coordinator as a finding first. Runs done: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 1. **The forgotten node. RED on both versions** (venus, Release: 0.8.5's code at 9a623d79, 05:16Z; 0.8.4 at a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after
@@ -35,7 +35,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    - **The crash case, condition met** (venus, 04:54Z): green dac4d16a 5 of 5; with line 257 out (1081f23c) the fourth form and `...EveryNodeEverKnown` fail, the first three pass; with 255-257 out (020e1821) all 5 fail, every form
      at the claims or objects. The first three forms prove 255-256, not 257; the fourth proves 257. No process was killed and no power cut.
 3. **Release:** bring `feature/author-crash` in; docs check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages; `release.sh -n`; stage; report the path, the sha256s of both architectures, the
-   counts with the 3 and the 2, and whether the step by hand after a restore is still "not tried" in the notes. At the tag check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
+   counts with the 3 and the 2, and that the step by hand after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5. At the tag check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
 4. **The restored node's cases are run** (venus, GCC Release; two nodes; kinds of loss on BOTH nodes). On 0.8.5's code (2e5e71a2, 06:51Z), twelve cases, 5 red and 7 green:
    - fewer commits since than lost (1 to 3): the writes since go, tree and registers;
    - as many (2 and 2): both sides' go in a tree whose merge goes by the clock; a register space keeps all;
@@ -47,14 +47,14 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
    (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
-   0.14.1. `check` passed; `docs` and `release` run; `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
+   0.14.1. `check` and `docs` passed; `release` runs since 06:56Z; `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
-6. **In hand, needs no cores:** the first test of 0.8.6's "repair what nothing names", on `feature/repair-unnamed` (local, `build/wt-unnamed`, from f5f18067): `StoreRepair.AReplacedNodeGetsBack*`, written and syntax-checked, not run; `build/unnamed.bundle`, to run on saturn by `mend-run.sh`.
-   Red run on saturn since 07:20Z (claim `unnamed`, `/root/collect/mend-unnamed/`). The rule to propose, and a leak found while reading (a repaired copy carries no claim, so with register
-   spaces and no provider it is never collected; test to write), are in `2026-12-11-repair-unnamed.md`.
+6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, 883aeca6; results and rule in `2026-12-11-repair-unnamed.md`):
+   `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
+   known limits. Sent to the coordinator 07:34Z. **Next, needs no answer:** the holder-away case, the draft's other two tests, then the survey's cost measured on a Pi and sent BEFORE the fix is built.
 
-**Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
+**Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z, 07:34Z; also whether rules 1, 3, 4 and 5 may be built now), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Dannan's export step,
 after which Dagda links every target against it and Dannan may tag.
 
