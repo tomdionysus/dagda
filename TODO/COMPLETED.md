@@ -3,6 +3,25 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## The full-disk mend, in 0.8.5 (2026-12-11)
+
+Merged into `release/0.8.5` as 14a49eb9 and a6081514. Design: `2026-12-11-journal-damage.md`, "The mend". `ledger/sealed_journal.{h,cpp}` and the replica's `history.log`: a write or sync that fails cuts the file back to its last
+synced frame, every call whose frame the cut removes fails, and appends are refused until a cut is synced; it works again by itself once there is room.
+
+- **Conditions met:** nobody is told "done" for a frame the cut removes; memory holds nothing the file does not; the refusal names the disk; a failed sync has its own red test; no nonce is used twice, since each seal draws a fresh
+  random one (`dannan/identity/crypto.cpp:227`, used by `sealed_journal.cpp:70` and `heads/sealed_file.cpp:81`).
+- **The reference counts:** an ordinary crash cannot leave them too low, since the state file is marked dirty before the tries change. A full disk could, in two ways: a part left in a trie's journal, cut at the next open with what
+  follows it while the state says clean; and, in the running process, a `change` or `reset` that failed part way and kept the old root, so the next census applied the same difference twice. The second is mended by `_root.reset()`. For
+  the first, `SealedJournal::replay` calls `before_cut` just ahead of its truncation; where `state` says clean the counts warn once, remove the state file and sync its directory. Removed, not rewritten as dirty: an unlink works on a full
+  disk, and a missing state already means "walk". The mark is durable before the cut, so a crash between them costs one census.
+- **Begin and end lines:** every `SealedJournal` and `history.log` say once `takes no writes: <why>` and once `takes writes again`.
+- **Runs** (saturn, Clang Release, arm64, Dannan 0.14.1): red 1 (aa5acb58, 12:20Z) 14 of 14 full-disk tests failed, each for its reason, 37 others passed; red 2 (a380ee47, 12:49Z) the 5 tests of the check and the lines failed, 45
+  others passed; green (c26b339b, 12:54Z) 842 of 842 over every ledger, heads, lease, maintenance and migration suite. On a real 8 MiB ext4 (ENOSPC), with the mend (a45e20c7): both cases pass.
+- `HeadsReplica.HistoryWrittenAfterTheDiskWasFullOutlivesARestart` passes without the mend too. `migrate/manifest.cpp` does not have the fault: a failed write ends the pass and a resume cuts back to the last checkpoint.
+- **Live nodes, by reading 0.7.0 (answered 12:31Z):** a checkpoint makes a new `claims.log`, so its birth (`stat -c %w`) is the last complete checkpoint. A running node mends a damaged log itself at its next one (8192 claims or releases,
+  4 MiB, or a quiet maintenance turn at 4096 frames); stopping it before that is what loses claims. Site B is restarted and well; nothing speaks against site C's stop unless its log shows a failed write since; A needs `claims.log`'s
+  birth. Their two reference count journals do not exist, which is normal in 0.7.0.
+
 ## The mend of the forgotten node, and the link check against Dannan 0.15.0 (2026-12-11)
 
 - **The forgotten node's mend** (`feature/author-crash`, local until the coordinator's yes; arm64, Clang Release, Dannan 0.14.1, saturn). Without it (14b39ffb, 06:19Z): 6 of its 7 cases fail at the claims and
