@@ -92,9 +92,15 @@ Known faults, not fixed here:
   not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
   such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
 - **History is not truncated on a node whose foreground work never pauses.**
-- **A node started on a state older than a register space's tombstone window can bring removed keys back**, and nothing
-  refuses or warns. The window is 30 days unless the host set another. Check the age before starting a restored node or
-  one that was off that long (`docs/guide/restore.md`).
+- **A node restored from an older copy of its own state can lose new writes**, in every version so far. It numbers its
+  commits on from the copy, and its peers drop, without an error, commits under numbers they have already seen from it.
+  Before it first starts, put an empty file `author-chain-broken` in each directory under `heads/` of its state directory
+  (`docs/guide/restore.md`). A node that was only stopped or switched off is not affected.
+- **A node whose state is older than a register space's tombstone window can bring removed keys back** if it has
+  commits its peers never saw, and nothing refuses or warns. The state may come from a backup, or the node was switched off or ran cut off from its peers that
+  long. The window is 30 days unless the host set another. Check the age before such a node meets its peers, and read
+  `docs/guide/restore.md` before emptying it: that is right only when the peers hold everything, and what no inventory
+  names the host must put back itself.
 - **Damage in the middle of a journal is cut as a torn tail is.** A frame that does not decrypt, or whose length is
   impossible, ends the replay, and the whole frames after it go with it: look for the warning above. A damaged node of
   the claims ledger, met while its journal is replayed, cuts that journal in the same way.
