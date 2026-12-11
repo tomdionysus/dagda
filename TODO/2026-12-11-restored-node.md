@@ -162,10 +162,14 @@ the head (`Exchange::repair_round`) and reads the peer's head at its next round,
   covered unless history still holds the proposal and it is no ancestor of the head; not `stands`, the number is another commit's, which is proof: leave the author, take a new number. Such an attempt is not counted against the retries.
 - **`MutationContext::dot`** says "the same on every attempt": no longer so where the node finds itself restored. Ath and Lir are told.
 - **The event** queues its marks in order under the watch lock. A host registers first and reads the answer after. The state directory has no author, so it has the call only.
+- **The public calls, written (2026-12-11, 543b32f3, not built or run), contract version 9.** `Context::Heads::restored(space)`, `watch_restored`, `unwatch_restored`, `clear_restored`; `Context::state_restored()`, `clear_state_restored`. `RestoreAnswer`:
+  `cannot_tell` 0, `restored` 1, `own_unchecked` 2 (no peer compared), `own_checked` 3. Any mark not cleared is `restored`, whatever the files say; marks that cannot be read are `cannot_tell`; a copy whose marks are cleared is its own again
+  only if `own.meta` was written anew. The watch is told as soon as the mark is on the disk, before the author turns, so a disk that refuses the new author still tells the host. Peers compared: those whose every head
+  `Exchange::settle_heads` took since the open. Status: `dagda.restored.marks`, `dagda.heads.<space>.restored_marks`, `dagda.heads.<space>.restore_peers_compared`.
 - **Cases first:** no birth time and a peer's head past `reserved` gives a mark by peer and a new author before the next commit; a commit in flight then is not answered covered by the other's number; two commits at one number both
   survive; an own commit let go by the clocks is made again under the new author; the event reaches its executor; the mark outlives a restart.
 
-## D worked out (2026-12-11, 14:32Z, by reading; written as 2fa4a158, not built or run)
+## D worked out (2026-12-11, 14:32Z, by reading; written as 2fa4a158 and the two commits after it, not built or run)
 
 - **Where.** `HeadLeaseRecords::commit_join` (lease/head_records.cpp:89-146) calls `space.converged()` first, which answers this node's own head when no peer could be read (space.cpp:163-179), and goes on.
   For a claim (`proposed.holder` set) it asks instead for a view compared with a majority. A release is not held back: its faults have their own mend (the lease design note).
@@ -184,3 +188,10 @@ the head (`Exchange::repair_round`) and reads the peer's head at its next round,
   tells its host; no count can. And two nodes that each see themselves alone after `dead_after` are each a majority of one, as decided 2026-12-10.
 - **Cases.** `LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince` (red on 0.8.5's code; its `again` must be `failed`, and taken at the next epoch once the peer answers). New: a peer that answers that the space is
   not open does not count; a node alone still takes; the read reports 2 of 3 with one peer cut off, and 1 of 3 with two.
+
+**Since the coordinator's three points (14:45Z), as the code now is:**
+
+- **A head that moves during the read:** a peer is judged by the head it answered with, which is imported and in the history of the head read; its newer commit is as any made after the read, and is merged. No loop that reads again.
+- **It ends at a majority.** The other calls are given up without a warning and without setting a peer aside. The read settles again as each further answer comes while it is short, at most once a peer.
+- **A read that falls short names each node left out and why,** after the count: `not <host> (<why>)`. The reasons: `not asked`, `no answer`, `refused: <status> <code>: <message>`, `answered without its heads`, `its heads cannot be read`,
+  `its head could not be had here`.
