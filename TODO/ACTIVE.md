@@ -74,8 +74,8 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    Found beside it: the claim walk charges a whole extent for each object it brings back, however small; `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (3928b320) is written, not run.
    The design is sent (about 08:00Z), CONTROL's share not yet. No code before its yes, and the mend for 0.8.5 goes first.
 
-7. **The link check against Dannan 0.15.0 (Dannan's tag waits for it).** Part 1 done and sent (jupiter, 08:25Z): Dagda's objects need 187 symbols of libdannan; 9b36f89's library exports 178, 0 are hidden,
-   9 are gone by intended changes. Part 2: every target, test, example and tool links with no symbol missing (206 of 206, 09:17Z; sent), the fuzzers still building; built against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
+7. **The link check against Dannan 0.15.0 is done;** Dannan's tag waits for nothing of ours. Part 1 done and sent (jupiter, 08:25Z): Dagda's objects need 187 symbols of libdannan; 9b36f89's library exports 178, 0 are hidden,
+   9 are gone by intended changes. Part 2: every target, test, example and tool links with no symbol missing (206 of 206, 09:17Z), nor any fuzzer (224 of 224, 09:52Z); sent, nothing run; built against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
    (`build/wt-015`, from `feature/wrap2` 7e258901, never merged), which gives back the removed defaults through a shim (`build/link015.h`). The `SimNodes` hook that no longer reached its node's wall clock is mended in Dannan (c976a24): the port uses `nodes.clock(i).unix_ms()`. It is a check of symbols only: the port proper (files, clocks and
    entropy through every constructor) is 0.9.0's, on top of 0.8.6 and DurableStore. Dannan wants to hear of any change its changelog does not name. No gate of 0.9.0 counts on this tree.
 
