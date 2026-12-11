@@ -28,6 +28,8 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
    peers was refused; and prompt replication brings only the second copy, the third comes from the owed copies' retry (30 s). Mended in
    `wt-credit`, `wt-collect-red` (0.8.4's repair) and `wt-085` alike; runs red then green on venus (`/root/collect/wider2`), after the read errors.
    With the old hook the other 110 repair tests passed on the fix.
+   The gate record says the first pair of runs was void and why. For the write-up, by reading: why a commit frees a stuck holder, whether it must be
+   made at that node, and whether 0.7.0's repair does the same. No more runs for it, and no commit on a live node.
 2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023: 7 failed as designed, 282 passed; green at 6f886f8a is building. Then, in the same
    script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
 3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`): 0.8.2 is built; 0.5.0, 0.8.5 and 0.7.1 build again (0.7.1's failure was
@@ -46,7 +48,9 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
   2026-12-11): the design first shows that no claim a commit to a non-register space made is released when nothing names its object, the space not
   open or without a usable head there included (`listed_elsewhere` skips such a space; today the known nodes clocked at zero cover it). Tests first:
   no owner, one register space and another space with DATA claims, nothing of the other released or swept; the same with it not open; the same on a
-  node restored from an older backup. If it cannot, the rule stays out; a status key for both owed counts;
+  node restored from an older backup. Each runs with the other space writing under the node's id, as in a store 0.5.0 made, and is seen to fail once
+  with the known nodes' clocking taken out (`register_reachability.cpp:257`) and nothing in its place; a random author, whose claims are never
+  released, is the second case. If the design cannot show it, the rule stays out; a status key for both owed counts;
   **damage in the middle of a journal refuses** (design to the coordinator first: after a power cut a later unsynced frame can be on the disk and an
   earlier one not, which is an ordinary crash and must open; show where the journal syncs, refuse only for damage before something synced; the damaged
   trie node taken for a tear, `ledger/object_trie.cpp:449`, goes with it); then the stuck holder's stale survey (`availability.cpp`: it surveys again
