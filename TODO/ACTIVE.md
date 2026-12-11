@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 07:52Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 07:58Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -55,8 +55,10 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    known limits. Sent to the coordinator 07:34Z. The holder-away case is written and green today: a guard for the fix. The case with a provider
    (`StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo`, c5dc921b) passes on 0.8.5's code (saturn, Clang Release, 07:50Z, 2 of 2 with its control case). Its first form (9d1d2170) failed by
    a wrong expectation, not a fault: a node brings back what its OWN claims name (requirement L23, `ledger/claim_walk.h`), and the loss of a DATA disk leaves those standing. The older peer's case waits for the CONTROL question to exist.
-   **The survey's cost is measured** at 10,000, 100,000 and 1,000,000 objects (scratch branch `survey-cost` 9b737bb3, `build/wt-survey`, never merged; ended 07:45Z, claim released):
-   table in `2026-12-11-repair-unnamed.md`. Figures to the coordinator, and only after that build.
+   **The survey's cost is measured** at 10,000, 100,000 and 1,000,000 objects (scratch branch `survey-cost` 9b737bb3, `build/wt-survey`, never merged) and sent to the coordinator.
+   **The design's points are settled by reading**, in `2026-12-11-repair-unnamed.md`: the filter is asked at the push, so the survey costs the comparison alone; claims follow the DATA copy
+   where only register spaces are open; CONTROL held counts whenever there is no owner. Two are open: a holder that stops between copy and claims, and CONTROL's share of the link.
+   Next: send the design; no code before its yes, and the mend for 0.8.5 goes first.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z, 07:34Z; also whether rules 1, 3, 4 and 5 may be built now), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Dannan's export step,

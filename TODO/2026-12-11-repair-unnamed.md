@@ -1,6 +1,6 @@
 # Repair of what nothing names (0.8.6): the design, and what its survey costs
 
-A draft. No code of the fix and no measurement yet. The coordinator gets the cost before the fix is built.
+A draft, not yet sent whole. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
 
 **Red on 0.8.5's code** (`feature/repair-unnamed` 883aeca6, saturn, arm64, Clang Release, 07:33Z; three nodes, three copies, no provider, no register space, one node replaced, 90 s of passes
 on every node). `StoreRepair.AReplacedNodeGetsBackWhatNothingNames`: its whole store replaced, 4 of 4 DATA and 4 of 4 CONTROL stay missing; its DATA disk alone, the 2 nobody claimed stay
@@ -62,14 +62,24 @@ difference. An older node refuses the name, so it counts as not answering for CO
    - A holder that was away while a claim was released still shows the claim, and may push to nodes that have swept the object. With the claim carried, they release and sweep it again.
      Without it, it stays on them for good. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` (29046346, saturn, 07:35Z): green today, so it guards the fix. It does not
      show whether the returning node sent anything; with the fix in, it must be seen to fail once with the claims left off the copy.
-2. **Who pushes.** Every holder sees the same peer lacking the object. Today's order of owners must hold for claimed objects too.
-3. **The claim travels with the copy, or not.** A pushed object nothing names and nobody claims at the receiver is never swept while
-   that node has no provider, and is swept after its grace once it has one. Repair claims nothing today.
-4. **What starts a survey.** An inventory's generation does today. Claims need a stamp that moves when they change and is cheap
-   to read. A host that claims all the time must not survey all the time: the duty share bounds it, as for a changed inventory.
-5. **The lock.** The claims ledger's lock is held across its journal's sync. A lookup for each difference, against an empty new disk,
-   is one for each object held. It has to read a snapshot, not the live ledger.
-6. **CONTROL's places and pace:** every node, as `Context::Control::offer` has it, and how its bytes share the link's credit.
+2. **Who pushes: settled, by reading.** As now. Every holder plans the object, the owners in ranked order that lack it are offered it, and a peer answers wanted, held or fetching
+   (`DistributedStore::repair_step`, `push_some`), so two holders do not both send one copy. Nothing there asks why the object is listed.
+3. **Where the filter stands: at the push, not in the survey.** What counts as kept is asked for an object as it is planned, one lookup beside sending it, not for each difference found.
+   - *No inventory:* no filter at all.
+   - *An inventory from register spaces only:* pass over what was claimed here and released, the test `data_sweepable` makes today. Asked at the push, a list made before a release
+     cannot push what has been released since.
+   - *An owner:* the inventory, as now, in the survey.
+   So the survey's cost is the column "diff alone", and the question of a live ledger or a snapshot goes away: no lookup is made during a survey.
+4. **What starts a survey: what starts one today, less the inventory.** The held trie's hash and removals, the membership, the peers and their used bytes (`AvailabilityService::refresh`).
+   Claims need no stamp, since the filter is asked at the push. Without an inventory the lists need another mark than its generation to tell one survey's from the next's.
+5. **The claims go with the copy, after it.** `retain_objects` is refused for an object the peer does not hold (409 `not_present`, storage_server.cpp:430-449), and `put_object` carries a
+   principal and no claim. So: the copy, its answer, then the claims, one message for each dot that claims it. Only the second case needs it: the first removes nothing, and with an
+   owner DATA never claimed is swept when no longer named.
+   *Open:* a holder that stops between the two leaves a copy with no claim; the next survey finds the peer holding it and sends nothing, so it stays after its release. Space, not
+   data, and no more than the pushes in flight. To choose: accept and document it, or let `put_object` carry the dots (a change of wire form). Accepting it is recommended for 0.8.6.
+6. **CONTROL: everything held counts unless an owner is registered.** With no owner there is no CONTROL epoch (`ledger/union_reachability.cpp:135`), so `control_gc_step` removes nothing,
+   claimed or not, with register spaces open too. So no claim has to go with it. With an owner: what is named. Its place is every node, as `Context::Control::offer` has it.
+   *Open:* how its bytes share the link's credit.
 
 ## To measure, on a Pi
 
@@ -91,7 +101,7 @@ page cache warm). One run of each, 07:39Z to 07:45Z:
 | 1,000,000 | holds nothing | 1.44 s | 3.05 / 2.93 s | 134 | 263,230 |
 
 A claim made every 5 ms during the survey of a peer that holds nothing, p99 and longest: at 100,000 objects 4.1 and 10.9 ms live, 0.8 and 0.8 ms snapshot; at 1,000,000 3.3 and 49.2 ms
-live, 9.9 and 17.8 ms snapshot (with nothing surveyed about 1 ms p99). The two sizes disagree on p99, so one run each does not choose between live and snapshot. Peak memory at 1,000,000:
+live, 9.9 and 17.8 ms snapshot (with nothing surveyed about 1 ms p99). The two sizes disagree on p99, so one run each does not choose between them; point 3 needs neither. Peak memory at 1,000,000:
 about 84 MiB above the start for the diff alone; the later steps share the process, so theirs is no clean figure. Not measured: the network, a cold page cache, CONTROL apart (its trie is
 of the same kind and records).
 
@@ -102,5 +112,6 @@ in two variants: the DATA disk alone lost (`backend()` and the state's `backend-
 (`state()` and `backend()`; the node id and custody stay). DATA is written at `durable`: `replicated` answers at two of three, and the third copy is owed, paid within `owed_retry`.
 
 - No provider, three copies, one node given an empty disk: repair alone brings back every DATA and every CONTROL object.
-- A provider registered, an object released by the owner and swept at one node: repair does not bring it back.
+- A provider registered, an object the owner let go, which a replaced node lacks: repair does not send it; only the node's own claim brings it back.
+  `StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo` (c5dc921b): green on 0.8.5's code, and to stay so.
 - A peer of an older version, which refuses the CONTROL question: its DATA is still surveyed and repaired.
