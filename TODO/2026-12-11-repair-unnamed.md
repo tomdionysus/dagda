@@ -1,6 +1,6 @@
 # Repair of what nothing names (0.8.6): the design, and what its survey costs
 
-Sent to the coordinator, waiting for its yes; CONTROL's share of the link (point 6) was settled after. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
+**Accepted 2026-12-11, about 11:20Z** (conditions in `ACTIVE.md`; a copy left unclaimed is documented, no wire change); CONTROL's share of the link (point 6) was settled after. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
 
 **Red on 0.8.5's code** (`feature/repair-unnamed` 883aeca6, saturn, arm64, Clang Release, 07:33Z; three nodes, three copies, no provider, no register space, one node replaced, 90 s of passes
 on every node). `StoreRepair.AReplacedNodeGetsBackWhatNothingNames`: its whole store replaced, 4 of 4 DATA and 4 of 4 CONTROL stay missing; its DATA disk alone, the 2 nobody claimed stay
