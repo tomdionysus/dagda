@@ -21,12 +21,8 @@ coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a
 what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 **In progress:**
-1. **The wider repair case** (`StoreRepair.WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue`): its first runs count for nothing, the
-   test was wrong, not the credit fix. Its hook read a put's payload with `decode_id`, which throws on what follows the id, so every copy to both
-   peers was refused; and prompt replication brings only the second copy, the third comes from the owed copies' retry (30 s). Mended in
-   `wt-credit`, `wt-collect-red` (0.8.4's repair) and `wt-085` alike; runs red then green on venus (`/root/collect/wider2`), after the read errors.
-   With the old hook the other 110 repair tests passed on the fix.
-   The gate record says the first pair of runs was void and why.
+1. **The wider repair case: done** (venus, `/root/collect/wider2`): red on 0.8.4's repair (b9ce6bc5, 1 failed as designed), green on the fix (3889689f, 111 of 111).
+   The gate record says the first pair of runs was void and why: the test's own hook refused every copy to both peers.
    **Why a commit freed the stuck holder (by reading, 0.7.0 and 0.8.4 alike; no remedy):** the holder prices its push by the owners its last survey
    found lacking, and a step stopped for credit never reaches its pulls. A copy that lands elsewhere later changes nothing until it surveys again. A
    commit changes what the spaces name, the collector publishes a new inventory, the survey is made again (`availability.cpp`), and the push to one
