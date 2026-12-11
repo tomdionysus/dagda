@@ -72,6 +72,14 @@ the coordinator gets that list.
      Found by reading, not shown yet: a claims log that holds frames and no checkpoint, opened under another key, is cut to nothing today. Decided: a first frame
      that does not open and is not the last is refused, because no crash leaves that where each append is synced; not for owed copies, where several
      frames share a sync and a crash can leave it. To tell the coordinator with the design's changes. Needs its own test.
+   - **Running at 15:24Z:** TSan on neptune (claim `tsan085`, 529 of 1398 cases passed, no report). The restore guard built on saturn with no warning; its green run (835 cases, `/root/gate-085/guard/green.log`,
+     `green.done`) is under way, 43 passed. Then `python3 /root/gate-085/guard-reds.py`, once. Then, under the same claim or a new one: copy `build/gate-085/damage.bundle` and `damage-run.sh` to
+     `/root/gate-085/` and run `sh damage-run.sh /root/gate-085/gcc/src` (red on `damage-red` 09cfdd82, which is 0.8.5 with the tests and the option field they name; then green on the mend).
+     Results in `/root/gate-085/damage/{steps.log,red.log,green.log,done}`.
+   - **Repair of what nothing names, where the code changes (read 2026-12-11, nothing written):** `Repair::Restorer::restore` (store/repair.cpp:26-40) charges `_extent` for each object;
+     `AvailabilityService::refresh` (store/availability.cpp:118-259) returns at 132 without an inventory and stamps the lists with `inventory->generation()` at 186, 199, 202;
+     `survey_by_diff` (ledger/availability.cpp:57-104) filters at 74; `DistributedStore::repair_step` (store/distributed_store.cpp:4011, generation at 4061) is still to be read. First the
+     charge, as it stands alone.
    - **Repair of what nothing names** (`2026-12-11-repair-unnamed.md`): the filter at the push, claims sent after the copy, CONTROL with one sender and the message bound. A copy left unclaimed when the holder stops between the two is
      accepted and documented; no wire change. The claim walk charges what came, not an extent. The returning-holder case is seen to fail once with the claims left off.
 
