@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -25,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -352,6 +354,77 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
   EXPECT_TRUE(before && after);
   a.stop();
 }
+
+// What a peer's new head is to the one held here: a child of it, as a commit is, or a second head
+// at the same generation, as a commit made without seeing this node's is.
+enum class Arrives { child, sibling };
+class AHeadDuringANodesSweep : public testing::TestWithParam<Arrives> {};
+
+// A peer's head arrives once the pass has judged its inventory current and before the sweep
+// reaches what that head names; the claims it made have not arrived, as the owed copies journal or
+// a partition holds them back. The object stays, through that pass and the ones after it, and an
+// object no head names still goes.
+TEST_P(AHeadDuringANodesSweep, KeepsWhatTheHeadNames) {
+  test::TestProvider owner;
+  refer_to_nothing(owner);
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  std::function<void()> at_data_gate;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 2h;
+  options.maintenance.trace = [&at_data_gate](std::string_view kind, std::string_view) {
+    if (kind != "gate.data" || !at_data_gate) return;
+    std::exchange(at_data_gate, nullptr)();
+  };
+  Cluster cluster;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto named = orphan(a, 100);
+  const auto unnamed = orphan(a, 101);
+  const auto space = open_registers(a, "test/gc-arrival");
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(opened, nullptr);
+  (void)commit_refs(a, space, "base", {});
+  if (GetParam() == Arrives::child) (void)commit_refs(a, space, "mine", {});
+  const auto parent = opened->current();
+  const auto held = opened->replica().accepted_heads();
+  if (GetParam() == Arrives::sibling) (void)commit_refs(a, space, "mine", {});
+  ASSERT_TRUE(parent);
+  ASSERT_EQ(held.size(), 1u);
+  const auto record = peer_commit(a, space, *parent, held.front(), "theirs", {named});
+
+  a.dagda_node().register_reachability(domain::domain_v1, owner);
+  // Built, then swept: both objects are seen unreferenced, and wait.
+  (void)a.run_maintenance_once();
+  const auto first = a.run_maintenance_once();
+  ASSERT_TRUE(first.gc && first.gc->data);
+  ASSERT_TRUE(first.gc->data->permitted) << first.gc->data->reason;
+  wall.advance(2h + 1min);
+
+  bool arrived = false;
+  at_data_gate = [&] {
+    ASSERT_TRUE(a.data().has(named));
+    ASSERT_TRUE(opened->replica().store_commit(record));
+    arrived = opened->accept(heads::Acceptance{record.generation, record.hash, 1, {a.id()}});
+  };
+  const auto swept = a.run_maintenance_once();
+  ASSERT_TRUE(swept.gc && swept.gc->data);
+  ASSERT_TRUE(swept.gc->data->permitted) << swept.gc->data->reason;
+  ASSERT_TRUE(arrived);
+  EXPECT_TRUE(a.data().has(named)) << "deleted under the head that names it";
+
+  for (int pass = 0; pass < 4; ++pass) {
+    (void)a.run_maintenance_once();
+    wall.advance(2h + 1min);
+  }
+  EXPECT_TRUE(a.data().has(named));
+  EXPECT_FALSE(a.data().has(unnamed)) << "the sweep never ran again";
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+  a.stop();
+}
+
+INSTANTIATE_TEST_SUITE_P(NodeMaintenance, AHeadDuringANodesSweep, testing::Values(Arrives::child, Arrives::sibling),
+                         [](const auto& tested) { return std::string(tested.param == Arrives::child ? "Child" : "Sibling"); });
 
 // With no owner registered and a register space open, the node's own collector runs: an object
 // a register named and no longer names goes once the grace has run; the one still named stays;
