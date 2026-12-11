@@ -1,6 +1,11 @@
 # Repair of what nothing names (0.8.6): the design, and what its survey costs
 
-A draft, by reading the 0.8.5 tree. No code and no measurement yet. The coordinator gets the cost before the fix is built.
+A draft. No code of the fix and no measurement yet. The coordinator gets the cost before the fix is built.
+
+**Red on 0.8.5's code** (`feature/repair-unnamed` 883aeca6, saturn, arm64, Clang Release, 07:33Z; three nodes, three copies, no provider, no register space, one node replaced, 90 s of passes
+on every node). `StoreRepair.AReplacedNodeGetsBackWhatNothingNames`: its whole store replaced, 4 of 4 DATA and 4 of 4 CONTROL stay missing; its DATA disk alone, the 2 nobody claimed stay
+missing and the 2 it had claimed come back, fetched by the node itself. The control, the same with the DATA named by a provider
+(`...GetsBackTheDataAnInventoryNames`), gets all 4 back in both: green. Three runs before it are void, each stopped in the test's own setup.
 
 ## The hole
 
