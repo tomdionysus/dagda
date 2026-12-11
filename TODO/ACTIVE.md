@@ -57,6 +57,13 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
    four cases owe no red run, since 0.8.4 lacks what they call: the three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`.
 
+**Finding, by reading, to the coordinator (2026-12-11, from Ilmarinen's question):** a state older than a register space's tombstone window (a backup,
+or a node switched off) can bring removed keys back. The register merge is key by key and reads no base, `Exchange::reconcile` checks no age, and when the
+peers' history no longer reaches the old head nothing shows it to be an ancestor, so it is folded even if the node wrote nothing. Our fault, not the
+host's: both heads carry clocks. To look at: a head whose clock the other covers is an ancestor and is never folded (that covers the node that wrote
+nothing); one with its own commits past the window is refused or set aside, loudly. Test first: key removed, window passed, tombstone dropped, history
+truncated, old state started, with and without a write. 0.8.5 states the limit (notes, restore.md, registers.md). No place in the order yet.
+
 **After it, in order:**
 - **0.8.6:** repair of what nothing names, DATA and CONTROL (last section; draft
   `2026-12-11-repair-unnamed.md`; the survey's cost to the coordinator before the fix is built); the
