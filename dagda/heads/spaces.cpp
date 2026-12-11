@@ -184,6 +184,8 @@ Space& Spaces::open(SpaceSpec spec) {
   auto& source = _tree_source;
   replica.tree_store = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_replay(control, source)); };
   replica.time = &_services.context.time().source();
+  replica.wall = _services.wall;
+  replica.file_identity = _services.file_identity;
   replica.logger = _logger;
 
   SpaceServices services;
@@ -261,6 +263,8 @@ Space& Spaces::open_node_local_locked(SpaceSpec spec, const SpaceId& id) {
   replica.materialization_cache_limit_bytes = spec.materialization_cache_limit_bytes;
   replica.tree_store = nodes->factory();
   replica.time = &_services.context.time().source();
+  replica.wall = _services.wall;
+  replica.file_identity = _services.file_identity;
   replica.logger = _logger;
 
   SpaceServices services;

@@ -243,6 +243,7 @@ void Node::open() {
   for (const auto& backend : _options.pool.backends)
     if (const auto why = store::backend_refusal_v18(_options.state, backend.path)) throw NodeRefused(*why);
   _opening_data = false;
+  const bool begun_here = !std::filesystem::exists(_options.state / "storage-layout");
   try {
     store::open_state_layout(_options.state, scheme);
   } catch (const std::exception& error) {
@@ -294,6 +295,24 @@ void Node::open() {
     _node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::require_node_local(_context.identity()));
   } catch (const std::exception& error) {
     throw NodeRefused(error.what());
+  }
+  try {
+    // In the ledger's directory: the state directory's own names are its host's too.
+    const auto ledger = _options.state / "ledger";
+    std::filesystem::create_directories(ledger);
+    _own_files = std::make_unique<heads::OwnFiles>(heads::OwnFiles::Options{
+        .directory = ledger,
+        .key = _node_local,
+        .aad = heads::replica_aad(domain::node_local_domain(_context.identity().id()), heads::SpaceId{}),
+        .identity = _options.file_identity,
+        .wall = _options.wall,
+        .replace_file = [](const std::filesystem::path& path, std::string_view bytes) { dannan::identity::durable_replace_file(path, bytes); },
+        .logger = _context.logger("dagda.restored"),
+    });
+    // No author writes here: each space's directory has its own.
+    (void)_own_files->settle(begun_here, [] { return std::optional<heads::NodeId>(); }, [](const heads::NodeId&) {});
+  } catch (const std::exception& error) {
+    throw NodeRefused("whether this state is a copy put back cannot be recorded: " + std::string(error.what()));
   }
   _wrap = domain::WrapKey::derive(_context.identity());
   if (!_wrap) throw NodeRefused("this node has no key custody, so no wrap key: a store needs custody");
@@ -482,9 +501,9 @@ void Node::open() {
       front = [this](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request) {
         return _options.front(peer, frame, request);
       };
-    _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{_context, *_control, *_store, *_cache, _options.key, _node_local, _options.domain.id,
-                                                                      _options.state, _options.wall, std::move(exchange), _options.garbage_grace, &pass_time(),
-                                                                      std::move(front), [this] { wake_maintenance(); }, _metadata_event, _claims_event});
+    _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{
+        _context, *_control, *_store, *_cache, _options.key, _node_local, _options.domain.id, _options.state, _options.wall, std::move(exchange),
+        _options.garbage_grace, &pass_time(), std::move(front), [this] { wake_maintenance(); }, _metadata_event, _claims_event, _options.file_identity});
     for (auto spec : _options.spaces) {
       const auto name = spec.name;
       try {
@@ -664,6 +683,7 @@ void Node::stop() {
   _io.reset();
   close("admission", _credit);
   close("storage-pool", _data);
+  _own_files.reset();
   _node_local.reset();
   close("node-local-key", _wrap);
   if (!_locks.empty()) {
