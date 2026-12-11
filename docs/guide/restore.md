@@ -12,10 +12,12 @@ node first starts.
 
 Each node numbers its commits in a space, one after another, and peers take a number to mean every
 commit of that author up to it. A restored node would count on from the backup's number, and a
-commit under a number its peers have already seen is one they ignore. Where it has made exactly as many
-commits since it was restored as it had made after the backup, the merge keeps neither: what it wrote
-before the restore goes too, on every node. Dagda makes commits of its
-own, for leases and when it merges, so holding the host's writes back does not prevent it.
+commit under a number its peers have already seen is one they ignore. What it
+wrote before the restore, acknowledged while the cluster was healthy, can be lost too, on nodes that
+were never restored: a test shows it where the node has made as many commits since the restore as it
+had made after the backup. So never start a node from an older copy without the step below. Dagda
+makes commits of its own, for leases and when it merges, so holding the host's writes back does not
+prevent it.
 
 Put an empty file named `author-chain-broken` in each directory under `heads/` of the node's state
 directory. At its first commit in that space the node takes a new author id and starts again from
