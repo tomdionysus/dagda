@@ -46,9 +46,8 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 - **DECIDED (the coordinator, 2026-12-11, about 04:45Z): if the fifth form is red on 0.8.5's code, the mend goes into 0.8.5 before its tag** (0.8.5 would bring the fault to Ilmarinen's live
   cluster; 0.7.0 has not got it). No code before the red run. The rule is accepted with one change: a rise counts only if the commit behind it was WRITTEN after this process started, since a third
-  node that was away can bring the gone node's last commits late. To find: does a head, its payload or a register's version carry the writer's stamp, and what does a stamp far ahead of the wall do
-  to the rule? If none: propose what closes it, or the fallback for 0.8.5: release this node's own authors only, every peer's kept until 0.8.6, with the garbage that costs at Lugh, Manannan and
-  Ilmarinen in figures. "Keeping too much is acceptable for one release; releasing too much is not."
+  node that was away can bring the gone node's last commits late. **Answered: no stamp needed** (the draft). A register commit's delta names
+  both its author and the node that wrote it; if they differ, the author is proven no node's id, and a late commit of the gone node proves the opposite. Sent to the coordinator.
   - Tests with it, each red without: both variants of the fifth form; a third node bringing the gone node's last commits late; this node away over 30 days; a live peer's garbage still released
     after it writes again. Withhold each `version.node` the inventory reads.
   - Then say which gate stages it touches; expected: check, release suite, sanitizers over the collector and heads suites; not the journal and repair runs. The coordinator asks Manannan about its store.

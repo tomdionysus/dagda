@@ -19,22 +19,33 @@ beside another register space that is not open; no other record of the id; the o
 - A peer's: no. Both are 16 random bytes; a clock lists only them. Evidence the other way, that an id IS a node's: the roster
   and members, a register's `version.node`, an acceptance's `replicas`. Each can be gone.
 
-So the rule "release only an author known to be a space's own" alone would keep every peer's claims, live ones too, and
-garbage would grow without end. It needs one more sign.
+A head carries no stamp. A register does (`stamp`, `written_ns`), but the mend needs neither.
 
-## The mend proposed: an author is released once it has been seen to write
+## The mend proposed: an author is released once a commit proves it is no node's id
 
-A node that is gone writes no more, so its author's number in the clock never moves again. A live peer's does.
+A register commit's delta, as history keeps it, holds two things (`heads/register_map.cpp:594-625`): the author whose number it
+raises, and in every register it writes the id of the NODE that wrote it (`version.node`, never the dot's author). When the two
+differ, the author is a space's own. When they are equal, the space wrote under the node's id, as 0.5.0 did.
 
 1. This node's own authors from `author.meta` are released as today, its node id never.
-2. Any other author is released only if its number has gone up in a register space's head since this process first saw it
-   there, and it is not a known node's id. First sight is the baseline, whatever the number.
-3. Known ids (257) and authors in other open spaces (255-256) stay withheld as now. A node still writing under its id is live,
-   so it is in the roster.
+2. A peer's author is released only once a commit in a register space's history proves it: one parent, one author raised, at
+   least one register written, every one by a node other than that author. A merge, a whole payload or an empty commit proves
+   nothing.
+3. Disproof wins over proof: an id that any register read here, standing or in a delta, names as its writer is never released.
+4. Known node ids (257) and authors listed in other open spaces (255-256) stay withheld as now.
 
-Nothing is stored and no form changes. What it costs: after a restart a live peer's garbage waits until that peer writes
-again; a dead or replaced author's garbage stays, bounded by what it had claimed when it stopped (the figure for it goes into
-the status key already planned for 0.8.6). Size: about 60 lines in `register_reachability.{h,cpp}`, plus tests.
+**A late arrival does not matter.** The gone node's last commits, whoever brings them and whenever, say author = writer, so they
+prove it IS a node's id. No time is read, so a stamp far ahead of the wall does nothing. This node's own absence is the same case.
+
+Nothing is stored and no form changes. History already held is read once a start, then only entries not seen before; what is kept
+is one id per author. Cost: a peer's garbage waits after a restart only if no commit of that author is left in the history held
+here, and then until it writes again. An author gone for good with no commit left in history keeps what it claimed. About 90
+lines in `register_reachability.{h,cpp}` and a reader of the delta beside the register codec, plus tests.
+
+**One corner left, by reading:** a node whose identity was changed while its store stayed, if `author.meta` still opens then. It
+could go on under its OLD node id as author and write its NEW id as the writer: a false proof. `leave_node_author`
+(`heads/replica.cpp:443-459`) compares with the current id only and would not leave it. Rule 3 catches it while one register or
+delta of its earlier life is read here. To check: whether the node-local key survives an identity change.
 
 ## Read, and to settle
 
@@ -42,16 +53,17 @@ the status key already planned for 0.8.6). Size: about 60 lines in `register_rea
   130`), so an author at zero here stays at zero.
 - From 0.8.5 a space that wrote under the node's id leaves it at its first open, so a live 0.5.0-born peer moves to an author
   of its own, and a node's id in a clock stops moving for good. The rule fits stores as they are.
-- This node itself away for over 30 days: Dannan may forget the gone peer, and the number then moves from the old head to the
-  newer one, which looks like writing. To close it, also withhold every `version.node` the inventory reads: always a node's id,
-  never an author made by 0.6.0 or later, so it costs nothing. What is left: a gone peer none of whose registers stands.
-- Tests that expect a peer's claims released after ONE commit of that peer would change: to count.
+- Tests, each red without the mend: both variants of the fifth form; a third node bringing the gone node's last commits late;
+  this node away over 30 days; a live peer's garbage still released after it writes again (green today, red under the fallback).
 
 ## Weighed and not proposed
 
 (a) withhold `Nodes::members()` too: one line, misses a retired or reset id. (b) the known ids in a file alone: misses ids
 forgotten before the upgrade. (c) release nothing while a space with a directory under `heads/` is closed: misses a space
 never opened here, and one given up for good stops release for ever.
+
+(d) release an author once its number is seen to rise: a late arrival raises it too (the coordinator). (e) the fallback, this
+node's own authors only: every peer's garbage stays until 0.8.6.
 
 ## Who can meet it
 
