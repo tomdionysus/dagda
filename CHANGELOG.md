@@ -6,6 +6,9 @@ On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libda
 anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below, and a
 disk read error taken for a torn tail, lose a copy or leave one missing. Take 0.8.5.
 
+0.8.4 was published for amd64 only, and has those faults. Anyone who took it should move to 0.8.5. On arm64 the version
+before this one is 0.8.2, which has them too, as the notes on each say.
+
 Fixed:
 
 - **The collector no longer deletes what a head the node has just accepted names.** 0.8.4 listed this as a known fault.
@@ -145,8 +148,8 @@ or not: open the store with 0.8.5 first. Going back to 0.8.1 to 0.8.4 brings the
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. No hosted system changes
 anything. The tag 0.8.3 failed its package build on the fixture's fault below and was never packaged.
 
-**Tagged and not published.** Its collector can delete what a register space or another space still names, the faults
-0.8.5 fixes, so no package of it was released. Take 0.8.5.
+**Published for amd64 only; do not use it.** Its collector can delete what a register space or another space still
+names, the faults 0.8.5 fixes. No arm64 package of it was released. Take 0.8.5.
 
 Fixed:
 
