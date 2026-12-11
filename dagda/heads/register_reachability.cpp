@@ -60,13 +60,16 @@ void stamp_space(Sha256Hasher& hash, const SpaceId& id, uint64_t generation, uin
 }
 
 // What one view of a register space refers to: the objects its registers name (DATA) and the
-// nodes of its tree (CONTROL). Throws when a node or a list cannot be read.
-void refer(const Space& space, const RegisterMap& map, const SpaceView& view, const TreeNodeStore& nodes, const std::function<void()>& pause,
-           contract::Reachability& out) {
-  const auto named = map.named_objects(view, nodes, pause);
+// nodes of its tree (CONTROL). Answers who wrote its registers. Throws when a node or a list
+// cannot be read.
+RegisterWriters refer(const Space& space, const RegisterMap& map, const SpaceView& view, const TreeNodeStore& nodes, const std::function<void()>& pause,
+                      contract::Reachability& out) {
+  RegisterWriters writers;
+  const auto named = map.named_objects(view, nodes, pause, &writers);
   out.data.insert(out.data.end(), named.begin(), named.end());
-  if (!space.spec().tree) return;
+  if (!space.spec().tree) return writers;
   if (const auto root = space.fields(view).root) space.spec().tree->collect_nodes(*root, nodes, out.control, pause);
+  return writers;
 }
 
 }  // namespace
@@ -96,6 +99,23 @@ std::set<NodeId> RegisterReachability::listed_elsewhere() const {
       for (const auto& [author, sequence] : space->fields(space->view_of(HeadIdentity{head.generation, head.hash})).clock) out.insert(author);
   }
   return out;
+}
+
+void RegisterReachability::prove(const Space& space, const RegisterMap& map, const Record& head, const SpaceView& view, const RegisterWriters& writers) {
+  if (head.generation < 2 || writers.newest.empty()) return;
+  const auto clock = space.fields(view).clock;
+  if (std::all_of(clock.begin(), clock.end(), [&](const auto& entry) { return _proven.contains(entry.first); })) return;
+  std::optional<NodeId> author;
+  try {
+    author = map.sole_author(space.view_of(HeadIdentity{head.generation - 1, head.previous}), view);
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception&) {
+    return;  // A parent not held, or not readable, proves nothing.
+  }
+  // Every register it wrote bears its stamp, above any its parent carried, and names the node
+  // that wrote it. Where that is the author itself, the space wrote under the node's id.
+  if (author && !writers.newest.contains(*author)) _proven.insert(*author);
 }
 
 uint64_t RegisterReachability::generation() {
@@ -156,10 +176,16 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
         generation = view->generation;
         revision = view->revision;
         const auto nodes = space->reader();
-        refer(*space, *entry.map, *view, *nodes, pause, out);
+        const auto read = [&](const SpaceView& at, const Record* head) {
+          const auto writers = refer(*space, *entry.map, at, *nodes, pause, out);
+          _known_nodes.insert(writers.all.begin(), writers.all.end());
+          if (head) prove(*space, *entry.map, *head, at, writers);
+        };
+        const auto viewed = std::find_if(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == view->hash; });
+        read(*view, viewed == heads.end() ? nullptr : &*viewed);
         // What every other usable head names stays too, whichever a merge keeps.
         for (const auto& head : heads)
-          if (head.hash != view->hash) refer(*space, *entry.map, space->view_of(HeadIdentity{head.generation, head.hash}), *nodes, pause, out);
+          if (head.hash != view->hash) read(space->view_of(HeadIdentity{head.generation, head.hash}), &head);
       } else {
         out.complete = false;
       }
@@ -179,11 +205,15 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
   const auto spaces = open();
   if (spaces.empty()) return std::nullopt;
   std::vector<HeldSpace> held;
+  auto spaces_own = _proven;
   Sha256Hasher hash;
   hash_text(hash, "dagda.register-reachability.release");
   for (const auto& entry : spaces) {
-    const auto* space = _spaces->find(entry.id);
+    auto* space = _spaces->find(entry.id);
     if (!space) return std::nullopt;
+    const auto authors = space->replica().own_authors();
+    spaces_own.insert(authors.own.begin(), authors.own.end());
+    if (authors.node) _known_nodes.insert(*authors.node);
     HeldSpace one{entry.id, {}};
     for (const auto& head : space->usable_heads()) one.heads.push_back(HeadIdentity{head.generation, head.hash});
     if (one.heads.empty()) return std::nullopt;
@@ -205,15 +235,16 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
   } catch (const std::exception&) {
     return std::nullopt;
   }
-  // In the digest, so a release answered before an author was withheld is not used after.
-  for (const auto* withheld : {&_known_nodes, &elsewhere}) {
-    hash_u64(hash, withheld->size());
-    for (const auto& author : *withheld) hash.update(author.bytes);
+  // In the digest, so a release answered before an author was withheld is not used after, and
+  // one newly known to be a space's own brings another.
+  for (const auto* authors : {&_known_nodes, &elsewhere, &spaces_own}) {
+    hash_u64(hash, authors->size());
+    for (const auto& author : *authors) hash.update(author.bytes);
   }
   const Hash256 digest = hash.finish();
   const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.head == digest; });
   if (found == _releases.end()) {
-    _releases.push_back(Release{digest, std::move(held), _known_nodes, std::move(elsewhere)});
+    _releases.push_back(Release{digest, std::move(held), std::move(elsewhere), std::move(spaces_own)});
     if (_releases.size() > releases_kept) _releases.erase(_releases.begin());
   }
   return digest;
@@ -241,7 +272,8 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
       const auto nodes = space->reader();
       for (const auto& at : held.heads) {
         const auto view = space->view_of(at);
-        refer(*space, *map, view, *nodes, {}, out);
+        const auto writers = refer(*space, *map, view, *nodes, {}, out);
+        _known_nodes.insert(writers.all.begin(), writers.all.end());
         // A sole head gives its clock; with several the space abstains: every author any of
         // them lists is clocked at zero, so no claim it wrote is released.
         for (const auto& [author, sequence] : space->fields(view).clock) lower(author, held.heads.size() == 1 ? sequence : 0);
@@ -253,8 +285,9 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
     }
   }
   for (auto& [author, sequence] : out.clock)
-    if (found->elsewhere.contains(author)) sequence = 0;
-  for (const auto& node : found->nodes) out.clock[node] = 0;
+    if (found->elsewhere.contains(author) || !found->spaces_own.contains(author)) sequence = 0;
+  // All known now: the heads just read may name a writer no inventory has.
+  for (const auto& node : _known_nodes) out.clock[node] = 0;
   return out;
 }
 
