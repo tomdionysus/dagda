@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 01:50Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 02:20Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -13,9 +13,10 @@ amd64 files stay where they are; the coordinator keeps them out of the signing.
 
 **The order (the coordinator, 2026-12-11):**
 1. (Dropped: 0.8.4's packages.) 0.8.5 is the next version any host moves to.
-2. **The shared author** (`feature/shared-author`, local, `build/wt-author`: a tests commit on 0.8.4's code, then the fix). Running on
-   venus, red then green (`/root/collect/author`). The own-authors cases must pass on 0.8.4's code: Ilmarinen 0.1.1 waits on that
-   result. Then a store really made by 0.5.0's code and opened by the new (`build/wt-050`, needs Dannan 0.12.2 on a Pi), also with
+2. **The shared author** (`feature/shared-author`, local, `build/wt-author`: a tests commit on 0.8.4's code, then the fix). **Run on venus,
+   2026-12-11: on 0.8.4's code (cd99148) 174 passed, 3 failed as designed, 23 skipped; with the fix (e6ac3a0) 181 passed, 0 failed, the same 23
+   skipped** (Macha's fixture cases: run them once with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures` before the gate). The own-authors cases pass
+   on 0.8.4's code. The red result is sent to the coordinator and Ilmarinen; the green counts are owed to the coordinator. Then a store really made by 0.5.0's code and opened by the new (`build/wt-050`, needs Dannan 0.12.2 on a Pi), also with
    heads off and an owner, passes past the grace (Macha's case), and the log line checked on it.
    **The collector's runs are done (venus, 2026-12-11):** on 0.8.4's code its 5 tests fail as designed and 53 pass; with the fix 58 of
    58. Moving the stamp on an accepted head costs no extra inventory: 20 rounds, 80 passes and 40 rebuilds both ways, settling 4
@@ -50,8 +51,28 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
   middle and the last frame: refused, the file byte for byte the same, a second open finds every claim. End of file and an interrupted read are
   no errors; a crash tail still opens. The refusal names path, offset and the system's error. If it needs more than the shared reader and its
   callers, stop and tell the coordinator. The scope closes again after it. `SealedJournal::rekey`, the migration's, has the same fault in the
-  same file (a read error after the first frame leaves the rest out of the new journal): mended with it, the coordinator to be told. In hand on
-  `feature/journal-read-error` (local, `build/wt-journal`): the port and the tests first, then the mend.
+  same file (a read error after the first frame leaves the rest out of the new journal): accepted into 0.8.5 (2026-12-11), its test to show that the
+  migration stops naming path, offset and error, the old journal is the same byte for byte, and no half-written new one is taken for whole later.
+  After it the scope is closed: anything else goes to the coordinator as a finding first. Written and committed on `feature/journal-read-error`
+  (local, `build/wt-journal`: f0e99023 the port and tests, 6f886f8a the mend and the line at every cut), queued on venus red then green behind the
+  journal's runs (`/root/collect/jread`). A failed read of a trie's nodes while its journal replays cut that journal too: covered, with a test.
+- **Finding to send, not to build:** a trie node that is damaged (not unreadable) during that replay is still taken for a tear and cuts the trie's
+  journal (`ledger/object_trie.cpp:449`); it belongs with (b) in 0.8.6. To check: the heads journal's `read_whole` (`heads/replica.cpp:48`).
+- **Repair stuck for credit, the answer owed to the coordinator before the gate** (Ilmarinen live on 0.7.0, 16 MiB, defaults; Macha 0.5.0, 4 MiB;
+  Manannan 0.8.2). Read in the released sources, not run on them: `repair.cpp` is one file in 0.5.0, 0.7.0, 0.8.2 and 0.8.4, and `repair_step` does
+  not differ between 0.5.0, 0.7.0 and 0.8.2. A push is one object to all k owners that lack it, k times its size S, and must fit the **sender's**
+  credit (`distributed_store.cpp:4034` and `:4171` in 0.7.0). The bank is max(E, min(W, 5 s x speed)), W the lesser of 256 MiB and the pool less 4 E.
+  So refused for as long as **k x S > max(E, min(W, 5 x speed))**: never for k = 1 nor for S up to E / k; for S = E and k = 2 below 2E/5 a second
+  (16 MiB: 6.4 MiB/s; 4 MiB: 1.6 MiB/s), k = 3 (a holder that is no owner, 4 nodes or more) below 3E/5 (9.6; 2.4). Foreground does not move the
+  bound, only how fast credit is earned (a tenth). Going quiet frees nothing. It stops the step, and everything behind it in the queue, pulls too;
+  an object with fewest copies is first. A pull costs one extent and is never refused for good, so an owner that can pull frees the holder: one
+  node with an empty disk holds nothing, so has no push to be stuck on. The speed is an estimate in memory (80/20, samples of half an extent or
+  more, from repair's window and from reads of a peer); stuck, only such reads move it. A restart assumes 32 MiB/s again, a bank of 160 MiB, so
+  about that much or twice it moves before the first sample closes it again. Seen in 0.7.0 under `dagda.repair.*`: `gate.credit` rises,
+  `last_credit_bytes` stands at the bank, `bytes` and `copies_*` stand still, `estimated_network_bps` below the bound.
+  Still to read: why the three-node case ends at 6 of 9 although owners could pull (`store_repair_test.cpp:643-790`, `unavailable`, the offer's
+  promise); the owed-copies drain in 0.7.0 (its own loop, it seems not on repair's credit); Ilmarinen's refill path and whether its peers answer
+  carries these figures; the pool's bound by default. `build/wt-070` is the 0.7.0 source.
 - 0.8.6: at a cut, a later frame that decrypts proves damage in the middle, so refuse. **To settle first, design to the coordinator before
   building:** after a power cut a later unsynced frame can be on the disk and an earlier one not; that is an ordinary crash and must open. Show
   where the journal syncs, and refuse only for damage before something that was synced.
