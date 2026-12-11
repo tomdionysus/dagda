@@ -28,23 +28,33 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 - So: a peer wrote under its own id in both spaces (0.5.0), was gone 30 days, this node restarts, only the register space is open and its head still clocks that id: neither line 257
   nor 255-256 withholds it, and the release clock covers the claims that id made here for the tree space. This node's own id is always withheld. No test covers it:
   `TheRegisterSpacesWithholdEveryNodeEverKnown` covers an id forgotten within one process only.
-- **Next: the fifth form, test first, result to the coordinator BEFORE any product change** (a change voids the gate on a3921e37). On `feature/author-crash`
-  (`build/wt-crash/dagda/test/node_maintenance_test.cpp`, beside the fourth form). Plan: two nodes; both spaces open on both; a's author records written as 0.5.0's
-  (`author_as_0_5_0`); a commits a piece in the tree space, then 8 and more register commits; b holds the piece, its claim and the tree's nodes' claims under a's id (assert; exchange
-  options as `joined(2)` in heads_reconcile_test.cpp:113; `commit_piece` and `commit_refs` in the same file as the case); a stops; b forgets it through Dannan itself (a new
-  fixture option for `NodeConfig::forget_after` in `fixtures/cluster.h`, beside `config.dead_after` at 579; at least twice dead_after, so 3 s; wait until b's roster lacks a);
-  b also retires it; b restarts, opens the register space only; passes, sixty days; DATA, CONTROL and claims must still be there; then the tree space is opened. The clock test
-  `last.sequence >= claimed.sequence` must hold, and `later` must be collected. Check the bundle with it on venus (claim `collect`).
-- Mends to weigh if it fails, for the coordinator to choose: (a) withhold `Nodes::members()` as well: one line, covers forgetting but not a retired id or a reset one; (b) keep the
-  known ids in a sealed file here: misses ids forgotten before the upgrade; (c) release nothing while a space with a directory under `heads/` is not open here: covers all, but a
-  space a host gave up for good would stop release. Likely (c) with a way to drop a space, or reading the closed space's heads from its files. Not decided.
+- **The coordinator's order (04:30Z):** (1) the fifth form first, Dannan's own forgetting, time stepped, and on 0.8.4's code too (is 0.8.5 better, the same or worse there);
+  (2) the gate's release build and suite finish, no later stage starts until it has decided (armed on venus: `run.sh` is stopped after its release step, so docs, clang and TSan are still to
+  run); (3) if red, the mend's design and size to it before code; (4) who can meet it: which hosts open one register space while another, with claims under a node's id, is still closed.
+  It leans to having the mend in 0.8.5.
+- **The fifth form is written, not built or run:** `ANodeForgotten` in `node_maintenance_test.cpp` on `feature/author-crash` (`build/wt-crash`), two forms, `ItsTreeSpaceOpenedLate` and
+  `ItsTreeSpaceNeverOpenedHere`, with a fixture option `network_wall` (Dannan's wall clock, stepped 31 days). Next: `W=<tree> bash build/syntax-probe.sh <file>`; run on venus in the
+  tree `/root/gate-084/docs/src` after the crash forms and BEFORE restored-070/082; then the same test on 0.8.4 (54bdcb1f), a branch of its own, as that version's fixture allows.
+- **Why two forms:** a commit's claims go to the nodes that store its objects (`retain_objects`), whether or not they have that space. So a peer's claims can be here for a space this
+  node never opened, with nothing under its `heads/` naming it. Mend (c) below does not see that one, nor does `listed_elsewhere()`; only the node ids do.
+- Mends to weigh if it fails. **(d), the coordinator's, weigh first:** release only an author known, from disk or the head, to be a space's own; withhold every other; needs no memory.
+  Open: can a head or the store tell the two apart for a peer's author? Read so far: both are 16 random bytes (`NodeId`), a head's clock lists only those, and `Record` holds no
+  writer (heads/record.h:85); this store's own authors are in its `author.meta` files (current, and `past`, which includes the node's id); an author replaced since 0.8.1 is random
+  (replica.cpp:390, 412). For a peer's author nothing found yet marks it; a register's version does name its writer by NODE id (`version.node`, context_test.cpp:443), which is
+  positive evidence the other way, only while such a register stands. (a) withhold `Nodes::members()` too: one line, misses a retired or reset id. (b) known ids in a sealed file:
+  misses ids forgotten before the upgrade. (c) release nothing while a space with a directory under `heads/` is not open: misses a space never opened here, and one given up for good
+  stops release. Not decided.
 
 **Second finding, RUN (venus, 0.8.5's code, 2fbf7ce7, 04:26Z):** the restored-node cases. `...IsNotTakenForOneItsPeersHold` failed as designed. The author-chain-broken case passed: the
   remedy works on 0.8.5's code. **But `...UnderTheSameNumberIsMerged`, expected to pass, failed too, and worse:** with as many commits after the restore as after the backup, the nodes
   settle on one head that has NEITHER the commit made before the loss NOR the one made after it, on both nodes. Likely cause, not proved: the clocks are equal, so each head's clock covers
   the other's item and the merge takes each as deleted by the other side. So an acknowledged write made on a healthy cluster can go too. CHANGELOG.md and restore.md on
   `release/0.8.5` now say so, and that the step is tried on 0.8.5's code only (committed, notes only). To do: the same in `2026-12-11-restored-node.md`; the test's
-  comment ("expected to pass") is wrong, the case itself is right and stays red until the guard. Tell Ilmarinen and Ath.
+  comment ("expected to pass") is wrong, the case itself is right and stays red until the guard. Ilmarinen and Ath are told (Ilmarinen also that its script's line
+  "with as many after, the heads are merged and nothing is lost" is wrong).
+  **The coordinator's order on it:** prove the cause before the notes give one; add the THIRD case, more commits after the restore than were lost (by its reading the writes made before the
+  restore may then go at every node); each of the three with and without the marker, on 0.8.5's code first; after the fifth form; it does not hold the tag, the notes do: until the
+  third is run they say that acknowledged writes from before the restore can be lost too, on nodes never restored, and that a node is not started from a copy without the marker.
 
 **Order on venus (claim `collect`; `build/late-run.sh`, results `/root/collect/late/steps.log`, `done`, then `all-done`):** the crash case's four forms green (dac4d16a), red-a (1081f23c),
 red-b (020e1821), then the restored-node cases on 0.7.0 and 0.8.2. The coordinator's condition: all four green on the release's code; with line 257 out the fourth fails at the claims or
