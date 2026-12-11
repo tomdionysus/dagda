@@ -21,7 +21,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
      coordinator with the replaced-node-id addition; asked for a yes to rules 1, 3, 4, 5 at once if rule 2 must wait for Ilmarinen. With the
      mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
      this node's own and a peer's; a live peer's garbage still released after it writes again (green today, red under the fallback).
-   - **Waits on Ilmarinen:** was a node's id ever changed over kept custody, which Dagda first wrote the live store, has any node left. "Yes" or "cannot tell" means the fallback. Manannan and Louhi: not exposed.
+   - **Waits on Ilmarinen (asked 04:49Z, again 06:21Z with the 0.7.0 result and the collector tests):** was a node's id ever changed over kept custody, which Dagda first wrote the live store, has any node left. "Yes" or "cannot tell" means the fallback. Manannan and Louhi: not exposed.
    - The notes must name the changed-id remainder, what an operator must not do (change a node's id and keep its custody, on a store 0.5.0 first wrote), and that garbage is kept longer after a restart.
    - **Found while writing them:** this node's own changed id is a false proof at the restart (its last commit is a plain head whose registers name the new id). So the read of the author record also answers the replaced
      NODE id (the last of `past`, or the current one when `past` is empty), and that goes into `_known_nodes` with the disproofs.
@@ -36,7 +36,8 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
      at the claims or objects. The first three forms prove 255-256, not 257; the fourth proves 257. No process was killed and no power cut.
 3. **Release:** bring `feature/author-crash` in; docs check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages; `release.sh -n`; stage; report the path, the sha256s of both architectures, the
    counts with the 3 and the 2, and whether the step by hand after a restore is still "not tried" in the notes. At the tag check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
-4. **The restored node's cases, running on venus** (claim `collect`): 0.7.0 since 05:40Z, then 0.8.2 (`/root/collect/fifth/steps.log`), then the twelve on 0.8.5 (`/root/collect/counts/`, `done`): three counts, marked and not,
+4. **The restored node's cases, running on venus** (claim `collect`, until 08:10Z). **0.7.0 done (87eec176, 06:04Z), as on 0.8.5's code:** 3 lost and 1 since, the write since is gone on both
+   nodes; 1 and 1, both sides' writes gone on both; 3 and 1 with `author-chain-broken`, PASSED. Told Ilmarinen and the coordinator 06:21Z. Building: 0.8.2 (499f391f, `/root/collect/fifth/steps.log`), then the twelve on 0.8.5 (`/root/collect/counts/`, `done`): three counts, marked and not,
    tree and registers. They do not hold the tag; the notes do say what is not yet tried. Run so far on 0.8.5's code (2fbf7ce7): 3 lost and 1 since, lost as designed; 1 and 1 on a tree space whose merge goes by the clock, both
    sides lost on both nodes; marked, nothing lost. The cause, by reading (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, so with more commits since the restore the PEERS' head goes; equal clocks go
    to the space's own merge. The register and lease merges keep what one head lacks. Ilmarinen's repositories are tree spaces, not registers. After the runs: CHANGELOG.md, restore.md and `2026-12-11-restored-node.md` by kind of space;
@@ -44,7 +45,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
 `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
-days. Tell it with the 0.7.0 result.
+days. Ilmarinen told 06:21Z.
 
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
 
@@ -59,13 +60,8 @@ days. Tell it with the 0.7.0 result.
     per node, readable after a restart, and what it means for commits already acknowledged; when it can come at the earliest, and whether a host can ask at start if
     its peers' heads have been seen (`caught_up` with `peers_compared` is the likely answer; Dagda refuses no commits); whether the host's values stay byte for byte
     the same when the node's commits are written again under the new author.
-  - Red test written, syntax checked, not run: `feature/restored-node` (local, `build/wt-restored`), three `HeadsReconcile.ARestoredNode*` cases
-    (3 commits against 1 must fail; 1 against 1 and the `author-chain-broken` step are expected to pass).
-    The same commit on `restored-070`, `restored-082` (syntax checked against their own headers) and `restored-050` (not checked: no Dannan 0.12 headers here), all in
-    `build/restored.bundle`; worktrees `build/wt-r070`, `wt-r082`, `wt-r050`. `heads/sealed_file.h`, which gives a space's directory, is the same file from 0.5.0 to 0.8.4.
-    **Queued on venus behind the crash case** (the same script and claim, results in `/root/collect/crash/`): the fix branch, then 0.7.0, then
-    0.8.2. On each the first case must fail and the other two pass. 0.8.5's gate goes before it: stop the script if the gate is cleared and no other cores are free.
-    0.5.0 is not in it: that tree needs Dannan 0.12 (the `dagda-probe` images on neptune have it).
+  - The tests: `feature/restored-node` (local, `build/wt-restored`, 2e5e71a2, twelve `HeadsReconcile.ARestoredNode*`); the first three also on `restored-070`, `restored-082` and
+    `restored-050` (not checked: no Dannan 0.12 headers here; for neptune's probe images). Results: "Resume here", item 4.
   - **Prove the step by hand** on 0.7.0 first (Ilmarinen's way back), then 0.8.2 and 0.5.0, each with its own directory layout: an older copy restored, the loss
     seen without the file, none with it. After the 0.8.5 runs in hand; it holds neither the gate nor the tag. Until it passes 0.8.5's notes say "by reading, not
     tried". Then tell the coordinator, Ilmarinen (it waits for the 0.7.0 result; it has the steps that make the loss certain: peers down, 20 commits against 1) and Ath.
