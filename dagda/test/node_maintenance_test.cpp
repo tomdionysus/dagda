@@ -587,7 +587,7 @@ void what_a_tree_space_claimed_stays(Authors authors, Owner with) {
     EXPECT_NE(commit_refs(a, registers, "k", {}).author, a.id());
     // Said once for each space, at the open that found it, by name.
     const auto said = [&](const std::string& name) {
-      return a.log().count(dannan::status::LogLevel::warn, "head space " + name + " wrote under this node's own id until now");
+      return a.log().count(dannan::status::LogLevel::warn, "head space " + name + " wrote until now under an author that may be a node id");
     };
     EXPECT_EQ(said("test/own-state"), 1u);
     EXPECT_EQ(said("test/directory"), 1u);
