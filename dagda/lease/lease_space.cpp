@@ -319,7 +319,7 @@ class LeaseMutation final : public heads::Mutation {
   }
 
   // The grant or the release, with the commit's dot. No wall clock: nothing a clock could add holds
-  // when clocks are wrong, and an epoch is told apart by its holder where two sides grant the same.
+  // when clocks are wrong, and the grant's author and start tell two grants of one epoch apart.
   void stamp(const heads::MutationContext& context) override {
     const auto* standing = _next->table.find(_name);
     if (released(_proposed)) {
