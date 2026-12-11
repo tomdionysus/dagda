@@ -45,6 +45,7 @@
 #include "dagda/ledger/object_trie.h"
 #include "dagda/ledger/sealed_journal.h"
 #include "dagda/store/object_id.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
@@ -382,6 +383,42 @@ TEST(LedgerObjectTrie, ATornJournalKeepsWhatWasWhole) {
   std::filesystem::resize_file(journal, std::filesystem::file_size(journal) - 3);
   ObjectTrie reopened(dir.path(), key_of(12), options, quiet_logger());
   check_matches(reopened, whole, random);
+}
+
+// A checkpoint the disk had no room for leaves nothing behind that the next one's root would point into.
+TEST(LedgerObjectTrie, ACheckpointAfterOneTheDiskCutShortReadsBackWhole) {
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(18);
+  std::map<ObjectId, Bytes> model;
+  ObjectTrie::Options options = small_options();
+  options.checkpoint_bytes = 1ULL << 40;
+  const auto more = [&](ObjectTrie& trie) {
+    std::vector<ObjectTrie::Change> changes;
+    for (int i = 0; i < 400; ++i) {
+      changes.push_back({id_of(random), value_of(random)});
+      model[changes.back().id] = *changes.back().value;
+    }
+    trie.apply(changes);
+  };
+  {
+    ObjectTrie trie(dir.path(), key_of(12), options, quiet_logger());
+    more(trie);
+    trie.checkpoint();
+    more(trie);
+    std::filesystem::path nodes;
+    for (const auto& entry : std::filesystem::directory_iterator(dir.path()))
+      if (entry.path().filename().string().starts_with("nodes")) nodes = entry.path();
+    ASSERT_FALSE(nodes.empty());
+    {
+      const test::FullAt full(nodes, 100);
+      EXPECT_THROW(trie.checkpoint(), std::runtime_error);
+    }
+    check_matches(trie, model, random);
+    ASSERT_NO_THROW(trie.checkpoint());
+    check_matches(trie, model, random);
+  }
+  ObjectTrie reopened(dir.path(), key_of(12), options, quiet_logger());
+  check_matches(reopened, model, random);
 }
 
 // Macha: test_a_format_1_trie_opens_and_is_rewritten. A trie written in

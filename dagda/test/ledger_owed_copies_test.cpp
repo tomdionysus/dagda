@@ -23,6 +23,7 @@
 
 #include "dagda/ledger/owed_copies.h"
 #include "dagda/ledger/sealed_journal.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -63,6 +64,22 @@ TEST(LedgerOwedCopies, ADebtSurvivesARestartUntilItIsPaid) {
   EXPECT_EQ(owed.owed(), std::vector<store::ObjectId>{id(2)});
   EXPECT_TRUE(owed.contains(id(2)));
   EXPECT_FALSE(owed.contains(id(1)));
+}
+
+TEST(LedgerOwedCopies, ADebtOwedAfterTheDiskWasFullOutlivesARestart) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  {
+    OwedCopies owed(path, key(), quiet());
+    EXPECT_TRUE(owed.owe(id(1)));
+    {
+      const test::FullAt full(path, 10);
+      EXPECT_THROW(owed.owe(id(2)), std::runtime_error);
+    }
+    EXPECT_TRUE(owed.owe(id(3)));
+  }
+  OwedCopies owed(path, key(), quiet());
+  EXPECT_EQ(owed.owed(), (std::vector<store::ObjectId>{id(1), id(3)}));
 }
 
 TEST(LedgerOwedCopies, AJournalFullOfPaidDebtsIsCompactedAndKeepsWhatIsOwed) {

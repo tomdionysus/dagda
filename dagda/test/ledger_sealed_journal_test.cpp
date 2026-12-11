@@ -33,6 +33,7 @@
 #include "dagda/ledger/owed_copies.h"
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/sealed_journal.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
@@ -81,6 +82,36 @@ TEST(LedgerSealedJournal, ReplaysWhatWasAppendedInOrder) {
   EXPECT_EQ(reopened.bytes(), std::filesystem::file_size(path));
   // Replaying again changes nothing.
   EXPECT_EQ(replay_all(reopened).size(), 5u);
+}
+
+// A disk that fills part of the way through a frame: the frame is refused, and what is appended once there is room
+// again follows the last whole frame. Left in the file, the part written is taken at the next open for a tear, and
+// every frame after it, each acknowledged, is cut off with it.
+TEST(LedgerSealedJournal, AFrameTheDiskCutShortIsNotLeftBeforeLaterOnes) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  const auto text = [](int i) {
+    const auto frame = frame_text(i);
+    return std::string(frame.begin(), frame.end());
+  };
+  for (const uint64_t spare : {1U, 10U, 35U}) {
+    std::filesystem::remove(path);
+    {
+      SealedJournal journal(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+      journal.append(frame_text(0));
+      const auto before = journal.bytes();
+      {
+        const test::FullAt full(path, spare);
+        EXPECT_THROW(journal.append(frame_text(1)), std::runtime_error);
+      }
+      const auto offset = journal.append_unsynced(frame_text(2));
+      journal.sync();
+      EXPECT_EQ(offset, before);
+      EXPECT_EQ(std::filesystem::file_size(path), journal.bytes());
+    }
+    SealedJournal reopened(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+    EXPECT_EQ(replay_all(reopened), (std::vector<std::string>{text(0), text(2)})) << "spare " << spare;
+  }
 }
 
 // Macha: test_a_torn_journal_keeps_what_came_before_the_tear.

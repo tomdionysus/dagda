@@ -20,6 +20,7 @@
 
 #include "dagda/heads/node_pack.h"
 #include "dagda/store/object_id.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -69,6 +70,28 @@ TEST(HeadsNodePack, ItsFileIsSealedAndOpensOnlyUnderItsKeyAndSpace) {
   EXPECT_EQ(on_disk.find("secret grant"), std::string::npos);
   EXPECT_THROW(NodePack(dir.path(), key_of(8), aad(), test::quiet_logger()), std::runtime_error);
   EXPECT_THROW(NodePack(dir.path(), key_of(7), node_bytes("another space"), test::quiet_logger()), std::runtime_error);
+}
+
+// A put the disk had no room for leaves nothing before the next one's node.
+TEST(HeadsNodePack, ANodePutAfterTheDiskWasFullIsReadBackHereAndAfterReopening) {
+  dannan::test::TempDir dir;
+  ObjectId first{}, after{};
+  {
+    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+    first = pack.put(node_bytes("first"));
+    {
+      const test::FullAt full(NodePack::file(dir.path()), 10);
+      EXPECT_THROW(pack.put(node_bytes("refused")), std::runtime_error);
+    }
+    after = pack.put(node_bytes("after"));
+    std::optional<Bytes> read;
+    EXPECT_NO_THROW(read = pack.get(after));
+    EXPECT_EQ(read, node_bytes("after"));
+  }
+  std::unique_ptr<NodePack> reopened;
+  ASSERT_NO_THROW(reopened = std::make_unique<NodePack>(dir.path(), key_of(7), aad(), test::quiet_logger()));
+  EXPECT_EQ(reopened->get(first), node_bytes("first"));
+  EXPECT_EQ(reopened->get(after), node_bytes("after"));
 }
 
 // A put cut short by a crash leaves a partial frame at the end: it was never
