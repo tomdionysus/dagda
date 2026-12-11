@@ -72,9 +72,9 @@ days. Ilmarinen told 06:21Z.
   - The step by hand is proved on 0.7.0, 0.8.2 and 0.8.5's code, and everyone is told; 0.5.0 is left.
   - **Two further harms, red on 0.8.5's code** (f3815f00, saturn, Clang Release, 07:10Z, 2 of 2 failed, each at its own assertion): a majority commit of the restored node is answered as
     held by a peer that dropped it, and is lost; a claim at a covered number is collected at a peer, and its DATA object with it, before the head arrives.
-    Not yet told to the coordinator: it goes with the next run's result.
-  - **Running on saturn since 07:15Z** (claim `restored`, `/root/collect/mend-cut/`, 3b15de3c): the two cases for cut history (one red expected, one green) and
-    `LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince` (by reading red). Then release the claim, put the result in the draft, and send the design to the coordinator.
+  - **Two more red** (3b15de3c, saturn, 07:12Z; 2 of 4 failed as expected): a head that whole history does not join is dropped by its clock; and two nodes are told they hold one
+    lease at one epoch, which any node with an old view can do, restored or not. That one has its own mend (the draft, "Leases").
+  - **The design went to the coordinator at about 07:20Z with all of it. No product code before its yes.**
   - **Promise to Ath: a head's clock never loses an author's entry** (its merge deletes by it). Nothing drops one today; no change that does lands before Ath is told.
     Ath is to decide coverage through `clock_covers` only, and is sent the new clock form before it lands.
 - **Asked by the coordinator (2026-12-11), for after 0.8.5's tag: a check of a stopped store before an upgrade.** Macha 0.98.0 and Ilmarinen 0.1.1 (from 0.7.0)
