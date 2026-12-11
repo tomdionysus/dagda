@@ -8,6 +8,10 @@ A restored node has forgotten what it did after the backup, while its peers have
 gave its commits must not be used again. The step below is done on the restored files, before the
 node first starts.
 
+Keep the file `node-id` in the state directory as the backup has it. A node that must have a new id
+starts with a new state directory, a new custody and an empty store: under a store 0.5.0 first wrote,
+a changed id can let its peers free what it still claims there.
+
 ## Its commits: a new author in every head space
 
 Each node numbers its commits in a space, one after another, and peers take a number to mean every
