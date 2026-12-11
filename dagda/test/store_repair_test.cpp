@@ -2845,7 +2845,8 @@ TEST(StoreRepair, APeerFetchingAnObjectDeclinesItsOfferAndIsSentNothing) {
 // is lost and nothing else happens on either node, so the retry is all that can bring it.
 TEST(StoreRepair, ARetryLeftWaitingWakesRepairWithNoEvent) {
   dannan::test::SteppedTime time;
-  Cluster cluster;
+  // Stepping the peer's clock must not make the writer look dead.
+  Cluster cluster(std::chrono::hours(24));
   auto& writer = cluster.add("writer", options(2));
   auto receiving = windowed(time);
   receiving.repair.initial_bandwidth = 100 * extent;
@@ -2871,7 +2872,7 @@ TEST(StoreRepair, ARetryLeftWaitingWakesRepairWithNoEvent) {
   const auto events = peer.context().events().total();
   size_t quiet = 0;
   int steps = 0;
-  // Three times the promise's hold, and short of any peer looking dead.
+  // Three times the promise's hold.
   for (; steps < 12 && !peer.data().has(id); ++steps) {
     time.advance(500ms);
     if (peer.repair().pass().gate == RepairGate::quiescent) ++quiet;
