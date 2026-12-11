@@ -1240,7 +1240,6 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       segment.first = out.expected;
       out.head_end = 0;
       replay_segment(index, segment, everything, out);
-      if (out.gap && index != head_index()) out.lost = true;
     }
     if (out.expected == 0 || out.expected - 1 < out.vouched) out.lost = true;
     return out;
