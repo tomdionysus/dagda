@@ -72,10 +72,22 @@ the coordinator gets that list.
      Found by reading, not shown yet: a claims log that holds frames and no checkpoint, opened under another key, is cut to nothing today. Decided: a first frame
      that does not open and is not the last is refused, because no crash leaves that where each append is synced; not for owed copies, where several
      frames share a sync and a crash can leave it. To tell the coordinator with the design's changes. Needs its own test.
-   - **Running at 15:24Z:** TSan on neptune (claim `tsan085`, 529 of 1398 cases passed, no report). The restore guard built on saturn with no warning; its green run (835 cases, `/root/gate-085/guard/green.log`,
-     `green.done`) is under way, 43 passed. Then `python3 /root/gate-085/guard-reds.py`, once. Then, under the same claim or a new one: copy `build/gate-085/damage.bundle` and `damage-run.sh` to
-     `/root/gate-085/` and run `sh damage-run.sh /root/gate-085/gcc/src` (red on `damage-red` 09cfdd82, which is 0.8.5 with the tests and the option field they name; then green on the mend).
-     Results in `/root/gate-085/damage/{steps.log,red.log,green.log,done}`.
+   - **Running at 15:30Z:** TSan on neptune (claim `tsan085`, 748 of 1398 cases passed, no report).
+   - **The guard's first green run (15:28Z, saturn, e4025119 on GCC release with the fixtures): 835 ran, 823 passed, 2 skipped (permission cases), 10 failed.** By reading the failures:
+     - *The test's scenario is wrong, the code as the accepted C says (history whole, so the clocks may not decide; the cut must lie above the earlier commit's generation):*
+       `HeadsReplica.TheSetAsideTimeOfAHeadNoLongerHeldIsForgotten` (give `merged` a previous nobody holds), `.AnAncestorChangesNothing` (`old` at generation 3 on a missing parent, `covered` at 2, `now` at 4),
+       `HeadsMessages.AHeadBehindByItsClockAloneIsNotAnsweredAsHeld` (`lost` at generation 7, not 8), `NodeHeadsRestored.ACommitUnderANumberUsedBefore...` (two commits after the backup, so that the peer's cut is above
+       `again`). The first two are Macha's assertions with changed premises: report them.
+     - *Test helper:* `opened()` in heads_restored_test.cpp opens a space twice (find it first); three `own.meta` files with heads on, the lease space's the third.
+     - *Wrong expectation:* `LeaseHeads.ARestoredNode...` gets `lost` ("released at epoch 2; stands for <b> at epoch 3"), since a decides on its own record and the join finds b's: expect `lost`, then `held_elsewhere`
+       at the next acquire. To be said in the guide and to the coordinator.
+     - *The code's fault:* `HeadsCommit.ACommitWhoseNumberAPeersHeadAlreadyBears...`: equal clocks, so neither head is behind and both stand, but the commit is acknowledged under a number another commit bears. The mend:
+       `Replica::accept` for an own proposal none of whose attempts stands: a held head whose clock already covers its dot is certain evidence; leave the author (replica.cpp, before the ancestor loop; it takes the place of
+       the by-clock check there).
+     - *Not yet explained:* `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` (the join ran past 10 s: what in `commit_join` waits for c's heads?), and
+       `NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne` (log on saturn, not read).
+     After the mends: those ten and the suites they are in, once; then `python3 /root/gate-085/guard-reds.py`, once. Then the damage run: `damage.bundle` and `damage-run.sh` are on saturn in `/root/gate-085/`;
+     `sh damage-run.sh /root/gate-085/gcc/src`; results in `/root/gate-085/damage/{steps.log,red.log,green.log,done}`.
    - **Repair of what nothing names, where the code changes (read 2026-12-11, nothing written):** `Repair::Restorer::restore` (store/repair.cpp:26-40) charges `_extent` for each object;
      `AvailabilityService::refresh` (store/availability.cpp:118-259) returns at 132 without an inventory and stamps the lists with `inventory->generation()` at 186, 199, 202;
      `survey_by_diff` (ledger/availability.cpp:57-104) filters at 74; `DistributedStore::repair_step` (store/distributed_store.cpp:4011, generation at 4061) is still to be read. First the
