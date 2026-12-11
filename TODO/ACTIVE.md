@@ -72,7 +72,7 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
     (3 commits against 1 must fail; 1 against 1 and the `author-chain-broken` step are expected to pass).
   - **Prove the step by hand** on 0.7.0 first (Ilmarinen's way back), then 0.8.2 and 0.5.0, each with its own directory layout: an older copy restored, the loss
     seen without the file, none with it. After the 0.8.5 runs in hand; it holds neither the gate nor the tag. Until it passes 0.8.5's notes say "by reading, not
-    tried". Then tell the coordinator, Ilmarinen and Ath.
+    tried". Then tell the coordinator, Ilmarinen (it waits for the 0.7.0 result; it has the steps that make the loss certain: peers down, 20 commits against 1) and Ath.
   - **Promise to Ath: a head's clock never loses an author's entry** (its merge deletes by it). Nothing drops one today; no change that does lands before Ath is told.
     Ath is to decide coverage through `clock_covers` only, and is sent the new clock form before it lands.
 - **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
