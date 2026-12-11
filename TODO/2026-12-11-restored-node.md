@@ -62,7 +62,7 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 - **The sign to the host:** a durable mark per space, when it was made, the old author and the new, and how it was found (the copy, or a peer's head); read by a
   call and shown in status and in one warning line. It stays until the host or the operator clears it. Meaning when found by A: no commit of this node is in
   doubt. Found by B: commits made since the restore and before the mark bear numbers used before, and a host that judges by number may lose them.
-- **Added after Macha's questions (07:40Z; not yet with the coordinator):**
+- **Added after Macha's questions (07:19Z; not yet with the coordinator):**
   - *What the host reads* is one of four answers, never a bare "not restored": restored (the mark); the files are this node's own, no peer compared; the same, with peers compared
     (how many); cannot tell (no birth time, or the first open on 0.8.6). Even the third is no proof for a snapshot of the whole disk whose numbers have already passed the old ones.
   - *The mark is on the disk first*, then the author record, then the file that names itself. A crash before the last finds the copy again; after B a new author would hide the proof,
