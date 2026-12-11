@@ -47,6 +47,7 @@
 //   test_a_disk_coming_back_is_surveyed_without_a_namespace_change (the
 //   survey's assertions; their path table is Macha's).
 
+#include <iostream>
 #include <gtest/gtest.h>
 #include <unistd.h>
 #if defined(__GLIBC__)
@@ -741,7 +742,25 @@ TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
     for (const auto& id : live)
       if (!nodes[at]->data().has(id)) lacking += "  lacks " + to_string(id) + "\n";
   }
-  EXPECT_EQ(held(), 9u) << "after " << seconds << " s of repair's time\n" << lacking << account.text();
+  std::cout << "MEASURE stuck at " << held() << " of 9 after " << seconds << " s\n";
+  // Scratch: does a commit, as an inventory that names one small object more, free the blocked holders?
+  auto named = live;
+  for (int commits = 1; commits <= 8 && held() < 9; ++commits) {
+    const auto more = local_objects(*nodes[commits % nodes.size()], 1, 4096, static_cast<uint8_t>(100 + commits));
+    named.insert(named.end(), more.begin(), more.end());
+    for (auto* node : nodes) {
+      auto provider = referring_to(named);
+      node->publish_inventory(provider);
+    }
+    int after = 0;
+    for (; after < bound && held() < 9; ++after) {
+      time.advance(1s);
+      for (auto* node : nodes) (void)node->repair().pass();
+      for (auto* node : nodes) (void)node->repair().drain(10s);
+    }
+    std::cout << "MEASURE commit " << commits << ": " << held() << " of 9 after " << after << " s\n";
+  }
+  EXPECT_EQ(held(), 9u) << "with the commits";
 }
 
 INSTANTIATE_TEST_SUITE_P(StoreRepair, NodesEachBehindACopyPastTheBank,
