@@ -13,11 +13,11 @@ their state as of 2026-12-11:
 | `2026-12-07-retire-and-edge.md` | Retiring a node from canonical hosting | Designed with the maintainer; the contract shape goes to him before code |
 | `2026-12-01-lease-secret.md` | The lease-bound secret, for Manannan | Agreed; not built |
 | `2026-12-01-acceptor-store.md` | The durable AcceptorStore | Proposed; waits on Kvasir |
-| `2026-12-11-restored-node.md` | A restored node loses writes: the guard, first in 0.8.6 | Draft; two of three counts run red on a tree space, twelve cases queued; to the coordinator before code |
-| `2026-12-11-forgotten-node.md` | A register space releasing what a forgotten node claimed: the fault and the mend proposed. Draft. |
+| `2026-12-11-restored-node.md` | A restored node loses writes: the guard, first in 0.8.6 | Accepted 2026-12-11; tests first |
+| `2026-12-11-forgotten-node.md` | A register space releasing what a forgotten node claimed: the fault and its mend | In 0.8.5 |
 | `2026-12-11-upgrade-check.md` | Checking a stopped store before an upgrade | Draft by reading; to the coordinator at 0.8.5's tag |
 | `2026-12-11-notes-085.md` | 0.8.5's findings, reasons and rulings | Settled; the work is in `ACTIVE.md` |
-| `2026-12-11-repair-unnamed.md` | Repair of what nothing names, 0.8.6 | Draft; the survey's cost to the coordinator before code |
+| `2026-12-11-repair-unnamed.md` | Repair of what nothing names, 0.8.6 | Accepted 2026-12-11; after the restore guard |
 | `2026-12-11-journal-damage.md` | Damage in the middle of a journal, 0.8.6 | Draft; to the coordinator before code |
 
 ## Reference: still binding, read when the subject comes up
