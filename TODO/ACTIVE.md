@@ -35,21 +35,19 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
    owner is within the burst where two were not. Any node may make the commit, once the stuck node holds its head and has passed. If no copy has
    landed since the survey, the commit frees nothing. **0.7.0 with no provider is not reached:** only a provider's inventory starts the survey and
    the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
-2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023: 7 failed as designed, 282 passed; green at 6f886f8a is building. Then, in the same
-   script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
+2. **Read errors: done.** Red at f0e99023, 7 failed as designed, 282 passed; green at 6f886f8a, 289 passed; 21 fixture cases skipped in both.
+   Then, in the same script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
 3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`; started with `bash run.sh <case>`, steps in `steps.log`).
    The product code probed is `release/0.8.5`'s; only `store_repair_test.cpp` differs.
    - **A passed** (02:53Z, six steps): 0.5.0 wrote it, then 0.8.5, 0.5.0, 0.8.5 with a checkpoint, 0.5.0, 0.8.5. Every claim the same by object,
      writer and count, `claims.log` not cut at any open, releases made by both, the zero-clock release read from a frame and from a checkpoint.
      The condition for the tag is met; going back to 0.5.0 is shown for one node, an owner registered, heads off.
    - **B passed:** on the shared author's store 0.8.2 loses the piece and 0.8.5 keeps it.
-   - **C: 0.7.1 refuses the store** for a CONTROL claim's frame at offset 0 of `owed-copies.bin`, nothing changed, also on a store only 0.5.0 and 0.8.5
-     have opened, so 0.8.2 is not the cause. The debt is unpaid, not a paid one left behind (a 66-byte owed frame and its 46-byte writer). By reading:
-     a commit's claim on every node (`retain_on_peers`) runs on a worker after the commit returns; the case stops the node at once, the claim is
-     interrupted, and a debt is recorded even by a node alone; the next open pays it and the next hurried stop leaves another. `c-rest.sh` tests it (neptune, `Crest` in
-     `steps.log`, `done-rest`): after a rest nothing is owed and 0.7.1 opens; after a hurried stop it refuses. If so the notes hold and need one sentence:
-     stop the writes, let both counts reach 0, then stop the node. If a debt stays after the rest, it is a finding for the coordinator first.
-   - **D** (heads off, two nodes) not run. The gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes:
+   - **C: settled, no fault** (03:00Z, `c-rest.sh`, a lone node): 0.7.1 refuses a store while a CONTROL claim is owed, nothing changed, and opens it
+     once none is. A commit's claim on every node runs after the commit returns, so a stop straight after a commit leaves a debt, even on a node
+     alone, and the count still read 0 just before that stop. 0.8.5 pays it at the next open; after 0.8.5 has rested 0.7.1 opens and commits. The
+     notes tell the operator: stop the writes, both counts 0 for a minute, then stop the node.
+   - **D** (heads off, two nodes) running, both in one holder container's network.  The gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes:
      Ilmarinen's rehearsal.
 4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
