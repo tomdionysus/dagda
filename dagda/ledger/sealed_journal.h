@@ -25,6 +25,12 @@ namespace dagda::ledger {
 
 using Bytes = store::Bytes;
 
+// How a journal's bytes are read: as pread(2), up to `into` filled from `offset`, returning the
+// bytes read, 0 at the end of the file, or -1 with errno set. Handed to whoever opens a journal,
+// so a test's can fail; read_journal_file is the device.
+using JournalRead = std::function<int64_t(int fd, std::span<uint8_t> into, uint64_t offset)>;
+int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset);
+
 // An append-only journal of sealed frames, the one crash-safe journal the
 // retention store and the object trie share (requirement L2; Macha's layout
 // v18's "sealed journal frame"). A frame is be32 length | 12-byte nonce |
@@ -36,7 +42,8 @@ using Bytes = store::Bytes;
 // caller rejects; the file is truncated there, so the next append follows
 // the last durable frame. A frame that opens but that the caller refuses
 // with Refused is not truncated: the replay throws and the file is left as
-// it is (discipline 3). Frames can also be appended unsynced, made durable
+// it is (discipline 3). Nor is a read the device fails, of the journal or of
+// what the caller reads to apply a frame: whole frames may stand behind it. Frames can also be appended unsynced, made durable
 // together by sync(), and read back by offset: the object trie keeps its
 // nodes this way.
 //
@@ -47,7 +54,7 @@ class SealedJournal {
  public:
   // Opens nothing yet; the file is created on the first append.
   SealedJournal(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, std::array<uint8_t, 8> aad, uint32_t max_frame,
-                dannan::status::ScopedLogger logger);
+                dannan::status::ScopedLogger logger, JournalRead read = read_journal_file);
   ~SealedJournal();
   SealedJournal(const SealedJournal&) = delete;
   SealedJournal& operator=(const SealedJournal&) = delete;
@@ -62,12 +69,14 @@ class SealedJournal {
   };
 
   // Calls `apply` with each durable frame's plaintext, oldest first. A frame
-  // `apply` throws on ends the replay as a torn one does, and is logged with
-  // `what` and its offset; one it throws Refused on ends it with Refused,
+  // `apply` throws on ends the replay as a torn one does. Whatever ends it
+  // before the file does is logged with `what`, the file, the offset, the
+  // bytes dropped and the reason; a frame it throws Refused on ends it with Refused,
   // naming `what`, the file, the offset and the reason, and nothing is
   // truncated. Frames up to `max_read_frame` bytes are read (an older writer
   // may have written larger ones). Returns the frames applied. Throws
-  // std::runtime_error if the file cannot be read or truncated.
+  // std::runtime_error if the file cannot be read, naming it, the offset and
+  // the system's error and changing nothing, or cannot be truncated.
   size_t replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what);
   // Throws std::runtime_error for a frame over max_frame (writing nothing)
   // or a failed write or sync.
@@ -126,9 +135,9 @@ class SealedJournal {
   // whole to a sibling file and renamed over the journal: a reader sees the
   // old file or the new, never a mixture. Peak extra space: one copy of the
   // file. Throws std::runtime_error if the first frame does not open under
-  // `from`, writing nothing. Waits on the state device.
+  // `from`, or the device fails a read, writing nothing. Waits on the state device.
   static Rekeyed rekey(const std::filesystem::path& path, const domain::StorageKey& from, const domain::StorageKey& to, std::array<uint8_t, 8> aad,
-                       uint32_t max_read_frame);
+                       uint32_t max_read_frame, const JournalRead& read = read_journal_file);
 
   struct ReadOnlyScan {
     uint64_t frames = 0;
@@ -163,6 +172,7 @@ class SealedJournal {
   const std::array<uint8_t, 8> _aad;
   const uint32_t _max_frame;
   const dannan::status::ScopedLogger _logger;
+  const JournalRead _read;
   uint64_t _frames = 0;
   uint64_t _bytes = 0;
   // Opened on first use and kept; closed before a replay or a reset.
