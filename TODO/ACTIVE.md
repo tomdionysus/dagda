@@ -17,15 +17,16 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    two passes and the DATA object after sixty days. 0.8.5 is the same as 0.8.4 there, better elsewhere; 0.7.0 has not got the fault. So, as the coordinator decided, the mend goes into 0.8.5.
    - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. No reply yet.
      Rules 1, 3, 4 and 5 are needed either way; without rule 2 they are the fallback (own authors only).
-   - **The mend is written and passes its 7 cases** (`feature/author-crash` 430d37c6, local; 7 files, 145 lines in and 32 out; saturn, Clang Release, 09:07Z, with the collector, heads, ledger, lease and register
-     suites: 3 failures, no other). **Decision (2026-12-11, 08:50Z):** written before the reply, since both of the coordinator's conditions for product code were met (the fifth form red, both results sent) and four
+   - **The mend is written and passes its 7 cases** (`feature/author-crash` 1224db02, local; saturn, Clang Release, 09:39Z, with the collector, heads, ledger, lease and register suites and Macha's
+     fixtures: 713 of 713, none skipped). **Decision (2026-12-11, 08:50Z):** written before the reply, since both of the coordinator's conditions for product code were met (the fifth form red, both results sent) and four
      rules of five stand in either form. Nothing goes into `release/0.8.5` before its answer; it was told so.
-     **The 3 failures settled (1224db02, not yet rerun), no product rule changed.** Two `NodeMaintenance` cases looked for the old words of a warning; words and test now agree. The third,
+     **3 failures of the first run settled, no product rule changed.** Two `NodeMaintenance` cases looked for the old words of a warning; words and test now agree. The third,
      `HeadsReplicaBytes.ASpaceCommitExtendsMachasStateWithTheNextDot`, is now `...UnderAnAuthorOfItsOwn`: **decision (2026-12-11):** a space moved from Macha takes a new author at its first commit, once, since an empty
      `past` is all that 0.5.0's node id and Macha's own author have in common and nothing on disk tells them apart; the cost is garbage kept, the other choice could release what is in use. A changed assertion: to the coordinator.
      **Rule 3 is proven** (`mend-rule3-out`, saturn, 09:08Z): without it only `APeerGivenANewId...` fails, at the claims and the object; the other 6 pass.
      Rule 2 is `RegisterReachability::prove` with `RegisterMap::sole_author`: without them it is the fallback. Beyond the design: the writers the release's own walk reads are withheld too, at no extra read.
-     Next: the cost of an inventory on a large tree (`cost-after`, `cost-before`) and the suites again with Macha's fixtures (`/root/collect/mend-full/`), on saturn now; all of it to the coordinator.
+     **Its cost** (saturn, the slowest of four passes over one register space): 10,000 registers 14.1 to 16.6 ms, 100,000 registers 142 to 166 ms; the first pass after a start costs no more than the rest.
+     All of it sent to the coordinator at 09:40Z, with the changed assertion. Next: its yes, then merge (no conflict) and the gate.
    - **The tests are written** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). **Run without the mend** (saturn, Clang Release, 14b39ffb, 06:19Z): 6 of 7 red, at claims and objects; `ALivePeersGarbageGoesOnceItWritesAgain` green, as meant. Sent to the
      coordinator with the replaced-node-id addition; asked for a yes to rules 1, 3, 4, 5 at once if rule 2 must wait for Ilmarinen. With the
      mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
@@ -72,8 +73,8 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    The design is sent (about 08:00Z), CONTROL's share not yet. No code before its yes, and the mend for 0.8.5 goes first.
 
 7. **The link check against Dannan 0.15.0 (Dannan's tag waits for it).** Part 1 done and sent (jupiter, 08:25Z): Dagda's objects need 187 symbols of libdannan; 9b36f89's library exports 178, 0 are hidden,
-   9 are gone by intended changes. Part 2 under way: every target, test, example, tool and fuzzer built and linked against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
-   (`build/wt-015`, from `feature/wrap2` 7e258901, never merged), which gives back the removed defaults through a shim (`build/link015.h`); it builds on jupiter since 08:42Z. For Dannan, beside the result: a `SimNodes` configure hook no longer reaches its node's wall clock, which its changelog does not name. It is a check of symbols only: the port proper (files, clocks and
+   9 are gone by intended changes. Part 2: every target, test, example and tool links with no symbol missing (206 of 206, 09:17Z; sent), the fuzzers still building; built against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
+   (`build/wt-015`, from `feature/wrap2` 7e258901, never merged), which gives back the removed defaults through a shim (`build/link015.h`). The `SimNodes` hook that no longer reached its node's wall clock is mended in Dannan (c976a24): the port uses `nodes.clock(i).unix_ms()`. It is a check of symbols only: the port proper (files, clocks and
    entropy through every constructor) is 0.9.0's, on top of 0.8.6 and DurableStore. Dannan wants to hear of any change its changelog does not name. No gate of 0.9.0 counts on this tree.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z to 08:50Z, five times), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
