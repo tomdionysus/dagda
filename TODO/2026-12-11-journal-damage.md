@@ -105,8 +105,9 @@ A damaged `root` file throws in the constructor for all of them, so today an ind
 
 - The replay, `rekey` (294-336) and `read_only` (338-381) each have the loop. They become one walk that only reads and says how it ended: whole, torn
   from here, refused at this offset. Replay cuts only for "torn", `rekey` writes nothing for "refused". The upgrade check needs the same walk.
-- `NodePack` (`node_pack.cpp:65-68`) refuses any whole frame that does not open, the last included, so an ordinary crash whose last frame has its
-  length and not its data keeps the node from starting. It takes the same rule: last and alone is a tear.
+- `NodePack` (`heads/node_pack.cpp:65-68`) refuses any whole frame that does not open, the last included, so an ordinary crash whose last frame has its
+  length and not its data keeps the node from starting. It takes the same rule: last and alone is a tear, but only after a frame that opened. Where
+  none opens the key may be the wrong one, and that is refused as now.
 - What an operator does about a refusal: keep the directory, restore the node from its backup, as 0.8.5's notes say for the claims log.
 
 ## Tests first
