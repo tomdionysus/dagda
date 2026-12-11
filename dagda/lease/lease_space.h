@@ -117,9 +117,9 @@ class LeaseSpace {
   /// A claim (a holder named) is granted when no entry of the name stands at the proposal's epoch or
   /// above. The grant's epoch is the greatest of the proposal's, one past the entry's, one past what
   /// the entry's `passed` says, and one past the epoch floor: past every epoch this head has seen the
-  /// name at. So one node never grants itself an epoch twice, and an epoch with its holder names one
-  /// grant. Two nodes that have not seen each other's may grant the same epoch; a fence tells them
-  /// apart by the holder (EpochFence).
+  /// name at. So one store never grants itself an epoch twice. Two nodes that have not seen each
+  /// other's grants may grant the same epoch, and so may a node whose store was lost or put back
+  /// from a copy; a fence tells the grants apart by GrantId (EpochFence).
   ///
   /// A release (no holder) takes the entry out when it stands below the proposal's epoch, and raises
   /// the epoch floor to at least one past it.
