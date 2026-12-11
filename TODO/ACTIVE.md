@@ -670,6 +670,28 @@ opened by 0.7.0's own code, seen to refuse, then to open. Correct the advice: `d
 says so, 0.8.4's notes, `build/answers-after-083.md`. Until then, by hand and untested: no writers, both owed counts 0, stop the node, move
 the journal aside. Ilmarinen 0.1.1's rollback rests on it.
 
+**Notes for the next steps (2026-12-11, 01:30Z).**
+- **0.8.4's arm64 packages were built and lost.** Tag 0.8.4 in trixie on jupiter: 1261 passed in the package build, lintian clean, installed. The copy
+  out of the container then failed and the script hid it: that machine's Docker maps the container's root to a user that may not write to
+  root's directories. Before any package run: make `out/` writable to it, prove a write before the build, and never hide the copy's error.
+  Whether to build them again is the coordinator's ("start no new 0.8.4 job" stands until it answers).
+- **Runs.** venus: `feature/shared-author` is now cd99148e (tests) and e6ac3a01 (fix), `feature/owed-journal` 0987fa07 and 4442a98e, both local;
+  outputs `/root/collect/{author,journal}`. The first author run did not compile (an unbraced assertion); nothing was tested by it. jupiter:
+  `/root/gate-084/credit-{retry-red,retry-green,red-extent}`.
+- **The coordinator accepts the five points and 0.8.6's way out, and the journal's second fault is in 0.8.5's scope.** One store opened by each version
+  in turn is enough if one process cannot hold a mixed cluster; the notes say which was run. 0.8.5's notes also say: going back to 0.8.1 to
+  0.8.4 brings the author fault back; going back to 0.7.0 needs nothing owed, and how an operator reads both counts. (No status key carries
+  them: a host reads `owed_count()` and `control_owed_count()`; an operator reads the open's two lines, `N objects still owe copies` and
+  `N CONTROL debts still owed`, neither when nothing is owed.)
+- **0.8.6, one case added to the narrower rule, test first:** a register space is opened, or a peer whose head lists the id comes back, after the owner
+  has begun to release. No release made on the old view may be possible where that head still needs the DATA; if one is, say what stops it.
+- **Macha's reading, 0.5.0 (13ae9ff5) to 0.8.2 (9b6a42c7), so far, from the diffs.** Claims: the same record and frames both ways; releases and prunes
+  go in frames of bounded size; a frame that opens but cannot be read now refuses the open, where 0.5.0 cut the journal there. Collector: one
+  new condition, only where no provider is registered. Trie: its journal is split by bytes as well as count, same frames. Pack limits checked
+  at open. Owed copies: a new file 0.5.0 does not know. Register values carry the node's id in place of the author's, and a clock has a bound
+  (heads only). Still to read: what a release clock with a 0 writes, `distributed_store.cpp`, `control_objects.cpp`, `node.cpp`, `remove.h`,
+  `object_id.h`.
+
 **Lir's truncation, closed (2026-12-11): no fault of Dagda's.** The test writes on node 1 and watched node 0, which takes commits in batches: 246, 248 and
 218 records in the failing runs, under the 256 at which history is cut. Why 0.8.2 never failed is not shown. It holds nothing in 0.8.5.
 
