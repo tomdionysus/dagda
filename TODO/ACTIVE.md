@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 03:00Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 02:30Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -27,10 +27,14 @@ amd64 files stay where they are; the coordinator keeps them out of the signing.
    **Runs done (2026-12-11):** the retry wake-up (jupiter, 0d0bd83): red without the fix, 110 of 110 with it. The owed journal (venus): on
    0.8.4's code (0987fa0) 3 of 13 fail as designed, with the mend (4442a98, `feature/owed-journal`) 13 of 13 pass. **The wider repair case**
    (`StoreRepair.WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue`, fa965f57 on `feature/repair-credit`; 28ab5b95 on 0.8.4's repair)
-   is queued on jupiter behind the commit-by-commit run, red then green (`/root/gate-084/credit-wider-{red,green}`). Notes and the corrected downgrade advice are in `release/0.8.5`; still to write there: how a host
-   finds a wrong release, whether anything claims such an object again, repair's figures. The coordinator gets the full list of changes when the
-   head is fixed, then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes into LLMS.yaml, and
-   the faults in the last section into its known faults. Then the 0.5.0 to 0.8.2 reading for Macha (last section).
+   is queued on jupiter behind the commit-by-commit run, red then green (`/root/gate-084/credit-wider-{red,green}`). **`release/0.8.5` (local, `build/wt-085`) now holds everything in scope**,
+   squashed: the collector, repair, the shared author, the journals (read error, cuts, CONTROL frames), repair's last two tests. Its product
+   and test trees equal the trial merge `probe-085` plus those two tests. Nothing in it is built yet but as `probe-085`. If a run below is red, the
+   mend goes there as well. The notes are written: repair's stall with its formula, how a host finds a wrong release (nothing claims such an
+   object again by itself: only a host's call, what a commit or merge brings in, or an owed CONTROL claim under its old dot), both owed counts, the
+   journals' cuts, the known limits, `project.version`. Left in them: which mixed-version test was run, what a commit does to a stuck node, the
+   limits checked again at the tag. The coordinator gets the full list of changes when the
+   head is fixed, then one gate on the final commit: check, release, clang, TSan, docs. The faults in the last section into its known faults. Then the 0.5.0 to 0.8.2 reading for Macha (last section).
 4. **0.8.6: repair of what nothing names**, DATA and CONTROL (last section). The survey's cost goes to the coordinator before
    the fix is built.
    Also in 0.8.6: the truncation bound for a node never idle, and the way out for claims under a node's id (last section).
@@ -62,6 +66,9 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
 - **Finding to send, not to build:** a trie node that is damaged (not unreadable) during that replay is still taken for a tear and cuts the trie's
   journal (`ledger/object_trie.cpp:449`); it belongs with (b) in 0.8.6. The heads' files are sound (checked 2026-12-11): the
   history cuts nothing on a failed read; its journal and heads file read through `istreambuf_iterator`, which throws on the cluster's library (run).
+  `OwedCopies::compact()` replays while the node runs too: a read error there throws out of `paid()` after the payment is journaled, its callers
+  catch it, and later appends go to the file's end (`O_APPEND`), so nothing is lost. `reference_counts` refuses the open and
+  `unreferenced_since` starts its waits again: both safe. By reading, all of it.
 - **Repair stuck for credit, the answer owed to the coordinator before the gate** (Ilmarinen live on 0.7.0, 16 MiB, defaults; Macha 0.5.0, 4 MiB;
   Manannan 0.8.2). Read in the released sources, not run on them: `repair.cpp` is one file in 0.5.0, 0.7.0, 0.8.2 and 0.8.4, and `repair_step` does
   not differ between 0.5.0, 0.7.0 and 0.8.2. A push is one object to all k owners that lack it, k times its size S, and must fit the **sender's**
