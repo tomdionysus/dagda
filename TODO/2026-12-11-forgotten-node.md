@@ -132,3 +132,22 @@ Only a store 0.5.0 first wrote (later versions never write under the node's id),
 - Macha: stores since 2026-12-02 on 0.5.0, tree spaces and its own provider, no register space beside them before 0.8.6.
 - Manannan: on 0.5.0 at first, register spaces only, opened one after the other, so the same window. First version of the live
   store to confirm. Louhi has not answered; its one space is registers.
+
+## Text for the release notes (draft; goes into `release/0.8.5` with the code, if the proof is taken)
+
+In the entry "A register space no longer releases what another space claimed under the same author", after "nor under an author that
+another open space lists as well":
+
+> Nor is anything released under an author not known to be a space's own. A node knows its own authors. It learns a peer's when the
+> collector sees, as a head, a commit of that peer whose registers name another node than the commit's author. So a node gone or away
+> for more than thirty days, which Dannan then forgets, keeps its claims.
+
+In "Known faults":
+
+> - **After a restart, what a peer let go of is kept longer.** The collector frees it once it has seen a commit of that peer's own as a
+>   register space's head, so in a space nobody writes to it waits, and what a peer gone for good had claimed stays. 0.8.6 narrows this.
+> - **Do not change a node's id and keep its key custody, on a store 0.5.0 first wrote.** A node so changed on 0.5.1 to 0.8.4 went on
+>   writing under its old id, and its peers can take that id for a space's own author once no register it wrote under the old id is
+>   left. They may then free what its other spaces claimed under it there. Give the node a new custody and an empty store instead.
+
+Check the last sentence against Dannan's and Ilmarinen's procedure for replacing a node before it is published.
