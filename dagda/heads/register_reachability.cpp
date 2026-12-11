@@ -178,7 +178,6 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
         const auto nodes = space->reader();
         const auto read = [&](const SpaceView& at, const Record* head) {
           const auto writers = refer(*space, *entry.map, at, *nodes, pause, out);
-          _known_nodes.insert(writers.all.begin(), writers.all.end());
           if (head) prove(*space, *entry.map, *head, at, writers);
         };
         const auto viewed = std::find_if(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == view->hash; });
@@ -272,8 +271,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
       const auto nodes = space->reader();
       for (const auto& at : held.heads) {
         const auto view = space->view_of(at);
-        const auto writers = refer(*space, *map, view, *nodes, {}, out);
-        _known_nodes.insert(writers.all.begin(), writers.all.end());
+        (void)refer(*space, *map, view, *nodes, {}, out);
         // A sole head gives its clock; with several the space abstains: every author any of
         // them lists is clocked at zero, so no claim it wrote is released.
         for (const auto& [author, sequence] : space->fields(view).clock) lower(author, held.heads.size() == 1 ? sequence : 0);
