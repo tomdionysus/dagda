@@ -89,6 +89,16 @@ suite() {
   fi
 }
 
+# Every case of a filter's list must have passed in the log: a filter passes over a name that no
+# case bears any more, so a renamed case would go unrun and unseen.
+all_passed() { # the list, colons between; the log
+  lost=""
+  for name in $(echo "$1" | tr ':' ' '); do
+    grep -q -F "[       OK ] $name (" "$2" || lost="$lost $name"
+  done
+  [ -z "$lost" ] || { echo "named here, and did not run and pass:$lost" >&2; exit 1; }
+}
+
 # The permission cases as nobody, when the suite ran as root: an env prefix as suite() takes.
 # The scratch root Dannan's fixture compiled in (the build tree's test-tmp) is lent to nobody.
 # Where an ancestor of the build tree is closed to nobody (the Pis' /root), a private mount
@@ -112,16 +122,19 @@ unprivileged() {
   run="cd $WORK/dagda && $as_nobody env TMPDIR=$scratch $* ./dagda_tests --gtest_filter=$permission_cases"
   owner=$(stat -c %u:%g "$scratch")
   chown nobody:nogroup "$scratch"
+  log="$WORK/unprivileged.log"
   status=0
   if [ -z "$closed" ]; then
-    sh -c "$run" || status=$?
+    sh -c "$run" >"$log" 2>&1 || status=$?
   else
     hold=$(mktemp -d)
-    unshare -m sh -c "mount --bind $closed $hold && mount -t tmpfs -o mode=755 tmpfs $closed && mkdir $closed/$next && mount --bind $hold/$next $closed/$next && $run" || status=$?
+    unshare -m sh -c "mount --bind $closed $hold && mount -t tmpfs -o mode=755 tmpfs $closed && mkdir $closed/$next && mount --bind $hold/$next $closed/$next && $run" >"$log" 2>&1 || status=$?
     rmdir "$hold"
   fi
   chown "$owner" "$scratch"
+  cat "$log"
   [ "$status" = 0 ] || exit "$status"
+  all_passed "$permission_cases" "$log"
 }
 
 mkdir -p "$WORK"
@@ -171,6 +184,7 @@ case "$STEP" in
     supp="$WORK/dannan-src/dannan/test/tsan-suppressions.txt"
     suite env TSAN_OPTIONS="halt_on_error=1:second_deadlock_stack=1:suppressions=$supp" ./dagda_tests --gtest_filter=-$two
     suite env TSAN_OPTIONS="halt_on_error=1:detect_deadlocks=0:suppressions=$supp" ./dagda_tests --gtest_filter=$two
+    all_passed "$two" "$WORK/suite.log"
     unprivileged "TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1:suppressions=$supp"
     ;;
   tidy)
