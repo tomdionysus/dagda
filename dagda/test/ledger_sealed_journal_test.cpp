@@ -17,7 +17,9 @@
 // first against the GCM specification's test case 16.
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <fstream>
@@ -33,6 +35,7 @@
 #include "dagda/ledger/owed_copies.h"
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/sealed_journal.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
@@ -81,6 +84,194 @@ TEST(LedgerSealedJournal, ReplaysWhatWasAppendedInOrder) {
   EXPECT_EQ(reopened.bytes(), std::filesystem::file_size(path));
   // Replaying again changes nothing.
   EXPECT_EQ(replay_all(reopened).size(), 5u);
+}
+
+// A disk that fills part of the way through a frame: the frame is refused, and what is appended once there is room
+// again follows the last whole frame. Left in the file, the part written is taken at the next open for a tear, and
+// every frame after it, each acknowledged, is cut off with it.
+TEST(LedgerSealedJournal, AFrameTheDiskCutShortIsNotLeftBeforeLaterOnes) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  const auto text = [](int i) {
+    const auto frame = frame_text(i);
+    return std::string(frame.begin(), frame.end());
+  };
+  for (const uint64_t spare : {1U, 10U, 35U}) {
+    std::filesystem::remove(path);
+    {
+      SealedJournal journal(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+      journal.append(frame_text(0));
+      const auto before = journal.bytes();
+      {
+        const test::FullAt full(path, spare);
+        EXPECT_THROW(journal.append(frame_text(1)), std::runtime_error);
+      }
+      const auto offset = journal.append_unsynced(frame_text(2));
+      journal.sync();
+      EXPECT_EQ(offset, before);
+      EXPECT_EQ(std::filesystem::file_size(path), journal.bytes());
+    }
+    SealedJournal reopened(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+    EXPECT_EQ(replay_all(reopened), (std::vector<std::string>{text(0), text(2)})) << "spare " << spare;
+  }
+}
+
+// The device under a journal as a crash would leave it. A sync that fails loses what was written since the last good
+// one: the system takes those bytes for clean, so a later sync succeeds without them.
+class LossyDisk {
+ public:
+  explicit LossyDisk(std::filesystem::path path) : _path(std::move(path)) {}
+  void fail(int times) { _failing = times; }
+  // The file after a crash now.
+  const Bytes& after_a_crash() const { return _durable; }
+  JournalSync sync() {
+    return [this](int fd) {
+      Bytes now = contents();
+      _lost.resize(std::min(_lost.size(), now.size()));
+      if (_failing > 0) {
+        --_failing;
+        _lost.resize(now.size(), false);
+        for (size_t i = std::min(_synced, now.size()); i < now.size(); ++i) _lost[i] = true;
+        _synced = now.size();
+        errno = EIO;
+        return -1;
+      }
+      _lost.resize(now.size(), false);
+      for (size_t i = 0; i < now.size(); ++i)
+        if (_lost[i]) now[i] = 0;
+      _durable = std::move(now);
+      _synced = _durable.size();
+      return ::fsync(fd);
+    };
+  }
+
+ private:
+  Bytes contents() const {
+    std::ifstream in(_path, std::ios::binary);
+    Bytes bytes{std::istreambuf_iterator<char>(in), {}};
+    return bytes;
+  }
+
+  const std::filesystem::path _path;
+  int _failing = 0;
+  size_t _synced = 0;
+  std::vector<bool> _lost;
+  Bytes _durable;
+};
+
+// A sync that fails: its frame is refused, and the next one, once the disk takes a sync again, follows the last frame
+// that was synced, so it is there after a crash. Left in the file, the refused frame is what the crash loses, and the
+// replay ends there.
+TEST(LedgerSealedJournal, AFrameWhoseSyncFailedIsNotLeftBeforeLaterOnes) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  LossyDisk disk(path);
+  SealedJournal journal(path, key_of(1), test_aad, 1U << 20, quiet_logger(), read_journal_file, disk.sync());
+  journal.append(frame_text(0));
+  const auto synced = journal.bytes();
+  disk.fail(1);
+  EXPECT_THROW(journal.append(frame_text(1)), std::runtime_error);
+  EXPECT_EQ(journal.bytes(), synced);
+  EXPECT_EQ(journal.frames(), 1u);
+  journal.append(frame_text(2));
+
+  const auto crashed = dir.path() / "crashed.log";
+  write_file(crashed, disk.after_a_crash());
+  SealedJournal reopened(crashed, key_of(1), test_aad, 1U << 20, quiet_logger());
+  EXPECT_EQ(replay_all(reopened), (std::vector<std::string>{"frame-0", "frame-2"}));
+}
+
+// While the disk does not let the refused frame be cut off, nothing is appended and the error says why. The journal
+// that refused takes the next frame once the disk does, with no restart.
+TEST(LedgerSealedJournal, NothingIsAppendedUntilWhatFailedIsCutOff) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  int failing = 0;
+  SealedJournal journal(path, key_of(1), test_aad, 1U << 20, quiet_logger(), read_journal_file, [&](int fd) {
+    if (failing == 0) return ::fsync(fd);
+    --failing;
+    errno = EIO;
+    return -1;
+  });
+  journal.append(frame_text(0));
+  const auto synced = journal.bytes();
+  // The append's own, the cut's, and the cut's again at the next two appends.
+  failing = 4;
+  EXPECT_THROW(journal.append(frame_text(1)), std::runtime_error);
+  for (int i = 2; i < 4; ++i) {
+    try {
+      journal.append(frame_text(i));
+      ADD_FAILURE() << "appended behind a frame that may still be there";
+    } catch (const std::runtime_error& error) {
+      const std::string why = error.what();
+      EXPECT_NE(why.find("takes nothing until its disk does"), std::string::npos) << why;
+      EXPECT_NE(why.find(std::strerror(EIO)), std::string::npos) << why;
+    }
+    EXPECT_EQ(journal.bytes(), synced);
+  }
+  EXPECT_EQ(failing, 0);
+  journal.append(frame_text(4));
+  SealedJournal reopened(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+  EXPECT_EQ(replay_all(reopened), (std::vector<std::string>{"frame-0", "frame-4"}));
+}
+
+// Frames appended together go together: one that fails takes those still unsynced before it, and the sync that would
+// have answered for them fails.
+TEST(LedgerSealedJournal, AFrameThatFailsTakesTheUnsyncedOnesBeforeIt) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  SealedJournal journal(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+  journal.append(frame_text(0));
+  const auto synced = journal.bytes();
+  {
+    const test::FullAt full(path, synced + 10);
+    EXPECT_EQ(journal.append_unsynced(frame_text(1)), synced);
+    EXPECT_THROW((void)journal.append_unsynced(frame_text(2)), std::runtime_error);
+  }
+  EXPECT_THROW(journal.sync(), std::runtime_error);
+  EXPECT_EQ(journal.bytes(), synced);
+  EXPECT_EQ(journal.append_unsynced(frame_text(3)), synced);
+  journal.sync();
+  SealedJournal reopened(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+  EXPECT_EQ(replay_all(reopened), (std::vector<std::string>{"frame-0", "frame-3"}));
+}
+
+// A reset that fails may or may not have taken effect: nothing is appended until it has been done again.
+TEST(LedgerSealedJournal, AResetThatFailedIsDoneAgainBeforeTheNextFrame) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  SealedJournal journal(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+  journal.append(frame_text(0));
+  {
+    const test::NoMoreFiles none;
+    EXPECT_ANY_THROW(journal.reset());
+    EXPECT_ANY_THROW(journal.append(frame_text(1)));
+  }
+  journal.append(frame_text(2));
+  EXPECT_EQ(journal.frames(), 1u);
+  SealedJournal reopened(path, key_of(1), test_aad, 1U << 20, quiet_logger());
+  EXPECT_EQ(replay_all(reopened), std::vector<std::string>{"frame-2"});
+}
+
+// A file that holds less than was synced has lost frames some other way: the cut never makes it longer, which would
+// put zeros where they were.
+TEST(LedgerSealedJournal, AFileShorterThanWasSyncedIsNotMadeLonger) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  bool fail = false;
+  SealedJournal journal(path, key_of(1), test_aad, 1U << 20, quiet_logger(), read_journal_file, [&](int fd) {
+    if (!fail) return ::fsync(fd);
+    errno = EIO;
+    return -1;
+  });
+  for (int i = 0; i < 2; ++i) journal.append(frame_text(i));
+  const auto first = journal.bytes() / 2;
+  fail = true;
+  EXPECT_THROW(journal.append(frame_text(2)), std::runtime_error);
+  fail = false;
+  std::filesystem::resize_file(path, first);
+  EXPECT_THROW(journal.append(frame_text(3)), std::runtime_error);
+  EXPECT_EQ(std::filesystem::file_size(path), first);
 }
 
 // Macha: test_a_torn_journal_keeps_what_came_before_the_tear.

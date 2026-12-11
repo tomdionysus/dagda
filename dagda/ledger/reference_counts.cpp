@@ -123,6 +123,8 @@ void ReferenceCounts::write_state(bool clean) const {
 
 void ReferenceCounts::reset(const std::optional<ObjectId>& root, std::vector<ObjectId> extents, std::vector<ObjectId> nodes, Totals totals) {
   write_state(false);
+  // At no root until both tries are written: what fails in between is counted again, not followed from the old one.
+  _root.reset();
   _extents.replace_all(counted(std::move(extents)));
   _nodes.replace_all(counted(std::move(nodes)));
   _root = root;
@@ -140,6 +142,8 @@ bool ReferenceCounts::change(const ObjectId& root, std::vector<ObjectId> extents
   auto node_changes = changes_for(_nodes, nodes_in, nodes_out);
   if (!extent_changes || !node_changes) return false;
   write_state(false);
+  // As in reset().
+  _root.reset();
   _extents.apply(*extent_changes);
   _nodes.apply(*node_changes);
   _root = root;

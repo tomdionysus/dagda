@@ -21,6 +21,7 @@
 
 #include "dagda/contract/stopping.h"
 #include "dagda/heads/reference_census.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/tree.h"
 #include "dannan/test/fixtures/temp_dir.h"
@@ -164,6 +165,37 @@ TEST(HeadsCensus, ARefusedChangeWalks) {
   const auto after = tree.build(entries, store);
   bed.census.count(after, store);
   EXPECT_TRUE(test::saw(*bed.sink, "census did not match the tree"));
+  expect_counts_entries(bed, entries);
+  expect_as_walked(bed, tree, after, store);
+}
+
+// A disk that fills between the two halves of a change: the DATA is counted and the tree's nodes are not. The counts
+// stand at no root then, so the next count walks. Left at the old root, the same difference would be taken again: an
+// object that two entries name and one gives up would count none, and the collector would let it go.
+TEST(HeadsCensus, AChangeTheDiskCutShortIsNotTakenTwice) {
+  const auto tree = neutral_tree();
+  auto entries = shaped_entries(2, 4);
+  entries["a/shared one"] = make_item(777, 1);
+  entries["a/shared two"] = make_item(777, 1);
+  MemoryTreeNodeStore store;
+  const auto before = tree.build(entries, store);
+  entries.erase("a/shared one");
+  const auto after = tree.build(entries, store);
+
+  // What the change writes, from counts that have the room.
+  Bed roomy(tree);
+  roomy.census.count(before, store);
+  roomy.census.count(after, store);
+  const auto extents = roomy.dir.path() / "referenced" / "extents" / "journal.log";
+  ASSERT_LT(std::filesystem::file_size(extents), std::filesystem::file_size(roomy.dir.path() / "referenced" / "nodes" / "journal.log"));
+
+  Bed bed(tree);
+  bed.census.count(before, store);
+  {
+    const test::FullAt full(extents, 0);
+    EXPECT_ANY_THROW(bed.census.count(after, store));
+  }
+  bed.census.count(after, store);
   expect_counts_entries(bed, entries);
   expect_as_walked(bed, tree, after, store);
 }

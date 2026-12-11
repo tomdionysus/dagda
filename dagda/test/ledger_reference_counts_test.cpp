@@ -23,6 +23,7 @@
 #include <thread>
 
 #include "dagda/ledger/reference_counts.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
@@ -89,6 +90,34 @@ TEST(LedgerReferenceCounts, FollowAndSurviveARestart) {
   }
   ReferenceCounts interrupted(dir.path() / "referenced", key, 1 << 20, quiet_logger());
   EXPECT_FALSE(interrupted.root());
+}
+
+// Counts whose replacement failed part of the way stand at no root, in the process as after a restart, until they are
+// replaced whole.
+TEST(LedgerReferenceCounts, AReplacementTheDiskCutShortLeavesNoRoot) {
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(29);
+  const auto a = id_of(random);
+  const auto b = id_of(random);
+  const auto root1 = id_of(random);
+  const auto root2 = id_of(random);
+  const auto path = dir.path() / "referenced";
+  {
+    ReferenceCounts counts(path, key_of(19), 1 << 20, quiet_logger());
+    counts.reset(root1, {a, b}, {}, {2, 2});
+    {
+      const test::FullAt full(path / "state", 1);
+      EXPECT_ANY_THROW(counts.reset(root2, {a}, {}, {1, 1}));
+    }
+    EXPECT_FALSE(counts.root());
+    EXPECT_FALSE(ReferenceCounts(path, key_of(19), 1 << 20, quiet_logger()).root());
+    counts.reset(root2, {a}, {}, {1, 1});
+    EXPECT_EQ(counts.root(), std::optional(root2));
+  }
+  const ReferenceCounts reopened(path, key_of(19), 1 << 20, quiet_logger());
+  EXPECT_EQ(reopened.root(), std::optional(root2));
+  EXPECT_EQ(count_of(reopened.views().extents, a), 1u);
+  EXPECT_FALSE(reopened.views().extents.get(b));
 }
 
 // The state file is layout v18's byte for byte, a count is a u64 trie value,

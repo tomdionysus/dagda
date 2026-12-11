@@ -135,12 +135,10 @@ size_t OwedCopies::owe_control(const std::vector<ControlDebt>& debts) {
   for (const auto& debt : debts)
     if (!_control.contains(key_of(debt)) && seen.insert(key_of(debt)).second) fresh.push_back(&debt);
   if (fresh.empty()) return 0;
-  _control_frames = true;
-  for (const auto* debt : fresh) {
-    (void)_journal->append_unsynced(control_frame(op_owe_control, *debt));
-    ++_frames;
-  }
+  for (const auto* debt : fresh) (void)_journal->append_unsynced(control_frame(op_owe_control, *debt));
   _journal->sync();
+  _control_frames = true;
+  _frames += fresh.size();
   for (const auto* debt : fresh) _control.insert_or_assign(key_of(*debt), *debt);
   return fresh.size();
 }

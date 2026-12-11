@@ -50,8 +50,8 @@ class ReferenceCounts {
     uint64_t entries = 0;
     uint64_t extent_count = 0;
   };
-  // The root the counts are at; none before the first count and after an
-  // interrupted change.
+  // The root the counts are at; none before the first count, and none after a
+  // reset or change that failed or was interrupted, whose counts may be half made.
   std::optional<ObjectId> root() const noexcept { return _root; }
   // As last set, both figures from one reset or change. Waits on nothing.
   Totals totals() const;
