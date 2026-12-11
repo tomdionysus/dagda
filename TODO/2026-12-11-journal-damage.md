@@ -47,9 +47,20 @@ error is EFBIG, not ENOSPC; a failed sync is by reading only. The first run of t
 changed claims or 4 MiB at the next claim or release. Nothing does it at a stop, and a restart is what loses the claims. Keeping the state disk from
 filling is the only advice there is until the mend.
 
-**The mend.** The journal keeps the length its last good sync covered. A write or a sync that fails marks it. Before the next frame, and at once where the
-disk lets it, the file is cut back to that length and synced; until that has worked, every append fails. A batch is refused whole, as its caller already
-takes it. The same for `history.log`. Nothing is written that an older version cannot read. About 60 lines in two files, and the six tests.
+**The mend (ruled into 0.8.5, 2026-12-11), as it is written on `feature/journal-full-disk`.**
+
+- `SealedJournal` keeps `_durable` and `_durable_frames`, what its last good sync covered. A write or sync that fails puts `_bytes` and `_frames` back to them, marks the file, and tries the cut at once (`ftruncate`, then `fsync`). While
+  the mark stands `append_unsynced` makes the cut first, and throws, naming the disk, if it cannot. No restart is needed: the next append after there is room makes it.
+- Every frame since the last good sync goes, so a `sync()` after a failure throws until another append has begun: nobody is told "done" for a frame that was cut. Every owner holds its own lock from its first unsynced append to its sync
+  (`NodePack::put`, `OwedCopies::owe_control`, `ObjectTrie::checkpoint` and `rewrite`), so no other caller's frame can stand among them.
+- The cut never makes a file longer: one that is shorter than what was synced is refused.
+- A `reset()` that fails may have taken effect or not. It is done again before the next append; its caller has always checkpointed what it held.
+- The sync is a function handed in beside the read (`JournalSync`, the device by default), for the failed-sync test. Its fake keeps byte ranges: a failed sync loses what was written since the last good one unless it is cut off or written again.
+- `OwedCopies::owe_control` counts its frames and sets `_control_frames` only after the sync. The others change memory only after the append (read: retention, owed copies, pack, trie `write` then `install`).
+- A trie's checkpoint whose root cannot be published leaves the new nodes named in memory and the journal whole, so nothing is lost and the next one publishes them.
+- `history.log`: `Replica::write_history_frame` does the same with `_history_bytes`, which its four callers move only after it returns.
+- **Why no nonce is used twice:** `seal_frame` calls `aes_gcm_seal`, which draws a random nonce for every frame, so a frame written after a cut never takes over the one that was cut (check the line in Dannan 0.14.1).
+- Seen, not mended here: `NodePack::compact` leaves no journal if its rename or directory sync fails (the next call crashes; nothing is lost), and `OwedCopies::compact` goes on after a failed directory sync. To the coordinator for 0.8.6.
 
 ## The rule
 
