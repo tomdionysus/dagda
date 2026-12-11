@@ -47,7 +47,11 @@ difference. An older node refuses the name, so it counts as not answering for CO
    **What follows for the fix:**
    - The holder decides and pushes. Only it knows whether its own claims on the object were released; a node that pulls what a peer holds would fetch what that peer is about to sweep.
    - A copy has to bring its claims. In the second case a bare copy on the new node has no claim and no release, so that node never sweeps it: each repaired object would be
-     kept there for ever after its release. Whether the pushes of today carry claims is to be read next.
+     kept there for ever after its release. Read: today's pushes carry none (a bare `put_object`,
+     store/distributed_store.cpp, the repair step's `send_now`). The message that claims on a peer exists (`retain_objects`, one dot and its ids), so no new wire form is needed.
+   - **A leak that is there already, by reading, no run yet.** No provider, a register space open: an object a register names is repaired onto a node that never had it. The register
+     then moves on, the claims are released and the other nodes sweep their copies; the repaired copy was never claimed, so `data_sweepable` keeps it for ever. Space is lost, no
+     data is. Test first: three nodes, a register naming DATA, one disk replaced, repaired, the register overwritten, grace passed: no node may hold the old object.
    - A holder that was away while a claim was released still shows the claim, and may push to nodes that have swept the object. With the claim carried, they release and sweep it again.
      Without it, it stays on them for good. One case for it.
 2. **Who pushes.** Every holder sees the same peer lacking the object. Today's order of owners must hold for claimed objects too.
