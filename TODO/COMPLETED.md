@@ -109,6 +109,30 @@ The product code probed is `release/0.8.5`'s; only `store_repair_test.cpp` diffe
   before it are void: Docker refused the host's network, then the case asked `Control::get`, a local read, for that object.
   The gate record says D does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
 
+**The forgotten node** (full text: `2026-12-11-forgotten-node.md`). Red on 0.8.5's code (9a623d79, venus, 05:16Z) and on 0.8.4 (a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after two
+passes and the DATA object after sixty days. 0.7.0 has not got the fault. The mend (1224db02, saturn, Clang Release, 09:39Z): its 7 cases pass, and the collector, heads, ledger, lease and register suites with Macha's fixtures, 713 of
+713, none skipped. Without it 6 of 7 are red; with rule 3 out (`mend-rule3-out`) only `APeerGivenANewId...` fails. Cost, the slowest of four passes: 10,000 registers 14.1 to 16.6 ms, 100,000 registers 142 to 166 ms. Accepted by the
+coordinator and merged to `release/0.8.5` as 6d13f0a6, with one assertion added to the changed Macha-state case (the old author is in `past`).
+
+**The first gate, on a3921e37** (venus, arm64, GCC Release, 04:04-05:08Z; superseded by the one with the mend): check passed; 1368 cases in 140 suites, 1365 passed, the 3 permission cases then passed as nobody. `NodeMaintenance` 19,
+`HeadsReplica` 59, `LedgerCollector` 12, `LedgerUnionReachability` 7, `LedgerSealedJournal` 15, `StoreRepair` 96.
+
+**The crash case** (venus, 04:54Z): green at dac4d16a, 5 of 5; with line 257 out (1081f23c) the fourth form and `...EveryNodeEverKnown` fail; with 255-257 out (020e1821) all 5 fail, each at the claims or objects.
+
+**The restored node's cases are run** (venus, GCC Release; two nodes; kinds of loss on BOTH nodes). On 0.8.5's code (2e5e71a2, 06:51Z), twelve cases, 5 red and 7 green:
+- fewer commits since than lost (1 to 3): the writes since go, tree and registers;
+- as many (2 and 2): both sides' go in a tree whose merge goes by the clock; a register space keeps all;
+- more (3 to 1): the writes between the copy and the restore go, tree and registers;
+- with `author-chain-broken`: nothing lost in any of the six.
+On 0.5.0 (123cc842, 07:27Z), 0.7.0 (87eec176, 06:04Z) and 0.8.2 (499f391f, 06:28Z), tree only: 3 and 1 and 1 and 1 red, 3 and 1 with the file green. The notes and restore.md say all this. Told: the coordinator, Ilmarinen, Ath.
+The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. 0.5.0 ran on
+neptune, arm64, in the `dagda-probe:0.5.0` image with Dannan 0.12.4. No version is left to try.
+
+**The hosted CI jobs' commands all pass** (venus, 06:52-09:51Z, each in a fresh trixie container with the packaged libdannan-dev 0.14.1; `release/0.8.5` with `feature/ci-packages` and
+`feature/ci-named-cases` on the scratch branch `ci-try` 777517d9): `check`, `docs`, `release`, `tidy`, `coverage`, all rc 0. 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's
+fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody. Coverage 93.9% of lines (24156 of 25729), 96.2% of functions. Not covered: the Codecov upload, the x86-64 jobs.
+Since then `feature/ci-packages` also names Dannan 0.14.1 for the sanitizer jobs (one default in `tools/ci.sh`; a shell syntax check only). Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
+
 ## 2026-12-10: 0.8.4 gated and tagged
 
 Tag 0.8.4 at 54bdcb1f, main fast-forwarded to it, develop merged (31a9faf3), pushed to origin and the forge. Since the gated commit
