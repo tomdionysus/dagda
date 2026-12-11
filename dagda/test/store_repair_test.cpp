@@ -5186,9 +5186,10 @@ TEST(StoreRepair, AReplacedNodeGetsBackTheDataAnInventoryNames) {
   }
 }
 
-// With an owner that names what it keeps, a claim alone is no reason for a copy: an object
-// the owner let go waits for its release, and a node that has none of it is sent none.
-// One of the two unnamed objects here is still claimed, one was never claimed.
+// With an owner that names what it keeps, an object it let go is no repair's to send: a
+// node that has none of it is sent none, though its peers hold it still and may claim it.
+// The one thing that brings such an object back is the node's own claim (L23), which the
+// loss of a DATA disk leaves standing and the loss of the whole store does not.
 TEST(StoreRepair, AReplacedNodeIsNotSentWhatTheOwnerLetGo) {
   for (const auto what : {Replaced::disk, Replaced::store}) {
     SCOPED_TRACE(what == Replaced::disk ? "its DATA disk" : "its whole store");
@@ -5200,11 +5201,12 @@ TEST(StoreRepair, AReplacedNodeIsNotSentWhatTheOwnerLetGo) {
     auto provider = referring_to(named);
     for (auto& node : nodes.cluster.nodes()) node->publish_inventory(provider);
     auto& c = nodes.cluster[2];
-    ASSERT_TRUE(nodes.passes_until([&] { return c.data().has(nodes.data[1]) && c.data().has(nodes.data[3]); }));
+    const bool own_claim = what == Replaced::disk;
+    ASSERT_TRUE(nodes.passes_until([&] { return c.data().has(nodes.data[1]) && c.data().has(nodes.data[3]) && (!own_claim || c.data().has(nodes.data[0])); }));
     // What is named is there, so repair has had its turns; a few more for whatever comes after it.
     for (int pass = 0; pass < 5; ++pass)
       for (auto& node : nodes.cluster.nodes()) (void)node->run_maintenance_once();
-    EXPECT_FALSE(c.data().has(nodes.data[0])) << "claimed, and named by nobody";
+    EXPECT_EQ(c.data().has(nodes.data[0]), own_claim) << "claimed, and named by nobody";
     EXPECT_FALSE(c.data().has(nodes.data[2])) << "neither claimed nor named";
   }
 }
