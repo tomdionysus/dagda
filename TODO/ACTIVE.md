@@ -22,11 +22,12 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
    4. A failed sync: a red test through a file port or the seam there is. Plain code, no abstraction beyond what the test needs.
    5. After a cut no nonce is used again under the same key: one line from the code saying why.
    6. Once by hand on a claimed Pi, on a small real file system that is full (ENOSPC): fill, fail, make room, claim, restart, the claim is there.
-   - **State:** both halves are committed on the branch (040407c8, 73c9288b); nothing compiled or run yet. Tests still to write: a failed sync through the `JournalSync` function, a cut that fails for a while, a batch cut short, a
-     failed reset, a file made shorter outside, `OwedCopies::owe_control` with room for one frame, history read in process after a failed write.
+   - **State:** e407baad on the branch: both halves, the counts' fix, and the tests for a failed sync, a cut that fails for a while, a batch cut short, a failed reset, a file made shorter outside, debts cut short, history read here
+     after a failed write. The red run (`full-red`, the mend taken out, scratch, `build/wt-full-red`) and then the green (all ledger, heads, lease and maintenance suites) run on saturn by `build/full-run.sh`, logs in
+     `/root/collect/full-red/` and `full-green/`. Then the ENOSPC run by hand. `migrate/manifest.cpp`'s appends do not have the fault: a failed write ends the pass and a resume cuts back to the last checkpoint.
    - **The reference counts (`ledger/reference_counts.cpp`), by reading:** an ordinary crash cannot leave them too low: the state file is marked dirty before the tries change and clean after. **A full disk can**, in two ways: (1) a part
      left in a trie's journal, cut at the next open with what follows it while the state says clean (the mend stops new ones; one left by an older version still does it); (2) in process: a `change` or `reset` that fails part way keeps
-     the old root, so the next census applies the same difference twice, and an object still named reaches no references. The mend for (2) goes into this branch (condition 2), its test first. Tell the coordinator before the tag.
+     the old root, so the next census applies the same difference twice, and an object still named reaches no references. The mend for (2) is on this branch. Tell the coordinator before the tag.
    - **A claims log can be looked at today with the key:** `dagda-migrate`'s manifest pass reads it read only and reports a frame that does not open (`migrate/manifest.cpp`); command line, versions and what it covers still to check.
    - Seen for 0.8.6: `NodePack::compact` leaves no journal open if its rename or directory sync fails; `OwedCopies::compact` goes on after a failed directory sync.
    - **Gate on the merged commit:** check, release suite, sanitizers over collector, heads, ledger, lease and register suites, then clang, docs and TSan once; and the crash case in its four forms again. The repair runs stand.
