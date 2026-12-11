@@ -283,7 +283,10 @@ class Replica {
   Bytes encode_history_frame(const HistoryEntry& entry) const;
   HistoryEntry read_history_entry(const HistoryIndexEntry& index) const;
   static HistoryIndexEntry index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes);
-  void write_history_frame(std::span<const uint8_t> bytes) const;
+  // Writes a frame at `at`, where the history's good bytes end: what a write that failed left past it
+  // is cut off first. One that fails leaves nothing, if the disk lets it be cut, and the next write
+  // cuts it otherwise.
+  void write_history_frame(std::span<const uint8_t> bytes, uint64_t at) const;
   void append_history(const HistoryEntry& entry) DANNAN_REQUIRES(_mutex);
   void load_history() DANNAN_REQUIRES(_mutex);
   void load_heads() DANNAN_REQUIRES(_mutex);
