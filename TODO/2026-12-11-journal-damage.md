@@ -1,8 +1,12 @@
-# Damage in the middle of a journal (0.8.6, draft)
+# Damage in the middle of a journal (0.8.6, accepted)
 
-**State:** a draft made by reading `release/0.8.5`. It goes to the coordinator before anything is built (2026-12-11): refuse
-only when the damage lies before something that was synced, and show from the code where the journal syncs. The trie's
-damaged node (`object_trie.cpp`, the replay in the constructor) comes under the same design.
+**State:** accepted by the coordinator for 0.8.6 (2026-12-11, about 11:42Z), second after the restore guard, with (a) for the owed
+copies; "The mend" below is in 0.8.5. Made by reading `release/0.8.5`. Refuse only when the damage lies before something that was
+synced. The trie's damaged node (`object_trie.cpp`, the replay in the constructor) comes under the same design.
+
+**To settle in it:** an old frame of the same journal opens under the same key. Say why a block from before a truncation or a
+checkpoint cannot come back after a power cut (the file system's ordering, or what is relied on), or tell such frames apart. The
+reference counts are the row that can delete: their test comes first of all.
 
 ## Where each journal syncs (`dagda/ledger/sealed_journal.cpp`)
 

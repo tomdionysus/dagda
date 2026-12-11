@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 11:40Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 12:14Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -27,13 +27,18 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
      `/root/collect/full-red/` and `full-green/`. Then the ENOSPC run by hand. `migrate/manifest.cpp`'s appends do not have the fault: a failed write ends the pass and a resume cuts back to the last checkpoint.
    - **The reference counts (`ledger/reference_counts.cpp`), by reading:** an ordinary crash cannot leave them too low: the state file is marked dirty before the tries change and clean after. **A full disk can**, in two ways: (1) a part
      left in a trie's journal, cut at the next open with what follows it while the state says clean (the mend stops new ones; one left by an older version still does it); (2) in process: a `change` or `reset` that fails part way keeps
-     the old root, so the next census applies the same difference twice, and an object still named reaches no references. The mend for (2) is on this branch. Tell the coordinator before the tag.
-   - **A claims log can be looked at today with the key:** `dagda-migrate`'s manifest pass reads it read only and reports a frame that does not open (`migrate/manifest.cpp`); command line, versions and what it covers still to check.
-   - Seen for 0.8.6: `NodePack::compact` leaves no journal open if its rename or directory sync fails; `OwedCopies::compact` goes on after a failed directory sync.
+     the old root, so the next census applies the same difference twice, and an object still named reaches no references. The mend for (2) is on this branch (`_root.reset()`), and its
+     test must show an object still named staying, not only the count. Told to the coordinator.
+   - **The counts' check at open (the coordinator's addition to 0.8.5):** a trie's journal that has to be cut while `state` says clean is case (1). The mark is made durable BEFORE the cut, since the other order hides the case when a
+     crash falls between them; one warning; no root, so the next census walks; nothing is let go before it. Red test first (a part planted in the journal, a later change behind it), and one that stops between the mark and the cut.
+   - **A journal says once when its writes begin to fail and once when they are good again** (the coordinator: 0.8.5 if a line or two, else 0.8.6).
+   - **Claims logs of live nodes, answered (by reading 0.7.0):** a checkpoint makes a new `claims.log`, so its birth time (`stat -c %w`) is the last complete checkpoint; born after the disk had room again, a stop is safe. A running node
+     mends a damaged log itself at its next checkpoint (8192 claims or releases, 4 MiB, or a quiet maintenance turn at 4096 frames); stopping it before that is what loses claims. Goes into 0.8.5's notes, as read until a test shows it.
+     Site B has the coordinator's go; the node with the gap is stopped only after it and I have seen the births, the two reference count journals' included. The manifest pass over a copied state is kept for a node that can prove nothing.
+   - Seen for 0.8.6: `NodePack::compact` leaves no journal open if its rename or directory sync fails; `OwedCopies::compact` goes on after a failed directory sync. Say with them whether either can lose a node or a debt that was acknowledged.
    - **Gate on the merged commit:** check, release suite, sanitizers over collector, heads, ledger, lease and register suites, then clang, docs and TSan once; and the crash case in its four forms again. The repair runs stand.
    - **Notes:** a mend, not a known fault: what could be lost, in which versions, that 0.8.5 stops it, and that a part an older version left is still cut with what follows it at the first open on 0.8.5 (0.8.6 gives it back). Upgrade
      text: if a node's state disk was ever full, ask before restarting it, on any version.
-   - **Owed to the coordinator:** can a tool of today show such a part in a claims log, read only, without the key or with it? It wants that run before the live forge's nodes are restarted.
    - **Dannan pinned to 0.14.1** in `deb.yml` and `gate-085/deb-in-trixie.sh` (both packages named); the packages must still install beside `libdannan0.14` 0.14.2: check the dependency line.
 1. **The gate, after the mend** (make the bundle again and copy it with the script). Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
    - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
@@ -75,7 +80,7 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
 5. **For 0.9.0's port, from the link check against Dannan 0.15.0** (done, `COMPLETED.md`): a `SimNodes` configure hook reads its node's wall clock from `nodes.clock(i).unix_ms()` (Dannan c976a24);
    the scratch branch `link-015` (`build/wt-015`) is never merged, and no gate of 0.9.0 counts on it.
 
-6. **A write that failed is left before the ones after it:** proved (five of six tests red on 0.8.5's code, `feature/journal-full-disk` 26938dca, venus, GCC Release; `history.log` loses nothing) and ruled into 0.8.5: item 0.
+**The forge is publicly readable.** A fix for a fault that an outsider could use stays on this machine, with a bundle under `../backups`, until its release. The full-disk mends are not of that kind.
 
 **Waits:** the coordinator's word on the install hold. Ilmarinen's three questions no longer matter: its store was made by fc97bdc, which takes a random author where
 there is none (confirmed in the code). Dannan waits for nothing of ours.
