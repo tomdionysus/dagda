@@ -52,6 +52,7 @@ add_executable(dagda_tests
   lease_lease_test.cpp
   lease_membership_test.cpp
   lease_space_test.cpp
+  bench_survey_test.cpp
   ledger_availability_test.cpp
   ledger_claim_walk_test.cpp
   ledger_collector_test.cpp
