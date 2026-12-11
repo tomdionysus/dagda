@@ -915,7 +915,7 @@ bool Replica::prune_accepted_heads_locked() {
     bool ancestor = false;
     for (const auto& [other, _] : _accepted_heads) {
       if (other == it->first) continue;
-      if (accepted_head_is_ancestor_locked(it->first, other)) {
+      if (accepted_head_is_ancestor_locked(it->first, other) != Behind::no) {
         ancestor = true;
         break;
       }
@@ -930,30 +930,35 @@ bool Replica::prune_accepted_heads_locked() {
   return changed;
 }
 
-bool Replica::accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const {
-  if (history_is_ancestor_locked(ancestor, descendant, false)) return true;
+Replica::Behind Replica::accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const {
+  bool cut = false;
+  if (history_is_ancestor_locked(ancestor, descendant, false, &cut)) return Behind::by_history;
 
   // Genesis is subsumed by any later record even when compaction removed the edge,
   // so a pristine replica can adopt a cluster head and a joiner's late genesis
   // certificate is ignored.
   if (ancestor == _genesis.hash) {
     const auto found = materialized_locked(descendant);
-    return found && found->record.generation > _genesis.generation;
+    return found && found->record.generation > _genesis.generation ? Behind::by_history : Behind::no;
   }
 
   // History is truncated by each node on its own, so the edge between two heads may
   // be gone. The clocks still say it: a head whose clock covers another's and goes
-  // beyond it has incorporated every mutation the other holds.
+  // beyond it has incorporated every mutation the other holds. That is so only while no
+  // author numbers two commits alike, which a node put back from an older copy can do, so
+  // the clocks are asked only where the links cannot answer.
+  if (!cut) return Behind::no;
   const auto older = materialized_locked(ancestor);
   const auto newer = materialized_locked(descendant);
-  if (!older || !newer) return false;
+  if (!older || !newer) return Behind::no;
   const auto& behind = older->fields.clock;
   const auto& ahead = newer->fields.clock;
   // A head with no clock says nothing about what it holds.
-  return !behind.empty() && behind != ahead && std::all_of(behind.begin(), behind.end(), [&](const auto& item) {
+  const bool covered = !behind.empty() && behind != ahead && std::all_of(behind.begin(), behind.end(), [&](const auto& item) {
     const auto found = ahead.find(item.first);
     return found != ahead.end() && found->second >= item.second;
   });
+  return covered ? Behind::by_clock : Behind::no;
 }
 
 void Replica::adopt_committed_head_locked() {
@@ -1330,8 +1335,11 @@ ReplicaDiagnostics Replica::diagnostics() const {
   };
 }
 
-bool Replica::history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause) const {
+bool Replica::history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause, bool* cut) const {
+  if (cut) *cut = false;
   if (ancestor == descendant) return _history.contains(ancestor);
+  std::optional<uint64_t> sought;
+  if (const auto held = _history.find(ancestor); held != _history.end()) sought = held->second.generation;
   std::vector<Hash256> pending{descendant};
   std::set<Hash256> seen;
   while (!pending.empty()) {
@@ -1340,15 +1348,24 @@ bool Replica::history_is_ancestor_locked(const Hash256& ancestor, const Hash256&
     pending.pop_back();
     if (!seen.insert(current).second) continue;
     const auto found = _history.find(current);
-    if (found == _history.end()) continue;
+    if (found == _history.end()) {
+      if (cut) *cut = true;
+      continue;
+    }
     const auto& entry = found->second;
+    // Generations rise along every link, so nothing behind an entry no higher than the
+    // ancestor can lead to it, and a link missing there hides nothing.
+    const bool above = !sought || entry.generation > *sought;
     // A compacted root's direct parent hash is valid ancestry, though not
     // traversable when previous_known is false.
     if (entry.previous != Hash256{} && entry.previous == ancestor) return true;
-    if (entry.previous_known || (entry.previous != Hash256{} && _history.contains(entry.previous))) pending.push_back(entry.previous);
+    if (entry.previous_known || (entry.previous != Hash256{} && _history.contains(entry.previous)))
+      pending.push_back(entry.previous);
+    else if (cut && above && entry.previous != Hash256{})
+      *cut = true;
     for (const auto& parent : entry.merge_parents) {
       if (parent == ancestor) return true;
-      pending.push_back(parent);
+      if (above || _history.contains(parent)) pending.push_back(parent);
     }
   }
   return false;
@@ -1759,7 +1776,7 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
     // An accepted ancestor is not a head: remove it if already present.
     bool incoming_is_ancestor = false;
     for (const auto& [head, _] : _accepted_heads) {
-      if (head != value.hash && accepted_head_is_ancestor_locked(value.hash, head)) {
+      if (head != value.hash && accepted_head_is_ancestor_locked(value.hash, head) != Behind::no) {
         incoming_is_ancestor = true;
         break;
       }
@@ -1775,7 +1792,7 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
       }
     } else {
       for (auto it = _accepted_heads.begin(); it != _accepted_heads.end();) {
-        if (it->first != value.hash && accepted_head_is_ancestor_locked(it->first, value.hash)) {
+        if (it->first != value.hash && accepted_head_is_ancestor_locked(it->first, value.hash) != Behind::no) {
           it = _accepted_heads.erase(it);
           changed = true;
         } else {

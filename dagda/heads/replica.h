@@ -291,7 +291,10 @@ class Replica {
   void ensure_history_root(const Record& record) DANNAN_REQUIRES(_mutex);
   void adopt_committed_head_locked() DANNAN_REQUIRES(_mutex);
   bool prune_accepted_heads_locked() DANNAN_REQUIRES(_mutex);
-  bool accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const DANNAN_REQUIRES(_mutex);
+  // How one accepted head was found to be behind another: by the links between them, or by their
+  // clocks alone, where the links that would say are cut. Only the first is proof.
+  enum class Behind : uint8_t { no, by_history, by_clock };
+  Behind accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const DANNAN_REQUIRES(_mutex);
   bool acceptance_matches_record_policy_locked(const Acceptance& acceptance, const Materialization& materialization) const DANNAN_REQUIRES(_mutex);
   void refresh_materialized_head_locked() DANNAN_REQUIRES(_mutex);
   // The head refreshed in memory; when the committed head moved, the journal is
@@ -310,7 +313,9 @@ class Replica {
   std::shared_ptr<const Materialization> cache_materialization_locked(std::shared_ptr<const Materialization> value) const DANNAN_REQUIRES(_mutex);
   std::shared_ptr<const Materialization> materialized_locked(const Hash256& target) const DANNAN_REQUIRES(_mutex);
   std::optional<Record> historical_locked(const Hash256& target) const DANNAN_REQUIRES(_mutex);
-  bool history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause) const DANNAN_REQUIRES(_mutex);
+  // `cut`, where the answer is no, says that a link this replica does not hold could still lead to
+  // `ancestor`: an entry above it names a parent that is not here.
+  bool history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause, bool* cut = nullptr) const DANNAN_REQUIRES(_mutex);
   std::optional<Hash256> history_common_ancestor_locked(const Hash256& left, const Hash256& right) const DANNAN_REQUIRES(_mutex);
   void reset_checkpoint(const Record& record) DANNAN_REQUIRES(_mutex);
   void reset_checkpoint_journal_locked() DANNAN_REQUIRES(_mutex);
