@@ -818,6 +818,26 @@ bool lists(ClusterNode& here, const heads::SpaceId& space, const heads::Dot& dot
   });
 }
 
+// As lists(), and every node of that head's tree is here too. A head read from its writer comes before the tree
+// under it, so a writer stopped once the head is read may take the tree with it.
+bool holds_tree_of(ClusterNode& here, const heads::SpaceId& space, const heads::Dot& dot) {
+  if (!lists(here, space, dot)) return false;
+  auto* opened = here.dagda_node().spaces()->find(space);
+  return test::wait_until([&] {
+    const auto view = opened->current();
+    if (!view) return false;
+    const auto root = opened->fields(*view).root;
+    if (!root) return false;
+    std::vector<store::ObjectId> nodes;
+    try {
+      opened->spec().tree->collect_nodes(*root, *opened->reader(), nodes);
+    } catch (const std::exception&) {
+      return false;
+    }
+    return std::all_of(nodes.begin(), nodes.end(), [&](const auto& node) { return here.control().has(node); });
+  });
+}
+
 // Dannan at `here` no longer knows `id` was ever a node.
 bool forgotten_at(ClusterNode& here, const heads::NodeId& id) {
   return test::wait_until([&] {
@@ -956,7 +976,7 @@ TEST(NodeMaintenance, AForgottenNodesLastCommitsBroughtLateReleaseNothingItClaim
   for (int n = 0; n < 8; ++n) last = commit_refs(a, registers, "k", {});
   ASSERT_EQ(last.author, a.id());
   ASSERT_GE(last.sequence, made.dot.sequence);
-  ASSERT_TRUE(lists(c, registers, last));
+  ASSERT_TRUE(holds_tree_of(c, registers, last));
   const auto gone = a.id();
   a.stop();
   c.stop();
@@ -998,7 +1018,7 @@ TEST(NodeMaintenance, ANodeLongAwayReleasesNothingAPeerItForgotClaimedHere) {
   ASSERT_EQ(last.author, a.id());
   ASSERT_GE(last.sequence, made.dot.sequence);
   ASSERT_TRUE(claimed_at(b, made)) << "the peer's claims never reached this node";
-  ASSERT_TRUE(lists(b, registers, made.dot));
+  ASSERT_TRUE(holds_tree_of(b, registers, last));
 
   b.stop();
   wall.advance(24h * 31);
@@ -1088,7 +1108,7 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
   ASSERT_EQ(last.author, old_id);
   ASSERT_GE(last.sequence, made.dot.sequence);
   ASSERT_TRUE(claimed_at(b, made)) << "the peer's claims never reached this node";
-  ASSERT_TRUE(lists(renamed, registers, last));
+  ASSERT_TRUE(holds_tree_of(renamed, registers, last));
   a.stop();
   ASSERT_TRUE(cluster.dead_to(b, old_id));
   ASSERT_TRUE(cluster.dead_to(renamed, old_id));
