@@ -206,6 +206,14 @@ test::Interpose hold_ids(MessageType type, std::set<ObjectId> ids, dannan::test:
   };
 }
 
+// Holds every copy of one of `ids` sent to this node at `gate`.
+test::Interpose hold_copies(std::set<ObjectId> ids, dannan::test::Gate& gate) {
+  return [ids = std::move(ids), &gate](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message& request) -> std::optional<Handled> {
+    if (seen == message::put_object && ids.contains(message::decode_object_view(request.payload).id)) gate.enter_and_wait();
+    return std::nullopt;
+  };
+}
+
 // A node whose repair has a window of one extent: the credit's burst is the larger of
 // an extent and five seconds of the link, and the link is taken at 100 KiB/s until one
 // is measured. Its credit and share run on `time`, and its credit earns the whole rate.
@@ -747,6 +755,67 @@ TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
 INSTANTIATE_TEST_SUITE_P(StoreRepair, NodesEachBehindACopyPastTheBank,
                          testing::Values(SlowCluster{"SmallExtents", extent, SlowLink::rate}, SlowCluster{"BetweenSites", 16 * extent, 3 * extent}),
                          [](const auto& tested) { return std::string(tested.param.name); });
+
+// A write answered with one copy on disk leaves the second to prompt replication and the third
+// to the owed copies' retry. Repair that surveys in between takes the object as lacked by every
+// other owner, at a cost past what its credit can bank; once both copies have been delivered, it
+// goes on to what is queued behind. No copy is lost here: a large push over a slow line is enough.
+TEST(StoreRepair, WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue) {
+  constexpr uint64_t rate = 100 * 1024;
+  dannan::test::SteppedTime time;
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto slow = windowed(time);
+  slow.store.replication = 3;
+  slow.repair.max_bandwidth = rate;
+  slow.store.owed_retry = 1s;
+  auto& writer = cluster.add("writer", slow);
+  auto& one = cluster.add("one", options(3));
+  auto& two = cluster.add("two", options(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  // The written object is first in repair's order. The one behind it lacks a single copy,
+  // which the bank covers.
+  const auto bytes = pattern(extent, 91);
+  const auto written = object_id(bytes);
+  auto behind_bytes = pattern(extent, 92);
+  while (object_id(behind_bytes) < written) ++behind_bytes[0];
+  const auto behind = object_id(behind_bytes);
+  ASSERT_TRUE(writer.data().put(behind, behind_bytes));
+  ASSERT_TRUE(one.data().put(behind, behind_bytes));
+
+  for (auto* node : {&one, &two}) node->interpose(hold_copies({written}, gate));
+  WriteOptions write;
+  write.ack_level = Durability::persisted;
+  EXPECT_TRUE(writer.store().write(written, bytes, write).met);
+  auto provider = referring_to({written, behind});
+  writer.publish_inventory(provider);
+
+  // Repair surveys and reaches the object with its bank short of even one copy of it.
+  std::string account;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        account += told(writer.repair().pass()) + "\n";
+        return writer.repair().gates().credit > 0;
+      },
+      10s))
+      << account;
+  EXPECT_FALSE(one.data().has(written));
+  EXPECT_FALSE(two.data().has(written));
+  gate.open();
+  EXPECT_TRUE(test::wait_until([&] { return one.data().has(written) && two.data().has(written); }, 30s));
+
+  // Every copy at the link's rate, and as long again.
+  constexpr int bound = static_cast<int>(2 * 3 * extent / rate);
+  int seconds = 0;
+  for (; seconds < bound && !two.data().has(behind); ++seconds) {
+    time.advance(1s);
+    account += told(writer.repair().pass()) + "\n";
+    (void)writer.repair().drain(10s);
+  }
+  EXPECT_TRUE(two.data().has(behind)) << "after " << seconds << " s of repair's time\n" << account << told(writer);
+}
 
 class ARunOfCopiesPastTheBank : public testing::TestWithParam<bool> {};
 
@@ -2845,7 +2914,8 @@ TEST(StoreRepair, APeerFetchingAnObjectDeclinesItsOfferAndIsSentNothing) {
 // is lost and nothing else happens on either node, so the retry is all that can bring it.
 TEST(StoreRepair, ARetryLeftWaitingWakesRepairWithNoEvent) {
   dannan::test::SteppedTime time;
-  Cluster cluster;
+  // Stepping the peer's clock must not make the writer look dead.
+  Cluster cluster(std::chrono::hours(24));
   auto& writer = cluster.add("writer", options(2));
   auto receiving = windowed(time);
   receiving.repair.initial_bandwidth = 100 * extent;
@@ -2871,7 +2941,7 @@ TEST(StoreRepair, ARetryLeftWaitingWakesRepairWithNoEvent) {
   const auto events = peer.context().events().total();
   size_t quiet = 0;
   int steps = 0;
-  // Three times the promise's hold, and short of any peer looking dead.
+  // Three times the promise's hold.
   for (; steps < 12 && !peer.data().has(id); ++steps) {
     time.advance(500ms);
     if (peer.repair().pass().gate == RepairGate::quiescent) ++quiet;
