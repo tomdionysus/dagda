@@ -18,8 +18,29 @@ damaged node (`object_trie.cpp`, the replay in the constructor) comes under the 
 | a trie's `nodes-*` | many `append_unsynced`, one `sync()`, and only then the root is published (`checkpoint`, `rewrite`) | any number, but nothing names them |
 | a compaction's new file | one `sync()` before the rename | never seen under the journal's name |
 
-So in the first four an append starts only after the one before it was synced, or after that one's sync failed and was reported. An open cuts a
-tail before anything is appended after it.
+So in the first four an append starts only after the one before it was synced, or after that one's write or sync failed and was reported. An open cuts a
+tail before anything is appended after it. **A failed append cuts nothing**: that is a fault of its own, next.
+
+## A write that failed, and the ones after it (found 2026-12-11, by reading; tests on `feature/journal-full-disk`)
+
+`SealedJournal::append_unsynced` (`sealed_journal.cpp:228-235`) writes to the end of the file. When the disk fills part of the way through a frame the
+call throws, the part written stays, and `_bytes` does not count it. Once there is room again the next frame goes behind the part, is synced and is
+acknowledged. What that does:
+
+| File | After the failure, still running | At the next open |
+|---|---|---|
+| claims log | nothing to see: the tries hold the claims | every claim and release since is cut off with a warning, so objects that are claimed can be collected. A checkpoint (8,192 changed claims or 4 MiB of log) ends it |
+| owed copies | nothing to see | every debt since is cut off |
+| node pack, `nodes.pack` | every node put since reads from a wrong offset: the read fails | refused, or cut |
+| a trie's `nodes-*` (a checkpoint that failed) | the next checkpoint publishes a root at a wrong offset and empties the trie's journal, then fails: the claims of that class cannot be read | the trie cannot be opened |
+| heads, `history.log` (`heads/replica.cpp:670-704`) | entries since are read from a wrong offset, so a commit out of the cache cannot be read | nothing lost: `load_history` looks for the next frame that opens (`next_frame_from`, 733-772) and goes on from it |
+
+A failed `fsync` followed by a good one is the same fault after a power cut: the kernel may have dropped the pages of the failed one, so a hole stands
+before frames that were acknowledged. The code is the same in 0.5.0 and 0.7.0. The extent store is right already (`local_store.cpp:508` cuts back to the last boundary).
+
+**The mend.** The journal keeps the length its last good sync covered. A write or a sync that fails marks it. Before the next frame, and at once where the
+disk lets it, the file is cut back to that length and synced; until that has worked, every append fails. A batch is refused whole, as its caller already
+takes it. The same for `history.log`. Nothing is written that an older version cannot read. About 60 lines in two files, and the six tests.
 
 ## The rule
 
@@ -37,7 +58,11 @@ length that fits and a tag that verifies are both needed, so zeros or old blocks
 only on an open that would cut, and the claims log and the trie's journal are bounded by their checkpoints. To measure: the worst case, a log at its
 bound damaged at its first frame.
 
-A failed sync whose frame is later found damaged with whole frames after it is refused too. That is right: those later frames were acknowledged.
+**What a failed write left (the next section) is the exception to 3.** There the damage was never acknowledged and the frames after it were. It shows:
+a frame cut short is followed by a whole one that begins before the end its own length names; a frame damaged in place is followed by one that begins
+exactly there. So where the next whole frame begins inside the torn one, the torn one is left out, the later frames are applied, and the warning says
+so. That gives back what today's open would cut from a store that filled its disk under an older version.
+`Replica::load_history` already goes on this way, and its `next_frame_from` is the search to share.
 
 **Owed copies need their own answer**, since a batch of CONTROL debts shares one sync: a later frame of the same batch can be on the disk while an
 earlier one is not, which is an ordinary crash. Options:
@@ -50,10 +75,21 @@ earlier one is not, which is an ordinary crash. Options:
 Damage in the very last frame looks like a tear, and is cut as one: the warning is all there is. A journal damaged where every later frame is damaged
 too is the same.
 
-## To check before it is sent
+## Which tries may be made again (by reading, 2026-12-11)
 
-- Which tries are authority (the claims ledger) and which are derived and may be rebuilt instead of refusing (`<state>/ledger/data-*`, `control`,
-  `referenced`): a node should not be kept from starting by an index it can make again.
+| Trie | What it is | Damage found at open |
+|---|---|---|
+| `retention/ledger-data`, `ledger-control` (`retention.cpp:322-323`) | the node's claims: authority, held nowhere else | refuse |
+| `ledger/data-*`, `ledger/control` (`held_ledger.cpp`, made in `local_store.cpp:149`) | what the disk holds: made again from the disk by `seed` | drop the `seeded` marker and the trie, seed again, warn |
+| `ledger/referenced` (`reference_counts.cpp:77-104`, made at `node.cpp:430`) | counts under a tree root; `reset` makes them whole from a walk | take the state for not clean, so the next census resets it, and warn |
+
+**The last row is the one that can delete.** Today a frame cut from the counts' journal while its `state` file says clean leaves counts that are too
+low under a root they do not belong to, and what is counted zero is let go. So damage there must never be cut in silence.
+
+A damaged `root` file throws in the constructor for all of them, so today an index that could be made again keeps the node from starting.
+
+## To settle in the code
+
 - `rekey` and `read_only` stop at the same place and need the same rule; `NodePack` already refuses any whole frame that does not open, the last one
   included, which is stricter than rule 3 and may refuse an ordinary crash whose last frame has its full length.
 - What an operator does about a refusal: keep the directory, restore the node from its backup, as 0.8.5's notes say for the claims log.
