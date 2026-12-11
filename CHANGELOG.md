@@ -22,6 +22,15 @@ Fixed:
   higher than the last, and no longer always one more.
 - A node no longer keeps the name of a claim it lost before a majority held it.
 
+Added:
+
+- **A receiver's fence can tell two grants of one epoch apart.** Two sides of a split may each be granted a name at
+  the same epoch, and a node whose store was emptied or restored may grant itself an epoch again.
+  `lease::EpochFence::admit` and `observe` now also take a `lease::GrantId`, and one grant is admitted at an epoch. The
+  calls without it stay as they were, and admit an equal epoch whoever brings it. Nothing hands a holder its `GrantId`
+  yet, so a host gains nothing from this until a later release does.
+- `lease::HeadLeaseRecords::unconfirmed`: how many of a node's claims are short of a majority.
+
 ## 0.8.3: a heal converges promptly
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
