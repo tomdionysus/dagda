@@ -642,19 +642,70 @@ struct SlowCluster {
 
 class NodesEachBehindACopyPastTheBank : public testing::TestWithParam<SlowCluster> {};
 
+// What each node's repair decided and how each of its passes ended, told when a case fails.
+class RepairAccount {
+ public:
+  explicit RepairAccount(const dannan::test::SteppedTime& time) : _time(time), _began(time.now()), _began_real(std::chrono::steady_clock::now()) {}
+
+  void note(const std::string& node, std::string_view what) {
+    const auto stepped = std::chrono::duration_cast<std::chrono::seconds>(_time.now() - _began).count();
+    const auto real = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - _began_real).count();
+    std::lock_guard lock(_mutex);
+    _lines.push_back(std::to_string(stepped) + " s (" + std::to_string(real) + " ms real) " + node + ": " + std::string(what));
+  }
+
+  std::function<void(std::string_view, std::string_view)> trace(std::string node) {
+    return [this, node = std::move(node)](std::string_view, std::string_view detail) { note(node, detail); };
+  }
+
+  std::string text() const {
+    std::lock_guard lock(_mutex);
+    std::string out;
+    for (const auto& line : _lines) out += line + "\n";
+    return out;
+  }
+
+ private:
+  const dannan::test::SteppedTime& _time;
+  const dannan::contract::TimePoint _began;
+  const std::chrono::steady_clock::time_point _began_real;
+  mutable std::mutex _mutex;
+  std::vector<std::string> _lines;
+};
+
+std::string told(const RepairPass& pass) {
+  static constexpr const char* names[] = {"ran", "share", "quiescent", "credit"};
+  return "pass " + std::string(names[static_cast<size_t>(pass.gate)]) + " credit=" + std::to_string(pass.credit) +
+         " moved=" + std::to_string(pass.step.bytes_transferred) + " spent=" + std::to_string(pass.step.credit_spent) +
+         " complete=" + std::to_string(pass.step.complete) + " in_flight=" + std::to_string(pass.step.in_flight) + " surveyed=" + std::to_string(pass.surveyed);
+}
+
+std::string told(test::ClusterNode& node) {
+  const auto gates = node.repair().gates();
+  const auto done = node.store().repair_diagnostics();
+  return "ran=" + std::to_string(gates.ran) + " share=" + std::to_string(gates.share) + " quiescent=" + std::to_string(gates.quiescent) +
+         " credit=" + std::to_string(gates.credit) + " last=" + (gates.last ? std::to_string(static_cast<int>(*gates.last)) : "none") +
+         " last_credit_bytes=" + std::to_string(gates.last_credit_bytes) + " pushed=" + std::to_string(done.copies_pushed) +
+         " pulled=" + std::to_string(done.copies_pulled) + " unsourceable=" + std::to_string(done.pull_unsourceable) +
+         " bytes=" + std::to_string(done.bytes_transferred) + " in_flight=" + std::to_string(done.in_flight);
+}
+
 TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
   const auto size = GetParam().object_size;
   const auto rate = GetParam().rate;
   dannan::test::SteppedTime time;
+  RepairAccount account(time);
   Cluster cluster;
   std::vector<test::ClusterNode*> nodes;
   for (const auto* name : {"one", "two", "three"}) {
     auto slow = windowed(time);
     slow.limit = 256ULL * 1024 * 1024;
     slow.store.replication = 3;
+    slow.store.extent_size = size;
     slow.repair.extent_size = size;
     slow.repair.initial_bandwidth = rate;
     slow.repair.max_bandwidth = rate;
+    slow.store.repair_trace = account.trace(name);
     nodes.push_back(&cluster.add(name, slow));
   }
   cluster.start_all();
@@ -680,11 +731,17 @@ TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
   int seconds = 0;
   for (; seconds < bound && held() < 9; ++seconds) {
     time.advance(1s);
-    for (auto* node : nodes) (void)node->repair().pass();
+    for (size_t at = 0; at < nodes.size(); ++at) account.note("node " + std::to_string(at), told(nodes[at]->repair().pass()));
     for (auto* node : nodes) (void)node->repair().drain(10s);
   }
   RecordProperty("seconds", seconds);
-  EXPECT_EQ(held(), 9u) << "after " << seconds << " s of repair's time";
+  std::string lacking;
+  for (size_t at = 0; at < nodes.size(); ++at) {
+    lacking += "node " + std::to_string(at) + " " + told(*nodes[at]) + "\n";
+    for (const auto& id : live)
+      if (!nodes[at]->data().has(id)) lacking += "  lacks " + to_string(id) + "\n";
+  }
+  EXPECT_EQ(held(), 9u) << "after " << seconds << " s of repair's time\n" << lacking << account.text();
 }
 
 INSTANTIATE_TEST_SUITE_P(StoreRepair, NodesEachBehindACopyPastTheBank,
@@ -2781,6 +2838,48 @@ TEST(StoreRepair, APeerFetchingAnObjectDeclinesItsOfferAndIsSentNothing) {
       15s));
   EXPECT_EQ(peer.calls_of(message::put_object), 0u);
   EXPECT_TRUE(writer.data().has(id));
+}
+
+// A pass that leaves an object waiting on a retry is not the end of the work: repair rests
+// until that retry is due, not until some event happens to wake it. Here the copy promised
+// is lost and nothing else happens on either node, so the retry is all that can bring it.
+TEST(StoreRepair, ARetryLeftWaitingWakesRepairWithNoEvent) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options(2));
+  auto receiving = windowed(time);
+  receiving.repair.initial_bandwidth = 100 * extent;
+  receiving.time = &time;
+  receiving.store.object_transfer_call = 2s;
+  auto& peer = cluster.add("peer", receiving);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] { return record_of(writer, peer.id()).advert_u64(capacity_advert).value_or(0) > 0; }));
+  const auto bytes = pattern(256 * 1024, 103);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(writer.data().put(id, bytes));
+  ASSERT_TRUE(peer.store().should_own(id));
+  peer.interpose([](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type == message::put_object) return Handled::failed(503, "storage_busy", "lost by the case");
+    return std::nullopt;
+  });
+  (void)landed_step(writer.store(), {inventory_of({id}), {}, lacks_of({{peer.id(), {id}}}), {}}, 8ULL * 1024 * 1024);
+  ASSERT_EQ(peer.calls_of(message::offer_objects), 1u);
+  auto provider = referring_to({id});
+  peer.publish_inventory(provider);
+
+  const auto events = peer.context().events().total();
+  size_t quiet = 0;
+  int steps = 0;
+  // Three times the promise's hold, and short of any peer looking dead.
+  for (; steps < 12 && !peer.data().has(id); ++steps) {
+    time.advance(500ms);
+    if (peer.repair().pass().gate == RepairGate::quiescent) ++quiet;
+    (void)peer.repair().drain(10s);
+  }
+  EXPECT_TRUE(peer.data().has(id)) << "after " << steps << " passes, " << quiet << " of them at rest, " << peer.context().events().total() - events
+                                   << " events";
+  EXPECT_EQ(writer.calls_of(message::get_object), 1u);
 }
 
 // A peer that has said it wants an offered object does not fetch it too while the copy
