@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <limits>
@@ -98,6 +99,148 @@ Bytes read_frame(int fd, const domain::StorageKey& key, const std::array<uint8_t
   return dannan::identity::aes_gcm_open(key.bytes(), nonce, tag, ciphertext, aad);
 }
 
+// The plaintext of the frame at `offset` taken as `length` bytes of ciphertext, or nothing if it does not open.
+std::optional<Bytes> open_frame(const JournalRead& read, int fd, const domain::StorageKey& key, const std::array<uint8_t, 8>& aad, uint64_t offset,
+                                uint32_t length) {
+  std::array<uint8_t, 12> nonce{};
+  std::array<uint8_t, 16> tag{};
+  Bytes ciphertext(length);
+  if (!pread_all(read, fd, nonce, offset + 4) || !pread_all(read, fd, tag, offset + 16) || !pread_all(read, fd, ciphertext, offset + 32)) return std::nullopt;
+  try {
+    return dannan::identity::aes_gcm_open(key.bytes(), nonce, tag, ciphertext, aad);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
+// The first offset in [from, to) at which a whole frame stands. Its length must fit and its tag verify, so neither
+// zeros nor old blocks are taken for one; a frame of no bytes, which nobody writes, is not looked for.
+std::optional<uint64_t> find_frame(const JournalRead& read, int fd, const domain::StorageKey& key, const std::array<uint8_t, 8>& aad, uint32_t max_read_frame,
+                                   uint64_t size, uint64_t from, uint64_t to) {
+  constexpr uint64_t window = 256U * 1024U;
+  if (size < frame_header) return std::nullopt;
+  to = std::min(to, size - frame_header + 1);
+  Bytes bytes;
+  for (uint64_t start = from; start < to; start += window) {
+    const auto count = std::min(window, to - start);
+    bytes.resize(static_cast<size_t>(count + 3));
+    if (!pread_all(read, fd, bytes, start)) return std::nullopt;
+    for (uint64_t i = 0; i < count; ++i) {
+      const uint32_t length = read_be32(bytes.data() + i);
+      if (length == 0 || length > max_read_frame || length > size - (start + i) - frame_header) continue;
+      if (open_frame(read, fd, key, aad, start + i, length)) return start + i;
+    }
+  }
+  return std::nullopt;
+}
+
+// A journal's frames from its first byte, changing nothing, and how they end.
+struct Walk {
+  enum class End : uint8_t {
+    whole,    // at the end of the file
+    torn,     // at `offset`: what follows was never synced, and may be cut
+    refused,  // at `offset`: what stands there was, or may have been
+  };
+  End end = End::whole;
+  uint64_t offset = 0;
+  uint64_t frames = 0;
+  std::string why;
+  // Opened, and then not accepted by the caller.
+  bool unaccepted = false;
+};
+
+struct WalkOf {
+  const JournalRead& read;
+  int fd;
+  const domain::StorageKey& key;
+  const std::array<uint8_t, 8>& aad;
+  uint32_t max_read_frame;
+  uint64_t size;
+  bool many_to_a_sync;
+  // A frame's offset and plaintext.
+  std::function<void(uint64_t, std::span<const uint8_t>)> visit;
+  // Bytes passed over as no frame, from and up to, or a frame read by a length that is not its own; with the reason.
+  std::function<void(uint64_t, uint64_t, const std::string&)> passed;
+};
+
+// An append starts only once the one before it is synced, so damage with a whole frame behind it is damage to what was
+// acknowledged, and is refused; alone at the end it is what a crash leaves. Two things a disk that filled under an older
+// version leaves are gone past: a frame cut short with the next one begun inside it. ReadFailed goes to the caller, with
+// `walk.offset` where it happened.
+void walk_frames(const WalkOf& of, Walk& walk) {
+  while (walk.offset < of.size) {
+    const auto offset = walk.offset;
+    const auto left = of.size - offset;
+    std::array<uint8_t, 4> length_bytes{};
+    if (left < length_bytes.size() || !pread_all(of.read, of.fd, length_bytes, offset)) {
+      walk.end = Walk::End::torn;
+      walk.why = "the file ends inside a frame's length";
+      return;
+    }
+    const uint32_t length = read_be32(length_bytes.data());
+    const bool possible = length <= of.max_read_frame;
+    const auto claimed = frame_header + static_cast<uint64_t>(length);
+    const bool fits = possible && claimed <= left;
+
+    std::optional<Bytes> plain;
+    if (fits) plain = open_frame(of.read, of.fd, of.key, of.aad, offset, length);
+    uint64_t next = offset + claimed;
+    if (!plain) {
+      walk.why = !possible ? "a frame's length of " + std::to_string(length) + " bytes is past the limit of " + std::to_string(of.max_read_frame)
+                 : !fits   ? "a frame of " + std::to_string(claimed) + " bytes runs past the end of the file"
+                           : "a frame of " + std::to_string(claimed) + " bytes does not open";
+      const auto find = [&](uint64_t from, uint64_t to) {
+        return find_frame(of.read, of.fd, of.key, of.aad, of.max_read_frame, of.size, from, to);
+      };
+      // Up to the end it claims first, and no further where nothing has opened yet and more than this one was written:
+      // the key may be another's, and then the rest says no more.
+      const auto end = fits ? offset + claimed : of.size;
+      auto found = find(offset + 1, end);
+      if (!found && !of.many_to_a_sync && fits && end < of.size && length != 0 && walk.frames == 0) {
+        walk.end = Walk::End::refused;
+        walk.why += ", the first of the file and not the last, so it is damaged or sealed under another key";
+        return;
+      }
+      if (!found && end < of.size) found = find(end, of.size);
+      if (!found) {
+        walk.end = Walk::End::torn;
+        return;
+      }
+      const auto gap = *found - offset;
+      const bool inside = gap < frame_header || (possible && *found < offset + claimed);
+      if (!inside) {
+        walk.end = of.many_to_a_sync ? Walk::End::torn : Walk::End::refused;
+        walk.why += ", and a whole frame stands at offset " + std::to_string(*found);
+        return;
+      }
+      if (gap > frame_header) plain = open_frame(of.read, of.fd, of.key, of.aad, offset, static_cast<uint32_t>(gap - frame_header));
+      of.passed(offset, *found, plain ? walk.why + ": only its length is damaged, and it was read" : walk.why + ": the next frame begins inside it");
+      walk.why.clear();
+      next = *found;
+    }
+    if (plain) {
+      try {
+        of.visit(offset, *plain);
+      } catch (const ReadFailed&) {
+        throw;
+      } catch (const std::exception& error) {
+        walk.end = Walk::End::refused;
+        walk.unaccepted = true;
+        walk.why = error.what();
+        return;
+      }
+      ++walk.frames;
+    }
+    walk.offset = next;
+  }
+}
+
+// What a refusal says, the offset and the reason in it.
+std::string refusal(const Walk& walk) {
+  return walk.unaccepted ? "holds a frame at offset " + std::to_string(walk.offset) + " this version cannot read: " + walk.why
+                         : "is damaged at offset " + std::to_string(walk.offset) + ": " + walk.why;
+}
+
 }  // namespace
 
 int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset) { return ::pread(fd, into.data(), into.size(), static_cast<off_t>(offset)); }
@@ -145,7 +288,7 @@ void SealedJournal::sync_file(int fd) const {
 }
 
 size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what,
-                             const std::function<void()>& before_cut) {
+                             const std::function<void()>& before_cut, Synced synced) {
   close_fd();
   _frames = _durable_frames = 0;
   _bytes = _durable_bytes = 0;
@@ -160,59 +303,32 @@ size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>
     throw std::runtime_error("cannot stat " + std::string(what) + ": " + std::strerror(saved));
   }
   const auto file_size = static_cast<uint64_t>(st.st_size);
-  uint64_t offset = 0;
-  // Why the frames end before the file does.
-  std::string cut;
-  while (offset < file_size) {
-    if (offset + 4 > file_size) {
-      cut = "the file ends inside a frame's length";
-      break;
-    }
-    uint64_t frame_size = 0;
-    try {
-      std::array<uint8_t, 4> length_bytes{};
-      if (!pread_all(_read, fd, length_bytes, offset)) {
-        cut = "the file ends inside a frame's length";
-        break;
-      }
-      const uint32_t length = read_be32(length_bytes.data());
-      if (length > max_read_frame) {
-        cut = "a frame's length of " + std::to_string(length) + " bytes is past the limit of " + std::to_string(max_read_frame);
-        break;
-      }
-      frame_size = frame_header + static_cast<uint64_t>(length);
-      if (frame_size > file_size - offset) {
-        cut = "a frame of " + std::to_string(frame_size) + " bytes runs past the end of the file";
-        break;
-      }
-      std::array<uint8_t, 12> nonce{};
-      std::array<uint8_t, 16> tag{};
-      Bytes ciphertext(length);
-      if (!pread_all(_read, fd, nonce, offset + 4) || !pread_all(_read, fd, tag, offset + 16) || !pread_all(_read, fd, ciphertext, offset + 32)) {
-        cut = "the file ends inside a frame";
-        break;
-      }
-      apply(dannan::identity::aes_gcm_open(_key->bytes(), nonce, tag, ciphertext, _aad));
-    } catch (const ReadFailed& error) {
-      // This file's, or one `apply` reads: a trie's nodes.
-      ::close(fd);
-      throw std::runtime_error(std::string(what) + " " + _path.string() + " cannot be replayed past offset " + std::to_string(offset) + ": " + error.what() +
-                               "; nothing was changed");
-    } catch (const Refused& error) {
-      // Authenticated, so not a tear: what follows it may be claims, and is kept.
-      ::close(fd);
-      throw Refused(std::string(what) + " " + _path.string() + " holds a frame at offset " + std::to_string(offset) +
-                    " this version cannot read: " + error.what() + "; nothing was changed");
-    } catch (const std::exception& error) {
-      cut = error.what();
-      break;
-    }
-    offset += frame_size;
-    ++_frames;
+  Walk walk;
+  try {
+    walk_frames({_read, fd, *_key, _aad, max_read_frame, file_size, synced == Synced::several, [&](uint64_t, std::span<const uint8_t> plain) { apply(plain); },
+                 [&](uint64_t from, uint64_t to, const std::string& why) {
+                   _logger.warn(std::string(what) + " goes past a damaged part path=" + _path.string() + " offset=" + std::to_string(from) +
+                                " bytes=" + std::to_string(to - from) + " reason=" + why);
+                 }},
+                walk);
+  } catch (const ReadFailed& error) {
+    // This file's, or one `apply` reads: a trie's nodes.
+    ::close(fd);
+    throw std::runtime_error(std::string(what) + " " + _path.string() + " cannot be replayed past offset " + std::to_string(walk.offset) + ": " + error.what() +
+                             "; nothing was changed");
+  } catch (...) {
+    ::close(fd);
+    throw;
   }
+  if (walk.end == Walk::End::refused) {
+    ::close(fd);
+    throw Refused(std::string(what) + " " + _path.string() + " " + refusal(walk) + "; nothing was changed");
+  }
+  const auto offset = walk.offset;
+  _frames = walk.frames;
   if (offset != file_size) {
     _logger.warn(std::string(what) + " recovered path=" + _path.string() + " offset=" + std::to_string(offset) +
-                 " dropped_bytes=" + std::to_string(file_size - offset) + " reason=" + cut);
+                 " dropped_bytes=" + std::to_string(file_size - offset) + " reason=" + walk.why);
     try {
       if (before_cut) before_cut();
       if (::ftruncate(fd, static_cast<off_t>(offset)) != 0) throw std::runtime_error("cannot truncate " + std::string(what) + ": " + std::strerror(errno));
@@ -373,25 +489,13 @@ SealedJournal::Rekeyed SealedJournal::rekey(const std::filesystem::path& path, c
   std::string rewritten;
   uint64_t offset = 0;
   try {
-    while (offset + frame_header <= size) {
-      std::array<uint8_t, 4> length_bytes{};
-      if (!pread_all(read, fd, length_bytes, offset)) break;
-      const uint32_t length = read_be32(length_bytes.data());
-      if (length > max_read_frame || offset + frame_header + length > size) break;
-      Bytes plain;
-      try {
-        plain = read_frame(fd, from, aad, max_read_frame, size, offset, read);
-      } catch (const ReadFailed&) {
-        throw;
-      } catch (const std::exception& error) {
-        if (offset == 0) throw std::runtime_error("journal " + path.string() + " does not open under the key it is said to be sealed with: " + error.what());
-        break;
-      }
-      const auto frame = seal_frame(to, aad, plain, std::numeric_limits<uint32_t>::max(), path);
-      rewritten.append(reinterpret_cast<const char*>(frame.data()), frame.size());
-      offset += frame_header + length;
-      ++out.frames;
-    }
+    walk_frames({read, fd, from, aad, max_read_frame, size, false,
+                 [&](uint64_t, std::span<const uint8_t> plain) {
+                   const auto frame = seal_frame(to, aad, plain, std::numeric_limits<uint32_t>::max(), path);
+                   rewritten.append(reinterpret_cast<const char*>(frame.data()), frame.size());
+                 },
+                 [&](uint64_t begin, uint64_t end, const std::string&) { parts.emplace_back(begin, end); }},
+                walk);
   } catch (const ReadFailed& error) {
     ::close(fd);
     throw std::runtime_error("journal " + path.string() + " cannot be rekeyed past offset " + std::to_string(offset) + ": " + error.what() +
