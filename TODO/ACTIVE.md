@@ -37,18 +37,20 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
    the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
 2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023: 7 failed as designed, 282 passed; green at 6f886f8a is building. Then, in the same
    script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
-3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`): 0.8.2 is built; 0.5.0, 0.8.5 and 0.7.1 build again (0.7.1's failure was
-   a passing certificate error of the apt host, 0.8.5's a script changed under its run). Then `run.sh A` (**must pass before the tag**), `BC`, `D`.
+3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`): all four versions are built;
+   `run.sh A` started at 02:54Z (**must pass before the tag**), `BC`, `D`.
    D is heads off on two nodes; the gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
    Going back to 0.5.0 is sound by reading only, until A has run. Case A reads a release made under a clock with a zero from a frame and from a
    checkpoint (the coordinator's condition; the second added to `OwnerCheckpoints`).
-4. Left in the notes: which mixed-version test was run, what a commit does to a stuck node, the limits checked again at the tag (packing 128 MiB,
+4. Left in the notes: which mixed-version test was run, what a commit does to a stuck node, (both but the first written; the repair
+   fault now says whom it reaches); the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
    four cases owe no red run, since 0.8.4 lacks what they call: the three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`.
 
 **After it, in order:**
-- **0.8.6:** repair of what nothing names, DATA and CONTROL (last section; the survey's cost to the coordinator before the fix is built); the
+- **0.8.6:** repair of what nothing names, DATA and CONTROL (last section; draft
+  `2026-12-11-repair-unnamed.md`; the survey's cost to the coordinator before the fix is built); the
   truncation bound for a node never idle; the way out for claims under a node's id, with counts (last section), **on a condition** (the coordinator,
   2026-12-11): the design first shows that no claim a commit to a non-register space made is released when nothing names its object, the space not
   open or without a usable head there included (`listed_elsewhere` skips such a space; today the known nodes clocked at zero cover it). Tests first:
