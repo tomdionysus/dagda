@@ -146,8 +146,11 @@ In "Known faults":
 
 > - **After a restart, what a peer let go of is kept longer.** The collector frees it once it has seen a commit of that peer's own as a
 >   register space's head, so in a space nobody writes to it waits, and what a peer gone for good had claimed stays. 0.8.6 narrows this.
-> - **Do not change a node's id and keep its key custody, on a store 0.5.0 first wrote.** A node so changed on 0.5.1 to 0.8.4 went on
->   writing under its old id, and its peers can take that id for a space's own author once no register it wrote under the old id is
->   left. They may then free what its other spaces claimed under it there. Give the node a new custody and an empty store instead.
+> - **Do not change a node's id and keep its store, where 0.5.0 first wrote that store.** The id is the file `node-id` in the state
+>   directory: do not delete or replace it under a store in use. A node so changed on 0.5.1 to 0.8.4 went on writing under its old id,
+>   and its peers can take that id for a space's own author once no register it wrote under the old id is left. They may then free what
+>   its other spaces claimed under it there. A node that must have a new id starts with a new state directory, a new custody and an
+>   empty store.
 
-Check the last sentence against Dannan's and Ilmarinen's procedure for replacing a node before it is published.
+Checked (2026-12-11): the id is made once, at the first start, from `<state>/node-id` (Dannan, `identity/node_identity.h:36-39`); neither Dannan's nor Ilmarinen's docs give a procedure
+that changes it under a store.
