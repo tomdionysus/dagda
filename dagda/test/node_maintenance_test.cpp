@@ -215,7 +215,7 @@ TEST(NodeMaintenance, TheRegisterSpacesAnswerWhatTheirHeadsName) {
   Cluster cluster;
   auto& a = cluster.add("a");
   a.start();
-  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces());
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [] { return std::vector<dannan::identity::NodeId>{}; });
   EXPECT_EQ(provider.open_spaces(), 0u);
   EXPECT_EQ(provider.generation(), 0u);
   EXPECT_FALSE(provider.release_head());
@@ -546,6 +546,36 @@ void what_each_register_space_claimed_stays(Authors authors) {
 TEST(NodeMaintenance, EachRegisterSpaceReleasesOnlyWhatItClaimed) { what_each_register_space_claimed_stays(Authors::own); }
 
 TEST(NodeMaintenance, EachRegisterSpaceReleasesOnlyWhatItClaimedUnderTheSameAuthor) { what_each_register_space_claimed_stays(Authors::shared); }
+
+// A node the cluster no longer knows may still have claims here under its id, so an id once known
+// stays withheld; and one met since moves the release head, whose last answer did not withhold it.
+TEST(NodeMaintenance, TheRegisterSpacesWithholdEveryNodeEverKnown) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  (void)open_registers(a, "test/directory");
+  const auto first = dannan::identity::NodeId::random();
+  const auto second = dannan::identity::NodeId::random();
+  std::vector<dannan::identity::NodeId> known{first};
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&] { return known; });
+  const auto withheld = [&](const contract::Hash256& head, const dannan::identity::NodeId& node) {
+    const auto clock = provider.release(head).clock;
+    const auto found = clock.find(node);
+    return found != clock.end() && found->second == 0;
+  };
+  const auto before = provider.release_head();
+  ASSERT_TRUE(before);
+  EXPECT_TRUE(withheld(*before, first));
+  known.clear();
+  EXPECT_EQ(provider.release_head(), before);
+  known = {second};
+  const auto after = provider.release_head();
+  ASSERT_TRUE(after);
+  EXPECT_NE(after, before);
+  EXPECT_TRUE(withheld(*after, first));
+  EXPECT_TRUE(withheld(*after, second));
+  a.stop();
+}
 
 // An owner's clock that lists nodes' own ids, as an owner that names its writes by node does. A
 // register space's commit still on its way claimed under such an id, this node's or a peer's

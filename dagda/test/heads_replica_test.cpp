@@ -1154,6 +1154,59 @@ TEST(HeadsReplica, ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBr
   EXPECT_FALSE(std::filesystem::exists(mark));
 }
 
+// Up to 0.5.0 a space with no author record wrote under the node's own id, as every other space of
+// that node did. It leaves that id at its next open, once, and keeps it among the past ones.
+TEST(HeadsReplica, ASpaceThatWroteUnderTheNodesIdLeavesItOnce) {
+  ReplicaBed bed;
+  const auto replica = bed.open();
+  const auto fresh = NodeId::random();
+  EXPECT_FALSE(replica->leave_node_author(fresh)) << "no record yet, so nothing to leave";
+  const auto author = replica->reserve_mutation_dot(fresh, {}).author;
+
+  // A record whose author is the id asked about, as 0.5.0 left one.
+  auto reopened = bed.open();
+  EXPECT_FALSE(reopened->leave_node_author(fresh)) << "its author is its own already";
+  EXPECT_TRUE(reopened->leave_node_author(author));
+  EXPECT_FALSE(reopened->leave_node_author(author));
+  const auto next = reopened->reserve_mutation_dot(author, {{author, 1}});
+  EXPECT_NE(next.author, author);
+  EXPECT_EQ(next.sequence, 1U);
+  EXPECT_EQ(bed.open()->author_ids(author, {}), (std::vector<NodeId>{next.author, author, fresh}));
+}
+
+// The new author is on the disk before the open that chose it ends, so before anything is written
+// under it. A crash before its record replaces the old one leaves the old one whole, and a later
+// open chooses again; once it is replaced, every later open has that one.
+TEST(HeadsReplica, ACrashBeforeTheNewAuthorIsRecordedLeavesTheNodesIdToTheNextOpen) {
+  ReplicaBed bed;
+  const auto file = bed.path() / "author.meta";
+  const auto author = bed.open()->reserve_mutation_dot(NodeId::random(), {}).author;
+  const auto kept = bed.path() / "kept";
+  std::filesystem::copy_file(file, kept);
+  ASSERT_TRUE(bed.open()->leave_node_author(author));
+  std::filesystem::rename(kept, file);
+  std::ofstream(file.string() + ".tmp") << "half a record";
+
+  ASSERT_TRUE(bed.open()->leave_node_author(author));
+  const auto chosen = bed.open()->author_ids(author, {}).front();
+  EXPECT_NE(chosen, author);
+  for (uint64_t sequence = 1; sequence < 4; ++sequence) {
+    const auto replica = bed.open();
+    EXPECT_FALSE(replica->leave_node_author(author));
+    EXPECT_EQ(replica->reserve_mutation_dot(author, {}), (Dot{chosen, sequence}));
+  }
+}
+
+TEST(HeadsReplica, AnUnreadableAuthorRecordIsTheFirstMutationsToReport) {
+  ReplicaBed bed;
+  const auto node = NodeId::random();
+  (void)bed.open()->reserve_mutation_dot(node, {});
+  std::ofstream(bed.path() / "author.meta", std::ios::trunc) << "damaged";
+  const auto replica = bed.open();
+  EXPECT_FALSE(replica->leave_node_author(node));
+  EXPECT_THROW((void)replica->reserve_mutation_dot(node, {}), std::runtime_error);
+}
+
 // test_a_lost_author_record_starts_a_new_author (SM:2291).
 TEST(HeadsReplica, ALostAuthorRecordStartsANewAuthor) {
   ReplicaBed bed;
