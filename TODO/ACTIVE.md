@@ -300,14 +300,12 @@ for how long; a record replaced or deleted under a reader; a replica with the re
 format change). Mimir marks and sweeps nothing. **Its crash and fault rules, each taken out
 once** (saturn, Clang Release, 4a247983, 10:33-10:46Z; 30 rules, `build/agree-broken.py`): about half had no test that failed without them, the whole full-disk path among them. Tests written
 (`feature/durable-store` 34242a42, local): `AFullDiskRefusesTheKeepAndNothingElse`, `OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReadsIsDurable`, `ABatchWithAHoleInItIsCutWhole`,
-`AFrameAfterOnesWrittenLaterIsLostState`, `AnOlderMarkerIsLostState`, and three made stricter; 26 of 26 pass (saturn, 10:46Z). Second and third rounds: every rule out
-now fails a test but the three below, and the two last written: `NothingOfARefusedBatchFollowsTheNextKeep` (`abandon-not-cut`) and `TheFloorOutlivesTheKeepsThatHeldIt` (`floor-not-marked`; every
-keep holds the floor, so only a damaged store needs the marker's). 29 of 29 pass at d8609c36 (10:55Z). Running: c7747f26 whole (`durable-floor/`, 30 cases), those two rules red (`agree-broken-3/`,
-`agree-broken/`); then release claim `agree`.
+`AFrameAfterOnesWrittenLaterIsLostState`, `AnOlderMarkerIsLostState`, and three made stricter; 26 of 26 pass (saturn, 10:46Z). Then the rest of the missing tests and
+the two faults below: **30 of 30 pass at c7747f26 (saturn, Clang Release, 10:59Z), and every rule taken out fails a test but the three below.** Claim `agree` is released.
 Rules that stay without a test, and why: the directory sync after a new segment (the marker's own directory sync follows; only a disk that keeps a rename and not the earlier create needs it, which
 the simulated disk cannot do), the sync after a cut batch (needs a disk that writes back unasked), and a name whose value is gone (any missing frame is a gap first; a guard against our own compaction).
 One rule was dropped as dead: a gap before the newest segment, which the marker's synced number always catches.
-**Two faults at open, found by reading (2026-12-11), mended on the branch, green; the first seen red without its mend (10:57Z), the second's run is in the same round:**
+**Two faults at open, found by reading (2026-12-11), mended on the branch, green, and each seen red without its mend (10:57Z):**
 1. After a failed sync Linux may mark the pages clean and keep them cached, so the next open's sync succeeds and writes nothing; a vote read from the cache is answered from and lost at a power cut.
    Open now writes again the frames after the last sequence vouched for, then syncs, and refuses to open if that sync fails (`WhatAnOpenReadsAfterAFailedSyncOutlivesAPowerCut`, over a cache of
    the test's own, by the byte). Dannan (10:50Z) agrees, has no such log, and proposes a `sim::Disk` mode for 0.16.0.
