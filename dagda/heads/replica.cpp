@@ -682,10 +682,11 @@ void Replica::write_history_frame(std::span<const uint8_t> bytes, uint64_t at) c
   const auto failed = [this](const char* what) {
     return std::runtime_error(std::string("cannot ") + what + " metadata history " + _history_path.string() + ": " + std::strerror(errno));
   };
-  const int fd = ::open(_history_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-  if (fd < 0) throw failed("open");
+  int fd = -1;
   bool cut = false;
   try {
+    fd = ::open(_history_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) throw failed("open");
     struct stat st{};
     if (::fstat(fd, &st) != 0) throw failed("stat");
     const auto size = static_cast<uint64_t>(st.st_size);
@@ -702,13 +703,15 @@ void Replica::write_history_frame(std::span<const uint8_t> bytes, uint64_t at) c
       offset += static_cast<size_t>(count);
     }
     if (::fsync(fd) != 0) throw failed("sync");
-  } catch (...) {
+  } catch (const std::exception& error) {
     if (cut && ::ftruncate(fd, static_cast<off_t>(at)) == 0) (void)::fsync(fd);
-    ::close(fd);
+    if (fd >= 0) ::close(fd);
+    if (!_history_failing.exchange(true)) _logger.warn("metadata history " + _history_path.string() + " takes no writes: " + error.what());
     throw;
   }
   // The frame is durable, whatever close says of the descriptor.
   ::close(fd);
+  if (_history_failing.exchange(false)) _logger.info("metadata history " + _history_path.string() + " takes writes again");
   if (_costs) {
     _costs->history_frames_written.fetch_add(1, std::memory_order_relaxed);
     _costs->syncs.fetch_add(1, std::memory_order_relaxed);
