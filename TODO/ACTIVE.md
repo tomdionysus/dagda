@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 14:32Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 14:39Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -37,13 +37,14 @@ the coordinator gets that list.
 3. **Then 0.8.6. Both designs are accepted (about 11:20Z), in this order:**
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
-     **Started** (`feature/restore-guard`, local, `build/wt-guard`, c2bbacbc, on the mended 0.8.5, with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
+     **Started** (`feature/restore-guard`, local, `build/wt-guard`, 2fa4a158, on the mended 0.8.5, with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
      link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. **The peer's answer is written too** (866f5365, WIP, its test before it,
      `HeadsMessages.AHeadBehindByItsClockAloneIsNotAnsweredAsHeld`; not run): `Replica::accept_commit` and `Space::accept` say when a head was dropped by the clocks alone, and only the frame's handler turns that into a no. Their bool
      stays, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. **Next in C:** the whole case, a majority space with a restored
      node and peers whose history is cut. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
-     **D is worked out** in the design's last section
-     (14:32Z: what counts as compared, the error, its limits, the cases); its code is next.
+     **D is written** as the design's last section says (2fa4a158, WIP, syntax checked, nothing built or run): `Exchange::read_by_majority`,
+     `Space::converged_by_majority`, `HeadLeaseRecords::commit_join`. Cases: three `HeadsSurvey.AReadByMajority...`, `LeaseHeads.ANodeAloneTakesALease`, and the restored node's now asks for the refusal's words.
+     Next: the error's exact form to the coordinator, B's event with the public calls, the rest of C, then red and green on a Pi.
      **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
      `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
      on a Pi, with B's; the rest of C; D.
@@ -67,6 +68,8 @@ the coordinator gets that list.
      read with no deadline does not wait 300 s unseen: the line names who holds the memory, as the credit's line names its holders. Paths found that hold credit while waiting for memory: `read_stages` in distributed_store.cpp
      (about 2615, 2636, 2659); still to read: about 917, 932, 3506, 3875 and the public `admit_data`.
      Test: the budget filled by held buffers, four such reads, and background work that needs no buffer is still admitted. Ilmarinen's eight lines in full are asked for.
+     **Ilmarinen's eight lines, whole** (site C, 0.7.0, 2026-12-10 18:20:47 to 18:20:52Z): each 120000 ms "with no release anywhere", used 64 of 128 MiB, `lower_active` 4/4, no viewers; asked by loaders and speculative reads
+     of 16 to 24 KB and of 16 MiB. So four lower-class transfers of one extent each held every slot for two minutes: it fits the fault, and does not prove it (nothing says what the four waited for). None since.
    - **Louhi's two** (accepted; a design note to the coordinator before the code). 1: a head a read or a notice names can be let go between two pages. Hold it, bounded by number, age and bytes, with a typed "head not held". 2: a notice
      can arrive before the view has moved. Post it after, queued in order under the watch lock. Conditions: a reader's hold outranks a notice's, tested by a paged load under writes that fill the bound; the cost in memory on a 4 GB node
      is stated, and the bound answers, never waits; no handler runs under the lock, with tests that read `current()`, commit and close the space from one; a hold ends with the space and the node's stop; a held head named in the
