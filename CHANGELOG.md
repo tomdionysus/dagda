@@ -68,7 +68,10 @@ supported once a CONTROL debt has existed, paid or not: open the store with 0.8.
 ## 0.8.4: a peer cut off does not hold a heal
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. No hosted system changes
-anything. The tag 0.8.3 failed its package build on the fixture's fault below and was never packaged. Take 0.8.4.
+anything. The tag 0.8.3 failed its package build on the fixture's fault below and was never packaged.
+
+**Tagged and not published.** Its collector can delete what a register space or another space still names, the faults
+0.8.5 fixes, so no package of it was released. Take 0.8.5.
 
 Fixed:
 
@@ -113,7 +116,7 @@ Known faults, not fixed here:
 - **In every release with leases, a lease's record never leaves the lease table**, which holds 65,536 names for the
   whole cluster; past that every lease commit fails. `docs/guide/leases.md` says what is safe until the release that drops them.
 
-## 0.8.3: a heal converges promptly (never packaged; take 0.8.4)
+## 0.8.3: a heal converges promptly (never packaged; take 0.8.5)
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
 anything.
