@@ -95,17 +95,31 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     // that does not account for another holder's lease at its epoch or above is not committed:
     // the record as it stands answers, and the caller's next try proposes from it. Two holders
     // at one epoch would leave a fence nothing to tell them apart by.
-    try {
-      const auto known = space.converged();
-      if (known.state)
-        if (const auto* there = LeaseSpace::head_of(known.state).table.find(key))
-          if (const auto current = standing_lease(*there); current && current->holder != proposed.holder && current->epoch >= proposed.epoch) {
-            out.standing = current;
-            return out;
-          }
-    } catch (const std::exception&) {
-      // No converged view to check against: the join below folds with what this node holds.
+    std::optional<heads::SpaceView> known;
+    if (!released(proposed)) {
+      // A claim is made only on a view compared with a majority, the majority a claim is confirmed
+      // by: the two share a node, so an epoch already given out is seen. This node's own records
+      // cannot answer for that once it has been put back from an older copy.
+      auto read = space.converged_by_majority();
+      if (!read.by_majority()) {
+        out.failure = "the lease's record was compared with " + std::to_string(read.compared) + " of " + std::to_string(read.active) +
+                      " active nodes, and a claim needs " + std::to_string(read.needed());
+        return out;
+      }
+      known = std::move(read.view);
+    } else {
+      try {
+        known = space.converged();
+      } catch (const std::exception&) {
+        // No converged view to check against: the join below folds with what this node holds.
+      }
     }
+    if (known && known->state)
+      if (const auto* there = LeaseSpace::head_of(known->state).table.find(key))
+        if (const auto current = standing_lease(*there); current && current->holder != proposed.holder && current->epoch >= proposed.epoch) {
+          out.standing = current;
+          return out;
+        }
     auto joined = std::make_shared<LeaseJoin>();
     try {
       try {

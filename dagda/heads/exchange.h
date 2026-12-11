@@ -280,6 +280,11 @@ class Exchange {
   // ---- The seams a Space runs on ------------------------------------------
   /// What a read or a mutation with no usable head stands on: Macha's read_record_base.
   Record read_base();
+  /// read_base(), and how many of the active nodes its head covers: a node counts when it
+  /// answered the read's survey with its heads and each is in the head's history, never by the
+  /// clocks alone. One that did not answer, has not opened this space, or holds a head that could
+  /// not be imported or was set aside does not. Throws as read_base() does.
+  ComparedHead read_by_majority();
   /// A commit accepted here: the adverts, and a notice when the head set moved.
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
   /// A policy commit, published to the active set on the control frame (R2).
@@ -423,16 +428,20 @@ class Exchange {
   dannan::net::Message commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) DANNAN_EXCLUDES(_stalled_mutex);
   bool store_commit_on(const Peer& owner, const HistoryEntry& compact, const Record& record, FrameType frame, const TreePause& pause);
   bool accept_commit_on(const Peer& owner, const Acceptance& acceptance, FrameType frame);
+  // What a survey found: each node that answered with its heads, and which they were.
+  using HeadSurvey = std::map<NodeId, std::vector<HeadIdentity>>;
   // Every head the `nodes` hold: every peer but those in `missed` is asked at once and given
-  // `bound`, and one that leaves it unanswered joins them.
+  // `bound`, and one that leaves it unanswered joins them. `answered` is told who did answer.
   std::vector<std::pair<Peer, Acceptance>> discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound,
-                                                                   PeersPassedOver& missed);
+                                                                   PeersPassedOver& missed, HeadSurvey* answered = nullptr);
   bool replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause);
   // The survey, the import, the fold of what stands (mgr:1127-1315), and the one head left.
   // A head no merge can be made with is set aside, so this never waits for one. Throws
   // HeadsNotReady when no head stands, or several and this space's owner gave no merge.
   // A peer in `missed`, or that joins it here, is asked nothing more; none given: this read's alone.
-  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr)
+  // `answered` is told what the survey found.
+  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr,
+                    HeadSurvey* answered = nullptr)
       DANNAN_EXCLUDES(_unacceptable_mutex);
   // One merge and its publish: `left` is the lower hash. Throws what sets a head aside, a
   // MergeUnavailable or a DecodeError, and anything else for what ends the read.

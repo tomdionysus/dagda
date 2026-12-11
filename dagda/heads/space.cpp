@@ -160,6 +160,15 @@ SpaceView Space::converged() {
   return SpaceView{record.generation, 0, record.hash, state_of(record)};
 }
 
+ComparedView Space::converged_by_majority() {
+  if (_spec.policy.is_node_local() || !_services.compare) return {converged(), 1, 1};
+  const auto [head, compared, active] = _services.compare();
+  // As read_uncached(): the same read, counted.
+  const auto record = maybe_reconfigure(head);
+  if (_replica->recovery_required()) _replica->mark_recovered();
+  return {SpaceView{record.generation, 0, record.hash, state_of(record)}, compared, active};
+}
+
 Record Space::read_record() {
   if (auto cached = cached_record()) return *cached;
   try {

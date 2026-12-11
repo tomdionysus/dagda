@@ -903,12 +903,20 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
 std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
-                                                                                     std::chrono::milliseconds bound, PeersPassedOver& missed) {
+                                                                                     std::chrono::milliseconds bound, PeersPassedOver& missed,
+                                                                                     HeadSurvey* answered) {
   std::vector<std::pair<Peer, Acceptance>> out;
+  const auto found = [&](const Peer& owner, std::vector<Acceptance> heads) {
+    if (answered) {
+      auto& named = (*answered)[owner.id];
+      for (const auto& head : heads) named.push_back({head.generation, head.hash});
+    }
+    for (auto& head : heads) out.emplace_back(owner, std::move(head));
+  };
   const auto take = [&](const Peer& owner, CallOutcome outcome) {
     const auto reply = reply_of(std::move(outcome));
     if (reply.type != _options.numbers.heads_reply) return;
-    for (auto& head : decode_acceptance_set(reply.payload)) out.emplace_back(owner, std::move(head));
+    found(owner, decode_acceptance_set(reply.payload));
   };
   // Every peer asked at once, each given `bound`, so a peer cut off costs the survey that long at
   // most, and nothing once it has missed an ask.
@@ -916,7 +924,7 @@ std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_h
   for (const auto& owner : nodes) {
     try {
       if (owner.id == self()) {
-        for (auto& head : certificates()) out.emplace_back(owner, std::move(head));
+        found(owner, certificates());
       } else if (!missed.contains(owner.id)) {
         asked.emplace_back(owner, start_call(owner, _options.numbers.get_heads, addressed({}), frame, bound, {}));
       }
@@ -953,7 +961,7 @@ bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, 
   return accept_commit_on(owner, acceptance, frame);
 }
 
-Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round) {
+Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round, HeadSurvey* answered) {
   if (given.empty()) throw HeadsNotReady("metadata replicas unavailable");
   PeersPassedOver own;
   auto& missed = round ? *round : own;
@@ -963,7 +971,7 @@ Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, con
     std::vector<Peer> owners;
   };
   std::map<Hash256, ObservedHead> observed;
-  auto surveyed = discover_accepted_heads(given, frame, _options.survey_call, missed);
+  auto surveyed = discover_accepted_heads(given, frame, _options.survey_call, missed, answered);
   // What follows asks only those that answered: a peer cut off is neither a witness nor a replica.
   auto nodes = given;
   std::erase_if(nodes, [&](const Peer& peer) { return missed.contains(peer.id); });
@@ -1260,6 +1268,20 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
 Record Exchange::read_base() {
   if (_space->replica().committed().generation <= 1) return discover_or_form();
   return read_group(_context.nodes().active(), FrameType::control);
+}
+
+ComparedHead Exchange::read_by_majority() {
+  const auto& replica = _space->replica();
+  if (replica.committed().generation <= 1) (void)discover_or_form();
+  const auto active = _context.nodes().active();
+  HeadSurvey answered;
+  ComparedHead out{read_group(active, FrameType::control, {}, nullptr, &answered), 0, std::max<size_t>(active.size(), 1)};
+  // This node is judged as its peers are: a head of its own that was set aside is not in the one read.
+  for (const auto& [node, heads] : answered)
+    if (std::all_of(heads.begin(), heads.end(),
+                    [&](const HeadIdentity& head) { return head.generation <= 1 || replica.history_is_ancestor(head.hash, out.record.hash); }))
+      ++out.compared;
+  return out;
 }
 
 // ---- Adverts and notices ----------------------------------------------------

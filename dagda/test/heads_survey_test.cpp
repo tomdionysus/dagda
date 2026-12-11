@@ -15,8 +15,11 @@
 
 #include <chrono>
 #include <exception>
+#include <optional>
+#include <set>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include "dagda/context.h"
 #include "dagda/heads/exchange.h"
@@ -154,6 +157,78 @@ TEST(HeadsSurvey, MaintenanceSurveyingAPeerThatNeverAnswersHoldsNoCommitPastTheB
   const auto stopping = std::chrono::steady_clock::now();
   three.a.stop();
   EXPECT_LT(std::chrono::steady_clock::now() - stopping, contract_deadline);
+}
+
+// `node` fails every message of `types`.
+void refuses(ClusterNode& node, std::set<dannan::net::MessageType> types) {
+  node.interpose([types = std::move(types)](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                            const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (types.contains(type)) return dannan::net::Handled::failed(503, "refused", "refused by the test");
+    return std::nullopt;
+  });
+}
+
+// A read by majority says how many of the active nodes it was compared with, this one included: those that
+// answered with their heads, each in the history of the head read.
+TEST(HeadsSurvey, AReadByMajorityCountsTheNodesThatAnsweredWithTheirHeads) {
+  Three three;
+  ASSERT_TRUE(three.start());
+
+  const auto all = space_on(three.a).converged_by_majority();
+  EXPECT_EQ(all.compared, 3u);
+  EXPECT_EQ(all.active, 3u);
+  EXPECT_TRUE(all.by_majority());
+  EXPECT_EQ(all.view.hash, space_on(three.a).replica().committed().hash);
+
+  refuses(three.c, {numbers().get_heads});
+  const auto without_c = space_on(three.a).converged_by_majority();
+  EXPECT_EQ(without_c.compared, 2u);
+  EXPECT_EQ(without_c.active, 3u);
+  EXPECT_TRUE(without_c.by_majority());
+
+  refuses(three.b, {numbers().get_heads});
+  const auto alone = space_on(three.a).converged_by_majority();
+  EXPECT_EQ(alone.compared, 1u);
+  EXPECT_EQ(alone.active, 3u);
+  EXPECT_FALSE(alone.by_majority());
+  EXPECT_EQ(alone.view.hash, space_on(three.a).replica().committed().hash) << "short of a majority it is still this node's view";
+}
+
+// A peer that answers with a head this node cannot have is not one the read was compared with: what it has
+// confirmed is not in the view. Once the head can be had, the view holds it and the peer counts.
+TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerWhoseHeadCannotBeHad) {
+  Three three;
+  ASSERT_TRUE(three.start());
+  const std::set<dannan::net::MessageType> pushes{numbers().put_history_entry, numbers().put_commit, numbers().accept_commit};
+  refuses(three.a, pushes);
+  refuses(three.c, pushes);
+  refuses(three.b, {numbers().get_history_entry, numbers().has_history_entry, numbers().get_history_record});
+  write_key(three.b, "kept from the others");
+  const auto ahead = space_on(three.b).replica().committed();
+
+  const auto read = space_on(three.a).converged_by_majority();
+  EXPECT_EQ(read.active, 3u);
+  EXPECT_EQ(read.compared, 2u) << "b was counted, and its head is not in the view";
+  EXPECT_FALSE(space_on(three.a).replica().history_is_ancestor(ahead.hash, read.view.hash));
+
+  three.b.interpose({});
+  const auto whole = space_on(three.a).converged_by_majority();
+  EXPECT_EQ(whole.compared, 3u);
+  EXPECT_TRUE(space_on(three.a).replica().history_is_ancestor(ahead.hash, whole.view.hash));
+}
+
+// A peer that has not opened the space may have confirmed a commit before it restarted: that it is not open is no answer.
+TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerThatHasNotOpenedTheSpace) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  (void)cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  const auto read = space_on(a).converged_by_majority();
+  EXPECT_EQ(read.active, 2u);
+  EXPECT_EQ(read.compared, 1u);
+  EXPECT_FALSE(read.by_majority());
 }
 
 TEST(HeadsSurvey, ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers) {

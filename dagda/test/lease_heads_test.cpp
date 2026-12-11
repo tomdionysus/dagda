@@ -336,10 +336,26 @@ TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
       EXPECT_FALSE(b.api().leases().standing("test", "work", *since.lease).holds && a.api().leases().standing("test", "work", *again.lease).holds)
           << "two holders";
     }
+    // It could not compare its records with a majority, so it says so and writes nothing.
+    EXPECT_EQ(again.outcome, Acquisition::Outcome::failed) << lease::outcome_name(again.outcome);
+    EXPECT_NE(again.why.find("compared with 1 of 2 active nodes, and a claim needs 2"), std::string::npos) << again.why;
+    EXPECT_EQ(a.api().leases().read("test", "work"), let_go.lease) << "a refused claim changed the record";
 
     b.interpose({});
+    const auto after = a.api().leases().acquire("test", "work", deadline);
+    EXPECT_EQ(after.outcome, Acquisition::Outcome::held_elsewhere) << lease::outcome_name(after.outcome) << ": " << after.why;
     EXPECT_TRUE(reads(a, "test", "work", b.api().leases().read("test", "work"))) << "the two never agreed on the holder";
   }
+}
+
+// A node alone is its own majority: it compares its records with nobody's, and takes.
+TEST(LeaseHeads, ANodeAloneTakesALease) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  const auto taken = a.api().leases().acquire("test", "work", deadline);
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  EXPECT_EQ(taken.lease->epoch, 1u);
 }
 
 }  // namespace
