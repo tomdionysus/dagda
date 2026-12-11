@@ -15,9 +15,14 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <set>
+#include <span>
+#include <string>
 #include <vector>
 
 #include "dagda/ledger/owed_copies.h"
+#include "dagda/ledger/sealed_journal.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -170,6 +175,102 @@ TEST(LedgerOwedCopies, ACompactionKeepsTheControlDebts) {
   OwedCopies owed(path, key(), quiet());
   EXPECT_EQ(owed.size(), 0u);
   EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(70000), claim(70001, 4, 40)}));
+}
+
+// What 0.7.0 makes of a journal: its own replay, which knows the two DATA operations and refuses
+// every other frame, and the store with it. The journal under it has not changed since.
+std::vector<store::ObjectId> read_by_0_7_0(const std::filesystem::path& path) {
+  std::set<store::ObjectId> owed;
+  SealedJournal journal(path, key(), OwedCopies::aad, 256, quiet());
+  journal.replay(
+      [&](std::span<const uint8_t> frame) {
+        if (frame.size() != 33) throw SealedJournal::Refused("an owed-copies frame of " + std::to_string(frame.size()) + " bytes");
+        store::ObjectId id;
+        std::copy(frame.begin() + 1, frame.end(), id.bytes.begin());
+        if (frame[0] == 1)
+          owed.insert(id);
+        else if (frame[0] == 2)
+          owed.erase(id);
+        else
+          throw SealedJournal::Refused("an owed-copies operation " + std::to_string(frame[0]));
+      },
+      9216, "owed copies");
+  return {owed.begin(), owed.end()};
+}
+
+// The last CONTROL debt paid takes every CONTROL frame with it, so the version before them opens
+// the store again (Macha's finding, 2026-12-11).
+TEST(LedgerOwedCopies, TheLastControlDebtPaidLeavesAJournalAnOlderVersionReads) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  OwedCopies owed(path, key(), quiet());
+  ASSERT_TRUE(owed.owe(id(7)));
+  ASSERT_EQ(owed.owe_control({offer(1), claim(2, 9, 40)}), 2u);
+  ASSERT_TRUE(owed.paid_control(offer(1)));
+  EXPECT_THROW((void)read_by_0_7_0(path), SealedJournal::Refused) << "one is still owed";
+  ASSERT_TRUE(owed.paid_control(claim(2, 9, 40)));
+  EXPECT_EQ(read_by_0_7_0(path), std::vector<store::ObjectId>{id(7)});
+  ASSERT_TRUE(owed.paid(id(7)));
+  EXPECT_TRUE(read_by_0_7_0(path).empty());
+  // And with nothing else held.
+  ASSERT_EQ(owed.owe_control({offer(3)}), 1u);
+  ASSERT_TRUE(owed.paid_control(offer(3)));
+  EXPECT_TRUE(read_by_0_7_0(path).empty());
+  EXPECT_EQ(owed.frames(), 0u);
+}
+
+// Versions 0.8.0 to 0.8.4 left the frames of paid CONTROL debts. The next open takes them out. With
+// many DATA debts held this version leaves them too until then, so that a payment never rewrites a
+// long journal: that is how the case makes one.
+TEST(LedgerOwedCopies, AnOpenTakesOutThePaidControlFramesAnEarlierRunLeft) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  std::vector<store::ObjectId> held;
+  {
+    OwedCopies owed(path, key(), quiet());
+    for (uint32_t n = 0; n < 1100; ++n) {
+      ASSERT_TRUE(owed.owe(id(n)));
+      held.push_back(id(n));
+    }
+    ASSERT_EQ(owed.owe_control({offer(1)}), 1u);
+    ASSERT_TRUE(owed.paid_control(offer(1)));
+    EXPECT_EQ(owed.frames(), 1102u);
+  }
+  EXPECT_THROW((void)read_by_0_7_0(path), SealedJournal::Refused);
+  std::sort(held.begin(), held.end());
+  {
+    OwedCopies owed(path, key(), quiet());
+    EXPECT_EQ(owed.frames(), 1100u);
+    EXPECT_EQ(owed.owed(), held);
+  }
+  EXPECT_EQ(read_by_0_7_0(path), held);
+}
+
+// Debts that come and go one at a time leave nothing held when the journal is due its compaction:
+// it stays small on the disk, nothing warns, and an older version reads it.
+TEST(LedgerOwedCopies, AJournalWithNothingOwedDoesNotGrow) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  const auto sink = std::make_shared<test::RecordingSink>();
+  {
+    OwedCopies owed(path, key(), test::logger_into(sink));
+    uintmax_t largest = 0;
+    for (uint32_t n = 0; n < 3000; ++n) {
+      ASSERT_TRUE(owed.owe(id(n)));
+      // The journal at its fullest before the first compaction is the bound for ever after.
+      const auto size = std::filesystem::file_size(path);
+      if (n <= 512) largest = std::max(largest, size);
+      ASSERT_LE(size, largest) << "after " << n;
+      ASSERT_TRUE(owed.paid(id(n)));
+      ASSERT_LE(owed.frames(), 1026u) << "after " << n;
+    }
+    EXPECT_TRUE(read_by_0_7_0(path).empty());
+    ASSERT_TRUE(owed.owe(id(5000)));
+  }
+  EXPECT_FALSE(test::saw(*sink, "compaction failed"));
+  EXPECT_EQ(read_by_0_7_0(path), std::vector<store::ObjectId>{id(5000)});
+  OwedCopies owed(path, key(), quiet());
+  EXPECT_EQ(owed.owed(), std::vector<store::ObjectId>{id(5000)});
 }
 
 TEST(LedgerOwedCopies, RefusesToRunWithoutAKey) { EXPECT_THROW(OwedCopies(std::filesystem::path("x"), nullptr, quiet()), std::invalid_argument); }

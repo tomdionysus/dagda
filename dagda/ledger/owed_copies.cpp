@@ -89,17 +89,19 @@ constexpr size_t compact_floor = 1024;
 
 }  // namespace
 
-OwedCopies::OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger)
-    : _path(std::move(path)), _key(std::move(key)), _logger(std::move(logger)) {
+OwedCopies::OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger, JournalRead read)
+    : _path(std::move(path)), _key(std::move(key)), _logger(std::move(logger)), _read(std::move(read)) {
   if (!_key) throw std::invalid_argument("the owed-copies record needs the node-local key");
   Lock lock(_mutex);
   // A compaction that crashed before its rename left a file nobody reads.
   std::error_code ignored;
   std::filesystem::remove(_path.string() + ".next", ignored);
-  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger);
+  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger, _read);
   _frames = _journal->replay([this](std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex) { apply(frame); }, max_frame, "owed copies");
   if (!_owed.empty()) _logger.info("owed copies: " + std::to_string(_owed.size()) + " objects still owe copies");
   if (!_control.empty()) _logger.info("owed copies: " + std::to_string(_control.size()) + " CONTROL debts still owed");
+  // Whatever its length: it has just been read whole.
+  if (_control_frames && _control.empty()) compact();
 }
 
 void OwedCopies::apply(std::span<const uint8_t> frame) {
@@ -117,6 +119,7 @@ void OwedCopies::apply(std::span<const uint8_t> frame) {
   }
   if (op != op_owe_control && op != op_paid_control) throw SealedJournal::Refused("an owed-copies operation " + std::to_string(op));
   auto debt = parse_control(frame);
+  _control_frames = true;
   if (op == op_owe_control)
     _control.insert_or_assign(key_of(debt), std::move(debt));
   else
@@ -132,6 +135,7 @@ size_t OwedCopies::owe_control(const std::vector<ControlDebt>& debts) {
   for (const auto& debt : debts)
     if (!_control.contains(key_of(debt)) && seen.insert(key_of(debt)).second) fresh.push_back(&debt);
   if (fresh.empty()) return 0;
+  _control_frames = true;
   for (const auto* debt : fresh) {
     (void)_journal->append_unsynced(control_frame(op_owe_control, *debt));
     ++_frames;
@@ -148,7 +152,7 @@ bool OwedCopies::paid_control(const ControlDebt& debt) {
   _journal->append(control_frame(op_paid_control, debt));
   ++_frames;
   _control.erase(found);
-  if (_frames > compact_floor && _frames > 2 * held()) compact();
+  compact_if_due();
   return true;
 }
 
@@ -184,7 +188,7 @@ bool OwedCopies::paid(const store::ObjectId& id) {
   if (!_owed.contains(id)) return false;
   append(op_paid, id);
   _owed.erase(id);
-  if (_frames > compact_floor && _frames > 2 * held()) compact();
+  compact_if_due();
   return true;
 }
 
@@ -216,11 +220,27 @@ void OwedCopies::append(uint8_t op, const store::ObjectId& id) {
   ++_frames;
 }
 
+// A version before CONTROL debts refuses a journal with a frame of one, paid or not, so they go
+// with the last debt. Not while the DATA debts are many, or each such payment would rewrite them
+// all: then a later payment does it, or the next open.
+void OwedCopies::compact_if_due() {
+  const bool outgrown = _frames > compact_floor && _frames > 2 * held();
+  const bool only_paid_control = _control_frames && _control.empty() && held() <= compact_floor;
+  if (outgrown || only_paid_control) compact();
+}
+
 // What is held, written to a fresh file and renamed over the journal: a crash leaves the old
 // record or the new, never a mixture. A failure keeps the old journal, which is still right.
 void OwedCopies::compact() {
   const std::filesystem::path next = _path.string() + ".next";
   try {
+    if (held() == 0) {
+      // A journal makes its file at its first frame, so there would be none to rename.
+      _journal->reset();
+      _frames = 0;
+      _control_frames = false;
+      return;
+    }
     {
       std::error_code ignored;
       std::filesystem::remove(next, ignored);
@@ -238,11 +258,12 @@ void OwedCopies::compact() {
     std::filesystem::rename(next, _path);
     dannan::identity::durable_sync_directory(_path.parent_path());
     _frames = held();
+    _control_frames = !_control.empty();
   } catch (const std::exception& error) {
     _logger.warn("owed copies: compaction failed, the journal kept: " + std::string(error.what()));
   }
   // Replayed, so its appends follow the frames it holds.
-  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger);
+  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger, _read);
   _frames = _journal->replay([](std::span<const uint8_t>) {}, max_frame, "owed copies");
 }
 

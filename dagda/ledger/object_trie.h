@@ -165,7 +165,8 @@ class ObjectTrie {
 
   // Opens the trie in `dir`, creating it if empty. Throws DecodeError or
   // std::runtime_error if its published root cannot be read.
-  ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger);
+  ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger,
+             JournalRead read = read_journal_file);
   ~ObjectTrie();
   ObjectTrie(const ObjectTrie&) = delete;
   ObjectTrie& operator=(const ObjectTrie&) = delete;
@@ -275,6 +276,7 @@ class ObjectTrie {
   std::shared_ptr<const domain::StorageKey> _key;
   const Options _options;
   const dannan::status::ScopedLogger _logger;
+  const JournalRead _read;
   std::unique_ptr<SealedJournal> _journal;
   std::unique_ptr<SealedJournal> _nodes;
   uint64_t _generation = 0;
