@@ -449,11 +449,11 @@ bool Replica::leave_node_author(const NodeId& node) {
     // The first mutation reports it, and the heads are read meanwhile.
     return false;
   }
-  if (_author.id != node) {
+  if (_author.id != node && !_author.past.empty()) {
     _author_loaded = false;
     return false;
   }
-  rotate_author_locked("it was the node's own id, which its other spaces wrote under too");
+  rotate_author_locked("it was a node id, which the node's other spaces wrote under too");
   persist_author_locked();
   return true;
 }
@@ -469,6 +469,27 @@ std::vector<NodeId> Replica::author_ids(const NodeId& node, const HeadClock& hea
   std::vector<NodeId> ids{_author.id};
   ids.insert(ids.end(), _author.past.begin(), _author.past.end());
   return ids;
+}
+
+Replica::OwnAuthors Replica::own_authors() {
+  Lock lock(_mutex);
+  OwnAuthors out;
+  if (!_author_loaded) {
+    if (!std::filesystem::exists(_author_path)) return out;
+    try {
+      load_author_locked({}, {});
+    } catch (const std::exception&) {
+      return out;
+    }
+  }
+  if (_author.past.empty()) {
+    out.node = _author.id;
+    return out;
+  }
+  out.own.push_back(_author.id);
+  out.own.insert(out.own.end(), _author.past.begin(), std::prev(_author.past.end()));
+  out.node = _author.past.back();
+  return out;
 }
 
 void Replica::load_journal() {

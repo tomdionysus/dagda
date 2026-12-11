@@ -61,9 +61,10 @@ Space::Space(SpaceSpec spec, ReplicaOptions replica, SpaceServices services)
   if (!_services.read_nodes || !_services.commit_nodes) throw std::invalid_argument("a head space needs its node stores");
   _replica = std::make_unique<Replica>(std::move(replica));
   if (_replica->leave_node_author(_services.self))
-    _logger.warn("head space " + name() +
-                 " wrote under this node's own id until now, as 0.5.0 and earlier had every space do; it has an author of its own from here on. Objects it "
-                 "claimed before stay claimed, as no space can tell those claims from another's");
+    _logger.warn(
+        "head space " + name() +
+        " wrote under a node id of this node's until now, as 0.5.0 and earlier had every space do; it has an author of its own from here on. Objects it "
+        "claimed before stay claimed, as no space can tell those claims from another's");
   if (_services.seed) _services.seed->remember(_services.space, _replica->committed());
 }
 
