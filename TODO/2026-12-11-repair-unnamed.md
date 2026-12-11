@@ -1,6 +1,6 @@
 # Repair of what nothing names (0.8.6): the design, and what its survey costs
 
-A draft, not yet sent whole. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
+Sent to the coordinator, waiting for its yes; CONTROL's share of the link (point 6) was settled after. No code of the fix. The survey's cost is measured (below) and the coordinator has it (2026-12-11).
 
 **Red on 0.8.5's code** (`feature/repair-unnamed` 883aeca6, saturn, arm64, Clang Release, 07:33Z; three nodes, three copies, no provider, no register space, one node replaced, 90 s of passes
 on every node). `StoreRepair.AReplacedNodeGetsBackWhatNothingNames`: its whole store replaced, 4 of 4 DATA and 4 of 4 CONTROL stay missing; its DATA disk alone, the 2 nobody claimed stay
@@ -79,7 +79,18 @@ difference. An older node refuses the name, so it counts as not answering for CO
    data, and no more than the pushes in flight. To choose: accept and document it, or let `put_object` carry the dots (a change of wire form). Accepting it is recommended for 0.8.6.
 6. **CONTROL: everything held counts unless an owner is registered.** With no owner there is no CONTROL epoch (`ledger/union_reachability.cpp:135`), so `control_gc_step` removes nothing,
    claimed or not, with register spaces open too. So no claim has to go with it. With an owner: what is named. Its place is every node, as `Context::Control::offer` has it.
-   *Open:* how its bytes share the link's credit.
+   **Its share of the link: the same bank, the same window, the same queue** (by reading, release/0.8.5). A push is charged the bytes it sends, not an extent (`push_some`,
+   distributed_store.cpp), so small nodes cost what they weigh and no second bank is needed. The queue's order stands: fewest copies first, and CONTROL before DATA at the same number,
+   since DATA cannot be found without its tree. CONTROL short only of "every node", with more copies than DATA that is short, waits behind that DATA. What differs from DATA:
+   - *One sender.* DATA's offer keeps two holders from sending one copy (`OfferBook`); CONTROL has only the presence question, and every node holds CONTROL, so each of the others
+     would send a replaced node the whole of it. So only the first holder in the object's ranked order sends, among the peers whose survey answered. A peer that refused the question
+     (an older one) is no holder here and is sent nothing. A first holder whose copy turns out unreadable loses it, its trie changes, and the next survey names the next holder.
+   - *A bound on messages as well as bytes.* A 256 MiB window of 4 KiB nodes is 65,536 messages on a lane shared with health and commits. The bound is the one `offer_control_on` has:
+     a quarter of what one connection holds.
+   - *No new message.* `put_control_object` as it is; only the trie's second name is new on the wire.
+   **Found beside it: the claim walk charges an extent for each CONTROL node it brings back** (`Repair::Restorer::restore`, repair.cpp:31-38), 16 MiB of credit for a few KiB. At
+   32 MiB/s (the rate until one is measured) that is two nodes a second, whatever their size. It loses nothing, and a converging head fetches its tree by another way. To mend with this
+   item: charge what came. Test first: a node with 64 claimed CONTROL nodes missing and credit for one extent brings back more than one in a turn.
 
 ## To measure, on a Pi
 
