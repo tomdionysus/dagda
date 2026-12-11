@@ -20,12 +20,12 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    - **The mend is written and passes its 7 cases** (`feature/author-crash` 430d37c6, local; 7 files, 145 lines in and 32 out; saturn, Clang Release, 09:07Z, with the collector, heads, ledger, lease and register
      suites: 3 failures, no other). **Decision (2026-12-11, 08:50Z):** written before the reply, since both of the coordinator's conditions for product code were met (the fifth form red, both results sent) and four
      rules of five stand in either form. Nothing goes into `release/0.8.5` before its answer; it was told so.
-     **The 3 failures, all from the mend's own changes, to settle next:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimedUnderTheSameAuthor` and its `WithAnOwnerBehind...` twin look for the old
-     words of a warning the mend reworded (node_maintenance_test.cpp:590). `HeadsReplicaBytes.ASpaceCommitExtendsMachasStateWithTheNextDot` (heads_replica_bytes_test.cpp:671): Macha's own `author.meta` has no
-     `past` either, so a space moved from Macha takes a new author at its first commit, where the test asks that it go on with the old one. An empty `past` cannot tell 0.5.0's node id from Macha's author; taking
-     a new one keeps too much at worst. Decide between that and leaving such an author unless it is a known node id; a changed assertion is reported to the coordinator.
+     **The 3 failures settled (1224db02, not yet rerun), no product rule changed.** Two `NodeMaintenance` cases looked for the old words of a warning; words and test now agree. The third,
+     `HeadsReplicaBytes.ASpaceCommitExtendsMachasStateWithTheNextDot`, is now `...UnderAnAuthorOfItsOwn`: **decision (2026-12-11):** a space moved from Macha takes a new author at its first commit, once, since an empty
+     `past` is all that 0.5.0's node id and Macha's own author have in common and nothing on disk tells them apart; the cost is garbage kept, the other choice could release what is in use. A changed assertion: to the coordinator.
+     **Rule 3 is proven** (`mend-rule3-out`, saturn, 09:08Z): without it only `APeerGivenANewId...` fails, at the claims and the object; the other 6 pass.
      Rule 2 is `RegisterReachability::prove` with `RegisterMap::sole_author`: without them it is the fallback. Beyond the design: the writers the release's own walk reads are withheld too, at no extra read.
-     Next: the 3 failures; the run with rule 3 out (saturn since 09:07Z, `/root/collect/mend-rule3/`); the cost of an inventory on a large tree (`cost-after`, `cost-before`); all of it to the coordinator.
+     Next: the cost of an inventory on a large tree (`cost-after`, `cost-before`) and the suites again with Macha's fixtures (`/root/collect/mend-full/`), on saturn now; all of it to the coordinator.
    - **The tests are written** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). **Run without the mend** (saturn, Clang Release, 14b39ffb, 06:19Z): 6 of 7 red, at claims and objects; `ALivePeersGarbageGoesOnceItWritesAgain` green, as meant. Sent to the
      coordinator with the replaced-node-id addition; asked for a yes to rules 1, 3, 4, 5 at once if rule 2 must wait for Ilmarinen. With the
      mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
