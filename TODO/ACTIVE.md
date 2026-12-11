@@ -35,7 +35,11 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
    tree space only, the register space only), on `feature/author-crash` (local, `build/wt-crash`). It puts the state a crash leaves on the disk back (the old record, half
    a new one beside it); it cuts no power. Queued on venus (`build/crash-run.sh`, claim `collect`, results in `/root/collect/crash/`): green on the release's code, then
    red with the node ids not withheld (`crash-red-a`) and with authors listed elsewhere not withheld either (`crash-red-b`). Green, the tag stands on the gate; red on
-   the real code, no tag. Both answers went to the coordinator.
+   the real code, no tag. Both answers went to the coordinator and were accepted.
+   **The tag's conditions (the coordinator):** the gate whole on a3921e37; the crash case green; both red runs failing at the claims or the objects, not earlier. The crash
+   case goes into the tagged tree: a tag later than the gate's commit may differ in tests, notes and LLMS.yaml only, and it gets the list of files. The gate record says
+   that no process was killed and no power cut, that 494e3d1b never had a release build, so this gate is the first to prove the collector's and the shared author's mends
+   together, and names both suites with their counts, none skipped for want of the fixtures.
 2. Then: merge to main and develop (CHANGELOG.md conflicts), tag, push to both servers, the packages, stage, report. At the tag check the limits in the notes again
    (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
    At staging the coordinator wants: the path, sha256s for both architectures, the gate's counts with the 3 and the 2, and whether the step by hand after a restore is
