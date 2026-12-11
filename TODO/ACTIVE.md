@@ -117,8 +117,14 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
   **Open: the new 16 MiB, 3 MiB/s case FAILS on the fix: 8 copies of 9 after 160 s of repair's time (5 s of real time; the small-extent case passes).
-  Cause not known. Next: have the test say, on failure, which copy is missing and each node's gate and log, then run it on a Pi. To
-  look at first: a call or an admission that failed and waits on the real clock, against a node that went quiescent owing a copy.**
+  Cause not proved. Two suspects from the code (2026-12-11):
+  (1) ours: **a pass ends complete with objects still waiting on a retry** (`finish_repair_pass` looks only at `redo`, `pull_again` and the window; a pull
+  a peer promised to send, a deferred push and a failed pull go to `pull_retries`/`push_retries`), so `Repair::settle` goes quiescent and no pass looks at
+  them until an event or a list changes. `Repair` has no due time for them either. On a live node events come often, which would hide it.
+  (2) the test: those retries run on the store's clock (`DistributedStoreOptions`' time, real here), repair's credit on the stepped one; 160 steps took 5 s,
+  and a retry's delays are 1, 2, 4 s. Next: on failure print which copy is missing, each node's `repair().gates()`, `repair_diagnostics()` and
+  trace (`store.repair_trace`); give the store the same stepped clock; run on a Pi. If (1) stands: its own small test first (a promised pull whose
+  sender never sends, nothing else happening), then pending retries keep the pass from settling, or repair wakes when the first is due.**
 - **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on 0.8.4's branch; syntax by `bash ../syntax-collect.sh <file>`).
   Both faults need an object past the grace whose claim has not arrived. Settled design:
   - *Two standing heads, the cause.* `RegisterReachability`'s stamp covers every usable head's generation and hash (one helper for `generation()` and
