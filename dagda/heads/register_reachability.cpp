@@ -252,8 +252,6 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
       out.complete = false;
     }
   }
-  for (auto& [author, sequence] : out.clock)
-    if (found->elsewhere.contains(author)) sequence = 0;
   return out;
 }
 
