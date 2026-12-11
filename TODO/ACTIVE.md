@@ -44,6 +44,15 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   live peers' garbage for ever. Proposed: release a peer's author only once its number has been SEEN TO MOVE in this process, and never a known node's id: a gone node writes no more.
   Nothing stored. Open points are in the draft; it goes to the coordinator with the run's result, before code.
 
+- **DECIDED (the coordinator, 2026-12-11, about 04:45Z): if the fifth form is red on 0.8.5's code, the mend goes into 0.8.5 before its tag** (0.8.5 would bring the fault to Ilmarinen's live
+  cluster; 0.7.0 has not got it). No code before the red run. The rule is accepted with one change: a rise counts only if the commit behind it was WRITTEN after this process started, since a third
+  node that was away can bring the gone node's last commits late. To find: does a head, its payload or a register's version carry the writer's stamp, and what does a stamp far ahead of the wall do
+  to the rule? If none: propose what closes it, or the fallback for 0.8.5: release this node's own authors only, every peer's kept until 0.8.6, with the garbage that costs at Lugh, Manannan and
+  Ilmarinen in figures. "Keeping too much is acceptable for one release; releasing too much is not."
+  - Tests with it, each red without: both variants of the fifth form; a third node bringing the gone node's last commits late; this node away over 30 days; a live peer's garbage still released
+    after it writes again. Withhold each `version.node` the inventory reads.
+  - Then say which gate stages it touches; expected: check, release suite, sanitizers over the collector and heads suites; not the journal and repair runs. The coordinator asks Manannan about its store.
+
 **Second finding, RUN (venus, 0.8.5's code, 2fbf7ce7, 04:26Z):** the restored-node cases. `...IsNotTakenForOneItsPeersHold` failed as designed. The author-chain-broken case passed: the
   remedy works on 0.8.5's code. **But `...UnderTheSameNumberIsMerged`, expected to pass, failed too, and worse:** with as many commits after the restore as after the backup, the nodes
   settle on one head that has NEITHER the commit made before the loss NOR the one made after it, on both nodes. Likely cause, not proved: the clocks are equal, so each head's clock covers
