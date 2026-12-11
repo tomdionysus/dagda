@@ -296,7 +296,13 @@ Dagda objects named by a small record: nothing tells the collector that an accep
 not to build on it until that is designed and tested. Owed to the coordinator after this release and before 0.9.0
 resumes: one page on how a committed record names its pieces so the collector keeps them (pieces never committed, and
 for how long; a record replaced or deleted under a reader; a replica with the record and not its pieces; API only or a
-format change). Mimir marks and sweeps nothing. Then: check that its crash and fault cases can fail. Then the same bench for keeps a second, one space and eight, beside
+format change). Mimir marks and sweeps nothing. **Running since 10:33Z on saturn:**
+`build/agree-broken.py` (there `/root/collect/agree-broken.py`, results `/root/collect/agree-broken/steps.log`, claim `agree`) takes 31 entries in turn, the first with nothing changed and 30 with one
+crash or fault rule out, and runs the 21 tests each time; "NOTHING FAILS" means a test is missing. **One gap is known from reading:** the design says a full disk refuses the
+keep and nothing else, and no test fills the disk, so `recover_room`, `abandon` and `begin`'s second `mark_batch` are unproven. Next: a test on Dannan's `sim::Disk(random, capacity)`
+(every write past the capacity answers ENOSPC; a truncate frees; `Rig` must take the capacity), at each capacity in turn: a refused keep leaves the store ready, nothing
+of it is seen, what was kept before is there after a crash and an open, and a smaller keep or one after an erasure is still taken; then a test for each other entry that nothing fails.
+Then the same bench for keeps a second, one space and eight, beside
 the device's own sync rate (its directory on the disk to measure, nothing else running there), to Dannan, Kvasir and Ath
 (Kvasir asks that no shared log be built before the figures). The changelog entry is written. Squash the WIP commits
 before the merge.
