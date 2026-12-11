@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 15:05Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 15:20Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -50,12 +50,12 @@ the coordinator gets that list.
      **Public calls, decided (14:55Z):** the watch sits in `OwnFiles`, told under its lock after the mark is kept, posted in order; `Heads::restored(space)`, `Heads::clear_restored`, `Heads::watch_restored`/`unwatch_restored`, and the
      same read and clear for the state directory on `Context`; four answers in an enum, `cannot_tell` as zero; contract version 9, since a fifth answer may only come with a new one; the peers compared are those whose
      every head `Exchange::settle_heads` took, since the open; status `dagda.restored.marks` and `dagda.heads.<space>.restored_marks`. The SONAME is the whole version, so `NodeOptions`' new member breaks no host.
-     The event and these calls are written (543b32f3), their tests and restore.md too (5fe65a5f); WIP, syntax checked, nothing run. Next: C's case of a majority commit by a restored node, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
+     The event and these calls are written (543b32f3), their tests and restore.md too (5fe65a5f), C's case of a majority commit by a restored node, and the changelog, lease guide and status list (8a51b71c, with 0.8.5's final text merged in). WIP, nothing built or run. Next: clang-format, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
      **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
-     `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
-     on a Pi, with B's; the rest of C; D.
+     `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Left for all four parts:** each case
+     seen red with its rule taken out, then green, on a Pi.
      **Part B is written** (`feature/restore-guard`; WIP, syntax checked, nothing run): `Replica::accept_own_commit`, `has_left`, `leave_author_of`, and `Space::commit_path`, which makes a commit again under a new author. Acts only
-     where an identity reader is handed in. Cases: three in `heads_replica_test.cpp`, two in `heads_space_test.cpp`. **Left of B:** the event on the caller's executor with its case, which goes with D's public calls.
+     where an identity reader is handed in. Cases: three in `heads_replica_test.cpp`, two in `heads_space_test.cpp`.
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
      a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
