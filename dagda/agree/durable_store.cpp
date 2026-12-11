@@ -1139,6 +1139,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       _next = replay.expected;
     }
     _synced = _next - 1;
+    // So did one that died between the marker's rename and its sync leave the name read above.
+    _files.sync_directory(_directory).or_throw();
     for (const auto index : leftover) _files.remove(_directory / segment_name(index)).or_throw();
     if (!leftover.empty()) _files.sync_directory(_directory).or_throw();
     if (lost) rewrite(marker ? marker->head : 0);
