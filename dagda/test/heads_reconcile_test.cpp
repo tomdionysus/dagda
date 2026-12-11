@@ -479,27 +479,47 @@ struct Restored {
 
 class ARestoredNode : public testing::TestWithParam<Restored> {};
 
-// Its commits take numbers its peers have already seen from it. Nothing either side was told
-// stands may go, whichever made the more.
-TEST_P(ARestoredNode, LosesNothingEitherSideAcknowledged) {
-  const auto [lost, since, marked] = GetParam();
+// The space the case runs over: how it is opened after each start, written and read.
+struct RestoredSpace {
+  std::string name;
+  ClusterNodeOptions options;
+  std::function<bool(ClusterNode&)> open;
+  std::function<bool(ClusterNode&, const std::string&)> put;
+  std::function<bool(ClusterNode&, const std::string&)> has;
+};
+
+void loses_nothing_either_side_acknowledged(const Restored& with, const RestoredSpace& over) {
+  const auto [lost, since, marked] = with;
+  const auto one_head = [&](ClusterNode& a, ClusterNode& b) {
+    return wait_until(
+        [&] {
+          const auto mine = replica_on(a, over.name).accepted_heads();
+          const auto theirs = replica_on(b, over.name).accepted_heads();
+          return mine.size() == 1 && theirs.size() == 1 && mine.front().hash == theirs.front().hash;
+        },
+        30s);
+  };
+  const auto has_soon = [&](ClusterNode& node, const std::string& key) { return wait_until([&] { return over.has(node, key); }, 3s); };
   Cluster cluster;
-  auto& a = cluster.add("a", live(2));
-  auto& b = cluster.add("b", live(2));
+  auto& a = cluster.add("a", over.options);
+  auto& b = cluster.add("b", over.options);
   cluster.start_all();
   ASSERT_TRUE(peers_up(a, b));
-  ASSERT_TRUE(writes(a, "before"));
-  ASSERT_TRUE(one_shared_head(a, b));
-  const auto id = a.api().heads().id_of(space_name);
+  ASSERT_TRUE(over.open(a));
+  ASSERT_TRUE(over.open(b));
+  ASSERT_TRUE(over.put(a, "before"));
+  ASSERT_TRUE(one_head(a, b));
+  const auto id = a.api().heads().id_of(over.name);
 
   a.stop();
   dannan::test::TempDir saved;
   std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
   a.start();
   ASSERT_TRUE(peers_up(a, b));
-  for (size_t i = 0; i < lost; ++i) ASSERT_TRUE(writes(a, "lost/" + std::to_string(i)));
-  ASSERT_TRUE(one_shared_head(a, b));
-  ASSERT_TRUE(sees(b, "lost/" + std::to_string(lost - 1)));
+  ASSERT_TRUE(over.open(a));
+  for (size_t i = 0; i < lost; ++i) ASSERT_TRUE(over.put(a, "lost/" + std::to_string(i)));
+  ASSERT_TRUE(one_head(a, b));
+  ASSERT_TRUE(has_soon(b, "lost/" + std::to_string(lost - 1)));
   a.stop();
   b.stop();
 
@@ -507,20 +527,51 @@ TEST_P(ARestoredNode, LosesNothingEitherSideAcknowledged) {
   std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
   if (marked) std::ofstream(heads::space_directory(a.state(), id) / "author-chain-broken").flush();
   a.start();
-  ASSERT_FALSE(holds(a, "lost/0"));
+  ASSERT_TRUE(over.open(a));
+  ASSERT_FALSE(over.has(a, "lost/0"));
   // Answered: the host was told each of these stands.
-  for (size_t i = 0; i < since; ++i) ASSERT_TRUE(writes(a, "since/" + std::to_string(i)));
-  ASSERT_TRUE(holds(a, "since/" + std::to_string(since - 1)));
+  for (size_t i = 0; i < since; ++i) ASSERT_TRUE(over.put(a, "since/" + std::to_string(i)));
+  ASSERT_TRUE(over.has(a, "since/" + std::to_string(since - 1)));
 
   b.start();
   ASSERT_TRUE(peers_up(a, b));
-  ASSERT_TRUE(one_shared_head(a, b));
+  ASSERT_TRUE(over.open(b));
+  ASSERT_TRUE(one_head(a, b));
   for (auto* node : {&a, &b}) {
-    EXPECT_TRUE(sees(*node, "before")) << node->name();
+    EXPECT_TRUE(has_soon(*node, "before")) << node->name();
     for (size_t i = 0; i < lost; ++i)
-      EXPECT_TRUE(sees(*node, "lost/" + std::to_string(i), 3s)) << node->name() << " lost what was written before the restore: " << i;
-    for (size_t i = 0; i < since; ++i) EXPECT_TRUE(sees(*node, "since/" + std::to_string(i), 3s)) << node->name() << " lost what was written after it: " << i;
+      EXPECT_TRUE(has_soon(*node, "lost/" + std::to_string(i))) << node->name() << " lost what was written before the restore: " << i;
+    for (size_t i = 0; i < since; ++i) EXPECT_TRUE(has_soon(*node, "since/" + std::to_string(i))) << node->name() << " lost what was written after it: " << i;
   }
+}
+
+// Its commits take numbers its peers have already seen from it. Nothing either side was told
+// stands may go, whichever made the more. A space whose merge reads an entry one head lacks, and
+// its clock covers, as an erase: Macha's.
+TEST_P(ARestoredNode, LosesNothingOfATreeWhoseMergeGoesByTheClock) {
+  loses_nothing_either_side_acknowledged(
+      GetParam(), {space_name, live(2), [](ClusterNode&) { return true; }, [](ClusterNode& node, const std::string& key) { return writes(node, key); }, holds});
+}
+
+// The same over registers, whose merge keeps an entry only one head has.
+TEST_P(ARestoredNode, LosesNothingOfARegisterSpace) {
+  const std::string name = "test/restored-registers";
+  ClusterNodeOptions options;
+  options.maintenance.automatic = true;
+  options.maintenance.interval = 25ms;
+  options.maintenance.gc_interval = 1h;
+  const auto open = [=](ClusterNode& node) { return node.api().registers().open(name, Context::Registers::defaults(), 10s).opened; };
+  const auto put = [=](ClusterNode& node, const std::string& key) {
+    const auto evidence = node.api().registers().commit(node.api().heads().id_of(name), {heads::RegisterOp::put(key, store::Bytes{1}, {})}, 10s);
+    return evidence.mutation.finished;
+  };
+  const auto has = [=](ClusterNode& node, const std::string& key) {
+    const auto id = node.api().heads().id_of(name);
+    if (!node.api().heads().read(id, HeadRead::converged, 10s).finished) return false;
+    const auto read = node.api().registers().get(id, key, 10s);
+    return read.finished && read.value;
+  };
+  loses_nothing_either_side_acknowledged(GetParam(), {name, options, open, put, has});
 }
 
 std::string restored_name(const testing::TestParamInfo<Restored>& with) {
