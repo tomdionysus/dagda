@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 01:10Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 01:40Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -33,6 +33,16 @@ amd64 files stay where they are; the coordinator keeps them out of the signing.
 5. DurableStore with `feature/clock-growth`, its own release on Dannan 0.14.x (Mimir's live nodes hold every key in memory and
    Dannan 0.15.0 restarts all three at once). Ath's lone-node read ships with it, or alone if it is held up.
 6. Lease records, head clock and author rule, in one change of stored form; Manannan's pair; 0.9.0.
+
+**Asked by the coordinator for 0.8.5's notes (2026-12-11, from Macha's install): a claims journal with a frame that opens and cannot
+be read.** From 0.7.x such a frame refuses the open; 0.5.0 cut the journal there, dropped the claims after it and said so in its log
+(`retention journal recovered`). By reading, no test: 0.5.0 writes no such frame, in ordinary use or at a crash, and each of its
+starts cut at any older one, so a store whose last start was 0.5.0's holds none. The check without a copy or a key is that log line.
+`dagda-migrate --write-manifest` reads a stopped store without writing and reports a frame that does not decrypt, not one that
+decrypts and cannot be read. Left: the answer sent, the notes in `release/0.8.5` brought into line, the limits checked again at the tag.
+**The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1) is designed and not
+written; its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`.
+**Hosted CI is green** on main (run 48677444745) and develop (48677478037), and so is `deb` (48677561229), 2026-12-11.
 
 **For the maintainer, at 0.8.5's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
 per commit; range erase as a general feature.
