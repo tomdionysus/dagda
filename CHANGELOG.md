@@ -85,12 +85,15 @@ Known faults, not fixed here:
   it has made more commits since than it had made after the copy. So do not start a node from an older copy without this step.
   Before it first starts, put an
   empty file `author-chain-broken` in each directory under `heads/` of its state directory (`docs/guide/restore.md`).
-  Tests on this version's code show both losses, and none with the file there; on 0.7.0 and 0.8.2 fewer cases were run, with the same result, and other versions are not tried. A node that was only stopped or
-  switched off is not affected. The fix is planned for 0.8.6.
+  Tests on this version's code show both losses, and none with the file there; on 0.5.0, 0.7.0 and 0.8.2 fewer cases were run,
+  with the same result, and other versions are not tried. A node that was only stopped or switched off is not affected. The fix is planned for 0.8.6.
 - **Repair sends peers nothing that no inventory names.** On a host with no `ReachabilityProvider` registered that is
   everything but the DATA its open register spaces name. Such an object has the copies its write made, the second copy
   sent after it, the copies owed for it, retried every `owed_retry`, and whatever the host refills itself. A node still
   fetches back an object it has claimed and lost. Planned for 0.8.6.
+- **A copy repair made is not collected on a host with no `ReachabilityProvider`.** Where a register names DATA and repair
+  puts a copy on a node that lacked it, that copy carries no claim. When the register moves on, the other nodes free theirs
+  after the grace and that one stays. It takes space; nothing is lost. Planned for 0.8.6.
 - **Repair does not make lost CONTROL copies again.** Its survey covers DATA. A CONTROL object reaches a node when it is
   written, by the copies its writer owes, when the node reads it, or by its claim. A node whose disk was replaced can
   go on lacking a host's own CONTROL object that nothing there reads.

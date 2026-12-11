@@ -29,8 +29,9 @@ directory. At its first commit in that space the node takes a new author id and 
 one, and removes the file. Its earlier commits are still known as its own.
 
 Tests with two nodes restore an older copy, and show each of these losses without the file and none with
-it: on 0.8.5's code for the three counts, in a register space and in a space of the host's own; on 0.7.0
-and 0.8.2 with the file for the first count only, in a space of the host's own. Other versions are not tried.
+it: on 0.8.5's code for the three counts, in a register space and in a space of the host's own; on 0.5.0,
+0.7.0 and 0.8.2 for the first two counts, with the file for the first only, in a space of the host's own. Other versions
+are not tried.
 
 The host's own counters go back with the backup too: a number the host gives out per node, such as an inode
 number, may already have been used by the node before it was restored, and a new author does not change that.
