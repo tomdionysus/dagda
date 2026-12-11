@@ -27,7 +27,8 @@ A register commit's delta, as history keeps it, holds two things (`heads/registe
 raises, and in every register it writes the id of the NODE that wrote it (`version.node`, never the dot's author). When the two
 differ, the author is a space's own. When they are equal, the space wrote under the node's id, as 0.5.0 did.
 
-1. This node's own authors from `author.meta` are released as today, its node id never.
+1. This node's own authors are read from `author.meta`: the current one if its `past` list is not empty, and the past ones but the
+   LAST, which is always a node's id, an older one of this node's included (0.5.0's `replica.cpp:383-395`, 0.8.5's `:384-395`).
 2. A peer's author is released only once a commit in a register space's history proves it: one parent, one author raised, at
    least one register written, every one by a node other than that author. A merge, a whole payload or an empty commit proves
    nothing.
@@ -47,7 +48,8 @@ seal root, not from the id (`../dannan/dannan/identity/key_custody.cpp:264`), so
 OLD id as author and writes its NEW id as the writer: a false proof. `leave_node_author` compares with the current id only.
 Proposed: it also leaves an author whose `past` list is empty, since every author made at random keeps the id it replaced there
 (`heads/replica.cpp:390-391`, `:410`). That closes it for a node on 0.8.5; for a peer still on an older version rule 3 covers it
-while one register or delta of its earlier life is read here. To check in 0.5.0: that `past` was empty there for the node's id.
+while one register or delta of its earlier life is read here. Checked in 0.5.0: its record for the node's
+id has an empty `past`, and every author made at random has the replaced id in it.
 
 ## Read, and to settle
 
