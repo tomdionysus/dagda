@@ -161,6 +161,11 @@ struct Rig {
     file->write_at(offset, std::span<const uint8_t>(&byte, 1)).or_throw();
     file->sync().or_throw();
   }
+  // Both copies of the note, so that only the log and the marker say what was synced.
+  void tear_note() {
+    for (const uint64_t at : {20, 4096 + 20})
+      if (at < disk.stat(root / "note").or_throw().size) damage(root / "note", at);
+  }
   std::vector<dannan::storage::Path> segments() {
     std::vector<dannan::storage::Path> out;
     for (const auto& entry : disk.list(root).or_throw())
@@ -331,30 +336,35 @@ TEST(AgreeDurableStore, ASpaceNobodyCalledFreshWaitsToCatchUp) {
   EXPECT_EQ(rig.state("a").value, Bytes{1});
 }
 
+// Said by the note, and without it by the frames after the damage.
 TEST(AgreeDurableStore, DamageBeforeASyncedKeepIsLostStateAndWhatIsLeftIsKept) {
-  Rig rig;
-  rig.options.segment_bytes = 1 << 20;
-  rig.open();
-  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
-  const auto at = rig.store->figures().file_bytes;
-  ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
-  ASSERT_TRUE(rig.keep(0, held_of(1, {{"c", whole(4, {3})}})).kept);
-  rig.store.reset();
-  rig.run();
-  rig.damage(rig.segments().at(0), at + 50);
-  rig.open();
-  EXPECT_FALSE(rig.store->ready()) << "an acknowledged vote is gone";
-  EXPECT_EQ(rig.state("a").value, Bytes{1});
-  EXPECT_EQ(rig.state("b"), AcceptorState{});
-  EXPECT_EQ(rig.state("c").value, Bytes{3});
-  // Rewritten whole: once caught up, the old damage is not found again.
-  rig.open();
-  EXPECT_FALSE(rig.store->ready());
-  rig.store->caught_up();
-  rig.run();
-  rig.open();
-  EXPECT_TRUE(rig.store->ready());
-  EXPECT_EQ(rig.state("c").value, Bytes{3});
+  for (const bool noted : {true, false}) {
+    SCOPED_TRACE(noted ? "noted" : "the note torn");
+    Rig rig;
+    rig.options.segment_bytes = 1 << 20;
+    rig.open();
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+    const auto at = rig.store->figures().file_bytes;
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"c", whole(4, {3})}})).kept);
+    rig.store.reset();
+    rig.run();
+    rig.damage(rig.segments().at(0), at + 50);
+    if (!noted) rig.tear_note();
+    rig.open();
+    EXPECT_FALSE(rig.store->ready()) << "an acknowledged vote is gone";
+    EXPECT_EQ(rig.state("a").value, Bytes{1});
+    EXPECT_EQ(rig.state("b"), AcceptorState{});
+    EXPECT_EQ(rig.state("c").value, Bytes{3});
+    // Rewritten whole: once caught up, the old damage is not found again.
+    rig.open();
+    EXPECT_FALSE(rig.store->ready());
+    rig.store->caught_up();
+    rig.run();
+    rig.open();
+    EXPECT_TRUE(rig.store->ready());
+    EXPECT_EQ(rig.state("c").value, Bytes{3});
+  }
 }
 
 // Damage to the last keep reads as a write cut short by a crash; the note beside the log says it
@@ -437,6 +447,7 @@ TEST(AgreeDurableStore, AMissingSegmentIsLostState) {
     const auto files = rig.segments();
     ASSERT_GT(files.size(), 1u);
     rig.disk.remove(newest ? files.back() : files.front()).or_throw();
+    rig.tear_note();
     rig.disk.sync_directory(root).or_throw();
     rig.open();
     EXPECT_FALSE(rig.store->ready()) << (newest ? "newest" : "oldest");
@@ -495,6 +506,110 @@ TEST(AgreeDurableStore, AFailedSyncStopsItUntilItIsOpenedAgain) {
   EXPECT_TRUE(rig.store->ready());
   EXPECT_EQ(rig.state("a").value, Bytes{1});
   EXPECT_EQ(rig.state("c"), AcceptorState{});
+}
+
+// Not only a disk that fails every sync: one that fails once and then says all is well has still
+// dropped what it was given, or may have. Opened again in the same boot, what is read from the
+// cache is made durable before it is answered from.
+TEST(AgreeDurableStore, OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReadsIsDurable) {
+  int read_back = 0;
+  for (uint64_t seed = 1; seed <= 60; ++seed) {
+    SCOPED_TRACE(seed);
+    Rig rig(seed);
+    rig.open();
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+    rig.disk.fail_syncs_one_in(2);
+    uint64_t i = 0;
+    while (rig.keep(0, held_of(1, {{"n" + std::to_string(i), whole(i + 3, Bytes(700, 2))}})).kept) ASSERT_LT(++i, 100u);
+    rig.disk.fail_syncs_one_in(0);
+    EXPECT_FALSE(rig.store->ready());
+    EXPECT_TRUE(rig.store->figures().failed);
+    rig.open();
+    ASSERT_TRUE(rig.store->ready());
+    const auto before = rig.image(*rig.store);
+    if (before.slots.at(0).second.contains(name_of("n" + std::to_string(i)))) ++read_back;
+    rig.crash_and_open(false);
+    ASSERT_TRUE(rig.store->ready());
+    EXPECT_TRUE(rig.image(*rig.store) == before) << "answered from what was not durable";
+    EXPECT_EQ(rig.state("a").value, Bytes{1});
+    for (uint64_t k = 0; k < i; ++k) EXPECT_EQ(rig.state("n" + std::to_string(k)).value, Bytes(700, 2));
+  }
+  EXPECT_GT(read_back, 0) << "no refused keep was ever still in the cache";
+}
+
+// A disk may write the end of a batch and not its beginning. Never vouched for, all of it goes: a
+// frame left there would stand in the way of those that follow.
+TEST(AgreeDurableStore, ABatchWithAHoleInItIsCutWhole) {
+  Rig rig;
+  rig.options.segment_bytes = 1 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  const auto at = rig.store->figures().file_bytes;
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"pieces", whole(3, Bytes(1500, 2))}})).kept);
+  rig.store.reset();
+  rig.run();
+  rig.damage(rig.segments().at(0), at + 50);
+  rig.tear_note();
+  rig.open();
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("pieces"), AcceptorState{});
+  for (uint64_t i = 0; i < 3; ++i) {
+    const auto name = "n" + std::to_string(i);
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{name, whole(i + 4, {3})}})).kept);
+    rig.crash_and_open(false);
+    ASSERT_TRUE(rig.store->ready());
+    EXPECT_EQ(rig.state(name).value, Bytes{3});
+    EXPECT_EQ(rig.state("a").value, Bytes{1});
+  }
+}
+
+TEST(AgreeDurableStore, AFrameAfterOnesWrittenLaterIsLostState) {
+  Rig rig;
+  rig.options.segment_bytes = 1 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  Bytes first(static_cast<size_t>(rig.store->figures().file_bytes));
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+  rig.store.reset();
+  rig.run();
+  {
+    auto file = rig.disk.open(rig.segments().at(0), dannan::storage::OpenMode::writing()).or_throw();
+    ASSERT_EQ(file->read_at(0, first).or_throw(), first.size());
+    file->append(first).or_throw();
+    file->sync().or_throw();
+  }
+  rig.open();
+  EXPECT_FALSE(rig.store->ready());
+  EXPECT_EQ(rig.state("a").value, Bytes{1});
+  EXPECT_EQ(rig.state("b").value, Bytes{2});
+}
+
+// The marker alone put back from a backup: the segments after it are not its own.
+TEST(AgreeDurableStore, AnOlderMarkerIsLostState) {
+  Rig rig;
+  rig.open();
+  uint64_t i = 0;
+  const auto keep_until = [&](size_t files) {
+    while (rig.segments().size() < files) {
+      ASSERT_TRUE(rig.keep(0, held_of(1, {{"n" + std::to_string(i), whole(i + 2, Bytes(700, 1))}})).kept);
+      ASSERT_LT(++i, 50u);
+    }
+  };
+  keep_until(2);
+  Bytes older(static_cast<size_t>(rig.disk.stat(root / "state").or_throw().size));
+  ASSERT_EQ(rig.disk.open(root / "state", dannan::storage::OpenMode::reading()).or_throw()->read_at(0, older).or_throw(), older.size());
+  keep_until(3);
+  rig.store.reset();
+  rig.run();
+  {
+    auto file = rig.disk.open(root / "state", dannan::storage::OpenMode::writing()).or_throw();
+    file->truncate(0).or_throw();
+    file->write_at(0, older).or_throw();
+    file->sync().or_throw();
+  }
+  rig.open();
+  EXPECT_FALSE(rig.store->ready());
+  for (uint64_t k = 0; k < i; ++k) EXPECT_EQ(rig.state("n" + std::to_string(k)).value, Bytes(700, 1));
 }
 
 // The disk filled by somebody else to within `room` bytes, before a keep that rolls a segment, one
