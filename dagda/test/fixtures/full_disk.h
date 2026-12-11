@@ -40,4 +40,21 @@ class FullAt {
   void (*_before_signal)(int) = SIG_DFL;
 };
 
+// While this lives the process can open no file.
+class NoMoreFiles {
+ public:
+  NoMoreFiles() {
+    if (::getrlimit(RLIMIT_NOFILE, &_before) != 0) throw std::runtime_error("cannot read the open file limit");
+    auto limit = _before;
+    limit.rlim_cur = 0;
+    if (::setrlimit(RLIMIT_NOFILE, &limit) != 0) throw std::runtime_error("cannot set the open file limit");
+  }
+  ~NoMoreFiles() { (void)::setrlimit(RLIMIT_NOFILE, &_before); }
+  NoMoreFiles(const NoMoreFiles&) = delete;
+  NoMoreFiles& operator=(const NoMoreFiles&) = delete;
+
+ private:
+  rlimit _before{};
+};
+
 }  // namespace dagda::test

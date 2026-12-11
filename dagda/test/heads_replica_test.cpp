@@ -1656,6 +1656,34 @@ TEST(HeadsReplica, AStoredCommitIsNotAHeadUntilAcceptedAndHistoryGrowsByTheDelta
   EXPECT_EQ(test::neutral_head_from(reopened_again->current().payload).notes.get().at("item"), "456");
 }
 
+// The same, read back without a restart: an entry written after one the disk cut short is found where it is.
+TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullIsReadBackHere) {
+  ReplicaBed bed;
+  auto replica = bed.open("node", {}, true, 1024);
+  auto head = head_with({"item"}, {{author(1), 7}});
+  head.notes.set("padding", std::string(4000, 'x'));
+  commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+  head.notes.set("item", "2");
+  head.clock[author(1)] = 8;
+  const auto second = record_after(replica->current(), neutral_payload(head));
+  {
+    const test::FullAt full(bed.path("node") / "history.log", 10);
+    bool stored = false;
+    try {
+      stored = replica->store_commit(second);
+    } catch (const std::exception&) {
+    }
+    EXPECT_FALSE(stored);
+  }
+  commit_record(*replica, second);
+  head.notes.set("item", "3");
+  head.clock[author(1)] = 9;
+  commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+  const auto read = replica->materialized(second.hash);
+  ASSERT_NE(read, nullptr);
+  EXPECT_EQ(read->record.payload, second.payload);
+}
+
 // A history entry the disk had no room for leaves nothing before the next one: what is accepted once there is room
 // again is whole after a restart, and none of it is set aside as a damaged tail.
 TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullOutlivesARestart) {

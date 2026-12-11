@@ -292,5 +292,27 @@ TEST(LedgerOwedCopies, AJournalWithNothingOwedDoesNotGrow) {
 
 TEST(LedgerOwedCopies, RefusesToRunWithoutAKey) { EXPECT_THROW(OwedCopies(std::filesystem::path("x"), nullptr, quiet()), std::invalid_argument); }
 
+// Debts recorded together are owed together: where the disk has room for the first alone, none is, here or after a
+// restart, and the same call goes through once there is room.
+TEST(LedgerOwedCopies, DebtsTheDiskCutShortAreNoneOfThemOwed) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  const std::vector<ControlDebt> debts{offer(1), offer(2)};
+  {
+    OwedCopies owed(path, key(), quiet());
+    ASSERT_EQ(owed.owe_control({offer(9)}), 1u);
+    const auto one = std::filesystem::file_size(path);
+    {
+      const test::FullAt full(path, one + 10);
+      EXPECT_THROW(owed.owe_control(debts), std::runtime_error);
+    }
+    EXPECT_EQ(owed.control_size(), 1u);
+    EXPECT_EQ(owed.frames(), 1u);
+    EXPECT_EQ(OwedCopies(path, key(), quiet()).control_size(), 1u);
+    EXPECT_EQ(owed.owe_control(debts), 2u);
+  }
+  EXPECT_EQ(OwedCopies(path, key(), quiet()).control_size(), 3u);
+}
+
 }  // namespace
 }  // namespace dagda::ledger
