@@ -72,6 +72,9 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
     refuses (sealed_journal.cpp:156, from retention.cpp:301), and it reads every object; `--dry-run` may leave lock files.
   - **Owed to the coordinator at the tag:** its size; whether open's checks come apart from its writes with open unchanged; whether it can be built on 0.8.5's own
     code; a simpler way if there is one. Its preference: second in 0.8.6, after the restore guard, or a release of its own if small.
+- **Owed to the coordinator once 0.8.5 is tagged and staged, before the repin to Dannan 0.15.0:** a reading question on Dannan's hybrid clock,
+  `/Users/tom/devroot/lir-develop-cluster/build/hlc-question.md`: is a head, a lease or a tombstone ordered by a stamp? The other hosts store through Dagda, so
+  this answer matters most. Not read yet; nothing in 0.8.5 changes for it.
 - **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
