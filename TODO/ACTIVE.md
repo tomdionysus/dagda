@@ -27,6 +27,10 @@ closed: anything more goes to the coordinator as a finding first. The coordinato
 3. **Then 0.8.6. Both designs are accepted (about 11:20Z), in this order:**
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
+     **Started** (`feature/restore-guard`, local, `build/wt-guard`, on 6d13f0a6 with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
+     link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. Next in C: the peer's answer. The accept frame is a bare yes or no and does not say that a majority is
+     asked for (exchange.cpp:767-779), so the peer says no whenever the clocks alone decided; read first what the replicator does with that no, so that a true ancestor over a cut is not offered for ever.
+     For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Repair of what nothing names** (`2026-12-11-repair-unnamed.md`): the filter at the push, claims sent after the copy, CONTROL with one sender and the message bound. A copy left unclaimed when the holder stops between the two is
      accepted and documented; no wire change. The claim walk charges what came, not an extent. The returning-holder case is seen to fail once with the claims left off.
 
