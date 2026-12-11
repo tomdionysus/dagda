@@ -1,0 +1,71 @@
+# A restored node loses acknowledged writes: the guard for 0.8.6
+
+Draft, 2026-12-11, by reading of `release/0.8.5`. No code and no run yet. The red test comes first, then this goes to the coordinator before anything is
+built. The order and its conditions: `ACTIVE.md`, "Two findings".
+
+## What goes wrong
+
+A node numbers its commits per space: `author.meta` holds its author id and the last number reserved (heads/replica.cpp:399-441). A state directory put back
+from an older copy brings both back, so the node gives new commits numbers it has used before. Two things then go wrong:
+
+1. **Dagda drops a head.** Where history does not join two heads, `accepted_head_is_ancestor_locked` (912-936) decides by the clocks alone. The restored node
+   is at 11 again and its peers hold 13 from it: its new head is "behind" and goes. If it has passed them, at 15, their head goes, and with it whatever only
+   that head held: commits 11 to 13 of its earlier self. At equal numbers neither goes and the heads are merged.
+2. **A number names two commits.** A host's own merge may take a covered number as proof that a change was seen (Ath removes a file by it).
+
+## What cannot work
+
+- **Writing the node's commits again under a new author once a peer's head shows the fault.** The author's numbers are inside the host's values, its codec is
+  opaque to Dagda, and the function that made the mutation is gone after a restart. So the duplicate number has to be prevented, not repaired.
+- **A new author at each start.** Safe, but the clock grows by one entry per start under a hard limit of 65,536: the fault we are removing.
+- **Refusing commits until a peer is heard.** A node alone must be able to write.
+
+## The guard
+
+**A. The node sees by itself that its files are a copy, before its first commit.**
+A small file beside `author.meta` holds its own inode number and birth time, sealed under the node-local key. It is written to a temporary file, named by what
+that file's descriptor says, and renamed: neither value changes with the rename. It is never written again while the author stands. No tool sets a birth time,
+so a copy by cp, tar or rsync disagrees with what it holds.
+At the first reservation after an open, if the file is there and disagrees: a new author, as `author-chain-broken` does now, then the author record, then a new
+file, in that order. A crash between costs one author more and nothing else. If it is not there (a store from before 0.8.6): write it, keep the author.
+
+- Covers commits acknowledged before any peer's head is seen, and a number that has passed the old one: no number is used twice.
+- Grows the clock by one entry for each copy that is put back and written to, the same as the step by hand.
+- A false alarm (a state directory moved to another disk) costs one author and loses nothing.
+- **Does not see:** a snapshot of the whole file system or virtual machine put back, since inode and birth time come back with it; a backup taken before the
+  file existed; a file system that gives no birth time (the inode alone may be given out again, so there the node says at open that it cannot tell).
+
+**B. For what A does not see: a peer's head shows this node's author above what it ever reserved.** Nobody else writes under that id, so this is proof. The
+node takes a new author at once and tells the host. It comes late: commits made before it bear used numbers. If the node has already passed the old number, B
+sees nothing. The step by hand stays in `restore.md` for these cases.
+
+**C. Dagda stops dropping heads on a clock alone where history can answer.** The clocks stand in for history that was cut. So they may decide only if the walk
+back from the later head met a cut (an entry whose parent is not held) at or above the earlier head's generation. If the walk was whole down to that generation
+and did not meet the head, the head is not an ancestor, whatever the clocks say, and the two are merged. This keeps the register spaces' writes also where A
+does not see the copy, unless history was cut in between. It does not help a host that judges by number in its own merge.
+
+A is the cure for what a restore does in practice, C limits the rest, B tells the operator. The author design that follows DurableStore covers what is left.
+
+## What the coordinator asked
+
+- **Commits before any peer's head:** A. **The new number past the old one:** A; for a copy A does not see, C keeps both heads where history is whole.
+- **Evidence of a majority commit when the peer drops the head:** `accept_commit` returns true for a head it takes as an ancestor (1746-1754, 1797), so the peer
+  confirms what it has just dropped. With A there is no such commit; with C only over cut history. To settle: whether a confirming answer should say "covered".
+- **The sign to the host:** a durable mark per space, when it was made, the old author and the new, and how it was found (the copy, or a peer's head); read by a
+  call and shown in status and in one warning line. It stays until the host or the operator clears it. Meaning when found by A: no commit of this node is in
+  doubt. Found by B: commits made since the restore and before the mark bear numbers used before, and a host that judges by number may lose them.
+- **The earliest moment:** A at the open of the space, before the host can commit; the check belongs there and not at the first reservation, so that the host
+  can ask at start. B when the first peer's head arrives. "Have my peers' heads been seen?" is `caught_up` with `peers_compared` above 0; a lone node gets a
+  true answer with 0. Dagda refuses no commit meanwhile.
+- **The host's values:** Dagda writes no commit again, so they stay byte for byte as they were, wrong inode numbers included. The host's own counters are its
+  own to mend, with the sign as its cue.
+
+## To check before it goes out
+
+- The red test, and a case each for the number passed, for A, for B, and for C with whole and with cut history.
+- What tells a cut in the history index from its root, over both kinds of parent (`previous_known`, `merge_parents`), and the walk's cost on this path.
+- Birth time: seen on a Pi's ext4 (a `cp -p` gets a new one); still to see on xfs and btrfs, and in a container's volume; the call goes behind a port (Dannan's, if it will own it: ask).
+- A joiner, a seed recovery and `dagda-migrate`: each writes a state directory and must leave a true file or none.
+- `ExternalIdentity`: the host's own sequence goes back with the backup too, and the commit is then answered as covered (space.cpp:417-421) though it is new.
+- Whether anything else reuses numbers after a restore: the claims' clock and the collector's releases, owed copies, lease epochs.
+- The older `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken` expects the repeated number without the mark. It changes with A.
