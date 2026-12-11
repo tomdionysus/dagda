@@ -2,7 +2,7 @@
 
 `ACTIVE.md` is the plan: Resume here, the open items with their owner and wait, and the Decisions that still
 govern. `COMPLETED.md` is the record, newest first, with gate counts. The dated files are designs and audits;
-their state as of 2026-12-07:
+their state as of 2026-12-11:
 
 ## Live: being built or waiting to be
 
@@ -13,6 +13,9 @@ their state as of 2026-12-07:
 | `2026-12-07-retire-and-edge.md` | Retiring a node from canonical hosting | Designed with the maintainer; the contract shape goes to him before code |
 | `2026-12-01-lease-secret.md` | The lease-bound secret, for Manannan | Agreed; not built |
 | `2026-12-01-acceptor-store.md` | The durable AcceptorStore | Proposed; waits on Kvasir |
+| `2026-12-11-restored-node.md` | A restored node loses writes: the guard, first in 0.8.6 | Draft; red test not run; to the coordinator before code |
+| `2026-12-11-repair-unnamed.md` | Repair of what nothing names, 0.8.6 | Draft; the survey's cost to the coordinator before code |
+| `2026-12-11-journal-damage.md` | Damage in the middle of a journal, 0.8.6 | Draft; to the coordinator before code |
 
 ## Reference: still binding, read when the subject comes up
 
@@ -36,6 +39,7 @@ their state as of 2026-12-07:
 | `2026-11-15-side-by-side-harness.md` | The harness and its figures |
 | `2026-11-16-repair-redesign.md` | Repair stages 1 to 4 |
 | `2026-11-19-migrate-speed.md` | 0.3.1 |
+| `2026-12-10-convergence-thread.md` | 0.8.4 |
 | `2026-11-20-louhi-reads.md` | 0.5.0 to 0.6.0, all but the AcceptorStore |
 | `2026-11-20-register-map.md` | 0.5.0 |
 | `2026-11-23-head-backed-leases.md` | 0.5.0 |
