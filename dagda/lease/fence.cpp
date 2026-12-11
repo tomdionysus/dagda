@@ -52,29 +52,28 @@ FenceDecision EpochFence::admit(const std::string& name, uint64_t epoch) {
   Lock lock(_mutex);
   auto& entry = touch_locked(name);
   auto decision = decide(entry.highest, epoch);
-  if (epoch > entry.highest) entry.holder = NodeId{};
+  if (epoch > entry.highest) entry.grant = GrantId{};
   entry.highest = decision.highest;
   return decision;
 }
 
-FenceDecision EpochFence::admit(const std::string& name, uint64_t epoch, const NodeId& holder) {
+FenceDecision EpochFence::admit(const std::string& name, uint64_t epoch, const GrantId& grant) {
   Lock lock(_mutex);
   auto& entry = touch_locked(name);
   auto decision = decide(entry.highest, epoch);
   if (!decision.admitted) return decision;
-  if (epoch == entry.highest && entry.holder != NodeId{} && entry.holder != holder)
-    return {false, entry.highest, "epoch " + std::to_string(epoch) + " is another holder's, " + dannan::identity::to_string(entry.holder)};
+  if (epoch == entry.highest && entry.grant.author != NodeId{} && entry.grant != grant)
+    return {false, entry.highest, "epoch " + std::to_string(epoch) + " is another grant's, by author " + dannan::identity::to_string(entry.grant.author)};
   entry.highest = epoch;
-  entry.holder = holder;
+  entry.grant = grant;
   return decision;
 }
 
-void EpochFence::observe(const std::string& name, const Lease& lease) {
+void EpochFence::observe(const std::string& name, const Lease& lease, const GrantId& grant) {
   Lock lock(_mutex);
   auto& entry = touch_locked(name);
   if (lease.epoch < entry.highest) return;
-  // A release names no holder, and nobody acts at the epoch it ended at.
-  if (lease.epoch > entry.highest || entry.holder == NodeId{}) entry.holder = lease.holder;
+  if (lease.epoch > entry.highest || entry.grant.author == NodeId{}) entry.grant = grant;
   entry.highest = lease.epoch;
 }
 

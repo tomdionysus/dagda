@@ -15,6 +15,7 @@
 #include <atomic>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -25,6 +26,13 @@ namespace dagda::lease {
 namespace {
 
 using dagda::test::node_of;
+
+// A grant made by store `author` in the start tagged `tag`.
+GrantId grant_of(uint8_t author, uint8_t tag) {
+  GrantId grant{node_of(author), {}};
+  grant.tag.fill(tag);
+  return grant;
+}
 
 TEST(LeaseFence, ALowerEpochsActionIsRefused) {
   EpochFence fence;
@@ -90,48 +98,93 @@ TEST(LeaseFence, ThePureCheckAgainstARecord) {
 }
 
 // Two sides of a split may each grant a name at one epoch. A receiver both reach
-// admits the first holder it knows there and no other, whatever order they come in
-// and however often, and the second once it is granted past that epoch.
-TEST(LeaseFence, TwoHoldersAtOneEpochAreNeverBothAdmitted) {
-  for (const bool observed : {false, true}) {
-    SCOPED_TRACE(observed ? "first known by its record" : "first known by its action");
-    EpochFence fence;
-    if (observed) fence.observe("shard/1", Lease{node_of(1), 4, 100});
-    EXPECT_TRUE(fence.admit("shard/1", 4, node_of(1)).admitted);
-    const auto other = fence.admit("shard/1", 4, node_of(2));
-    EXPECT_FALSE(other.admitted);
-    EXPECT_EQ(other.highest, 4u);
-    EXPECT_NE(other.why.find("another holder"), std::string::npos) << other.why;
-    // A refusal changes nothing, and the fold's record of the other does not either.
-    fence.observe("shard/1", Lease{node_of(2), 4, 900});
-    EXPECT_FALSE(fence.admit("shard/1", 4, node_of(2)).admitted);
-    EXPECT_TRUE(fence.admit("shard/1", 4, node_of(1)).admitted);
-    // Granted past it, the second is the lease's and the first is stale.
-    EXPECT_TRUE(fence.admit("shard/1", 5, node_of(2)).admitted);
-    EXPECT_FALSE(fence.admit("shard/1", 4, node_of(1)).admitted);
-    EXPECT_FALSE(fence.admit("shard/1", 5, node_of(1)).admitted);
+// admits the first grant it knows there and no other, whatever order they come in
+// and however often, and the second once it is granted past that epoch. The two are
+// told apart by the store's author, and two copies of one store by the start's tag.
+TEST(LeaseFence, TwoGrantsAtOneEpochAreNeverBothAdmitted) {
+  struct Case {
+    const char* what;
+    GrantId first;
+    GrantId second;
+  };
+  for (const auto& [what, first, second] :
+       {Case{"two stores", grant_of(1, 7), grant_of(2, 7)}, Case{"two copies of one store", grant_of(1, 7), grant_of(1, 8)}}) {
+    for (const bool observed : {false, true}) {
+      SCOPED_TRACE(std::string(what) + (observed ? ", first known by its record" : ", first known by its action"));
+      EpochFence fence;
+      if (observed) fence.observe("shard/1", Lease{node_of(1), 4, 100}, first);
+      EXPECT_TRUE(fence.admit("shard/1", 4, first).admitted);
+      const auto other = fence.admit("shard/1", 4, second);
+      EXPECT_FALSE(other.admitted);
+      EXPECT_EQ(other.highest, 4u);
+      EXPECT_NE(other.why.find("another grant"), std::string::npos) << other.why;
+      // A refusal changes nothing, and the fold's record of the other does not either.
+      fence.observe("shard/1", Lease{node_of(2), 4, 900}, second);
+      EXPECT_FALSE(fence.admit("shard/1", 4, second).admitted);
+      EXPECT_TRUE(fence.admit("shard/1", 4, first).admitted);
+      // Granted past it, the second is the lease's and the first is stale.
+      EXPECT_TRUE(fence.admit("shard/1", 5, second).admitted);
+      EXPECT_FALSE(fence.admit("shard/1", 4, first).admitted);
+      EXPECT_FALSE(fence.admit("shard/1", 5, first).admitted);
+    }
   }
 }
 
-// What the check by epoch alone says it cannot do, and that it takes nothing from the other:
-// an epoch first known without its holder goes to the first holder that brings it.
-TEST(LeaseFence, AnEpochKnownWithoutItsHolderGoesToTheFirstThatBringsIt) {
+// A store emptied or put back from a copy may grant its own node an epoch it granted before. Both
+// leases name one holder, and only the grant tells them apart.
+TEST(LeaseFence, ANodeThatLostItsStoreIsNotTakenForItsOwnEarlierGrant) {
   EpochFence fence;
-  EXPECT_TRUE(fence.admit("sweep", 3).admitted);
-  EXPECT_TRUE(fence.admit("sweep", 3, node_of(2)).admitted);
-  EXPECT_FALSE(fence.admit("sweep", 3, node_of(1)).admitted);
-  EXPECT_TRUE(fence.admit("sweep", 3).admitted) << "by epoch alone, whoever brings it";
-  EXPECT_FALSE(fence.admit("sweep", 3, node_of(1)).admitted) << "and the holder known there stands";
+  const auto before = grant_of(1, 7);
+  const auto after = grant_of(3, 9);
+  fence.observe("sweep", Lease{node_of(1), 1, 100}, before);
+  fence.observe("sweep", Lease{node_of(1), 1, 900}, after);
+  EXPECT_TRUE(fence.admit("sweep", 1, before).admitted);
+  EXPECT_FALSE(fence.admit("sweep", 1, after).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 2, after).admitted);
+}
+
+// What the check by epoch alone says it cannot do, and that it takes nothing from the other:
+// an epoch first known without its grant goes to the first grant that brings it.
+TEST(LeaseFence, AnEpochKnownWithoutItsGrantGoesToTheFirstThatBringsIt) {
+  for (const bool observed : {false, true}) {
+    SCOPED_TRACE(observed ? "known by a record without its grant" : "known by an action without its grant");
+    EpochFence fence;
+    if (observed) fence.observe("sweep", Lease{node_of(1), 3, 100});
+    EXPECT_TRUE(fence.admit("sweep", 3).admitted);
+    EXPECT_TRUE(fence.admit("sweep", 3, grant_of(2, 7)).admitted);
+    EXPECT_FALSE(fence.admit("sweep", 3, grant_of(1, 7)).admitted);
+    EXPECT_TRUE(fence.admit("sweep", 3).admitted) << "by epoch alone, whoever brings it";
+    EXPECT_FALSE(fence.admit("sweep", 3, grant_of(1, 7)).admitted) << "and the grant known there stands";
+  }
+}
+
+// An action that brings a higher epoch without its grant forgets the grant known below it: that
+// one is refused by its epoch, and the new epoch goes to the first grant that brings it.
+TEST(LeaseFence, AHigherEpochWithoutItsGrantDoesNotKeepTheLowerOnes) {
+  EpochFence fence;
+  EXPECT_TRUE(fence.admit("sweep", 3, grant_of(1, 7)).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 4).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 4, grant_of(2, 7)).admitted);
+  EXPECT_FALSE(fence.admit("sweep", 4, grant_of(1, 7)).admitted);
+}
+
+// A grant that names no author is none: it never holds an epoch, and is refused one another holds.
+TEST(LeaseFence, AGrantThatNamesNoAuthorHoldsNoEpoch) {
+  EpochFence fence;
+  EXPECT_TRUE(fence.admit("sweep", 3, GrantId{}).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 3, grant_of(1, 7)).admitted);
+  EXPECT_FALSE(fence.admit("sweep", 3, GrantId{}).admitted);
+  EXPECT_FALSE(fence.admit("sweep", 2, GrantId{}).admitted);
 }
 
 // A release ends at the epoch after its lease's, so the holder that let go is refused by a
 // receiver that has the release, and the next holder, granted past it, is not.
 TEST(LeaseFence, AReleaseRefusesTheHolderThatLetGo) {
   EpochFence fence;
-  EXPECT_TRUE(fence.admit("sweep", 1, node_of(1)).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 1, grant_of(1, 7)).admitted);
   fence.observe("sweep", Lease{NodeId{}, 2, 100});
-  EXPECT_FALSE(fence.admit("sweep", 1, node_of(1)).admitted);
-  EXPECT_TRUE(fence.admit("sweep", 3, node_of(1)).admitted);
+  EXPECT_FALSE(fence.admit("sweep", 1, grant_of(1, 7)).admitted);
+  EXPECT_TRUE(fence.admit("sweep", 3, grant_of(1, 7)).admitted);
 }
 
 // Concurrent senders with mixed epochs: the floor only rises, it ends at the

@@ -135,7 +135,8 @@ Holding a lease is not enough on its own. A holder must:
 2. carry its epoch with everything it does under the lease;
 
 and whoever receives that action must refuse an epoch lower than the highest it knows for the
-lease. An equal epoch is the holder's own and is admitted. `lease::fence(known, epoch)` is that
+lease. An equal epoch is admitted: it is the holder's own, unless two sides of a split each granted
+the name at that epoch, which an epoch alone cannot tell. `lease::fence(known, epoch)` is that
 check against a lease record the receiver holds, and `lease::EpochFence` keeps the highest epoch
 per lease for a receiver that sees many (`admit`, and `observe` to raise the floor from a record it
 has merged). The standing check narrows the window; the receiver's check is what keeps a stale

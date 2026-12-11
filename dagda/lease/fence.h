@@ -14,6 +14,7 @@
 #include <optional>
 #include <string>
 
+#include "dagda/heads/clock.h"
 #include "dagda/lease/lease.h"
 #include "dannan/contract/thread_safety.h"
 
@@ -23,11 +24,24 @@
 // knows for that lease. Two holders can coexist for one absence window; the
 // fence is what keeps the stale one from acting.
 //
-// An epoch with its holder names one grant. An epoch alone does not: two nodes
-// that cannot reach each other may each be granted a name at the same one. So a
-// receiver is given the holder where it has it, and admits one holder at an
-// epoch. The checks by epoch alone admit an equal epoch whoever brings it.
+// An epoch with its GrantId names one grant. An epoch alone does not: two nodes
+// that cannot reach each other may each be granted a name at the same one. Nor
+// does an epoch with its holder: a node whose store was emptied or put back from
+// a copy may grant itself an epoch again. So a receiver is given the grant where
+// it has it, and admits one grant at an epoch. The checks by epoch alone admit
+// an equal epoch whoever brings it.
 namespace dagda::lease {
+
+/// Who made a grant, beside its epoch: the store that committed it and the start it was committed
+/// in. Both are drawn at random, so no two stores share one, nor two copies of one store.
+struct GrantId {
+  /// The author of the commit that granted the lease. Nil: not known.
+  NodeId author{};
+  /// The tag of the start it was committed in.
+  heads::StartTag tag{};
+  /// Field-wise equality.
+  bool operator==(const GrantId&) const = default;
+};
 
 /// A receiver's answer to an action, as evidence: admitted or not, the
 /// highest epoch the receiver knows for the lease, and why.
@@ -66,14 +80,15 @@ class EpochFence {
   /// Admits an action under `epoch` unless a higher one is known; an admitted
   /// epoch raises the floor.
   FenceDecision admit(const std::string& name, uint64_t epoch);
-  /// Admits an action of `holder` under `epoch` unless a higher one is known, or
-  /// the same one of another holder: the first holder known at an epoch, admitted
-  /// or observed, is the only one admitted at it. A lease whose holder is refused
+  /// Admits an action under the lease `grant` made at `epoch` unless a higher
+  /// epoch is known, or the same one of another grant: the first grant known at an
+  /// epoch, admitted or observed, is the only one admitted at it. A holder refused
   /// this way after a split is granted past that epoch at its next acquire().
-  FenceDecision admit(const std::string& name, uint64_t epoch, const NodeId& holder);
+  FenceDecision admit(const std::string& name, uint64_t epoch, const GrantId& grant);
   /// Raises the floor from a lease record this node holds (a takeover it has
-  /// merged), before any action under it arrives.
-  void observe(const std::string& name, const Lease& lease);
+  /// merged), before any action under it arrives. Give the record's grant where it
+  /// is known; without it only the epoch is learnt. A release has none.
+  void observe(const std::string& name, const Lease& lease, const GrantId& grant = {});
   /// The floor: empty for a lease nothing is known of.
   std::optional<uint64_t> highest(const std::string& name) const;
   /// The names kept, at most the bound.
@@ -82,8 +97,8 @@ class EpochFence {
  private:
   struct Entry {
     uint64_t highest = 0;
-    // Who was first known at `highest`; nil when only the epoch was given.
-    NodeId holder;
+    // The grant first known at `highest`; its author is nil when only the epoch was given.
+    GrantId grant;
     std::list<std::string>::iterator recent;
   };
 

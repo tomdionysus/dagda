@@ -49,7 +49,7 @@ all that its own head has seen of the name. The grant answers its epoch, and the
 **What is exact, and what is not.** A node's own head holds its own grants, so it never grants itself one epoch twice:
 (epoch, holder) names one grant with no agreement and no clock. An epoch alone cannot: it has 64 bits, a node id has 128, and
 Dannan's roster gives a member no number (looked for, 2026-12-10; its hybrid clock breaks ties by the whole node id). So
-the fence takes the holder: `EpochFence::admit(name, epoch, holder)` admits one holder at an epoch. The call by epoch alone
+the fence takes the holder: `EpochFence::admit(name, epoch, holder)` admits one holder at an epoch (since changed to the grant: "Settled with the coordinator", 1). The call by epoch alone
 stays, and says it cannot tell two holders apart. Nobody uses `EpochFence` yet; only Manannan reads an epoch.
 
 Another holder's lease at the proposal's epoch or above still stands, so a taker that reads a held name is refused as
@@ -171,6 +171,10 @@ Settled with the coordinator (2026-12-10), not built:
 1. **The fence takes the grant's author in place of its holder.** An author is drawn at random by one node for one space, so
    (epoch, author) says all that (epoch, holder) does, and an emptied store's grants are never taken for the old ones. The
    holder stays in the record, for membership. `LocalLeaseRecords` has no dots: it draws an author for each process.
+   **The fence is written (2026-12-11, not built):** `EpochFence::admit(name, epoch, GrantId)` and `observe(name, lease, GrantId)`,
+   `GrantId` being the author and the start's tag. Nothing hands a holder its `GrantId` yet: with the clock's starts, `Acquisition` and
+   `read` must carry it (the commit's dot has it), it must reach the receiver in the hosted system's message, and the guide's
+   "Fencing" must say to send it.
 2. **A node takes a fresh author at its first commit in a space after every start.** No question to peers is exact: a dot may
    have reached none of them while its grant's token reached a receiver. Taken at the commit and not the start it is as
    exact, since an author is only used to commit, and an idle start costs nothing. Cheaper and not exact: the boot id (a
@@ -203,7 +207,7 @@ the codec refuses what goes back; and `EveryOrderOfFoldsKeepsTheRules`, 400 rand
 pair's uniqueness, releases, loss without a release, the mark, and that two orders settle.
 
 Written 2026-12-10, not built: the keeper's acquire past a mark (`lease_keeper_test.cpp`), the fence with the holder
-(`lease_fence_test.cpp`, to change to the author), the local records (`lease_local_records_test.cpp`). Through the contract and the
+(`lease_fence_test.cpp`, now with the grant's author and tag), the local records (`lease_local_records_test.cpp`). Through the contract and the
 real exchange (`lease_heads_test.cpp`): `NamesTakenAndLetGoLeaveAnEmptyTableOnEveryNode`, and point 2's
 `TwoHeadsOfOneClockAndDifferentLeasesFoldToOneAndStop`. Point 4's size: `TheLongestNamesFillATableByItsBytes`.
 
