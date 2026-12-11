@@ -1512,6 +1512,8 @@ void Node::publish_status() {
   put("control.used", u64(_control->used()));
   put("control.limit", u64(_control->limit()));
 
+  put("restored.marks", u64(own_files().marks().size()));
+
   if (_spaces) {
     const auto exchanges = _spaces->exchanges();
     put("heads.spaces", u64(exchanges.size()));
@@ -1540,6 +1542,8 @@ void Node::publish_status() {
       head("head_holders", u64(status.head_holders));
       head("head_holders_present", u64(status.head_present));
       head("heads_set_aside", u64(space.set_aside_count()));
+      head("restored_marks", u64(space.replica().own_files().marks().size()));
+      head("restore_peers_compared", u64(exchange->peers_compared()));
       const auto reconciled = exchange->reconciliations();
       head("reconciliations", u64(reconciled.merges));
       head("conflicts_created", u64(reconciled.conflicts_created));

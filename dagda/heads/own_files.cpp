@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <boost/asio/post.hpp>
 #include <cerrno>
 #include <cstring>
 #include <fstream>
@@ -212,6 +213,9 @@ void OwnFiles::turn_locked(RestoreMark& mark, const Rotate& rotate) {
   auto marks = _marks;
   marks.push_back(mark);
   keep_marks_locked(std::move(marks));
+  // Told once it is kept, whatever becomes of the author: the files are a copy either way. Posted
+  // under the lock, which keeps the marks in order; nothing runs here.
+  for (const auto& [_, watch] : _watches) boost::asio::post(watch.executor, [notice = watch.notice, mark] { notice(mark); });
   if (mark.new_author) rotate(*mark.new_author);
   _options.logger.warn(
       "these files are an older copy of this node's state, put back; " +
@@ -244,6 +248,7 @@ OwnFiles::Opened OwnFiles::settle(bool fresh, const CurrentAuthor& author, const
   }
   if (own && _options.identity(_own_path) == own->identity) {
     _since = own->since_unix_ms;
+    _own_recorded = true;
     _opened = Opened::own;
     return _opened;
   }
@@ -254,7 +259,7 @@ OwnFiles::Opened OwnFiles::settle(bool fresh, const CurrentAuthor& author, const
   mark.by = RestoredBy::copy;
   mark.old_author = author();
   turn_locked(mark, rotate);
-  (void)write_own_locked();
+  _own_recorded = write_own_locked();
   _opened = Opened::copy;
   return _opened;
 }
@@ -283,6 +288,25 @@ uint64_t OwnFiles::own_since_unix_ms() const {
 std::vector<RestoreMark> OwnFiles::marks() const {
   Lock lock(_mutex);
   return _marks;
+}
+
+OwnFiles::Standing OwnFiles::standing() const {
+  Lock lock(_mutex);
+  const bool own = _opened == Opened::own || (_opened == Opened::copy && _own_recorded);
+  return {own && !_marks_unread, _since, _marks};
+}
+
+uint64_t OwnFiles::watch(boost::asio::any_io_executor executor, std::function<void(RestoreMark)> notice) {
+  if (!notice) throw std::invalid_argument("heads::OwnFiles::watch: no notice");
+  Lock lock(_mutex);
+  const auto token = _next_watch++;
+  _watches.emplace(token, Watch{std::move(executor), std::move(notice)});
+  return token;
+}
+
+void OwnFiles::unwatch(uint64_t token) {
+  Lock lock(_mutex);
+  _watches.erase(token);
 }
 
 bool OwnFiles::clear(const std::array<uint8_t, 16>& id) {

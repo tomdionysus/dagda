@@ -8,9 +8,11 @@
 #pragma once
 
 #include <array>
+#include <boost/asio/any_io_executor.hpp>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -120,6 +122,22 @@ class OwnFiles {
   uint64_t own_since_unix_ms() const DANNAN_EXCLUDES(_mutex);
   /// The marks not cleared, the oldest first.
   std::vector<RestoreMark> marks() const DANNAN_EXCLUDES(_mutex);
+  /// What can be said of these files now, read in one piece.
+  struct Standing {
+    bool can_tell = false;           ///< Their own file said so at the open, and the marks can be read.
+    uint64_t own_since_unix_ms = 0;  ///< As own_since_unix_ms().
+    std::vector<RestoreMark> marks;  ///< As marks(): with any, the files were restored, whatever `can_tell` says.
+  };
+  /// The files' standing: own where `can_tell` and there is no mark. A copy whose marks are all
+  /// cleared is this node's own again.
+  Standing standing() const DANNAN_EXCLUDES(_mutex);
+
+  /// Posts each mark found from here on to `executor`, in the order found and never inline, once it
+  /// is on the disk. Marks found before are read with marks(): a watcher registers first and reads
+  /// after, and may then see one mark both ways. The executor must outlive the watch.
+  uint64_t watch(boost::asio::any_io_executor executor, std::function<void(RestoreMark)> notice) DANNAN_EXCLUDES(_mutex);
+  /// Withdraws a watch; after it returns nothing more is posted for the token. An unknown token is nothing.
+  void unwatch(uint64_t token) DANNAN_EXCLUDES(_mutex);
   /// Forgets one, durably; false for an id that is not here.
   bool clear(const std::array<uint8_t, 16>& id) DANNAN_EXCLUDES(_mutex);
 
@@ -149,6 +167,14 @@ class OwnFiles {
   uint64_t _since DANNAN_GUARDED_BY(_mutex) = 0;
   std::vector<RestoreMark> _marks DANNAN_GUARDED_BY(_mutex);
   bool _marks_unread DANNAN_GUARDED_BY(_mutex) = false;
+  // own.meta names the file it is in: read so at the open, or written so since.
+  bool _own_recorded DANNAN_GUARDED_BY(_mutex) = false;
+  struct Watch {
+    boost::asio::any_io_executor executor;
+    std::function<void(RestoreMark)> notice;
+  };
+  std::map<uint64_t, Watch> _watches DANNAN_GUARDED_BY(_mutex);
+  uint64_t _next_watch DANNAN_GUARDED_BY(_mutex) = 1;
 };
 
 }  // namespace dagda::heads
