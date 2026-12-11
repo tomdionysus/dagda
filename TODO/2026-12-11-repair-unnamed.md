@@ -77,6 +77,18 @@ A node holding N claimed objects and nothing named, N at 10,000, 100,000 and 1,0
 differs, where one object differs, and against a peer with an empty disk. For each: time, questions asked, bytes, memory, and how
 long a claim made meanwhile waits.
 
+**Measured** (`survey-cost` 9b737bb3, saturn, arm64, Clang Release, one peer, its trie answering in process, so no network in the times; tries opened again for each step, the kernel's
+page cache warm). 10,000 objects, 07:39Z:
+
+| The peer | Diff alone | With a lookup in the claims for each difference | Questions | Reply bytes |
+| --- | --- | --- | --- | --- |
+| holds the same | 0.1 ms | the same, no lookup | 1 | 40 |
+| lacks one | 0.1 ms | 0.1 ms | 3 | 12,486 |
+| holds nothing | 6.4 ms | 11.9 ms live ledger, 12.7 ms snapshot | 3 | 1,074 |
+
+A claim made meanwhile: too short a survey to say (p99 0.66 ms, as without one). 100,000 and 1,000,000 still running. Not measured: the network, a cold page cache, CONTROL apart
+(its trie is of the same kind and records).
+
 ## Tests first
 
 Branch `feature/repair-unnamed` from `release/0.8.5` (`build/wt-unnamed`); the first case and its control have run (above). They are at the end of `dagda/test/store_repair_test.cpp`,
