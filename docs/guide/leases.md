@@ -99,6 +99,19 @@ was cut off rather than stopped still believes it holds the lease until its view
 takeover. So two nodes can both believe they hold a lease until their views fold together. Code
 that acts under a lease must allow for that, and the fence below is how it does.
 
+This is not only a matter of a moment. Take two nodes that reach each other only through a third.
+When the third is away for longer than about 30 s, each of the two counts itself as the whole cluster,
+and both can be granted a free lease, at the same epoch, for as long as the third stays away. A fence by epoch does
+not tell those two apart. Work done under a lease must bear being done twice, or must not start
+while a member cannot be reached.
+
+A known fault makes a holder lose a lease it was rightly granted. A release is written at the old epoch plus one. If it
+does not reach a majority, it stays on the node that made it and is offered again when the cluster
+heals. Where another node has claimed the lease at that same epoch meanwhile, the earlier of the two
+times wins, so the old release can end the new claim, and a third node may then take the lease. Check
+`standing()` before each action, also when the epoch has not changed. After such a release, the node that made it can
+also be answered `lost` by `acquire`, though the lease is free, until another node has held it or the node restarts.
+
 The example takes a lease on one node of an in-process cluster, is refused it on the other while
 the holder is present, and checks the holder's standing:
 

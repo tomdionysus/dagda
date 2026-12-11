@@ -66,7 +66,8 @@ project:
         accepts only the exact version asked for.
       - >-
         A lease needs a majority of the nodes that are active, as each node sees them, so both sides of a long split
-        can come to hold one name. Data is fenced by the lease's epoch, as docs/guide/leases.md explains.
+        can come to hold one name, even at the same epoch. The epoch fences out an older holder's writes, not those
+        of a holder at the same epoch. docs/guide/leases.md explains both.
       - >-
         A cluster can lease 65,536 different names in its life, because a released lease's record is never dropped.
         It is a fault, to be removed in a later release.
