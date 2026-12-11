@@ -317,7 +317,7 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
   Cluster cluster;
   auto& a = cluster.add("a");
   a.start();
-  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces());
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
   const auto mine = orphan(a, 60);
   const auto space = open_registers(a, "test/gc-siblings");
   auto* opened = a.dagda_node().spaces()->find(space);
