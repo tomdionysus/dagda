@@ -34,12 +34,12 @@ its tree's nodes are gone. To settle by reading and a case each:
 **The whole cure** is the author and number of the writing commit in each register: a key missing on a side whose clock covers that number was seen there and removed. It needs
 no base and no window, every node answers alike, and it changes the stored form, so it belongs with the one change of stored form after DurableStore. To weigh there.
 
-## The same question for leases, not yet read
+## Leases: read, no fault today
 
-`LeaseMerge` keeps a name that is on one side only and looks at no base either (lease/lease_space.cpp:183-199), and lease tombstones are swept past their retention (233-238).
-Two things to read before anything is said of them: whether an old node brings a swept name back with its old holder, and what epoch the next taker of a swept name gets.
-`LeaseKeeper::next` gives 1 where it finds no record (keeper.cpp:99), while the guide says the epoch only rises. If that is so it is a fault of ours in the fence: tell the
-coordinator and those who fence by it (Manannan) at once.
+`LeaseMerge` looks at no base either and lease tombstones have a sweep, but no product code marks a lease name removed: only the decoder fills `removed_unix_ms`
+(lease_table.cpp:30), and a release is an ordinary record at the next epoch. So no name is swept, none comes back, and no epoch begins again at 1. (That names then grow to the
+table's limit is the known fault, mended with the lease records after DurableStore.) **A condition on that change:** once a name can be taken out, its next taker must not
+start at an epoch given out before, and an old node must not bring the name back.
 
 ## The coordinator's conditions
 
