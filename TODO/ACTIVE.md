@@ -662,6 +662,14 @@ What (a) misses: an old author of a node gone from the roster, shared with a spa
 One log line when (c) acts, as nothing outside the process can read the sealed author file. To establish: whether anything claims again a
 live object wrongly released; that (c) is safe with commits reserved and not accepted.
 
+**The coordinator's rulings (2026-12-11):** (1) the log line at open goes in 0.8.5: it names the space, says in plain words what it means, and
+is tested on the store 0.5.0's code wrote; (2) the mirror is covered, its own test red first; (3) 0.8.5's notes say how a host finds a wrong
+release (walk its heads, check each object is there), and whether anything claims it again; (4) **new, it decides Macha's install:** read what
+changed from 0.5.0 to 0.8.2 for existing data (`ledger/retention.cpp` first, then the claim store, the journal, every stored format): does a
+0.5.0 store open unchanged, is anything released or pruned that 0.5.0 would keep, can 0.5.0 open it again after; a provider registered and
+heads off. Order: the collector tests, 0.8.5's fix, then (4), or (4) while a test runs. Ilmarinen 0.1.1 waits only for the own-authors test
+and 0.8.4's arm64 packages: tell the coordinator as each is done.
+
 **0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
 Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
 state kept and state lost. Likely fix for DATA: where nothing can say what is garbage, everything held counts; cost not known. Draft for
