@@ -900,16 +900,40 @@ dannan::sched::Page<RegisterChange, std::string> RegisterMap::changed(const Spac
   return page;
 }
 
-std::vector<ObjectId> RegisterMap::named_objects(const SpaceView& view, const TreeNodeStore& nodes, const TreePause& pause) const {
+std::vector<ObjectId> RegisterMap::named_objects(const SpaceView& view, const TreeNodeStore& nodes, const TreePause& pause, RegisterWriters* writers) const {
   check(view);
   std::vector<ObjectId> out;
   const auto& head = head_of(view);
   if (!head.root) return out;
   // An expired register still names its objects until a mutation removes it: the safe way.
-  _tree->walk(*head.root, nodes, [&](const std::string&, const Register& value) { out.insert(out.end(), value.refs.begin(), value.refs.end()); }, pause);
+  _tree->walk(
+      *head.root, nodes,
+      [&](const std::string&, const Register& value) {
+        out.insert(out.end(), value.refs.begin(), value.refs.end());
+        if (!writers || value.node == NodeId{}) return;
+        writers->all.insert(value.node);
+        if (value.stamp == head.lamport) writers->newest.insert(value.node);
+      },
+      pause);
   std::sort(out.begin(), out.end());
   out.erase(std::unique(out.begin(), out.end()), out.end());
   return out;
+}
+
+std::optional<NodeId> RegisterMap::sole_author(const SpaceView& parent, const SpaceView& view) const {
+  check(parent);
+  check(view);
+  const auto& before = head_of(parent);
+  const auto& after = head_of(view);
+  if (!after.merge_parents.empty() || after.lamport <= before.lamport) return std::nullopt;
+  std::optional<NodeId> raised;
+  for (const auto& [author, sequence] : after.clock) {
+    const auto held = before.clock.find(author);
+    if (held != before.clock.end() && held->second == sequence) continue;
+    if (raised) return std::nullopt;
+    raised = author;
+  }
+  return raised;
 }
 
 }  // namespace dagda::heads
