@@ -78,16 +78,22 @@ differs, where one object differs, and against a peer with an empty disk. For ea
 long a claim made meanwhile waits.
 
 **Measured** (`survey-cost` 9b737bb3, saturn, arm64, Clang Release, one peer, its trie answering in process, so no network in the times; tries opened again for each step, the kernel's
-page cache warm). 10,000 objects, 07:39Z:
+page cache warm). One run of each, 07:39Z to 07:45Z:
 
-| The peer | Diff alone | With a lookup in the claims for each difference | Questions | Reply bytes |
-| --- | --- | --- | --- | --- |
-| holds the same | 0.1 ms | the same, no lookup | 1 | 40 |
-| lacks one | 0.1 ms | 0.1 ms | 3 | 12,486 |
-| holds nothing | 6.4 ms | 11.9 ms live ledger, 12.7 ms snapshot | 3 | 1,074 |
+| Objects | The peer | Diff alone | With a claims lookup for each difference, live / snapshot | Questions | Reply bytes |
+| --- | --- | --- | --- | --- | --- |
+| any | holds the same | 0.1 ms or less | no lookup | 1 | 40 |
+| 10,000 | lacks one | 0.1 ms | 0.1 / 0.1 ms | 3 | 12,486 |
+| 100,000 | lacks one | 0.2 ms | 0.2 / 0.2 ms | 4 | 18,964 |
+| 1,000,000 | lacks one | 0.2 ms | 0.3 / 0.3 ms | 4 | 21,580 |
+| 10,000 | holds nothing | 6.4 ms | 11.9 / 12.7 ms | 3 | 1,074 |
+| 100,000 | holds nothing | 0.51 s | 0.99 / 0.97 s | 107 | 206,434 |
+| 1,000,000 | holds nothing | 1.44 s | 3.05 / 2.93 s | 134 | 263,230 |
 
-A claim made meanwhile: too short a survey to say (p99 0.66 ms, as without one). 100,000 and 1,000,000 still running. Not measured: the network, a cold page cache, CONTROL apart
-(its trie is of the same kind and records).
+A claim made every 5 ms during the survey of a peer that holds nothing, p99 and longest: at 100,000 objects 4.1 and 10.9 ms live, 0.8 and 0.8 ms snapshot; at 1,000,000 3.3 and 49.2 ms
+live, 9.9 and 17.8 ms snapshot (with nothing surveyed about 1 ms p99). The two sizes disagree on p99, so one run each does not choose between live and snapshot. Peak memory at 1,000,000:
+about 84 MiB above the start for the diff alone; the later steps share the process, so theirs is no clean figure. Not measured: the network, a cold page cache, CONTROL apart (its trie is
+of the same kind and records).
 
 ## Tests first
 
