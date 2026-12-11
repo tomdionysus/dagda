@@ -339,7 +339,8 @@ TEST(LedgerSealedJournal, ATornJournalKeepsWhatCameBeforeTheTear) {
 }
 
 // Macha: test_a_damaged_or_refused_frame_ends_the_replay_there.
-TEST(LedgerSealedJournal, ADamagedOrRefusedFrameEndsTheReplayThere) {
+// Changed 2026-12-11: a frame the reader refuses, and another key, cut nothing.
+TEST(LedgerSealedJournal, ADamagedLastFrameEndsTheReplayThereAndARefusedOneRefusesIt) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "journal.log";
   uint64_t second_frame_end = 0;
@@ -367,21 +368,23 @@ TEST(LedgerSealedJournal, ADamagedOrRefusedFrameEndsTheReplayThere) {
   // Said where it stopped, as Macha logs it.
   EXPECT_TRUE(test::saw(*sink, "test journal recovered path=" + path.string() + " offset=" + std::to_string(second_frame_end)));
 
-  // A frame the reader refuses ends the replay as a damaged one does.
+  // A frame the reader refuses was written whole, so nothing is cut.
   SealedJournal refusing(path, key_of(3), test_aad, 1U << 20, quiet_logger());
   int applied = 0;
-  refusing.replay(
-      [&](std::span<const uint8_t>) {
-        if (applied == 1) throw std::runtime_error("refused");
-        ++applied;
-      },
-      1U << 20, "test journal");
+  EXPECT_THROW(refusing.replay(
+                   [&](std::span<const uint8_t>) {
+                     if (applied == 1) throw std::runtime_error("refused");
+                     ++applied;
+                   },
+                   1U << 20, "test journal"),
+               SealedJournal::Refused);
   EXPECT_EQ(applied, 1);
-  EXPECT_EQ(refusing.frames(), 1u);
+  EXPECT_EQ(std::filesystem::file_size(path), second_frame_end);
 
   // Another key, or another journal's associated data, opens nothing.
   SealedJournal other_key(path, key_of(4), test_aad, 1U << 20, quiet_logger());
-  EXPECT_TRUE(replay_all(other_key).empty());
+  EXPECT_THROW((void)replay_all(other_key), SealedJournal::Refused);
+  EXPECT_EQ(std::filesystem::file_size(path), second_frame_end);
 }
 
 // New (nanny audit D2, discipline 3): a frame that opens is no crash's tear.

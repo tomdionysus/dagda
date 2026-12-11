@@ -61,6 +61,7 @@ add_executable(dagda_tests
   ledger_owed_copies_test.cpp
   ledger_reference_counts_test.cpp
   ledger_retention_test.cpp
+  ledger_journal_damage_test.cpp
   ledger_sealed_journal_test.cpp
   ledger_trie_diff_test.cpp
   ledger_trie_union_test.cpp

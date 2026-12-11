@@ -94,6 +94,7 @@ class ObjectTrie {
     // Called at the open before a journal that ends in a part of a frame is cut there, so
     // changes may be lost with it (SealedJournal::replay).
     std::function<void()> before_cut;
+    std::function<void()> before_emptied;  // Red only: never called here.
   };
   static constexpr size_t leaf_max = 128;
   static constexpr size_t value_max = 16 * 1024;
