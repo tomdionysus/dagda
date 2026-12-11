@@ -43,6 +43,7 @@ add_executable(dagda_tests
   heads_seed_test.cpp
   heads_survey_test.cpp
   heads_tree_test.cpp
+  node_forgotten_test.cpp
   heads_tree_vectors_test.cpp
   heads_watch_test.cpp
   lease_claimed_collection_test.cpp
