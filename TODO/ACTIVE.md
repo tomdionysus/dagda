@@ -45,8 +45,15 @@ length, a frame past the file's end, or under 4 bytes left is cut with no log li
 error is taken for a torn tail, so whole frames after it are truncated for good; the claims, the ledger's own and the owed-copies journals share the code.
 - 0.8.5: one line at every cut (path, offset, bytes dropped, reason; the words "retention journal recovered" kept), test first
   (`ledger_sealed_journal_test.cpp`), and the notes say a cut can still drop whole frames. Not written yet.
-- 0.8.6, proposed to the coordinator: (a) a read error refuses the open and changes nothing; (b) at a cut, a later frame that decrypts proves
-  damage in the middle: refuse, change nothing; none found: cut and log. **Waits on the coordinator:** whether (a) may go into 0.8.5 (recommended).
+- 0.8.5 too, decided by the coordinator (2026-12-11; a passing read error would drop claims, and the collector then delete live data): **a read
+  error refuses the open and changes nothing.** In all three journals. Tests first, the error injected through the file port at the first, a
+  middle and the last frame: refused, the file byte for byte the same, a second open finds every claim. End of file and an interrupted read are
+  no errors; a crash tail still opens. The refusal names path, offset and the system's error. If it needs more than the shared reader and its
+  callers, stop and tell the coordinator. The scope closes again after it.
+- 0.8.6: at a cut, a later frame that decrypts proves damage in the middle, so refuse. **To settle first, design to the coordinator before
+  building:** after a power cut a later unsynced frame can be on the disk and an earlier one not; that is an ordinary crash and must open. Show
+  where the journal syncs, and refuse only for damage before something that was synced.
+- Order: the retry run, the shared-author and journal runs, this, the 0.5.0 store test, the mixed cluster, the list of changes, the gate.
 **Going back from 0.8.5 to 0.5.0, by reading:** with heads off 0.8.5 writes no claims frame and no ledger form that 0.5.0 does not know. No run shows it yet.
 **The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1): a first form is written,
 not compiled (`build/probe`); its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`. The coordinator
