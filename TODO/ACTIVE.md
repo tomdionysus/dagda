@@ -222,12 +222,11 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
-   **State (the branch's tip 7bd07fc4, pushed; its first build, of c2e4a491, stopped on a test that still gave the fence a holder, now mended; the tip is building on venus since 10:22Z, results in `/root/lease-run/out-second/`):** the fold, the commit rules, the codec, the tests (the two through the
+   **State (the branch's tip d2cfae31, pushed; 7bd07fc4 built and passed 88 of 89 on venus, 10:41Z; the one, `AnUnconfirmedClaimThatIsLostIsForgotten`, waited for a lease space it had not opened, mended in the test; results in `/root/lease-run/`):** the fold, the commit rules, the codec, the tests (the two through the
    contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
    on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
-   **Next:** read that run; then each rule taken out once and seen to fail (`lease-broken.py`, 18 cases, in `/root/lease-run/` on venus; needs the
-   first build's tree, brought to the tip by `build/lease.bundle`, made again first: the tip adds `LeaseHeads.AnUnconfirmedClaimThatIsLostIsForgotten`, syntax checked only); then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
+   **Running on venus** (`lease-next.sh`, claim `lease`): the suites again (`out-third/`), then, if green, each rule taken out once (`lease-broken.py`, 18 cases, in `/root/lease-run/` on venus); then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
    DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
@@ -296,12 +295,16 @@ Dagda objects named by a small record: nothing tells the collector that an accep
 not to build on it until that is designed and tested. Owed to the coordinator after this release and before 0.9.0
 resumes: one page on how a committed record names its pieces so the collector keeps them (pieces never committed, and
 for how long; a record replaced or deleted under a reader; a replica with the record and not its pieces; API only or a
-format change). Mimir marks and sweeps nothing. **Running since 10:33Z on saturn:**
-`build/agree-broken.py` (there `/root/collect/agree-broken.py`, results `/root/collect/agree-broken/steps.log`, claim `agree`) takes 31 entries in turn, the first with nothing changed and 30 with one
-crash or fault rule out, and runs the 21 tests each time; "NOTHING FAILS" means a test is missing. **One gap is known from reading:** the design says a full disk refuses the
-keep and nothing else, and no test fills the disk, so `recover_room`, `abandon` and `begin`'s second `mark_batch` are unproven. Next: a test on Dannan's `sim::Disk(random, capacity)`
-(every write past the capacity answers ENOSPC; a truncate frees; `Rig` must take the capacity), at each capacity in turn: a refused keep leaves the store ready, nothing
-of it is seen, what was kept before is there after a crash and an open, and a smaller keep or one after an erasure is still taken; then a test for each other entry that nothing fails.
+format change). Mimir marks and sweeps nothing. **Its crash and fault rules, each taken out
+once** (saturn, Clang Release, 4a247983, 10:33-10:46Z; 30 rules, `build/agree-broken.py`): about half had no test that failed without them, the whole full-disk path among them. Tests now written
+(`feature/durable-store` 5547330e, local): `AFullDiskRefusesTheKeepAndNothingElse`, `OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReadsIsDurable`, `ABatchWithAHoleInItIsCutWhole`,
+`AFrameAfterOnesWrittenLaterIsLostState`, `AnOlderMarkerIsLostState`; and `DamageBeforeASyncedKeep...` and `AMissingSegment...` also with both copies of the note torn. **Running on saturn after
+the first round** (`agree-next.sh`): the new tests (`/root/collect/durable-full-disk/`), then 15 rules out again (`/root/collect/agree-broken/`, the first round moved to `agree-broken-1`); claim `agree`.
+Rules that stay without a test, and why: the directory sync after a new segment (the marker's own directory sync follows; only a disk that keeps a rename and not the earlier create needs it, which
+the simulated disk cannot do), the sync after a cut batch (needs a disk that writes back unasked), and a name whose value is gone (any missing frame is a gap first; a guard against our own compaction).
+One rule was dropped as dead: a gap before the newest segment, which the marker's synced number always catches.
+**Found by reading, to settle before its release:** after a failed sync Linux may mark the pages clean and keep them cached, so the next open's sync succeeds and writes nothing; a vote read from the
+cache is then answered from and lost at a power cut. The simulated disk does not model it. Likely mend: open writes again the bytes after the last sequence vouched for, then syncs (recommended; small).
 Then the same bench for keeps a second, one space and eight, beside
 the device's own sync rate (its directory on the disk to measure, nothing else running there), to Dannan, Kvasir and Ath
 (Kvasir asks that no shared log be built before the figures). The changelog entry is written. Squash the WIP commits
