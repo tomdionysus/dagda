@@ -62,10 +62,9 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    **The design's points are settled by reading**, in `2026-12-11-repair-unnamed.md`: the filter is asked at the push, so the survey costs the comparison alone; claims follow the DATA copy
    where only register spaces are open; CONTROL held counts whenever there is no owner. CONTROL's share of the link is settled too
    (the same credit, window and queue; one sender; a bound on messages). One is open, asked of the coordinator: a holder that stops between copy and claims.
-   Found beside it: the claim walk charges a whole extent for each object it brings back, however small; `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (3928b320) ran on saturn at 09:54Z
-   (Clang Release): both forms fail, but **the run is void**: 0 of 64 objects came back, where a whole extent charged for each predicts about ten. Find why before it counts: a trace of the walk (`RepairOptions::trace`,
-   "claim-walk ... waiting-for-credit / not-restored") and `repair().gates()` after each pass tell whether credit never reached an extent (the measured link rate, `estimated_network_bps`, may be far under
-   `max_bandwidth`; store/repair.cpp:102-107) or the fetch failed. Then set the test right, and see it red for the cause it names.
+   Found beside it: the claim walk charges a whole extent for each object it brings back, however small; `SmallClaimedObjects.ComeBackForWhatTheyWeigh` is **RED for that
+   cause** (f434d2ad, saturn, Clang Release, 09:59Z): nine extents of credit bring back 9 of 64 objects of 4 KiB, DATA and CONTROL alike. The run at 3928b320 (0 back) is void: the case's link was
+   100 KiB/s, so it never earned an extent.
    The design is sent (about 08:00Z), CONTROL's share and the walk's charge in short at 09:40Z. No code before its yes, and the mend for 0.8.5 goes first.
 
 7. **For 0.9.0's port, from the link check against Dannan 0.15.0** (done, `COMPLETED.md`): a `SimNodes` configure hook reads its node's wall clock from `nodes.clock(i).unix_ms()` (Dannan c976a24);
