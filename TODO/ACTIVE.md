@@ -37,13 +37,18 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
    the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
 2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023: 7 failed as designed, 282 passed; green at 6f886f8a is building. Then, in the same
    script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
-3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`): all four versions are built;
-   `run.sh A` started at 02:54Z (**must pass before the tag**), `BC`, `D`.
-   D is heads off on two nodes; the gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
-   Going back to 0.5.0 is sound by reading only, until A has run. Case A reads a release made under a clock with a zero from a frame and from a
-   checkpoint (the coordinator's condition; the second added to `OwnerCheckpoints`).
-4. Left in the notes: which mixed-version test was run, what a commit does to a stuck node, (both but the first written; the repair
-   fault now says whom it reaches); the limits checked again at the tag (packing 128 MiB,
+3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`; started with `bash run.sh <case>`, steps in `steps.log`).
+   The product code probed is `release/0.8.5`'s; only `store_repair_test.cpp` differs.
+   - **A passed** (02:53Z, six steps): 0.5.0 wrote it, then 0.8.5, 0.5.0, 0.8.5 with a checkpoint, 0.5.0, 0.8.5. Every claim the same by object,
+     writer and count, `claims.log` not cut at any open, releases made by both, the zero-clock release read from a frame and from a checkpoint.
+     The condition for the tag is met; going back to 0.5.0 is shown for one node, an owner registered, heads off.
+   - **B passed:** on the shared author's store 0.8.2 loses the piece and 0.8.5 keeps it.
+   - **C failed at 0.7.1:** it refused the store for a CONTROL frame at offset 0 of `owed-copies.bin`, nothing changed. 0.8.2 had opened and committed
+     just before it and leaves that frame: by reading, the way back the notes call unsupported, so the case's order is wrong. To show: the same store
+     by 0.8.5, then 0.7.1 at once, then 0.8.5. If 0.7.1 still refuses: a debt still owed (the notes hold) or a paid one (a fault).
+   - **D** (heads off, two nodes) not run. The gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes:
+     Ilmarinen's rehearsal.
+4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
    four cases owe no red run, since 0.8.4 lacks what they call: the three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`.
