@@ -42,8 +42,8 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 **Second finding, RUN (venus, 0.8.5's code, 2fbf7ce7, 04:26Z):** the restored-node cases. `...IsNotTakenForOneItsPeersHold` failed as designed. The author-chain-broken case passed: the
   remedy works on 0.8.5's code. **But `...UnderTheSameNumberIsMerged`, expected to pass, failed too, and worse:** with as many commits after the restore as after the backup, the nodes
   settle on one head that has NEITHER the commit made before the loss NOR the one made after it, on both nodes. Likely cause, not proved: the clocks are equal, so each head's clock covers
-  the other's item and the merge takes each as deleted by the other side. So an acknowledged write made on a healthy cluster can go too. To do: CHANGELOG.md:81-84 and restore.md on
-  `release/0.8.5` say it loses the restored node's writes while it has made FEWER commits: they must also say this (notes only); same in `2026-12-11-restored-node.md`; the test's
+  the other's item and the merge takes each as deleted by the other side. So an acknowledged write made on a healthy cluster can go too. CHANGELOG.md and restore.md on
+  `release/0.8.5` now say so, and that the step is tried on 0.8.5's code only (committed, notes only). To do: the same in `2026-12-11-restored-node.md`; the test's
   comment ("expected to pass") is wrong, the case itself is right and stays red until the guard. Tell Ilmarinen and Ath.
 
 **Order on venus (claim `collect`; `build/late-run.sh`, results `/root/collect/late/steps.log`, `done`, then `all-done`):** the crash case's four forms green (dac4d16a), red-a (1081f23c),
