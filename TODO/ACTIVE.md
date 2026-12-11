@@ -50,8 +50,8 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    0.14.1. `check` passed; `docs` and `release` run; `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
-6. **In hand, needs no cores:** the first test of 0.8.6's "repair what nothing names", on `feature/repair-unnamed` (local, `build/wt-unnamed`, from f5f18067; nothing written yet).
-   What it does, and a simpler rule to propose (without a provider everything held counts), are in `2026-12-11-repair-unnamed.md`. Claim cores only once it is written and syntax-checked.
+6. **In hand, needs no cores:** the first test of 0.8.6's "repair what nothing names", on `feature/repair-unnamed` (local, `build/wt-unnamed`, from f5f18067): `StoreRepair.AReplacedNodeGetsBack*`, written and syntax-checked, not run; `build/unnamed.bundle`, to run on saturn by `mend-run.sh`.
+   What it does, and a simpler rule to propose (without a provider everything held counts), are in `2026-12-11-repair-unnamed.md`.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Macha for whether its start can read this node's old head only (asked 07:15Z); Dannan's export step,

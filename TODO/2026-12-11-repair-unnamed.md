@@ -59,7 +59,7 @@ long a claim made meanwhile waits.
 
 ## Tests first
 
-Branch `feature/repair-unnamed` from `release/0.8.5` (`build/wt-unnamed`), nothing written yet. The case goes at the end of
+Branch `feature/repair-unnamed` from `release/0.8.5` (`build/wt-unnamed`), written, not run yet. The two cases are at the end of
 `dagda/test/store_repair_test.cpp`, on its `repair_alone(3, 3)` options, each node's passes run by `run_maintenance_once()` within 90 s
 as `converge()` does, in two variants: the DATA disk alone lost (`remove_all(backend())`), and the whole Dagda store (`state()` and
 `backend()`; the node id and custody are in `_dir/node` and stay). Objects claimed and unclaimed, DATA (`objects().write`, ack
