@@ -787,6 +787,36 @@ TEST(AgreeDurableStore, AnOlderMarkerIsLostState) {
   for (uint64_t k = 0; k < i; ++k) EXPECT_EQ(rig.state("n" + std::to_string(k)).value, Bytes(700, 1));
 }
 
+// Keeps refused together use their sequences again, so a frame of theirs left in the file would
+// follow the next keep's, if that is as long as the first of them was.
+TEST(AgreeDurableStore, NothingOfARefusedBatchFollowsTheNextKeep) {
+  constexpr uint64_t capacity = 1 << 20;
+  const dannan::storage::Path other = "/somebody-else";
+  Rig rig(7, capacity);
+  rig.options.segment_bytes = 1 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"kept", whole(2, {1})}})).kept);
+  const auto before = rig.segments().size();
+  {
+    auto file = rig.disk.open(other, dannan::storage::OpenMode::creating()).or_throw();
+    file->write_at(0, Bytes(capacity - rig.disk.used() - 1800)).or_throw();
+  }
+  constexpr int together = 12;
+  int refused = 0;
+  for (int i = 0; i < together; ++i)
+    rig.store->keep(0, held_of(1, {{"n" + std::to_string(i + 10), whole(3, Bytes(200, 2))}}), [&](Kept kept) { refused += kept.kept ? 0 : 1; });
+  rig.run();
+  ASSERT_EQ(refused, together) << "they were not one batch";
+  ASSERT_TRUE(rig.store->ready());
+  rig.disk.remove(other).or_throw();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"n10", whole(3, Bytes(200, 3))}})).kept);
+  ASSERT_EQ(rig.segments().size(), before);
+  rig.open();
+  ASSERT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("n10").value, Bytes(200, 3));
+  for (int i = 1; i < together; ++i) EXPECT_FALSE(rig.state("n" + std::to_string(i + 10)).has_value) << i << " was refused, and is kept";
+}
+
 // The disk filled by somebody else to within `room` bytes, before a keep that rolls a segment, one
 // that does not, and one that sets off compaction.
 TEST(AgreeDurableStore, AFullDiskRefusesTheKeepAndNothingElse) {
