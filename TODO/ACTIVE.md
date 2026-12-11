@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 07:58Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 08:30Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -47,7 +47,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
    (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
-   0.14.1. `check`, `docs` and `release` passed (release 07:43Z: 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody); `tidy` and `coverage` run since 07:44Z (claim `ci` until 10:14Z); `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
+   0.14.1. `check`, `docs` and `release` passed (release 07:43Z: 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody); `tidy` and then `coverage` run since 07:44Z (claim `ci` until 10:14Z). Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
 6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
@@ -58,11 +58,16 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    **The survey's cost is measured** at 10,000, 100,000 and 1,000,000 objects (scratch branch `survey-cost` 9b737bb3, `build/wt-survey`, never merged) and sent to the coordinator.
    **The design's points are settled by reading**, in `2026-12-11-repair-unnamed.md`: the filter is asked at the push, so the survey costs the comparison alone; claims follow the DATA copy
    where only register spaces are open; CONTROL held counts whenever there is no owner. Two are open: a holder that stops between copy and claims, and CONTROL's share of the link.
-   Next: send the design; no code before its yes, and the mend for 0.8.5 goes first.
+   The design is sent (about 08:00Z), with the first asked of the coordinator; CONTROL's share is mine to settle before code. No code before its yes, and the mend for 0.8.5 goes first.
+
+7. **The link check against Dannan 0.15.0 (Dannan's tag waits for it).** Part 1 done and sent (jupiter, 08:25Z): Dagda's objects need 187 symbols of libdannan; 9b36f89's library exports 178, 0 are hidden,
+   9 are gone by intended changes. Part 2 under way: every target, test, example, tool and fuzzer built and linked against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
+   (`build/wt-015`, from `feature/wrap2` 7e258901, never merged), which gives back the removed defaults through a shim (`build/link015.h`). It is a check of symbols only: the port proper (files, clocks and
+   entropy through every constructor) is 0.9.0's, on top of 0.8.6 and DurableStore. Dannan wants to hear of any change its changelog does not name. No gate of 0.9.0 counts on this tree.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z, 07:34Z; also whether rules 1, 3, 4 and 5 may be built now), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
-that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Dannan's export step,
-after which Dagda links every target against it and Dannan may tag.
+that an acquire can now fail) and the install hold; the unnamed repair's design;
+Ilmarinen for its three answers. Dannan waits on Dagda: item 7.
 
 **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
 `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
@@ -441,8 +446,8 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
   Also: wire version 3 only, so a cluster restarts together (for 0.9.0's notes); an own HlcClock supplies `out_of_bounds()` and `now()` can refuse more than 5 s ahead of
   the machine's clock (with the hybrid clock answer); every component's logger needs a sink (`status::NullSink` for none); a failed `advance_counter` moves nothing.
   Being built: libdannan exports only what is marked `DANNAN_API`, and Boost.JSON; `dannan/listen/detail.h` and `dannan/http/head.h` go. Dagda names nothing in a
-  `detail` namespace of Dannan's (searched, 2026-12-11); a link of all targets, tests and fuzzers against that build is the real check, promised to
-  Dannan, which waits for it before it tags and says when the step is on crypto-ports.
+  `detail` namespace of Dannan's (searched, 2026-12-11); a link of all targets, tests and fuzzers against that build is the real check
+  ("Resume here", item 7). Also in its changelog: custody v2 with `dannan-custody upgrade`, cluster key v2 (`cluster_key_v1` for 0.15.0 only), `Nodes::stand_down`, the library package libdannan0.15.
 
 Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
@@ -691,7 +696,7 @@ Each still governs; reopened only by asking.
   merges itself; head spaces take `replicas: N` at `open()`; ordered execution is `Registration.ordered`; store
   figures travel as Dannan adverts.
 
-## Repair covers only what something names (found 2026-12-11, by reading; no test yet)
+## Repair covers only what something names (found 2026-12-11; shown by tests, "Resume here" item 6)
 
 Two holes, one fault of ours; no host is to register a provider or make claims to get round it.
 - **DATA:** the survey drops every id no provider lists and no register's `refs` names (`ledger/availability.cpp:74`, `:98`).
