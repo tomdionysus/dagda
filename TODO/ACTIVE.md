@@ -51,7 +51,8 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
 6. **In hand, needs no cores:** the first test of 0.8.6's "repair what nothing names", on `feature/repair-unnamed` (local, `build/wt-unnamed`, from f5f18067): `StoreRepair.AReplacedNodeGetsBack*`, written and syntax-checked, not run; `build/unnamed.bundle`, to run on saturn by `mend-run.sh`.
-   What it does, and a simpler rule to propose (without a provider everything held counts), are in `2026-12-11-repair-unnamed.md`.
+   Red run on saturn since 07:20Z (claim `unnamed`, `/root/collect/mend-unnamed/`). The rule to propose, and a leak found while reading (a repaired copy carries no claim, so with register
+   spaces and no provider it is never collected; test to write), are in `2026-12-11-repair-unnamed.md`.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Dannan's export step,
