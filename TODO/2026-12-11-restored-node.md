@@ -70,6 +70,9 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 
 ## To check before it goes out
 
+- **Both further harms are red on 0.8.5's code** (f3815f00, saturn, arm64, Clang Release, 2026-12-11 07:10Z, 2 cases of 2 failed, each at its own assertion):
+  `HeadsReconcile.ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt` (the commit is answered as held by two, the peer has dropped it, and in the end it is on neither
+  node) and `NodeMaintenance.ARestoredPeersClaimOutlivesTheWaitForItsHead` (the peer's collector releases the claim and then removes the DATA object before the head comes).
 - Cases written for C (d0b1cb42, not run): `HeadsReplica.AHeadThatWholeHistoryDoesNotJoinIsNoAncestorWhateverItsClockSays`, red expected today, and
   `WhereHistoryIsCutAboveTheEarlierHeadTheClocksDecide`, which must pass before and after. Those for A and B need the new calls and are written with the code.
 - A cut is an entry with a parent id the index does not hold (replica.cpp:1312-1334 passes over it in silence). A merge parent has no generation of its own in

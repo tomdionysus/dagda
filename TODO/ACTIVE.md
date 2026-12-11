@@ -42,8 +42,8 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    - more (3 to 1): the writes between the copy and the restore go, tree and registers;
    - with `author-chain-broken`: nothing lost in any of the six.
    On 0.7.0 (87eec176, 06:04Z) and 0.8.2 (499f391f, 06:28Z), tree only: 3 and 1 and 1 and 1 red, 3 and 1 with the file green. The notes and restore.md say all this. Told: the coordinator, Ilmarinen, Ath.
-   The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. **Left:** 0.5.0, on neptune's probe images
-   (`restored-050`, not compiled); it holds nothing.
+   The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. **Left:** 0.5.0, running on
+   neptune since 07:01Z (claim `r050`, `build/r050-run.sh`, `/root/r050/`, 123cc842 in the `dagda-probe:0.5.0` image with Dannan 0.12.4); it holds nothing.
 
 5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
    (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
@@ -62,18 +62,19 @@ days. Ilmarinen told 06:21Z.
   It must cover: commits acknowledged before any peer's head is seen; the new number already past the old one, so two commits bear one number; what a majority
   commit's evidence says when the peer drops the head.
   - **Design drafted: `TODO/2026-12-11-restored-node.md`.** The node sees that its files are a copy (a file that holds its own inode and birth time) and takes a
-    new author before its first commit; clocks stop deciding ancestry where history can. Its "to check" list and the red run come before it goes out.
+    new author before its first commit; clocks stop deciding ancestry where history can. The red runs are in; it goes out with the result of the run below.
   - The design must also say (the coordinator, from Ath's inode numbers): the sign the host gets that this node was restored and took a new author, per space or
     per node, readable after a restart, and what it means for commits already acknowledged; when it can come at the earliest, and whether a host can ask at start if
     its peers' heads have been seen (`caught_up` with `peers_compared` is the likely answer; Dagda refuses no commits); whether the host's values stay byte for byte
     the same when the node's commits are written again under the new author.
-  - The tests: `feature/restored-node` (local, `build/wt-restored`, 2e5e71a2, twelve `HeadsReconcile.ARestoredNode*`); the first three also on `restored-070`, `restored-082` and
-    `restored-050` (not checked: no Dannan 0.12 headers here; for neptune's probe images). Results: "Resume here", item 4.
+  - The tests: `feature/restored-node` (local, `build/wt-restored`, 3b15de3c: twelve `HeadsReconcile.ARestoredNode*`, the two further harms, the two on cut history, the lease); the first three also on `restored-070`, `restored-082` and
+    `restored-050`. Results: "Resume here", item 4.
   - The step by hand is proved on 0.7.0, 0.8.2 and 0.8.5's code, and everyone is told; 0.5.0 is left.
-  - **Two further tests, written (f3815f00), first run on saturn since 06:59Z** (claim `restored`, `/root/collect/mend-restored/`; red is expected): a restored node's majority commit
-    must not be answered as held when the peer drops its head (`Exchange::confirm`, heads/exchange.cpp:844, counts what `replicate_accepted_head` answers); and a
-    claim that reaches a peer at a covered number must not be collected before its head arrives.
-    `HeadsReconcile.ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt`, `NodeMaintenance.ARestoredPeersClaimOutlivesTheWaitForItsHead`.
+  - **Two further harms, red on 0.8.5's code** (f3815f00, saturn, Clang Release, 07:10Z, 2 of 2 failed, each at its own assertion): a majority commit of the restored node is answered as
+    held by a peer that dropped it, and is lost; a claim at a covered number is collected at a peer, and its DATA object with it, before the head arrives.
+    Not yet told to the coordinator: it goes with the next run's result.
+  - **Running on saturn since 07:15Z** (claim `restored`, `/root/collect/mend-cut/`, 3b15de3c): the two cases for cut history (one red expected, one green) and
+    `LeaseHeads.ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince` (by reading red). Then release the claim, put the result in the draft, and send the design to the coordinator.
   - **Promise to Ath: a head's clock never loses an author's entry** (its merge deletes by it). Nothing drops one today; no change that does lands before Ath is told.
     Ath is to decide coverage through `clock_covers` only, and is sent the new clock form before it lands.
 - **Asked by the coordinator (2026-12-11), for after 0.8.5's tag: a check of a stopped store before an upgrade.** Macha 0.98.0 and Ilmarinen 0.1.1 (from 0.7.0)
