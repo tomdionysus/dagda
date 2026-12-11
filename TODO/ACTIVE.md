@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 11:35Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 11:40Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -28,8 +28,10 @@ closed: anything more goes to the coordinator as a finding first. The coordinato
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
      **Started** (`feature/restore-guard`, local, `build/wt-guard`, on 6d13f0a6 with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
-     link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. Next in C: the peer's answer. The accept frame is a bare yes or no and does not say that a majority is
-     asked for (exchange.cpp:767-779), so the peer says no whenever the clocks alone decided; read first what the replicator does with that no, so that a true ancestor over a cut is not offered for ever.
+     link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. **Next in C: the
+     peer's answer**, the test first. `Replica::accept_commit` and `Space::accept` get a third out parameter (dropped by the clocks alone) and only the frame's handler (`heads/spaces.cpp:397`) turns it into a no;
+     their bool stays as it is, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. The test's pattern is
+     `HeadsMessages.ARefusedScopeStoresNothingAndSaysWhy` (an accept frame sent straight at the peer), with a yes where history is whole. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Repair of what nothing names** (`2026-12-11-repair-unnamed.md`): the filter at the push, claims sent after the copy, CONTROL with one sender and the message bound. A copy left unclaimed when the holder stops between the two is
      accepted and documented; no wire change. The claim walk charges what came, not an extent. The returning-holder case is seen to fail once with the claims left off.
@@ -50,12 +52,14 @@ closed: anything more goes to the coordinator as a finding first. The coordinato
 5. **For 0.9.0's port, from the link check against Dannan 0.15.0** (done, `COMPLETED.md`): a `SimNodes` configure hook reads its node's wall clock from `nodes.clock(i).unix_ms()` (Dannan c976a24);
    the scratch branch `link-015` (`build/wt-015`) is never merged, and no gate of 0.9.0 counts on it.
 
-6. **NEW: a write that failed is left before the ones after it** (found by reading, 2026-12-11 about 11:00Z; `2026-12-11-journal-damage.md`, "A write that failed"). After a full state disk or a failed sync
-   the sealed journals append behind the part that was written; acknowledged claims and owed copies after it are cut off at the next open, a node pack's later nodes cannot be read, a claims trie can be left
-   unusable. The same code in 0.5.0, 0.7.0 and 0.8.5. Six tests on `feature/journal-full-disk` (5a851946, local, `build/wt-full`, on 0.8.5's code with the mend), running on venus (`/root/lease-run/out-full/`,
-   claim `fulldisk`). Seen red, it goes to the coordinator as a finding, which decides between 0.8.5 and 0.8.6. No product code before that.
+6. **A write that failed is left before the ones after it: PROVED, and with the coordinator since 11:34Z** (`2026-12-11-journal-damage.md`, results there). Five of six tests red on 0.8.5's code
+   (`feature/journal-full-disk` 26938dca, local, `build/wt-full`; venus, GCC Release); `history.log` loses nothing. It rules between 0.8.5 and 0.8.6 (I recommended 0.8.6, ahead of the repair, with a known-fault line in
+   0.8.5's notes, its text in my message). Design (b) went with it. No product code before the answer.
 
-**Waits:** nothing holds 0.8.5. The coordinator's answer will be needed on item 6 and on the install hold. Ilmarinen's three questions no longer matter: its store was made by fc97bdc, which takes a random author where
+7. **Dannan 0.14.2 is live on apt** (the coordinator, 2026-12-11). The gate runs on 0.14.1 (saturn's installed one); `deb.yml` and `build/gate-085/deb-in-trixie.sh` take the newest in range, so the packages would be built on 0.14.2.
+   Asked: pin them to 0.14.1 (recommended)? Both of Dannan's packages are now named in `feature/ci-packages` (f7eee55a, not run); 0.8.5's `ci.yml` builds Dannan from its tag and is not affected.
+
+**Waits:** nothing holds 0.8.5. The coordinator's answer is awaited on items 6 and 7, and on the install hold. Ilmarinen's three questions no longer matter: its store was made by fc97bdc, which takes a random author where
 there is none (confirmed in the code). Dannan waits for nothing of ours.
 
 **Findings for 0.8.6 (2026-12-11, from Ilmarinen's question):**
