@@ -691,6 +691,20 @@ fewer records. Over 256 and quiet: a fault here.
 `foreground_quiet` keeps all its history, with no bound. Wanted: past some multiple of the threshold it runs busy or not. Which release: to
 ask the coordinator.
 
+**The shared author's fix, settled (2026-12-11; replaces the proposal (a) to (c) above; on `feature/shared-author`).** Read for it: a release clock
+entry of 0 releases nothing (`ledger/retention.cpp:59`), and the union takes the lower of two clocks, so one entry of 0 covers the mirror too.
+1. `heads::RegisterReachability` takes a function for the nodes known (`Nodes::roster()` and this node). With a register space open, `release()`
+   clocks at 0: every node id it has seen since the process started (the roster drops an absent node after `dead_after`, so the set is kept),
+   and every author listed by a usable head of an open space that is no register space, where a register space's clock lists it too. The
+   authors withheld are found in `release_head()` and are part of its digest, or a published release would outlive a node's return.
+2. `Replica::leave_node_author(node)`, called by `Space`'s constructor: an author record under the node's own id takes a fresh author, the node id
+   kept among the past ones. It only looks when the record is not the node's (nothing is loaded or created), and runs before any commit, so
+   nothing is in flight. Without it point 1 would keep every later claim for ever: growth with no removal. `Space` logs it, naming the space.
+   So the log line at open says a space wrote under the node's id until now.
+3. What stays for ever: claims made before the upgrade under a node's id, each bounded by what was written then. Say so in the notes.
+4. Not covered: a node absent since this node started, whose other space is not open here, sharing its id with a register space open here.
+The tests' shared author is then made so: open, write the author record, commit (the load is lazy), stop, start, and let the collector pass.
+
 **Rulings by the coordinator (2026-12-11, second set).** (1) 0.8.5 is the next version any host moves to; 0.8.4's running arm64 build is let finish,
 staged and reported, and goes on apt with 0.8.5; no new 0.8.4 job. (2) 0.8.5's scope is closed: repair credit, the retry wake-up, the collector with
 shared authors and the mirror case, the log line at open, the owed-copies journal rewritten at the last CONTROL debt and at open. (3) The truncation
