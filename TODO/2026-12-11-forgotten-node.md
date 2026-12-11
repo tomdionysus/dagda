@@ -82,7 +82,7 @@ delta of its. In a quiet space only the last writer is proven. What is proven is
 id and keep its custody, on a store 0.5.0 first wrote); the sixth test shows what is covered; Ilmarinen, Manannan and Louhi answer
 that no id was ever changed in their live stores, or 0.8.5 takes the fallback. History unreadable, cut or unknown proves nothing. The
 reading is the collector's and never delays an open. Measure its cost once at a start on a space with a long history.
-**Manannan answered:** its stores were first written by 0.6.1, each a cluster of one, no reset known: not exposed. A register space
+**Louhi answered:** no live store on Dagda, and none to be written below 0.8.6: not exposed. **Manannan answered:** its stores were first written by 0.6.1, each a cluster of one, no reset known: not exposed. A register space
 whose setting is off is never opened in that process (zones without `dns.listen`): its authors are in no clock here, so its claims
 must be kept; the never-opened form of the fifth test covers the rule.
 
