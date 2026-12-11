@@ -110,6 +110,7 @@ days. Ilmarinen told 06:21Z.
   - Tests first: one store for each refusal, compared file by file before and after the check, then really opened, so check and open are shown to agree.
   - To check, Macha's reading of 0.8.4: `dagda-migrate --write-manifest` copies the claims journal's frames undecoded (manifest.cpp:1291), so it passes a journal open
     refuses (sealed_journal.cpp:156, from retention.cpp:301), and it reads every object; `--dry-run` may leave lock files.
+  - **Answers written, by reading: `TODO/2026-12-11-upgrade-check.md`** (the real open over an overlay recommended; open takes every pack for writing, which must change first).
   - **Owed to the coordinator at the tag:** its size; whether open's checks come apart from its writes with open unchanged; whether it can be built on 0.8.5's own
     code; a simpler way if there is one. Its preference: second in 0.8.6, after the restore guard, or a release of its own if small.
 - **Owed to the coordinator once 0.8.5 is tagged and staged, before the repin to Dannan 0.15.0:** the answer on the hybrid clock, written:
