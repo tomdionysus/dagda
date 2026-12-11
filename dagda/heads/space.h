@@ -290,11 +290,20 @@ struct SpaceView {
   State state;     ///< The head decoded by the owner's codec.
 };
 
+/// An active node a read was not compared with, and why.
+struct NodeNotCompared {
+  std::string host;  ///< The node, as the roster names it.
+  std::string why;   ///< No answer, a refusal, or a head that could not be had.
+};
+
 /// A view, and how many of the active nodes it was compared with.
 struct ComparedView {
   SpaceView view;       ///< The view.
   size_t compared = 1;  ///< The nodes whose every head the view holds, this one included.
   size_t active = 1;    ///< The active nodes, this one included.
+  /// Short of a majority, every node that does not count. Empty with one: the nodes not heard by
+  /// then were not waited for, which says nothing against them.
+  std::vector<NodeNotCompared> left_out = {};
   /// How many of the active nodes make a majority.
   size_t needed() const noexcept { return active / 2 + 1; }
   /// Whether it was compared with a majority: it then holds whatever a majority has confirmed.
@@ -398,6 +407,7 @@ struct ComparedHead {
   Record record;        ///< The head.
   size_t compared = 1;  ///< The nodes whose every head it holds in its history, this one included.
   size_t active = 1;    ///< The active nodes, this one included.
+  std::vector<NodeNotCompared> left_out = {};  ///< As ComparedView::left_out.
 };
 
 /// What a space runs on. The node fills this; a test may hold any part.
@@ -545,7 +555,10 @@ class Space {
   /// The view read from the peers now, whatever is cached, and how many of the active nodes it
   /// was compared with: one counts when it answered with its heads and the view holds each in
   /// its history, so not when it did not answer, has not opened the space, or holds a head that
-  /// could not be had or folded here. With a majority (ComparedView::by_majority) the view holds
+  /// could not be had or folded here. It answers as soon as a majority counts, so `compared` is
+  /// then not a count of all that agree. A peer whose head moves meanwhile still counts: the head
+  /// it answered with is in the view, and what it made after is as any commit made after the read.
+  /// With a majority (ComparedView::by_majority) the view holds
   /// every commit confirm_majority() has acknowledged among the nodes active now, but one
   /// confirmed by a peer since put back from an older copy. Short of one it is still the best
   /// view to be had. Throws what converged() throws when no head serves. converged_waits.

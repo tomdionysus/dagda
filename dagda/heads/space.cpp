@@ -162,11 +162,11 @@ SpaceView Space::converged() {
 
 ComparedView Space::converged_by_majority() {
   if (_spec.policy.is_node_local() || !_services.compare) return {converged(), 1, 1};
-  const auto [head, compared, active] = _services.compare();
+  auto [head, compared, active, left_out] = _services.compare();
   // As read_uncached(): the same read, counted.
   const auto record = maybe_reconfigure(head);
   if (_replica->recovery_required()) _replica->mark_recovered();
-  return {SpaceView{record.generation, 0, record.hash, state_of(record)}, compared, active};
+  return {SpaceView{record.generation, 0, record.hash, state_of(record)}, compared, active, std::move(left_out)};
 }
 
 Record Space::read_record() {

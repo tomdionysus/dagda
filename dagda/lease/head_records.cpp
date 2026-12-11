@@ -104,12 +104,13 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
       if (!read.by_majority()) {
         out.failure = "the lease's record was compared with " + std::to_string(read.compared) + " of " + std::to_string(read.active) +
                       " active nodes, and a claim needs " + std::to_string(read.needed());
+        for (const auto& node : read.left_out) out.failure += "; not " + node.host + " (" + node.why + ")";
         return out;
       }
       known = std::move(read.view);
     } else {
       try {
-        known = space.converged();
+        known = space.converged_by_majority().view;
       } catch (const std::exception&) {
         // No converged view to check against: the join below folds with what this node holds.
       }
@@ -146,7 +147,7 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     // can lag this node's own commit, so the two are joined.
     std::optional<LeaseEntry> standing = joined->entry;
     try {
-      const auto view = space.converged();
+      const auto view = space.converged_by_majority().view;
       if (view.state)
         if (const auto* there = LeaseSpace::head_of(view.state).table.find(key)) standing = standing ? LeaseTable::merge(*standing, *there) : *there;
     } catch (const std::exception&) {

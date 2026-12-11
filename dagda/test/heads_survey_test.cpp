@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <exception>
 #include <optional>
@@ -174,10 +175,11 @@ TEST(HeadsSurvey, AReadByMajorityCountsTheNodesThatAnsweredWithTheirHeads) {
   Three three;
   ASSERT_TRUE(three.start());
 
+  // It answers at a majority, so the third node counts only when it was as quick.
   const auto all = space_on(three.a).converged_by_majority();
-  EXPECT_EQ(all.compared, 3u);
   EXPECT_EQ(all.active, 3u);
   EXPECT_TRUE(all.by_majority());
+  EXPECT_TRUE(all.left_out.empty());
   EXPECT_EQ(all.view.hash, space_on(three.a).replica().committed().hash);
 
   refuses(three.c, {numbers().get_heads});
@@ -191,6 +193,8 @@ TEST(HeadsSurvey, AReadByMajorityCountsTheNodesThatAnsweredWithTheirHeads) {
   EXPECT_EQ(alone.compared, 1u);
   EXPECT_EQ(alone.active, 3u);
   EXPECT_FALSE(alone.by_majority());
+  ASSERT_EQ(alone.left_out.size(), 2u) << "each node that does not count is named";
+  for (const auto& node : alone.left_out) EXPECT_NE(node.why.find("refused: 503"), std::string::npos) << node.host << ": " << node.why;
   EXPECT_EQ(alone.view.hash, space_on(three.a).replica().committed().hash) << "short of a majority it is still this node's view";
 }
 
@@ -211,9 +215,18 @@ TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerWhoseHeadCannotBeHad) {
   EXPECT_EQ(read.compared, 2u) << "b was counted, and its head is not in the view";
   EXPECT_FALSE(space_on(three.a).replica().history_is_ancestor(ahead.hash, read.view.hash));
 
+  auto silent = pushes;
+  silent.insert(numbers().get_heads);
+  refuses(three.c, silent);
+  const auto short_of_one = space_on(three.a).converged_by_majority();
+  EXPECT_FALSE(short_of_one.by_majority());
+  ASSERT_EQ(short_of_one.left_out.size(), 2u);
+  EXPECT_TRUE(std::any_of(short_of_one.left_out.begin(), short_of_one.left_out.end(),
+                          [](const heads::NodeNotCompared& node) { return node.why == "its head could not be had here"; }));
+
   three.b.interpose({});
   const auto whole = space_on(three.a).converged_by_majority();
-  EXPECT_EQ(whole.compared, 3u);
+  EXPECT_EQ(whole.compared, 2u) << "b counts once its head can be had";
   EXPECT_TRUE(space_on(three.a).replica().history_is_ancestor(ahead.hash, whole.view.hash));
 }
 
@@ -231,10 +244,81 @@ TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerThatHasNotOpenedTheSpace) {
   EXPECT_FALSE(read.by_majority());
 }
 
+// The far node of three costs a read by majority nothing: with survey_call far past what the contract allows,
+// the read returns while the third node still holds its answer, and nothing is held against that node.
+TEST(HeadsSurvey, AReadByMajorityGoesOnWithoutTheNodeItDoesNotNeed) {
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto patient = founder();
+  patient.exchange.survey_call = 60s;
+  auto& a = cluster.add("a", patient);
+  auto& b = cluster.add("b", joiner());
+  auto& c = cluster.add("c", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  dannan::test::GateOpener opener(gate);
+  never_answers_its_heads(c, gate);
+  const auto started = std::chrono::steady_clock::now();
+  const auto read = space_on(a).converged_by_majority();
+  EXPECT_LT(std::chrono::steady_clock::now() - started, contract_deadline);
+  EXPECT_EQ(read.compared, 2u);
+  EXPECT_TRUE(read.by_majority());
+  EXPECT_TRUE(read.left_out.empty()) << "c was not waited for, which is not a fault of c's";
+  EXPECT_FALSE(exchange_on(a).stalled(c.context().identity().id()));
+}
+
+// A peer's head moves while it is read: it answered with one head, and commits another before that one is
+// fetched. The head it answered with is in the view, so it counts.
+TEST(HeadsSurvey, APeerThatCommitsWhileItsHeadIsReadStillCounts) {
+  dannan::test::Gate gate;
+  Three three;
+  ASSERT_TRUE(three.start());
+  const std::set<dannan::net::MessageType> pushes{numbers().put_history_entry, numbers().put_commit, numbers().accept_commit};
+  refuses(three.a, pushes);
+  auto silent = pushes;
+  silent.insert(numbers().get_heads);
+  refuses(three.c, silent);
+  write_key(three.b, "before the read");
+  const auto answered = space_on(three.b).replica().committed();
+
+  dannan::test::GateOpener opener(gate);
+  three.b.interpose([&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                            const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == numbers().get_history_entry) gate.enter_and_wait();
+    return std::nullopt;
+  });
+  heads::ComparedView read;
+  std::exception_ptr failed;
+  std::thread reading([&] {
+    try {
+      read = space_on(three.a).converged_by_majority();
+    } catch (const std::exception&) {
+      failed = std::current_exception();
+    }
+  });
+  // B has answered with its head, and is now asked for that head's history.
+  const bool asked = gate.wait_for_entries(1, 10s);
+  if (asked) write_key(three.b, "between the answer and the fetch");
+  gate.open();
+  reading.join();
+  ASSERT_TRUE(asked);
+  ASSERT_FALSE(failed);
+  EXPECT_EQ(read.compared, 2u);
+  EXPECT_TRUE(read.by_majority());
+  EXPECT_TRUE(space_on(three.a).replica().history_is_ancestor(answered.hash, read.view.hash));
+}
+
 TEST(HeadsSurvey, ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers) {
   dannan::test::Gate gate;
   Cluster cluster;
-  auto& a = cluster.add("a");
+  // A survey that waited c out would take this long, so no step of the acquire may wait for it.
+  ClusterNodeOptions patient;
+  patient.exchange.survey_call = 60s;
+  auto& a = cluster.add("a", patient);
   auto& b = cluster.add("b");
   auto& c = cluster.add("c");
   cluster.start_all();

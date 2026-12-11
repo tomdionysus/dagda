@@ -267,7 +267,7 @@ Bytes Exchange::addressed(Bytes payload) const {
 // ---- Calls ------------------------------------------------------------------
 
 Exchange::PendingCall Exchange::start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
-                                           dannan::net::CallWatch watch) {
+                                           dannan::net::CallWatch watch, std::shared_ptr<contract::CallArrivals> arrivals) {
   if (_stopping.load(std::memory_order_acquire)) throw std::runtime_error("node is stopping; outbound calls are unavailable");
   if (current_offer) {
     const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(current_offer->deadline - _time.now());
@@ -275,7 +275,7 @@ Exchange::PendingCall Exchange::start_call(const Peer& owner, message::MessageTy
     deadline = std::min(deadline, left);
   }
   PendingCall pending;
-  pending.wait = std::make_shared<contract::CallWait>();
+  pending.wait = std::make_shared<contract::CallWait>(std::move(arrivals));
   pending.handle = _context.routes().call(
       owner, type, std::move(payload), frame, deadline, _context.time().executor(),
       [wait = pending.wait](CallOutcome result) { wait->give(std::move(result)); }, watch);
@@ -902,15 +902,10 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
 
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
-std::vector<std::pair<Exchange::Peer, Acceptance>> Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
-                                                                                     std::chrono::milliseconds bound, PeersPassedOver& missed,
-                                                                                     HeadSurvey* answered) {
-  std::vector<std::pair<Peer, Acceptance>> out;
+Exchange::HeadSurvey Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound,
+                                                       PeersPassedOver& missed) {
+  HeadSurvey out;
   const auto found = [&](const Peer& owner, std::vector<Acceptance> heads) {
-    if (answered) {
-      auto& named = (*answered)[owner.id];
-      for (const auto& head : heads) named.push_back({head.generation, head.hash});
-    }
     for (auto& head : heads) out.emplace_back(owner, std::move(head));
   };
   const auto take = [&](const Peer& owner, CallOutcome outcome) {
@@ -961,20 +956,23 @@ bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, 
   return accept_commit_on(owner, acceptance, frame);
 }
 
-Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round, HeadSurvey* answered) {
+Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round) {
   if (given.empty()) throw HeadsNotReady("metadata replicas unavailable");
   PeersPassedOver own;
   auto& missed = round ? *round : own;
+  auto surveyed = discover_accepted_heads(given, frame, _options.survey_call, missed);
+  // What follows asks only those that answered: a peer cut off is neither a witness nor a replica.
+  auto nodes = given;
+  std::erase_if(nodes, [&](const Peer& peer) { return missed.contains(peer.id); });
+  return settle_heads(nodes, std::move(surveyed), frame, pause, missed);
+}
 
+Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed) {
   struct ObservedHead {
     std::vector<Acceptance> certificates;
     std::vector<Peer> owners;
   };
   std::map<Hash256, ObservedHead> observed;
-  auto surveyed = discover_accepted_heads(given, frame, _options.survey_call, missed, answered);
-  // What follows asks only those that answered: a peer cut off is neither a witness nor a replica.
-  auto nodes = given;
-  std::erase_if(nodes, [&](const Peer& peer) { return missed.contains(peer.id); });
   for (auto& [owner, acceptance] : surveyed) {
     auto& head = observed[acceptance.hash];
     if (std::none_of(head.owners.begin(), head.owners.end(), [&](const Peer& value) { return value.id == owner.id; })) head.owners.push_back(owner);
@@ -1274,14 +1272,103 @@ ComparedHead Exchange::read_by_majority() {
   const auto& replica = _space->replica();
   if (replica.committed().generation <= 1) (void)discover_or_form();
   const auto active = _context.nodes().active();
-  HeadSurvey answered;
-  ComparedHead out{read_group(active, FrameType::control, {}, nullptr, &answered), 0, std::max<size_t>(active.size(), 1)};
-  // This node is judged as its peers are: a head of its own that was set aside is not in the one read.
-  for (const auto& [node, heads] : answered)
-    if (std::all_of(heads.begin(), heads.end(),
-                    [&](const HeadIdentity& head) { return head.generation <= 1 || replica.history_is_ancestor(head.hash, out.record.hash); }))
-      ++out.compared;
-  return out;
+  const size_t count = std::max<size_t>(active.size(), 1);
+  const size_t needed = count / 2 + 1;
+
+  // One node of the read: its call while that is out, then its heads, or why it gave none.
+  struct Asked {
+    Peer peer;
+    PendingCall call;
+    bool ended = false;
+    bool answered = false;
+    std::vector<Acceptance> heads;
+    std::string why;
+  };
+  std::vector<Asked> asked;
+  asked.reserve(active.size());
+  // The calls still out when this ends, by an answer or by a throw, are ended with it.
+  struct Ending {
+    Exchange& exchange;
+    std::vector<Asked>& asked;
+    ~Ending() {
+      for (auto& one : asked) {
+        if (one.ended || !one.call.wait) continue;
+        exchange._calls.remove(one.call.wait);
+        if (one.call.handle) one.call.handle->cancel();
+      }
+    }
+  } const ending{*this, asked};
+
+  const auto arrivals = std::make_shared<contract::CallArrivals>();
+  for (const auto& peer : active) {
+    auto& one = asked.emplace_back();
+    one.peer = peer;
+    if (peer.id == self()) {
+      one.ended = one.answered = true;
+      one.heads = certificates();
+      continue;
+    }
+    try {
+      one.call = start_call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, _options.survey_call, {}, arrivals);
+    } catch (const MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception& error) {
+      one.ended = true;
+      one.why = std::string("not asked: ") + error.what();
+    }
+  }
+  const auto take = [&](Asked& one) {
+    one.ended = true;
+    const auto outcome = wait_call(one.call);
+    if (!outcome.reply) {
+      one.why = "no answer: " + (outcome.failure.empty() ? std::string("no reply") : outcome.failure);
+      return;
+    }
+    if (outcome.reply->type != _options.numbers.heads_reply) {
+      const auto refusal = dannan::net::refusal_of(*outcome.reply);
+      one.why = refusal ? "refused: " + std::to_string(refusal->status) + " " + refusal->code + ": " + refusal->message : "answered without its heads";
+      return;
+    }
+    try {
+      one.heads = decode_acceptance_set(outcome.reply->payload);
+      one.answered = true;
+    } catch (const std::exception& error) {
+      one.why = std::string("its heads cannot be read: ") + error.what();
+    }
+  };
+
+  PeersPassedOver missed;
+  for (;;) {
+    // Counted before the calls are looked at, so an answer that comes in between is not slept past.
+    const auto seen = arrivals->count();
+    for (auto& one : asked)
+      if (!one.ended && one.call.wait->given()) take(one);
+    const bool all = std::all_of(asked.begin(), asked.end(), [](const Asked& one) { return one.ended; });
+    if (all || static_cast<size_t>(std::count_if(asked.begin(), asked.end(), [](const Asked& one) { return one.answered; })) >= needed) {
+      std::vector<Peer> nodes;
+      HeadSurvey surveyed;
+      for (const auto& one : asked) {
+        if (!one.answered) continue;
+        nodes.push_back(one.peer);
+        for (const auto& head : one.heads) surveyed.emplace_back(one.peer, head);
+      }
+      if (nodes.empty()) throw HeadsNotReady("metadata replicas unavailable");
+      ComparedHead out{settle_heads(nodes, std::move(surveyed), FrameType::control, {}, missed), 0, count, {}};
+      for (const auto& one : asked) {
+        // This node is judged as its peers are: a head of its own that was set aside is not in the one read.
+        const bool counts = one.answered && std::all_of(one.heads.begin(), one.heads.end(), [&](const Acceptance& head) {
+                              return head.generation <= 1 || replica.history_is_ancestor(head.hash, out.record.hash);
+                            });
+        if (counts)
+          ++out.compared;
+        else
+          out.left_out.push_back({one.peer.host, one.answered ? "its head could not be had here" : one.why});
+      }
+      if (out.compared >= needed) out.left_out.clear();
+      if (all || out.compared >= needed) return out;
+    }
+    arrivals->wait_past(seen);
+  }
 }
 
 // ---- Adverts and notices ----------------------------------------------------
