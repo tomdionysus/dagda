@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 10:10Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 10:20Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -199,7 +199,7 @@ first commit after it opens, so restarts add no clock entry; the clock is kept i
 commit; the release walk replaces a live object's covered claims by one of the node's own; the fence is (epoch, author, tag).
 Its conditions are in the note, and modelled exact (`build/author-model/`: `model.py`, `claims.py`, `steps.py`): an earlier start's last number
 comes from the head held, never the number reserved. That a head is kept before a peer is sent it is checked in the code. The pure clock
-(`dagda/heads/clock.{h,cpp}`) is written with its tests (syntax checked, not built); next the fence's (epoch, author, tag). Left for later: tests
+(`dagda/heads/clock.{h,cpp}`) is written with its tests, and the fence takes (epoch, `GrantId`: author and start's tag) since 2026-12-11 (c2e4a491). Left for later: tests
 through the real exchange of a wiped store and of a chain that cannot be fetched. It ships in the leases' change of stored form.
 **Gaps found for Ath (2026-12-10):** no range erase on a tree; `Space::changed` works the whole difference out again each
 page; a register space's collector pass walks its whole tree. Ath is told. The fourth, a delta past the 128 MiB message
@@ -222,11 +222,12 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
-   **State (the branch's tip, syntax checked, nothing built or run):** the fold, the commit rules, the codec, the tests (the two through the
-   contract and the real exchange among them), the fuzz corpus, the changelog and the guide (all but the fence) are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
+   **State (the branch's tip 5eeda728, pushed; its first build is running on venus since 10:06Z, results in `/root/lease-run/out-first/`):** the fold, the commit rules, the codec, the tests (the two through the
+   contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
    on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
-   **Next:** build and run `HeadsClock.*` and the lease tests when cores are free (each rule seen failing with it taken out); then the clock's users, the fence's (epoch, author, tag) and the ledger's rule, best after
+   **Next:** read that run; then each rule taken out once and seen to fail (`build/lease-broken.py`, 17 cases, to `/root/lease-run/`; needs the first build's tree);
+   a test that a claim refused by peers and lost leaves nothing in `unconfirmed`; then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
    DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
@@ -521,6 +522,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 Each still governs; reopened only by asking.
 
+- **A receiver's fence gets the grant beside the record, not inside it (2026-12-11, `feature/lease-records`):** `EpochFence::admit` and
+  `observe` take a `GrantId`; `Lease` gains no field. Why: the record's bytes do not carry the grant, so a field there would be lost in silence
+  by every encode. A record observed without its grant teaches the epoch alone.
 - **A space moved from Macha takes a new author at its first commit, once (2026-12-11; reported to the coordinator, not yet answered):** its author record has no past authors, and neither has 0.5.0's
   record of a node id, so nothing on disk tells them apart. A new author costs some garbage kept; going on with the old one could release what is in use.
 - **0.8.5 comes before DurableStore (2026-12-10, the coordinator):** repair's blockage stays on released code (6 copies of 9 after 307 s), and both
