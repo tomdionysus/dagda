@@ -92,10 +92,21 @@ low under a root they do not belong to, and what is counted zero is let go. So d
 
 A damaged `root` file throws in the constructor for all of them, so today an index that could be made again keeps the node from starting.
 
-## To settle in the code
+## What the exception cannot tell apart
 
-- `rekey` and `read_only` stop at the same place and need the same rule; `NodePack` already refuses any whole frame that does not open, the last one
-  included, which is stricter than rule 3 and may refuse an ordinary crash whose last frame has its full length.
+- **A damaged length that claims too much** also puts the next whole frame inside the claimed end. Two checks come first. A length past the journal's
+  own limit was never written by an append, so it is damage: refuse. And the frame is tried once more with the length the gap gives it: if it opens,
+  only its length was damaged, and it is applied. What is left is a length and something else of one frame damaged together: it is left out with the
+  warning, where refusing would be right. Rare, and no worse than today, which cuts everything from there on.
+- **Two failed appends one after the other** leave two parts. Together they may be longer than the first one claims, and then the open refuses. It errs
+  to the safe side: nothing is cut, and the operator is told.
+
+## Settled in the code
+
+- The replay, `rekey` (294-336) and `read_only` (338-381) each have the loop. They become one walk that only reads and says how it ended: whole, torn
+  from here, refused at this offset. Replay cuts only for "torn", `rekey` writes nothing for "refused". The upgrade check needs the same walk.
+- `NodePack` (`node_pack.cpp:65-68`) refuses any whole frame that does not open, the last included, so an ordinary crash whose last frame has its
+  length and not its data keeps the node from starting. It takes the same rule: last and alone is a tear.
 - What an operator does about a refusal: keep the directory, restore the node from its backup, as 0.8.5's notes say for the claims log.
 
 ## Tests first
@@ -107,3 +118,6 @@ Each on the claims log, the trie's journal and the node pack; red where today's 
 - A batch of CONTROL debts with a middle frame zeroed: opens.
 - A node that the trie's root names, damaged: refused, and the journal not cut.
 - A trie's journal frame of another version: refused.
+- A whole frame after a part of one, as a full disk leaves it: opens, every later claim there, with the warning (red: today's open cuts them).
+- A damaged length, too long within the limit and past it: the first is applied, the second refused.
+- A held ledger and the reference counts, damaged: the node starts, the first seeded again, the second counted again before anything is let go.
