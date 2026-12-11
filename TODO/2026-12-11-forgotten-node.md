@@ -1,6 +1,22 @@
 # A register space may release what a forgotten node claimed for another space
 
-Draft, 2026-12-11, by reading (release/0.8.5). To the coordinator if the fifth form (`ANodeForgotten`) is red, before any code.
+Draft, 2026-12-11, by reading (release/0.8.5). **The fifth form (`ANodeForgotten`) is red on 0.8.5's code and on 0.8.4's, in both variants**, so the mend goes into 0.8.5.
+
+## The design as sent (05:43Z; waits for the coordinator's yes). It replaces the rules below where they differ
+
+The head is the only proof; no history is read. In the collector's inventory pass (`RegisterReachability::inventory`):
+
+1. **Own authors** are read from `author.meta` by a new read that creates nothing (`author_ids` makes a record when there is none): the current one if `past` is not empty, and the past ones but the last.
+2. **Proof:** a usable head with no second parent, its parent held and read, exactly one clock entry raised, its `lamport` above the parent's, and every register in its tree with that stamp (at least one) written by a node other
+   than the author. The author goes into a set in memory that only grows.
+3. **Disproof wins:** every writer any register read names goes into `_known_nodes`, which line 257 withholds.
+4. In `release()` any clock author neither own nor proven is at zero; 255-257 stay. The digest of `release_head()` and the `Release` take the proven set, so new proof brings a new release.
+   Zero means kept, as does an author the clock lacks (`ledger/retention.cpp:178-191`).
+5. `leave_node_author` also leaves an author whose record has no earlier id.
+
+A reader of writers is added beside `RegisterMap::named_objects`: one more walk of each head's register tree per inventory, to be measured on a large tree. Why no history: most register commits are stored whole, without
+their registers. Cost: after a restart a peer's garbage waits until a pass sees that peer's own plain commit as a head. A delta no longer disproves, so the changed id is caught only while a register written under the old id
+stands. Tests: those below, and the changed id, this node's own and a peer's.
 
 ## The fault
 
