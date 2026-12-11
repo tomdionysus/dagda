@@ -94,7 +94,8 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
   space, how old and what to do; that nodes all equally old start normally.
-  Draft: `TODO/2026-12-11-tombstone-window.md` (a key on one side only goes if the common base holds it at the same version; no clock).
+  Draft: `TODO/2026-12-11-tombstone-window.md` (the common base cannot answer it: its tree is not kept; the cure is
+  each register naming its writing commit, in the change of stored form; 0.8.6 gets a notice only. A recommendation, not yet sent).
 - Leases have no such fault today: no product code removes a name, so no epoch starts again (read; the draft's section on leases). It is a condition on the lease records'
   change: a name taken out must not let its next taker start at an epoch given out before.
 
