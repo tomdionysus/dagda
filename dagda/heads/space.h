@@ -590,6 +590,9 @@ class Space {
   /// Accepted heads, without those set aside. Reads can write (R6): a set-aside whose
   /// membership has moved is cleared here.
   std::vector<Record> usable_heads() const;
+  /// Which those are, in hash order, without reading any: what tells a caller that the set
+  /// has changed. Clears a set-aside as usable_heads() does.
+  std::vector<HeadIdentity> usable_head_identities() const;
 
   /// Owes the peers `claims`, a merge's, beside whatever head is owed already. Waits on nothing.
   void owe_claims(OwedClaims claims) DANNAN_EXCLUDES(_owed_mutex);
@@ -741,6 +744,8 @@ class Space {
 
   // Guards no state: serialises mutations, as Macha's does, across each local commit.
   dannan::contract::IoMutex _mutation_mutex;
+  // A set-aside made under another membership is dropped, as a read of the heads does first.
+  void clear_stale_set_aside() const;
   // The membership heads were set aside under.
   mutable std::atomic_uint64_t _set_aside_stamp{0};
   mutable std::atomic_uint64_t _set_aside_count{0};

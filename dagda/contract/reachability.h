@@ -81,7 +81,11 @@ class ReachabilityProvider {
 
   // The generation an inventory would be answered at now; cheap. And the
   // newest this node knows of, which it may not yet hold: an inventory
-  // behind it is never used destructively.
+  // behind it is never used destructively. Both move whenever the set of heads
+  // the owner has accepted does, a second head at the same generation
+  // included: one that stood still would let an inventory taken before the head
+  // delete what only the head names. known_generation() is asked again before each
+  // delete, on the collector's thread and never inside `removal` below.
   static constexpr dannan::sched::Waits generation_waits = dannan::sched::local_waits;
   virtual uint64_t generation() = 0;
   virtual uint64_t known_generation() = 0;
