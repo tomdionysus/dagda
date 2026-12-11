@@ -49,14 +49,15 @@ class RegisterReachability final : public contract::ReachabilityProvider {
   /// collector rests while no owner is registered either. Thread-safe; waits on nothing.
   size_t open_spaces() const;
 
-  /// A digest of each open space's id, current generation and revision; zero with none open.
+  /// A digest of each open space's id, current generation and revision, and usable heads: it
+  /// moves whenever a head is accepted or goes, whatever their generations. Zero with none open.
   uint64_t generation() override;
   /// The last inventory's stamp while no exchange knows of a newer generation than its space
   /// holds and generation() has not moved since; UINT64_MAX otherwise, which keeps the gates shut.
   uint64_t known_generation() override;
-  /// What each open space's current view refers to (and, with several heads, each usable head's
-  /// too), stamped with a digest of each space's id, view generation and revision. A space with
-  /// no view yet, or a node or object list that cannot be read, makes it incomplete; `pause`'s
+  /// What each open space's current view refers to and what each usable head does, stamped as
+  /// generation() with the heads it read. A space with no view yet, an accepted head that cannot
+  /// be read here, or a node or object list that cannot, makes it incomplete; `pause`'s
   /// MaintenanceStopping goes through.
   contract::Reachability inventory(const std::function<void()>& pause) override;
   /// A digest of each open space's id and usable heads; none with no space open.
