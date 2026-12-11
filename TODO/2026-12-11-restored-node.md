@@ -87,4 +87,9 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
   - *Owed copies.* A debt bears its commit's number and is keyed by it (owed_copies.h:110, 123). One paid since the backup comes back and is paid again: a claim at an
     old number, which the collector there releases as soon as nothing names the object. That costs a message and loses nothing. One taken on since the backup is
     forgotten, as is the commit it belonged to on this node; the peers that hold the commit made their own claims. No number is given out from this file.
+- **What a confirming peer answers, by reading.** `accept_commit` returns true whether it took the head or dropped it as an ancestor (replica.cpp:1746-1797), and that yes counts
+  towards a majority (`Exchange::confirm`). Where history joins the two heads the yes is true: the peer's head holds the commit's effect. Where only the clocks said so it
+  may be false, and a commit of a restored node is then reported as held by a majority that has thrown it away. **So with C:** an ancestor by history answers yes as now; one
+  that the clocks alone decided, at a cut, answers no to an offer that asks for a majority. A true one refused so costs the writer a `CommitNotReplicated` for a commit
+  that stands, which that error already means. A case: majority space, restored node, peers with cut history; the commit must not be answered as held.
 - The older `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken` expects the repeated number without the mark. It changes with A.
