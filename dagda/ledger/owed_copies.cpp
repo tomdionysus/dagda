@@ -89,14 +89,14 @@ constexpr size_t compact_floor = 1024;
 
 }  // namespace
 
-OwedCopies::OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger)
-    : _path(std::move(path)), _key(std::move(key)), _logger(std::move(logger)) {
+OwedCopies::OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger, JournalRead read)
+    : _path(std::move(path)), _key(std::move(key)), _logger(std::move(logger)), _read(std::move(read)) {
   if (!_key) throw std::invalid_argument("the owed-copies record needs the node-local key");
   Lock lock(_mutex);
   // A compaction that crashed before its rename left a file nobody reads.
   std::error_code ignored;
   std::filesystem::remove(_path.string() + ".next", ignored);
-  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger);
+  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger, _read);
   _frames = _journal->replay([this](std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex) { apply(frame); }, max_frame, "owed copies");
   if (!_owed.empty()) _logger.info("owed copies: " + std::to_string(_owed.size()) + " objects still owe copies");
   if (!_control.empty()) _logger.info("owed copies: " + std::to_string(_control.size()) + " CONTROL debts still owed");
@@ -263,7 +263,7 @@ void OwedCopies::compact() {
     _logger.warn("owed copies: compaction failed, the journal kept: " + std::string(error.what()));
   }
   // Replayed, so its appends follow the frames it holds.
-  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger);
+  _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger, _read);
   _frames = _journal->replay([](std::span<const uint8_t>) {}, max_frame, "owed copies");
 }
 
