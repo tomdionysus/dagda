@@ -11,21 +11,19 @@ jupiter (`/root/deb084`). Then: `release.sh -n`, stage, sha256s to the coordinat
 0.8.2 is on apt for both architectures. 0.8.3 and 0.8.4 are installed on no Pi until the coordinator lifts the hold.
 
 **The order (the coordinator, 2026-12-11):**
-1. 0.8.4's arm64 packages.
-2. **The test Ilmarinen 0.1.1 waits on**, to pass on 0.8.4's tag: a register space and a tree space on one node, no provider,
-   nothing lost after collector passes; and the same with two spaces sharing one author, as stores made before 0.5.1 could.
-   By reading the shared author does lose data (last section), so the fix goes in 0.8.5. It goes ahead of the rerun at 16 MiB.
-   Written on `feature/shared-author` (local, `build/wt-author`): four cases, own and shared authors, with and without an owner;
-   queued on venus behind the collector's runs (`/root/collect/author`). Ilmarinen's stores began on 0.5.1-19, so its case is own authors.
-   Still to write: a store really made by 0.5.0's code and opened by the new (worktree `build/wt-050`, needs Dannan 0.12.2 on a Pi),
-   and the same with heads off and an owner, passes past the grace (Macha's 0.97.2 on 0.5.0 today, 0.98.0 on 0.8.2).
-   Collector's red run is in (2026-12-11, venus): its 5 tests fail on 0.8.4's code as designed; the green run follows.
-   Then Lir's truncation, the owed-copies journal, and the reading of 0.5.0 to 0.8.2 for Macha, in that order (last section). That reading
-   covers retention, `sealed_journal`, the control store, the claim store and every stored format.
-3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check.
-   Each test red on 0.8.4's code, then green. Collector runs are on venus (`/root/collect/out`), repair's on jupiter
-   (`/root/gate-084/credit-*`). Then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes
-   into LLMS.yaml, and the fault in the last section into its known faults.
+1. 0.8.4's arm64 packages (the running build only); they go on apt together with 0.8.5, the next version any host moves to.
+2. **The shared author** (`feature/shared-author`, local, `build/wt-author`: a tests commit on 0.8.4's code, then the fix). Running on
+   venus, red then green (`/root/collect/author`). The own-authors cases must pass on 0.8.4's code: Ilmarinen 0.1.1 waits on that
+   result. Then a store really made by 0.5.0's code and opened by the new (`build/wt-050`, needs Dannan 0.12.2 on a Pi), also with
+   heads off and an owner, passes past the grace (Macha's case), and the log line checked on it.
+   **The collector's runs are done (venus, 2026-12-11):** on 0.8.4's code its 5 tests fail as designed and 53 pass; with the fix 58 of
+   58. Moving the stamp on an accepted head costs no extra inventory: 20 rounds, 80 passes and 40 rebuilds both ways, settling 4
+   passes and 1 rebuild both ways; reading the generation 1.9 and 1.4 us for 1 space, 47.0 and 46.8 us for 64.
+3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check, the
+   shared author, the owed-copies journal. Scope closed. Repair's runs are on jupiter behind the packages (`/root/gate-084/credit-*`).
+   Lir's figures on truncation must explain its failures before the tag. The coordinator gets the full list of changes when the
+   head is fixed, then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes into LLMS.yaml, and
+   the faults in the last section into its known faults. Then the 0.5.0 to 0.8.2 reading for Macha (last section).
 4. **0.8.6: repair of what nothing names**, DATA and CONTROL (last section). The survey's cost goes to the coordinator before
    the fix is built.
 5. DurableStore with `feature/clock-growth`, its own release on Dannan 0.14.x (Mimir's live nodes hold every key in memory and
@@ -651,19 +649,7 @@ The mirror, in every version: a provider's clock that lists an author another sp
 (`ledger/union_reachability.cpp:121`; 0.5.0 asks the provider alone). The fix covers both directions.
 Asked of the fix by the coordinator: it holds for existing stores as they are, matches by space (Aonbharr and Ath will have many register
 spaces a node), and is tested with a store 0.5.0 wrote, with a provider, and with heads off.
-**Design proposed (2026-12-11, not yet agreed with the coordinator, nothing written):**
-The lowest clock over several spaces that write under one author is safe as long as every one of them also names what it holds and
-lists the author (each keeps its own numbers, so a claim in flight is always past its own space's clock). The loss comes from a space that
-claims but is not asked: a tree space with no owner, or an owner that is behind. So:
-(a) `RegisterReachability::release` clocks an author at zero when an open space that claims and is not a register space lists it or writes
-under it, or when it is the id of this node or of one on the roster (a space not open yet, or behind). Lease spaces do not count.
-(b) The same doubt on an author the owner lists and a register space writes under but does not list yet.
-(c) At open, a space whose author is the node's own id takes a fresh one once, the old id going to its past authors, as a lost author
-file already does (`heads/replica.cpp:366`). Otherwise (a) would keep every later claim of such a store for ever: growth with no
-removal. Only claims made before the upgrade then stay, and that is to be said in the notes with how a host frees them, if it can.
-What (a) misses: an old author of a node gone from the roster, shared with a space that is not open here. Say so, or close it.
-One log line when (c) acts, as nothing outside the process can read the sealed author file. To establish: whether anything claims again a
-live object wrongly released; that (c) is safe with commits reserved and not accepted.
+To establish: whether anything claims again a live object wrongly released.
 
 **The coordinator's rulings (2026-12-11):** (1) the log line at open goes in 0.8.5: it names the space, says in plain words what it means, and
 is tested on the store 0.5.0's code wrote; (2) the mirror is covered, its own test red first; (3) 0.8.5's notes say how a host finds a wrong
