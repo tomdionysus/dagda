@@ -122,22 +122,20 @@ TEST(LedgerReferenceCounts, AReplacementTheDiskCutShortLeavesNoRoot) {
   EXPECT_FALSE(reopened.views().extents.get(b));
 }
 
-// What an older version left behind a write its disk cut short: part of a frame in the middle of a count trie's
-// journal, with a later change behind it, and the state clean. The open cuts the journal there, and the later change
-// goes with it.
-struct CountsWithAPartLeft {
-  explicit CountsWithAPartLeft(const char* trie) : journal(path / trie / "journal.log") {
+// A count trie's journal that ends in part of a frame under a clean state, as a device that lost a synced write leaves
+// it. The open cuts the journal there, and the last change goes with it.
+struct CountsWithATornEnd {
+  explicit CountsWithATornEnd(const char* trie) : journal(path / trie / "journal.log") {
     {
       ReferenceCounts counts(path, key_of(19), 1 << 20, quiet_logger());
       counts.reset(root1, {a}, {a}, {1, 1});
       EXPECT_TRUE(counts.change(root2, {b}, {}, {b}, {}, {2, 2}));
       whole = std::filesystem::file_size(journal);
-      const auto frame = contents();
-      std::ofstream(journal, std::ios::binary | std::ios::app).write(frame.data(), 40);
       // `a` gets its second reference, which the cut takes away.
       EXPECT_TRUE(counts.change(root3, {a}, {}, {a}, {}, {3, 3}));
     }
-    EXPECT_GT(std::filesystem::file_size(journal), whole + 40);
+    EXPECT_GT(std::filesystem::file_size(journal), whole + 5);
+    std::filesystem::resize_file(journal, std::filesystem::file_size(journal) - 5);
     EXPECT_EQ(state_byte(), 1);
   }
   std::string contents() const {
@@ -170,7 +168,7 @@ constexpr const char* left_part_warning = "counted again from the start";
 TEST(LedgerReferenceCounts, AJournalCutUnderACleanStateLeavesNoRoot) {
   for (const auto* trie : {"extents", "nodes"}) {
     SCOPED_TRACE(trie);
-    const CountsWithAPartLeft bed(trie);
+    const CountsWithATornEnd bed(trie);
     const auto sink = std::make_shared<test::RecordingSink>();
     {
       ReferenceCounts counts(bed.path, key_of(19), 1 << 20, test::logger_into(sink));
@@ -194,7 +192,7 @@ TEST(LedgerReferenceCounts, AJournalCutUnderACleanStateLeavesNoRoot) {
 TEST(LedgerReferenceCounts, AStopBetweenTheMarkAndTheCutStillLeavesNoRoot) {
   for (const auto* trie : {"extents", "nodes"}) {
     SCOPED_TRACE(trie);
-    const CountsWithAPartLeft bed(trie);
+    const CountsWithATornEnd bed(trie);
     const auto uncut = bed.contents();
     // The open stops there: its read of the part is the last thing it does with the journal before the mark.
     int marks = 0;
@@ -216,7 +214,7 @@ TEST(LedgerReferenceCounts, AStopBetweenTheMarkAndTheCutStillLeavesNoRoot) {
 
 // A crash in the middle of a change leaves a torn frame and a state that says so already: nothing to warn of.
 TEST(LedgerReferenceCounts, ATornFrameUnderADirtyStateIsNotWarnedOf) {
-  const CountsWithAPartLeft bed("extents");
+  const CountsWithATornEnd bed("extents");
   std::filesystem::resize_file(bed.journal, bed.whole + 40);
   {
     std::ofstream state(bed.path / "state", std::ios::binary | std::ios::in | std::ios::out);
