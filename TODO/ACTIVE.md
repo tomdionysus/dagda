@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 14:54Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 14:59Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -50,7 +50,7 @@ the coordinator gets that list.
      **Public calls, decided (14:55Z):** the watch sits in `OwnFiles`, told under its lock after the mark is kept, posted in order; `Heads::restored(space)`, `Heads::clear_restored`, `Heads::watch_restored`/`unwatch_restored`, and the
      same read and clear for the state directory on `Context`; four answers in an enum, `cannot_tell` as zero; contract version 9, since a fifth answer may only come with a new one; the peers compared are those whose
      every head `Exchange::settle_heads` took, since the open; status `dagda.restored.marks` and `dagda.heads.<space>.restored_marks`. The SONAME is the whole version, so `NodeOptions`' new member breaks no host.
-     Next: B's event with the public calls, the rest of C, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
+     The event and these calls are written (543b32f3, WIP, syntax checked, nothing run). Next: their tests, restore.md, the rest of C, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
      **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
      `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
      on a Pi, with B's; the rest of C; D.
