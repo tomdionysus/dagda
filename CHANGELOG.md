@@ -1,5 +1,21 @@
 # Changelog
 
+## Next
+
+Fixed:
+
+- **The collector no longer deletes what a head the node has just accepted names.** 0.8.4 listed this as a known fault.
+  It took an object past `NodeOptions::garbage_grace` whose new claim had not arrived, and lost its last copy if no
+  other node held one. There were two ways in: a head accepted while a sweep was running, and a head accepted beside
+  another of the same generation, which left the collector's list standing as current. The list is now out of date as
+  soon as the set of accepted heads changes, and each delete, of DATA and of CONTROL, checks that first. Up to 0.8.4,
+  do not set `garbage_grace` shorter than the longest time a node may be away. That advice stays: no node can count a
+  head that has not reached it (`docs/guide/objects.md`).
+
+For the owner of a node that registers its own `ReachabilityProvider`: `generation()` and `known_generation()` must move
+whenever the set of heads accepted does, a second head at the same generation included, and `known_generation()` is now
+asked before each delete, so it must be cheap. The register spaces' own provider does both. The interface is unchanged.
+
 ## 0.8.4: a peer cut off does not hold a heal
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. No hosted system changes

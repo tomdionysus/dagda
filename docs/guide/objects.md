@@ -36,10 +36,12 @@ what the register spaces open on the node name (see registers.md); no hosted sys
 
 It frees an object only after its node has seen it unreferenced and unclaimed for
 `NodeOptions::garbage_grace`, 30 days unless the host sets it. Set it no shorter than the longest time
-a node may be away or cut off. A known fault, to be removed in the next release: a node that has just
-accepted a head may not count what that head names until its claims arrive, if a sweep was already
-running or while that head stands beside another that it has not yet been merged with. An object already
-past the grace can be deleted there in that time, and if that was the only copy, the object is lost.
+a node may be away or cut off. A node counts what a head names from the moment it accepts the head,
+whether or not the claims have arrived: a sweep already running sees the change before its next delete
+and stops there. What it cannot count is a head that has not reached it. So an object that nothing has
+named for longer than the grace may be gone from some nodes, or from all, by the time a new head that
+names it arrives. Name an object you have just written, or one that a current head still names; to use
+an older one again, write it again first.
 
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:
