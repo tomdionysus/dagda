@@ -27,7 +27,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 2. **The gate.** On a3921e37 the check and the release suite PASSED (venus, arm64, GCC Release, 04:04-05:08Z): 1368 cases in 140 suites, 1365 passed, the 3 permission cases skipped and then passed as nobody, none
    skipped for want of fixtures. With the mend in: check, release suite and the sanitizers over the collector and heads suites again, then clang, docs and TSan once, all on the final commit. Journal and repair runs stand.
    `build/gate-085/run.sh`, results in venus `/root/gate-085/`. `build/syntax-all.sh` first. The tagged tree may differ from a gated one in tests, notes and LLMS.yaml only; the coordinator gets the list of files against a3921e37.
-   - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5). Four cases owe no red run, 0.8.4 lacking what they call (the three `HeadsReplica` ones and
+   - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5: written, `feature/ci-named-cases` 0c92bc4e, local, `build/wt-named`; the check tried against a made-up log, the script itself not run). Four cases owe no red run, 0.8.4 lacking what they call (the three `HeadsReplica` ones and
      `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a build, so a3921e37's
      gate first proved the collector's and the shared author's mends together: `NodeMaintenance` 19, `HeadsReplica` 59, `LedgerCollector` 12, `LedgerUnionReachability` 7, `LedgerSealedJournal` 15, `StoreRepair` 96). D does not cover
      a roll with heads on. C tried 0.7.1, not 0.7.0, which the live forge runs.
@@ -40,6 +40,10 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    sides lost on both nodes; marked, nothing lost. The cause, by reading (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, so with more commits since the restore the PEERS' head goes; equal clocks go
    to the space's own merge. The register and lease merges keep what one head lacks. Ilmarinen's repositories are tree spaces, not registers. After the runs: CHANGELOG.md, restore.md and `2026-12-11-restored-node.md` by kind of space;
    results to the coordinator, Ilmarinen (0.7.0) and Ath; 0.5.0 on neptune.
+
+**The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
+`...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
+days. Tell it with the 0.7.0 result.
 
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
 
