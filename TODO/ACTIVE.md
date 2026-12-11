@@ -690,6 +690,20 @@ the journal aside. Ilmarinen 0.1.1's rollback rests on it.
   size or claim batch past its limit. A release clock drops zeros before it is written. The store 0.5.0's code wrote tests it, back to 0.5.0 too.
 - **0.8.6 also gets a status key for both owed counts**, with the count and bytes of claims kept per node id (the coordinator).
 
+- **Macha 0.98.0 goes out on 0.8.5 (the coordinator, 2026-12-11), after its own upgrade test.** So this must pass before 0.8.5's tag: a store
+  0.5.0 really wrote, an owner registered, heads off, collector passes past the grace, then opened by 0.5.0 again. 0.8.5's notes get, for
+  who comes from 0.5.0: the two cases in which opening is now refused, limits as numbers and what an operator does (pack threshold at most
+  128 MiB, `local_format.h:70`; extent size 1 byte to 128 MiB, claim batch 1 to 1,000,000 ids, `store/messages.h:83,86`; a journal frame that
+  decrypts and cannot be read); and that 0.5.0 ignores owed copies. One node on 0.5.0 beside 0.8.5 only at little cost; else Macha's test covers it.
+- **The probe, how old stores are really written (designed, not written).** Apt has libdagda-dev 0.5.0, 0.7.1, 0.8.0 and 0.8.2 (arm64), each with its own
+  `dagda/test/fixtures/cluster.h` installed (the same file from 0.5.0 to 0.8.4) and its own Dannan (0.12.4, ..., 0.14.1). So one source,
+  `build/probe/probe.cpp`, compiled in a trixie container against each version's packages and against 0.8.5's build, run in turn over one
+  kept directory (`Cluster(kept, dead_after)`). No old version is built. Steps: (A) heads off, owner: 0.5.0 writes DATA and CONTROL under
+  the node's id; 0.8.5 opens, passes past the grace, nothing named or ahead of the clock is lost, what was let go goes; 0.5.0 opens it again.
+  (B) a tree space beside a register space: 0.5.0 writes; 0.8.2 loses the piece on a copy of the store; 0.8.5 keeps it and logs each space once.
+  (C) after 0.8.5: 0.8.2, 0.7.1, then 0.8.5 again over the same store. The cases are those of `node_maintenance_test.cpp` on
+  `feature/shared-author`. The three debs are in venus:/root/collect/probe/debs.
+
 **Lir's truncation, closed (2026-12-11): no fault of Dagda's.** The test writes on node 1 and watched node 0, which takes commits in batches: 246, 248 and
 218 records in the failing runs, under the 256 at which history is cut. Why 0.8.2 never failed is not shown. It holds nothing in 0.8.5.
 
