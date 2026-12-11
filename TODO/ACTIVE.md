@@ -54,7 +54,9 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   **The cause, by reading (04:36Z):** `accepted_head_is_ancestor_locked` (heads/replica.cpp:926-935) drops a head
   whose clock another's covers and passes: fewer commits since the restore and the restored node's go, more and the PEERS' head goes on every node. Equal clocks are merged by the
   space's own merge: one that goes by the clock loses both sides (Macha's, Ath's merged/merge.cpp:136-149, the neutral fixture's, run red), the register merge (register_map.cpp:506-514)
-  and the lease merge keep what one head lacks, so Ilmarinen's line is right for its registers (it has been told to leave it). Twelve cases on `feature/restored-node` (three counts, marked
+  and the lease merge keep what one head lacks, and so does Ilmarinen's
+  shard merge for a key one side lacks. **Its repositories are tree spaces, not registers (I had said otherwise; corrected with it and the coordinator, 04:45Z):** one ref
+  written on both sides since the backup loses one move with no conflict shown (`ilmarinen/repo/records.cpp:304-325`: the dots are used again). Twelve cases on `feature/restored-node` (three counts, marked
   and not, tree and registers), queued by `/root/collect/counts-run.sh`, results `/root/collect/counts/` (`done`); then the notes and `2026-12-11-restored-node.md` say it by kind of space.
   **The coordinator's order on it:** prove the cause before the notes give one; add the THIRD case, more commits after the restore than were lost (by its reading the writes made before the
   restore may then go at every node); each of the three with and without the marker, on 0.8.5's code first; after the fifth form; it does not hold the tag, the notes do: until the
