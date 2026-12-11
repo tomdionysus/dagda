@@ -44,11 +44,10 @@ the coordinator gets that list.
      node and peers whose history is cut. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
      **D is written** as the design's last section says (2fa4a158, WIP, syntax checked, nothing built or run): `Exchange::read_by_majority`,
      `Space::converged_by_majority`, `HeadLeaseRecords::commit_join`. Cases: three `HeadsSurvey.AReadByMajority...`, `LeaseHeads.ANodeAloneTakesALease`, and the restored node's now asks for the refusal's words.
-     **The error is accepted by the coordinator** (about 14:45Z) with three points, now written (a4fc4fe5, WIP, syntax checked, not run): (1) a peer's head that moves during the read: the head it answered with is in the view, so it
-     counts, and no second read is needed (`HeadsSurvey.APeerThatCommitsWhileItsHeadIsReadStillCounts` forces the commit between the answer and the fetch); **still to write: the same through `acquire`**, a lease taken at another
-     node in between, which the coordinator asked for; (2) the read goes on at a majority and ends the calls still out, with no log line and no setting aside (`.AReadByMajorityGoesOnWithoutTheNodeItDoesNotNeed`, and
+     **The error is accepted by the coordinator** (about 14:45Z) with three points, now written (29f7ce57, WIP, syntax checked, not run): (1) a peer's head that moves during the read: the head it answered with is in the view, so it
+     counts, and no second read is needed (`HeadsSurvey.APeerThatCommitsWhileItsHeadIsReadStillCounts` forces the commit between the answer and the fetch); and through `acquire`, `.ALeaseAcquireSucceedsWhileAnotherLeaseIsTakenInBetween`; (2) the read goes on at a majority and ends the calls still out, with no log line and no setting aside (`.AReadByMajorityGoesOnWithoutTheNodeItDoesNotNeed`, and
      `.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` with `survey_call` at 60 s); `commit_join`'s other two reads use it too; (3) short of a majority the error names each node left out and why (`ComparedView::left_out`).
-     Next: that test, B's event with the public calls, the rest of C, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
+     Next: B's event with the public calls, the rest of C, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
      **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
      `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
      on a Pi, with B's; the rest of C; D.
