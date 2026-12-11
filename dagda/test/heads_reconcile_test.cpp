@@ -18,6 +18,8 @@
 #include <chrono>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <map>
@@ -33,6 +35,7 @@
 #include "dagda/heads/control_node_store.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/messages.h"
+#include "dagda/heads/sealed_file.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
@@ -463,6 +466,66 @@ TEST(HeadsReconcile, AHeadFromAnUnknownHistoryIsMerged) {
   write_key(node, "more");
   EXPECT_TRUE(holds(node, "theirs"));
   EXPECT_TRUE(holds(node, "more"));
+}
+
+// A node put back from an older copy of its whole state, which commits before it meets its peers:
+// `between` commits after the copy, then one after the restore, alone. `restored` is run on the
+// restored files before the node starts.
+void restored_then_writes(Cluster& cluster, size_t between, const std::function<void(const std::filesystem::path&)>& restored = {}) {
+  auto& a = cluster.add("a", live(2));
+  auto& b = cluster.add("b", live(2));
+  cluster.start_all();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(writes(a, "before"));
+  ASSERT_TRUE(one_shared_head(a, b));
+  const auto id = a.api().heads().id_of(space_name);
+
+  a.stop();
+  dannan::test::TempDir saved;
+  std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
+  a.start();
+  ASSERT_TRUE(peers_up(a, b));
+  for (size_t i = 0; i < between; ++i) ASSERT_TRUE(writes(a, "between/" + std::to_string(i)));
+  ASSERT_TRUE(one_shared_head(a, b));
+  ASSERT_TRUE(sees(b, "between/" + std::to_string(between - 1)));
+  a.stop();
+  b.stop();
+
+  std::filesystem::remove_all(a.state());
+  std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
+  if (restored) restored(heads::space_directory(a.state(), id));
+  a.start();
+  ASSERT_FALSE(holds(a, "between/0"));
+  // Answered: the host was told this write stands.
+  ASSERT_TRUE(writes(a, "after"));
+  ASSERT_TRUE(holds(a, "after"));
+
+  b.start();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(one_shared_head(a, b));
+  for (auto* node : {&a, &b}) {
+    EXPECT_TRUE(sees(*node, "before")) << node->name();
+    for (size_t i = 0; i < between; ++i) EXPECT_TRUE(sees(*node, "between/" + std::to_string(i))) << node->name() << " " << i;
+    EXPECT_TRUE(sees(*node, "after")) << node->name() << " lost a write it had answered";
+  }
+}
+
+// Its commit takes a number its peer has already seen from it, so the peer's clock covers its head.
+TEST(HeadsReconcile, ARestoredNodesWriteIsNotTakenForOneItsPeersHold) {
+  Cluster cluster;
+  restored_then_writes(cluster, 3);
+}
+
+// As many commits after the restore as before it: the two heads' clocks are equal.
+TEST(HeadsReconcile, ARestoredNodesWriteUnderTheSameNumberIsMerged) {
+  Cluster cluster;
+  restored_then_writes(cluster, 1);
+}
+
+// The step restore.md gives, done on the files before the first start.
+TEST(HeadsReconcile, ARestoredNodeToldToTakeANewAuthorLosesNothing) {
+  Cluster cluster;
+  restored_then_writes(cluster, 3, [](const std::filesystem::path& directory) { std::ofstream(directory / "author-chain-broken").flush(); });
 }
 
 // Macha's test_a_head_that_cannot_be_merged_is_set_aside (RPC:3806), every assertion. H10: a head
