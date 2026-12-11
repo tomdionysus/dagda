@@ -75,8 +75,10 @@ project:
         that nothing has named for longer may be gone by the time a new head names it again, so write it again first.
         docs/guide/objects.md explains it.
       - >-
-        Repair covers DATA objects. A lost copy of a CONTROL object a host wrote is not made again unless the node reads
-        it or is sent its claim. It is a fault, to be removed in a later release.
+        Repair copies to other nodes only DATA objects that the owner's ReachabilityProvider or an open register space
+        names. Without a provider, nothing else is copied again after a disk is lost, beyond the copies a write owes. A
+        lost copy of a CONTROL object a host wrote is not made again unless the node reads it or is sent its claim. Both
+        are faults, to be removed in a later release.
       - >-
         Every node of a cluster is given the same extent size. Repair to a node with a smaller one fails without end. It
         is a fault, to be removed in a later release.
