@@ -62,15 +62,21 @@ Known faults, not fixed here:
 - **History is not truncated on a node whose foreground work never pauses.**
 
 Coming from 0.5.0: the store opens as it is and nothing is converted. Opening is now refused in two cases 0.5.0 let
-pass, and nothing is changed on disk by a refusal:
+pass. The host does not start, and says why. The claims and the objects are as they were, but the other stores may have done
+what every open does before the refusal comes (cut a torn tail, bring the accounting up to date):
 
 - **A setting past what the store or the wire carries.** `pack_threshold` may be at most 128 MiB (134,217,728 bytes),
   `extent_size` from 1 byte to 128 MiB, and `retain_batch` from 1 to 1,000,000 ids. The error names the setting, its
   value and the limit: set it within the limit and start again.
-- **A ledger journal holding a record that decrypts and cannot be read.** 0.5.0 cut the journal there and went on
-  without what followed. It means a newer version wrote the store, or damage. Start the version that last wrote it; if
-  that refuses too, keep the directory and restore the node from its backup. Do not delete the journal: without its
-  claims the collector may free what they kept. An empty disk is no substitute, since repair brings back DATA only.
+- **A claims journal (`retention/claims.log`) holding a frame that decrypts and cannot be applied.** The message is
+  `retention journal <path> holds a frame at offset N this version cannot read: <reason>; nothing was changed`. 0.5.0 cut
+  the journal there, dropped every claim after it and logged `retention journal recovered path=... offset=... reason=...`.
+  By reading the code, not by a test: 0.5.0 writes no such frame, in use or at a crash, and each of its starts cuts at
+  one, so a store 0.5.0 has run on has none unless its claims ledger (`retention/ledger-data`, `retention/ledger-control`)
+  is itself damaged. Before the upgrade, look for that line in the service's log: it means claims were dropped then. If
+  the open is refused, do not go back to 0.5.0 on the same store, since it would cut the journal, and do not delete the
+  journal: without its claims the collector may free what they kept. Keep the directory and restore the node from its
+  backup. An empty disk is no substitute, since repair brings back DATA only.
 
 0.5.0 can open the store again. It does not know `ledger/owed-copies.bin` and ignores it: copies still owed are not made
 while 0.5.0 runs, and are taken up when a later version opens the store.
