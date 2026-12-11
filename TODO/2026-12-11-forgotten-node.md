@@ -15,7 +15,7 @@ The head is the only proof; no history is read. In the collector's inventory pas
    Zero means kept, as does an author the clock lacks (`ledger/retention.cpp:178-191`).
 5. `leave_node_author` also leaves an author whose record has no earlier id.
 
-A reader of writers is added beside `RegisterMap::named_objects`: one more walk of each head's register tree per inventory, to be measured on a large tree. Why no history: most register commits are stored whole, without
+Better than the extra walk first sent: `RegisterMap::named_objects` (heads/register_map.cpp:903-913) already visits every register, so it takes a visitor for each register's version, and the writers come from the same walk. Nothing more is read. Why no history: most register commits are stored whole, without
 their registers. Cost: after a restart a peer's garbage waits until a pass sees that peer's own plain commit as a head. A delta no longer disproves, so the changed id is caught only while a register written under the old id
 stands. Tests: those below, and the changed id, this node's own and a peer's.
 
