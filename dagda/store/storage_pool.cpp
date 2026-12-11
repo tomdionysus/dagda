@@ -1241,7 +1241,7 @@ StoragePool::MaintenanceResult StoragePool::scrub_step(uint64_t budget_bytes, si
 StoragePool::MaintenanceResult StoragePool::gc_step(const contract::IdLookup& live, const std::vector<ObjectId>& protected_ids,
                                                     std::chrono::milliseconds orphan_grace, size_t operation_budget, const std::function<bool()>& should_yield,
                                                     const ClaimCheck& claimed, ledger::UnreferencedSince* sightings, uint64_t now_unix_ms,
-                                                    std::chrono::milliseconds unreferenced_grace) {
+                                                    std::chrono::milliseconds unreferenced_grace, const std::function<bool()>& superseded) {
   MaintenanceResult result;
   while (!operation_budget || result.objects < operation_budget) {
     if (should_yield && should_yield()) {
@@ -1278,6 +1278,11 @@ StoragePool::MaintenanceResult StoragePool::gc_step(const contract::IdLookup& li
       // between this check and the delete, which holds no stripe.
       const auto deletion = _claim_locks.deletion(id, [&] { return claimed && claimed(id); });
       if (deletion.claimed()) continue;
+      // A head accepted since `live` was taken may name this object before its claim is here.
+      if (superseded && superseded()) {
+        result.deferred = _gc_pass_deferred = true;
+        return result;
+      }
       // Age is the orphan grace for DATA no committed reference reached yet.
       // A put of an object already held refreshes it, so a new write cannot
       // race an ancient orphan with identical bytes.

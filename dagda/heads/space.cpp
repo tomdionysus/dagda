@@ -209,9 +209,18 @@ Record Space::maybe_reconfigure(const Record& initial) {
   return cache_record(proposed, changed);
 }
 
-std::vector<Record> Space::usable_heads() const {
+void Space::clear_stale_set_aside() const {
   if (_replica->set_aside_generation() && _services.membership_stamp && _set_aside_stamp.load(std::memory_order_acquire) != _services.membership_stamp())
     _replica->clear_set_aside();
+}
+
+std::vector<HeadIdentity> Space::usable_head_identities() const {
+  clear_stale_set_aside();
+  return _replica->usable_head_identities();
+}
+
+std::vector<Record> Space::usable_heads() const {
+  clear_stale_set_aside();
   if (!_replica->set_aside_generation()) {
     _set_aside_count.store(0, std::memory_order_relaxed);
     return _replica->accepted_heads();

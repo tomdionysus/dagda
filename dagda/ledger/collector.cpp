@@ -193,7 +193,7 @@ ControlStep Collector::control_step(const PassDue& due, const InventoryStep& inv
     if (out.released) trace("release.control", std::to_string(out.released));
   }
   out.removed = control_gc_step(inventory.inventory->lookup(RetentionClass::control), _options.garbage_grace, _options.control_budget, &_control_sightings,
-                                _services.wall.unix_ms());
+                                _services.wall.unix_ms(), inventory.inventory->generation());
   save_sightings(_control_sightings, _control_saved, false);
   _services.observations.add("catalogue.control_gc.removed", out.removed);
   if (out.removed) trace("control-gc", std::to_string(out.removed));
@@ -252,7 +252,7 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
         // Held as claimed when no claim was released here and the node may remove only that.
         return _ledger.retained(RetentionClass::data, id) || (_options.data_sweepable && !_options.data_sweepable(id));
       },
-      &_data_sightings, now_ms, _options.garbage_grace);
+      &_data_sightings, now_ms, _options.garbage_grace, [&] { return _provider.known_generation() > live.generation(); });
   save_sightings(_data_sightings, _data_saved, out.swept.complete);
   if (out.swept.bytes) trace("gc", "reclaimed_bytes=" + std::to_string(out.swept.bytes));
   _services.observations.add("maintenance.gc.examined", out.swept.objects);
@@ -297,7 +297,7 @@ PassReport Collector::pass(const PassDue& due) {
 }
 
 size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::milliseconds grace, size_t budget, UnreferencedSince* sightings,
-                                  uint64_t now_unix_ms) {
+                                  uint64_t now_unix_ms, std::optional<uint64_t> generation) {
   if (!budget) return 0;
   // Publication is data before metadata, so a future state's CONTROL objects
   // are briefly unreferenced, and time is no fence: the state may move on
@@ -331,6 +331,10 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
       (void)_provider.within_control_epoch(epoch->sequence, [&] { _unreferenced_epoch[*id] = epoch->sequence; });
       continue;
     }
+
+    // A head accepted since `live` was taken may name this object before its claim is
+    // here. Asked outside the epoch, which the owner may hold its own lock for.
+    if (waited && generation && _provider.known_generation() > *generation) break;
 
     // Held in its epoch, so GC never races a new one and deletes what it
     // staged.

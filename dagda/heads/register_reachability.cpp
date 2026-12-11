@@ -45,6 +45,19 @@ uint64_t as_generation(const Hash256& digest) {
   return out;
 }
 
+// One space's part of the stamp: its view, and which heads are usable here. The heads are part
+// of it because one can stand beside another, or go, with the view and its generation unmoved.
+void stamp_space(Sha256Hasher& hash, const SpaceId& id, uint64_t generation, uint64_t revision, std::span<const HeadIdentity> heads) {
+  hash.update(id.bytes);
+  hash_u64(hash, generation);
+  hash_u64(hash, revision);
+  hash_u64(hash, heads.size());
+  for (const auto& head : heads) {
+    hash_u64(hash, head.generation);
+    hash.update(head.hash.bytes);
+  }
+}
+
 // What one view of a register space refers to: the objects its registers name (DATA) and the
 // nodes of its tree (CONTROL). Throws when a node or a list cannot be read.
 void refer(const Space& space, const RegisterMap& map, const SpaceView& view, const TreeNodeStore& nodes, const std::function<void()>& pause,
@@ -76,9 +89,10 @@ uint64_t RegisterReachability::generation() {
   hash_text(hash, "dagda.register-reachability.generation");
   for (const auto& entry : spaces) {
     const auto* space = _spaces->find(entry.id);
-    hash.update(entry.id.bytes);
-    hash_u64(hash, space ? space->current_generation() : 0);
-    hash_u64(hash, space ? space->current_revision() : 0);
+    if (space)
+      stamp_space(hash, entry.id, space->current_generation(), space->current_revision(), space->usable_head_identities());
+    else
+      stamp_space(hash, entry.id, 0, 0, {});
   }
   return as_generation(hash.finish());
 }
@@ -102,38 +116,43 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
   hash_text(stamp, "dagda.register-reachability.generation");
   for (const auto& entry : spaces) {
     auto* space = _spaces->find(entry.id);
-    stamp.update(entry.id.bytes);
     if (!space) {
       out.complete = false;
-      hash_u64(stamp, 0);
-      hash_u64(stamp, 0);
+      stamp_space(stamp, entry.id, 0, 0, {});
       continue;
     }
+    // Which heads are usable, read before the heads themselves: one that arrives while they
+    // are read is not in the stamp, so generation() moves past this inventory.
+    std::vector<HeadIdentity> identities;
+    uint64_t generation = 0;
+    uint64_t revision = 0;
     try {
+      identities = space->usable_head_identities();
       // A sole head held here and not yet read: the view moves to it, as a read would, so the
       // collector is not held behind a space no host has read since.
       const auto heads = space->usable_heads();
+      // One accepted and not among those read cannot be read here: what it refers to is unknown.
+      for (const auto& at : identities)
+        if (std::none_of(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == at.hash; })) out.complete = false;
       if (heads.size() == 1) space->follow(HeadIdentity{heads.front().generation, heads.front().hash});
       const auto view = space->current();
-      if (!view) {
-        out.complete = false;
-        hash_u64(stamp, 0);
-        hash_u64(stamp, 0);
-        continue;
-      }
-      hash_u64(stamp, view->generation);
-      hash_u64(stamp, view->revision);
-      const auto nodes = space->reader();
-      refer(*space, *entry.map, *view, *nodes, pause, out);
-      // With several heads, what each names stays too, whichever the merge keeps.
-      if (heads.size() > 1)
+      if (view) {
+        generation = view->generation;
+        revision = view->revision;
+        const auto nodes = space->reader();
+        refer(*space, *entry.map, *view, *nodes, pause, out);
+        // What every other usable head names stays too, whichever a merge keeps.
         for (const auto& head : heads)
           if (head.hash != view->hash) refer(*space, *entry.map, space->view_of(HeadIdentity{head.generation, head.hash}), *nodes, pause, out);
+      } else {
+        out.complete = false;
+      }
     } catch (const contract::MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
       out.complete = false;
     }
+    stamp_space(stamp, entry.id, generation, revision, identities);
   }
   out.generation = spaces.empty() ? 0 : as_generation(stamp.finish());
   _last_stamp = out.generation;

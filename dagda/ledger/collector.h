@@ -215,7 +215,8 @@ class Collector {
   ControlStep control_step(const PassDue& due, const InventoryStep& inventory, const ReleaseStep& release);
 
   // The DATA gate and, open, its release, sweep and prune. `due.should_yield`
-  // is asked between objects.
+  // is asked between objects. The sweep ends at the first delete after a head newer
+  // than the inventory is known.
   static constexpr dannan::sched::Waits data_step_waits = dannan::sched::local_waits | dannan::sched::Waits::data_device;
   DataStep data_step(const PassDue& due, const InventoryStep& inventory, const ReleaseStep& release);
 
@@ -224,9 +225,11 @@ class Collector {
   // one; an unreferenced one goes only once a CONTROL epoch later than the
   // one it was first seen unreferenced in stands, it has not been touched
   // since that epoch began, it is older than `grace` and, given `sightings`,
-  // this node has seen it so for `grace` at `now_unix_ms`. Returns the
-  // objects removed.
-  size_t control_gc_step(const contract::IdLookup& live, std::chrono::milliseconds grace, size_t budget, UnreferencedSince* sightings, uint64_t now_unix_ms);
+  // this node has seen it so for `grace` at `now_unix_ms`. Given the
+  // `generation` of the inventory `live` came from, the step ends before a
+  // delete once the owner knows of a newer one. Returns the objects removed.
+  size_t control_gc_step(const contract::IdLookup& live, std::chrono::milliseconds grace, size_t budget, UnreferencedSince* sightings, uint64_t now_unix_ms,
+                         std::optional<uint64_t> generation = std::nullopt);
 
  private:
   contract::PassFacts facts(const PassDue& due, const InventoryStep& inventory) const;
