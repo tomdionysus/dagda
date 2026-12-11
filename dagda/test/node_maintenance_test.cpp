@@ -496,6 +496,77 @@ TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
   a.stop();
 }
 
+// A peer put back from an older copy of its state commits again: its claim is here, its head not
+// yet. This node's own head already covers the number the peer commits under, from before the
+// restore, so the claim looks like one whose commit came and went. It is not, and it stays.
+TEST(NodeMaintenance, ARestoredPeersClaimOutlivesTheWaitForItsHead) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string name = "test/directory";
+  const auto space = open_registers(a, name);
+  ASSERT_EQ(open_registers(b, name), space);
+  ASSERT_TRUE(commit_refs(a, space, "k", {}));
+
+  a.stop();
+  dannan::test::TempDir saved;
+  std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
+  a.start();
+  ASSERT_TRUE(cluster.converged());
+  (void)open_registers(a, name);
+  heads::Dot last;
+  for (int n = 0; n < 8; ++n) last = commit_refs(a, space, "k", {});
+  ASSERT_TRUE(last);
+  const auto covered = [&] {
+    if (!b.api().heads().read(space, HeadRead::converged, register_deadline).finished) return 0ULL;
+    auto* opened = b.dagda_node().spaces()->find(space);
+    const auto view = opened->current();
+    if (!view) return 0ULL;
+    const auto clock = opened->fields(*view).clock;
+    const auto found = clock.find(last.author);
+    return found == clock.end() ? 0ULL : static_cast<unsigned long long>(found->second);
+  };
+  ASSERT_TRUE(test::wait_until([&] { return covered() >= last.sequence; }, 20s));
+  b.stop();
+  a.stop();
+
+  // Alone, so that its commit is made before it hears its peer.
+  std::filesystem::remove_all(a.state());
+  std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
+  a.start();
+  (void)open_registers(a, name);
+  const auto piece = orphan(a, 70);
+  const auto since = commit_refs(a, space, "since", {piece});
+  ASSERT_TRUE(since);
+  a.stop();
+
+  b.start();
+  (void)open_registers(b, name);
+  ASSERT_EQ(orphan(b, 70), piece);
+  const auto dropped = orphan(b, 71);
+  ASSERT_TRUE(commit_refs(b, space, "mine", {dropped}));
+  ASSERT_TRUE(commit_refs(b, space, "mine", {}));
+  // As the peer's own claim brings it, ahead of the head that names it.
+  b.claims().retain(contract::RetentionClass::data, piece, {since.author, since.sequence});
+
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto report = b.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+  }
+  EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, dropped)) << "the collector released nothing, so nothing is tested";
+  EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, piece)) << "an acknowledged commit's claim went before its head came";
+  wall.advance(24h * 60);
+  for (int pass = 0; pass < 3; ++pass) (void)b.run_maintenance_once();
+  EXPECT_TRUE(b.data().has(piece));
+  b.stop();
+}
+
 // A tree space beside the register spaces, as a host keeps its own state.
 heads::SpaceId open_tree(ClusterNode& node, const std::string& name) {
   const auto opened = node.api().heads().open(test::founded_spec(name), register_deadline);

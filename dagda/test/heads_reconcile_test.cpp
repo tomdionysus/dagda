@@ -584,6 +584,59 @@ INSTANTIATE_TEST_SUITE_P(HeadsReconcile, ARestoredNode,
                                          Restored{1, 3, true}),
                          restored_name);
 
+// A majority commit of a node put back from an older copy, its peer up and holding the later
+// numbers: answered as held only if the peer keeps it. A peer that drops the head as an ancestor
+// of its own has not held it. The restored node is kept from its peer's head until it has
+// committed, as one that commits first after its start.
+TEST(HeadsReconcile, ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt) {
+  auto options = joined();
+  options.spaces.front().majority = true;
+  Cluster cluster;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(writes(a, "before"));
+  ASSERT_TRUE(sees(b, "before"));
+
+  a.stop();
+  dannan::test::TempDir saved;
+  std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
+  a.start();
+  ASSERT_TRUE(peers_up(a, b));
+  for (const std::string key : {"lost/0", "lost/1", "lost/2"}) ASSERT_TRUE(writes(a, key));
+  ASSERT_TRUE(sees(b, "lost/2"));
+  a.stop();
+  ASSERT_TRUE(cluster.dead_to(b, a.id()));
+
+  std::filesystem::remove_all(a.state());
+  std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
+  const heads::message::Numbers numbers = options.exchange.numbers;
+  b.interpose(
+      [numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (type == numbers.get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+        return std::nullopt;
+      });
+  a.start();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_FALSE(item_at(a, *decoded(replica_on(a).committed()), "lost/0").has_value())
+      << "the restored node has its peer's head already; the case proves nothing";
+  ASSERT_TRUE(writes(a, "since"));
+
+  EXPECT_TRUE(holds(b, "since")) << "answered as held by a majority of two, and the peer has dropped it";
+  EXPECT_TRUE(holds(b, "lost/2"));
+  b.interpose({});
+  ASSERT_TRUE(wait_until(
+      [&] {
+        (void)holds(a, "since");
+        (void)holds(b, "since");
+        return replica_on(a).committed().hash == replica_on(b).committed().hash;
+      },
+      30s));
+  for (auto* node : {&a, &b})
+    for (const std::string key : {"before", "lost/0", "lost/1", "lost/2", "since"}) EXPECT_TRUE(holds(*node, key)) << node->name() << " " << key;
+}
+
 // Macha's test_a_head_that_cannot_be_merged_is_set_aside (RPC:3806), every assertion. H10: a head
 // whose tree nobody here holds is set aside, and it is the other head, not this node's own.
 TEST(HeadsReconcile, AHeadThatCannotBeMergedIsSetAside) {
