@@ -6,9 +6,15 @@ shipped and the gate counts.
 ## 0.8.5's runs before the gate (2026-12-11)
 
 Red on 0.8.4's code and then green: the collector (venus: 5 failed as designed, then 58 of 58); the shared author (venus:
-3 failed, then 181 passed, 23 skipped); the owed journal (venus: 3 of 13 failed, then 13 of 13); the retry wake-up (jupiter: red, then 110 of 110).
+3 failed, then 181 passed, 23 skipped; those 23 then passed with the fixtures at e6ac3a01, 29 of 29 in their suites); the owed journal (venus: 3 of 13 failed, then 13 of 13); the retry wake-up (jupiter: red, then 110 of 110).
 **A commit frees a stuck holder** (jupiter, 7f992b32, 0.8.4's repair): stuck at 6 of 9 copies after 307 s (and 160 s at 16 MiB), one commit, 9 of 9
-after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
+after 12 s (7 s). One commit was enough in both. Reported; in the notes.
+Why (by reading, 0.7.0 and 0.8.4 alike): the holder prices its push by the owners its last survey found lacking, and a copy landing elsewhere later changes
+nothing until it surveys again; a commit makes the collector publish a new inventory, so the survey is made again (`availability.cpp`). If no copy has landed since
+the survey, the commit frees nothing. 0.7.0 with no provider is not reached: only a provider's inventory starts the survey there (`node.cpp:735`, `collector.cpp:126`).
+
+**The wider repair case** (venus): red on 0.8.4's repair (b9ce6bc5), 1 failed as designed; green on the fix (3889689f), 111 of 111. The first pair of runs is void: the
+test's own hook refused every copy to both peers.
 
 
 **Read errors.** Red at f0e99023, 7 failed as designed, 282 passed; green at 6f886f8a, 289 passed; 21 fixture cases skipped in both.

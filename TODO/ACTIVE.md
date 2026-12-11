@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 03:35Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 03:55Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -17,27 +17,18 @@ wrote, then the list of changes (`build/changes-085.md`, a draft) to the coordin
 the collector, repair's credit and retry wake-up, the shared author, the journals (read error, cuts, CONTROL frames). Anything else goes to the
 coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a trial merge with develop conflicts in CHANGELOG.md only.
 
-**Runs done:** the collector, the shared author, the owed journal, the retry wake-up, the read errors, and the store 0.5.0 wrote (A to D). Counts and
+**Runs done:** the collector, the shared author with its fixture cases, the owed journal, the retry wake-up, the read errors, the wider repair case, and the store 0.5.0 wrote (A to D). Counts and
 what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 **In progress:**
-1. **The wider repair case: done** (venus, `/root/collect/wider2`): red on 0.8.4's repair (b9ce6bc5, 1 failed as designed), green on the fix (3889689f, 111 of 111).
-   The gate record says the first pair of runs was void and why: the test's own hook refused every copy to both peers.
-   **Why a commit freed the stuck holder (by reading, 0.7.0 and 0.8.4 alike; no remedy):** the holder prices its push by the owners its last survey
-   found lacking, and a step stopped for credit never reaches its pulls. A copy that lands elsewhere later changes nothing until it surveys again. A
-   commit changes what the spaces name, the collector publishes a new inventory, the survey is made again (`availability.cpp`), and the push to one
-   owner is within the burst where two were not. Any node may make the commit, once the stuck node holds its head and has passed. If no copy has
-   landed since the survey, the commit frees nothing. **0.7.0 with no provider is not reached:** only a provider's inventory starts the survey and
-   the pushes there (`node.cpp:735`, `collector.cpp:126`), so its repair only restores the node's own claimed objects. No more runs for it.
-2. In the same script, after 1: the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
-3. The list of changes goes to the coordinator once 1 and 2 are read (`build/changes-085.md`; only their counts are missing). The head is 494e3d1b unless a
-   run changes something; `build/gate-085/dagda.bundle` holds it as branch `gate-085`, ready to copy to the gate's Pi.
-4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
-   extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
-   In the gate, count by hand that the permission step ran 3 cases and TSan's second run 2: `tools/ci.sh` names them in a filter, and a renamed case would pass
-   as nothing run. To be made a failure in the script after 0.8.5.
-5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
-   four cases owe no red run, since 0.8.4 lacks what they call: the three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`.
+1. **0.8.5's gate, once, on 494e3d1b** (venus, claim `gate`, `/root/gate-085/`, branch `gate-085` in `dagda.bundle`): `run.sh gcc check release docs` started 03:52Z;
+   clang and TSan follow as `run.sh clang clang` and `run.sh tsan tsan`. The list of changes went to the coordinator first (`build/changes-085.md`).
+   **The gate record must say:** the permission step ran 3 cases and TSan's second run 2, counted by hand (`tools/ci.sh` names them in a filter, and a renamed case
+   would pass as nothing run: made a failure in the script after 0.8.5); four cases owe no red run, since 0.8.4 lacks what they call (the three `HeadsReplica` ones and
+   `TheRegisterSpacesWithholdEveryNodeEverKnown`); the first pair of wider repair runs and D's first two tries are void, and why; D does not cover a roll with heads on.
+2. Then: merge to main and develop (CHANGELOG.md conflicts), tag, push to both servers, the packages, stage, report. At the tag check the limits in the notes again
+   (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
+3. **The restored-node runs** (venus, claim `collect`, `/root/collect/restored/`): below.
 
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
 
@@ -77,6 +68,10 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 - **Owed to the coordinator once 0.8.5 is tagged and staged, before the repin to Dannan 0.15.0:** a reading question on Dannan's hybrid clock,
   `/Users/tom/devroot/lir-develop-cluster/build/hlc-question.md`: is a head, a lease or a tombstone ordered by a stamp? The other hosts store through Dagda, so
   this answer matters most. Not read yet; nothing in 0.8.5 changes for it.
+  Added (Manannan's reading of 21b07b62, not reproduced): a commit takes max(now, highest + 1) (`register_map.cpp:398-401`) and 0.15.0 bounds `now()` only, so a node with a
+  right clock and a stored head far ahead issues a stamp far ahead with no refusal, and its peers refuse the head. To answer: is it so, and is the opened head's stamp handed
+  to the clock; does the node then go on acknowledging writes no peer takes (if so, beside the restore fault in 0.8.6); can the stopped-store check print the highest
+  stored stamp against the wall clock for each register space (Manannan needs it before its 0.6.0 goes on a live node).
 - **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
