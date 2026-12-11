@@ -19,6 +19,17 @@ Put an empty file named `author-chain-broken` in each directory under `heads/` o
 directory. At its first commit in that space the node takes a new author id and starts again from
 one, and removes the file. Its earlier commits are still known as its own.
 
+## How old the state may be
+
+Do not start a node on a state as old as the shortest tombstone window of its register spaces
+(`heads::TombstonePolicy`, 30 days by default) or older. Count to the moment the node has caught up,
+not to its start. By then its peers may have dropped the record of a removal, and the old state still
+holds the removed key, so merging the two brings the key back: a removed account or key, say. That
+can happen without a write on the old node. Dagda does not check the age, at the open or at a merge,
+so whoever restores must. The same holds for a node that was only switched off that long. Start such
+a node empty instead, with its peers up, and let them fill it. A space that keeps its
+tombstones for good (`TombstonePolicy::never`) has no such limit.
+
 ## Before the host serves
 
 The node's view of every space is the backup's until its peers' heads arrive. Wait in each space

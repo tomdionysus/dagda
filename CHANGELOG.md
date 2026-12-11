@@ -92,6 +92,9 @@ Known faults, not fixed here:
   not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
   such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
 - **History is not truncated on a node whose foreground work never pauses.**
+- **A node started on a state older than a register space's tombstone window can bring removed keys back**, and nothing
+  refuses or warns. The window is 30 days unless the host set another. Check the age before starting a restored node or
+  one that was off that long (`docs/guide/restore.md`).
 - **Damage in the middle of a journal is cut as a torn tail is.** A frame that does not decrypt, or whose length is
   impossible, ends the replay, and the whole frames after it go with it: look for the warning above. A damaged node of
   the claims ledger, met while its journal is replayed, cuts that journal in the same way.
