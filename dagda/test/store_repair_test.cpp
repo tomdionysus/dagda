@@ -748,6 +748,66 @@ INSTANTIATE_TEST_SUITE_P(StoreRepair, NodesEachBehindACopyPastTheBank,
                          testing::Values(SlowCluster{"SmallExtents", extent, SlowLink::rate}, SlowCluster{"BetweenSites", 16 * extent, 3 * extent}),
                          [](const auto& tested) { return std::string(tested.param.name); });
 
+// A write answered with one copy on disk leaves the rest to prompt replication. Repair that
+// surveys in between takes the object as lacked by every other owner, at a cost past what its
+// credit can bank; once prompt replication has delivered the copies, it goes on to what is
+// queued behind. No copy is lost here: a large push over a slow line is enough.
+TEST(StoreRepair, WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue) {
+  constexpr uint64_t rate = 100 * 1024;
+  dannan::test::SteppedTime time;
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto slow = windowed(time);
+  slow.store.replication = 3;
+  slow.repair.max_bandwidth = rate;
+  auto& writer = cluster.add("writer", slow);
+  auto& one = cluster.add("one", options(3));
+  auto& two = cluster.add("two", options(3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  // The written object is first in repair's order. The one behind it lacks a single copy,
+  // which the bank covers.
+  const auto bytes = pattern(extent, 91);
+  const auto written = object_id(bytes);
+  auto behind_bytes = pattern(extent, 92);
+  while (object_id(behind_bytes) < written) ++behind_bytes[0];
+  const auto behind = object_id(behind_bytes);
+  ASSERT_TRUE(writer.data().put(behind, behind_bytes));
+  ASSERT_TRUE(one.data().put(behind, behind_bytes));
+
+  for (auto* node : {&one, &two}) node->interpose(hold_ids(message::put_object, {written}, gate));
+  WriteOptions write;
+  write.ack_level = Durability::persisted;
+  EXPECT_TRUE(writer.store().write(written, bytes, write).met);
+  auto provider = referring_to({written, behind});
+  writer.publish_inventory(provider);
+
+  // Repair surveys and reaches the object with its bank short of even one copy of it.
+  std::string account;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        account += told(writer.repair().pass()) + "\n";
+        return writer.repair().gates().credit > 0;
+      },
+      10s))
+      << account;
+  EXPECT_FALSE(one.data().has(written));
+  EXPECT_FALSE(two.data().has(written));
+  gate.open();
+  EXPECT_TRUE(test::wait_until([&] { return one.data().has(written) && two.data().has(written); }, 30s));
+
+  // Every copy at the link's rate, and as long again.
+  constexpr int bound = static_cast<int>(2 * 3 * extent / rate);
+  int seconds = 0;
+  for (; seconds < bound && !two.data().has(behind); ++seconds) {
+    time.advance(1s);
+    account += told(writer.repair().pass()) + "\n";
+    (void)writer.repair().drain(10s);
+  }
+  EXPECT_TRUE(two.data().has(behind)) << "after " << seconds << " s of repair's time\n" << account << told(writer);
+}
+
 class ARunOfCopiesPastTheBank : public testing::TestWithParam<bool> {};
 
 // Over a long run of such copies the bytes sent stay within the link's rate, and within its
