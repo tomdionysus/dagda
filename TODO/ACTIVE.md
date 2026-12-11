@@ -57,12 +57,19 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
    four cases owe no red run, since 0.8.4 lacks what they call: the three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`.
 
-**Finding, by reading, to the coordinator (2026-12-11, from Ilmarinen's question):** a state older than a register space's tombstone window (a backup,
-or a node switched off) can bring removed keys back. The register merge is key by key and reads no base, `Exchange::reconcile` checks no age, and when the
-peers' history no longer reaches the old head nothing shows it to be an ancestor, so it is folded even if the node wrote nothing. Our fault, not the
-host's: both heads carry clocks. To look at: a head whose clock the other covers is an ancestor and is never folded (that covers the node that wrote
-nothing); one with its own commits past the window is refused or set aside, loudly. Test first: key removed, window passed, tombstone dropped, history
-truncated, old state started, with and without a write. 0.8.5 states the limit (notes, restore.md, registers.md). No place in the order yet.
+**Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
+
+- **A restored node loses acknowledged writes (0.5.0 on).** It reuses commit numbers its peers have seen; `accepted_head_is_ancestor_locked` (heads/replica.cpp:923-935)
+  takes its head for an ancestor by the clock and drops it, silently, while it has made fewer commits since the start than after the backup. Step by hand:
+  `author-chain-broken` (restore.md, since 0.8.4). Cure: the author design (with the lease records); a smaller guard proposed for 0.8.6, first in its order if the
+  coordinator agrees: a node that sees its own author in a peer's head above what it ever reserved takes a new author and writes its commits again. Also see what a
+  majority commit's evidence says when the peer drops the head. Test: backup, n commits, restore, fewer than n commits before catching up: none lost.
+- **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
+  or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
+  nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
+  space, how old and what to do; that nodes all equally old start normally.
+
+0.8.5 states both limits (notes, restore.md, registers.md); its scope stays closed.
 
 **After it, in order:**
 - **0.8.6:** repair of what nothing names, DATA and CONTROL (last section; draft
