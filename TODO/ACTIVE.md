@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 12:48Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 12:53Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -23,8 +23,9 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
    5. After a cut no nonce is used again under the same key: one line from the code saying why.
    6. Once by hand on a claimed Pi, on a small real file system that is full (ENOSPC): fill, fail, make room, claim, restart, the claim is there.
    - **State:** c26b339b on the branch: both halves, the counts' fix, the counts' check at open and the begin and end lines, each with tests. **Red run 1** (`full-red` aa5acb58, the mend taken out; saturn, Clang Release, 12:20Z):
-     14 of 14 full-disk tests failed, each for its reason, 37 others passed. **Red run 2** (`counts-red` a380ee47, scratch, the check and the lines taken out), then the **green** of c26b339b over every ledger, heads, lease, maintenance and
-     migration suite, run on saturn by `build/full-run.sh`, logs `/root/collect/full-red2/` and `full-green/`. Then the ENOSPC run by hand. `migrate/manifest.cpp`'s appends do not have the fault: a failed write ends the pass and a resume
+     14 of 14 full-disk tests failed, each for its reason, 37 others passed. **Red run 2** (`counts-red` a380ee47, scratch, the check and the lines taken out; saturn, Clang Release, 12:49Z):
+     the 5 tests of the check and the lines failed, each for its reason, 45 others passed. Running: the **green** of c26b339b over every ledger, heads, lease, maintenance and
+     migration suite, on saturn by `build/full-run.sh`, log `/root/collect/full-green/`; then the ENOSPC run on a small real disk, mended (`full-small-green`) and not (`full-small-red`). `migrate/manifest.cpp`'s appends do not have the fault: a failed write ends the pass and a resume
      cuts back to the last checkpoint.
    - **The reference counts (`ledger/reference_counts.cpp`), by reading:** an ordinary crash cannot leave them too low: the state file is marked dirty before the tries change and clean after. **A full disk can**, in two ways: (1) a part
      left in a trie's journal, cut at the next open with what follows it while the state says clean (the mend stops new ones; one left by an older version still does it); (2) in process: a `change` or `reset` that fails part way keeps
@@ -53,6 +54,8 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
 2. **Release:** docs check; LLMS.yaml check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages (`deb-run.sh` on a Pi, the `deb` workflow for amd64); `release.sh -n`; stage; report by `build/staging-085.md`,
    then `build/answers-after-083.md`. The report names the path, the sha256s of both architectures, the counts with the 3 and the 2, and that the step by hand after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5. At the tag
    check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch). Then the two answers owed (below).
+   - **Owed to Macha** (asked 12:50Z, no hurry, not for 0.8.5): can a CONTROL claim released while still owed to an absent peer be paid later, and can two nodes keep giving a swept object back to each other until the third returns?
+     Read `settle_control_owed` and the release path, answer, and mend in 0.8.6 if it can.
 3. **Then 0.8.6. Both designs are accepted (about 11:20Z), in this order:**
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
