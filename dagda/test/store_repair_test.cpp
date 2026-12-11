@@ -701,6 +701,7 @@ TEST_P(NodesEachBehindACopyPastTheBank, StillFillEachOther) {
     auto slow = windowed(time);
     slow.limit = 256ULL * 1024 * 1024;
     slow.store.replication = 3;
+    slow.store.extent_size = size;
     slow.repair.extent_size = size;
     slow.repair.initial_bandwidth = rate;
     slow.repair.max_bandwidth = rate;
