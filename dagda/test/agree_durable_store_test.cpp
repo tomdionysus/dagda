@@ -228,8 +228,8 @@ struct Rig {
   void open(uint8_t fill = 9) {
     store.reset();
     run();
-    store = std::make_unique<DurableStore>(DurableStore::Parts{*files, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(), io.get_executor(),
-                                                               dannan::status::ScopedLogger(sink, "agree")},
+    store = std::make_unique<DurableStore>(DurableStore::Parts{*files, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(),
+                                                               io.get_executor(), dannan::status::ScopedLogger(sink, "agree")},
                                            appending(), options);
   }
   // Open as after a power cut: only what was durable remains.
@@ -913,6 +913,21 @@ TEST(AgreeDurableStore, TheFloorOnlyRises) {
   ASSERT_TRUE(rig.keep(1, held_of(4, {{"b", whole(3, {1})}})).kept);
   EXPECT_EQ(rig.load(*rig.store, 0, {}, false, false).floor, ballot(9));
   rig.open();
+  EXPECT_EQ(rig.load(*rig.store, 0, {}, false, false).floor, ballot(9));
+}
+
+// Every keep holds the floor, so only a store whose keeps are damaged or gone needs the marker's.
+TEST(AgreeDurableStore, TheFloorOutlivesTheKeepsThatHeldIt) {
+  Rig rig;
+  rig.open();
+  for (uint64_t i = 0; i < 8; ++i) ASSERT_TRUE(rig.keep(0, held_of(9, {{"n" + std::to_string(i), whole(i + 2, Bytes(700, 1))}})).kept);
+  rig.store.reset();
+  rig.run();
+  ASSERT_GT(rig.segments().size(), 1u);
+  for (const auto& path : rig.segments()) rig.disk.remove(path).or_throw();
+  rig.disk.sync_directory(root).or_throw();
+  rig.open();
+  EXPECT_FALSE(rig.store->ready());
   EXPECT_EQ(rig.load(*rig.store, 0, {}, false, false).floor, ballot(9));
 }
 
