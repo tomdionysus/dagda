@@ -228,6 +228,29 @@ TEST(LeaseSpace, ATakeoverAtTheNextEpochBeatsAConcurrentReclaimInAnyOrder) {
   EXPECT_EQ(Bench::read(b, "work"), takeover);
 }
 
+// A mark above the lease's own epoch: our folds leave none above the floor, and a head is taken from
+// a peer as it stands. The next grant and the release both go past what it says was reached.
+TEST(LeaseSpace, AMarkAboveTheLeasesEpochBindsTheNextGrantAndTheRelease) {
+  Bench bench;
+  auto a = bench.node(1);
+  ASSERT_TRUE(bench.join(a, "work", {author(1), 3, 100}));
+  auto head = LeaseSpace::head_of(a.state);
+  auto entry = *head.table.find("work");
+  entry.passed = 9;
+  LeaseTable::Delta write;
+  write.upserts.emplace("work", entry);
+  head.table.apply(write);
+  Bench::set(a, head);
+  ASSERT_LT(Bench::epoch_floor(a), 9u) << "the floor alone would carry it";
+
+  auto b = a;
+  ASSERT_TRUE(bench.join(a, "work", {author(2), 4, 200}));
+  EXPECT_EQ(Bench::read(a, "work"), (Lease{author(2), 10, 200}));
+  ASSERT_TRUE(bench.join(b, "work", release_at(4)));
+  EXPECT_FALSE(Bench::read(b, "work"));
+  EXPECT_GE(Bench::epoch_floor(b), 9u);
+}
+
 // 4. The merge is a pure function: both reconcilers of a pair mint one commit, whatever base
 // either holds; joining a record with itself changes nothing.
 TEST(LeaseSpace, TheMergeIsAPureFunctionOfTheTwoHeads) {
