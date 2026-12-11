@@ -1,7 +1,8 @@
 # A restored node loses acknowledged writes: the guard for 0.8.6
 
-Draft, 2026-12-11, by reading of `release/0.8.5`. No code and no run yet. The red test comes first, then this goes to the coordinator before anything is
-built. The order and its conditions: `ACTIVE.md`, "Two findings".
+Draft, 2026-12-11. No product code. Red on 0.8.5's code (2fbf7ce7) and on 0.7.0 (87eec176), two nodes and a tree space that merges by the clock: 3 commits lost and 1 since, the
+acknowledged write is gone on both nodes; 1 and 1, both sides' writes are; with `author-chain-broken` nothing is lost, on either version. More since than lost, and register
+spaces, are still to run. This goes to the coordinator before anything is built. The order and its conditions: `ACTIVE.md`, "Two findings".
 
 ## What goes wrong
 
