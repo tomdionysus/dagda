@@ -11,111 +11,48 @@ architectures, it has the collector's fault, no host installs it, its packages a
 amd64 files stay where they are; the coordinator keeps them out of the signing.
 0.8.2 is on apt for both architectures. 0.8.3 and 0.8.4 are installed on no Pi until the coordinator lifts the hold.
 
-**The order (the coordinator, 2026-12-11):**
-1. (Dropped: 0.8.4's packages.) 0.8.5 is the next version any host moves to.
-2. **The shared author** (`feature/shared-author`, local, `build/wt-author`: a tests commit on 0.8.4's code, then the fix). **Run on venus,
-   2026-12-11: on 0.8.4's code (cd99148) 174 passed, 3 failed as designed, 23 skipped; with the fix (e6ac3a0) 181 passed, 0 failed, the same 23
-   skipped.** Gate record: the four cases only in the green run are owed no red one (the coordinator): the three `HeadsReplica` ones call
-   `leave_node_author` and `TheRegisterSpacesWithholdEveryNodeEverKnown` gives the provider a node list, neither of which 0.8.4 has. **The 23** (Macha's fixture cases: run them once with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures` before the gate). The own-authors cases pass
-   on 0.8.4's code. Both results are sent. Then a store really made by 0.5.0's code and opened by the new (`build/wt-050`, needs Dannan 0.12.2 on a Pi), also with
-   heads off and an owner, passes past the grace (Macha's case), and the log line checked on it.
-   **The collector's runs are done (venus, 2026-12-11):** on 0.8.4's code its 5 tests fail as designed and 53 pass; with the fix 58 of
-   58. Moving the stamp on an accepted head costs no extra inventory: 20 rounds, 80 passes and 40 rebuilds both ways, settling 4
-   passes and 1 rebuild both ways; reading the generation 1.9 and 1.4 us for 1 space, 47.0 and 46.8 us for 64.
-3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check, the
-   shared author, the owed-copies journal. Scope closed. Repair's runs are on jupiter behind the packages (`/root/gate-084/credit-*`).
-   **Runs done (2026-12-11):** the retry wake-up (jupiter, 0d0bd83): red without the fix, 110 of 110 with it. The owed journal (venus): on
-   0.8.4's code (0987fa0) 3 of 13 fail as designed, with the mend (4442a98, `feature/owed-journal`) 13 of 13 pass. **The wider repair case**
-   (`StoreRepair.WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue`, fa965f57 on `feature/repair-credit`; 28ab5b95 on 0.8.4's repair)
-   is queued on jupiter behind the commit-by-commit run, red then green (`/root/gate-084/credit-wider-{red,green}`). **`release/0.8.5` (local, `build/wt-085`) now holds everything in scope**,
-   squashed: the collector, repair, the shared author, the journals (read error, cuts, CONTROL frames), repair's last two tests. Its product
-   and test trees equal the trial merge `probe-085` plus those two tests. Nothing in it is built yet but as `probe-085`. If a run below is red, the
-   mend goes there as well. The notes are written: repair's stall with its formula, how a host finds a wrong release (nothing claims such an
-   object again by itself: only a host's call, what a commit or merge brings in, or an owed CONTROL claim under its old dot), both owed counts, the
-   journals' cuts, the known limits, `project.version`. Left in them: which mixed-version test was run, what a commit does to a stuck node, the
-   limits checked again at the tag. The coordinator gets the full list of changes when the
-   head is fixed, then one gate on the final commit: check, release, clang, TSan, docs. The faults in the last section into its known faults. Then the 0.5.0 to 0.8.2 reading for Macha (last section).
-4. **0.8.6: repair of what nothing names**, DATA and CONTROL (last section). The survey's cost goes to the coordinator before
-   the fix is built.
-   Also in 0.8.6: the truncation bound for a node never idle, and the way out for claims under a node's id (last section).
-5. DurableStore with `feature/clock-growth`, its own release on Dannan 0.14.x (Mimir's live nodes hold every key in memory and
-   Dannan 0.15.0 restarts all three at once). Ath's lone-node read ships with it, or alone if it is held up.
-6. Lease records, head clock and author rule, in one change of stored form; Manannan's pair; 0.9.0.
+**The order (the coordinator, 2026-12-11):** the wider repair case, the commit-by-commit run, the read-error and journal runs, the store 0.5.0
+wrote, then the list of changes (`build/changes-085.md`, a draft) to the coordinator, the gate, the tag.
+0.8.5 is the next version any host moves to. `release/0.8.5` (local, `build/wt-085`) holds everything in scope, squashed, and its scope is closed:
+the collector, repair's credit and retry wake-up, the shared author, the journals (read error, cuts, CONTROL frames). Anything else goes to the
+coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a trial merge with develop conflicts in CHANGELOG.md only.
 
-**Asked by the coordinator for 0.8.5's notes (2026-12-11, from Macha's install): a claims journal with a frame that opens and cannot
-be read.** From 0.7.x such a frame refuses the open; 0.5.0 cut the journal there, dropped the claims after it and said so in its log
-(`retention journal recovered`). By reading, no test: 0.5.0 writes no such frame, in ordinary use or at a crash, and each of its
-starts cut at any older one, so a store whose last start was 0.5.0's holds none. The check without a copy or a key is that log line.
-`dagda-migrate --write-manifest` reads a stopped store without writing and reports a frame that does not decrypt, not one that
-decrypts and cannot be read. The answer is sent and the notes in `release/0.8.5` say it; no tool is to be built. Left: the limits checked again
-at the tag, and **a gap Macha found (2026-12-11), right by reading in 0.5.0 and in 0.8.4's line alike** (`ledger/sealed_journal.cpp`, `replay`): an impossible
-length, a frame past the file's end, or under 4 bytes left is cut with no log line, all after it too. **Worse, found beside it:** a disk read
-error is taken for a torn tail, so whole frames after it are truncated for good; the claims, the ledger's own and the owed-copies journals share the code.
-- 0.8.5: one line at every cut (path, offset, bytes dropped, reason; the words "retention journal recovered" kept), test first
-  (`ledger_sealed_journal_test.cpp`), and the notes say a cut can still drop whole frames. Not written yet.
-- 0.8.5 too, decided by the coordinator (2026-12-11; a passing read error would drop claims, and the collector then delete live data): **a read
-  error refuses the open and changes nothing.** In all three journals. Tests first, the error injected through the file port at the first, a
-  middle and the last frame: refused, the file byte for byte the same, a second open finds every claim. End of file and an interrupted read are
-  no errors; a crash tail still opens. The refusal names path, offset and the system's error. If it needs more than the shared reader and its
-  callers, stop and tell the coordinator. The scope closes again after it. `SealedJournal::rekey`, the migration's, has the same fault in the
-  same file (a read error after the first frame leaves the rest out of the new journal): accepted into 0.8.5 (2026-12-11), its test to show that the
-  migration stops naming path, offset and error, the old journal is the same byte for byte, and no half-written new one is taken for whole later.
-  After it the scope is closed: anything else goes to the coordinator as a finding first. Written and committed on `feature/journal-read-error`
-  (local, `build/wt-journal`: f0e99023 the port and tests, 6f886f8a the mend and the line at every cut), queued on venus red then green behind the
-  journal's runs (`/root/collect/jread`). A failed read of a trie's nodes while its journal replays cut that journal too: covered, with a test.
-- **Finding to send, not to build:** a trie node that is damaged (not unreadable) during that replay is still taken for a tear and cuts the trie's
-  journal (`ledger/object_trie.cpp:449`); it belongs with (b) in 0.8.6. The heads' files are sound (checked 2026-12-11): the
-  history cuts nothing on a failed read; its journal and heads file read through `istreambuf_iterator`, which throws on the cluster's library (run).
-  `OwedCopies::compact()` replays while the node runs too: a read error there throws out of `paid()` after the payment is journaled, its callers
-  catch it, and later appends go to the file's end (`O_APPEND`), so nothing is lost. `reference_counts` refuses the open and
-  `unreferenced_since` starts its waits again: both safe. By reading, all of it.
-- **Repair stuck for credit, the answer owed to the coordinator before the gate** (Ilmarinen live on 0.7.0, 16 MiB, defaults; Macha 0.5.0, 4 MiB;
-  Manannan 0.8.2). Read in the released sources, not run on them: `repair.cpp` is one file in 0.5.0, 0.7.0, 0.8.2 and 0.8.4, and `repair_step` does
-  not differ between 0.5.0, 0.7.0 and 0.8.2. A push is one object to all k owners that lack it, k times its size S, and must fit the **sender's**
-  credit (`distributed_store.cpp:4034` and `:4171` in 0.7.0). The bank is max(E, min(W, 5 s x speed)), W the lesser of 256 MiB and the pool less 4 E.
-  So refused for as long as **k x S > max(E, min(W, 5 x speed))**: never for k = 1 nor for S up to E / k; for S = E and k = 2 below 2E/5 a second
-  (16 MiB: 6.4 MiB/s; 4 MiB: 1.6 MiB/s), k = 3 (a holder that is no owner, 4 nodes or more) below 3E/5 (9.6; 2.4). Foreground does not move the
-  bound, only how fast credit is earned (a tenth). Going quiet frees nothing. It stops the step, and everything behind it in the queue, pulls too;
-  an object with fewest copies is first. A pull costs one extent and is never refused for good, so an owner that can pull frees the holder: one
-  node with an empty disk holds nothing, so has no push to be stuck on. The speed is an estimate in memory (80/20, samples of half an extent or
-  more, from repair's window and from reads of a peer); stuck, only such reads move it. A restart assumes 32 MiB/s again, a bank of 160 MiB, so
-  about that much or twice it moves before the first sample closes it again. Seen in 0.7.0 under `dagda.repair.*`: `gate.credit` rises,
-  `last_credit_bytes` stands at the bank, `bytes` and `copies_*` stand still, `estimated_network_bps` below the bound.
-  **Answered to the coordinator (2026-12-11), all five points.** Why 6 of 9: the others do pull the object, but the blocked holder never sees it. It
-  surveys again only when the set of peers changes, a peer's used space shrinks, it loses something, or its inventory is rebuilt
-  (`availability.cpp:135-174` in 0.7.0, the same rule in 0.5.0 and 0.8.2); a peer that gains copies is not enough. So an idle cluster stays stuck, and
-  a commit of new references or a restart frees it (read, not run). Owed copies and `ensure_local` (Ilmarinen's refill) use no repair credit.
-  Proposed for 0.8.6: that stale view (after the credit fix it costs a declined offer, no stall). The retry test is red without its fix
-  (2026-12-11, jupiter); the green run is next. These figures go into 0.8.5's notes, marked as read except for the two runs.
-  **The fault is wider (2026-12-11, read; the coordinator passes it on): no lost copy is needed.** A write asked `persisted` (Ilmarinen's pack
-  pieces, `pack_store.cpp:205`) is acknowledged with one copy, peers healthy or not; prompt replication and the owed record bring the rest with no
-  repair credit. Repair that surveys in between takes the piece as lacked by two and stays blocked on it after it has been delivered, so that
-  node repairs nothing else. `write_copies` decides nothing since 2026-11-15. The notes describe the fault in this form.
-  **To write, in 0.8.5:** a case where repair surveys while a new piece has one holder, prompt replication then delivers both copies, and repair
-  goes on to the next object. The credit fix should pass it as it stands; if not, a finding to the coordinator before any more code.
-  Running on jupiter behind the retry green: `credit-red-extent`'s stuck cluster given one commit at a time (`/root/gate-084/credit-commit-frees`,
-  `MEASURE` lines). Nobody is told that a commit frees a holder until it has run; the copies after each commit go to the coordinator.
-- **Lir's commits (2026-12-11, its measurement):** commits on one space go one at a time, about 40 a second, 7.4 syncfs each. Lir joins its
-  claims into one commit, the intended use; no limit on the ops. Placed by the coordinator: (a) a commit whose deadline passes before it starts
-  never runs, yet its evidence says it may yet land: with G8's typed reason, and in 0.8.5's known limits; (b) the syncfs and joining concurrent
-  commits inside Dagda: after DurableStore, measured first (`lir/build/ci/stall/` has the scripts).
-- 0.8.6, to answer for Ilmarinen: in 0.7.0 a debt that cannot be recorded is only logged and the write stands. Still so? Should the evidence say it?
-- 0.8.6, accepted: the damaged trie node taken for a tear goes with (b), one design, and into 0.8.5's known limits; the holder's stale view after (b).
-- 0.8.6: at a cut, a later frame that decrypts proves damage in the middle, so refuse. **To settle first, design to the coordinator before
-  building:** after a power cut a later unsynced frame can be on the disk and an earlier one not; that is an ordinary crash and must open. Show
-  where the journal syncs, and refuse only for damage before something that was synced.
-- Order: the retry run, the journal runs, this, the 0.5.0 store test (`build/probe/probe.cpp`: case A written with the coordinator's four points, D a 0.5.0 node beside 0.8.5; the 0.8.5 side is the scratch branch `probe-085`, `build/wt-probe`, never merged; its versions are building on neptune in `/root/probe-085`, `run.sh build|A|BC|D`; no case run. D is heads off on two nodes: the gate record says it does not cover a mixed roll with heads on, 0.7.0 beside 0.8.5 on three nodes, which is Ilmarinen's rehearsal), the wider repair case, the mixed cluster, the list of changes, the gate.
-**Going back from 0.8.5 to 0.5.0, by reading:** with heads off 0.8.5 writes no claims frame and no ledger form that 0.5.0 does not know. No run shows it yet.
-**The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1): a first form is written,
-not compiled (`build/probe`); its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`. The coordinator
-adds (2026-12-11): 0.8.5 leaves claims in the journal that no checkpoint has folded; after 0.5.0 opens, every claim (object, writer, count) is
-compared and the journal's size too, the log line alone proving nothing; 0.5.0's collector runs past its grace and every claimed object is read;
-the same once after a checkpoint by 0.8.5. Then 0.5.0 beside 0.8.5 as two processes in one cluster, before the gate: Macha upgrades node by node.
-**Blocks 0.8.5: the retry wake-up failed its own test** (c4193c24, jupiter: 109 passed, 1 skipped as root, 1 failed). By reading, the test is at
-fault: the fixture calls a peer dead after 1.5 s of the node's clock, the case steps it 6 s in 98 ms, so the holder looks gone and the fetch asks
-nobody. Mended as the neighbouring cases do it (`dead_after` of 24 hours, nothing asserted changed; 0d0bd832), the coordinator told why first.
-Not proved until run: jupiter, behind `credit-red-extent`, `credit-retry2-red` (must fail) then `credit-retry2-green` (must pass). If green fails,
-the cause is another. Then the squash on `release/0.8.5` takes in 0d0bd832.
+**Runs done, red on 0.8.4's code and then green (2026-12-11):** the collector (venus: 5 failed as designed, then 58 of 58); the shared author (venus:
+3 failed, then 181 passed, 23 skipped); the owed journal (venus: 3 of 13 failed, then 13 of 13); the retry wake-up (jupiter: red, then 110 of 110).
+**A commit frees a stuck holder** (jupiter, 7f992b32, 0.8.4's repair): stuck at 6 of 9 copies after 307 s (and 160 s at 16 MiB), one commit, 9 of 9
+after 12 s (7 s). One commit was enough in both. To send to the coordinator, and then into the notes.
+
+**In progress:**
+1. **The wider repair case** (`StoreRepair.WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue`): its first runs count for nothing, the
+   test was wrong, not the credit fix. Its hook read a put's payload with `decode_id`, which throws on what follows the id, so every copy to both
+   peers was refused; and prompt replication brings only the second copy, the third comes from the owed copies' retry (30 s). Mended in
+   `wt-credit`, `wt-collect-red` (0.8.4's repair) and `wt-085` alike; to run red then green on jupiter (`/root/gate-084/credit-run-wider.sh`).
+   With the old hook the other 110 repair tests passed on the fix.
+2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023 ended rc=1 (to be read), green at 6f886f8a is building. Under the same claim
+   then the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
+3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`): 0.8.2 is built; 0.5.0, 0.8.5 and 0.7.1 build again (0.7.1's failure was
+   a passing certificate error of the apt host, 0.8.5's a script changed under its run). Then `run.sh A` (**must pass before the tag**), `BC`, `D`.
+   D is heads off on two nodes; the gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
+   Going back to 0.5.0 is sound by reading only, until A has run.
+4. Left in the notes: which mixed-version test was run, what a commit does to a stuck node, the limits checked again at the tag (packing 128 MiB,
+   extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
+5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
+   four cases owe no red run, since 0.8.4 lacks what they call: the three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`.
+
+**After it, in order:**
+- **0.8.6:** repair of what nothing names, DATA and CONTROL (last section; the survey's cost to the coordinator before the fix is built); the
+  truncation bound for a node never idle; the way out for claims under a node's id, with counts (last section); a status key for both owed counts;
+  **damage in the middle of a journal refuses** (design to the coordinator first: after a power cut a later unsynced frame can be on the disk and an
+  earlier one not, which is an ordinary crash and must open; show where the journal syncs, refuse only for damage before something synced; the damaged
+  trie node taken for a tear, `ledger/object_trie.cpp:449`, goes with it); then the stuck holder's stale survey (`availability.cpp`: it surveys again
+  only when the peers change, a peer's used space shrinks, it loses something or its inventory is rebuilt). To answer for Ilmarinen: a debt that
+  cannot be recorded is only logged and the write stands; still so for both kinds (`note_owed`, `note_control_owed`). Should the evidence say it?
+- DurableStore with `feature/clock-growth`, its own release on Dannan 0.14.x (Mimir's live nodes hold every key in memory and Dannan 0.15.0
+  restarts all three at once). Ath's lone-node read ships with it, or alone if it is held up. After it, measured first: 7.4 syncfs a commit and
+  joining concurrent commits (Lir's measurement, `lir/build/ci/stall/`).
+- Lease records, head clock and author rule, in one change of stored form; Manannan's pair; 0.9.0.
+- With G8's typed reason: a commit whose deadline passes before it starts never runs, yet its evidence says it may yet land (in 0.8.5's known limits).
+
 **Hosted CI is green** on main (run 48677444745) and develop (48677478037), and so is `deb` (48677561229), 2026-12-11.
 
 **For the maintainer, at 0.8.5's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
