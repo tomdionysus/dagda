@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 01:40Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 01:45Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -39,9 +39,18 @@ be read.** From 0.7.x such a frame refuses the open; 0.5.0 cut the journal there
 (`retention journal recovered`). By reading, no test: 0.5.0 writes no such frame, in ordinary use or at a crash, and each of its
 starts cut at any older one, so a store whose last start was 0.5.0's holds none. The check without a copy or a key is that log line.
 `dagda-migrate --write-manifest` reads a stopped store without writing and reports a frame that does not decrypt, not one that
-decrypts and cannot be read. Left: the answer sent, the notes in `release/0.8.5` brought into line, the limits checked again at the tag.
-**The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1) is designed and not
-written; its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`.
+decrypts and cannot be read. The answer is sent and the notes in `release/0.8.5` say it; no tool is to be built. Left: the limits checked again
+at the tag, and **a gap Macha found (2026-12-11):** a frame with an impossible length, or one past the file's end, is said to be cut with no log
+line, all after it too. To read in 0.5.0 and 0.8.5. Every cut logged with its offset and the bytes dropped may go into 0.8.5 if it is one line;
+refusing on damage in the middle is 0.8.6's, with a proposal to the coordinator first.
+**Going back from 0.8.5 to 0.5.0, by reading:** with heads off 0.8.5 writes no claims frame and no ledger form that 0.5.0 does not know. No run shows it yet.
+**The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1): a first form is written,
+not compiled (`build/probe`); its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`. The coordinator
+adds (2026-12-11): 0.8.5 leaves claims in the journal that no checkpoint has folded; after 0.5.0 opens, every claim (object, writer, count) is
+compared and the journal's size too, the log line alone proving nothing; 0.5.0's collector runs past its grace and every claimed object is read;
+the same once after a checkpoint by 0.8.5. Then 0.5.0 beside 0.8.5 as two processes in one cluster, before the gate: Macha upgrades node by node.
+**Blocks 0.8.5: the retry wake-up fails its own test** (c4193c24, jupiter: 109 passed, 1 skipped as root, 1 failed): two more passes wake and
+nothing is fetched in the test's 6 s of stepped time. The cause comes from the code and that run; the coordinator hears why before a test changes.
 **Hosted CI is green** on main (run 48677444745) and develop (48677478037), and so is `deb` (48677561229), 2026-12-11.
 
 **For the maintainer, at 0.8.5's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
@@ -704,7 +713,7 @@ the journal aside. Ilmarinen 0.1.1's rollback rests on it.
   0.5.0 really wrote, an owner registered, heads off, collector passes past the grace, then opened by 0.5.0 again. 0.8.5's notes get, for
   who comes from 0.5.0: the two cases in which opening is now refused, limits as numbers and what an operator does (pack threshold at most
   128 MiB, `local_format.h:70`; extent size 1 byte to 128 MiB, claim batch 1 to 1,000,000 ids, `store/messages.h:83,86`; a journal frame that
-  decrypts and cannot be read); and that 0.5.0 ignores owed copies. One node on 0.5.0 beside 0.8.5 only at little cost; else Macha's test covers it.
+  decrypts and cannot be read); and that 0.5.0 ignores owed copies. One node on 0.5.0 beside 0.8.5 is tested before the gate.
 - **The probe, how old stores are really written (designed, not written).** Apt has libdagda-dev 0.5.0, 0.7.1, 0.8.0 and 0.8.2 (arm64), each with its own
   `dagda/test/fixtures/cluster.h` installed (the same file from 0.5.0 to 0.8.4) and its own Dannan (0.12.4, ..., 0.14.1). So one source,
   `build/probe/probe.cpp`, compiled in a trixie container against each version's packages and against 0.8.5's build, run in turn over one
