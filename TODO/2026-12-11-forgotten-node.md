@@ -142,6 +142,11 @@ another open space lists as well":
 > collector sees, as a head, a commit of that peer whose registers name another node than the commit's author. So a node gone or away
 > for more than thirty days, which Dannan then forgets, keeps its claims.
 
+In the same entry, after "takes an author of its own, once, and logs a warning that names it":
+
+> So does a space moved from Macha that has not written since: its author record looks the same as a node id's, and a new
+> author is right in either case.
+
 In "Known faults":
 
 > - **After a restart, what a peer let go of is kept longer.** The collector frees it once it has seen a commit of that peer's own as a
