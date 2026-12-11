@@ -41,9 +41,9 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    - as many (2 and 2): both sides' go in a tree whose merge goes by the clock; a register space keeps all;
    - more (3 to 1): the writes between the copy and the restore go, tree and registers;
    - with `author-chain-broken`: nothing lost in any of the six.
-   On 0.7.0 (87eec176, 06:04Z) and 0.8.2 (499f391f, 06:28Z), tree only: 3 and 1 and 1 and 1 red, 3 and 1 with the file green. The notes and restore.md say all this. Told: the coordinator, Ilmarinen, Ath.
-   The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. **Left:** 0.5.0, running on
-   neptune since 07:01Z (claim `r050`, `build/r050-run.sh`, `/root/r050/`, 123cc842 in the `dagda-probe:0.5.0` image with Dannan 0.12.4); it holds nothing.
+   On 0.5.0 (123cc842, 07:27Z), 0.7.0 (87eec176, 06:04Z) and 0.8.2 (499f391f, 06:28Z), tree only: 3 and 1 and 1 and 1 red, 3 and 1 with the file green. The notes and restore.md say all this. Told: the coordinator, Ilmarinen, Ath.
+   The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. 0.5.0 ran on
+   neptune, arm64, in the `dagda-probe:0.5.0` image with Dannan 0.12.4. No version is left to try.
 
 5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
    (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
@@ -77,7 +77,7 @@ days. Ilmarinen told 06:21Z.
     the same when the node's commits are written again under the new author.
   - The tests: `feature/restored-node` (local, `build/wt-restored`, 3b15de3c: twelve `HeadsReconcile.ARestoredNode*`, the two further harms, the two on cut history, the lease); the first three also on `restored-070`, `restored-082` and
     `restored-050`. Results: "Resume here", item 4.
-  - The step by hand is proved on 0.7.0, 0.8.2 and 0.8.5's code, and everyone is told; 0.5.0 is left.
+  - The step by hand is proved on 0.5.0, 0.7.0, 0.8.2 and 0.8.5's code.
   - **Two further harms, red on 0.8.5's code** (f3815f00, saturn, Clang Release, 07:10Z, 2 of 2 failed, each at its own assertion): a majority commit of the restored node is answered as
     held by a peer that dropped it, and is lost; a claim at a covered number is collected at a peer, and its DATA object with it, before the head arrives.
   - **Two more red** (3b15de3c, saturn, 07:12Z; 2 of 4 failed as expected): a head that whole history does not join is dropped by its clock; and two nodes are told they hold one
