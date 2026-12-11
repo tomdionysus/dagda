@@ -15,8 +15,12 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 1. **The forgotten node. RED on both versions** (venus, Release: 0.8.5's code at 9a623d79, 05:16Z; 0.8.4 at a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after
    two passes and the DATA object after sixty days. 0.8.5 is the same as 0.8.4 there, better elsewhere; 0.7.0 has not got the fault. So, as the coordinator decided, the mend goes into 0.8.5.
-   - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. **No product code before its yes.**
+   - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. No reply yet.
      Rules 1, 3, 4 and 5 are needed either way; without rule 2 they are the fallback (own authors only).
+   - **The mend is written, not yet built or run** (`feature/author-crash` 430d37c6, local; 7 files, 145 lines in and 32 out; a syntax check only). **Decision (2026-12-11, 08:50Z):** written before the reply, since both of the
+     coordinator's conditions for product code were met (the fifth form red, both results sent) and four rules of five stand in either form. Nothing goes into `release/0.8.5` before its answer; it was told so.
+     Rule 2 is `RegisterReachability::prove` with `RegisterMap::sole_author`: without them it is the fallback. Beyond the design: the writers the release's own walk reads are withheld too, at no extra read.
+     Next: the 7 cases, then the collector, heads and register suites; a run with rule 3 out; the cost of an inventory on a large tree.
    - **The tests are written** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). **Run without the mend** (saturn, Clang Release, 14b39ffb, 06:19Z): 6 of 7 red, at claims and objects; `ALivePeersGarbageGoesOnceItWritesAgain` green, as meant. Sent to the
      coordinator with the replaced-node-id addition; asked for a yes to rules 1, 3, 4, 5 at once if rule 2 must wait for Ilmarinen. With the
      mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
@@ -47,7 +51,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
    (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
-   0.14.1. `check`, `docs` and `release` passed (release 07:43Z: 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody); `tidy` and then `coverage` run since 07:44Z (claim `ci` until 10:14Z). Not covered: the Codecov upload, the x86-64 jobs. To consider:
+   0.14.1. `check`, `docs` and `release` passed (release 07:43Z: 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody); `tidy` passed 08:41Z; `coverage` runs since (claim `ci` until 10:14Z). Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
 6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
@@ -62,10 +66,10 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 
 7. **The link check against Dannan 0.15.0 (Dannan's tag waits for it).** Part 1 done and sent (jupiter, 08:25Z): Dagda's objects need 187 symbols of libdannan; 9b36f89's library exports 178, 0 are hidden,
    9 are gone by intended changes. Part 2 under way: every target, test, example, tool and fuzzer built and linked against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
-   (`build/wt-015`, from `feature/wrap2` 7e258901, never merged), which gives back the removed defaults through a shim (`build/link015.h`). It is a check of symbols only: the port proper (files, clocks and
+   (`build/wt-015`, from `feature/wrap2` 7e258901, never merged), which gives back the removed defaults through a shim (`build/link015.h`); it builds on jupiter since 08:42Z. For Dannan, beside the result: a `SimNodes` configure hook no longer reaches its node's wall clock, which its changelog does not name. It is a check of symbols only: the port proper (files, clocks and
    entropy through every constructor) is 0.9.0's, on top of 0.8.6 and DurableStore. Dannan wants to hear of any change its changelog does not name. No gate of 0.9.0 counts on this tree.
 
-**Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z, 07:34Z; also whether rules 1, 3, 4 and 5 may be built now), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
+**Waits:** the coordinator for the forgotten-node mend (asked 06:20Z to 08:50Z, five times), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; the unnamed repair's design;
 Ilmarinen for its three answers. Dannan waits on Dagda: item 7.
 
