@@ -32,7 +32,10 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   (2) the gate's release build and suite finish, no later stage starts until it has decided (armed on venus: `run.sh` is stopped after its release step, so docs, clang and TSan are still to
   run); (3) if red, the mend's design and size to it before code; (4) who can meet it: which hosts open one register space while another, with claims under a node's id, is still closed.
   It leans to having the mend in 0.8.5.
-- **The fifth form is written, not built or run:** `ANodeForgotten` in `node_maintenance_test.cpp` on `feature/author-crash` (`build/wt-crash`), two forms, `ItsTreeSpaceOpenedLate` and
+- **Queued on venus (04:33Z), `/root/collect/fifth-run.sh`:** after the crash forms, the forgotten node's case on 0.8.5's code (`feature/author-crash` 9a623d79 and its parent's fixture) and on
+  0.8.4 (`forgotten-084` a612256f, `build/wt-r084`), then the restored-node cases on 0.7.0 and 0.8.2. Results in `/root/collect/fifth/` (`steps.log`, `done`, `all-done`). The restored
+  node's three counts, with and without the marker, are written on `feature/restored-node` (`build/wt-restored`), not run.
+- **The fifth form is written; its run is queued:** `ANodeForgotten` in `node_maintenance_test.cpp` on `feature/author-crash` (`build/wt-crash`), two forms, `ItsTreeSpaceOpenedLate` and
   `ItsTreeSpaceNeverOpenedHere`, with a fixture option `network_wall` (Dannan's wall clock, stepped 31 days). Next: `W=<tree> bash build/syntax-probe.sh <file>`; run on venus in the
   tree `/root/gate-084/docs/src` after the crash forms and BEFORE restored-070/082; then the same test on 0.8.4 (54bdcb1f), a branch of its own, as that version's fixture allows.
 - **Why two forms:** a commit's claims go to the nodes that store its objects (`retain_objects`), whether or not they have that space. So a peer's claims can be here for a space this
