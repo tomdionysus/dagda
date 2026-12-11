@@ -72,7 +72,15 @@ the coordinator gets that list.
      Found by reading, not shown yet: a claims log that holds frames and no checkpoint, opened under another key, is cut to nothing today. Decided: a first frame
      that does not open and is not the last is refused, because no crash leaves that where each append is synced; not for owed copies, where several
      frames share a sync and a crash can leave it. To tell the coordinator with the design's changes. Needs its own test.
-   - **Running at 15:30Z:** TSan on neptune (claim `tsan085`, 748 of 1398 cases passed, no report).
+   - **Running at 15:35Z:** TSan on neptune (claim `tsan085`, 873 of 1398 cases passed, no race reported), with ONE FAILED CASE:
+     `NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne`, "tree node unavailable" at the renamed node's commit. Cause, by reading: the replicator sends a commit's tree nodes before its head
+     (exchange.cpp 1380-1409), but a peer that reads fetches the head from its writer and the nodes only when it wants them; the test waited for the head alone and stopped the only holder of the tree. The test's race, not the
+     collector's. Mended in three cases of the same shape with `holds_tree_of` (release/0.8.5, the commit after 590eb56d; `build/gate-085/mend.bundle`); tests only, so the gated code stands. **Before the tag:** when the suite
+     ends, build that commit in neptune's TSan tree and saturn's release tree and run the three cases once in each (`APeerGivenANewId...`, `AForgottenNodesLastCommits...`, `ANodeLongAway...`).
+     The gate record says so plainly, and the file list for the coordinator gains `dagda/test/node_maintenance_test.cpp`.
+   - **New finding, for the coordinator to place (not caused by 0.8.5, by reading only, no test):** a peer that takes a head by reading may hold it without its tree. If the writer is then lost for good, that space's commits and
+     reads at the peer that need a missing node fail with "tree node unavailable", with nothing to mend it. Wanted: a forced test (hold the replicator's claims back, read at b, stop a), then either the head is adopted only
+     with its tree, or the commit's evidence says the tree is nowhere else.
    - **The guard's first green run (15:28Z, saturn, e4025119 on GCC release with the fixtures): 835 ran, 823 passed, 2 skipped (permission cases), 10 failed.** By reading the failures:
      - *The test's scenario is wrong, the code as the accepted C says (history whole, so the clocks may not decide; the cut must lie above the earlier commit's generation):*
        `HeadsReplica.TheSetAsideTimeOfAHeadNoLongerHeldIsForgotten` (give `merged` a previous nobody holds), `.AnAncestorChangesNothing` (`old` at generation 3 on a missing parent, `covered` at 2, `now` at 4),
@@ -85,7 +93,7 @@ the coordinator gets that list.
        `Replica::accept` for an own proposal none of whose attempts stands: a held head whose clock already covers its dot is certain evidence; leave the author (replica.cpp, before the ancestor loop; it takes the place of
        the by-clock check there).
      - *Not yet explained:* `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` (the join ran past 10 s: what in `commit_join` waits for c's heads?), and
-       `NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne` (log on saturn, not read).
+       `NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne` (on the guard it fails for another reason: `renamed` is given the old author with too low a reserved number, so the guard rightly finds it restored; the helper `both_author_as` must give a number past the head's).
      After the mends: those ten and the suites they are in, once; then `python3 /root/gate-085/guard-reds.py`, once. Then the damage run: `damage.bundle` and `damage-run.sh` are on saturn in `/root/gate-085/`;
      `sh damage-run.sh /root/gate-085/gcc/src`; results in `/root/gate-085/damage/{steps.log,red.log,green.log,done}`.
    - **Repair of what nothing names, where the code changes (read 2026-12-11, nothing written):** `Repair::Restorer::restore` (store/repair.cpp:26-40) charges `_extent` for each object;
