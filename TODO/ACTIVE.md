@@ -222,11 +222,11 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
-   **State (the branch's tip d2cfae31, pushed; 7bd07fc4 built and passed 88 of 89 on venus, 10:41Z; the one, `AnUnconfirmedClaimThatIsLostIsForgotten`, waited for a lease space it had not opened, mended in the test; results in `/root/lease-run/`):** the fold, the commit rules, the codec, the tests (the two through the
+   **State (the branch's tip d2cfae31, pushed; all 89 lease, clock and claimed-collection cases pass, venus, Clang Release, 10:43Z, `/root/lease-run/out-third/`):** the fold, the commit rules, the codec, the tests (the two through the
    contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
    on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
-   **Running on venus** (`lease-next.sh`, claim `lease`): the suites again (`out-third/`), then, if green, each rule taken out once (`lease-broken.py`, 18 cases, in `/root/lease-run/` on venus); then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
+   **Running on venus** (claim `lease`): each rule taken out once (`lease-broken.py`, 18 cases, `/root/lease-run/broken/`); without `mark-unused` nothing fails, so it needs a test or a reason; then the clock's users, a holder handed its `GrantId` (`Acquisition` and `read` carry it, the guide's "Fencing" says to send it) and the ledger's rule, best after
    DurableStore has brought `feature/clock-growth` in. Then Lir is sent the design: it builds nothing on leases for wills until then.
 2. **The clock every head carries, slow.** It gains about one author per new, wiped or replaced node and loses none; a host's
    `ExternalIdentity` origins would make it fast, and no hosted system checked passes one. Branch `feature/clock-growth`
@@ -296,15 +296,18 @@ not to build on it until that is designed and tested. Owed to the coordinator af
 resumes: one page on how a committed record names its pieces so the collector keeps them (pieces never committed, and
 for how long; a record replaced or deleted under a reader; a replica with the record and not its pieces; API only or a
 format change). Mimir marks and sweeps nothing. **Its crash and fault rules, each taken out
-once** (saturn, Clang Release, 4a247983, 10:33-10:46Z; 30 rules, `build/agree-broken.py`): about half had no test that failed without them, the whole full-disk path among them. Tests now written
-(`feature/durable-store` 5547330e, local): `AFullDiskRefusesTheKeepAndNothingElse`, `OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReadsIsDurable`, `ABatchWithAHoleInItIsCutWhole`,
-`AFrameAfterOnesWrittenLaterIsLostState`, `AnOlderMarkerIsLostState`; and `DamageBeforeASyncedKeep...` and `AMissingSegment...` also with both copies of the note torn. **Running on saturn after
-the first round** (`agree-next.sh`): the new tests (`/root/collect/durable-full-disk/`), then 15 rules out again (`/root/collect/agree-broken/`, the first round moved to `agree-broken-1`); claim `agree`.
+once** (saturn, Clang Release, 4a247983, 10:33-10:46Z; 30 rules, `build/agree-broken.py`): about half had no test that failed without them, the whole full-disk path among them. Tests written
+(`feature/durable-store` 34242a42, local): `AFullDiskRefusesTheKeepAndNothingElse`, `OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReadsIsDurable`, `ABatchWithAHoleInItIsCutWhole`,
+`AFrameAfterOnesWrittenLaterIsLostState`, `AnOlderMarkerIsLostState`, and three made stricter; 26 of 26 pass (saturn, 10:46Z). **Running on saturn** (claim `agree`): 15 rules out again
+(`/root/collect/agree-broken/`), then `agree-third.sh`: 3122b069's tests (`durable-clean-pages/`) and the two rules of open's sync out.
 Rules that stay without a test, and why: the directory sync after a new segment (the marker's own directory sync follows; only a disk that keeps a rename and not the earlier create needs it, which
 the simulated disk cannot do), the sync after a cut batch (needs a disk that writes back unasked), and a name whose value is gone (any missing frame is a gap first; a guard against our own compaction).
 One rule was dropped as dead: a gap before the newest segment, which the marker's synced number always catches.
-**Found by reading, to settle before its release:** after a failed sync Linux may mark the pages clean and keep them cached, so the next open's sync succeeds and writes nothing; a vote read from the
-cache is then answered from and lost at a power cut. The simulated disk does not model it. Likely mend: open writes again the bytes after the last sequence vouched for, then syncs (recommended; small).
+**Found by reading, being settled:** after a failed sync Linux may mark the pages clean and keep them cached, so the next open's sync succeeds and writes nothing; a vote read from the cache is then
+answered from and lost at a power cut. Dannan (10:50Z) agrees, has no such log of its own, and proposes a `sim::Disk` mode for 0.16.0; until then the test has its own cache over the disk, by the byte
+(`WhatAnOpenReadsAfterAFailedSyncOutlivesAPowerCut`). Mend written (3122b069): open writes again the frames after the last sequence vouched for, then syncs, and refuses to open if that sync fails.
+**Not run yet, nor seen red. Still open:** the frames' sequences vouched for are only known from later frames, the marker and the note, so after an open whose own sync fails the next open must still
+write them again (the test's second case); and the marker's and note's own writes under the same cache are to be read through.
 Then the same bench for keeps a second, one space and eight, beside
 the device's own sync rate (its directory on the disk to measure, nothing else running there), to Dannan, Kvasir and Ath
 (Kvasir asks that no shared log be built before the figures). The changelog entry is written. Squash the WIP commits
