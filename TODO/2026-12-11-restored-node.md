@@ -62,6 +62,13 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 - **The sign to the host:** a durable mark per space, when it was made, the old author and the new, and how it was found (the copy, or a peer's head); read by a
   call and shown in status and in one warning line. It stays until the host or the operator clears it. Meaning when found by A: no commit of this node is in
   doubt. Found by B: commits made since the restore and before the mark bear numbers used before, and a host that judges by number may lose them.
+- **Added after Macha's questions (07:40Z; not yet with the coordinator):**
+  - *What the host reads* is one of four answers, never a bare "not restored": restored (the mark); the files are this node's own, no peer compared; the same, with peers compared
+    (how many); cannot tell (no birth time, or the first open on 0.8.6). Even the third is no proof for a snapshot of the whole disk whose numbers have already passed the old ones.
+  - *The mark is on the disk first*, then the author record, then the file that names itself. A crash before the last finds the copy again; after B a new author would hide the proof,
+    so there too the mark goes first. Each mark has an id and the host clears by id, so a second restore before the first is cleared is not lost.
+  - *A node with no spaces* (Macha: heads off) has no `author.meta` and so no mark per space. It needs the check once for the node's own state directory, with the same answer for the node.
+    Proposal: one file at the top of the state directory beside those of the spaces. It speaks for Dagda's directory only: a host that keeps its files elsewhere and restores those alone is not seen.
 - **The earliest moment:** A at the open of the space, before the host can commit; the check belongs there and not at the first reservation, so that the host
   can ask at start. B when the first peer's head arrives. "Have my peers' heads been seen?" is `caught_up` with `peers_compared` above 0; a lone node gets a
   true answer with 0. Dagda refuses no commit meanwhile.
@@ -90,7 +97,8 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 - **Settled, `ExternalIdentity`:** the host's own sequence goes back with the backup too, and its next commit is answered `covered` (space.cpp:417-421) though it is new:
   nothing is written. The origin and the number are the host's, so Dagda cannot tell a repeat from a retry; a new author does not help. The sign is the host's cue to
   take its sequence past what the head's clock holds for its origin, or a new origin. To be said at `ExternalIdentity` (space.h:48-54) and in restore.md. Macha has the same rule in its own catalogue: told 2026-12-11, 07:15Z,
-  with the question whether its start can read this node's old head only (its fuse_frontend.cpp:5116 raises the number past the clock of the view read at start). Not answered yet.
+  with the question whether its start can read this node's old head only (its fuse_frontend.cpp:5116 raises the number past the clock of the view read at start). Macha: yes, it can (wait_for_initial_namespace takes the
+    first valid local record and asks no peer; one operation alone is retired by the same check too). Its design is its own; first in its release after 0.98.0.
 - **Other numbers used twice after a restore, by reading:**
   - *Claims.* A claim bears its commit's number. A peer whose clock already covers (author, 11) and has not yet seen the restored node's new head finds the new object
     claimed at 11 and named by nothing: the collector may release the claim, and after the grace sweep the copy, before the head arrives. A new author (A) ends it, as
