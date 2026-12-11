@@ -31,6 +31,11 @@ using Bytes = store::Bytes;
 using JournalRead = std::function<int64_t(int fd, std::span<uint8_t> into, uint64_t offset)>;
 int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset);
 
+// How a journal is made durable: as fsync(2), 0 or -1 with errno set. Handed in like the read,
+// so a test's can fail; sync_journal_file is the device.
+using JournalSync = std::function<int(int fd)>;
+int sync_journal_file(int fd);
+
 // An append-only journal of sealed frames, the one crash-safe journal the
 // retention store and the object trie share (requirement L2; Macha's layout
 // v18's "sealed journal frame"). A frame is be32 length | 12-byte nonce |
@@ -47,6 +52,11 @@ int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset);
 // together by sync(), and read back by offset: the object trie keeps its
 // nodes this way.
 //
+// A write or a sync that fails takes every frame since the last good sync with it: the file is cut
+// back to what that sync covered before anything is written after it, so no later frame stands behind
+// a part of one. While the disk does not let it be cut, appends are refused, and the first one the
+// disk takes again goes through.
+//
 // Every operation but reader() and its FrameReader waits on the state
 // device. Not thread-safe: its owner serialises every call, const ones
 // included.
@@ -54,7 +64,7 @@ class SealedJournal {
  public:
   // Opens nothing yet; the file is created on the first append.
   SealedJournal(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, std::array<uint8_t, 8> aad, uint32_t max_frame,
-                dannan::status::ScopedLogger logger, JournalRead read = read_journal_file);
+                dannan::status::ScopedLogger logger, JournalRead read = read_journal_file, JournalSync sync = sync_journal_file);
   ~SealedJournal();
   SealedJournal(const SealedJournal&) = delete;
   SealedJournal& operator=(const SealedJournal&) = delete;
@@ -79,11 +89,13 @@ class SealedJournal {
   // the system's error and changing nothing, or cannot be truncated.
   size_t replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what);
   // Throws std::runtime_error for a frame over max_frame (writing nothing)
-  // or a failed write or sync.
+  // or a failed write or sync, or while a file that one left cannot be cut back.
   void append(std::span<const uint8_t> plaintext);
-  // Appends without syncing; returns the frame's offset.
+  // Appends without syncing; returns the frame's offset. One that fails takes with it every frame
+  // since the last good sync, so a caller that appends several holds its own lock until sync().
   uint64_t append_unsynced(std::span<const uint8_t> plaintext);
-  // Makes every frame appended so far durable.
+  // Makes every frame appended so far durable. Throws if it cannot, and those frames are gone; and
+  // after an append that failed, until another has begun.
   void sync();
   // The plaintext of the frame at `offset`, as an append returned it.
   // Throws std::runtime_error if it is not a whole frame that opens.
@@ -109,7 +121,8 @@ class SealedJournal {
     const uint64_t _limit;
   };
   std::shared_ptr<const FrameReader> reader() const;
-  // Empties the journal durably, once what it held is checkpointed.
+  // Empties the journal durably, once what it held is checkpointed. One that fails is done again
+  // before the next append.
   void reset();
 
   // Whether the frame at `offset` opens under `key` and `aad`: nothing for
@@ -166,6 +179,11 @@ class SealedJournal {
  private:
   int fd() const;
   void close_fd() const noexcept;
+  void sync_file(int fd) const;
+  // Drops every frame since the last good sync, and cuts the file if the disk lets it.
+  void give_up_unsynced() noexcept;
+  // Makes the file what the last good sync covered. Throws if the disk does not let it.
+  void cut_back();
 
   const std::filesystem::path _path;
   const std::shared_ptr<const domain::StorageKey> _key;
@@ -173,8 +191,18 @@ class SealedJournal {
   const uint32_t _max_frame;
   const dannan::status::ScopedLogger _logger;
   const JournalRead _read;
+  const JournalSync _sync;
   uint64_t _frames = 0;
   uint64_t _bytes = 0;
+  // What the last good sync covered.
+  uint64_t _durable_frames = 0;
+  uint64_t _durable_bytes = 0;
+  // The file may hold more than that: cut back before the next append.
+  bool _cut_due = false;
+  // A reset that failed, which may or may not have taken effect: done again before the next append.
+  bool _reset_due = false;
+  // Frames were given up since the last append began, so a sync has nothing to make durable.
+  bool _gave_up = false;
   // Opened on first use and kept; closed before a replay or a reset.
   mutable int _fd = -1;
 };

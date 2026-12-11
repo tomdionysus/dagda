@@ -54,14 +54,6 @@ bool pread_all(const JournalRead& read, int fd, std::span<uint8_t> bytes, uint64
   return true;
 }
 
-void fsync_checked(int fd) {
-  int rc;
-  do {
-    rc = ::fsync(fd);
-  } while (rc != 0 && errno == EINTR);
-  if (rc != 0) throw std::runtime_error(std::string("journal sync failed: ") + std::strerror(errno));
-}
-
 uint32_t read_be32(const uint8_t* p) {
   return (static_cast<uint32_t>(p[0]) << 24U) | (static_cast<uint32_t>(p[1]) << 16U) | (static_cast<uint32_t>(p[2]) << 8U) | static_cast<uint32_t>(p[3]);
 }
@@ -110,13 +102,21 @@ Bytes read_frame(int fd, const domain::StorageKey& key, const std::array<uint8_t
 
 int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset) { return ::pread(fd, into.data(), into.size(), static_cast<off_t>(offset)); }
 
+int sync_journal_file(int fd) { return ::fsync(fd); }
+
 SealedJournal::SealedJournal(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, std::array<uint8_t, 8> aad, uint32_t max_frame,
-                             dannan::status::ScopedLogger logger, JournalRead read)
-    : _path(std::move(path)), _key(required(std::move(key))), _aad(aad), _max_frame(max_frame), _logger(std::move(logger)), _read(std::move(read)) {
+                             dannan::status::ScopedLogger logger, JournalRead read, JournalSync sync)
+    : _path(std::move(path)),
+      _key(required(std::move(key))),
+      _aad(aad),
+      _max_frame(max_frame),
+      _logger(std::move(logger)),
+      _read(std::move(read)),
+      _sync(std::move(sync)) {
   // A file read by offset and never replayed (the trie's nodes) appends
   // after what is already there.
   std::error_code ec;
-  if (const auto size = std::filesystem::file_size(_path, ec); !ec) _bytes = size;
+  if (const auto size = std::filesystem::file_size(_path, ec); !ec) _bytes = _durable_bytes = size;
 }
 
 SealedJournal::~SealedJournal() { close_fd(); }
@@ -136,10 +136,19 @@ void SealedJournal::close_fd() const noexcept {
   }
 }
 
+void SealedJournal::sync_file(int fd) const {
+  int rc;
+  do {
+    rc = _sync(fd);
+  } while (rc != 0 && errno == EINTR);
+  if (rc != 0) throw std::runtime_error("journal sync failed: " + _path.string() + ": " + std::strerror(errno));
+}
+
 size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>& apply, uint32_t max_read_frame, std::string_view what) {
   close_fd();
-  _frames = 0;
-  _bytes = 0;
+  _frames = _durable_frames = 0;
+  _bytes = _durable_bytes = 0;
+  _cut_due = _reset_due = _gave_up = false;
   if (!std::filesystem::exists(_path)) return 0;
   const int fd = ::open(_path.c_str(), O_RDWR | O_CLOEXEC);
   if (fd < 0) throw std::runtime_error("cannot read " + std::string(what) + " " + _path.string());
@@ -209,14 +218,15 @@ size_t SealedJournal::replay(const std::function<void(std::span<const uint8_t>)>
       throw std::runtime_error("cannot truncate " + std::string(what) + ": " + std::strerror(error));
     }
     try {
-      fsync_checked(fd);
+      sync_file(fd);
     } catch (...) {
       ::close(fd);
       throw;
     }
   }
   if (::close(fd) != 0) throw std::runtime_error("cannot close " + std::string(what));
-  _bytes = offset;
+  _bytes = _durable_bytes = offset;
+  _durable_frames = _frames;
   return _frames;
 }
 
@@ -227,15 +237,70 @@ void SealedJournal::append(std::span<const uint8_t> plaintext) {
 
 uint64_t SealedJournal::append_unsynced(std::span<const uint8_t> plaintext) {
   const auto frame = seal_frame(*_key, _aad, plaintext, _max_frame, _path);
+  if (_cut_due || _reset_due) cut_back();
+  _gave_up = false;
   const auto offset = _bytes;
-  write_all(fd(), frame);
+  try {
+    write_all(fd(), frame);
+  } catch (...) {
+    give_up_unsynced();
+    throw;
+  }
   ++_frames;
   _bytes += frame.size();
   return offset;
 }
 
 void SealedJournal::sync() {
-  if (_fd >= 0) fsync_checked(_fd);
+  if (_gave_up) throw std::runtime_error("journal " + _path.string() + " has nothing to sync: the frames appended to it were given up when the disk failed");
+  if (_fd < 0) return;
+  try {
+    sync_file(_fd);
+  } catch (...) {
+    give_up_unsynced();
+    throw;
+  }
+  _durable_frames = _frames;
+  _durable_bytes = _bytes;
+}
+
+void SealedJournal::give_up_unsynced() noexcept {
+  _frames = _durable_frames;
+  _bytes = _durable_bytes;
+  _gave_up = true;
+  _cut_due = true;
+  try {
+    cut_back();
+  } catch (const std::exception& error) {
+    _logger.warn(error.what());
+  }
+}
+
+void SealedJournal::cut_back() {
+  const auto refused = [this](const std::string& why) {
+    return std::runtime_error("journal " + _path.string() +
+                              " takes nothing until its disk does: an earlier write failed and what it left cannot be cut off: " + why);
+  };
+  if (_reset_due) {
+    try {
+      reset();
+    } catch (const std::exception& error) {
+      throw refused(error.what());
+    }
+    return;
+  }
+  try {
+    struct stat st{};
+    if (::fstat(fd(), &st) != 0) throw std::runtime_error(std::string("cannot stat it: ") + std::strerror(errno));
+    // Never made longer: what was synced is gone, and not by this journal.
+    if (static_cast<uint64_t>(st.st_size) < _durable_bytes)
+      throw std::runtime_error("it holds " + std::to_string(st.st_size) + " bytes of the " + std::to_string(_durable_bytes) + " that were synced");
+    if (::ftruncate(fd(), static_cast<off_t>(_durable_bytes)) != 0) throw std::runtime_error(std::strerror(errno));
+    sync_file(fd());
+  } catch (const std::exception& error) {
+    throw refused(error.what());
+  }
+  _cut_due = false;
 }
 
 Bytes SealedJournal::read_at(uint64_t offset) const { return read_frame(fd(), *_key, _aad, _max_frame, _bytes, offset, _read); }
@@ -387,9 +452,11 @@ Bytes SealedJournal::read_only_frame(int fd, const domain::StorageKey& key, std:
 
 void SealedJournal::reset() {
   close_fd();
+  _reset_due = true;
   dannan::identity::durable_replace_file(_path, {});
-  _frames = 0;
-  _bytes = 0;
+  _frames = _durable_frames = 0;
+  _bytes = _durable_bytes = 0;
+  _cut_due = _reset_due = false;
 }
 
 }  // namespace dagda::ledger

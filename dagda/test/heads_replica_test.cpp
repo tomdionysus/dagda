@@ -29,6 +29,7 @@
 
 #include "dagda/contract/stopping.h"
 #include "dagda/heads/replica.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dannan/identity/durable_file.h"
 
@@ -1653,6 +1654,72 @@ TEST(HeadsReplica, AStoredCommitIsNotAHeadUntilAcceptedAndHistoryGrowsByTheDelta
   EXPECT_EQ(reopened_again->current().hash, delta_next.hash);
   EXPECT_EQ(reopened_again->committed().hash, delta_next.hash);
   EXPECT_EQ(test::neutral_head_from(reopened_again->current().payload).notes.get().at("item"), "456");
+}
+
+// The same, read back without a restart: an entry written after one the disk cut short is found where it is.
+TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullIsReadBackHere) {
+  ReplicaBed bed;
+  auto replica = bed.open("node", {}, true, 1024);
+  auto head = head_with({"item"}, {{author(1), 7}});
+  head.notes.set("padding", std::string(4000, 'x'));
+  commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+  head.notes.set("item", "2");
+  head.clock[author(1)] = 8;
+  const auto second = record_after(replica->current(), neutral_payload(head));
+  {
+    const test::FullAt full(bed.path("node") / "history.log", 10);
+    bool stored = false;
+    try {
+      stored = replica->store_commit(second);
+    } catch (const std::exception&) {
+    }
+    EXPECT_FALSE(stored);
+  }
+  commit_record(*replica, second);
+  head.notes.set("item", "3");
+  head.clock[author(1)] = 9;
+  commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+  const auto read = replica->materialized(second.hash);
+  ASSERT_NE(read, nullptr);
+  EXPECT_EQ(read->record.payload, second.payload);
+}
+
+// A history entry the disk had no room for leaves nothing before the next one: what is accepted once there is room
+// again is whole after a restart, and none of it is set aside as a damaged tail.
+TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullOutlivesARestart) {
+  ReplicaBed bed;
+  Record third;
+  {
+    auto replica = bed.open("node");
+    auto head = head_with({"item"}, {{author(1), 7}});
+    head.notes.set("padding", std::string(4000, 'x'));
+    commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+    head.notes.set("item", "2");
+    head.clock[author(1)] = 8;
+    const auto second = record_after(replica->current(), neutral_payload(head));
+    {
+      const test::FullAt full(bed.path("node") / "history.log", 10);
+      bool stored = false;
+      try {
+        stored = replica->store_commit(second);
+      } catch (const std::exception&) {
+      }
+      EXPECT_FALSE(stored);
+    }
+    commit_record(*replica, second);
+    head.notes.set("item", "3");
+    head.clock[author(1)] = 9;
+    third = record_after(replica->current(), neutral_payload(head));
+    commit_record(*replica, third);
+  }
+  auto reopened = bed.open("node");
+  EXPECT_EQ(reopened->committed().hash, third.hash);
+  EXPECT_EQ(reopened->current().hash, third.hash);
+  for (const auto& entry : std::filesystem::directory_iterator(bed.path("node"))) {
+    const auto name = entry.path().filename().string();
+    EXPECT_EQ(name.find("corrupt"), std::string::npos) << name;
+    EXPECT_EQ(name.find("quarantine"), std::string::npos) << name;
+  }
 }
 
 // The same case's journal half: state accepted but not committed stays current after
