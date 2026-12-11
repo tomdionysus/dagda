@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 14:43Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 14:50Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -19,7 +19,7 @@ the coordinator gets that list.
 1. **The gate.** The bundle on all four Pis is a6081514. Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
    - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
    - State at 14:43Z: `check` passed (13:27Z). **The release suite passed** (14:10Z, saturn, GCC: 1400 tests from 142 suites, 1397 passed, the 3 permission cases skipped and passed as nobody). **ASan passed** (14:38Z, venus: 687 tests from 69 suites, then the 3
-     permission cases as nobody; the Macha fixture suites ran in it; claim released). `clang` on saturn since 14:15Z (claim `mend`, `/root/gate-085/clang/`). **docs (on 590eb56d), then TSan (on a6081514), run on neptune** since 14:23Z (claim `tsan085`, `docs-tsan.sh`, `/root/gate-085/docs/` and `tsan/`). The crash case's four forms are in those suites. The repair runs stand.
+     permission cases as nobody; the Macha fixture suites ran in it; claim released). `clang` on saturn since 14:15Z (claim `mend`, `/root/gate-085/clang/`). **docs passed** (14:33Z, on 590eb56d). **TSan (on a6081514) runs on neptune** since then (claim `tsan085`, `docs-tsan.sh`, `/root/gate-085/docs/` and `tsan/`). The crash case's four forms are in those suites. The repair runs stand.
      `run.sh` and `tools/ci.sh` run each step once and repeat no case.
    - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5: `feature/ci-named-cases` 0c92bc4e, local, `build/wt-named`). Four cases owe no red run, 0.8.4 lacking what they
      call (three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a
@@ -44,10 +44,11 @@ the coordinator gets that list.
      node and peers whose history is cut. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
      **D is written** as the design's last section says (2fa4a158, WIP, syntax checked, nothing built or run): `Exchange::read_by_majority`,
      `Space::converged_by_majority`, `HeadLeaseRecords::commit_join`. Cases: three `HeadsSurvey.AReadByMajority...`, `LeaseHeads.ANodeAloneTakesALease`, and the restored node's now asks for the refusal's words.
-     **The error is accepted by the coordinator** (about 14:45Z: outcome, wording and what it does not cover) with three points before the merge: (1) a peer's head that moves during the read: say what happens, with a test that
-     forces one commit in between, the acquire succeeds (a small fixed number of reads before `failed`); (2) the read goes on as soon as a majority is covered, the far node's 2.5 s is not waited out, and a call given up then is neither
-     logged as "did not answer" nor sets the peer aside (the cancelled-offer mend); (3) short of a majority, the text or one log line names each node that did not count and why (no answer, space not open, history not to be had).
-     Next: those three, B's event with the public calls, the rest of C, then red and green on a Pi.
+     **The error is accepted by the coordinator** (about 14:45Z) with three points, now written (a4fc4fe5, WIP, syntax checked, not run): (1) a peer's head that moves during the read: the head it answered with is in the view, so it
+     counts, and no second read is needed (`HeadsSurvey.APeerThatCommitsWhileItsHeadIsReadStillCounts` forces the commit between the answer and the fetch); **still to write: the same through `acquire`**, a lease taken at another
+     node in between, which the coordinator asked for; (2) the read goes on at a majority and ends the calls still out, with no log line and no setting aside (`.AReadByMajorityGoesOnWithoutTheNodeItDoesNotNeed`, and
+     `.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` with `survey_call` at 60 s); `commit_join`'s other two reads use it too; (3) short of a majority the error names each node left out and why (`ComparedView::left_out`).
+     Next: that test, B's event with the public calls, the rest of C, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
      **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
      `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
      on a Pi, with B's; the rest of C; D.
@@ -76,7 +77,8 @@ the coordinator gets that list.
      of 16 to 24 KB and of 16 MiB. The slots refused, not the bytes. The four need not be large or transfers: a read is charged a whole extent whatever its object's size. They waited for memory or on the disk; slow links can be
      behind it through the memory that messages in flight hold, not through the credit. Not proved: no line says who held the memory. None since. The window is already measured against progress (any release starts it again), so it is
      no longer deadline that is wanted. **To weigh in the mend, the coordinator's:** a small loader must not wait behind four speculative reads (one slot never speculative). Mine first: memory before credit, and a read charged what the
-     index says its object is, not an extent; the slot rule only if the forced test still shows a loader kept out.
+     index says its object is, not an extent; the slot rule only if the forced test still shows a loader kept out (agreed by the coordinator). Two additions of his: the line says what each holder waits for (memory or disk); and a local copy refused for want of credit
+     says so, not "503 stopping" (distributed_store.cpp:1182 in 0.8.5), if no caller compares the text: if one does, tell him which.
    - **Louhi's two** (accepted; a design note to the coordinator before the code). 1: a head a read or a notice names can be let go between two pages. Hold it, bounded by number, age and bytes, with a typed "head not held". 2: a notice
      can arrive before the view has moved. Post it after, queued in order under the watch lock. Conditions: a reader's hold outranks a notice's, tested by a paged load under writes that fill the bound; the cost in memory on a 4 GB node
      is stated, and the bound answers, never waits; no handler runs under the lock, with tests that read `current()`, commit and close the space from one; a hold ends with the space and the node's stop; a held head named in the
