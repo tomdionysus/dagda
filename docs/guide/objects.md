@@ -34,6 +34,11 @@ not register a `ReachabilityProvider` to get it: that provider is the node owner
 Dagda always runs the collector, over the owner's provider unioned with its own, which answers
 what the register spaces open on the node name (see registers.md); no hosted system runs one.
 
+A copy lost later, with its disk, is another matter. The node itself fetches back an object it has
+claimed and lost. To other nodes, repair sends only the DATA that the owner's provider or an open
+register space names; on a node with no provider registered, nothing else is copied again. That is a
+fault, to be removed in a later release.
+
 It frees an object only after its node has seen it unreferenced and unclaimed for
 `NodeOptions::garbage_grace`, 30 days unless the host sets it. Set it no shorter than the longest time
 a node may be away or cut off. A node counts what a head names from the moment it accepts the head,
