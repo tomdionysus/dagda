@@ -1,117 +1,42 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 03:55Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 05:50Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
-**0.8.4 is tagged** (54bdcb1f, main and tag on both servers) **and live on apt for amd64 only**, since 2026-12-11 02:44Z, by mistake: it was to
-stay off. The coordinator leaves it there; nobody uses it (it has the collector's fault), Intel jobs name their Dagda version (0.8.2 until 0.8.5 is
-out), and 0.8.5 replaces it as the newest. The 0.8.5 notes say so. No arm64 packages of it are built. arm64's newest is 0.8.2; the Pis stay on it.
-0.8.3 and 0.8.4 are installed on no Pi until the coordinator lifts the hold.
+**0.8.4 is tagged** (54bdcb1f) **and live on apt for amd64 only**, since 2026-12-11 02:44Z, by mistake. Nobody uses it (it has the collector's fault); Intel jobs name their Dagda
+version (0.8.2 until 0.8.5 is out); 0.8.5 replaces it, and its notes say so. No arm64 packages of it are built; arm64's newest is 0.8.2 and the Pis stay on it. 0.8.3 and 0.8.4
+are installed on no Pi until the coordinator lifts the hold.
 
-**The order (the coordinator, 2026-12-11):** the wider repair case, the commit-by-commit run, the read-error and journal runs, the store 0.5.0
-wrote, then the list of changes (`build/changes-085.md`, a draft) to the coordinator, the gate, the tag.
-0.8.5 is the next version any host moves to. `release/0.8.5` (local, `build/wt-085`) holds everything in scope, squashed, and its scope is closed:
-the collector, repair's credit and retry wake-up, the shared author, the journals (read error, cuts, CONTROL frames). Anything else goes to the
-coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a trial merge with develop conflicts in CHANGELOG.md only.
+**0.8.5 is the next version any host moves to. Its tag WAITS on one mend** (`2026-12-11-forgotten-node.md`). `release/0.8.5` (local, `build/wt-085`, f2ab0284) holds everything else in
+scope, and the scope is closed: anything more goes to the coordinator as a finding first. Runs done: `COMPLETED.md`, "0.8.5's runs before the gate".
 
-**Runs done:** the collector, the shared author with its fixture cases, the owed journal, the retry wake-up, the read errors, the wider repair case, and the store 0.5.0 wrote (A to D). Counts and
-what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
-
-**Resume here: THE TAG WAITS on a finding (2026-12-11, 04:30Z, the coordinator's question).** By reading, not run: **a node's id withheld from the collector can be forgotten.**
-- `RegisterReachability` withholds (clocks at zero) the ids in `_known_nodes`: filled from `_nodes()` at each release head (register_reachability.cpp:199), kept in memory only.
-  `_nodes()` is this node's id and Dannan's `Nodes::roster()` (node.cpp:552-556), which is `Membership::all()`. Dannan drops a node from it, and from `known-nodes.bin`, once it
-  is not heard of for `forget_after` (30 days; membership.cpp:372-389, called from node.cpp:1683), and at an identity reset (302-318). `Nodes::retire()` does not touch it:
-  it takes the node out of the agreed roster (`Nodes::members()`, `agreed-nodes.bin`), which otherwise never loses one. Dannan 0.14.1 and its develop are the same here.
-- So: a peer wrote under its own id in both spaces (0.5.0), was gone 30 days, this node restarts, only the register space is open and its head still clocks that id: neither line 257
-  nor 255-256 withholds it, and the release clock covers the claims that id made here for the tree space. This node's own id is always withheld. No test covers it:
-  `TheRegisterSpacesWithholdEveryNodeEverKnown` covers an id forgotten within one process only.
-- **The coordinator's order (04:30Z):** (1) the fifth form first, Dannan's own forgetting, time stepped, and on 0.8.4's code too (is 0.8.5 better, the same or worse there);
-  (2) the gate's release build and suite finish, no later stage starts until it has decided (armed on venus: `run.sh` is stopped after its release step, so docs, clang and TSan are still to
-  run); (3) if red, the mend's design and size to it before code; (4) who can meet it: which hosts open one register space while another, with claims under a node's id, is still closed.
-  It leans to having the mend in 0.8.5.
-- **Queued on venus (04:33Z), `/root/collect/fifth-run.sh`:** after the crash forms, the forgotten node's case on 0.8.5's code (`feature/author-crash` 9a623d79 and its parent's fixture) and on
-  0.8.4 (`forgotten-084` a612256f, `build/wt-r084`), then the restored-node cases on 0.7.0 and 0.8.2. Results in `/root/collect/fifth/` (`steps.log`, `done`, `all-done`). The restored
-  node's three counts, with and without the marker, are written on `feature/restored-node` (`build/wt-restored`), not run.
-- **The fifth form is written; its run is queued:** `ANodeForgotten` in `node_maintenance_test.cpp` on `feature/author-crash` (`build/wt-crash`), two forms, `ItsTreeSpaceOpenedLate` and
-  `ItsTreeSpaceNeverOpenedHere`, with a fixture option `network_wall` (Dannan's wall clock, stepped 31 days). Next: `W=<tree> bash build/syntax-probe.sh <file>`; run on venus in the
-  tree `/root/gate-084/docs/src` after the crash forms and BEFORE restored-070/082; then the same test on 0.8.4 (54bdcb1f), a branch of its own, as that version's fixture allows.
-- **Why two forms:** a commit's claims go to the nodes that store its objects (`retain_objects`), whether or not they have that space. So a peer's claims can be here for a space this
-  node never opened, with nothing under its `heads/` naming it. Mend (c) below does not see that one, nor does `listed_elsewhere()`; only the node ids do.
-- **The mend, drafted before the run: `2026-12-11-forgotten-node.md`.** A peer's author cannot be told from a node's id by a head or the store, so "release only known authors" alone would keep
-  live peers' garbage for ever. Proposed: release a peer's author only once its number has been SEEN TO MOVE in this process, and never a known node's id: a gone node writes no more.
-  Nothing stored. Open points are in the draft; it goes to the coordinator with the run's result, before code.
-
-- **DECIDED (the coordinator, 2026-12-11, about 04:45Z): if the fifth form is red on 0.8.5's code, the mend goes into 0.8.5 before its tag** (0.8.5 would bring the fault to Ilmarinen's live
-  cluster; 0.7.0 has not got it). No code before the red run. The rule is accepted with one change: a rise counts only if the commit behind it was WRITTEN after this process started, since a third
-  node that was away can bring the gone node's last commits late. **Answered and ACCEPTED: no stamp needed.** An author is released only
-  once a commit proves it is no node's id: the writer its registers name is another than the author. Rules, two corrections and the conditions are in `2026-12-11-forgotten-node.md`. The fallback (own
-  authors only) stays ready: taken if Ilmarinen says a node's id was changed in its live store, or cannot tell. Louhi has no live store, and its first will be by 0.8.6 or later. Manannan is not exposed (first written by 0.6.1).
-  - Tests with it, each red without: both variants of the fifth form; a third node bringing the gone node's last commits late; this node away over 30 days; a live peer's garbage still released
-    after it writes again. Withhold each `version.node` the inventory reads.
-  - A sixth test for the changed id. Gate, agreed: check, release suite and the sanitizers again on the final commit; clang, docs and TSan once, there; the journal and repair runs stand. Waits on: the fifth form's two
-    results; Ilmarinen's answer on a changed id.
-
-**Second finding, RUN (venus, 0.8.5's code, 2fbf7ce7, 04:26Z):** the restored-node cases. `...IsNotTakenForOneItsPeersHold` failed as designed. The author-chain-broken case passed: the
-  remedy works on 0.8.5's code. **But `...UnderTheSameNumberIsMerged`, expected to pass, failed too, and worse:** with as many commits after the restore as after the backup, the nodes
-  settle on one head that has NEITHER the commit made before the loss NOR the one made after it, on both nodes. Likely cause, not proved: the clocks are equal, so each head's clock covers
-  the other's item and the merge takes each as deleted by the other side. So an acknowledged write made on a healthy cluster can go too. CHANGELOG.md and restore.md on
-  `release/0.8.5` now say so, and that the step is tried on 0.8.5's code only (committed, notes only). To do: the same in `2026-12-11-restored-node.md`; the test's
-  comment ("expected to pass") is wrong, the case itself is right and stays red until the guard. Ilmarinen and Ath are told (Ilmarinen also that its script's line
-  "with as many after, the heads are merged and nothing is lost" is wrong).
-  **The cause, by reading (04:36Z):** `accepted_head_is_ancestor_locked` (heads/replica.cpp:926-935) drops a head
-  whose clock another's covers and passes: fewer commits since the restore and the restored node's go, more and the PEERS' head goes on every node. Equal clocks are merged by the
-  space's own merge: one that goes by the clock loses both sides (Macha's, Ath's merged/merge.cpp:136-149, the neutral fixture's, run red), the register merge (register_map.cpp:506-514)
-  and the lease merge keep what one head lacks, and so does Ilmarinen's
-  shard merge for a key one side lacks. **Its repositories are tree spaces, not registers (I had said otherwise; corrected with it and the coordinator, 04:45Z):** one ref
-  written on both sides since the backup loses one move with no conflict shown (`ilmarinen/repo/records.cpp:304-325`: the dots are used again). Twelve cases on `feature/restored-node` (three counts, marked
-  and not, tree and registers), queued by `/root/collect/counts-run.sh`, results `/root/collect/counts/` (`done`); then the notes and `2026-12-11-restored-node.md` say it by kind of space.
-  **The coordinator's order on it:** prove the cause before the notes give one; add the THIRD case, more commits after the restore than were lost (by its reading the writes made before the
-  restore may then go at every node); each of the three with and without the marker, on 0.8.5's code first; after the fifth form; it does not hold the tag, the notes do: until the
-  third is run they say that acknowledged writes from before the restore can be lost too, on nodes never restored, and that a node is not started from a copy without the marker.
-
-**DONE, as the restated condition asks (venus, 04:54-04:55Z, Release):** green dac4d16a 5 of 5 (the four forms and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Red-a 1081f23c (only line 257
-out): the fourth form and that test fail, the first three forms pass. Red-b 020e1821 (255-257 out): all 5 fail. Every failure of the forms is at the DATA object or the DATA and CONTROL claims
-(`node_maintenance_test.cpp:688-693`), none at a step before. The first three forms prove lines 255-256, the fourth proves 257. No process was killed and no power cut.
-
-**The gate's check and release steps PASSED on a3921e37 (venus, 04:04-05:08Z, arm64, GCC Release):** check rc=0; 1368 cases in 140 suites, 1365 passed, the 3 permission cases skipped and then passed
-as nobody; none skipped for want of the fixtures. First whole suite on the collector and shared-author mends together (494e3d1b never had a build): `NodeMaintenance` 19, `HeadsReplica` 59, `LedgerCollector`
-12, `LedgerUnionReachability` 7, `LedgerSealedJournal` 15, `StoreRepair` 96. Docs had begun by itself and was stopped; docs, clang and TSan are HELD until the fifth form is settled. The `gate` claim is released.
-
-**Order on venus (claim `collect`; `build/late-run.sh`, results `/root/collect/late/steps.log`, `done`, then `all-done`):** the crash case's four forms green (dac4d16a), red-a (1081f23c),
-red-b (020e1821), then the restored-node cases on 0.7.0 and 0.8.2. The coordinator's condition: all four green on the release's code; with line 257 out the fourth fails at the claims or
-objects and the first three pass; with both out the first three fail, and (said before the run) the fourth fails too, at claims and objects, since nothing then withholds the node's id.
-The gate record says which protection each form proves, and that the first three do not prove line 257.
-
-**In progress:**
-1. **0.8.5's gate, once, on a3921e37** (venus, claim `gate`, `/root/gate-085/`, branch `gate-085` in `dagda.bundle`): `run.sh gcc check release docs` restarted 04:04Z.
-   The first start, on 494e3d1b, was void: a test case built the register provider without the node ids (the collector check and the shared author merged with no text
-   conflict and did not compile together). Since then `build/syntax-all.sh` (W= the tree) checks every source file after a merge, before cores are claimed;
-   clang and TSan follow as `run.sh clang clang` and `run.sh tsan tsan`. The list of changes went to the coordinator first (`build/changes-085.md`).
-   **The gate record must say:** the permission step ran 3 cases and TSan's second run 2, counted by hand (`tools/ci.sh` names them in a filter, and a renamed case
-   would pass as nothing run: made a failure in the script after 0.8.5); four cases owe no red run, since 0.8.4 lacks what they call (the three `HeadsReplica` ones and
-   `TheRegisterSpacesWithholdEveryNodeEverKnown`); the first pair of wider repair runs and D's first two tries are void, and why; D does not cover a roll with heads on.
-   Also: C tried 0.7.1, not 0.7.0, which the live forge runs. The coordinator read the list whole; nothing comes out.
-   **Owed before the tag (the coordinator):** the rekey at a read error is settled (accepted). **A crash while a space takes its own author: no test shows claims and objects kept.** `HeadsReplica.ACrashBeforeTheNewAuthorIsRecorded...`
-   covers the author record only. **Written, not run yet:** `NodeMaintenance/ACrashWhileSpacesLeaveTheNodesId.LosesNoClaimAndNoObject`, three forms (both spaces cut, the
-   tree space only, the register space only), on `feature/author-crash` (local, `build/wt-crash`). It puts the state a crash leaves on the disk back (the old record, half
-   a new one beside it); it cuts no power. **Run on venus (04:22Z):** green on the release's code (6aa40384, 3 of 3). With the node ids not withheld (`crash-red-a`) it stayed
-   **green**: the tree space, being open, lists the node's id, and `listed_elsewhere` (register_reachability.cpp:255-256) covers it. With that out too (`crash-red-b`) 3 of 3
-   failed at the claims and the objects. So line 257 alone is needed only while the tree space is not open when the collector runs. **A fourth form does that**
-   (`BothAndTheTreeOpenedLate`, the tip of `feature/author-crash`; red branches now 1081f23c and 020e1821). Queued on venus behind the restored-node runs
-   (`build/late-run.sh`, results `/root/collect/late/`, claim `collect`), with `TheRegisterSpacesWithholdEveryNodeEverKnown`. Expected: green; red-a fails in the fourth form
-   and that case; red-b in all. Red on the real code: no tag. Then tell the coordinator, the first red-a's green included.
-   **The tag's conditions (the coordinator):** the gate whole on a3921e37; the crash case green; both red runs failing at the claims or the objects, not earlier. The crash
-   case goes into the tagged tree: a tag later than the gate's commit may differ in tests, notes and LLMS.yaml only, and it gets the list of files. The gate record says
-   that no process was killed and no power cut, that 494e3d1b never had a release build, so this gate is the first to prove the collector's and the shared author's mends
-   together, and names both suites with their counts, none skipped for want of the fixtures.
-2. Then: merge to main and develop (CHANGELOG.md conflicts), tag, push to both servers, the packages, stage, report. At the tag check the limits in the notes again
-   (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
-   At staging the coordinator wants: the path, sha256s for both architectures, the gate's counts with the 3 and the 2, and whether the step by hand after a restore is
-   still "not tried" in the notes as shipped. If its runs end before staging and change the text, change the notes only.
-3. **The restored-node runs** (venus, claim `collect`, `/root/collect/crash/`, running since 04:22Z): below.
+1. **The forgotten node. RED on both versions** (venus, Release: 0.8.5's code at 9a623d79, 05:16Z; 0.8.4 at a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after
+   two passes and the DATA object after sixty days. 0.8.5 is the same as 0.8.4 there, better elsewhere; 0.7.0 has not got the fault. So, as the coordinator decided, the mend goes into 0.8.5.
+   - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. **No product code before its yes.**
+     Rules 1, 3, 4 and 5 are needed either way; without rule 2 they are the fallback (own authors only).
+   - Meanwhile: the tests, on `feature/author-crash` (`build/wt-crash`, 9a623d79): a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
+     this node's own and a peer's; a live peer's garbage still released after it writes again (green today, red under the fallback).
+   - **Waits on Ilmarinen:** was a node's id ever changed over kept custody, which Dagda first wrote the live store, has any node left. "Yes" or "cannot tell" means the fallback. Manannan and Louhi: not exposed.
+   - The notes must name the changed-id remainder, what an operator must not do (change a node's id and keep its custody, on a store 0.5.0 first wrote), and that garbage is kept longer after a restart.
+2. **The gate.** On a3921e37 the check and the release suite PASSED (venus, arm64, GCC Release, 04:04-05:08Z): 1368 cases in 140 suites, 1365 passed, the 3 permission cases skipped and then passed as nobody, none
+   skipped for want of fixtures. With the mend in: check, release suite and the sanitizers over the collector and heads suites again, then clang, docs and TSan once, all on the final commit. Journal and repair runs stand.
+   `build/gate-085/run.sh`, results in venus `/root/gate-085/`. `build/syntax-all.sh` first. The tagged tree may differ from a gated one in tests, notes and LLMS.yaml only; the coordinator gets the list of files against a3921e37.
+   - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5). Four cases owe no red run, 0.8.4 lacking what they call (the three `HeadsReplica` ones and
+     `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a build, so a3921e37's
+     gate first proved the collector's and the shared author's mends together: `NodeMaintenance` 19, `HeadsReplica` 59, `LedgerCollector` 12, `LedgerUnionReachability` 7, `LedgerSealedJournal` 15, `StoreRepair` 96). D does not cover
+     a roll with heads on. C tried 0.7.1, not 0.7.0, which the live forge runs.
+   - **The crash case, condition met** (venus, 04:54Z): green dac4d16a 5 of 5; with line 257 out (1081f23c) the fourth form and `...EveryNodeEverKnown` fail, the first three pass; with 255-257 out (020e1821) all 5 fail, every form
+     at the claims or objects. The first three forms prove 255-256, not 257; the fourth proves 257. No process was killed and no power cut.
+3. **Release:** bring `feature/author-crash` in; docs check; merge to main and develop (CHANGELOG.md conflicts); tag; push both servers; packages; `release.sh -n`; stage; report the path, the sha256s of both architectures, the
+   counts with the 3 and the 2, and whether the step by hand after a restore is still "not tried" in the notes. At the tag check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
+4. **The restored node's cases, running on venus** (claim `collect`): 0.7.0 since 05:40Z, then 0.8.2 (`/root/collect/fifth/steps.log`), then the twelve on 0.8.5 (`/root/collect/counts/`, `done`): three counts, marked and not,
+   tree and registers. They do not hold the tag; the notes do say what is not yet tried. Run so far on 0.8.5's code (2fbf7ce7): 3 lost and 1 since, lost as designed; 1 and 1 on a tree space whose merge goes by the clock, both
+   sides lost on both nodes; marked, nothing lost. The cause, by reading (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, so with more commits since the restore the PEERS' head goes; equal clocks go
+   to the space's own merge. The register and lease merges keep what one head lacks. Ilmarinen's repositories are tree spaces, not registers. After the runs: CHANGELOG.md, restore.md and `2026-12-11-restored-node.md` by kind of space;
+   results to the coordinator, Ilmarinen (0.7.0) and Ath; 0.5.0 on neptune.
 
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
 
