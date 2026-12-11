@@ -16,7 +16,10 @@ synced frame, every call whose frame the cut removes fails, and appends are refu
   disk, and a missing state already means "walk". The mark is durable before the cut, so a crash between them costs one census.
 - **Begin and end lines:** every `SealedJournal` and `history.log` say once `takes no writes: <why>` and once `takes writes again`.
 - **Runs** (saturn, Clang Release, arm64, Dannan 0.14.1): red 1 (aa5acb58, 12:20Z) 14 of 14 full-disk tests failed, each for its reason, 37 others passed; red 2 (a380ee47, 12:49Z) the 5 tests of the check and the lines failed, 45
-  others passed; green (c26b339b, 12:54Z) 842 of 842 over every ledger, heads, lease, maintenance and migration suite. On a real 8 MiB ext4 (ENOSPC), with the mend (a45e20c7): both cases pass.
+  others passed; green (c26b339b, 12:54Z) 842 of 842 over every ledger, heads, lease, maintenance and migration suite. On a real 8 MiB ext4 (ENOSPC), with the mend (a45e20c7): both cases pass; without it
+  (1ed963fc, 13:23Z) `SmallDisk.ClaimsMadeAfterItWasFullOutliveARestart` fails as expected and `SmallDisk.ACheckpointWhileRunningKeepsThem` passes, so a running node's checkpoint does mend the log.
+- **Left for 0.8.6, seen beside it:** `NodePack::compact` leaves no journal open when its rename or directory sync fails (the next call crashes, nothing is lost); `OwedCopies::compact` writes on to the new file after a failed
+  directory sync, and a power cut could then bring the old name back without debts recorded since. By reading.
 - `HeadsReplica.HistoryWrittenAfterTheDiskWasFullOutlivesARestart` passes without the mend too. `migrate/manifest.cpp` does not have the fault: a failed write ends the pass and a resume cuts back to the last checkpoint.
 - **Live nodes, by reading 0.7.0 (answered 12:31Z):** a checkpoint makes a new `claims.log`, so its birth (`stat -c %w`) is the last complete checkpoint. A running node mends a damaged log itself at its next one (8192 claims or releases,
   4 MiB, or a quiet maintenance turn at 4096 frames); stopping it before that is what loses claims. Site B is restarted and well; nothing speaks against site C's stop unless its log shows a failed write since; A needs `claims.log`'s
