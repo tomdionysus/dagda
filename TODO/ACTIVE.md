@@ -6,12 +6,13 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
-**0.8.4 is tagged** (54bdcb1f, main and tag on both servers). Its amd64 packages are staged; the arm64 ones are building on
-jupiter (`/root/deb084`). Then: `release.sh -n`, stage, sha256s to the coordinator, who holds the sign alert: 0.8.5 may take its place.
+**0.8.4 is tagged and not published** (54bdcb1f, main and tag on both servers). The coordinator, 2026-12-11: it stays off apt on both
+architectures, it has the collector's fault, no host installs it, its packages are not built again, and 0.8.5 takes its place. The staged
+amd64 files stay where they are; the coordinator keeps them out of the signing.
 0.8.2 is on apt for both architectures. 0.8.3 and 0.8.4 are installed on no Pi until the coordinator lifts the hold.
 
 **The order (the coordinator, 2026-12-11):**
-1. 0.8.4's arm64 packages (the running build only); they go on apt together with 0.8.5, the next version any host moves to.
+1. (Dropped: 0.8.4's packages.) 0.8.5 is the next version any host moves to.
 2. **The shared author** (`feature/shared-author`, local, `build/wt-author`: a tests commit on 0.8.4's code, then the fix). Running on
    venus, red then green (`/root/collect/author`). The own-authors cases must pass on 0.8.4's code: Ilmarinen 0.1.1 waits on that
    result. Then a store really made by 0.5.0's code and opened by the new (`build/wt-050`, needs Dannan 0.12.2 on a Pi), also with
@@ -33,7 +34,7 @@ jupiter (`/root/deb084`). Then: `release.sh -n`, stage, sha256s to the coordinat
    Dannan 0.15.0 restarts all three at once). Ath's lone-node read ships with it, or alone if it is held up.
 6. Lease records, head clock and author rule, in one change of stored form; Manannan's pair; 0.9.0.
 
-**For the maintainer, at 0.8.4's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
+**For the maintainer, at 0.8.5's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
 per commit; range erase as a general feature.
 
 **0. First: state that only grows (the maintainer, 2026-12-10).** "unbounded growth with a hard limit is just, stupid ... I
@@ -122,9 +123,6 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
      back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
 
 **1. 0.8.4 is tagged (54bdcb1f, 2026-12-10)**, on main and develop, both servers; Lir's heal test 10 of 10. The record is in COMPLETED.md. Left:
-- arm64 packages: `/root/deb084/run.sh` on jupiter (`steps.log`, `deb.log`, `out/`). Then check the log, lintian, `release.sh -n`, stage in
-  tomcully-apt/incoming/dagda/0.8.4/ with sha256s, ask the maintainer, send the coordinator the sha256s with `build/answers-after-083.md` (its point 2
-  on differing extents is superseded by `feature/extent-sizes`), word to Ilmarinen.
 - amd64 packages: staged with the sha256s sent (2026-12-11, run 48677561229). Hosted CI on main and develop: report both runs to the coordinator.
 - **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
@@ -155,7 +153,7 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
     `collect-measure` and `collect-red-measure`, never merged): the stamp's cost with 1, 16 and 64 spaces, and the inventories built over 20
     concurrent commits. The figures go to the coordinator before the design is settled. Guide, changelog and contract wording are written.
   - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
-- **To ask the maintainer:** sign and upload 0.8.4; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
+- **To ask the maintainer:** sign and upload 0.8.5; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
 - Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
 - Open, not the cause: a peer that missed an ask stays set aside for `dead_after` (30 s) after the heal (`_stalled_until`), so the first
   push after it is refused here. Should an answer clear it?
@@ -674,7 +672,7 @@ the journal aside. Ilmarinen 0.1.1's rollback rests on it.
 - **0.8.4's arm64 packages were built and lost.** Tag 0.8.4 in trixie on jupiter: 1261 passed in the package build, lintian clean, installed. The copy
   out of the container then failed and the script hid it: that machine's Docker maps the container's root to a user that may not write to
   root's directories. Before any package run: make `out/` writable to it, prove a write before the build, and never hide the copy's error.
-  Whether to build them again is the coordinator's ("start no new 0.8.4 job" stands until it answers).
+  Not built again (the coordinator). The script for 0.8.5 is mended: `build/gate-085/deb-run.sh`, sha256s inside and again after the copy.
 - **Runs.** venus: `feature/shared-author` is now cd99148e (tests) and e6ac3a01 (fix), `feature/owed-journal` 0987fa07 and 4442a98e, both local;
   outputs `/root/collect/{author,journal}`. The first author run did not compile (an unbraced assertion); nothing was tested by it. jupiter:
   `/root/gate-084/credit-{retry-red,retry-green,red-extent}`.
@@ -685,12 +683,12 @@ the journal aside. Ilmarinen 0.1.1's rollback rests on it.
   `N CONTROL debts still owed`, neither when nothing is owed.)
 - **0.8.6, one case added to the narrower rule, test first:** a register space is opened, or a peer whose head lists the id comes back, after the owner
   has begun to release. No release made on the old view may be possible where that head still needs the DATA; if one is, say what stops it.
-- **Macha's reading, 0.5.0 (13ae9ff5) to 0.8.2 (9b6a42c7), so far, from the diffs.** Claims: the same record and frames both ways; releases and prunes
-  go in frames of bounded size; a frame that opens but cannot be read now refuses the open, where 0.5.0 cut the journal there. Collector: one
-  new condition, only where no provider is registered. Trie: its journal is split by bytes as well as count, same frames. Pack limits checked
-  at open. Owed copies: a new file 0.5.0 does not know. Register values carry the node's id in place of the author's, and a clock has a bound
-  (heads only). Still to read: what a release clock with a 0 writes, `distributed_store.cpp`, `control_objects.cpp`, `node.cpp`, `remove.h`,
-  `object_id.h`.
+- **Macha's reading, 0.5.0 (13ae9ff5) to 0.8.2 (9b6a42c7): finished and sent (2026-12-11), from the diffs, no test yet.** With a provider
+  registered and heads off: a 0.5.0 store opens unchanged; nothing is released or pruned that 0.5.0 would keep (no register space open, so the
+  union passes everything to the owner; the one new collector condition applies only with no owner and keeps more); 0.5.0 can open it again by
+  its formats, and ignores `owed-copies.bin`. New refusals at open: a journal frame that decrypts and cannot be read; a pack threshold, extent
+  size or claim batch past its limit. A release clock drops zeros before it is written. The store 0.5.0's code wrote tests it, back to 0.5.0 too.
+- **0.8.6 also gets a status key for both owed counts**, with the count and bytes of claims kept per node id (the coordinator).
 
 **Lir's truncation, closed (2026-12-11): no fault of Dagda's.** The test writes on node 1 and watched node 0, which takes commits in batches: 246, 248 and
 218 records in the failing runs, under the 256 at which history is cut. Why 0.8.2 never failed is not shown. It holds nothing in 0.8.5.
