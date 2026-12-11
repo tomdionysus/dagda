@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 14:59Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 15:05Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -18,8 +18,8 @@ the coordinator gets that list.
 
 1. **The gate.** The bundle on all four Pis is a6081514. Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
    - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
-   - State at 14:43Z: `check` passed (13:27Z). **The release suite passed** (14:10Z, saturn, GCC: 1400 tests from 142 suites, 1397 passed, the 3 permission cases skipped and passed as nobody). **ASan passed** (14:38Z, venus: 687 tests from 69 suites, then the 3
-     permission cases as nobody; the Macha fixture suites ran in it; claim released). `clang` on saturn since 14:15Z (claim `mend`, `/root/gate-085/clang/`). **docs passed** (14:33Z, on 590eb56d). **TSan (on a6081514) runs on neptune** since then (claim `tsan085`, `docs-tsan.sh`, `/root/gate-085/docs/` and `tsan/`). The crash case's four forms are in those suites. The repair runs stand.
+   - State at 15:04Z: `check` passed (13:27Z). **The release suite passed** (14:10Z, saturn, GCC: 1400 tests from 142 suites, 1397 passed, the 3 permission cases skipped and passed as nobody). **ASan passed** (14:38Z, venus: 687 tests from 69 suites, then the 3
+     permission cases as nobody; the Macha fixture suites ran in it; claim released). **clang passed** (15:03Z, saturn: 1397 passed of 1400, the same 3 passed as nobody, no warning; claim released). **docs passed** (14:33Z, on 590eb56d). **TSan (on a6081514) runs on neptune** since then (claim `tsan085`, `docs-tsan.sh`, `/root/gate-085/docs/` and `tsan/`). The crash case's four forms are in those suites. The repair runs stand.
      `run.sh` and `tools/ci.sh` run each step once and repeat no case.
    - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5: `feature/ci-named-cases` 0c92bc4e, local, `build/wt-named`). Four cases owe no red run, 0.8.4 lacking what they
      call (three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a
@@ -50,7 +50,7 @@ the coordinator gets that list.
      **Public calls, decided (14:55Z):** the watch sits in `OwnFiles`, told under its lock after the mark is kept, posted in order; `Heads::restored(space)`, `Heads::clear_restored`, `Heads::watch_restored`/`unwatch_restored`, and the
      same read and clear for the state directory on `Context`; four answers in an enum, `cannot_tell` as zero; contract version 9, since a fifth answer may only come with a new one; the peers compared are those whose
      every head `Exchange::settle_heads` took, since the open; status `dagda.restored.marks` and `dagda.heads.<space>.restored_marks`. The SONAME is the whole version, so `NodeOptions`' new member breaks no host.
-     The event and these calls are written (543b32f3, WIP, syntax checked, nothing run). Next: their tests, restore.md, the rest of C, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
+     The event and these calls are written (543b32f3), their tests and restore.md too (5fe65a5f); WIP, syntax checked, nothing run. Next: C's case of a majority commit by a restored node, then red and green on a Pi. Tell the coordinator the answer to (1) with the merge.
      **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
      `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
      on a Pi, with B's; the rest of C; D.
