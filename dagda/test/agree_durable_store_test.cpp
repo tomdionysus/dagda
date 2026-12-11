@@ -112,6 +112,8 @@ class ForgetfulCache final : public dannan::storage::FileSystem {
 
   explicit ForgetfulCache(Disk& disk) : _disk(disk) {}
   void fail_next_sync() { _fail = true; }
+  // The nth directory sync from here fails, and nothing of it is durable.
+  void fail_directory_sync(int nth) { _fail_directory = nth; }
   void power_cut() {
     _disk.crash(false);
     for (auto& [path, pages] : _files) {
@@ -147,7 +149,10 @@ class ForgetfulCache final : public dannan::storage::FileSystem {
   Result<std::vector<dannan::storage::Entry>> list(const Path& directory) override { return _disk.list(directory); }
   Result<dannan::storage::Entry> stat(const Path& path) override { return _disk.stat(path); }
   Result<void> make_directories(const Path& path, unsigned permissions) override { return _disk.make_directories(path, permissions); }
-  Result<void> sync_directory(const Path& directory) override { return _disk.sync_directory(directory); }
+  Result<void> sync_directory(const Path& directory) override {
+    if (_fail_directory > 0 && --_fail_directory == 0) return dannan::storage::Error{"sync", directory, EIO, dannan::storage::ErrorClass::io};
+    return _disk.sync_directory(directory);
+  }
   Result<void> sync_all(const Path& any_on_it) override { return _disk.sync_all(any_on_it); }
   Result<dannan::storage::Space> space(const Path& path) override { return _disk.space(path); }
   Result<std::unique_ptr<dannan::storage::Lock>> lock(const Path& path) override { return _disk.lock(path); }
@@ -202,6 +207,7 @@ class ForgetfulCache final : public dannan::storage::FileSystem {
   Disk& _disk;
   std::map<Path, Pages> _files;
   bool _fail = false;
+  int _fail_directory = 0;
 };
 
 struct Rig {
@@ -678,6 +684,32 @@ TEST(AgreeDurableStore, WhatAnOpenReadsAfterAFailedSyncOutlivesAPowerCut) {
     rig.store.reset();
     rig.run();
   }
+}
+
+// A process that dies between the marker's rename and the directory's sync leaves a name the next
+// start reads and no disk is bound to keep: without a sync of its own there, a power cut brings the
+// marker before it back, beside a segment it does not know, and the store takes that for a loss.
+TEST(AgreeDurableStore, AMarkerReadAtOpenOutlivesAPowerCut) {
+  Rig rig;
+  ForgetfulCache cache(rig.disk);
+  rig.files = &cache;
+  rig.options.segment_bytes = 1000;
+  rig.options.chunk_bytes = 4096;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, Bytes(1500, 1))}})).kept);
+  const auto before = rig.segments().size();
+  // The next keep starts a segment: its own directory sync, then the marker's.
+  cache.fail_directory_sync(2);
+  ASSERT_FALSE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+  ASSERT_EQ(rig.segments().size(), before + 1);
+  rig.open();
+  ASSERT_TRUE(rig.store->ready());
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"c", whole(4, {3})}})).kept);
+  rig.files = &rig.disk;
+  rig.crash_and_open(false);
+  EXPECT_TRUE(rig.store->ready()) << "every keep is there, and the store took it for a loss";
+  EXPECT_EQ(rig.state("a").value, Bytes(1500, 1));
+  EXPECT_EQ(rig.state("c").value, Bytes{3});
 }
 
 // A disk may write the end of a batch and not its beginning. Never vouched for, all of it goes: a
