@@ -10,12 +10,26 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 version (0.8.2 until 0.8.5 is out); 0.8.5 replaces it, and its notes say so. No arm64 packages of it are built; arm64's newest is 0.8.2 and the Pis stay on it. 0.8.3 and 0.8.4
 are installed on no Pi until the coordinator lifts the hold.
 
-**0.8.5 is the next version any host moves to. Its gate is RUNNING on the final commit**, `release/0.8.5` 6d13f0a6 (local, `build/wt-085`; the reasons and rulings: `2026-12-11-notes-085.md`). The scope is
-closed: anything more goes to the coordinator as a finding first. The coordinator's yes (about 11:20Z): gate, then tag without asking again; only tests, notes and LLMS.yaml may differ from the gated commit, and it gets that list of files.
+**0.8.5 is the next version any host moves to. ITS GATE IS STOPPED: the full-disk mend goes in first** (the coordinator, about 11:42Z: silent loss of acknowledged data with no remedy by hand). On 6d13f0a6 only the check had
+passed; the release suite and ASan were stopped while building, at its order, so neither gave a result. `release/0.8.5` is local, `build/wt-085`; reasons and rulings: `2026-12-11-notes-085.md`. After the mend 0.8.5 is closed: a new
+finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking again; only tests, notes and LLMS.yaml may differ from the gated commit, and the coordinator gets that list.
 
-1. **The gate.** Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
-   - `gcc` on saturn (claim `gate085`): check rc 0 at 11:25Z; the release suite since then. It also runs the changed Macha-state case for the first time.
-   - `asan` on jupiter (claim `gate085`) since 11:26Z: ASan with UBSan over the collector, heads, ledger, lease, register, maintenance and remove suites (GTEST_FILTER in the environment).
+0. **THE MEND, in hand** (design: `2026-12-11-journal-damage.md`, "The mend"; on `feature/journal-full-disk`, `build/wt-full`; then merged into `release/0.8.5`). `ledger/sealed_journal.{h,cpp}` and the replica's `history.log`. The
+   coordinator's conditions:
+   1. Nobody is told "done" for a frame the cut removes: where frames of other callers or an earlier part of a batch stand unsynced when a write or sync fails, all those calls fail. Tested.
+   2. What the failed call changed in memory is undone or never applied: no claim, debt, offset or root in memory that the file does not hold.
+   3. A failed cut, or a failed sync after it, keeps refusing appends with an error that names the disk as the cause; it works again by itself once there is room, with no restart.
+   4. A failed sync: a red test through a file port or the seam there is. Plain code, no abstraction beyond what the test needs.
+   5. After a cut no nonce is used again under the same key: one line from the code saying why.
+   6. Once by hand on a claimed Pi, on a small real file system that is full (ENOSPC): fill, fail, make room, claim, restart, the claim is there.
+   - **Before the tag, first of all: the reference counts.** Can `ledger/referenced` be left too low, and so let something go, on 0.8.5 by an ORDINARY crash and not only by damage? If so, back to the coordinator before the tag.
+   - **Gate on the merged commit:** check, release suite, sanitizers over collector, heads, ledger, lease and register suites, then clang, docs and TSan once; and the crash case in its four forms again. The repair runs stand.
+   - **Notes:** a mend, not a known fault: what could be lost, in which versions, that 0.8.5 stops it, and that a part an older version left is still cut with what follows it at the first open on 0.8.5 (0.8.6 gives it back). Upgrade
+     text: if a node's state disk was ever full, ask before restarting it, on any version.
+   - **Owed to the coordinator:** can a tool of today show such a part in a claims log, read only, without the key or with it? It wants that run before the live forge's nodes are restarted.
+   - **Dannan pinned to 0.14.1** in `deb.yml` and `gate-085/deb-in-trixie.sh` (both packages named); the packages must still install beside `libdannan0.14` 0.14.2: check the dependency line.
+1. **The gate, after the mend** (make the bundle again and copy it with the script). Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
+   - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
    - Then clang, docs and TSan once, on the same commit. The journal and repair runs stand.
    - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5: `feature/ci-named-cases` 0c92bc4e, local, `build/wt-named`). Four cases owe no red run, 0.8.4 lacking what they
      call (three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a
@@ -33,6 +47,8 @@ closed: anything more goes to the coordinator as a finding first. The coordinato
      their bool stays as it is, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. The test's pattern is
      `HeadsMessages.ARefusedScopeStoresNothingAndSaysWhy` (an accept frame sent straight at the peer), with a yes where history is whole. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
+   - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
+     a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
    - **Repair of what nothing names** (`2026-12-11-repair-unnamed.md`): the filter at the push, claims sent after the copy, CONTROL with one sender and the message bound. A copy left unclaimed when the holder stops between the two is
      accepted and documented; no wire change. The claim walk charges what came, not an extent. The returning-holder case is seen to fail once with the claims left off.
 
@@ -52,14 +68,9 @@ closed: anything more goes to the coordinator as a finding first. The coordinato
 5. **For 0.9.0's port, from the link check against Dannan 0.15.0** (done, `COMPLETED.md`): a `SimNodes` configure hook reads its node's wall clock from `nodes.clock(i).unix_ms()` (Dannan c976a24);
    the scratch branch `link-015` (`build/wt-015`) is never merged, and no gate of 0.9.0 counts on it.
 
-6. **A write that failed is left before the ones after it: PROVED, and with the coordinator since 11:34Z** (`2026-12-11-journal-damage.md`, results there). Five of six tests red on 0.8.5's code
-   (`feature/journal-full-disk` 26938dca, local, `build/wt-full`; venus, GCC Release); `history.log` loses nothing. It rules between 0.8.5 and 0.8.6 (I recommended 0.8.6, ahead of the repair, with a known-fault line in
-   0.8.5's notes, its text in my message). Design (b) went with it. No product code before the answer.
+6. **A write that failed is left before the ones after it:** proved (five of six tests red on 0.8.5's code, `feature/journal-full-disk` 26938dca, venus, GCC Release; `history.log` loses nothing) and ruled into 0.8.5: item 0.
 
-7. **Dannan 0.14.2 is live on apt** (the coordinator, 2026-12-11). The gate runs on 0.14.1 (saturn's installed one); `deb.yml` and `build/gate-085/deb-in-trixie.sh` take the newest in range, so the packages would be built on 0.14.2.
-   Asked: pin them to 0.14.1 (recommended)? Both of Dannan's packages are now named in `feature/ci-packages` (f7eee55a, not run); 0.8.5's `ci.yml` builds Dannan from its tag and is not affected.
-
-**Waits:** nothing holds 0.8.5. The coordinator's answer is awaited on items 6 and 7, and on the install hold. Ilmarinen's three questions no longer matter: its store was made by fc97bdc, which takes a random author where
+**Waits:** the coordinator's word on the install hold. Ilmarinen's three questions no longer matter: its store was made by fc97bdc, which takes a random author where
 there is none (confirmed in the code). Dannan waits for nothing of ours.
 
 **Findings for 0.8.6 (2026-12-11, from Ilmarinen's question):**

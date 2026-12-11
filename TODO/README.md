@@ -18,7 +18,7 @@ their state as of 2026-12-11:
 | `2026-12-11-upgrade-check.md` | Checking a stopped store before an upgrade | Draft by reading; to the coordinator at 0.8.5's tag |
 | `2026-12-11-notes-085.md` | 0.8.5's findings, reasons and rulings | Settled; the work is in `ACTIVE.md` |
 | `2026-12-11-repair-unnamed.md` | Repair of what nothing names, 0.8.6 | Accepted 2026-12-11; after the restore guard |
-| `2026-12-11-journal-damage.md` | Damage in the middle of a journal, 0.8.6 | Draft; to the coordinator before code |
+| `2026-12-11-journal-damage.md` | Damage in the middle of a journal, 0.8.6 | Accepted 2026-12-11: the mend in 0.8.5, the rest second in 0.8.6 |
 
 ## Reference: still binding, read when the subject comes up
 
