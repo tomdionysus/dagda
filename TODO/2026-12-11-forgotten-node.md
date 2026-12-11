@@ -36,14 +36,16 @@ Nothing is stored and no form changes. What it costs: after a restart a live pee
 again; a dead or replaced author's garbage stays, bounded by what it had claimed when it stopped (the figure for it goes into
 the status key already planned for 0.8.6). Size: about 60 lines in `register_reachability.{h,cpp}`, plus tests.
 
-## Not covered, to settle
+## Read, and to settle
 
-- This node away for over 30 days: it returns, Dannan forgets the gone peer, and the number then moves from the old head to
-  the newer one, which looks like writing. Candidates: also withhold every `version.node` that inventory() reads, and keep the
-  known ids in a sealed file. Does the roster, loaded at start, reach `_known_nodes` before the first forgetting? Read it.
-- Tests that expect a peer's claims to be released after ONE commit of that peer: count them, they would change.
-- A host's own provider beside this one: how its release clock and this one are joined (`node.cpp:552`, the union). Read it.
-- Macha without a register space is not touched: the provider has no open space and answers nothing.
+- With the host's own provider beside it, each author takes the lower of the two clocks (`ledger/union_reachability.cpp:51-56,
+  130`), so an author at zero here stays at zero.
+- From 0.8.5 a space that wrote under the node's id leaves it at its first open, so a live 0.5.0-born peer moves to an author
+  of its own, and a node's id in a clock stops moving for good. The rule fits stores as they are.
+- This node itself away for over 30 days: Dannan may forget the gone peer, and the number then moves from the old head to the
+  newer one, which looks like writing. To close it, also withhold every `version.node` the inventory reads: always a node's id,
+  never an author made by 0.6.0 or later, so it costs nothing. What is left: a gone peer none of whose registers stands.
+- Tests that expect a peer's claims released after ONE commit of that peer would change: to count.
 
 ## Weighed and not proposed
 
@@ -53,6 +55,12 @@ never opened here, and one given up for good stops release for ever.
 
 ## Who can meet it
 
-Stores written before 0.8.1: Macha's (since 2026-12-02; tree spaces, heads off, its own provider; no register space beside
-them before 0.8.6, as agreed) and Ilmarinen's (0.7.0, register spaces only, all opened at start: to confirm). Manannan's on
-0.8.2 was asked; when its store was first written is to confirm. Louhi has not answered.
+Only a store 0.5.0 first wrote (later versions never write under the node's id), and only with a node gone, replaced or reset.
+
+- **Ilmarinen, the one most exposed, by reading.** `ilmarinend` opens the directory (registers) first
+  (`tools/ilmarinend.cpp:196`), then waits for the cluster's shard count and only then opens the repositories, which are tree
+  spaces (`:255-263`). At every start the register space is open and the others are not, for as long as that takes. It has no
+  provider. 0.5.0 was pinned 2026-11-29; whether the live store dates from then, and whether a node has left: asked.
+- Macha: stores since 2026-12-02 on 0.5.0, tree spaces and its own provider, no register space beside them before 0.8.6.
+- Manannan: on 0.5.0 at first, register spaces only, opened one after the other, so the same window. First version of the live
+  store to confirm. Louhi has not answered; its one space is registers.
