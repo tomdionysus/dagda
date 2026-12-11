@@ -469,9 +469,21 @@ TEST(HeadsReconcile, AHeadFromAnUnknownHistoryIsMerged) {
 }
 
 // A node put back from an older copy of its whole state, which commits before it meets its peers:
-// `between` commits after the copy, then one after the restore, alone. `restored` is run on the
-// restored files before the node starts.
-void restored_then_writes(Cluster& cluster, size_t between, const std::function<void(const std::filesystem::path&)>& restored = {}) {
+// `lost` commits after the copy, then `since` after the restore, alone. `marked` has the step
+// restore.md gives done on the restored files before the node starts.
+struct Restored {
+  size_t lost;
+  size_t since;
+  bool marked;
+};
+
+class ARestoredNode : public testing::TestWithParam<Restored> {};
+
+// Its commits take numbers its peers have already seen from it. Nothing either side was told
+// stands may go, whichever made the more.
+TEST_P(ARestoredNode, LosesNothingEitherSideAcknowledged) {
+  const auto [lost, since, marked] = GetParam();
+  Cluster cluster;
   auto& a = cluster.add("a", live(2));
   auto& b = cluster.add("b", live(2));
   cluster.start_all();
@@ -485,48 +497,41 @@ void restored_then_writes(Cluster& cluster, size_t between, const std::function<
   std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
   a.start();
   ASSERT_TRUE(peers_up(a, b));
-  for (size_t i = 0; i < between; ++i) ASSERT_TRUE(writes(a, "between/" + std::to_string(i)));
+  for (size_t i = 0; i < lost; ++i) ASSERT_TRUE(writes(a, "lost/" + std::to_string(i)));
   ASSERT_TRUE(one_shared_head(a, b));
-  ASSERT_TRUE(sees(b, "between/" + std::to_string(between - 1)));
+  ASSERT_TRUE(sees(b, "lost/" + std::to_string(lost - 1)));
   a.stop();
   b.stop();
 
   std::filesystem::remove_all(a.state());
   std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
-  if (restored) restored(heads::space_directory(a.state(), id));
+  if (marked) std::ofstream(heads::space_directory(a.state(), id) / "author-chain-broken").flush();
   a.start();
-  ASSERT_FALSE(holds(a, "between/0"));
-  // Answered: the host was told this write stands.
-  ASSERT_TRUE(writes(a, "after"));
-  ASSERT_TRUE(holds(a, "after"));
+  ASSERT_FALSE(holds(a, "lost/0"));
+  // Answered: the host was told each of these stands.
+  for (size_t i = 0; i < since; ++i) ASSERT_TRUE(writes(a, "since/" + std::to_string(i)));
+  ASSERT_TRUE(holds(a, "since/" + std::to_string(since - 1)));
 
   b.start();
   ASSERT_TRUE(peers_up(a, b));
   ASSERT_TRUE(one_shared_head(a, b));
   for (auto* node : {&a, &b}) {
     EXPECT_TRUE(sees(*node, "before")) << node->name();
-    for (size_t i = 0; i < between; ++i) EXPECT_TRUE(sees(*node, "between/" + std::to_string(i))) << node->name() << " " << i;
-    EXPECT_TRUE(sees(*node, "after")) << node->name() << " lost a write it had answered";
+    for (size_t i = 0; i < lost; ++i)
+      EXPECT_TRUE(sees(*node, "lost/" + std::to_string(i), 3s)) << node->name() << " lost what was written before the restore: " << i;
+    for (size_t i = 0; i < since; ++i) EXPECT_TRUE(sees(*node, "since/" + std::to_string(i), 3s)) << node->name() << " lost what was written after it: " << i;
   }
 }
 
-// Its commit takes a number its peer has already seen from it, so the peer's clock covers its head.
-TEST(HeadsReconcile, ARestoredNodesWriteIsNotTakenForOneItsPeersHold) {
-  Cluster cluster;
-  restored_then_writes(cluster, 3);
+std::string restored_name(const testing::TestParamInfo<Restored>& with) {
+  const auto& [lost, since, marked] = with.param;
+  return std::string(since < lost ? "FewerSince" : since == lost ? "AsManySince" : "MoreSince") + (marked ? "Marked" : "");
 }
 
-// As many commits after the restore as before it: the two heads' clocks are equal.
-TEST(HeadsReconcile, ARestoredNodesWriteUnderTheSameNumberIsMerged) {
-  Cluster cluster;
-  restored_then_writes(cluster, 1);
-}
-
-// The step restore.md gives, done on the files before the first start.
-TEST(HeadsReconcile, ARestoredNodeToldToTakeANewAuthorLosesNothing) {
-  Cluster cluster;
-  restored_then_writes(cluster, 3, [](const std::filesystem::path& directory) { std::ofstream(directory / "author-chain-broken").flush(); });
-}
+INSTANTIATE_TEST_SUITE_P(HeadsReconcile, ARestoredNode,
+                         testing::Values(Restored{3, 1, false}, Restored{2, 2, false}, Restored{1, 3, false}, Restored{3, 1, true}, Restored{2, 2, true},
+                                         Restored{1, 3, true}),
+                         restored_name);
 
 // Macha's test_a_head_that_cannot_be_merged_is_set_aside (RPC:3806), every assertion. H10: a head
 // whose tree nobody here holds is set aside, and it is the other head, not this node's own.
