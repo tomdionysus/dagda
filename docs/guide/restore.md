@@ -23,12 +23,27 @@ one, and removes the file. Its earlier commits are still known as its own.
 
 Do not start a node on a state as old as the shortest tombstone window of its register spaces
 (`heads::TombstonePolicy`, 30 days by default) or older. Count to the moment the node has caught up,
-not to its start. By then its peers may have dropped the record of a removal, and the old state still
-holds the removed key, so merging the two brings the key back: a removed account or key, say. That
-can happen without a write on the old node. Dagda does not check the age, at the open or at a merge,
-so whoever restores must. The same holds for a node that was only switched off that long. Start such
-a node empty instead, with its peers up, and let them fill it. A space that keeps its
-tombstones for good (`TombstonePolicy::never`) has no such limit.
+not to its start. By then its peers may have dropped the record of a removal while the old state still
+holds the removed key. If the node also has commits its peers never saw, the two are merged and the key
+comes back: a removed account or key, say. Such commits are ones made just before it stopped, while it
+was cut off, or after its start and before it caught up, Dagda's own among them. Dagda does not check
+the age, at the open or at a merge, so whoever restores must. A space that keeps its tombstones for
+good (`TombstonePolicy::never`) has no such limit.
+
+The same holds for a node that was switched off that long, and for nodes that kept running but were
+cut off from each other that long: there either side can bring back what the other removed.
+
+Such a node can be started empty instead, and its peers fill it, **only if** they are up, current and
+between them hold everything it holds. Keep its old state until that is sure, and check first:
+
+- **It is the only node, or every node was off that long.** Do not empty it: that loses the data. Start
+  the nodes on the states they have. Nodes that stopped together have dropped no removal the others
+  still lack; if one ran on much longer than the rest, that one is the current one.
+- **It wrote while it was cut off.** Emptying it loses those writes. Copy them out through the host
+  first and write them again afterwards.
+- **It holds objects no inventory names.** Repair brings an empty node only DATA and CONTROL that a
+  peer's `ReachabilityProvider` names, and the DATA its open register spaces name. Anything else, a host's own
+  CONTROL objects among them, the host must put back itself.
 
 ## Before the host serves
 
