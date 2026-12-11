@@ -131,10 +131,14 @@ what every open does before the refusal comes (cut a torn tail, bring the accoun
 0.5.0 can open the store again. It does not know `ledger/owed-copies.bin` and ignores it: copies still owed are not made
 while 0.5.0 runs, and are taken up when a later version opens the store. After a refusal do not start it on that store.
 
-Downgrade: a version before 0.8.0 opens the store once no copies are owed, DATA or CONTROL
-(`DistributedStore::control_owed_count` is 0 and the node owes no DATA). From 0.8.0 to 0.8.4 such a return is not
-supported once a CONTROL debt has existed, paid or not: open the store with 0.8.5 first. Read both counts as the known
-fault above says.
+Downgrade: a version before 0.8.0 opens the store once no copies are owed, DATA or CONTROL. A commit's claims on the
+other nodes are made after the commit returns, so a node stopped straight after a commit owes one, even a node alone, and
+both counts may still read 0 at that moment. So stop the writes, leave the node running until `owed_count` and
+`control_owed_count` have both read 0 for a minute (what is owed is tried again every 30 seconds), and then stop it. If
+the older version refuses (`owed copies <path> holds a frame at offset N this version cannot read`), it has changed
+nothing: start 0.8.5 again, wait in the same way, and stop it. Run with 0.7.1, on a lone node: refused after a stop straight after a
+commit, opened after the wait. From 0.8.0 to 0.8.4 such a return is not supported once a CONTROL debt has existed, paid
+or not: open the store with 0.8.5 first. Going back to 0.8.1 to 0.8.4 brings the faults above back.
 
 ## 0.8.4: a peer cut off does not hold a heal
 
