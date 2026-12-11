@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 02:40Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 03:00Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -24,8 +24,10 @@ amd64 files stay where they are; the coordinator keeps them out of the signing.
    passes and 1 rebuild both ways; reading the generation 1.9 and 1.4 us for 1 space, 47.0 and 46.8 us for 64.
 3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check, the
    shared author, the owed-copies journal. Scope closed. Repair's runs are on jupiter behind the packages (`/root/gate-084/credit-*`).
-   The journal's mend is on `feature/owed-journal` (local, `build/wt-journal`: tests, then the mend), queued on venus behind the author's
-   runs (`/root/collect/journal`). Notes and the corrected downgrade advice are in `release/0.8.5`; still to write there: how a host
+   **Runs done (2026-12-11):** the retry wake-up (jupiter, 0d0bd83): red without the fix, 110 of 110 with it. The owed journal (venus): on
+   0.8.4's code (0987fa0) 3 of 13 fail as designed, with the mend (4442a98, `feature/owed-journal`) 13 of 13 pass. **The wider repair case**
+   (`StoreRepair.WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue`, fa965f57 on `feature/repair-credit`; 28ab5b95 on 0.8.4's repair)
+   is queued on jupiter behind the commit-by-commit run, red then green (`/root/gate-084/credit-wider-{red,green}`). Notes and the corrected downgrade advice are in `release/0.8.5`; still to write there: how a host
    finds a wrong release, whether anything claims such an object again, repair's figures. The coordinator gets the full list of changes when the
    head is fixed, then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes into LLMS.yaml, and
    the faults in the last section into its known faults. Then the 0.5.0 to 0.8.2 reading for Macha (last section).
@@ -58,7 +60,8 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
   (local, `build/wt-journal`: f0e99023 the port and tests, 6f886f8a the mend and the line at every cut), queued on venus red then green behind the
   journal's runs (`/root/collect/jread`). A failed read of a trie's nodes while its journal replays cut that journal too: covered, with a test.
 - **Finding to send, not to build:** a trie node that is damaged (not unreadable) during that replay is still taken for a tear and cuts the trie's
-  journal (`ledger/object_trie.cpp:449`); it belongs with (b) in 0.8.6. To check: the heads journal's `read_whole` (`heads/replica.cpp:48`).
+  journal (`ledger/object_trie.cpp:449`); it belongs with (b) in 0.8.6. The heads' files are sound (checked 2026-12-11): the
+  history cuts nothing on a failed read; its journal and heads file read through `istreambuf_iterator`, which throws on the cluster's library (run).
 - **Repair stuck for credit, the answer owed to the coordinator before the gate** (Ilmarinen live on 0.7.0, 16 MiB, defaults; Macha 0.5.0, 4 MiB;
   Manannan 0.8.2). Read in the released sources, not run on them: `repair.cpp` is one file in 0.5.0, 0.7.0, 0.8.2 and 0.8.4, and `repair_step` does
   not differ between 0.5.0, 0.7.0 and 0.8.2. A push is one object to all k owners that lack it, k times its size S, and must fit the **sender's**
@@ -83,7 +86,7 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
   node repairs nothing else. `write_copies` decides nothing since 2026-11-15. The notes describe the fault in this form.
   **To write, in 0.8.5:** a case where repair surveys while a new piece has one holder, prompt replication then delivers both copies, and repair
   goes on to the next object. The credit fix should pass it as it stands; if not, a finding to the coordinator before any more code.
-  Running on jupiter behind the retry green: `credit-red-extent`'s stuck cluster given one commit at a time (`/root/gate-084/commit-frees`,
+  Running on jupiter behind the retry green: `credit-red-extent`'s stuck cluster given one commit at a time (`/root/gate-084/credit-commit-frees`,
   `MEASURE` lines). Nobody is told that a commit frees a holder until it has run; the copies after each commit go to the coordinator.
 - **Lir's commits (2026-12-11, its measurement):** commits on one space go one at a time, about 40 a second, 7.4 syncfs each. Lir joins its
   claims into one commit, the intended use; no limit on the ops. Placed by the coordinator: (a) a commit whose deadline passes before it starts
@@ -94,7 +97,7 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
 - 0.8.6: at a cut, a later frame that decrypts proves damage in the middle, so refuse. **To settle first, design to the coordinator before
   building:** after a power cut a later unsynced frame can be on the disk and an earlier one not; that is an ordinary crash and must open. Show
   where the journal syncs, and refuse only for damage before something that was synced.
-- Order: the retry run, the journal runs, this, the 0.5.0 store test (`build/probe/probe.cpp`: case A written with the coordinator's four points, D a 0.5.0 node beside 0.8.5; the 0.8.5 side is the scratch branch `probe-085`, `build/wt-probe`, never merged; nothing run), the wider repair case, the mixed cluster, the list of changes, the gate.
+- Order: the retry run, the journal runs, this, the 0.5.0 store test (`build/probe/probe.cpp`: case A written with the coordinator's four points, D a 0.5.0 node beside 0.8.5; the 0.8.5 side is the scratch branch `probe-085`, `build/wt-probe`, never merged; its versions are building on neptune in `/root/probe-085`, `run.sh build|A|BC|D`; no case run. D is heads off on two nodes: the gate record says it does not cover a mixed roll with heads on, 0.7.0 beside 0.8.5 on three nodes, which is Ilmarinen's rehearsal), the wider repair case, the mixed cluster, the list of changes, the gate.
 **Going back from 0.8.5 to 0.5.0, by reading:** with heads off 0.8.5 writes no claims frame and no ledger form that 0.5.0 does not know. No run shows it yet.
 **The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1): a first form is written,
 not compiled (`build/probe`); its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`. The coordinator
