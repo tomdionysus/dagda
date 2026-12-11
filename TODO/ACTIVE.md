@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 07:46Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 07:50Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -53,10 +53,9 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, 9d1d2170; results and rule in `2026-12-11-repair-unnamed.md`):
    `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
    known limits. Sent to the coordinator 07:34Z. The holder-away case is written and green today: a guard for the fix. The case with a provider is written
-   (`StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo`, 9d1d2170), NOT RUN: expected green, a second guard. The older peer's case waits for the CONTROL question to exist.
-   **The survey's cost is being measured** (scratch branch `survey-cost` 9b737bb3, `build/wt-survey`, never merged; `BenchSurvey.DISABLED_EverythingHeld`; saturn, claim `survey`, since 07:39Z;
-   `/root/collect/mend-survey-{10000,100000,1000000}/run.log`, ends with `/root/collect/survey-done`). At 10,000 objects: figures in `2026-12-11-repair-unnamed.md`. Then: send the figures to
-   the coordinator, and only after that build.
+   (`StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo`, 9d1d2170): RED at 07:47Z on saturn, not expected. With the DATA disk alone replaced, the object that is claimed and named by nobody comes back (line 4308); the whole-store half had no failure. Whether the test's expectation or the code is wrong is to be found by reading, before either is changed. The older peer's case waits for the CONTROL question to exist.
+   **The survey's cost is measured** at 10,000, 100,000 and 1,000,000 objects (scratch branch `survey-cost` 9b737bb3, `build/wt-survey`, never merged; ended 07:45Z, claim released):
+   table in `2026-12-11-repair-unnamed.md`. Figures to the coordinator, and only after that build.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z, 07:34Z; also whether rules 1, 3, 4 and 5 may be built now), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Dannan's export step,
