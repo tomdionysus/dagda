@@ -40,13 +40,9 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   tree `/root/gate-084/docs/src` after the crash forms and BEFORE restored-070/082; then the same test on 0.8.4 (54bdcb1f), a branch of its own, as that version's fixture allows.
 - **Why two forms:** a commit's claims go to the nodes that store its objects (`retain_objects`), whether or not they have that space. So a peer's claims can be here for a space this
   node never opened, with nothing under its `heads/` naming it. Mend (c) below does not see that one, nor does `listed_elsewhere()`; only the node ids do.
-- Mends to weigh if it fails. **(d), the coordinator's, weigh first:** release only an author known, from disk or the head, to be a space's own; withhold every other; needs no memory.
-  Open: can a head or the store tell the two apart for a peer's author? Read so far: both are 16 random bytes (`NodeId`), a head's clock lists only those, and `Record` holds no
-  writer (heads/record.h:85); this store's own authors are in its `author.meta` files (current, and `past`, which includes the node's id); an author replaced since 0.8.1 is random
-  (replica.cpp:390, 412). For a peer's author nothing found yet marks it; a register's version does name its writer by NODE id (`version.node`, context_test.cpp:443), which is
-  positive evidence the other way, only while such a register stands. (a) withhold `Nodes::members()` too: one line, misses a retired or reset id. (b) known ids in a sealed file:
-  misses ids forgotten before the upgrade. (c) release nothing while a space with a directory under `heads/` is not open: misses a space never opened here, and one given up for good
-  stops release. Not decided.
+- **The mend, drafted before the run: `2026-12-11-forgotten-node.md`.** A peer's author cannot be told from a node's id by a head or the store, so "release only known authors" alone would keep
+  live peers' garbage for ever. Proposed: release a peer's author only once its number has been SEEN TO MOVE in this process, and never a known node's id: a gone node writes no more.
+  Nothing stored. Open points are in the draft; it goes to the coordinator with the run's result, before code.
 
 **Second finding, RUN (venus, 0.8.5's code, 2fbf7ce7, 04:26Z):** the restored-node cases. `...IsNotTakenForOneItsPeersHold` failed as designed. The author-chain-broken case passed: the
   remedy works on 0.8.5's code. **But `...UnderTheSameNumberIsMerged`, expected to pass, failed too, and worse:** with as many commits after the restore as after the backup, the nodes
