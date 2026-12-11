@@ -675,9 +675,9 @@ class RepairAccount {
 
 std::string told(const RepairPass& pass) {
   static constexpr const char* names[] = {"ran", "share", "quiescent", "credit"};
-  return "pass " + std::string(names[static_cast<size_t>(pass.gate)]) + " credit=" + std::to_string(pass.credit) + " moved=" +
-         std::to_string(pass.step.bytes_transferred) + " spent=" + std::to_string(pass.step.credit_spent) + " complete=" + std::to_string(pass.step.complete) +
-         " in_flight=" + std::to_string(pass.step.in_flight) + " surveyed=" + std::to_string(pass.surveyed);
+  return "pass " + std::string(names[static_cast<size_t>(pass.gate)]) + " credit=" + std::to_string(pass.credit) +
+         " moved=" + std::to_string(pass.step.bytes_transferred) + " spent=" + std::to_string(pass.step.credit_spent) +
+         " complete=" + std::to_string(pass.step.complete) + " in_flight=" + std::to_string(pass.step.in_flight) + " surveyed=" + std::to_string(pass.surveyed);
 }
 
 std::string told(test::ClusterNode& node) {
@@ -2837,6 +2837,48 @@ TEST(StoreRepair, APeerFetchingAnObjectDeclinesItsOfferAndIsSentNothing) {
       15s));
   EXPECT_EQ(peer.calls_of(message::put_object), 0u);
   EXPECT_TRUE(writer.data().has(id));
+}
+
+// A pass that leaves an object waiting on a retry is not the end of the work: repair rests
+// until that retry is due, not until some event happens to wake it. Here the copy promised
+// is lost and nothing else happens on either node, so the retry is all that can bring it.
+TEST(StoreRepair, ARetryLeftWaitingWakesRepairWithNoEvent) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto& writer = cluster.add("writer", options(2));
+  auto receiving = windowed(time);
+  receiving.repair.initial_bandwidth = 100 * extent;
+  receiving.time = &time;
+  receiving.store.object_transfer_call = 2s;
+  auto& peer = cluster.add("peer", receiving);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] { return record_of(writer, peer.id()).advert_u64(capacity_advert).value_or(0) > 0; }));
+  const auto bytes = pattern(256 * 1024, 103);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(writer.data().put(id, bytes));
+  ASSERT_TRUE(peer.store().should_own(id));
+  peer.interpose([](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type == message::put_object) return Handled::failed(503, "storage_busy", "lost by the case");
+    return std::nullopt;
+  });
+  (void)landed_step(writer.store(), {inventory_of({id}), {}, lacks_of({{peer.id(), {id}}}), {}}, 8ULL * 1024 * 1024);
+  ASSERT_EQ(peer.calls_of(message::offer_objects), 1u);
+  auto provider = referring_to({id});
+  peer.publish_inventory(provider);
+
+  const auto events = peer.context().events().total();
+  size_t quiet = 0;
+  int steps = 0;
+  // Three times the promise's hold, and short of any peer looking dead.
+  for (; steps < 12 && !peer.data().has(id); ++steps) {
+    time.advance(500ms);
+    if (peer.repair().pass().gate == RepairGate::quiescent) ++quiet;
+    (void)peer.repair().drain(10s);
+  }
+  EXPECT_TRUE(peer.data().has(id)) << "after " << steps << " passes, " << quiet << " of them at rest, " << peer.context().events().total() - events
+                                   << " events";
+  EXPECT_EQ(writer.calls_of(message::get_object), 1u);
 }
 
 // A peer that has said it wants an offered object does not fetch it too while the copy

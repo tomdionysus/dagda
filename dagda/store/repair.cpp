@@ -263,7 +263,8 @@ RepairPass Repair::pass(std::stop_token stop) {
   const std::shared_ptr<const void> identity[3] = {current.inventory, current.pull, current.lacks};
   const auto events = _context.events().total();
   if (_quiescent) {
-    if (events == _quiescent_events && std::equal(std::begin(identity), std::end(identity), std::begin(_quiescent_lists))) {
+    const bool retry_due = _quiescent_until && now >= *_quiescent_until;
+    if (!retry_due && events == _quiescent_events && std::equal(std::begin(identity), std::end(identity), std::begin(_quiescent_lists))) {
       note(RepairGate::quiescent);
       return out;
     }
@@ -284,8 +285,11 @@ RepairPass Repair::pass(std::stop_token stop) {
   }
   note(RepairGate::ran);
   if (settle(walks, out.step) == RepairSettled::quiescent) {
-    // Nothing to do: quiet until an event or the survey's lists change.
+    // Nothing to do: quiet until an event, until the survey's lists change, or until the
+    // first object the pass left on a retry is due.
     _quiescent = true;
+    _quiescent_until.reset();
+    if (out.step.retry_in) _quiescent_until = now + *out.step.retry_in;
     _quiescent_events = events;
     std::copy(std::begin(identity), std::end(identity), std::begin(_quiescent_lists));
   }

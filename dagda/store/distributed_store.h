@@ -426,6 +426,10 @@ struct RepairResult {
   /// The step stopped at an object needing a transfer the byte budget could
   /// not cover; that object is the first of the next step.
   bool credit_limited = false;
+  /// How long from the end of a complete pass until the first object left waiting on a
+  /// retry is due; empty when none waits. An owner that rests on a complete pass looks
+  /// again then: nothing else says that a retry has come due.
+  std::optional<std::chrono::milliseconds> retry_in{};
 };
 
 /// The bytes repair keeps in flight at once: the credit's burst (the repair redesign,
