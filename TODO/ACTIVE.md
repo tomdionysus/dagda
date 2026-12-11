@@ -17,10 +17,15 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    two passes and the DATA object after sixty days. 0.8.5 is the same as 0.8.4 there, better elsewhere; 0.7.0 has not got the fault. So, as the coordinator decided, the mend goes into 0.8.5.
    - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. No reply yet.
      Rules 1, 3, 4 and 5 are needed either way; without rule 2 they are the fallback (own authors only).
-   - **The mend is written, not yet built or run** (`feature/author-crash` 430d37c6, local; 7 files, 145 lines in and 32 out; a syntax check only). **Decision (2026-12-11, 08:50Z):** written before the reply, since both of the
-     coordinator's conditions for product code were met (the fifth form red, both results sent) and four rules of five stand in either form. Nothing goes into `release/0.8.5` before its answer; it was told so.
+   - **The mend is written and passes its 7 cases** (`feature/author-crash` 430d37c6, local; 7 files, 145 lines in and 32 out; saturn, Clang Release, 09:07Z, with the collector, heads, ledger, lease and register
+     suites: 3 failures, no other). **Decision (2026-12-11, 08:50Z):** written before the reply, since both of the coordinator's conditions for product code were met (the fifth form red, both results sent) and four
+     rules of five stand in either form. Nothing goes into `release/0.8.5` before its answer; it was told so.
+     **The 3 failures, all from the mend's own changes, to settle next:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimedUnderTheSameAuthor` and its `WithAnOwnerBehind...` twin look for the old
+     words of a warning the mend reworded (node_maintenance_test.cpp:590). `HeadsReplicaBytes.ASpaceCommitExtendsMachasStateWithTheNextDot` (heads_replica_bytes_test.cpp:671): Macha's own `author.meta` has no
+     `past` either, so a space moved from Macha takes a new author at its first commit, where the test asks that it go on with the old one. An empty `past` cannot tell 0.5.0's node id from Macha's author; taking
+     a new one keeps too much at worst. Decide between that and leaving such an author unless it is a known node id; a changed assertion is reported to the coordinator.
      Rule 2 is `RegisterReachability::prove` with `RegisterMap::sole_author`: without them it is the fallback. Beyond the design: the writers the release's own walk reads are withheld too, at no extra read.
-     Next: the 7 cases, then the collector, heads and register suites; a run with rule 3 out; the cost of an inventory on a large tree.
+     Next: the 3 failures; the run with rule 3 out (saturn since 09:07Z, `/root/collect/mend-rule3/`); the cost of an inventory on a large tree (`cost-after`, `cost-before`); all of it to the coordinator.
    - **The tests are written** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). **Run without the mend** (saturn, Clang Release, 14b39ffb, 06:19Z): 6 of 7 red, at claims and objects; `ALivePeersGarbageGoesOnceItWritesAgain` green, as meant. Sent to the
      coordinator with the replaced-node-id addition; asked for a yes to rules 1, 3, 4, 5 at once if rule 2 must wait for Ilmarinen. With the
      mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
@@ -61,8 +66,10 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    a wrong expectation, not a fault: a node brings back what its OWN claims name (requirement L23, `ledger/claim_walk.h`), and the loss of a DATA disk leaves those standing. The older peer's case waits for the CONTROL question to exist.
    **The survey's cost is measured** at 10,000, 100,000 and 1,000,000 objects (scratch branch `survey-cost` 9b737bb3, `build/wt-survey`, never merged) and sent to the coordinator.
    **The design's points are settled by reading**, in `2026-12-11-repair-unnamed.md`: the filter is asked at the push, so the survey costs the comparison alone; claims follow the DATA copy
-   where only register spaces are open; CONTROL held counts whenever there is no owner. Two are open: a holder that stops between copy and claims, and CONTROL's share of the link.
-   The design is sent (about 08:00Z), with the first asked of the coordinator; CONTROL's share is mine to settle before code. No code before its yes, and the mend for 0.8.5 goes first.
+   where only register spaces are open; CONTROL held counts whenever there is no owner. CONTROL's share of the link is settled too
+   (the same credit, window and queue; one sender; a bound on messages). One is open, asked of the coordinator: a holder that stops between copy and claims.
+   Found beside it: the claim walk charges a whole extent for each object it brings back, however small; `SmallClaimedObjects.ComeBackForWhatTheyWeigh` (3928b320) is written, not run.
+   The design is sent (about 08:00Z), CONTROL's share not yet. No code before its yes, and the mend for 0.8.5 goes first.
 
 7. **The link check against Dannan 0.15.0 (Dannan's tag waits for it).** Part 1 done and sent (jupiter, 08:25Z): Dagda's objects need 187 symbols of libdannan; 9b36f89's library exports 178, 0 are hidden,
    9 are gone by intended changes. Part 2 under way: every target, test, example, tool and fuzzer built and linked against 9b36f89 (Release, jupiter `/root/link-015/prefix`) on the scratch branch `link-015`
