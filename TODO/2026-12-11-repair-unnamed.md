@@ -37,6 +37,11 @@ difference. An older node refuses the name, so it counts as not answering for CO
    peer that has already swept it lacks it. Pushed again it stays there unclaimed until the peer's grace has run, and is swept
    again. Either claims count only where nothing that could name the object is registered, or the collector's marks are
    consulted first.
+   *By reading the contract (context.h, `Objects::remove` and `Claims`), to check in the code:* a node that has never published an inventory
+   removes nothing, neither by its collector nor by a delete, so there everything HELD is kept for good, claimed or not. The rule to
+   propose is then: without a provider here, everything held here counts; with one, what is named and no more, as now. It needs no
+   claims lookup (points 3 and 5 fall away) and the held trie is what the survey compares already. Open: a peer that does have a
+   provider sweeps what this node would push again, for ever; say what stops that (hosts register alike, or the peer's answer).
 2. **Who pushes.** Every holder sees the same peer lacking the object. Today's order of owners must hold for claimed objects too.
 3. **The claim travels with the copy, or not.** A pushed object nothing names and nobody claims at the receiver is never swept while
    that node has no provider, and is swept after its grace once it has one. Repair claims nothing today.
@@ -53,6 +58,13 @@ differs, where one object differs, and against a peer with an empty disk. For ea
 long a claim made meanwhile waits.
 
 ## Tests first
+
+Branch `feature/repair-unnamed` from `release/0.8.5` (`build/wt-unnamed`), nothing written yet. The case goes at the end of
+`dagda/test/store_repair_test.cpp`, on its `repair_alone(3, 3)` options, each node's passes run by `run_maintenance_once()` within 90 s
+as `converge()` does, in two variants: the DATA disk alone lost (`remove_all(backend())`), and the whole Dagda store (`state()` and
+`backend()`; the node id and custody are in `_dir/node` and stay). Objects claimed and unclaimed, DATA (`objects().write`, ack
+`replicated`) and CONTROL (`control().put` then `offer`, `claims().retain(control)`). Beside it a control case with the DATA named by
+`publish_inventory`, which must be green today, so that a red is the naming's.
 
 - No provider, three copies, one node given an empty disk: repair alone brings back every DATA and every CONTROL object.
 - A provider registered, an object released by the owner and swept at one node: repair does not bring it back.
