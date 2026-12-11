@@ -786,6 +786,58 @@ TEST(HeadsReplica, AReturningReplicaAdoptsAHeadWhoseAncestryAPeerTruncated) {
   }
 }
 
+// Two commits with one number: a node put back from a backup counted on from it. `lost` is what it wrote
+// before, still held by its peer, and `since` what it wrote afterwards; both stand on `base`.
+struct NumberedTwice {
+  explicit NumberedTwice(const Record& genesis)
+      : base(record_with_clock(genesis.generation + 1, genesis.hash, {{author(1), 1}}, {"base"})),
+        lost(record_with_clock(base.generation + 1, base.hash, {{author(1), 2}}, {"base", "lost"})),
+        again(record_with_clock(base.generation + 1, base.hash, {{author(1), 2}}, {"base", "again"})),
+        since(record_with_clock(again.generation + 1, again.hash, {{author(1), 3}}, {"base", "again", "since"})) {}
+  Record base;
+  Record lost;
+  Record again;
+  Record since;
+};
+
+// Where history is whole down to the earlier head's generation it answers, and the clocks are not asked: `since`
+// was not written on `lost`, whatever its number says, so both stay to be merged. Either may be the one held first.
+TEST(HeadsReplica, AHeadThatWholeHistoryDoesNotJoinIsNoAncestorWhateverItsClockSays) {
+  for (const bool lost_first : {true, false}) {
+    SCOPED_TRACE(lost_first ? "the peer's: the lost commit was held first" : "the restored node's: its own commits were held first");
+    ReplicaBed bed;
+    const NumberedTwice numbered(bed.genesis());
+    const std::vector<const Record*> order = lost_first ? std::vector<const Record*>{&numbered.base, &numbered.lost, &numbered.again, &numbered.since}
+                                                        : std::vector<const Record*>{&numbered.base, &numbered.again, &numbered.since, &numbered.lost};
+    {
+      auto replica = bed.open();
+      for (const auto* record : order) ASSERT_TRUE(replica->store_commit(*record));
+      ASSERT_TRUE(replica->history_is_ancestor(numbered.base.hash, numbered.since.hash)) << "the history is not whole: nothing is tested";
+      ASSERT_FALSE(replica->history_is_ancestor(numbered.lost.hash, numbered.since.hash));
+      for (const auto* record : {order.front(), lost_first ? &numbered.lost : &numbered.since, order.back()})
+        ASSERT_TRUE(replica->accept_commit(accepted_by_two(*record)));
+      EXPECT_EQ(hashes_of(replica->accepted_heads()), sorted_hashes({&numbered.lost, &numbered.since}));
+    }
+    EXPECT_EQ(hashes_of(bed.open()->accepted_heads()), sorted_hashes({&numbered.lost, &numbered.since}));
+  }
+}
+
+// The same two heads where the later one's history was cut above the earlier: nothing but the clocks can say, and
+// they do, or a head from before every truncation would come back (AHeadFromBeforeTruncationIsRecognisedByItsClock).
+TEST(HeadsReplica, WhereHistoryIsCutAboveTheEarlierHeadTheClocksDecide) {
+  ReplicaBed bed;
+  const NumberedTwice numbered(bed.genesis());
+  auto replica = bed.open();
+  for (const auto* record : {&numbered.base, &numbered.lost}) {
+    ASSERT_TRUE(replica->store_commit(*record));
+    ASSERT_TRUE(replica->accept_commit(accepted_by_two(*record)));
+  }
+  ASSERT_TRUE(replica->import_history(rootless_entry(numbered.since)));
+  ASSERT_TRUE(replica->accept_commit(accepted_by_two(numbered.since)));
+  EXPECT_FALSE(replica->history_is_ancestor(numbered.base.hash, numbered.since.hash)) << "the history is whole: nothing is tested";
+  EXPECT_EQ(hashes_of(replica->accepted_heads()), just(numbered.since));
+}
+
 // Holds the write of one file until released: Macha's fsync_hold, at the seam
 // Dagda has for it, so the case runs on every platform and not only Linux.
 class WriteHold {
