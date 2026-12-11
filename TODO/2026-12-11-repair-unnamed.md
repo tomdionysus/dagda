@@ -88,9 +88,10 @@ difference. An older node refuses the name, so it counts as not answering for CO
    - *A bound on messages as well as bytes.* A 256 MiB window of 4 KiB nodes is 65,536 messages on a lane shared with health and commits. The bound is the one `offer_control_on` has:
      a quarter of what one connection holds.
    - *No new message.* `put_control_object` as it is; only the trie's second name is new on the wire.
-   **Found beside it: the claim walk charges an extent for each CONTROL node it brings back** (`Repair::Restorer::restore`, repair.cpp:31-38), 16 MiB of credit for a few KiB. At
-   32 MiB/s (the rate until one is measured) that is two nodes a second, whatever their size. It loses nothing, and a converging head fetches its tree by another way. To mend with this
-   item: charge what came. Test first: a node with 64 claimed CONTROL nodes missing and credit for one extent brings back more than one in a turn.
+   **Found beside it: the claim walk charges an extent for each object it brings back, small DATA and CONTROL alike** (`Repair::Restorer::restore`, repair.cpp:31-38), 16 MiB of credit for a few KiB. At
+   32 MiB/s (the rate until one is measured) that is two objects a second, whatever their size. It loses nothing, and a converging head fetches its tree by another way. To mend with this
+   item: charge what came. Test first, written and not yet run: `SmallClaimedObjects.ComeBackForWhatTheyWeigh`, DATA and CONTROL (`feature/repair-unnamed`): 64 objects of 4 KiB,
+   ten extents of credit, all back.
 
 ## To measure, on a Pi
 
