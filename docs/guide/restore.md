@@ -12,10 +12,15 @@ node first starts.
 
 Each node numbers its commits in a space, one after another, and peers take a number to mean every
 commit of that author up to it. A restored node would count on from the backup's number, and a
-commit under a number its peers have already seen is one they ignore. What it
-wrote before the restore, acknowledged while the cluster was healthy, can be lost too, on nodes that
-were never restored: a test shows it where the node has made as many commits since the restore as it
-had made after the backup. So never start a node from an older copy without the step below. Dagda
+commit under a number its peers have already seen is one they ignore. What is lost goes on every node,
+those never restored included, and depends on how many commits the node makes in that space before it
+meets its peers, against how many it had made there after the backup:
+
+- fewer: what it wrote since the restore;
+- as many: both, in a space whose merge goes by the clock. A register space keeps both;
+- more: what it wrote after the backup and before the restore, acknowledged while the cluster was healthy.
+
+So never start a node from an older copy without the step below. Dagda
 makes commits of its own, for leases and when it merges, so holding the host's writes back does not
 prevent it.
 
@@ -23,9 +28,9 @@ Put an empty file named `author-chain-broken` in each directory under `heads/` o
 directory. At its first commit in that space the node takes a new author id and starts again from
 one, and removes the file. Its earlier commits are still known as its own.
 
-A test on the code of 0.7.0, 0.8.2 and 0.8.5 restores an older copy, shows the loss without the file and
-none with it. It has two nodes and one space, and the step was tried where the node had made fewer
-commits since the restore than after the backup. The step is not tried on other versions.
+Tests with two nodes restore an older copy, and show each of these losses without the file and none with
+it: on 0.8.5's code for the three counts, in a register space and in a space of the host's own; on 0.7.0
+and 0.8.2 with the file for the first count only, in a space of the host's own. Other versions are not tried.
 
 The host's own counters go back with the backup too: a number the host gives out per node, such as an inode
 number, may already have been used by the node before it was restored, and a new author does not change that.

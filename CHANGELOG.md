@@ -81,11 +81,11 @@ Known faults, not fixed here:
 - **A node restored from an older copy of its own state can lose writes it has acknowledged, without a log line**, in every
   version from 0.5.0 to this one. It numbers its commits on from the copy, and a commit under a number its peers have already
   seen from it is dropped when they meet, though the host was told it stands. Writes it made before the restore,
-  acknowledged while the cluster was healthy, can be lost too, on nodes that were never restored: a test shows it where it
-  has made as many commits since as it had made after the copy. So do not start a node from an older copy without this step.
+  acknowledged while the cluster was healthy, can be lost too, on nodes that were never restored, in register spaces as well: those go where
+  it has made more commits since than it had made after the copy. So do not start a node from an older copy without this step.
   Before it first starts, put an
   empty file `author-chain-broken` in each directory under `heads/` of its state directory (`docs/guide/restore.md`).
-  A test on the code of 0.7.0, 0.8.2 and this version shows both losses, and none with the file there; other versions are not tried. A node that was only stopped or
+  Tests on this version's code show both losses, and none with the file there; on 0.7.0 and 0.8.2 fewer cases were run, with the same result, and other versions are not tried. A node that was only stopped or
   switched off is not affected. The fix is planned for 0.8.6.
 - **Repair sends peers nothing that no inventory names.** On a host with no `ReachabilityProvider` registered that is
   everything but the DATA its open register spaces name. Such an object has the copies its write made, the second copy
