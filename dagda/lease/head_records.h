@@ -67,6 +67,11 @@ class HeadLeaseRecords final : public LeaseRecords {
   void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
             JoinDone done) override;
 
+  /// How many of this node's claims stand here short of a majority: read() hides each until it is
+  /// confirmed, and it is counted no longer once it is confirmed, or lost to another holder and this
+  /// node has seen that. Waits on nothing; thread-safe.
+  size_t unconfirmed() const;
+
   /// The name of the head space every lease record lives in: "lease".
   static std::string space_name() { return "lease"; }
   /// The key a lease's record has in the space: the scope, a NUL, then the name. A scope holds no

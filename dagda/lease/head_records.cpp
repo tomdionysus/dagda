@@ -97,6 +97,11 @@ uint64_t HeadLeaseRecords::passed(const std::string& scope, const std::string& n
   return entry ? entry->passed : 0;
 }
 
+size_t HeadLeaseRecords::unconfirmed() const {
+  Lock lock(_shared->mutex);
+  return _shared->unconfirmed.size();
+}
+
 void HeadLeaseRecords::forget_lost(Shared& shared, const LeaseHead& head) {
   Lock lock(shared.mutex);
   std::erase_if(shared.unconfirmed, [&](const auto& claim) {
