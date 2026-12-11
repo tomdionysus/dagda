@@ -61,6 +61,20 @@ Known faults, not fixed here:
   such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
 - **History is not truncated on a node whose foreground work never pauses.**
 
+Coming from 0.5.0: the store opens as it is and nothing is converted. Opening is now refused in two cases 0.5.0 let
+pass, and nothing is changed on disk by a refusal:
+
+- **A setting past what the store or the wire carries.** `pack_threshold` may be at most 128 MiB (134,217,728 bytes),
+  `extent_size` from 1 byte to 128 MiB, and `retain_batch` from 1 to 1,000,000 ids. The error names the setting, its
+  value and the limit: set it within the limit and start again.
+- **A ledger journal holding a record that decrypts and cannot be read.** 0.5.0 cut the journal there and went on
+  without what followed. It means a newer version wrote the store, or damage. Start the version that last wrote it; if
+  that refuses too, keep the directory and restore the node from its backup. Do not delete the journal: without its
+  claims the collector may free what they kept. An empty disk is no substitute, since repair brings back DATA only.
+
+0.5.0 can open the store again. It does not know `ledger/owed-copies.bin` and ignores it: copies still owed are not made
+while 0.5.0 runs, and are taken up when a later version opens the store.
+
 Downgrade: a version before 0.8.0 opens the store once no copies are owed, DATA or CONTROL
 (`DistributedStore::control_owed_count` is 0 and the node owes no DATA). From 0.8.0 to 0.8.4 such a return is not
 supported once a CONTROL debt has existed, paid or not: open the store with 0.8.5 first.
