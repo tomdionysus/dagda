@@ -264,17 +264,7 @@ void SealedJournal::sync() {
   _durable_bytes = _bytes;
 }
 
-void SealedJournal::give_up_unsynced() noexcept {
-  _frames = _durable_frames;
-  _bytes = _durable_bytes;
-  _gave_up = true;
-  _cut_due = true;
-  try {
-    cut_back();
-  } catch (const std::exception& error) {
-    _logger.warn(error.what());
-  }
-}
+void SealedJournal::give_up_unsynced() noexcept {}
 
 void SealedJournal::cut_back() {
   const auto refused = [this](const std::string& why) {
@@ -452,7 +442,6 @@ Bytes SealedJournal::read_only_frame(int fd, const domain::StorageKey& key, std:
 
 void SealedJournal::reset() {
   close_fd();
-  _reset_due = true;
   dannan::identity::durable_replace_file(_path, {});
   _frames = _durable_frames = 0;
   _bytes = _durable_bytes = 0;

@@ -8,7 +8,6 @@
 #include "dagda/heads/replica.h"
 
 #include <fcntl.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -672,43 +671,32 @@ void Replica::append_history(const HistoryEntry& entry) {
   if (_history.contains(entry.hash)) return;
   const auto bytes = encode_history_frame(entry);
   const auto file_offset = _history_bytes;
-  write_history_frame(bytes, file_offset);
+  write_history_frame(bytes);
   _history.emplace(entry.hash, index_history_entry(entry, file_offset, bytes.size()));
   ++_history_records;
   _history_bytes += bytes.size();
 }
 
-void Replica::write_history_frame(std::span<const uint8_t> bytes, uint64_t at) const {
-  const auto failed = [this](const char* what) {
-    return std::runtime_error(std::string("cannot ") + what + " metadata history " + _history_path.string() + ": " + std::strerror(errno));
-  };
+void Replica::write_history_frame(std::span<const uint8_t> bytes) const {
   const int fd = ::open(_history_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-  if (fd < 0) throw failed("open");
-  bool cut = false;
-  try {
-    struct stat st{};
-    if (::fstat(fd, &st) != 0) throw failed("stat");
-    const auto size = static_cast<uint64_t>(st.st_size);
-    // Never made longer: what was written is gone, and not by this replica.
-    if (size < at)
-      throw std::runtime_error("metadata history " + _history_path.string() + " holds " + std::to_string(size) + " of the " + std::to_string(at) +
-                               " bytes written to it");
-    cut = true;
-    if (size > at && ::ftruncate(fd, static_cast<off_t>(at)) != 0) throw failed("cut back");
-    for (size_t offset = 0; offset < bytes.size();) {
-      const auto count = ::write(fd, bytes.data() + offset, bytes.size() - offset);
-      if (count < 0 && errno == EINTR) continue;
-      if (count < 0) throw failed("write");
-      offset += static_cast<size_t>(count);
+  if (fd < 0) throw std::runtime_error("cannot open metadata history " + _history_path.string() + ": " + std::strerror(errno));
+  size_t offset = 0;
+  while (offset < bytes.size()) {
+    const auto count = ::write(fd, bytes.data() + offset, bytes.size() - offset);
+    if (count < 0) {
+      if (errno == EINTR) continue;
+      const auto error = errno;
+      ::close(fd);
+      throw std::runtime_error("cannot write metadata history " + _history_path.string() + ": " + std::strerror(error));
     }
-    if (::fsync(fd) != 0) throw failed("sync");
-  } catch (...) {
-    if (cut && ::ftruncate(fd, static_cast<off_t>(at)) == 0) (void)::fsync(fd);
-    ::close(fd);
-    throw;
+    offset += static_cast<size_t>(count);
   }
-  // The frame is durable, whatever close says of the descriptor.
-  ::close(fd);
+  if (::fsync(fd) != 0) {
+    const auto error = errno;
+    ::close(fd);
+    throw std::runtime_error("cannot sync metadata history " + _history_path.string() + ": " + std::strerror(error));
+  }
+  if (::close(fd) != 0) throw std::runtime_error("cannot close metadata history " + _history_path.string() + ": " + std::strerror(errno));
   if (_costs) {
     _costs->history_frames_written.fetch_add(1, std::memory_order_relaxed);
     _costs->syncs.fetch_add(1, std::memory_order_relaxed);
@@ -1552,7 +1540,7 @@ bool Replica::reanchor_history(const HistoryEntry& input) {
     file_offset = _history_bytes;
   }
   const auto frame = encode_history_frame(entry);
-  write_history_frame(frame, file_offset);
+  write_history_frame(frame);
 
   Lock lock(_mutex);
   const bool superseded = _history.contains(entry.hash);
@@ -1635,7 +1623,7 @@ bool Replica::import_history(const HistoryEntry& input) {
     if (entry.body == HistoryEntry::Body::delta && !_history.contains(entry.previous)) return false;
     file_offset = _history_bytes;
   }
-  write_history_frame(frame, file_offset);
+  write_history_frame(frame);
   Lock lock(_mutex);
   _history.emplace(entry.hash, index_history_entry(entry, file_offset, frame.size()));
   ++_history_records;
@@ -1721,7 +1709,7 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
     if (entry.body == HistoryEntry::Body::delta && !_history.contains(entry.previous)) return false;
     file_offset = _history_bytes;
   }
-  write_history_frame(frame, file_offset);
+  write_history_frame(frame);
   Lock lock(_mutex);
   _history.emplace(entry.hash, index_history_entry(entry, file_offset, frame.size()));
   ++_history_records;
