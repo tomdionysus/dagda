@@ -74,11 +74,17 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
   the entry, so only an entry at or below the earlier head's generation ends the question.
 - **Settled, the walk's cost:** C adds none. The clocks are asked only after `history_is_ancestor_locked` has answered false (913), and it answers false only once it
   has visited everything behind the later head. C has that same walk also say whether it met a cut.
-- Birth time: seen on a Pi's ext4 (a `cp -p` gets a new one); still to see on xfs and btrfs, and in a container's volume; the call goes behind a port (Dannan's, if it will own it: ask).
+- **Birth time, tried on a Pi (kernel 6.18, 2026-12-11):** ext4, tmpfs, a container's own layer (overlayfs) and a host directory mounted in a container all give one; a
+  `cp -p` gets a new inode and a new birth time, a rename keeps both, and a second container on the same volume reads the same values. xfs and btrfs are not tried
+  (no mkfs on the Pis); where a file system gives none the node says so at open.
+- **Where the call lives:** Dannan's `storage::FileSystem` (file_system.h:165-188) has no such reading, and 0.8.6 stays on Dannan 0.14.x. Only Dagda needs it, so it is
+  a function handed to the replica, `(path) -> optional<{inode, birth}>`, wired at the root to `statx`, with a fake in the tests. Offer it to Dannan for its port at 0.9.0.
 - **Settled, the other writers of a state directory:** a joiner has no author record until its first commit, which makes both files. A seed recovery leaves
   `author-chain-broken` (replica.cpp:243-244), so the next commit takes a new author and a new file already. `dagda-migrate` reads v18, which has no such file, and writes
   the record anew: the file is missing at the first open, so it is made there. One case each in the tests.
-- `ExternalIdentity`: the host's own sequence goes back with the backup too, and the commit is then answered as covered (space.cpp:417-421) though it is new.
+- **Settled, `ExternalIdentity`:** the host's own sequence goes back with the backup too, and its next commit is answered `covered` (space.cpp:417-421) though it is new:
+  nothing is written. The origin and the number are the host's, so Dagda cannot tell a repeat from a retry; a new author does not help. The sign is the host's cue to
+  take its sequence past what the head's clock holds for its origin, or a new origin. To be said at `ExternalIdentity` (space.h:48-54) and in restore.md. Macha uses it: tell it.
 - **Other numbers used twice after a restore, by reading:**
   - *Claims.* A claim bears its commit's number. A peer whose clock already covers (author, 11) and has not yet seen the restored node's new head finds the new object
     claimed at 11 and named by nothing: the collector may release the claim, and after the grace sweep the copy, before the head arrives. A new author (A) ends it, as
