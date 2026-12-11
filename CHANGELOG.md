@@ -1,6 +1,10 @@
 # Changelog
 
-## Next
+## 0.8.5: repair does not stall, and the collector keeps what a new head names
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes
+anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. Earlier releases have all three
+faults below, and each concerns a lost or missing copy. Take 0.8.5.
 
 Fixed:
 
@@ -11,10 +15,32 @@ Fixed:
   soon as the set of accepted heads changes, and each delete, of DATA and of CONTROL, checks that first. Up to 0.8.4,
   do not set `garbage_grace` shorter than the longest time a node may be away. That advice stays: no node can count a
   head that has not reached it (`docs/guide/objects.md`).
+- **Repair sends an object that costs more than its credit can bank.** A push costs the object's size times the owners
+  lacking it, and the bank holds the larger of an extent and five seconds of the link, within `max_window_bytes` and the
+  transfer pool. A push that cost more never started, and what was queued behind it on that node waited too. With 16 MiB
+  extents and two owners lacking a copy, that takes a link under 6.4 MiB/s or a window under 32 MiB. The step that
+  stopped there started no pull either, so nodes that all repair could hold one another short until something else
+  changed: three nodes, each holding one object the others lacked, stopped at 6 copies of 9. Such a push now starts from
+  a full bank and the rest is owed, so repair still keeps to the link's rate. An older node in this state shows
+  `repair.gate.last` as `credit` and `repair.gate.credit` rising, while `repair.copies_pushed`, `repair.copies_pulled`
+  and `repair.bytes` stand still and `repair.last_credit_bytes` stays at the full bank.
+- **Repair no longer rests while a copy waits on a retry.** An object a peer could not settle at once (a copy promised
+  and lost, a fetch that failed, a peer already fetching it) is tried again after a second, then at doubling delays. A
+  pass that left only such objects counted as finished, and nothing looked at them again until a node event or a new
+  survey. Repair now wakes when the first is due (`RepairResult::retry_in`).
 
 For the owner of a node that registers its own `ReachabilityProvider`: `generation()` and `known_generation()` must move
 whenever the set of heads accepted does, a second head at the same generation included, and `known_generation()` is now
 asked before each delete, so it must be cheap. The register spaces' own provider does both. The interface is unchanged.
+
+Known faults, not fixed here:
+
+- **Repair does not make lost CONTROL copies again.** Its survey covers DATA. A CONTROL object reaches a node when it is
+  written, by the copies its writer owes, when the node reads it, or by its claim. A node whose disk was replaced can
+  go on lacking a host's own CONTROL object that nothing there reads.
+- **Give every node of a cluster the same extent size.** A node refuses an object pushed to it that is longer than its
+  own extent size, and repair tries that push again without end, which takes the link's credit from other copies.
+- **A lease's record never leaves the lease table**, as in 0.8.4 below.
 
 ## 0.8.4: a peer cut off does not hold a heal
 

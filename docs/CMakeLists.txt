@@ -37,6 +37,7 @@ set(DAGDA_DOC_HEADERS
   store/object_id.h
   store/peer_call.h
   store/remove.h
+  store/repair.h
   store/storage_pool.h
   test/fixtures/sim_nodes.h
 )

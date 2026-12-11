@@ -29,7 +29,7 @@ project:
   license: GPL-3.0-only
   repository: https://github.com/tomdionysus/dagda
   manifest: https://raw.githubusercontent.com/tomdionysus/dagda/HEAD/LLMS.yaml
-  checked_against: "0.8.4"
+  checked_against: "0.8.5"
   intent:
     goals:
       - A write is acknowledged only once the durability the caller asked for holds, with the nodes that hold it named.
@@ -73,6 +73,12 @@ project:
         Set NodeOptions::garbage_grace (30 days unless set) no shorter than the longest time a node may be away. An object
         that nothing has named for longer may be gone by the time a new head names it again, so write it again first.
         docs/guide/objects.md explains it.
+      - >-
+        Repair covers DATA objects. A lost copy of a CONTROL object a host wrote is not made again unless the node reads
+        it or is sent its claim. It is a fault, to be removed in a later release.
+      - >-
+        Every node of a cluster is given the same extent size. Repair to a node with a smaller one fails without end. It
+        is a fault, to be removed in a later release.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 
 stack:
