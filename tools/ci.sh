@@ -128,13 +128,17 @@ mkdir -p "$WORK"
 case "$STEP" in
   check)
     status=0
+    # Without its .git the tree lists nothing, and nothing checked must not pass.
+    sources=$(git ls-files '*.h' '*.cpp')
+    [ -n "$sources" ] || { echo "git lists no source file here: nothing to check" >&2; exit 1; }
     for file in $(git ls-files '*.h' '*.cpp' '*.h.in'); do
       if ! head -n 7 "$file" | grep -q 'Dagda - The Distributed Object Store'; then
         echo "no header block: $file"
         status=1
       fi
     done
-    git ls-files '*.h' '*.cpp' | xargs clang-format --dry-run --Werror || status=1
+    echo "$sources" | xargs clang-format --dry-run --Werror || status=1
+    echo "checked $(echo "$sources" | wc -l) source files"
     exit $status
     ;;
   release)
