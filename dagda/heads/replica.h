@@ -225,7 +225,23 @@ class Replica {
   // comparing copies. A held head under a certificate adding nothing costs a lookup.
   // `behind_by_clock`: the head offered was let go because a held head's clock covers its, and no held head's history
   // reaches it. True is still returned, but this replica cannot say it holds that commit.
+  // A head whose clock shows this node's author above the last number it reserved was made after a backup this
+  // directory was put back from: where restores are looked for, the mark and a new author come before the head is taken.
   bool accept_commit(const Acceptance& acceptance, bool* heads_changed = nullptr, bool* behind_by_clock = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  // What became of a commit this node made.
+  enum class Own : uint8_t {
+    taken,        // As accept_commit's true.
+    refused,      // As its false.
+    author_left,  // Not taken: the number it bears is another commit's, or may be. Make it again under the next number.
+  };
+  // As accept_commit, for a commit made here under `dot` and not yet taken. Nobody else has had that number from this
+  // node, so a head whose clock alone covers it shows a restore too. Without a look for restores, as accept_commit.
+  Own accept_own_commit(const Acceptance& acceptance, const Dot& dot, bool* heads_changed = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  // Whether this node no longer writes as `author`.
+  bool has_left(const NodeId& author) const DANNAN_EXCLUDES(_mutex);
+  // A head here covers `dot`, which this node reserved and no commit of its own has used: that shows a restore. Takes
+  // a new author if `dot`'s is still the current one; false, and nothing done, where restores are not looked for.
+  bool leave_author_of(const Dot& dot) DANNAN_EXCLUDES(_mutex);
 
   std::vector<Acceptance> accepted_head_certificates() const DANNAN_EXCLUDES(_mutex);
   // A head that cannot be reconstructed is excluded for its cooldown, not thrown.
@@ -343,6 +359,10 @@ class Replica {
   void settle_own_files(bool fresh) DANNAN_EXCLUDES(_mutex);
   std::optional<NodeId> recorded_author_locked() DANNAN_REQUIRES(_mutex);
   void follow_author_locked(const NodeId& next) DANNAN_REQUIRES(_mutex);
+  // The mark of a restore that a peer's head showed, and the new author, both durable. Throws where they cannot be kept.
+  void leave_restored_author_locked() DANNAN_REQUIRES(_mutex);
+  // accept_commit and accept_own_commit; `own` is the number of a commit made here and not yet taken.
+  Own accept(const Acceptance& input, const Dot* own, bool* heads_changed, bool* behind_by_clock) DANNAN_EXCLUDES(_mutex, _durable_mutex);
   // Arms the cooldown, logs once per episode, and returns the diagnosis.
   std::string flag_unreconstructable_locked(const Hash256& hash, dannan::contract::TimePoint now, std::string_view context) const DANNAN_REQUIRES(_mutex);
   // Walks the delta chain and names the first break.

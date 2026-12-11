@@ -1207,6 +1207,75 @@ TEST(HeadsReplica, ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBr
   EXPECT_FALSE(std::filesystem::exists(mark));
 }
 
+// Where no birth time is kept the files say nothing, and a peer's head does: it bears a number of this node's
+// author above the last this node gave out, so the node gave it out before and forgot. No number is given again.
+TEST(HeadsReplica, APeersHeadPastTheLastNumberReservedTellsOfARestore) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  const auto open = [&] {
+    auto options = bed.options();
+    options.file_identity = births.reader();
+    return std::make_unique<Replica>(std::move(options));
+  };
+  const auto node = NodeId::random();
+  auto replica = open();
+  ASSERT_EQ(replica->own_files().opened(), heads::OwnFiles::Opened::cannot_tell);
+  const auto before = replica->reserve_mutation_dot(node, {});
+  const auto theirs = record_with_clock(bed.genesis().generation + 1, bed.genesis().hash, {{before.author, before.sequence + 2}}, {"theirs"});
+  commit_record(*replica, theirs);
+
+  const auto marks = replica->own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].by, heads::RestoredBy::peer);
+  EXPECT_EQ(marks[0].old_author, std::optional(before.author));
+  ASSERT_TRUE(marks[0].new_author);
+  EXPECT_NE(*marks[0].new_author, before.author);
+  EXPECT_EQ(hashes_of(replica->accepted_heads()), just(theirs)) << "the head that told it is taken all the same";
+  const HeadClock clock{{before.author, before.sequence + 2}};
+  EXPECT_EQ(replica->reserve_mutation_dot(node, clock), (Dot{*marks[0].new_author, 1}));
+
+  replica.reset();
+  replica = open();
+  EXPECT_EQ(replica->own_files().marks(), marks) << "kept until it is cleared";
+  EXPECT_EQ(replica->reserve_mutation_dot(node, clock), (Dot{*marks[0].new_author, 2})) << "one restore, one new author";
+}
+
+// This node's own last number in a peer's head is what every healthy peer shows.
+TEST(HeadsReplica, APeersHeadAtTheLastNumberReservedTellsOfNothing) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  auto options = bed.options();
+  options.file_identity = births.reader();
+  Replica replica(std::move(options));
+  const auto node = NodeId::random();
+  const auto own = replica.reserve_mutation_dot(node, {});
+  const HeadClock clock{{own.author, own.sequence}};
+  commit_record(replica, record_with_clock(bed.genesis().generation + 1, bed.genesis().hash, clock, {"own"}));
+  EXPECT_TRUE(replica.own_files().marks().empty());
+  EXPECT_EQ(replica.reserve_mutation_dot(node, clock), (Dot{own.author, own.sequence + 1}));
+}
+
+// A merge reserves a number from the clocks it joins, before its head is accepted: the same proof.
+TEST(HeadsReplica, AClockPastTheLastNumberReservedTellsOfARestoreAsTheNextIsGiven) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  auto options = bed.options();
+  options.file_identity = births.reader();
+  Replica replica(std::move(options));
+  const auto node = NodeId::random();
+  const auto before = replica.reserve_mutation_dot(node, {});
+  const auto next = replica.reserve_mutation_dot(node, {{before.author, before.sequence + 4}});
+  EXPECT_NE(next.author, before.author);
+  EXPECT_EQ(next.sequence, 1U);
+  const auto marks = replica.own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].by, heads::RestoredBy::peer);
+  EXPECT_EQ(marks[0].new_author, std::optional(next.author));
+}
+
 // The same without the operator's file: the whole directory put back is known for a copy at its open,
 // before it has met a peer, so its next commit is a new author's first.
 TEST(HeadsReplica, ADirectoryPutBackFromABackupTakesANewAuthorAtItsOpen) {

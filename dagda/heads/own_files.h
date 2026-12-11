@@ -112,6 +112,8 @@ class OwnFiles {
   /// A restore that a peer's head showed: the mark, then `rotate`. Throws as settle().
   RestoreMark found_by_peer(const std::optional<NodeId>& author, const Rotate& rotate) DANNAN_EXCLUDES(_mutex);
 
+  /// Whether a restore is looked for at all: an identity reader was handed in.
+  bool looks() const noexcept { return static_cast<bool>(_options.identity); }
   /// What settle() found; cannot_tell before it, and while the marks' file cannot be read.
   Opened opened() const DANNAN_EXCLUDES(_mutex);
   /// When own.meta was written, for `own`: nothing is known of a restore before it.

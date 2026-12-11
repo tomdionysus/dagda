@@ -159,10 +159,12 @@ class Merge {
 
 /// What an owner gives a mutation attempt. Valid for that attempt.
 struct MutationContext {
-  const Record& parent;                             ///< The head the attempt extends.
-  const State& parent_state;                        ///< `parent` decoded by the owner's codec.
-  const HeadFields& parent_fields;                  ///< What the codec says of `parent_state`.
-  Dot dot;                                          ///< Durable before the owner sees it, and the same on every attempt.
+  const Record& parent;             ///< The head the attempt extends.
+  const State& parent_state;        ///< `parent` decoded by the owner's codec.
+  const HeadFields& parent_fields;  ///< What the codec says of `parent_state`.
+  /// Durable before the owner sees it, and the same on every attempt but one: where an attempt finds that this node
+  /// was restored from a backup, its number may be another commit's, and the next attempt has a new one.
+  Dot dot;
   const std::optional<ExternalIdentity>& identity;  ///< The caller's identity for the mutation, if any.
   /// The node store as it stands, here alone: a tree's, and any other CONTROL object the
   /// head will name.
@@ -719,7 +721,12 @@ class Space {
   CommitOutcome confirmed(CommitOutcome outcome);
   CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
                      const TreePause& pause);
-  void accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body);
+  // False, and nothing taken, only for a commit under `own`: see Replica::accept_own_commit. `taken` names the commit once the
+  // replica has the commit, whatever what follows throws.
+  bool accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own = nullptr,
+                      std::optional<Hash256>* taken = nullptr);
+  // What follows a commit the replica took.
+  void accepted(const Acceptance& acceptance, const HeadIdentity& before, bool heads_changed);
   void owe(Record head, std::optional<OwedClaims> claims) DANNAN_EXCLUDES(_owed_mutex);
   void queue_owed(OwedClaims claims) DANNAN_REQUIRES(_owed_mutex);
   // The state of a record this node holds, shared where it can be. Throws when the

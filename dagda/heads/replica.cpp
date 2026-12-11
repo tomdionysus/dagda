@@ -204,6 +204,22 @@ void Replica::follow_author_locked(const NodeId& next) {
   std::filesystem::remove(_author_chain_broken_path, ignored);
 }
 
+void Replica::leave_restored_author_locked() {
+  (void)_own_files.found_by_peer(_author.id, [this](const NodeId& next) DANNAN_REQUIRES(_mutex) { follow_author_locked(next); });
+}
+
+bool Replica::has_left(const NodeId& author) const {
+  Lock lock(_mutex);
+  return _author_loaded && _author.id != author;
+}
+
+bool Replica::leave_author_of(const Dot& dot) {
+  if (!_own_files.looks()) return false;
+  Lock lock(_mutex);
+  if (_author_loaded && _author.id == dot.author) leave_restored_author_locked();
+  return true;
+}
+
 std::optional<Record> Replica::valid_seed(const std::optional<Record>& seed) const {
   if (!seed || !valid_record_counted(*seed)) return std::nullopt;
   try {
@@ -464,6 +480,8 @@ Dot Replica::reserve_mutation_dot(const NodeId& node, const HeadClock& head_cloc
     rotate_author_locked("the head set was replaced");
   } else if (observed() < _author.accepted) {
     rotate_author_locked("the head lacks a mutation this node had accepted");
+  } else if (_own_files.looks() && observed() > _author.reserved) {
+    leave_restored_author_locked();
   }
 
   const auto floor = std::max(_author.reserved, observed());
@@ -1787,18 +1805,24 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
 }
 
 bool Replica::accept_commit(const Acceptance& input, bool* heads_changed, bool* behind_by_clock) {
+  return accept(input, nullptr, heads_changed, behind_by_clock) == Own::taken;
+}
+
+Replica::Own Replica::accept_own_commit(const Acceptance& input, const Dot& dot, bool* heads_changed) { return accept(input, &dot, heads_changed, nullptr); }
+
+Replica::Own Replica::accept(const Acceptance& input, const Dot* own, bool* heads_changed, bool* behind_by_clock) {
   const RevisionBump bump(_heads_revision);
   if (heads_changed) *heads_changed = false;
   if (behind_by_clock) *behind_by_clock = false;
   Acceptance value = input;
   std::sort(value.replicas.begin(), value.replicas.end());
   value.replicas.erase(std::unique(value.replicas.begin(), value.replicas.end()), value.replicas.end());
-  if (value.generation == 0 || value.hash == Hash256{}) return false;
-  if (std::any_of(value.replicas.begin(), value.replicas.end(), [](const NodeId& replica) { return replica == NodeId{}; })) return false;
+  if (value.generation == 0 || value.hash == Hash256{}) return Own::refused;
+  if (std::any_of(value.replicas.begin(), value.replicas.end(), [](const NodeId& replica) { return replica == NodeId{}; })) return Own::refused;
   if (value.required != 0) {
-    if (value.replicas.size() < value.required) return false;
+    if (value.replicas.size() < value.required) return Own::refused;
   } else if (!value.replicas.empty()) {
-    return false;
+    return Own::refused;
   }
 
   // A head already accepted under a certificate this one adds nothing to: accepting
@@ -1807,12 +1831,12 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed, bool* 
     Lock lock(_mutex);
     if (const auto found = _accepted_heads.find(value.hash);
         found != _accepted_heads.end() && found->second.generation == value.generation && certificate_adds_nothing(found->second, value))
-      return true;
+      return Own::taken;
   }
 
   // Warm the cache off the lock so the locked validation below hits it.
   const auto prepared = materialized(value.hash);
-  if (!prepared || prepared->record.generation != value.generation) return false;
+  if (!prepared || prepared->record.generation != value.generation) return Own::refused;
 
   Lock durable(_durable_mutex);
   // A head change rewrites the checkpoint: it is written after releasing _mutex,
@@ -1821,8 +1845,15 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed, bool* 
   {
     Lock lock(_mutex);
     const auto held = materialized_locked(value.hash);
-    if (!held || held->record.generation != value.generation) return false;
-    if (!acceptance_matches_record_policy_locked(value, *held)) return false;
+    if (!held || held->record.generation != value.generation) return Own::refused;
+    if (!acceptance_matches_record_policy_locked(value, *held)) return Own::refused;
+    if (_own_files.looks()) {
+      if (const auto author = recorded_author_locked()) {
+        const auto shown = held->fields.clock.find(*author);
+        if (shown != held->fields.clock.end() && shown->second > _author.reserved) leave_restored_author_locked();
+      }
+      if (own && _author.id != own->author) return Own::author_left;
+    }
 
     bool changed = false;
     // An accepted ancestor is not a head: remove it if already present.
@@ -1832,6 +1863,10 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed, bool* 
       const auto behind = accepted_head_is_ancestor_locked(value.hash, head);
       if (behind != Behind::no) incoming = behind;
       if (behind == Behind::by_history) break;
+    }
+    if (own && incoming == Behind::by_clock && _own_files.looks()) {
+      leave_restored_author_locked();
+      return Own::author_left;
     }
     if (incoming != Behind::no) {
       if (behind_by_clock) *behind_by_clock = incoming == Behind::by_clock;
@@ -1885,7 +1920,7 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed, bool* 
     }
   }
   if (pending_checkpoint) persist_checkpoint(*pending_checkpoint);
-  return true;
+  return Own::taken;
 }
 
 std::vector<Acceptance> Replica::accepted_head_certificates() const {
