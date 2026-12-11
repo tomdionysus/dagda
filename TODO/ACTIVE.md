@@ -117,7 +117,12 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
   **Open: the new 16 MiB, 3 MiB/s case FAILS on the fix: 8 copies of 9 after 160 s of repair's time (5 s of real time; the small-extent case passes).
-  Cause not proved. Two suspects from the code (2026-12-11):
+  Cause not proved. First suspect, the case itself (2026-12-11): it set only `repair.extent_size`, which `node.cpp:507` overwrites with
+  `store.extent_size` (1 MiB here), so its 16 MiB objects were 16 times the node's extent. Two runs on jupiter, `/root/gate-084/credit-diag` (as it
+  failed, with each pass, gate, counter and decision in the failure message, 31c3caab) and `credit-diag-extent` (local branch, the stores' extent put
+  right), then 0.8.4's packages. The coordinator waits for: how many nodes lacked the last object, stuck or slow, the four counters, how busy the link
+  was; and whether objects acknowledged at `write_copies` 2 lack one live node or two after the writer dies with its disk and is replaced. It decides
+  with those whether Ilmarinen 0.1.1 waits for 0.8.5. Two further suspects in the code, whatever those runs say:
   (1) ours: **a pass ends complete with objects still waiting on a retry** (`finish_repair_pass` looks only at `redo`, `pull_again` and the window; a pull
   a peer promised to send, a deferred push and a failed pull go to `pull_retries`/`push_retries`), so `Repair::settle` goes quiescent and no pass looks at
   them until an event or a list changes. `Repair` has no due time for them either. On a live node events come often, which would hide it.
