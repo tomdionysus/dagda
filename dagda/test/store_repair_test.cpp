@@ -5120,7 +5120,9 @@ struct ReplacedNode {
     ASSERT_TRUE(cluster.dead_to(cluster[0], c.id()));
     ASSERT_TRUE(cluster.dead_to(cluster[1], c.id()));
     std::filesystem::remove_all(c.backend());
-    if (what == Replaced::store) std::filesystem::remove_all(c.state());
+    // An empty directory where the state knows a disk is taken for one not mounted, until
+    // the record of the old disk goes.
+    std::filesystem::remove_all(what == Replaced::store ? c.state() : c.state() / "backend-identities");
     c.start();
     ASSERT_TRUE(cluster.converged());
     for (const auto& id : data) ASSERT_FALSE(c.data().has(id));
