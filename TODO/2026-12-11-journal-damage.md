@@ -130,6 +130,19 @@ A damaged `root` file throws in the constructor for all of them, so today an ind
   none opens the key may be the wrong one, and that is refused as now.
 - What an operator does about a refusal: keep the directory, restore the node from its backup, as 0.8.5's notes say for the claims log.
 
+## As built (`feature/journal-damage`, not yet run)
+
+Three things are wider than what was accepted:
+- **A first frame that does not open, has its whole length and is not the last is refused**, as perhaps another key's. By reading, a claims log with frames and
+  no checkpoint, opened under another key, was cut to nothing. Not for the owed copies: there an ordinary crash can leave the first of a batch unwritten.
+- **The node pack refuses a frame whose length alone is damaged**, where the others read it: it reads nodes back by offset, and the length on disk still stands.
+- **A trie that can be made again does so only where its journal is refused.** A damaged `root` file or saved node still keeps the node from starting. Not
+  lost, and to be looked at with the upgrade check.
+
+**What it asks of the file system:** that a file which grew never shows blocks of a deleted or cut one. An old frame under the same key behind a tear would
+otherwise open and be taken for a later one. Every cut is synced before anything is appended, and a reset is a new file renamed into place. ext4 in its
+default mode, xfs, btrfs and apfs keep this; ext4 with `data=writeback` does not.
+
 ## Tests first
 
 Each on the claims log, the trie's journal and the node pack; red where today's code cuts.

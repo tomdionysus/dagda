@@ -67,8 +67,8 @@ the coordinator gets that list.
      `ADamagedLastFrameEndsTheReplayThereAndARefusedOneRefusesIt`), and the bed of the two reference count cases on a cut journal (now a torn last frame, since a part
      with whole frames behind it is gone past). Left, in order:
      1. The new tests red on 590eb56d's code, once, then green with the mend, and the ledger, heads and migrate suites with them.
-     2. manifest.cpp 1275 and 1292, `migrate_compare_test.cpp` 1088-1140 against `read_only`'s flag: a last frame that does not open, after good ones, is now a tail.
-     3. Design file: what changed (below), and the file system's part (an old frame never comes back). Guide and changelog. clang-format.
+     2. clang-format. The search's cost on a log at its bound, damaged at its first frame: measured once. (Guide, changelog and design are written;
+        `read_only`'s users agree with the walk, by reading.)
      Found by reading, not shown yet: a claims log that holds frames and no checkpoint, opened under another key, is cut to nothing today. Decided: a first frame
      that does not open and is not the last is refused, because no crash leaves that where each append is synced; not for owed copies, where several
      frames share a sync and a crash can leave it. To tell the coordinator with the design's changes. Needs its own test.
