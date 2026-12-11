@@ -126,14 +126,12 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   Read, not traced: pushes and pulls share one queue, a push past the bank stops the whole step, pulls included, and the survey is not asked again when
   a peer pulls the object itself, so the holder keeps a stale list until an inventory or membership change, or a restart. Told the coordinator
   (2026-12-11), with: 8 of 9 is one lacking node, so "never sticks at one extent" is not to be relied on until the runs are read.
-  Two further suspects in the code, whatever those runs say:
-  (1) ours: **a pass ends complete with objects still waiting on a retry** (`finish_repair_pass` looks only at `redo`, `pull_again` and the window; a pull
-  a peer promised to send, a deferred push and a failed pull go to `pull_retries`/`push_retries`), so `Repair::settle` goes quiescent and no pass looks at
-  them until an event or a list changes. `Repair` has no due time for them either. On a live node events come often, which would hide it.
-  (2) the test: those retries run on the store's clock (`DistributedStoreOptions`' time, real here), repair's credit on the stepped one; 160 steps took 5 s,
-  and a retry's delays are 1, 2, 4 s. Next: on failure print which copy is missing, each node's `repair().gates()`, `repair_diagnostics()` and
-  trace (`store.repair_trace`); give the store the same stepped clock; run on a Pi. If (1) stands: its own small test first (a promised pull whose
-  sender never sends, nothing else happening), then pending retries keep the pass from settling, or repair wakes when the first is due.**
+  **A second repair fault, ours (read, 2026-12-11; test written, not run):** a pass ended complete with objects still waiting on a retry (a pull a
+  peer promised to send, a deferred push, a failed pull), so `Repair` rested and no pass looked at them until an event or a new list. Live nodes run the
+  same `pass()`. Fixed on `feature/repair-credit` (local): `RepairResult::retry_in`, and a resting repair wakes then. Test:
+  `StoreRepair.ARetryLeftWaitingWakesRepairWithNoEvent`; it must be seen failing without the `repair.cpp` and `distributed_store.cpp` change.
+  Whether it is also the cause of 8 of 9 is for `credit-diag-extent`'s trace to say. In that test the retries run on the node's real clock and the
+  credit on the stepped one: give both `time` if the trace shows it matters, and say so.
 - **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on the 0.8.4 tag, local). Both faults need an object past the grace whose
   claim has not arrived. Written: the register spaces' stamp covers every usable head (a head this node cannot read makes the inventory incomplete),
   and both sweeps ask whether the inventory is superseded before each delete, the CONTROL one outside the owner's epoch, and end deferred.
