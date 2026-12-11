@@ -112,7 +112,6 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   tomcully-apt/incoming/dagda/0.8.4/ with sha256s, ask the maintainer, send the coordinator the sha256s with `build/answers-after-083.md` (its point 2
   on differing extents is superseded by `feature/extent-sizes`), word to Ilmarinen.
 - amd64 packages: staged with the sha256s sent (2026-12-11, run 48677561229). Hosted CI on main and develop: report both runs to the coordinator.
-- The LLMS.yaml session gets main's commit and its three answers.
 - **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
@@ -129,6 +128,10 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   same `pass()`. Fixed on `feature/repair-credit` (local): `RepairResult::retry_in`, and a resting repair wakes then. Test:
   `StoreRepair.ARetryLeftWaitingWakesRepairWithNoEvent`; it must be seen failing without the `repair.cpp` and `distributed_store.cpp` change.
   Not the cause of 8 of 9.
+- **The release branch:** `release/0.8.5` (`build/wt-085`, from the 0.8.4 tag, local): both features squashed, changelog by hand, version, LLMS.yaml
+  (`versions: ["8"]`, the faults that remain, checker passes). Not built. It holds the two branches as they are now: a change on either is brought
+  over. Next, when the runs pass: the figures into the changelog, then the gate with `build/gate-085/run.sh` (as `/root/gate-084/run.sh`: a bundle
+  `dagda.bundle` whose branch is named `gate-085`), the 3 permission cases as nobody, docs, tag, debs (`build/gate-085/deb-in-trixie.sh`), amd64 by `deb`.
 - **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on the 0.8.4 tag, local). Both faults need an object past the grace whose
   claim has not arrived. Written: the register spaces' stamp covers every usable head (a head this node cannot read makes the inventory incomplete),
   and both sweeps ask whether the inventory is superseded before each delete, the CONTROL one outside the owner's epoch, and end deferred.
@@ -136,7 +139,7 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
     `AHeadDuringANodesSweep.KeepsWhatTheHeadNames` (child and sibling; the head is stood once the DATA gate has opened, with no claim made).
   - Running (2026-12-11): red then green on venus, `/root/collect/out` (`collect-run.sh`), with a scratch measurement (`MEASURE` lines, branches
     `collect-measure` and `collect-red-measure`, never merged): the stamp's cost with 1, 16 and 64 spaces, and the inventories built over 20
-    concurrent commits. The figures go to the coordinator before the design is settled. Then the guide's wording on an owner's generation.
+    concurrent commits. The figures go to the coordinator before the design is settled. Guide, changelog and contract wording are written.
   - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
 - **To ask the maintainer:** sign and upload 0.8.4; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
 - Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
@@ -610,4 +613,12 @@ Repair's survey, pushes and pulls are DATA only (`store/availability.cpp:122`). 
 journal (0.8.0 on), a read there, or the claim walk where that node holds a claim. A node with neither object nor claim (an empty replacement disk) is
 never sent a host's own CONTROL object, such as Ilmarinen's pack indexes. Register-tree nodes are fetched when the node's inventory walks the tree. Our
 fault, not a host's to work round. Next: a test that replaces a node's disk and finds the object missing, then a design for the release after 0.8.5
-(0.8.5's scope is fixed), agreed with the coordinator.
+(0.8.5's scope is fixed, and its changelog and LLMS.yaml name this fault).
+
+Read for the design (2026-12-11), nothing written. The pieces exist: the inventory names CONTROL (`InventoryHorizon::not_held(control, ...)`), the held
+ledger has a CONTROL view (`held_view`), and `ControlObjectFetch::pull` asks every peer and checks the bytes. Draft: each node pulls what its own
+inventory names and it lacks. No push, no survey and no new message, so old and new nodes mix. Open:
+- An object held only by a claim, named by no provider (a host's own pack index), is in no inventory, so a replaced node still does not know of it. Does
+  the same hole stand for DATA held only by claims? The survey joins on `inventory->lookup(data)`. Check this first: it decides the design.
+- CONTROL's copies: every member, or the object's set? And its pace: it is outside the DATA credit, so a replaced node needs a bound of its own.
+It is agreed with the coordinator.
