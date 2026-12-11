@@ -90,8 +90,8 @@ difference. An older node refuses the name, so it counts as not answering for CO
    - *No new message.* `put_control_object` as it is; only the trie's second name is new on the wire.
    **Found beside it: the claim walk charges an extent for each object it brings back, small DATA and CONTROL alike** (`Repair::Restorer::restore`, repair.cpp:31-38), 16 MiB of credit for a few KiB. At
    32 MiB/s (the rate until one is measured) that is two objects a second, whatever their size. It loses nothing, and a converging head fetches its tree by another way. To mend with this
-   item: charge what came. Test first, written and not yet run: `SmallClaimedObjects.ComeBackForWhatTheyWeigh`, DATA and CONTROL (`feature/repair-unnamed`): 64 objects of 4 KiB,
-   ten extents of credit, all back.
+   item: charge what came. Test first, red (f434d2ad, 09:59Z: 9 of 64 back for nine extents of credit): `SmallClaimedObjects.ComeBackForWhatTheyWeigh`, DATA and CONTROL (`feature/repair-unnamed`): 64 objects of 4 KiB,
+   nine extents of credit, all back.
 
 ## To measure, on a Pi
 
