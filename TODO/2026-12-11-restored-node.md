@@ -69,6 +69,9 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
     so there too the mark goes first. Each mark has an id and the host clears by id, so a second restore before the first is cleared is not lost.
   - *A node with no spaces* (Macha: heads off) has no `author.meta` and so no mark per space. It needs the check once for the node's own state directory, with the same answer for the node.
     Proposal: one file at the top of the state directory beside those of the spaces. It speaks for Dagda's directory only: a host that keeps its files elsewhere and restores those alone is not seen.
+    Macha (07:23Z, by reading): heads off in 0.98.0 and no step planned that turns them on, so this is the mark it would read. It shares the state directory with Dagda; its journal and
+    spool may be elsewhere, which is its own to detect. It needs "no peer compared yet" and "cannot tell" kept apart from "restored", and will handle a mark that comes late (B). It
+    builds nothing until the coordinator accepts the design.
 - **The earliest moment:** A at the open of the space, before the host can commit; the check belongs there and not at the first reservation, so that the host
   can ask at start. B when the first peer's head arrives. "Have my peers' heads been seen?" is `caught_up` with `peers_compared` above 0; a lone node gets a
   true answer with 0. Dagda refuses no commit meanwhile.
