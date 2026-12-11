@@ -3,8 +3,8 @@
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes
-anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below lose a
-copy or leave one missing. Take 0.8.5.
+anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below, and a
+disk read error taken for a torn tail, lose a copy or leave one missing. Take 0.8.5.
 
 Fixed:
 
@@ -19,9 +19,19 @@ Fixed:
   lacking it, and the bank holds the larger of an extent and five seconds of the link, within `max_window_bytes` and the
   transfer pool. A push that cost more never started, and what was queued behind it on that node waited too. With 16 MiB
   extents and two owners lacking a copy, that takes a link under 6.4 MiB/s or a window under 32 MiB. The step that
-  stopped there started no pull either, so nodes that all repair could hold one another short until something else
-  changed: three nodes, each holding one object the others lacked, stopped at 6 copies of 9. Such a push now starts from
-  a full bank and the rest is owed, so repair still keeps to the link's rate. An older node in this state shows
+  stopped there started no pull either, so nodes that all repair could hold one another short: three nodes, each holding
+  one object the others lacked, stopped at 6 copies of 9, in two tests on 0.8.4's code. Such a push now starts from a full bank and the rest is owed, so repair still keeps to the link's rate.
+
+  What follows is read in the code of 0.5.0, 0.7.0, 0.8.2 and 0.8.4, which are alike here; only the two runs above were
+  made. A push of size S to the k owners lacking it is refused while `k x S > max(E, min(W, 5 s x speed))`, with E the
+  extent size, W the lesser of `max_window_bytes` and the transfer pool less 4 E, and speed the sender's own estimate of
+  the link. One owner lacking a copy is never refused. Two are below 6.4 MiB/s at 16 MiB and 1.6 MiB/s at 4 MiB; three
+  below 9.6 and 2.4. Foreground work does not move the bound. **No lost copy is needed:** a write is acknowledged with
+  the copies its durability asked for, and when repair surveys before the rest are delivered, it holds that push at the
+  head of its queue, and everything behind it, after the copies have landed. So a large write over a slow line can stop
+  a node's repair. The node looks again when the set of peers changes, a peer's used space shrinks, it loses an object
+  itself, or its inventory is rebuilt. Writes, the copies owed for them and reads do not use repair's credit and go on.
+  An older node in this state shows, under `dagda.`,
   `repair.gate.last` as `credit` and `repair.gate.credit` rising, while `repair.copies_pushed`, `repair.copies_pulled`
   and `repair.bytes` stand still and `repair.last_credit_bytes` stays at the full bank.
 - **Repair no longer rests while a copy waits on a retry.** An object a peer could not settle at once (a copy promised
@@ -36,13 +46,22 @@ Fixed:
   a node's own id is released, nor under an author that another open space lists as well. At its first open by 0.8.5 a
   space that wrote under the node's id takes an author of its own, once, and logs a warning that names it. Each node
   protects only itself, so the fault is gone from a cluster when every node runs 0.8.5. Going back to 0.8.1 to 0.8.4
-  brings it back for what was claimed before.
+  brings it back for what was claimed before. For a store that ran 0.8.1 to 0.8.4 with a register space open, see
+  "Finding a claim released wrongly" below.
 - **Paid CONTROL debts leave the owed-copies journal.** Their frames stayed in it after the last was paid, and a version
   before 0.8.0 refuses a journal that holds one. They now go when the last is paid, or, with more than 1024 DATA debts
   held, by a later payment or at the next open; the open also takes out those 0.8.0 to 0.8.4 left.
 - **The owed-copies journal no longer grows when nothing is owed.** A compaction that found no debt held failed, warned
   (`owed copies: compaction failed`) and kept the old journal, so debts that came and went one at a time grew it for
   good.
+- **A disk read error no longer cuts a journal.** The claims journal, the claims ledger's own journals and the
+  owed-copies journal took a failed read for the torn tail a crash leaves, and cut off every whole frame from there on.
+  The claims in them were lost, and the collector could then free what they kept. The open is now refused, naming the
+  path, the offset and the system's error, and the file is not changed; once the disk reads again, the next open finds
+  everything. `dagda-migrate`'s rewrite of a journal under a new key had the same fault, and now stops the same way,
+  leaving the old journal as it was.
+- **Every cut of a journal is logged.** One warning gives the path, the offset, the bytes dropped and the reason. 0.5.0
+  to 0.8.4 said nothing when a frame's length was impossible or ran past the end of the file.
 
 For the owner of a node that registers its own `ReachabilityProvider`: `generation()` and `known_generation()` must move
 whenever the set of heads accepted does, a second head at the same generation included, and `known_generation()` is now
@@ -60,6 +79,27 @@ Known faults, not fixed here:
   not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
   such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
 - **History is not truncated on a node whose foreground work never pauses.**
+- **Damage in the middle of a journal is cut as a torn tail is.** A frame that does not decrypt, or whose length is
+  impossible, ends the replay, and the whole frames after it go with it: look for the warning above. A damaged node of
+  the claims ledger, met while its journal is replayed, cuts that journal in the same way.
+- **A commit whose deadline passed before it started says it may yet land**, though it will not. Evidence errs on the
+  safe side here: read the head before trying again, as for any unfinished commit.
+- **No status key says what a node owes.** A host reads `DistributedStore::owed_count` (DATA) and `control_owed_count`
+  (CONTROL). An operator has the lines at the open, `N objects still owe copies` and `N CONTROL debts still owed`;
+  neither appears when nothing is owed.
+
+Finding a claim released wrongly (0.8.1 to 0.8.4, in a store 0.5.0 first wrote, with a register space open): a release
+that was wrong looks like one that was right, so only the owner of the data can tell them apart. Walk what your own
+current heads name, on each node.
+
+- `Context::Objects::copies` for DATA, or `Context::Control::copies`, with `held` at 0 and no node absent or
+  unanswered: the object is lost. Write it again, or restore it.
+- Held on this node, and `Context::Claims::retained` is false here: the object is there and nothing claims it. While
+  the heads are fed to the collector it is kept all the same; otherwise it goes once the grace has run. Claim it again with
+  `Context::Claims::retain`, under an origin that no space writes under and that your releases do not cover.
+
+Nothing claims such an object again by itself. A commit or a merge claims only what it brings in, repair and reads claim
+nothing, and an owed CONTROL claim is made under its old dot, which the release already covers.
 
 Coming from 0.5.0: the store opens as it is and nothing is converted. Opening is now refused in two cases 0.5.0 let
 pass. The host does not start, and says why. The claims and the objects are as they were, but the other stores may have done
@@ -79,11 +119,12 @@ what every open does before the refusal comes (cut a torn tail, bring the accoun
   backup. An empty disk is no substitute, since repair brings back DATA only.
 
 0.5.0 can open the store again. It does not know `ledger/owed-copies.bin` and ignores it: copies still owed are not made
-while 0.5.0 runs, and are taken up when a later version opens the store.
+while 0.5.0 runs, and are taken up when a later version opens the store. After a refusal do not start it on that store.
 
 Downgrade: a version before 0.8.0 opens the store once no copies are owed, DATA or CONTROL
 (`DistributedStore::control_owed_count` is 0 and the node owes no DATA). From 0.8.0 to 0.8.4 such a return is not
-supported once a CONTROL debt has existed, paid or not: open the store with 0.8.5 first.
+supported once a CONTROL debt has existed, paid or not: open the store with 0.8.5 first. Read both counts as the known
+fault above says.
 
 ## 0.8.4: a peer cut off does not hold a heal
 
