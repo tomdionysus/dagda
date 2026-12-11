@@ -50,9 +50,9 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    0.14.1. `check` and `docs` passed; `release` runs since 06:56Z; `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
-6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, 883aeca6; results and rule in `2026-12-11-repair-unnamed.md`):
+6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, 29046346; results and rule in `2026-12-11-repair-unnamed.md`):
    `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
-   known limits. Sent to the coordinator 07:34Z. **Next, needs no answer:** the holder-away case, the draft's other two tests, then the survey's cost measured on a Pi and sent BEFORE the fix is built.
+   known limits. Sent to the coordinator 07:34Z. The holder-away case is written and green today: a guard for the fix. **Next, needs no answer:** the case with a provider (the older peer's waits for the CONTROL question to exist), then the survey's cost measured on a Pi and sent BEFORE the fix is built.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z, 07:34Z; also whether rules 1, 3, 4 and 5 may be built now), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
 that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Dannan's export step,
