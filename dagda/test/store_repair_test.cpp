@@ -4198,14 +4198,12 @@ struct ReplacedNode {
     ASSERT_TRUE(cluster.converged());
     auto& a = cluster[0];
     WriteOptions write;
-    write.ack_level = Durability::replicated;
+    write.ack_level = Durability::durable;
     for (int n = 0; n < 4; ++n) {
       const auto object = test::numbered(100 + n);
       const auto written = a.api().objects().write(std::span<const uint8_t>(object), write, 10s);
+      ASSERT_EQ(written.acknowledged(), 3u);
       data.push_back(written.id);
-      // The write answers at two copies; the third lands behind it.
-      ASSERT_TRUE(wait_until(
-          [&] { return std::all_of(cluster.nodes().begin(), cluster.nodes().end(), [&](const auto& one) { return one->data().has(written.id); }); }));
       const auto node = test::numbered(200 + n);
       control.push_back(object_id(node));
       ASSERT_TRUE(a.api().control().put(control.back(), std::span<const uint8_t>(node)));
