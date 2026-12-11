@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -103,6 +104,60 @@ TEST(LedgerRetention, AClaimMadeAfterTheDiskWasFullOutlivesARestart) {
   EXPECT_TRUE(reopened.retained(data, id(1)));
   EXPECT_TRUE(reopened.retained(data, id(3)));
 }
+
+// Scratch, never merged: a small file system of its own, really full.
+void claims_outlive_a_really_full_disk(bool checkpoint) {
+  const char* small = std::getenv("DAGDA_SMALL_DISK");
+  if (small == nullptr) GTEST_SKIP() << "DAGDA_SMALL_DISK names no directory";
+  const auto state = std::filesystem::path(small) / (checkpoint ? "checkpointed" : "plain");
+  const auto log = state / "retention" / "claims.log";
+  const auto filler = std::filesystem::path(small) / "filler";
+  const auto origin = NodeId::random();
+  std::vector<uint8_t> told;
+  uint8_t refused = 0;
+  {
+    auto retention = open_store(state);
+    retention.retain(data, id(1), {origin, 1});
+    told.push_back(1);
+    std::system(("dd if=/dev/zero of=" + filler.string() + " bs=4096 conv=fsync 2>/dev/null").c_str());
+    std::system(("df -k " + std::string(small) + " | tail -1").c_str());
+    for (uint8_t n = 2; n < 200 && refused == 0; ++n) {
+      try {
+        retention.retain(data, id(n), {origin, n});
+        told.push_back(n);
+      } catch (const std::exception& why) {
+        refused = n;
+        std::printf("claim %d refused: %s\n", n, why.what());
+      }
+    }
+    ASSERT_NE(refused, 0);
+    EXPECT_FALSE(retention.retained(data, id(refused)));
+    try {
+      retention.retain(data, id(201), {origin, 201});
+      std::printf("a second claim on the full disk was taken\n");
+      told.push_back(201);
+    } catch (const std::exception& why) {
+      std::printf("second claim refused: %s\n", why.what());
+    }
+    std::printf("told %zu, log %ju bytes\n", told.size(), static_cast<uintmax_t>(std::filesystem::file_size(log)));
+    std::filesystem::remove(filler);
+    for (uint8_t n = 210; n < 215; ++n) {
+      retention.retain(data, id(n), {origin, n});
+      told.push_back(n);
+    }
+    std::system(("stat -c 'before: inode %i born %w size %s' " + log.string()).c_str());
+    if (checkpoint) {
+      EXPECT_TRUE(retention.compact_if_needed(1));
+      std::system(("stat -c 'after: inode %i born %w size %s' " + log.string()).c_str());
+    }
+  }
+  auto reopened = open_store(state);
+  for (const auto n : told) EXPECT_TRUE(reopened.retained(data, id(n))) << "claim " << int{n};
+  EXPECT_FALSE(reopened.retained(data, id(refused)));
+}
+
+TEST(SmallDisk, ClaimsMadeAfterItWasFullOutliveARestart) { claims_outlive_a_really_full_disk(false); }
+TEST(SmallDisk, ACheckpointWhileRunningKeepsThem) { claims_outlive_a_really_full_disk(true); }
 
 // Macha: test_retention_claims_are_causal_durable_and_observed_remove.
 TEST(LedgerRetention, ClaimsAreCausalDurableAndObservedRemove) {
