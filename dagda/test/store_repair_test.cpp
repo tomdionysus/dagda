@@ -5077,5 +5077,112 @@ TEST(StoreRepair, AStopEndsTheSurveysWalk) {
   EXPECT_NO_THROW((void)node.repair().pass());
 }
 
+// ---- What nothing names -------------------------------------------------------
+
+// What a node gives up when it is replaced: its DATA disk, or its whole store (its
+// node id and custody are Dannan's, and stay).
+enum class Replaced { disk, store };
+
+// Three copies of everything on three nodes and no provider on any: DATA and CONTROL,
+// half of each claimed, half claimed by nobody. One node then starts again with nothing
+// where `what` was, and each node runs its own passes.
+struct ReplacedNode {
+  Cluster cluster;
+  std::vector<ObjectId> data;
+  std::vector<ObjectId> control;
+
+  void fill() {
+    for (const auto* name : {"a", "b", "c"}) cluster.add(name, repair_alone(3, 3));
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    auto& a = cluster[0];
+    WriteOptions write;
+    write.ack_level = Durability::replicated;
+    for (int n = 0; n < 4; ++n) {
+      const auto object = test::numbered(100 + n);
+      const auto written = a.api().objects().write(std::span<const uint8_t>(object), write, 10s);
+      ASSERT_EQ(written.acknowledged(), 3u);
+      data.push_back(written.id);
+      const auto node = test::numbered(200 + n);
+      control.push_back(object_id(node));
+      ASSERT_TRUE(a.api().control().put(control.back(), std::span<const uint8_t>(node)));
+      ASSERT_EQ(a.api().control().offer({control.back()}).held_by, 3u);
+    }
+    const std::vector<ObjectId> claimed_data(data.begin(), data.begin() + 2);
+    const std::vector<ObjectId> claimed_control(control.begin(), control.begin() + 2);
+    ASSERT_TRUE(a.api().claims().retain(contract::RetentionClass::data, claimed_data, {a.id(), 1}, {}, 10s).finished);
+    ASSERT_TRUE(a.api().claims().retain(contract::RetentionClass::control, claimed_control, {a.id(), 2}, {}, 10s).finished);
+  }
+
+  void replace(Replaced what) {
+    auto& c = cluster[2];
+    c.stop();
+    ASSERT_TRUE(cluster.dead_to(cluster[0], c.id()));
+    ASSERT_TRUE(cluster.dead_to(cluster[1], c.id()));
+    std::filesystem::remove_all(c.backend());
+    if (what == Replaced::store) std::filesystem::remove_all(c.state());
+    c.start();
+    ASSERT_TRUE(cluster.converged());
+    for (const auto& id : data) ASSERT_FALSE(c.data().has(id));
+    if (what == Replaced::store)
+      for (const auto& id : control) ASSERT_FALSE(c.control().has(id));
+  }
+
+  size_t lacks_data() const {
+    return lacking(data, [this](const ObjectId& id) { return cluster_at(2).data().has(id); });
+  }
+  size_t lacks_control() const {
+    return lacking(control, [this](const ObjectId& id) { return cluster_at(2).control().has(id); });
+  }
+
+  // Every node's passes, until `done` or the bound `converge` has.
+  bool passes_until(const std::function<bool()>& done) {
+    return wait_until(
+        [&] {
+          for (auto& node : cluster.nodes()) (void)node->run_maintenance_once();
+          return done();
+        },
+        90s);
+  }
+
+ private:
+  ClusterNode& cluster_at(size_t i) const { return *const_cast<Cluster&>(cluster).nodes().at(i); }
+  static size_t lacking(const std::vector<ObjectId>& ids, const std::function<bool(const ObjectId&)>& held) {
+    return static_cast<size_t>(std::count_if(ids.begin(), ids.end(), [&](const ObjectId& id) { return !held(id); }));
+  }
+};
+
+// With no provider registered nothing names an object, and nothing removes one either: it
+// is kept for good, so repair owes it its copies. A node replaced by an empty one gets
+// every DATA and every CONTROL object back from its peers, claimed or not, by the nodes'
+// own passes and no write, read or offer of the host's.
+TEST(StoreRepair, AReplacedNodeGetsBackWhatNothingNames) {
+  for (const auto what : {Replaced::disk, Replaced::store}) {
+    SCOPED_TRACE(what == Replaced::disk ? "its DATA disk" : "its whole store");
+    ReplacedNode nodes;
+    ASSERT_NO_FATAL_FAILURE(nodes.fill());
+    ASSERT_NO_FATAL_FAILURE(nodes.replace(what));
+    (void)nodes.passes_until([&] { return nodes.lacks_data() == 0 && nodes.lacks_control() == 0; });
+    EXPECT_EQ(nodes.lacks_data(), 0u);
+    EXPECT_EQ(nodes.lacks_control(), 0u);
+  }
+}
+
+// The same nodes with the DATA named: repair brings it back, so what the case above finds
+// missing is missing for want of a name and nothing else.
+TEST(StoreRepair, AReplacedNodeGetsBackTheDataAnInventoryNames) {
+  for (const auto what : {Replaced::disk, Replaced::store}) {
+    SCOPED_TRACE(what == Replaced::disk ? "its DATA disk" : "its whole store");
+    ReplacedNode nodes;
+    ASSERT_NO_FATAL_FAILURE(nodes.fill());
+    ASSERT_NO_FATAL_FAILURE(nodes.replace(what));
+    auto named = nodes.data;
+    std::sort(named.begin(), named.end());
+    auto provider = referring_to(named);
+    for (auto& node : nodes.cluster.nodes()) node->publish_inventory(provider);
+    EXPECT_TRUE(nodes.passes_until([&] { return nodes.lacks_data() == 0; }));
+  }
+}
+
 }  // namespace
 }  // namespace dagda::store
