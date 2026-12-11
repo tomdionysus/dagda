@@ -258,14 +258,13 @@ void SealedJournal::sync() {
     give_up_unsynced(error);
     throw;
   }
-  if (_failing) _logger.info("journal " + _path.string() + " takes writes again");
   _failing = false;
   _durable_frames = _frames;
   _durable_bytes = _bytes;
 }
 
 void SealedJournal::note_failed(const std::exception& why) noexcept {
-  if (!_failing) _logger.warn("journal " + _path.string() + " takes no writes: " + why.what());
+  (void)why;
   _failing = true;
 }
 

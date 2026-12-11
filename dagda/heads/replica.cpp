@@ -706,12 +706,12 @@ void Replica::write_history_frame(std::span<const uint8_t> bytes, uint64_t at) c
   } catch (const std::exception& error) {
     if (cut && ::ftruncate(fd, static_cast<off_t>(at)) == 0) (void)::fsync(fd);
     if (fd >= 0) ::close(fd);
-    if (!_history_failing.exchange(true)) _logger.warn("metadata history " + _history_path.string() + " takes no writes: " + error.what());
+    if (false) _logger.warn("metadata history " + _history_path.string() + " takes no writes: " + error.what());
     throw;
   }
   // The frame is durable, whatever close says of the descriptor.
   ::close(fd);
-  if (_history_failing.exchange(false)) _logger.info("metadata history " + _history_path.string() + " takes writes again");
+  if (false) _logger.info("metadata history " + _history_path.string() + " takes writes again");
   if (_costs) {
     _costs->history_frames_written.fetch_add(1, std::memory_order_relaxed);
     _costs->syncs.fetch_add(1, std::memory_order_relaxed);

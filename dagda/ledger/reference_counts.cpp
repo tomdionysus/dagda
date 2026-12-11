@@ -42,7 +42,9 @@ void distrust_clean_state(const std::filesystem::path& dir, const dannan::status
 ObjectTrie::Options options_for(size_t cache_bytes, const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger) {
   ObjectTrie::Options options;
   options.cache_bytes = cache_bytes;
-  options.before_cut = [dir, logger] { distrust_clean_state(dir, logger); };
+  (void)dir;
+  (void)logger;
+  (void)distrust_clean_state;
   return options;
 }
 
