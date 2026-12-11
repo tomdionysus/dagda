@@ -59,6 +59,15 @@ the coordinator gets that list.
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
      a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
+     **State (15:15Z):** `feature/journal-damage` (`build/wt-damage`, local WIP, does NOT compile): the shared walk (`walk_frames`, `find_frame`,
+     `open_frame`) is in `sealed_journal.cpp` and used by `replay` and `rekey`. Left, in order: in `sealed_journal.h` the enum `Synced {each, several}`, `replay`'s
+     new last parameter and the changed contract (a frame that opens and is not accepted is refused, never cut); in `rekey`, write nothing on a refusal and copy the
+     passed `parts` byte for byte; `read_only` on the same walk; owed copies pass `Synced::several` at BOTH replays (owed_copies.cpp 100 and 265); the owners
+     (claims refuse; reference counts and the held ledger count or seed again; `NodePack` reads a frame's offset from the walk, not by adding lengths). Then the
+     tests, the reference counts' first: the walk came before its tests, so each must be seen red on 590eb56d's code.
+     Found by reading, not shown yet: a claims log that holds frames and no checkpoint, opened under another key, is cut to nothing today. Decided: a first frame
+     that does not open and is not the last is refused, because no crash leaves that where each append is synced; not for owed copies, where several
+     frames share a sync and a crash can leave it. To tell the coordinator with the design's changes. Needs its own test.
    - **Repair of what nothing names** (`2026-12-11-repair-unnamed.md`): the filter at the push, claims sent after the copy, CONTROL with one sender and the message bound. A copy left unclaimed when the holder stops between the two is
      accepted and documented; no wire change. The claim walk charges what came, not an extent. The returning-holder case is seen to fail once with the claims left off.
 
