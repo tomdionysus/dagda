@@ -840,6 +840,66 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
   a.stop();
 }
 
+// A node replaced by an empty one gets an object a register names from repair, not from a
+// commit of its own. Once the register has moved on and the grace has passed the object goes
+// from every node, that one too: a copy repair made is no more for ever than any other.
+TEST(NodeMaintenance, ARepairedCopyGoesWithItsRegistersClaim) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 2h;
+  options.store.replication = 2;
+  options.store.write_copies = 2;
+  Cluster cluster;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  WriteOptions write;
+  write.ack_level = Durability::replicated;
+  const auto put = [&](uint64_t n) {
+    const auto written = a.api().objects().write(test::numbered(n), write, register_deadline);
+    EXPECT_EQ(written.acknowledged(), 2u);
+    return written.id;
+  };
+  const auto before = put(130);
+  const auto after = put(131);
+  const auto space = open_registers(a, "test/gc-repaired");
+  (void)commit_refs(a, space, "k", {before});
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  std::filesystem::remove_all(b.backend());
+  std::filesystem::remove_all(b.state());
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_FALSE(b.data().has(before));
+  ASSERT_EQ(open_registers(b, "test/gc-repaired"), space);
+  const auto passes_until = [&](const std::function<bool()>& done) {
+    return test::wait_until(
+        [&] {
+          (void)a.run_maintenance_once();
+          (void)b.run_maintenance_once();
+          return done();
+        },
+        90s);
+  };
+  ASSERT_TRUE(passes_until([&] { return b.data().has(before); })) << "repair did not bring back what the register names";
+
+  (void)commit_refs(a, space, "k", {after});
+  EXPECT_TRUE(b.api().heads().read(space, HeadRead::converged, register_deadline).finished);
+  // The passes that release and first see it unreferenced, then those past the grace.
+  for (int pass = 0; pass < 4; ++pass) {
+    (void)a.run_maintenance_once();
+    (void)b.run_maintenance_once();
+  }
+  wall.advance(3h);
+  (void)passes_until([&] { return !a.data().has(before) && !b.data().has(before); });
+  EXPECT_FALSE(a.data().has(before));
+  EXPECT_FALSE(b.data().has(before)) << "the repaired copy is never collected";
+  EXPECT_TRUE(a.data().has(after));
+}
+
 // What a peer's new head is to the one held here: a child of it, as a commit is, or a second head
 // at the same generation, as a commit made without seeing this node's is.
 enum class Arrives { child, sibling };
