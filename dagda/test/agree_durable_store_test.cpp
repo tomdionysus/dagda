@@ -7,12 +7,16 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <boost/asio/io_context.hpp>
+#include <cerrno>
 #include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dagda/agree/durable_store.h"
@@ -97,6 +101,109 @@ struct Image {
 
 constexpr Slot slots = 3;
 
+// A disk under a cache that forgets: a failed sync marks what was written clean, so it is read back
+// as if nothing had happened, a later sync succeeds and writes only what was written since, and a
+// power cut takes the rest. Kept by the byte. Dannan's Disk drops it or keeps it dirty.
+class ForgetfulCache final : public dannan::storage::FileSystem {
+ public:
+  using Path = dannan::storage::Path;
+  template <class T>
+  using Result = dannan::storage::Result<T>;
+
+  explicit ForgetfulCache(Disk& disk) : _disk(disk) {}
+  void fail_next_sync() { _fail = true; }
+  void power_cut() {
+    _disk.crash(false);
+    for (auto& [path, pages] : _files) {
+      if (!_disk.stat(path)) continue;
+      auto file = _disk.open(path, dannan::storage::OpenMode::writing()).or_throw();
+      file->truncate(0).or_throw();
+      file->write_at(0, pages.durable).or_throw();
+      file->sync().or_throw();
+      pages.dirty.assign(pages.durable.size(), false);
+    }
+  }
+
+  Result<std::unique_ptr<dannan::storage::File>> open(const Path& path, dannan::storage::OpenMode mode) override {
+    auto inner = _disk.open(path, mode);
+    if (!inner) return inner.error();
+    auto& pages = _files[path];
+    if (mode.truncate) pages.dirty.clear();
+    return std::unique_ptr<dannan::storage::File>(std::make_unique<Open>(*this, path, std::move(inner).value()));
+  }
+  Result<void> rename(const Path& from, const Path& to) override {
+    auto done = _disk.rename(from, to);
+    if (done) {
+      _files[to] = std::move(_files[from]);
+      _files.erase(from);
+    }
+    return done;
+  }
+  Result<void> link(const Path& from, const Path& to) override { return _disk.link(from, to); }
+  Result<void> remove(const Path& path) override {
+    _files.erase(path);
+    return _disk.remove(path);
+  }
+  Result<std::vector<dannan::storage::Entry>> list(const Path& directory) override { return _disk.list(directory); }
+  Result<dannan::storage::Entry> stat(const Path& path) override { return _disk.stat(path); }
+  Result<void> make_directories(const Path& path, unsigned permissions) override { return _disk.make_directories(path, permissions); }
+  Result<void> sync_directory(const Path& directory) override { return _disk.sync_directory(directory); }
+  Result<void> sync_all(const Path& any_on_it) override { return _disk.sync_all(any_on_it); }
+  Result<dannan::storage::Space> space(const Path& path) override { return _disk.space(path); }
+  Result<std::unique_ptr<dannan::storage::Lock>> lock(const Path& path) override { return _disk.lock(path); }
+
+ private:
+  struct Pages {
+    Bytes durable;
+    // One for each byte of the file as it reads now.
+    std::vector<bool> dirty;
+  };
+  class Open final : public dannan::storage::File {
+   public:
+    Open(ForgetfulCache& cache, Path path, std::unique_ptr<dannan::storage::File> inner) : _cache(cache), _path(std::move(path)), _inner(std::move(inner)) {}
+    Result<size_t> read_at(uint64_t offset, std::span<uint8_t> into) override { return _inner->read_at(offset, into); }
+    Result<size_t> write_at(uint64_t offset, std::span<const uint8_t> bytes) override {
+      auto written = _inner->write_at(offset, bytes);
+      if (!written) return written;
+      auto& dirty = _cache._files[_path].dirty;
+      if (dirty.size() < offset + bytes.size()) dirty.resize(offset + bytes.size(), false);
+      std::fill_n(dirty.begin() + static_cast<std::ptrdiff_t>(offset), bytes.size(), true);
+      return written;
+    }
+    Result<size_t> append(std::span<const uint8_t> bytes) override { return write_at(_inner->size().or_throw(), bytes); }
+    Result<void> truncate(uint64_t size) override {
+      auto done = _inner->truncate(size);
+      if (done) _cache._files[_path].dirty.resize(size, false);
+      return done;
+    }
+    Result<uint64_t> size() override { return _inner->size(); }
+    Result<void> sync() override {
+      auto& pages = _cache._files[_path];
+      if (std::exchange(_cache._fail, false)) {
+        pages.dirty.assign(pages.dirty.size(), false);
+        return dannan::storage::Error{"sync", _path, EIO, dannan::storage::ErrorClass::io};
+      }
+      Bytes now(pages.dirty.size());
+      if (_inner->read_at(0, now).or_throw() != now.size()) throw std::logic_error("the cache lost count of " + _path.string());
+      pages.durable.resize(now.size(), 0);
+      for (size_t i = 0; i < now.size(); ++i)
+        if (pages.dirty[i]) pages.durable[i] = now[i];
+      pages.dirty.assign(now.size(), false);
+      return _inner->sync();
+    }
+    Result<void> close() override { return _inner->close(); }
+
+   private:
+    ForgetfulCache& _cache;
+    const Path _path;
+    std::unique_ptr<dannan::storage::File> _inner;
+  };
+
+  Disk& _disk;
+  std::map<Path, Pages> _files;
+  bool _fail = false;
+};
+
 struct Rig {
   explicit Rig(uint64_t seed = 7, uint64_t capacity = std::numeric_limits<uint64_t>::max()) : random(seed), disk(random, capacity) {
     options.fresh = true;
@@ -115,7 +222,7 @@ struct Rig {
   void open(uint8_t fill = 9) {
     store.reset();
     run();
-    store = std::make_unique<DurableStore>(DurableStore::Parts{disk, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(), io.get_executor(),
+    store = std::make_unique<DurableStore>(DurableStore::Parts{*files, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(), io.get_executor(),
                                                                dannan::status::ScopedLogger(sink, "agree")},
                                            appending(), options);
   }
@@ -175,6 +282,8 @@ struct Rig {
 
   Random random;
   Disk disk;
+  // What the store is given: the disk, or something over it.
+  dannan::storage::FileSystem* files = &disk;
   boost::asio::io_context io;
   std::shared_ptr<test::RecordingSink> sink = std::make_shared<test::RecordingSink>();
   DurableStoreOptions options;
@@ -539,6 +648,36 @@ TEST(AgreeDurableStore, OneFailedSyncAmongGoodOnesStopsItAndWhatTheNextOpenReads
     for (uint64_t k = 0; k < i; ++k) EXPECT_EQ(rig.state("n" + std::to_string(k)).value, Bytes(700, 2));
   }
   EXPECT_GT(read_back, 0) << "no refused keep was ever still in the cache";
+}
+
+// Opened again in the same boot after a failed sync, the store reads a keep it refused, and may
+// answer from it: a vote told is a vote kept, whatever the cache has forgotten to write.
+TEST(AgreeDurableStore, WhatAnOpenReadsAfterAFailedSyncOutlivesAPowerCut) {
+  for (const bool open_fails_too : {false, true}) {
+    SCOPED_TRACE(open_fails_too ? "the open's own sync fails first" : "the open's sync succeeds");
+    Rig rig;
+    ForgetfulCache cache(rig.disk);
+    rig.files = &cache;
+    rig.options.segment_bytes = 1 << 20;
+    rig.open();
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+    cache.fail_next_sync();
+    ASSERT_FALSE(rig.keep(0, held_of(1, {{"b", whole(3, Bytes(1500, 2))}})).kept);
+    if (open_fails_too) {
+      cache.fail_next_sync();
+      EXPECT_THROW(rig.open(), dannan::storage::StorageError) << "a sync that failed was not the end of it";
+    }
+    rig.open();
+    ASSERT_TRUE(rig.store->ready());
+    ASSERT_EQ(rig.state("b").value, Bytes(1500, 2)) << "the cache no longer holds it, and this shows nothing";
+    cache.power_cut();
+    rig.open();
+    EXPECT_TRUE(rig.store->ready());
+    EXPECT_EQ(rig.state("b").value, Bytes(1500, 2)) << "told, and then forgotten";
+    EXPECT_EQ(rig.state("a").value, Bytes{1});
+    rig.store.reset();
+    rig.run();
+  }
 }
 
 // A disk may write the end of a batch and not its beginning. Never vouched for, all of it goes: a

@@ -1132,6 +1132,9 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
         newest.bytes = replay.head_end;
       }
       // A process that died before its sync left these in the cache; what is read is answered from.
+      // After a sync that failed, the cache may hold them as if clean, and a sync alone would write
+      // nothing: they are written again first.
+      write_again(newest, replay);
       newest.file->sync().or_throw();
       _next = replay.expected;
     }
@@ -1146,6 +1149,21 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     count_files();
     _logger.info("the acceptor store " + _directory.string() + " holds " + std::to_string(_figures.names) + " names in " + std::to_string(_figures.file_bytes) +
                  " bytes" + (_marker.whole ? "" : ", and waits to catch up"));
+  }
+
+  // The frames of the newest segment that nothing vouches for, in place.
+  void write_again(Segment& newest, const Replay& replay) {
+    const auto found = replay.frames.find(head_index());
+    if (found == replay.frames.end()) return;
+    const auto& frames = found->second;
+    const auto skip = replay.vouched < newest.first ? 0 : replay.vouched + 1 - newest.first;
+    if (skip >= frames.size()) return;
+    Bytes bytes;
+    for (auto at = frames[skip]; at < replay.head_end; at += bytes.size()) {
+      bytes.resize(static_cast<size_t>(std::min<uint64_t>(replay.head_end - at, 1 << 20)));
+      if (newest.file->read_at(at, bytes).or_throw() != bytes.size()) throw std::runtime_error("a segment file ended before its size");
+      newest.file->write_at(at, bytes).or_throw();
+    }
   }
 
   void open_new(const std::map<uint64_t, uint64_t>& empties) {
