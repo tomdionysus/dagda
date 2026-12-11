@@ -248,5 +248,70 @@ TEST(NodeHeadsRestored, APeerComparedIsCountedAndWhatItShowsIsPosted) {
   EXPECT_FALSE(a.api().heads().watch_restored(a.api().heads().id_of("test/not-open"), io.get_executor(), [](const RestoreMark&) {}).watching);
 }
 
+// The whole of it, on a node that cannot see that it was put back: its first commit bears a number its
+// peer holds another commit under. The peer, its history cut above both, lets it go on the clocks
+// alone, and the writer is told that its majority was not made. The next commit, with the peer heard,
+// stands on both.
+TEST(NodeHeadsRestored, ACommitUnderANumberUsedBeforeIsNotAnsweredAsHeldByAMajority) {
+  test::Cluster cluster;
+  const auto options = [](bool joiner) {
+    test::ClusterNodeOptions out;
+    auto spec = test::founded_spec("test/restored");
+    spec.majority = true;
+    out.spaces = {spec};
+    out.exchange.write_copies = 1;
+    out.exchange.joiner = joiner;
+    return out;
+  };
+  auto& a = cluster.add("a", options(false));
+  auto& b = cluster.add("b", options(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto id = a.api().heads().id_of("test/restored");
+  const auto replica_on = [&](test::ClusterNode& node) -> Replica& { return node.dagda_node().spaces()->find(id)->replica(); };
+  const auto before = put(a, "before");
+  ASSERT_TRUE(before.finished) << before.why;
+
+  // A backup from before own.meta, and a commit after it under the next number.
+  dannan::test::TempDir saved;
+  back_up(a, saved.path() / "state");
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(saved.path() / "state"))
+    if (entry.path().filename() == "own.meta") std::filesystem::remove(entry.path());
+  ASSERT_TRUE(cluster.converged());
+  const auto lost = put(a, "lost");
+  ASSERT_TRUE(lost.finished && lost.outcome) << lost.why;
+  ASSERT_EQ(replica_on(b).committed().hash, lost.outcome->record.hash);
+  ASSERT_TRUE(replica_on(b).compact_history_if_safe(1, 1));
+
+  // Until it has written, a is told nothing of b's head, whichever way it would come.
+  const auto& n = a.options().exchange.numbers;
+  const auto refuses = [](std::vector<dannan::net::MessageType> types) {
+    return [types = std::move(types)](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                      const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (std::ranges::find(types, type) == types.end()) return std::nullopt;
+      return dannan::net::Handled::failed(503, "held_back", "held back by the test");
+    };
+  };
+  b.interpose(refuses({n.get_heads, n.get_identity, n.get_committed, n.get_current}));
+  a.interpose(refuses({n.notice, n.has_history_entry, n.put_history_entry, n.put_commit, n.accept_commit}));
+  restore(a, saved.path() / "state");
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_EQ(replica_on(a).own_files().opened(), Opened::cannot_tell) << "a sees the copy; the case proves nothing";
+
+  const auto again = put(a, "again");
+  EXPECT_FALSE(again.finished) << "answered as held by a node that let it go";
+  EXPECT_EQ(replica_on(b).committed().hash, lost.outcome->record.hash);
+  EXPECT_TRUE(replica_on(a).own_files().marks().empty()) << "a had heard of b's head; the case proves nothing";
+
+  b.interpose({});
+  a.interpose({});
+  const auto read = a.api().heads().read(id, dagda::HeadRead::converged, 10s);
+  ASSERT_TRUE(read.finished) << read.why;
+  const auto after = put(a, "after");
+  ASSERT_TRUE(after.finished && after.outcome) << after.why;
+  EXPECT_TRUE(replica_on(b).history_contains(after.outcome->record.hash));
+  EXPECT_TRUE(replica_on(a).history_is_ancestor(lost.outcome->record.hash, after.outcome->record.hash)) << "what was acknowledged before stands";
+}
+
 }  // namespace
 }  // namespace dagda::heads
