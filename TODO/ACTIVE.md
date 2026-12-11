@@ -29,13 +29,15 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
    would pass as nothing run: made a failure in the script after 0.8.5); four cases owe no red run, since 0.8.4 lacks what they call (the three `HeadsReplica` ones and
    `TheRegisterSpacesWithholdEveryNodeEverKnown`); the first pair of wider repair runs and D's first two tries are void, and why; D does not cover a roll with heads on.
    Also: C tried 0.7.1, not 0.7.0, which the live forge runs. The coordinator read the list whole; nothing comes out.
-   **Owed before the tag (the coordinator):** (a) the rekey stopping at a read error: `LedgerSealedJournal.AFailedReadRefusesARekeyAndLeavesTheFile`, one of the 7 that failed
-   on 0.8.4's code; tell it. (b) **A crash while a space takes its own author: no test shows claims and objects kept.** `HeadsReplica.ACrashBeforeTheNewAuthorIsRecorded...`
+   **Owed before the tag (the coordinator):** the rekey at a read error is settled (accepted). **A crash while a space takes its own author: no test shows claims and objects kept.** `HeadsReplica.ACrashBeforeTheNewAuthorIsRecorded...`
    covers the author record only. **Written, not run yet:** `NodeMaintenance/ACrashWhileSpacesLeaveTheNodesId.LosesNoClaimAndNoObject`, three forms (both spaces cut, the
    tree space only, the register space only), on `feature/author-crash` (local, `build/wt-crash`). It puts the state a crash leaves on the disk back (the old record, half
-   a new one beside it); it cuts no power. Queued on venus (`build/crash-run.sh`, claim `collect`, results in `/root/collect/crash/`): green on the release's code, then
-   red with the node ids not withheld (`crash-red-a`) and with authors listed elsewhere not withheld either (`crash-red-b`). Green, the tag stands on the gate; red on
-   the real code, no tag. Both answers went to the coordinator and were accepted.
+   a new one beside it); it cuts no power. **Run on venus (04:22Z):** green on the release's code (6aa40384, 3 of 3). With the node ids not withheld (`crash-red-a`) it stayed
+   **green**: the tree space, being open, lists the node's id, and `listed_elsewhere` (register_reachability.cpp:255-256) covers it. With that out too (`crash-red-b`) 3 of 3
+   failed at the claims and the objects. So line 257 alone is needed only while the tree space is not open when the collector runs. **A fourth form does that**
+   (`BothAndTheTreeOpenedLate`, the tip of `feature/author-crash`; red branches now 1081f23c and 020e1821). Queued on venus behind the restored-node runs
+   (`build/late-run.sh`, results `/root/collect/late/`, claim `collect`), with `TheRegisterSpacesWithholdEveryNodeEverKnown`. Expected: green; red-a fails in the fourth form
+   and that case; red-b in all. Red on the real code: no tag. Then tell the coordinator, the first red-a's green included.
    **The tag's conditions (the coordinator):** the gate whole on a3921e37; the crash case green; both red runs failing at the claims or the objects, not earlier. The crash
    case goes into the tagged tree: a tag later than the gate's commit may differ in tests, notes and LLMS.yaml only, and it gets the list of files. The gate record says
    that no process was killed and no power cut, that 494e3d1b never had a release build, so this gate is the first to prove the collector's and the shared author's mends
@@ -44,7 +46,7 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
    (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
    At staging the coordinator wants: the path, sha256s for both architectures, the gate's counts with the 3 and the 2, and whether the step by hand after a restore is
    still "not tried" in the notes as shipped. If its runs end before staging and change the text, change the notes only.
-3. **The restored-node runs** (venus, claim `collect`, `/root/collect/restored/`): below.
+3. **The restored-node runs** (venus, claim `collect`, `/root/collect/crash/`, running since 04:22Z): below.
 
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
 
