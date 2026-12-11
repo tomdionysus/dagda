@@ -37,11 +37,19 @@ difference. An older node refuses the name, so it counts as not answering for CO
    peer that has already swept it lacks it. Pushed again it stays there unclaimed until the peer's grace has run, and is swept
    again. Either claims count only where nothing that could name the object is registered, or the collector's marks are
    consulted first.
-   *By reading the contract (context.h, `Objects::remove` and `Claims`), to check in the code:* a node that has never published an inventory
-   removes nothing, neither by its collector nor by a delete, so there everything HELD is kept for good, claimed or not. The rule to
-   propose is then: without a provider here, everything held here counts; with one, what is named and no more, as now. It needs no
-   claims lookup (points 3 and 5 fall away) and the held trie is what the survey compares already. Open: a peer that does have a
-   provider sweeps what this node would push again, for ever; say what stops that (hosts register alike, or the peer's answer).
+   **What may remove an object, read in the code (release/0.8.5).** The collector's gates and an instant delete both need a complete inventory (`remove_here`, store/remove.cpp:76-85),
+   and repair drops a copy only where enough others hold it and none here claims it. `DistributedStore::erase_all` deletes without one, but `Context` does not offer it and no host
+   calls it (Macha does in one test). So there are three cases, not two:
+   - *No provider, no register space open:* there is no inventory, and nothing is ever removed. Everything held counts.
+   - *No provider, a register space open (0.8.1 on):* there is an inventory, and it names the registers' objects only. DATA goes only if it was claimed here and every claim is
+     released (`data_sweepable`, node.cpp, `ensure_collector_locked`); DATA never claimed here stays for good. So everything held counts except what was claimed and released.
+   - *A provider:* what is named, and no more, as now.
+   **What follows for the fix:**
+   - The holder decides and pushes. Only it knows whether its own claims on the object were released; a node that pulls what a peer holds would fetch what that peer is about to sweep.
+   - A copy has to bring its claims. In the second case a bare copy on the new node has no claim and no release, so that node never sweeps it: each repaired object would be
+     kept there for ever after its release. Whether the pushes of today carry claims is to be read next.
+   - A holder that was away while a claim was released still shows the claim, and may push to nodes that have swept the object. With the claim carried, they release and sweep it again.
+     Without it, it stays on them for good. One case for it.
 2. **Who pushes.** Every holder sees the same peer lacking the object. Today's order of owners must hold for claimed objects too.
 3. **The claim travels with the copy, or not.** A pushed object nothing names and nobody claims at the receiver is never swept while
    that node has no provider, and is swept after its grace once it has one. Repair claims nothing today.
