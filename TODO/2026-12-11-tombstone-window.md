@@ -9,30 +9,42 @@ coordinator before anything is built. Its four conditions are at the end.
 other side removed the key and has since dropped the tombstone (`RegisterMutation::apply`, 629-650: past the window, at the next write to its leaf). The merge is handed
 the two heads' common base and does not look at it (488).
 
-## The rule that answers it without a clock
+## Why the common base does not answer it
 
-**A key on one side only goes, if the base holds it at the very same version.** The side that lacks it descends from the base, so it held that version and dropped it: by a
-tombstone since swept, or by expiry. A key the base does not hold at that version is a write the other side never saw, and stays. So:
+The obvious rule: a key on one side only goes if the base holds it at the very same version, since the side that lacks it then held it and dropped it. It needs no clock. Read, and
+not recommended:
 
-- nothing the old node wrote and its peers never saw is deleted, however old;
-- no wall clock is read, so a wrong one changes nothing here (it still decides when a tombstone is swept: a clock a month ahead sweeps at once, and the rule covers that too);
-- nodes that are all equally old have the same head or a base at hand, and start as now;
-- a quiet space where two nodes write at once after two months raises no alarm, as a rule by age would.
+- **The base's tree is not kept.** The collector keeps what the usable heads name (`RegisterReachability::inventory`, 97-141; `release`, 173-207) and nothing that only history
+  names. A leaf of the base that both sides have since rewritten may be gone, in just the long absence that matters.
+- **History is cut on each node by itself**, so one reconciler holds the base and another not, and they make different merges of one pair. The contract allows it only to a merge
+  that settles when it folds its own siblings (heads/space.h:108-117); here the sibling that kept the key would bring it back.
 
-## Where it does not answer
+## What does: each register names the commit that wrote it
 
-The base comes from `history_common_ancestor` and is used only if it can be made into a state (heads/exchange.cpp:1101-1112). It is missing when history was cut behind it, or
-its tree's nodes are gone. To settle by reading and a case each:
+Store in each register the author and number of its writing commit. Then, for a key on one side only:
 
-1. Whether the collector keeps the nodes of a tree that only history names. If not, the base is there in name and cannot be read, in just the case that matters.
-2. Two nodes of which one has the base and one has not make two different merges of one pair. They meet again as two heads, and which parent is then the base decides. No write
-   is lost; a removed key can still come back.
-3. Without a base: refuse or go on as now? Set aside rather than refuse: the space goes on with its peers' head, the old head is kept whole, and the operator is told the space,
-   its age and what to do. But a pair without a base is common after ordinary truncation, so it needs a sign that a tombstone can have been swept since the fork: the other
-   side's writes since then span more than the window. To be worked out, with what it costs.
+- the other side's clock covers that number: it was seen there and removed. It goes;
+- it does not: the other side never saw the write. It stays.
 
-**The whole cure** is the author and number of the writing commit in each register: a key missing on a side whose clock covers that number was seen there and removed. It needs
-no base and no window, every node answers alike, and it changes the stored form, so it belongs with the one change of stored form after DurableStore. To weigh there.
+It is a function of the two heads alone, so every reconciler makes the same merge. It reads no wall clock and no base. No commit of the old node that its peers never saw is
+lost, and a sweep is safe whenever it happens. It also needs the clocks to be true, so **the restored node's guard comes first**: a number used twice would read as seen.
+
+It changes the stored form. Registers written before it carry no number and are merged as today. **Recommendation: it goes into the one change of stored form after DurableStore,
+with the lease records, the head clock and the author rule, and not into 0.8.6.**
+
+## What 0.8.6 can do: tell, not mend
+
+A pair of heads can be recognised in part without a local clock: each head carries its highest stamp, and a hybrid stamp holds wall time. If the two lie more than the window
+apart, the older head may hold keys whose tombstones are swept. Log it once with the space, the two ages and what to do, and show it in the status; merge as now.
+
+- It does not see an old node that writes before it meets a peer: its highest stamp is then new. For that, the same test when a space is opened: the stored head's stamp against
+  the clock, said before the host's first write. This one does read the wall clock, and a quiet space would raise it for nothing, so it is a notice and never a refusal.
+- An old node with no commits of its own that peers lack makes no merge at all: its head is an ancestor and gives way.
+
+Refusing or setting the head aside is not advised: it keeps back true writes in every quiet space, to prevent a key that the notice lets the operator find.
+
+Tests first, for the cure: a key removed and swept on one side while the other was away does not come back; the same with a write of the old side to another key of the same
+leaf; a key the old side wrote and nobody saw stays; two reconcilers, one with history cut, make the same commit; a register of the old form beside one of the new.
 
 ## Leases: read, no fault today
 
@@ -41,8 +53,10 @@ no base and no window, every node answers alike, and it changes the stored form,
 table's limit is the known fault, mended with the lease records after DurableStore.) **A condition on that change:** once a name can be taken out, its next taker must not
 start at an epoch given out before, and an old node must not bring the name back.
 
-## The coordinator's conditions
+## The coordinator's conditions, answered
 
-1. A node restored under its old id may count its clock on from an old value: show whether it can happen, also in today's merge, with a test. By reading, the stamp is
-   `max(now, highest in the parent + 1)`, so it can only lag if the wall clock does. 2. What a node with a wrong clock does. 3. Nothing of its own commits is deleted and the
-   operator is told which space, how old and what to do. 4. Nodes all equally old start normally.
+1. *A restored node counting its clock on from an old value:* a stamp is `max(now, highest in the parent + 1)`, so it lags only if the wall clock does; then its write loses to a
+   newer one of the same key, today as well. A test to write. The cure does not read stamps for a missing key.
+2. *A wrong clock:* decides when a tombstone is swept. A clock a month ahead sweeps at once; with the cure that does no harm, today it opens the window wide.
+3. *Nothing of its own commits deleted, the operator told:* the cure deletes none; the notice names the space, the ages and what to do.
+4. *All nodes equally old:* one head, or two with near stamps: they start as now.
