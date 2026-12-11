@@ -22,16 +22,18 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
    4. A failed sync: a red test through a file port or the seam there is. Plain code, no abstraction beyond what the test needs.
    5. After a cut no nonce is used again under the same key: one line from the code saying why.
    6. Once by hand on a claimed Pi, on a small real file system that is full (ENOSPC): fill, fail, make room, claim, restart, the claim is there.
-   - **State:** e407baad on the branch: both halves, the counts' fix, and the tests for a failed sync, a cut that fails for a while, a batch cut short, a failed reset, a file made shorter outside, debts cut short, history read here
-     after a failed write. The red run (`full-red`, the mend taken out, scratch, `build/wt-full-red`) and then the green (all ledger, heads, lease and maintenance suites) run on saturn by `build/full-run.sh`, logs in
-     `/root/collect/full-red/` and `full-green/`. Then the ENOSPC run by hand. `migrate/manifest.cpp`'s appends do not have the fault: a failed write ends the pass and a resume cuts back to the last checkpoint.
+   - **State:** c26b339b on the branch: both halves, the counts' fix, the counts' check at open and the begin and end lines, each with tests. **Red run 1** (`full-red` aa5acb58, the mend taken out; saturn, Clang Release, 12:20Z):
+     14 of 14 full-disk tests failed, each for its reason, 37 others passed. **Red run 2** (`counts-red` a380ee47, scratch, the check and the lines taken out), then the **green** of c26b339b over every ledger, heads, lease, maintenance and
+     migration suite, run on saturn by `build/full-run.sh`, logs `/root/collect/full-red2/` and `full-green/`. Then the ENOSPC run by hand. `migrate/manifest.cpp`'s appends do not have the fault: a failed write ends the pass and a resume
+     cuts back to the last checkpoint.
    - **The reference counts (`ledger/reference_counts.cpp`), by reading:** an ordinary crash cannot leave them too low: the state file is marked dirty before the tries change and clean after. **A full disk can**, in two ways: (1) a part
      left in a trie's journal, cut at the next open with what follows it while the state says clean (the mend stops new ones; one left by an older version still does it); (2) in process: a `change` or `reset` that fails part way keeps
      the old root, so the next census applies the same difference twice, and an object still named reaches no references. The mend for (2) is on this branch (`_root.reset()`), and its
      test must show an object still named staying, not only the count. Told to the coordinator.
-   - **The counts' check at open (the coordinator's addition to 0.8.5):** a trie's journal that has to be cut while `state` says clean is case (1). The mark is made durable BEFORE the cut, since the other order hides the case when a
-     crash falls between them; one warning; no root, so the next census walks; nothing is let go before it. Red test first (a part planted in the journal, a later change behind it), and one that stops between the mark and the cut.
-   - **A journal says once when its writes begin to fail and once when they are good again** (the coordinator: 0.8.5 if a line or two, else 0.8.6).
+   - **The counts' check at open, as built:** `SealedJournal::replay` calls `before_cut` just ahead of its truncation; the counts' tries hand it `distrust_clean_state`, which, where `state` says clean, warns once, REMOVES the state file
+     and syncs its directory. Removed and not rewritten as dirty: an unlink works on a full disk, and a missing state already means "walk". So the mark is durable before the cut, and a crash between them costs one census. No root is
+     left, so the next census counts from the start. Tested with a part planted under a clean state, and with a stop between the mark and the cut.
+   - **Begin and end lines, in 0.8.5:** every `SealedJournal` and the replica's `history.log` say once `takes no writes: <why>` and once `takes writes again`.
    - **Claims logs of live nodes, answered (by reading 0.7.0):** a checkpoint makes a new `claims.log`, so its birth time (`stat -c %w`) is the last complete checkpoint; born after the disk had room again, a stop is safe. A running node
      mends a damaged log itself at its next checkpoint (8192 claims or releases, 4 MiB, or a quiet maintenance turn at 4096 frames); stopping it before that is what loses claims. Goes into 0.8.5's notes, as read until a test shows it.
      Site B has the coordinator's go; the node with the gap is stopped only after it and I have seen the births, the two reference count journals' included. The manifest pass over a copied state is kept for a node that can prove nothing.
