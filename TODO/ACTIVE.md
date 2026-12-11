@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 12:14Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 12:37Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -36,7 +36,8 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
    - **Begin and end lines, in 0.8.5:** every `SealedJournal` and the replica's `history.log` say once `takes no writes: <why>` and once `takes writes again`.
    - **Claims logs of live nodes, answered (by reading 0.7.0):** a checkpoint makes a new `claims.log`, so its birth time (`stat -c %w`) is the last complete checkpoint; born after the disk had room again, a stop is safe. A running node
      mends a damaged log itself at its next checkpoint (8192 claims or releases, 4 MiB, or a quiet maintenance turn at 4096 frames); stopping it before that is what loses claims. Goes into 0.8.5's notes, as read until a test shows it.
-     Site B has the coordinator's go; the node with the gap is stopped only after it and I have seen the births, the two reference count journals' included. The manifest pass over a copied state is kept for a node that can prove nothing.
+     The manifest pass over a copied state is kept for a node that can prove nothing. **Ilmarinen's nodes, answered 12:31Z:** site B is restarted and well; at site C the log was emptied after the gap, so nothing speaks against
+     its stop unless its log shows a failed write since; A needs only `claims.log`'s birth. Their two reference count journals do not exist, which is normal: only a `ReferenceCensus` run by a host's provider writes them.
    - Seen for 0.8.6: `NodePack::compact` leaves no journal open if its rename or directory sync fails; `OwedCopies::compact` goes on after a failed directory sync. Say with them whether either can lose a node or a debt that was acknowledged.
    - **Gate on the merged commit:** check, release suite, sanitizers over collector, heads, ledger, lease and register suites, then clang, docs and TSan once; and the crash case in its four forms again. The repair runs stand.
    - **Notes:** a mend, not a known fault: what could be lost, in which versions, that 0.8.5 stops it, and that a part an older version left is still cut with what follows it at the first open on 0.8.5 (0.8.6 gives it back). Upgrade
@@ -56,15 +57,18 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
      **Started** (`feature/restore-guard`, local, `build/wt-guard`, on 6d13f0a6 with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
-     link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. **Next in C: the
-     peer's answer**, the test first. `Replica::accept_commit` and `Space::accept` get a third out parameter (dropped by the clocks alone) and only the frame's handler (`heads/spaces.cpp:397`) turns it into a no;
-     their bool stays as it is, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. The test's pattern is
-     `HeadsMessages.ARefusedScopeStoresNothingAndSaysWhy` (an accept frame sent straight at the peer), with a yes where history is whole. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
+     link above the sought head is cut, and `accepted_head_is_ancestor_locked` answers no, by history or by clock. **The peer's answer is written too** (866f5365, WIP, its test before it,
+     `HeadsMessages.AHeadBehindByItsClockAloneIsNotAnsweredAsHeld`; not run): `Replica::accept_commit` and `Space::accept` say when a head was dropped by the clocks alone, and only the frame's handler turns that into a no. Their bool
+     stays, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. **Next in C:** the whole case, a majority space with a restored
+     node and peers whose history is cut. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
      a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
    - **Repair of what nothing names** (`2026-12-11-repair-unnamed.md`): the filter at the push, claims sent after the copy, CONTROL with one sender and the message bound. A copy left unclaimed when the holder stops between the two is
      accepted and documented; no wire change. The claim walk charges what came, not an extent. The returning-holder case is seen to fail once with the claims left off.
+
+   - **One test more** (Ilmarinen's question, answered by reading 12:34Z): three nodes in a row, the ends never connected; a commit at one end reaches the other though the push between the ends times out. The middle node carries it: its
+     round to a direct peer is incomplete until that peer has the head, and is retried.
 
 4. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
    `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
