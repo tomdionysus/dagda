@@ -93,7 +93,7 @@ TEST(LedgerRetention, AClaimMadeAfterTheDiskWasFullOutlivesARestart) {
     auto retention = open_store(t.path());
     retention.retain(data, id(1), {origin, 1});
     {
-      const test::FullAt full(t.path() / "claims.log", 10);
+      const test::FullAt full(t.path() / "retention" / "claims.log", 10);
       EXPECT_THROW(retention.retain(data, id(2), {origin, 2}), std::runtime_error);
     }
     retention.retain(data, id(3), {origin, 3});
