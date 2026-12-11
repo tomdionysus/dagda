@@ -111,18 +111,16 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
 - arm64 packages: `/root/deb084/run.sh` on jupiter (`steps.log`, `deb.log`, `out/`). Then check the log, lintian, `release.sh -n`, stage in
   tomcully-apt/incoming/dagda/0.8.4/ with sha256s, ask the maintainer, send the coordinator the sha256s with `build/answers-after-083.md` (its point 2
   on differing extents is superseded by `feature/extent-sizes`), word to Ilmarinen.
-- amd64 packages: the `deb` workflow, started by hand for 0.8.4. Hosted CI on main and develop: report both runs to the coordinator.
+- amd64 packages: staged with the sha256s sent (2026-12-11, run 48677561229). Hosted CI on main and develop: report both runs to the coordinator.
 - The LLMS.yaml session gets main's commit and its three answers.
 - **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
-  **Open: the new 16 MiB, 3 MiB/s case FAILS on the fix: 8 copies of 9 after 160 s of repair's time (5 s of real time; the small-extent case passes).
-  Cause not proved. First suspect, the case itself (2026-12-11): it set only `repair.extent_size`, which `node.cpp:507` overwrites with
-  `store.extent_size` (1 MiB here), so its 16 MiB objects were 16 times the node's extent. Two runs on jupiter, `/root/gate-084/credit-diag` (as it
-  failed, with each pass, gate, counter and decision in the failure message, 31c3caab) and `credit-diag-extent` (local branch, the stores' extent put
-  right), then 0.8.4's packages. The coordinator waits for: how many nodes lacked the last object, stuck or slow, the four counters, how busy the link
-  was; and whether objects acknowledged at `write_copies` 2 lack one live node or two after the writer dies with its disk and is replaced. It decides
-  with those whether Ilmarinen 0.1.1 waits for 0.8.5. The old code's run stopped at 6 of 9 in both sizes.
+  **The 8 of 9 was the case's fault (2026-12-11):** it left `store.extent_size` at 1 MiB, and a store refuses a pushed object past its extent: 26
+  pushes to one node, none landed (`/root/gate-084/credit-diag`). With the stores' extent right the fix reaches 9 of 9 (`credit-diag-extent`). Folded
+  into the branch (c4193c24) and told to the coordinator. The old code's 6 of 9 at 16 MiB had the same wrong extent: rerunning as
+  `credit-red-extent`, jupiter; its 1 MiB case stands. A cluster of nodes with different extents does this on real nodes: `feature/extent-sizes`.
+  Running on jupiter, in order: the arm64 packages, `credit-retry-red`, `credit-retry-green` (every repair test), `credit-red-extent`.
   Read, not traced: pushes and pulls share one queue, a push past the bank stops the whole step, pulls included, and the survey is not asked again when
   a peer pulls the object itself, so the holder keeps a stale list until an inventory or membership change, or a restart. Told the coordinator
   (2026-12-11), with: 8 of 9 is one lacking node, so "never sticks at one extent" is not to be relied on until the runs are read.
@@ -130,8 +128,7 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   peer promised to send, a deferred push, a failed pull), so `Repair` rested and no pass looked at them until an event or a new list. Live nodes run the
   same `pass()`. Fixed on `feature/repair-credit` (local): `RepairResult::retry_in`, and a resting repair wakes then. Test:
   `StoreRepair.ARetryLeftWaitingWakesRepairWithNoEvent`; it must be seen failing without the `repair.cpp` and `distributed_store.cpp` change.
-  Whether it is also the cause of 8 of 9 is for `credit-diag-extent`'s trace to say. In that test the retries run on the node's real clock and the
-  credit on the stepped one: give both `time` if the trace shows it matters, and say so.
+  Not the cause of 8 of 9.
 - **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on the 0.8.4 tag, local). Both faults need an object past the grace whose
   claim has not arrived. Written: the register spaces' stamp covers every usable head (a head this node cannot read makes the inventory incomplete),
   and both sweeps ask whether the inventory is superseded before each delete, the CONTROL one outside the owner's epoch, and end deferred.
