@@ -72,6 +72,10 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   restore may then go at every node); each of the three with and without the marker, on 0.8.5's code first; after the fifth form; it does not hold the tag, the notes do: until the
   third is run they say that acknowledged writes from before the restore can be lost too, on nodes never restored, and that a node is not started from a copy without the marker.
 
+**DONE, as the restated condition asks (venus, 04:54-04:55Z, Release):** green dac4d16a 5 of 5 (the four forms and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Red-a 1081f23c (only line 257
+out): the fourth form and that test fail, the first three forms pass. Red-b 020e1821 (255-257 out): all 5 fail. Every failure of the forms is at the DATA object or the DATA and CONTROL claims
+(`node_maintenance_test.cpp:688-693`), none at a step before. The first three forms prove lines 255-256, the fourth proves 257. No process was killed and no power cut.
+
 **Order on venus (claim `collect`; `build/late-run.sh`, results `/root/collect/late/steps.log`, `done`, then `all-done`):** the crash case's four forms green (dac4d16a), red-a (1081f23c),
 red-b (020e1821), then the restored-node cases on 0.7.0 and 0.8.2. The coordinator's condition: all four green on the release's code; with line 257 out the fourth fails at the claims or
 objects and the first three pass; with both out the first three fail, and (said before the run) the fourth fails too, at claims and objects, since nothing then withholds the node's id.
