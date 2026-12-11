@@ -158,6 +158,11 @@ class Replica {
   // A commit carrying this dot was accepted here. Memory only until the next
   // reservation (R9).
   void note_author_accepted(const Dot& dot) DANNAN_EXCLUDES(_mutex);
+  // Where this node still authors under its own id, as every space with no author record did
+  // up to 0.5.0, it takes an author of its own, the node id kept among the past ones; true when
+  // it did. That id is every such space's, so no clock can tell their claims apart. Called
+  // before the first mutation; a record that is not the node's, or none, is left unread.
+  bool leave_node_author(const NodeId& node) DANNAN_EXCLUDES(_mutex);
   // This node's author ids, the current one first.
   std::vector<NodeId> author_ids(const NodeId& node, const HeadClock& head_clock) DANNAN_EXCLUDES(_mutex);
 

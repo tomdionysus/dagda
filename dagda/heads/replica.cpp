@@ -440,6 +440,24 @@ Dot Replica::reserve_mutation_dot(const NodeId& node, const HeadClock& head_cloc
   return {_author.id, _author.reserved};
 }
 
+bool Replica::leave_node_author(const NodeId& node) {
+  Lock lock(_mutex);
+  if (_author_loaded || !std::filesystem::exists(_author_path)) return false;
+  try {
+    load_author_locked(node, {});
+  } catch (const std::exception&) {
+    // The first mutation reports it, and the heads are read meanwhile.
+    return false;
+  }
+  if (_author.id != node) {
+    _author_loaded = false;
+    return false;
+  }
+  rotate_author_locked("it was the node's own id, which its other spaces wrote under too");
+  persist_author_locked();
+  return true;
+}
+
 void Replica::note_author_accepted(const Dot& dot) {
   Lock lock(_mutex);
   if (_author_loaded && dot.author == _author.id) _author.accepted = std::max(_author.accepted, dot.sequence);
