@@ -206,6 +206,14 @@ test::Interpose hold_ids(MessageType type, std::set<ObjectId> ids, dannan::test:
   };
 }
 
+// Holds every copy of one of `ids` sent to this node at `gate`.
+test::Interpose hold_copies(std::set<ObjectId> ids, dannan::test::Gate& gate) {
+  return [ids = std::move(ids), &gate](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message& request) -> std::optional<Handled> {
+    if (seen == message::put_object && ids.contains(message::decode_object_view(request.payload).id)) gate.enter_and_wait();
+    return std::nullopt;
+  };
+}
+
 // A node whose repair has a window of one extent: the credit's burst is the larger of
 // an extent and five seconds of the link, and the link is taken at 100 KiB/s until one
 // is measured. Its credit and share run on `time`, and its credit earns the whole rate.
@@ -748,10 +756,10 @@ INSTANTIATE_TEST_SUITE_P(StoreRepair, NodesEachBehindACopyPastTheBank,
                          testing::Values(SlowCluster{"SmallExtents", extent, SlowLink::rate}, SlowCluster{"BetweenSites", 16 * extent, 3 * extent}),
                          [](const auto& tested) { return std::string(tested.param.name); });
 
-// A write answered with one copy on disk leaves the rest to prompt replication. Repair that
-// surveys in between takes the object as lacked by every other owner, at a cost past what its
-// credit can bank; once prompt replication has delivered the copies, it goes on to what is
-// queued behind. No copy is lost here: a large push over a slow line is enough.
+// A write answered with one copy on disk leaves the second to prompt replication and the third
+// to the owed copies' retry. Repair that surveys in between takes the object as lacked by every
+// other owner, at a cost past what its credit can bank; once both copies have been delivered, it
+// goes on to what is queued behind. No copy is lost here: a large push over a slow line is enough.
 TEST(StoreRepair, WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue) {
   constexpr uint64_t rate = 100 * 1024;
   dannan::test::SteppedTime time;
@@ -760,6 +768,7 @@ TEST(StoreRepair, WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue
   auto slow = windowed(time);
   slow.store.replication = 3;
   slow.repair.max_bandwidth = rate;
+  slow.store.owed_retry = 1s;
   auto& writer = cluster.add("writer", slow);
   auto& one = cluster.add("one", options(3));
   auto& two = cluster.add("two", options(3));
@@ -776,7 +785,7 @@ TEST(StoreRepair, WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue
   ASSERT_TRUE(writer.data().put(behind, behind_bytes));
   ASSERT_TRUE(one.data().put(behind, behind_bytes));
 
-  for (auto* node : {&one, &two}) node->interpose(hold_ids(message::put_object, {written}, gate));
+  for (auto* node : {&one, &two}) node->interpose(hold_copies({written}, gate));
   WriteOptions write;
   write.ack_level = Durability::persisted;
   EXPECT_TRUE(writer.store().write(written, bytes, write).met);
