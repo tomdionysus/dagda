@@ -267,6 +267,8 @@ TEST(LeaseHeads, AnUnconfirmedClaimThatIsLostIsForgotten) {
     return joined.get();
   };
   // Both nodes hold the lease space before b starts refusing.
+  (void)a.api().leases().read("test", "work");
+  (void)b.api().leases().read("test", "work");
   ASSERT_TRUE(test::wait_until(
       [&] { return a.api().heads().current(a.api().heads().id_of("lease")).view && b.api().heads().current(b.api().heads().id_of("lease")).view; }));
 
