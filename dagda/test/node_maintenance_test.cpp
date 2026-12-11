@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -640,6 +642,104 @@ TEST(NodeMaintenance, WithAnOwnerBehindARegisterSpaceReleasesNothingATreeSpaceCl
 TEST(NodeMaintenance, WithAnOwnerBehindARegisterSpaceReleasesNothingATreeSpaceClaimedUnderTheSameAuthor) {
   what_a_tree_space_claimed_stays(Authors::shared, Owner::behind);
 }
+
+// Which spaces' new author a crash kept off the disk, the node having opened both.
+enum class Cut { both, tree, registers };
+
+class ACrashWhileSpacesLeaveTheNodesId : public testing::TestWithParam<Cut> {};
+
+// The upgrade's first open, cut by a crash before a space's author record is replaced: what else
+// that open wrote stands, the old record is whole, and half a new one lies beside it. The next open
+// finishes the change. Every claim is there at that open, and the collector takes nothing named.
+TEST_P(ACrashWhileSpacesLeaveTheNodesId, LosesNoClaimAndNoObject) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  auto tree = open_tree(a, "test/own-state");
+  auto registers = open_registers(a, "test/directory");
+  for (const auto& space : {tree, registers}) author_as_0_5_0(a, a.node_local_key(), space, a.dagda_node().spaces()->find(space)->spec().magics.author);
+
+  const auto piece = orphan(a, 80);
+  const auto held = orphan(a, 81);
+  const auto claimed = commit_piece(a, tree, "pack", piece);
+  ASSERT_TRUE(commit_refs(a, registers, "held", {held}));
+  heads::Dot last;
+  for (int n = 0; n < 8; ++n) last = commit_refs(a, registers, "k", {});
+  ASSERT_EQ(claimed.author, a.id());
+  ASSERT_EQ(last.author, a.id());
+  ASSERT_GE(last.sequence, claimed.sequence) << "the register space's clock does not reach the claim, so nothing is tested";
+
+  std::vector<store::ObjectId> nodes;
+  {
+    auto* space = a.dagda_node().spaces()->find(tree);
+    ASSERT_NE(space, nullptr);
+    const auto view = space->current();
+    ASSERT_TRUE(view);
+    space->spec().tree->collect_nodes(*space->fields(*view).root, *space->reader(), nodes);
+  }
+  ASSERT_FALSE(nodes.empty());
+  const auto all_held = [&](const std::string& when) {
+    for (const auto& id : {piece, held}) {
+      EXPECT_TRUE(a.data().has(id)) << when;
+      EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, id)) << when;
+    }
+    for (const auto& node : nodes) {
+      EXPECT_TRUE(a.control().has(node)) << when;
+      EXPECT_TRUE(a.claims().retained(contract::RetentionClass::control, node)) << when;
+    }
+  };
+  const auto own_author = [&](const heads::SpaceId& space) { return a.dagda_node().spaces()->find(space)->replica().author_ids(a.id(), {}).front(); };
+
+  a.stop();
+  std::vector<std::filesystem::path> cut;
+  if (GetParam() != Cut::registers) cut.push_back(heads::space_directory(a.state(), tree) / "author.meta");
+  if (GetParam() != Cut::tree) cut.push_back(heads::space_directory(a.state(), registers) / "author.meta");
+  for (const auto& file : cut) std::filesystem::copy_file(file, file.string() + ".kept");
+  a.start();
+  tree = open_tree(a, "test/own-state");
+  registers = open_registers(a, "test/directory");
+  ASSERT_NE(own_author(tree), a.id());
+  ASSERT_NE(own_author(registers), a.id());
+  a.stop();
+  for (const auto& file : cut) {
+    std::filesystem::rename(file.string() + ".kept", file);
+    std::ofstream(file.string() + ".tmp.1.0") << "half a record";
+  }
+
+  a.start();
+  tree = open_tree(a, "test/own-state");
+  registers = open_registers(a, "test/directory");
+  all_held("at the next open");
+  EXPECT_NE(own_author(tree), a.id());
+  EXPECT_NE(own_author(registers), a.id());
+  EXPECT_NE(own_author(tree), own_author(registers));
+
+  // Written and let go of after the change, so collected: the collector did run.
+  const auto later = orphan(a, 82);
+  ASSERT_TRUE(commit_refs(a, registers, "k", {later}));
+  ASSERT_TRUE(commit_refs(a, registers, "k", {}));
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto report = a.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+  }
+  all_held("after two passes");
+  for (int pass = 0; pass < 3; ++pass) {
+    wall.advance(24h * 20);
+    (void)a.run_maintenance_once();
+  }
+  all_held("after sixty days");
+  EXPECT_FALSE(a.data().has(later));
+  a.stop();
+}
+
+INSTANTIATE_TEST_SUITE_P(NodeMaintenance, ACrashWhileSpacesLeaveTheNodesId, testing::Values(Cut::both, Cut::tree, Cut::registers),
+                         [](const testing::TestParamInfo<Cut>& cut) {
+                           return std::string(cut.param == Cut::both ? "Both" : cut.param == Cut::tree ? "TheTreeSpace" : "TheRegisterSpace");
+                         });
 
 // Two register spaces on one node, the second far past the first in number. What the first holds
 // stays, and so does the claim of a commit of its own still in flight, whoever wrote both.
