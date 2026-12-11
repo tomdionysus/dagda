@@ -70,6 +70,9 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
     the same when the node's commits are written again under the new author.
   - Red test written, syntax checked, not run: `feature/restored-node` (local, `build/wt-restored`), three `HeadsReconcile.ARestoredNode*` cases
     (3 commits against 1 must fail; 1 against 1 and the `author-chain-broken` step are expected to pass).
+    The same commit on `restored-070`, `restored-082` (syntax checked against their own headers) and `restored-050` (not checked: no Dannan 0.12 headers here), all in
+    `build/restored.bundle`; worktrees `build/wt-r070`, `wt-r082`, `wt-r050`. `heads/sealed_file.h`, which gives a space's directory, is the same file from 0.5.0 to 0.8.4.
+    Next: a claim for 2 cores after venus's runs, then `--gtest_filter='HeadsReconcile.ARestoredNode*'` on 0.7.0.
   - **Prove the step by hand** on 0.7.0 first (Ilmarinen's way back), then 0.8.2 and 0.5.0, each with its own directory layout: an older copy restored, the loss
     seen without the file, none with it. After the 0.8.5 runs in hand; it holds neither the gate nor the tag. Until it passes 0.8.5's notes say "by reading, not
     tried". Then tell the coordinator, Ilmarinen (it waits for the 0.7.0 result; it has the steps that make the loss certain: peers down, 20 commits against 1) and Ath.
