@@ -165,7 +165,7 @@ the head (`Exchange::repair_round`) and reads the peer's head at its next round,
 - **Cases first:** no birth time and a peer's head past `reserved` gives a mark by peer and a new author before the next commit; a commit in flight then is not answered covered by the other's number; two commits at one number both
   survive; an own commit let go by the clocks is made again under the new author; the event reaches its executor; the mark outlives a restart.
 
-## D worked out (2026-12-11, 14:32Z, by reading; not yet written as code)
+## D worked out (2026-12-11, 14:32Z, by reading; written as 2fa4a158, not built or run)
 
 - **Where.** `HeadLeaseRecords::commit_join` (lease/head_records.cpp:89-146) calls `space.converged()` first, which answers this node's own head when no peer could be read (space.cpp:163-179), and goes on.
   For a claim (`proposed.holder` set) it asks instead for a view compared with a majority. A release is not held back: its faults have their own mend (the lease design note).
