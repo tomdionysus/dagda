@@ -166,6 +166,32 @@ TEST(HeadsClock, AnEntryOfALowerLastNumberDoesNotHideAHigherOne) {
   EXPECT_EQ(covered_of(joined, author_of(8), at_two.start, pieces), 0u);
 }
 
+// A start that has numbered nothing yet says nothing of its own, so only its chain tells what it
+// covers: two such starts drawn by copies of one store.
+TEST(HeadsClock, StartsThatNumberedNothingAreComparedByTheirChains) {
+  Pieces pieces;
+  const auto author = author_of(7);
+  const auto at_three = next(ClockEntry{}, 1, 3, pieces);
+  auto at_five = at_three;
+  at_five.sequence = 5;
+  const auto low = next(at_three, 2, 0, pieces);
+  const auto high = next(at_five, 3, 0, pieces);
+  EXPECT_TRUE(entry_within(low, high, pieces));
+  EXPECT_FALSE(entry_within(high, low, pieces)) << "the other's chain stops at three";
+  const auto stranger = next(next(ClockEntry{}, 4, 9, pieces), 5, 0, pieces);
+  EXPECT_FALSE(entry_within(high, stranger, pieces)) << "the other's start of that ordinal is another one";
+
+  const auto joined = join_clocks({{author, {low}}}, {{author, {high}}}, pieces);
+  EXPECT_EQ(joined, (StartClock{{author, {high}}}));
+
+  // Two that cover the same: one is kept, the same whichever side is first.
+  const auto twin = next(at_five, 6, 0, pieces);
+  const auto one = join_clocks({{author, {high}}}, {{author, {twin}}}, pieces);
+  EXPECT_EQ(one, join_clocks({{author, {twin}}}, {{author, {high}}}, pieces));
+  ASSERT_EQ(one.at(author).size(), 1u);
+  EXPECT_TRUE(clock_covers(one, {author, at_five.start, 5}, pieces));
+}
+
 TEST(HeadsClock, AChainGoesOnPastAPieceAndIsComparedAcrossThem) {
   Pieces pieces;
   // Ordinals 0 to 1023 fill the first piece, so start 1024 is the last to name it.

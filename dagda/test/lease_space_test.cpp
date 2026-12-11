@@ -251,6 +251,26 @@ TEST(LeaseSpace, AMarkAboveTheLeasesEpochBindsTheNextGrantAndTheRelease) {
   EXPECT_GE(Bench::epoch_floor(b), 9u);
 }
 
+// Two heads that each cover the other's claim and hold their own: no order of our own commits makes
+// them, and a node restored from a copy that uses its numbers again may. Neither claim stands, and
+// the next grant goes past both.
+TEST(LeaseSpace, ANameEachSideLetGoIsGrantedPastBoth) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  ASSERT_TRUE(bench.join(a, "work", {author(1), 5, 100}));
+  ASSERT_TRUE(bench.join(b, "work", {author(2), 7, 100}));
+  for (auto* node : {&a, &b}) {
+    auto head = LeaseSpace::head_of(node->state);
+    head.clock = {{author(1), 1}, {author(2), 1}};
+    Bench::set(*node, head);
+  }
+  bench.fold(a, b);
+  EXPECT_FALSE(Bench::read(a, "work"));
+  ASSERT_TRUE(bench.join(a, "work", {author(3), 1, 200}));
+  EXPECT_EQ(Bench::read(a, "work"), (Lease{author(3), 8, 200}));
+}
+
 // 4. The merge is a pure function: both reconcilers of a pair mint one commit, whatever base
 // either holds; joining a record with itself changes nothing.
 TEST(LeaseSpace, TheMergeIsAPureFunctionOfTheTwoHeads) {
