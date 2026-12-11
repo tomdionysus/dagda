@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 00:55Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 00:50Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -14,8 +14,8 @@ jupiter (`/root/deb084`). Then: `release.sh -n`, stage, sha256s to the coordinat
 1. 0.8.4's arm64 packages.
 2. **The test Ilmarinen 0.1.1 waits on**, to pass on 0.8.4's tag: a register space and a tree space on one node, no provider,
    nothing lost after collector passes; and the same with two spaces sharing one author, as stores made before 0.5.1 could.
-   If the shared author loses data, the fix goes in 0.8.5. It goes ahead of the old code's rerun at 16 MiB.
-   Also for 0.1.1: the comparison of 0.7.0 with 0.8.4 (below), and from Ilmarinen the version that first made its live stores.
+   By reading the shared author does lose data (last section), so the fix goes in 0.8.5. It goes ahead of the rerun at 16 MiB.
+   The comparison of 0.7.0 with 0.8.4 is done and sent. Waiting on Ilmarinen: the version that first made its live stores.
 3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check.
    Each test red on 0.8.4's code, then green. Collector runs are on venus (`/root/collect/out`), repair's on jupiter
    (`/root/gate-084/credit-*`). Then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes
@@ -629,10 +629,19 @@ So a node that lost objects and state together (Ilmarinen keeps both under one d
 **0.7.0 against 0.8.4, by reading, for Ilmarinen 0.1.1.** The claim walk, repair's step and the claim store are the same files. The
 survey differs only in how it calls its peers. The owed-copies journal gained CONTROL debts in 0.8.0, so a node returns to
 0.7.0 only with `control_owed_count` at 0. New for a host without a provider: since 0.8.1 the collector runs where a register
-space is open. With no provider it sweeps no CONTROL, and DATA only if claimed here and fully released. A claim is released when the
-register spaces' clock covers its dot, so what protects a tree space's claims is that each space has an author of its own;
-before 0.5.1 two spaces could share the node's id. Still to compare: the owed thread in `distributed_store.cpp`, and the collector's
-wiring in `node.cpp`.
+space is open. With no provider it sweeps no CONTROL, and DATA only if claimed here and fully released. The owed thread's DATA side is the
+same; CONTROL is better (what an offer or claim missed is owed and paid).
+
+**Fault in 0.8.1 on: two spaces sharing an author lose live data (by reading, 2026-12-11; no test yet).** The release clock is by
+author alone (`heads/register_reachability.cpp:173`), and a claim does not say which space made it. In 0.5.0, the first with register spaces,
+a new space wrote under the node's id, so a register space and a tree space of one node share an author, and an upgraded store
+keeps its author file (`heads/replica.cpp:366`). The register space's clock then releases the tree space's claims, on every node
+that holds them, and the DATA goes after the grace. Spaces first written by 0.5.1 or later are safe. Decided by the coordinator: the fix goes
+in 0.8.5 if the test shows the loss, whatever version the live stores began on. It asks every host which version made its stores.
+Test, in `node_maintenance_test.cpp` on a branch from the 0.8.4 tag: the register space and the tree space as 0.8.x makes them (must pass on
+0.8.4), and the same with both author files as 0.5.0 left them, under the node's id (expected to fail). Design of the fix open: an
+author that is a node's own id, or that any space other than the register spaces lists, must not be released by their clock alone. The
+case with a provider registered (`ledger/union_reachability.cpp:121`) has the same clock and is still to be read.
 
 **0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
 Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
