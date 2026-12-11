@@ -79,6 +79,26 @@ node holds it afterwards and whose `why` says how it decided:
 
 A `failed` acquisition whose deadline passed may still land. Reading the record tells you.
 
+### The record is compared with a majority before a claim is written
+
+From 0.8.6 a claim, by `acquire` or `take_over`, is written only once this node's record has been compared
+with the heads of a majority of the active nodes, itself counted. Before, a node just restored from an older
+copy, or just back from a cut, could claim at an epoch already given out. What this changes for a caller:
+
+- When too few answer, the outcome is `failed`, nothing has been written and no epoch is used up. `why`
+  gives the count and names each node left out with its reason:
+  `the lease's record was compared with 1 of 3 active nodes, and a claim needs 2; not <host> (<why>); not ...`
+- It is an ordinary passing failure. Try again later, with a pause, as for any commit that did not get its
+  majority. A node that is down leaves the active nodes after Dannan's `dead_after` (30 s by default), and
+  is then no longer counted.
+- The comparison ends as soon as a majority has answered, so a slow node beyond it costs nothing. A node
+  that is needed and does not answer costs up to 2.5 s, within the caller's deadline.
+- A commit made on another node meanwhile does not disturb it.
+- `held`, `held_elsewhere` and `waiting` write nothing and are still decided on this node's own record.
+  `read` and `standing` ask nobody, as before.
+
+The majority is of the active nodes, not of all members, so a node cut off alone can still claim (below).
+
 `rank` orders several candidate takers: a node the owner ranks `r` waits `r` times the rank step
 (`LeaseOptions::rank_step`, 30 s by default) from when it first found the lease free, so the
 preferred node goes first. Rank 0, the default, does not wait.

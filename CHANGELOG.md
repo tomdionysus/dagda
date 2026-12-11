@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.8.6 (not released)
+
+Contract version 9. It adds calls and changes none, so a host built against an earlier version is served as it was.
+
+Fixed:
+
+- **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
+  already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
+  copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
+  `docs/guide/restore.md` is needed only where the files cannot show it; the guide says where. **A host that keeps the
+  dot of a commit must take it from the attempt that succeeded:** an attempt that finds the restore is made again under
+  the new author, so `MutationContext::dot` can differ between two attempts of one mutation.
+- **A peer that lets a commit go on its clock alone no longer counts among its holders.** The commit then has no
+  majority and is answered so.
+- **A lease is claimed only on a record compared with a majority of the active nodes.** `acquire` and `take_over` can
+  now answer `failed`, with nothing written, where they claimed before. `docs/guide/leases.md` says when and what to do.
+
+New:
+
+- `Context::Heads::restored`, `watch_restored`, `unwatch_restored` and `clear_restored`, `Context::state_restored` and
+  `clear_state_restored`: whether this node was restored, in four answers that stay apart (`docs/guide/restore.md`).
+  Status keys `dagda.restored.marks`, `dagda.heads.<space>.restored_marks` and `.restore_peers_compared`.
+
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes

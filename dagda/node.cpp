@@ -1438,6 +1438,7 @@ void Node::stop_maintenance() {
 
 // Every figure is under "dagda.":
 //   context_version; domain, domain.name, domain.role;
+//   restored.marks (restores found of the state directory, not cleared);
 //   storage.used, storage.limit, storage.backends_online, storage.degraded,
 //   storage.barriers (the DATA pool); control.used, control.limit;
 //   data_store.loose_reaffirmation_fast_paths,
@@ -1475,7 +1476,7 @@ void Node::stop_maintenance() {
 //   write_replicas_required, observed_unix_ms; history_transfers,
 //   history_entries_submitted, history_peak_in_flight; announcements; convergence.events_received,
 //   .runs_scheduled, .runs_completed, .requested_epoch, .completed_epoch,
-//   .latest_generation, .scheduled;
+//   .latest_generation, .scheduled; restored_marks, restore_peers_compared (Heads::restored);
 //   gc.provider (an owner's), gc.register_spaces (open here), gc.grace_ms, gc.passes, gc.skipped
 //   (neither present), gc.failures (the provider could not answer),
 //   gc.inventories, gc.released_data, gc.released_control,
