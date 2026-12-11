@@ -20,7 +20,12 @@ Fixed:
   transfer pool. A push that cost more never started, and what was queued behind it on that node waited too. With 16 MiB
   extents and two owners lacking a copy, that takes a link under 6.4 MiB/s or a window under 32 MiB. The step that
   stopped there started no pull either, so nodes that all repair could hold one another short: three nodes, each holding
-  one object the others lacked, stopped at 6 copies of 9, in two tests on 0.8.4's code. Such a push now starts from a full bank and the rest is owed, so repair still keeps to the link's rate.
+  one object the others lacked, stopped at 6 copies of 9, in two tests on 0.8.4's code. Such a push now starts from a full
+  bank and the rest is owed, so repair still keeps to the link's rate.
+
+  **Who it reaches.** Repair sends peers only what its node's inventory names: what a registered
+  `ReachabilityProvider` names and, from 0.8.1, the DATA the open register spaces name. A node with neither sends
+  nothing by repair and cannot stall there; the first known fault below says what that leaves out.
 
   What follows is read in the code of 0.5.0, 0.7.0, 0.8.2 and 0.8.4, which are alike here; only the two runs above were
   made. A push of size S to the k owners lacking it is refused while `k x S > max(E, min(W, 5 s x speed))`, with E the
@@ -30,9 +35,10 @@ Fixed:
   the copies its durability asked for, and when repair surveys before the rest are delivered, it holds that push at the
   head of its queue, and everything behind it, after the copies have landed. So a large write over a slow line can stop
   a node's repair. The node looks again when the set of peers changes, a peer's used space shrinks, it loses an object
-  itself, or its inventory is rebuilt. Writes, the copies owed for them and reads do not use repair's credit and go on.
-  An older node in this state shows, under `dagda.`,
-  `repair.gate.last` as `credit` and `repair.gate.credit` rising, while `repair.copies_pushed`, `repair.copies_pulled`
+  itself, or its inventory is rebuilt. A commit rebuilds the inventory, so it can free such a node, but only where a
+  copy has landed since the last look; it is no remedy. Writes, the copies owed for them and reads do not use repair's
+  credit and go on. An older node in this state shows, under `dagda.`, `repair.gate.last` as `credit` and
+  `repair.gate.credit` rising, while `repair.copies_pushed`, `repair.copies_pulled`
   and `repair.bytes` stand still and `repair.last_credit_bytes` stays at the full bank.
 - **Repair no longer rests while a copy waits on a retry.** An object a peer could not settle at once (a copy promised
   and lost, a fetch that failed, a peer already fetching it) is tried again after a second, then at doubling delays. A
@@ -69,6 +75,10 @@ asked before each delete, so it must be cheap. The register spaces' own provider
 
 Known faults, not fixed here:
 
+- **Repair sends peers nothing that no inventory names.** On a host with no `ReachabilityProvider` registered that is
+  everything but the DATA its open register spaces name. Such an object has the copies its write made, the second copy
+  sent after it, the copies owed for it, retried every `owed_retry`, and whatever the host refills itself. A node still
+  fetches back an object it has claimed and lost. Planned for 0.8.6.
 - **Repair does not make lost CONTROL copies again.** Its survey covers DATA. A CONTROL object reaches a node when it is
   written, by the copies its writer owes, when the node reads it, or by its claim. A node whose disk was replaced can
   go on lacking a host's own CONTROL object that nothing there reads.
