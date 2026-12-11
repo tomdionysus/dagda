@@ -42,10 +42,12 @@ is one id per author. Cost: a peer's garbage waits after a restart only if no co
 here, and then until it writes again. An author gone for good with no commit left in history keeps what it claimed. About 90
 lines in `register_reachability.{h,cpp}` and a reader of the delta beside the register codec, plus tests.
 
-**One corner left, by reading:** a node whose identity was changed while its store stayed, if `author.meta` still opens then. It
-could go on under its OLD node id as author and write its NEW id as the writer: a false proof. `leave_node_author`
-(`heads/replica.cpp:443-459`) compares with the current id only and would not leave it. Rule 3 catches it while one register or
-delta of its earlier life is read here. To check: whether the node-local key survives an identity change.
+**One corner, by reading:** a node whose id was lost or changed while its custody stayed. The node-local key comes from custody's
+seal root, not from the id (`../dannan/dannan/identity/key_custody.cpp:264`), so `author.meta` still opens, the node goes on under its
+OLD id as author and writes its NEW id as the writer: a false proof. `leave_node_author` compares with the current id only.
+Proposed: it also leaves an author whose `past` list is empty, since every author made at random keeps the id it replaced there
+(`heads/replica.cpp:390-391`, `:410`). That closes it for a node on 0.8.5; for a peer still on an older version rule 3 covers it
+while one register or delta of its earlier life is read here. To check in 0.5.0: that `past` was empty there for the node's id.
 
 ## Read, and to settle
 
