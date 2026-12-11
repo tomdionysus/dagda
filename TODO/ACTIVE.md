@@ -94,7 +94,7 @@ error is taken for a torn tail, so whole frames after it are truncated for good;
 - 0.8.6: at a cut, a later frame that decrypts proves damage in the middle, so refuse. **To settle first, design to the coordinator before
   building:** after a power cut a later unsynced frame can be on the disk and an earlier one not; that is an ordinary crash and must open. Show
   where the journal syncs, and refuse only for damage before something that was synced.
-- Order: the retry run, the journal runs, this, the 0.5.0 store test (`build/probe/`, being extended), the wider repair case, the mixed cluster, the list of changes, the gate.
+- Order: the retry run, the journal runs, this, the 0.5.0 store test (`build/probe/probe.cpp`: case A written with the coordinator's four points, D a 0.5.0 node beside 0.8.5; the 0.8.5 side is the scratch branch `probe-085`, `build/wt-probe`, never merged; nothing run), the wider repair case, the mixed cluster, the list of changes, the gate.
 **Going back from 0.8.5 to 0.5.0, by reading:** with heads off 0.8.5 writes no claims frame and no ledger form that 0.5.0 does not know. No run shows it yet.
 **The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1): a first form is written,
 not compiled (`build/probe`); its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`. The coordinator
