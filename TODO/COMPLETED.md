@@ -3,6 +3,27 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-10: 0.8.4 gated and tagged
+
+Tag 0.8.4 at 54bdcb1f, main fast-forwarded to it, develop merged (31a9faf3), pushed to origin and the forge. Since the gated commit
+1d9ab558 only CHANGELOG.md, LLMS.yaml and docs/guide/objects.md changed. 0.8.3 (af7ad96) stays tagged and was never packaged: its deb build
+failed the heal test. The design, waits and runs: `TODO/2026-12-10-convergence-thread.md`.
+
+- **Two causes of the slow heal, proved.** Dannan's simulated transport dropped a call's no-progress watch (the fixture's
+  `WorldBoundTransport` keeps it; ours goes at Dannan 0.15.0). And ours: maintenance's availability survey waited up to 30 s for a cut
+  peer on the thread that converges the heads.
+- **The fix:** convergence on its own thread, a cut peer paid for once a round, a merge's claims owed to the replicator. Red on the old
+  sources and with each part taken out, green with all: 36 of 36 (jupiter, release). It needs a space founded during the split to show.
+- **Gate (accepted by the coordinator):** check; clang 1329 passed (saturn); release 1329 passed and TSan 1329 passed with no race
+  reports (jupiter); the 3 permission cases passed as nobody; docs passed (venus). Macha's fixtures used.
+- **Lir's heal test on 1d9ab558, 10 of 10:** heal to takeover 261 to 287 ms, against about 24 s before. Two simulated nodes; it does not
+  check for missing objects or a stop during a merge.
+- Rewritten as a change of specification, accepted: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and
+  `AStopInAMergeGoesThroughAndSetsNothingAside`.
+- Shipped with the collector's gap and the lease table's bound documented as known faults.
+
+Branch removed from both servers, merged whole: `feature/heal-retry` 54bdcb1f64f52eda1560d14a124fb1e72e432f4a.
+
 ## 2026-12-10: squash-merged branches removed from both servers
 
 The maintainer's "Delete after a check" (by the coordinator). Each was shown to be on develop: the squash commit has the
