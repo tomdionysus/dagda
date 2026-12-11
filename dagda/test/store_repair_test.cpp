@@ -1236,6 +1236,49 @@ TEST(StoreRepair, HeldClaimsCostRepairNoCredit) {
   EXPECT_EQ(s2.data().get(id), bytes);
 }
 
+// What a claim brings back costs its bytes, as a push does: a node that lacks many small claimed
+// objects is not held to one for each extent of credit.
+class SmallClaimedObjects : public testing::TestWithParam<contract::RetentionClass> {};
+
+TEST_P(SmallClaimedObjects, ComeBackForWhatTheyWeigh) {
+  constexpr size_t count = 64;
+  constexpr int seconds = 10;
+  const bool data = GetParam() == contract::RetentionClass::data;
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto metered = windowed(time);
+  metered.store.replication = 1;
+  metered.repair.idle_bandwidth_fraction = 1.0;
+  metered.repair.max_bandwidth = extent;
+  auto& holder = cluster.add("holder", options(1));
+  auto& node = cluster.add("node", metered);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const contract::RetentionDot claim{node.id(), 0xc0de};
+  std::vector<ObjectId> ids;
+  for (size_t i = 0; i < count; ++i) {
+    auto bytes = pattern(4 * 1024, 44);
+    bytes[0] = static_cast<uint8_t>(i);
+    const auto id = object_id(bytes);
+    ASSERT_TRUE(data ? holder.data().put(id, bytes) : holder.control().put(id, bytes));
+    node.claims().retain(GetParam(), id, claim);
+    ids.push_back(id);
+  }
+  const auto back = [&] { return std::count_if(ids.begin(), ids.end(), [&](const ObjectId& id) { return data ? node.data().has(id) : node.control().has(id); }); };
+  ASSERT_EQ(back(), 0);
+  node.context().events().notify(node.context().events().kind("storage"));
+
+  // Ten extents of credit, for a quarter of one in bytes.
+  for (int second = 0; second < seconds; ++second) {
+    time.advance(1s);
+    (void)node.run_maintenance_once();
+  }
+  EXPECT_EQ(back(), static_cast<std::ptrdiff_t>(count));
+}
+
+INSTANTIATE_TEST_SUITE_P(StoreRepair, SmallClaimedObjects, testing::Values(contract::RetentionClass::data, contract::RetentionClass::control),
+                         [](const auto& tested) { return std::string(tested.param == contract::RetentionClass::data ? "Data" : "Control"); });
+
 // test_storage_data_credit_reserves_viewer_headroom_and_control: with every
 // byte the lower classes may hold held by loaders, a loader's request waits,
 // a foreground request uses the reserve and is answered at once, a CONTROL
