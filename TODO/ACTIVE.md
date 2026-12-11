@@ -20,20 +20,21 @@ coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a
 **Runs done, red on 0.8.4's code and then green (2026-12-11):** the collector (venus: 5 failed as designed, then 58 of 58); the shared author (venus:
 3 failed, then 181 passed, 23 skipped); the owed journal (venus: 3 of 13 failed, then 13 of 13); the retry wake-up (jupiter: red, then 110 of 110).
 **A commit frees a stuck holder** (jupiter, 7f992b32, 0.8.4's repair): stuck at 6 of 9 copies after 307 s (and 160 s at 16 MiB), one commit, 9 of 9
-after 12 s (7 s). One commit was enough in both. To send to the coordinator, and then into the notes.
+after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
 
 **In progress:**
 1. **The wider repair case** (`StoreRepair.WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue`): its first runs count for nothing, the
    test was wrong, not the credit fix. Its hook read a put's payload with `decode_id`, which throws on what follows the id, so every copy to both
    peers was refused; and prompt replication brings only the second copy, the third comes from the owed copies' retry (30 s). Mended in
-   `wt-credit`, `wt-collect-red` (0.8.4's repair) and `wt-085` alike; to run red then green on jupiter (`/root/gate-084/credit-run-wider.sh`).
+   `wt-credit`, `wt-collect-red` (0.8.4's repair) and `wt-085` alike; runs red then green on venus (`/root/collect/wider2`), after the read errors.
    With the old hook the other 110 repair tests passed on the fix.
-2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023 ended rc=1 (to be read), green at 6f886f8a is building. Under the same claim
-   then the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
+2. **The read-error runs** (venus, `/root/collect/jread`): red at f0e99023: 7 failed as designed, 282 passed; green at 6f886f8a is building. Then, in the same
+   script as 1, the 23 fixture cases of the shared author's branch, once, with `DAGDA_MACHA_FIXTURES=/root/macha-fixtures`.
 3. **The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`): 0.8.2 is built; 0.5.0, 0.8.5 and 0.7.1 build again (0.7.1's failure was
    a passing certificate error of the apt host, 0.8.5's a script changed under its run). Then `run.sh A` (**must pass before the tag**), `BC`, `D`.
    D is heads off on two nodes; the gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
-   Going back to 0.5.0 is sound by reading only, until A has run.
+   Going back to 0.5.0 is sound by reading only, until A has run. Case A reads a release made under a clock with a zero from a frame and from a
+   checkpoint (the coordinator's condition; the second added to `OwnerCheckpoints`).
 4. Left in the notes: which mixed-version test was run, what a commit does to a stuck node, the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
@@ -41,7 +42,11 @@ after 12 s (7 s). One commit was enough in both. To send to the coordinator, and
 
 **After it, in order:**
 - **0.8.6:** repair of what nothing names, DATA and CONTROL (last section; the survey's cost to the coordinator before the fix is built); the
-  truncation bound for a node never idle; the way out for claims under a node's id, with counts (last section); a status key for both owed counts;
+  truncation bound for a node never idle; the way out for claims under a node's id, with counts (last section), **on a condition** (the coordinator,
+  2026-12-11): the design first shows that no claim a commit to a non-register space made is released when nothing names its object, the space not
+  open or without a usable head there included (`listed_elsewhere` skips such a space; today the known nodes clocked at zero cover it). Tests first:
+  no owner, one register space and another space with DATA claims, nothing of the other released or swept; the same with it not open; the same on a
+  node restored from an older backup. If it cannot, the rule stays out; a status key for both owed counts;
   **damage in the middle of a journal refuses** (design to the coordinator first: after a power cut a later unsynced frame can be on the disk and an
   earlier one not, which is an ordinary crash and must open; show where the journal syncs, refuse only for damage before something synced; the damaged
   trie node taken for a tear, `ledger/object_trie.cpp:449`, goes with it); then the stuck holder's stale survey (`availability.cpp`: it surveys again
