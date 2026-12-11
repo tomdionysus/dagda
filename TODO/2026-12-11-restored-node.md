@@ -68,9 +68,23 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 
 - The red test, and a case each for the number passed, for A, for B, and for C with whole and with cut history.
 - A cut is an entry with a parent id the index does not hold (replica.cpp:1312-1334 passes over it in silence). A merge parent has no generation of its own in
-  the entry, so only an entry at or below the earlier head's generation ends the question. Still to settle: the walk's cost on this path, under the lock.
+  the entry, so only an entry at or below the earlier head's generation ends the question.
+- **Settled, the walk's cost:** C adds none. The clocks are asked only after `history_is_ancestor_locked` has answered false (913), and it answers false only once it
+  has visited everything behind the later head. C has that same walk also say whether it met a cut.
 - Birth time: seen on a Pi's ext4 (a `cp -p` gets a new one); still to see on xfs and btrfs, and in a container's volume; the call goes behind a port (Dannan's, if it will own it: ask).
-- A joiner, a seed recovery and `dagda-migrate`: each writes a state directory and must leave a true file or none.
+- **Settled, the other writers of a state directory:** a joiner has no author record until its first commit, which makes both files. A seed recovery leaves
+  `author-chain-broken` (replica.cpp:243-244), so the next commit takes a new author and a new file already. `dagda-migrate` reads v18, which has no such file, and writes
+  the record anew: the file is missing at the first open, so it is made there. One case each in the tests.
 - `ExternalIdentity`: the host's own sequence goes back with the backup too, and the commit is then answered as covered (space.cpp:417-421) though it is new.
-- Whether anything else reuses numbers after a restore: the claims' clock and the collector's releases, owed copies, lease epochs.
+- **Other numbers used twice after a restore, by reading:**
+  - *Claims.* A claim bears its commit's number. A peer whose clock already covers (author, 11) and has not yet seen the restored node's new head finds the new object
+    claimed at 11 and named by nothing: the collector may release the claim, and after the grace sweep the copy, before the head arrives. A new author (A) ends it, as
+    no clock covers it. **C alone does not.** A case: the claim reaches the peer, the collector runs there, then the head arrives.
+  - *Leases.* A lease's fence is an epoch and a holder. The restored node reads its old table, and one it once held says "held here" (`keeper.cpp:51, 95`) until a
+    peer's head is merged, though another node has taken it since. No author rule mends that: it is an old view, as for any node cut off, but here the node does not know.
+    The sign to the host is the mend (a host that fences by lease waits for its peers' heads after it). What the confirming peers answer to such a commit is the point
+    above: a covered commit must not count as held. To try: the restored node takes a free lease whose epoch has been given out since the backup.
+  - *Owed copies.* A debt bears its commit's number and is keyed by it (owed_copies.h:110, 123). One paid since the backup comes back and is paid again: a claim at an
+    old number, which the collector there releases as soon as nothing names the object. That costs a message and loses nothing. One taken on since the backup is
+    forgotten, as is the commit it belonged to on this node; the peers that hold the commit made their own claims. No number is given out from this file.
 - The older `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken` expects the repeated number without the mark. It changes with A.
