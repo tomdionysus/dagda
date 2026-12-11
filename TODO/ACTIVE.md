@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 07:05Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 07:02Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -70,10 +70,10 @@ days. Ilmarinen told 06:21Z.
   - The tests: `feature/restored-node` (local, `build/wt-restored`, 2e5e71a2, twelve `HeadsReconcile.ARestoredNode*`); the first three also on `restored-070`, `restored-082` and
     `restored-050` (not checked: no Dannan 0.12 headers here; for neptune's probe images). Results: "Resume here", item 4.
   - The step by hand is proved on 0.7.0, 0.8.2 and 0.8.5's code, and everyone is told; 0.5.0 is left.
-  - **Two further tests to write on the same branch, before the design goes out** (both are so far only read from the code): a restored node's majority commit
+  - **Two further tests, written (f3815f00), first run on saturn since 06:59Z** (claim `restored`, `/root/collect/mend-restored/`; red is expected): a restored node's majority commit
     must not be answered as held when the peer drops its head (`Exchange::confirm`, heads/exchange.cpp:844, counts what `replicate_accepted_head` answers); and a
-    claim that reaches a peer at a covered number must not be collected before its head arrives. Start from `heads_caught_up_test.cpp:363-455`
-    (majority spaces, `interpose`) and the claims cases in `node_maintenance_test.cpp`.
+    claim that reaches a peer at a covered number must not be collected before its head arrives.
+    `HeadsReconcile.ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt`, `NodeMaintenance.ARestoredPeersClaimOutlivesTheWaitForItsHead`.
   - **Promise to Ath: a head's clock never loses an author's entry** (its merge deletes by it). Nothing drops one today; no change that does lands before Ath is told.
     Ath is to decide coverage through `clock_covers` only, and is sent the new clock form before it lands.
 - **Asked by the coordinator (2026-12-11), for after 0.8.5's tag: a check of a stopped store before an upgrade.** Macha 0.98.0 and Ilmarinen 0.1.1 (from 0.7.0)
