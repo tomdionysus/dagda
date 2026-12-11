@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 12:53Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 13:12Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -10,43 +10,18 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 version (0.8.2 until 0.8.5 is out); 0.8.5 replaces it, and its notes say so. No arm64 packages of it are built; arm64's newest is 0.8.2 and the Pis stay on it. 0.8.3 and 0.8.4
 are installed on no Pi until the coordinator lifts the hold.
 
-**0.8.5 is the next version any host moves to. ITS GATE IS STOPPED: the full-disk mend goes in first** (the coordinator, about 11:42Z: silent loss of acknowledged data with no remedy by hand). On 6d13f0a6 only the check had
-passed; the release suite and ASan were stopped while building, at its order, so neither gave a result. `release/0.8.5` is local, `build/wt-085`; reasons and rulings: `2026-12-11-notes-085.md`. After the mend 0.8.5 is closed: a new
-finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking again; only tests, notes and LLMS.yaml may differ from the gated commit, and the coordinator gets that list.
+**0.8.5 is the next version any host moves to. Its gate runs on a6081514** (`release/0.8.5`, local, `build/wt-085`; the full-disk mend is merged into it). The first gate, on 6d13f0a6, was stopped for the mend and gave only its
+check. Reasons and rulings: `2026-12-11-notes-085.md`. 0.8.5 is closed: a new finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking again; only tests, notes and LLMS.yaml may differ from the gated commit, and
+the coordinator gets that list.
 
-0. **THE MEND, in hand** (design: `2026-12-11-journal-damage.md`, "The mend"; on `feature/journal-full-disk`, `build/wt-full`; then merged into `release/0.8.5`). `ledger/sealed_journal.{h,cpp}` and the replica's `history.log`. The
-   coordinator's conditions:
-   1. Nobody is told "done" for a frame the cut removes: where frames of other callers or an earlier part of a batch stand unsynced when a write or sync fails, all those calls fail. Tested.
-   2. What the failed call changed in memory is undone or never applied: no claim, debt, offset or root in memory that the file does not hold.
-   3. A failed cut, or a failed sync after it, keeps refusing appends with an error that names the disk as the cause; it works again by itself once there is room, with no restart.
-   4. A failed sync: a red test through a file port or the seam there is. Plain code, no abstraction beyond what the test needs.
-   5. After a cut no nonce is used again under the same key: one line from the code saying why.
-   6. Once by hand on a claimed Pi, on a small real file system that is full (ENOSPC): fill, fail, make room, claim, restart, the claim is there.
-   - **State:** c26b339b on the branch: both halves, the counts' fix, the counts' check at open and the begin and end lines, each with tests. **Red run 1** (`full-red` aa5acb58, the mend taken out; saturn, Clang Release, 12:20Z):
-     14 of 14 full-disk tests failed, each for its reason, 37 others passed. **Red run 2** (`counts-red` a380ee47, scratch, the check and the lines taken out; saturn, Clang Release, 12:49Z):
-     the 5 tests of the check and the lines failed, each for its reason, 45 others passed. Running: the **green** of c26b339b over every ledger, heads, lease, maintenance and
-     migration suite, on saturn by `build/full-run.sh`, log `/root/collect/full-green/`; then the ENOSPC run on a small real disk, mended (`full-small-green`) and not (`full-small-red`). `migrate/manifest.cpp`'s appends do not have the fault: a failed write ends the pass and a resume
-     cuts back to the last checkpoint.
-   - **The reference counts (`ledger/reference_counts.cpp`), by reading:** an ordinary crash cannot leave them too low: the state file is marked dirty before the tries change and clean after. **A full disk can**, in two ways: (1) a part
-     left in a trie's journal, cut at the next open with what follows it while the state says clean (the mend stops new ones; one left by an older version still does it); (2) in process: a `change` or `reset` that fails part way keeps
-     the old root, so the next census applies the same difference twice, and an object still named reaches no references. The mend for (2) is on this branch (`_root.reset()`), and its
-     test must show an object still named staying, not only the count. Told to the coordinator.
-   - **The counts' check at open, as built:** `SealedJournal::replay` calls `before_cut` just ahead of its truncation; the counts' tries hand it `distrust_clean_state`, which, where `state` says clean, warns once, REMOVES the state file
-     and syncs its directory. Removed and not rewritten as dirty: an unlink works on a full disk, and a missing state already means "walk". So the mark is durable before the cut, and a crash between them costs one census. No root is
-     left, so the next census counts from the start. Tested with a part planted under a clean state, and with a stop between the mark and the cut.
-   - **Begin and end lines, in 0.8.5:** every `SealedJournal` and the replica's `history.log` say once `takes no writes: <why>` and once `takes writes again`.
-   - **Claims logs of live nodes, answered (by reading 0.7.0):** a checkpoint makes a new `claims.log`, so its birth time (`stat -c %w`) is the last complete checkpoint; born after the disk had room again, a stop is safe. A running node
-     mends a damaged log itself at its next checkpoint (8192 claims or releases, 4 MiB, or a quiet maintenance turn at 4096 frames); stopping it before that is what loses claims. Goes into 0.8.5's notes, as read until a test shows it.
-     The manifest pass over a copied state is kept for a node that can prove nothing. **Ilmarinen's nodes, answered 12:31Z:** site B is restarted and well; at site C the log was emptied after the gap, so nothing speaks against
-     its stop unless its log shows a failed write since; A needs only `claims.log`'s birth. Their two reference count journals do not exist, which is normal: only a `ReferenceCensus` run by a host's provider writes them.
+0. **The mend's last evidence:** the small real disk without the mend (`full-small-red`, 1ed963fc, saturn, building at 13:11Z). Expected: the first case fails (claims lost at the restart), the second passes (a running node's
+   checkpoint mends the log; then CHANGELOG.md's remedy is tested, not only read: change the notes only). What is built, and every run so far: `COMPLETED.md`, "The full-disk mend". To tell the coordinator with it: the check's form and
+   size, the begin and end lines, the red and green counts, condition 5 for both files, and one line each on Ilmarinen's B and C (answered), the released CONTROL object given back (0.8.6) and Macha's counter S (answered).
    - Seen for 0.8.6: `NodePack::compact` leaves no journal open if its rename or directory sync fails; `OwedCopies::compact` goes on after a failed directory sync. Say with them whether either can lose a node or a debt that was acknowledged.
-   - **Gate on the merged commit:** check, release suite, sanitizers over collector, heads, ledger, lease and register suites, then clang, docs and TSan once; and the crash case in its four forms again. The repair runs stand.
-   - **Notes:** a mend, not a known fault: what could be lost, in which versions, that 0.8.5 stops it, and that a part an older version left is still cut with what follows it at the first open on 0.8.5 (0.8.6 gives it back). Upgrade
-     text: if a node's state disk was ever full, ask before restarting it, on any version.
-   - **Dannan pinned to 0.14.1** in `deb.yml` and `gate-085/deb-in-trixie.sh` (both packages named); the packages must still install beside `libdannan0.14` 0.14.2: check the dependency line.
-1. **The gate, after the mend** (make the bundle again and copy it with the script). Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
+   - **Dannan pinned to 0.14.1** in `deb.yml` and `gate-085/deb-in-trixie.sh` (both packages named); the packages must still install beside `libdannan0.14` 0.14.2: check the dependency line on the built debs.
+1. **The gate.** The bundle on all four Pis is a6081514. Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
    - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
-   - Then clang, docs and TSan once, on the same commit. The journal and repair runs stand.
+   - State at 13:11Z: `asan` builds on venus since 12:56Z; `gcc` starts on saturn when `full-small-red` ends. Then clang, docs and TSan once, on the same commit; the crash case's four forms are in those suites. The repair runs stand.
    - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5: `feature/ci-named-cases` 0c92bc4e, local, `build/wt-named`). Four cases owe no red run, 0.8.4 lacking what they
      call (three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a
      build, so this gate first proves the collector's and the shared author's mends together: name both suites with their counts). D does not cover a roll with heads on. C tried 0.7.1, not 0.7.0, which the live forge runs.
@@ -62,7 +37,9 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
      `HeadsMessages.AHeadBehindByItsClockAloneIsNotAnsweredAsHeld`; not run): `Replica::accept_commit` and `Space::accept` say when a head was dropped by the clocks alone, and only the frame's handler turns that into a no. Their bool
      stays, since imports and a node's own commits use it. No change on the wire. The no does not last: the repair round reads the peer's head and falls behind it or merges. **Next in C:** the whole case, a majority space with a restored
      node and peers whose history is cut. Ath's three asks are in the design's last section (late mark as an event; versioned enum; C's rule).
-     **Part A begun:** `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks), one component for a replica's directory and the node's state directory; shape in the design's last section.
+     **Part A is written and wired** (4aca67b0 and after; WIP, syntax checked, nothing run): `dagda/heads/own_files.{h,cpp}` (the self-naming file and the marks) in a replica's directory and in `<state>/ledger/`, through
+     `Spaces::Services` and `NodeOptions::file_identity`; `Node::own_files()`. Cases: `heads_own_files_test.cpp`, one in `heads_replica_test.cpp`, `heads_restored_test.cpp` (whole nodes, real copies). **Next:** each seen red, then green,
+     on a Pi; then B, the rest of C, D. The branch is to be brought onto the mended 0.8.5.
      For B, seen on the way: a node's own new commit found behind another head by the clocks alone is proof too that its numbers were used before, and today it is acknowledged and dropped.
    - **Journal damage** (`2026-12-11-journal-damage.md`), SECOND, between the guard and the repair: accepted, owed copies by (a). To show in it: an old frame of the same journal opens under the same key, so say why a block from before
      a truncation or checkpoint cannot come back after a power cut and be applied by the exception, or tell such frames apart. The reference counts' test first of all.
@@ -71,6 +48,9 @@ finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking ag
 
    - **One test more** (Ilmarinen's question, answered by reading 12:34Z): three nodes in a row, the ends never connected; a commit at one end reaches the other though the push between the ends times out. The middle node carries it: its
      round to a direct peer is incomplete until that peer has the head, and is retried.
+
+   - **To consider:** a register space's `known_generation()` sees only a peer at a HIGHER generation (register_reachability.cpp:141), not one at the same or a lower generation whose head is known and not accepted. Claims and the
+     grace protect its objects then, not the gate. Found while answering Macha's counter (13:08Z: one number that moves with the accepted set, plus one while a peer is ahead, is sound for the gates, the sweeps and the union).
 
    - **A released CONTROL object given back** (Macha's question, answered by reading 13:00Z; costs space and traffic, loses nothing): a release or a sweep does not drop the CONTROL debt, whose target counts absent nodes, so
      `settle_control_owed` (distributed_store.cpp:2193-2291) fetches a swept object back from a peer and claims it again, a full grace starting over, until the absent node returns or Dannan forgets it. Offer debts the same. Test first:
