@@ -254,12 +254,12 @@ enum class RestoreAnswer : uint8_t {
 /// Context::state_restored). A whole file system or machine put back brings its birth times with it,
 /// so only a peer can show that one.
 struct Restored {
-  bool finished = false;                             ///< The question could be asked.
-  RestoreAnswer answer = RestoreAnswer::cannot_tell; ///< What a host acts on.
-  std::vector<heads::RestoreMark> marks;             ///< The restores found and not cleared, the oldest first.
-  uint64_t own_since_unix_ms = 0;                    ///< When these files were first recorded as this node's own: no restore before it can be told of.
-  size_t peers_compared = 0;                         ///< Peers whose every head was taken since the open; none for the state directory.
-  std::string why;                                   ///< Why not finished: heads off, or no such space open here.
+  bool finished = false;                              ///< The question could be asked.
+  RestoreAnswer answer = RestoreAnswer::cannot_tell;  ///< What a host acts on.
+  std::vector<heads::RestoreMark> marks;              ///< The restores found and not cleared, the oldest first.
+  uint64_t own_since_unix_ms = 0;                     ///< When these files were first recorded as this node's own: no restore before it can be told of.
+  size_t peers_compared = 0;                          ///< Peers whose every head was taken since the open; none for the state directory.
+  std::string why;                                    ///< Why not finished: heads off, or no such space open here.
 };
 
 /// A watch on a space's restores. `watching`: it is in place, and `token` withdraws it
