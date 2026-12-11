@@ -19,6 +19,9 @@ jupiter (`/root/deb084`). Then: `release.sh -n`, stage, sha256s to the coordinat
    queued on venus behind the collector's runs (`/root/collect/author`). Ilmarinen's stores began on 0.5.1-19, so its case is own authors.
    Still to write: a store really made by 0.5.0's code and opened by the new (worktree `build/wt-050`, needs Dannan 0.12.2 on a Pi),
    and the same with heads off and an owner, passes past the grace (Macha's 0.97.2 on 0.5.0 today, 0.98.0 on 0.8.2).
+   Collector's red run is in (2026-12-11, venus): its 5 tests fail on 0.8.4's code as designed; the green run follows.
+   Then Lir's truncation, the owed-copies journal, and the reading of 0.5.0 to 0.8.2 for Macha, in that order (last section). That reading
+   covers retention, `sealed_journal`, the control store, the claim store and every stored format.
 3. **0.8.5** (`release/0.8.5`, local, nothing built): repair's credit and its retry wake-up, the collector's stamp and check.
    Each test red on 0.8.4's code, then green. Collector runs are on venus (`/root/collect/out`), repair's on jupiter
    (`/root/gate-084/credit-*`). Then one gate on the final commit: check, release, clang, TSan, docs. `project.version` goes
@@ -669,6 +672,24 @@ changed from 0.5.0 to 0.8.2 for existing data (`ledger/retention.cpp` first, the
 0.5.0 store open unchanged, is anything released or pruned that 0.5.0 would keep, can 0.5.0 open it again after; a provider registered and
 heads off. Order: the collector tests, 0.8.5's fix, then (4), or (4) while a test runs. Ilmarinen 0.1.1 waits only for the own-authors test
 and 0.8.4's arm64 packages: tell the coordinator as each is done.
+
+**A count of 0 does not make a return to 0.7.0 safe (Macha found it, 2026-12-11; confirmed by reading `ledger/owed_copies.cpp`).** Paying a
+CONTROL debt appends operation 4 and the journal is rewritten only past 1,024 frames (:88, :151), so operations 3 and 4 stay in
+`ledger/owed-copies.bin`; 0.7.0 refuses any operation but 1 and 2. For 0.8.5: rewrite the journal when the last CONTROL debt is paid, and at
+open when none is owed but such frames are there (a crash or a failed rewrite, and stores 0.8.0 to 0.8.4 left). Test first: the journal
+opened by 0.7.0's own code, seen to refuse, then to open. Correct the advice: `docs/guide/objects.md:72`, `CHANGELOG.md:112`, LLMS.yaml if it
+says so, 0.8.4's notes, `build/answers-after-083.md`. Until then, by hand and untested: no writers, both owed counts 0, stop the node, move
+the journal aside. Ilmarinen 0.1.1's rollback rests on it.
+
+**Lir: history not truncated in `ClientIds.ATakeoverInAChangeNoLongerHeldEndsTheFirst` (1d9ab558: 5 of 15 fail; 0.8.2: 10 of 10 pass).** By
+reading: `Replica::compact_history_if_safe` is unchanged and looks at no debt. It needs 256 records or 64 MiB, one accepted head that is the
+committed one, no pending history, and a maintenance pass that is neither busy nor held. What changed: convergence left the maintenance thread
+(`node.cpp:1089`), so truncation no longer follows a round on the same thread. Cause not known; Lir prints node 0's `dagda.heads.<space>.`
+`history_records`, `generation` and `dagda.maintenance.history_truncations` after the quiet. Records under 256: its writes reach node 0 as
+fewer records. Over 256 and quiet: a fault here.
+**Our own fault, in every version:** truncation is skipped on a busy pass (`node.cpp:1033`), so a node whose foreground never rests for
+`foreground_quiet` keeps all its history, with no bound. Wanted: past some multiple of the threshold it runs busy or not. Which release: to
+ask the coordinator.
 
 **0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
 Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
