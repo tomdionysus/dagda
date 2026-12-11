@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 01:45Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 01:50Z. `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -40,17 +40,24 @@ be read.** From 0.7.x such a frame refuses the open; 0.5.0 cut the journal there
 starts cut at any older one, so a store whose last start was 0.5.0's holds none. The check without a copy or a key is that log line.
 `dagda-migrate --write-manifest` reads a stopped store without writing and reports a frame that does not decrypt, not one that
 decrypts and cannot be read. The answer is sent and the notes in `release/0.8.5` say it; no tool is to be built. Left: the limits checked again
-at the tag, and **a gap Macha found (2026-12-11):** a frame with an impossible length, or one past the file's end, is said to be cut with no log
-line, all after it too. To read in 0.5.0 and 0.8.5. Every cut logged with its offset and the bytes dropped may go into 0.8.5 if it is one line;
-refusing on damage in the middle is 0.8.6's, with a proposal to the coordinator first.
+at the tag, and **a gap Macha found (2026-12-11), right by reading in 0.5.0 and in 0.8.4's line alike** (`ledger/sealed_journal.cpp`, `replay`): an impossible
+length, a frame past the file's end, or under 4 bytes left is cut with no log line, all after it too. **Worse, found beside it:** a disk read
+error is taken for a torn tail, so whole frames after it are truncated for good; the claims, the ledger's own and the owed-copies journals share the code.
+- 0.8.5: one line at every cut (path, offset, bytes dropped, reason; the words "retention journal recovered" kept), test first
+  (`ledger_sealed_journal_test.cpp`), and the notes say a cut can still drop whole frames. Not written yet.
+- 0.8.6, proposed to the coordinator: (a) a read error refuses the open and changes nothing; (b) at a cut, a later frame that decrypts proves
+  damage in the middle: refuse, change nothing; none found: cut and log. **Waits on the coordinator:** whether (a) may go into 0.8.5 (recommended).
 **Going back from 0.8.5 to 0.5.0, by reading:** with heads off 0.8.5 writes no claims frame and no ledger form that 0.5.0 does not know. No run shows it yet.
 **The probe against released packages** (a store written by 0.5.0, opened by 0.8.5, then by 0.5.0, 0.8.2 and 0.7.1): a first form is written,
 not compiled (`build/probe`); its first part must pass before 0.8.5's tag. Packages are unpacked on venus, `/root/collect/probe`. The coordinator
 adds (2026-12-11): 0.8.5 leaves claims in the journal that no checkpoint has folded; after 0.5.0 opens, every claim (object, writer, count) is
 compared and the journal's size too, the log line alone proving nothing; 0.5.0's collector runs past its grace and every claimed object is read;
 the same once after a checkpoint by 0.8.5. Then 0.5.0 beside 0.8.5 as two processes in one cluster, before the gate: Macha upgrades node by node.
-**Blocks 0.8.5: the retry wake-up fails its own test** (c4193c24, jupiter: 109 passed, 1 skipped as root, 1 failed): two more passes wake and
-nothing is fetched in the test's 6 s of stepped time. The cause comes from the code and that run; the coordinator hears why before a test changes.
+**Blocks 0.8.5: the retry wake-up failed its own test** (c4193c24, jupiter: 109 passed, 1 skipped as root, 1 failed). By reading, the test is at
+fault: the fixture calls a peer dead after 1.5 s of the node's clock, the case steps it 6 s in 98 ms, so the holder looks gone and the fetch asks
+nobody. Mended as the neighbouring cases do it (`dead_after` of 24 hours, nothing asserted changed; 0d0bd832), the coordinator told why first.
+Not proved until run: jupiter, behind `credit-red-extent`, `credit-retry2-red` (must fail) then `credit-retry2-green` (must pass). If green fails,
+the cause is another. Then the squash on `release/0.8.5` takes in 0d0bd832.
 **Hosted CI is green** on main (run 48677444745) and develop (48677478037), and so is `deb` (48677561229), 2026-12-11.
 
 **For the maintainer, at 0.8.5's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
