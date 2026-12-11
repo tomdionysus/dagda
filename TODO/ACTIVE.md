@@ -17,10 +17,13 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    two passes and the DATA object after sixty days. 0.8.5 is the same as 0.8.4 there, better elsewhere; 0.7.0 has not got the fault. So, as the coordinator decided, the mend goes into 0.8.5.
    - The simplified design (the head is the only proof, no history read) and its size, about 80 lines, went to the coordinator at 05:43Z. **No product code before its yes.**
      Rules 1, 3, 4 and 5 are needed either way; without rule 2 they are the fallback (own authors only).
-   - Meanwhile: the tests, on `feature/author-crash` (`build/wt-crash`, 9a623d79): a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
+   - **The tests are written and compile, not run** (`feature/author-crash`, tip in `build/wt-crash`; `node_maintenance_test.cpp`). Next: run them on venus without the mend, after the restored node's cases; all red but the last. With the
+     mend, a run with rule 3 taken out must turn the peer's changed id red. Cases: a third node bringing the gone node's last commits late; this node itself away over 30 days; the changed id,
      this node's own and a peer's; a live peer's garbage still released after it writes again (green today, red under the fallback).
    - **Waits on Ilmarinen:** was a node's id ever changed over kept custody, which Dagda first wrote the live store, has any node left. "Yes" or "cannot tell" means the fallback. Manannan and Louhi: not exposed.
    - The notes must name the changed-id remainder, what an operator must not do (change a node's id and keep its custody, on a store 0.5.0 first wrote), and that garbage is kept longer after a restart.
+   - **Found while writing them:** this node's own changed id is a false proof at the restart (its last commit is a plain head whose registers name the new id). So the read of the author record also answers the replaced
+     NODE id (the last of `past`, or the current one when `past` is empty), and that goes into `_known_nodes` with the disproofs.
 2. **The gate.** On a3921e37 the check and the release suite PASSED (venus, arm64, GCC Release, 04:04-05:08Z): 1368 cases in 140 suites, 1365 passed, the 3 permission cases skipped and then passed as nobody, none
    skipped for want of fixtures. With the mend in: check, release suite and the sanitizers over the collector and heads suites again, then clang, docs and TSan once, all on the final commit. Journal and repair runs stand.
    `build/gate-085/run.sh`, results in venus `/root/gate-085/`. `build/syntax-all.sh` first. The tagged tree may differ from a gated one in tests, notes and LLMS.yaml only; the coordinator gets the list of files against a3921e37.
