@@ -10,7 +10,9 @@
 
 #include <gtest/gtest.h>
 
+#include <boost/asio/io_context.hpp>
 #include <fstream>
+#include <utility>
 
 #include "dagda/heads/own_files.h"
 #include "dagda/test/fixtures/heads.h"
@@ -114,6 +116,7 @@ TEST(HeadsOwnFiles, ACopyPutBackIsMarkedAndTakesANewAuthorOnce) {
 
   EXPECT_FALSE(next.clear({}));
   EXPECT_TRUE(next.clear(marks[0].id));
+  EXPECT_TRUE(next.standing().can_tell);
   EXPECT_TRUE(next.marks().empty());
   EXPECT_TRUE(bed.marks().empty()) << "on the disk too";
 }
@@ -236,6 +239,60 @@ TEST(HeadsOwnFiles, MarksThatCannotBeReadAreNotSaidToBeNone) {
   auto files = bed.files();
   (void)bed.settle(files);
   EXPECT_EQ(files.opened(), Opened::cannot_tell);
+  EXPECT_FALSE(files.standing().can_tell);
+}
+
+// Cleared in the run that found it, the copy is this node's own from then on, where that could be
+// written down, and cannot tell where it could not.
+TEST(HeadsOwnFiles, ACopyWhoseMarksAreClearedIsItsOwnOnlyIfThatIsRecorded) {
+  for (const bool births_kept : {true, false}) {
+    OwnBed bed;
+    bed.writes = author(1);
+    ASSERT_EQ(bed.open(true), Opened::own);
+    bed.births.put_back(bed.path(), bed.backup());
+    bed.births.put_back(bed.backup(), bed.path());
+    bed.births.unknown = !births_kept;
+    auto files = bed.files();
+    ASSERT_EQ(bed.settle(files), Opened::copy);
+    const auto marks = files.standing().marks;
+    ASSERT_EQ(marks.size(), 1u);
+    ASSERT_TRUE(files.clear(marks[0].id));
+    EXPECT_TRUE(files.standing().marks.empty());
+    EXPECT_EQ(files.standing().can_tell, births_kept);
+  }
+}
+
+// Told on the watcher's executor, in the order found, with the mark on the disk already; also where
+// the new author could not be written, since the files are a copy either way.
+TEST(HeadsOwnFiles, EachRestoreAPeerShowsIsPostedOnceItsMarkIsKept) {
+  OwnBed bed;
+  auto files = bed.files();
+  boost::asio::io_context io;
+  std::vector<RestoreMark> told;
+  std::vector<std::vector<RestoreMark>> on_disk;
+  const auto token = files.watch(io.get_executor(), [&](const RestoreMark& mark) {
+    told.push_back(mark);
+    on_disk.push_back(bed.marks());
+  });
+  const auto none = [](const NodeId&) {};
+  const auto first = files.found_by_peer(author(1), none);
+  EXPECT_TRUE(told.empty()) << "never inline";
+  io.poll();
+  io.restart();
+  ASSERT_EQ(told, std::vector<RestoreMark>{first});
+  EXPECT_EQ(on_disk[0], told);
+
+  EXPECT_THROW((void)files.found_by_peer(author(1), [](const NodeId&) { throw std::runtime_error("no space left on device"); }), std::runtime_error);
+  (void)files.found_by_peer(author(2), none);
+  io.poll();
+  io.restart();
+  EXPECT_EQ(told, files.marks()) << "all three, in the order found";
+
+  files.unwatch(token);
+  (void)files.found_by_peer(author(3), none);
+  io.poll();
+  EXPECT_EQ(told.size(), 3u);
+  EXPECT_THROW((void)files.watch(io.get_executor(), {}), std::invalid_argument);
 }
 
 TEST(HeadsOwnFiles, TheMarksAreBoundedAndTheOldestGoes) {

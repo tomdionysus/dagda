@@ -11,6 +11,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <boost/asio/io_context.hpp>
 #include <chrono>
 #include <filesystem>
 #include <stdexcept>
@@ -140,6 +141,111 @@ TEST(NodeHeadsRestored, ASharedSpacePutBackWritesAsAnotherAuthor) {
   ASSERT_TRUE(put(a, "after").finished);
   const auto clock = space.fields(space.local()).clock;
   EXPECT_TRUE(clock.contains(*after)) << "the commit bears the new author";
+}
+
+// A backup from before own.meta.
+void forget_own(test::ClusterNode& node) {
+  node.stop();
+  std::vector<std::filesystem::path> found;
+  for (const auto& entry : std::filesystem::recursive_directory_iterator(node.state()))
+    if (entry.path().filename() == "own.meta") found.push_back(entry.path());
+  EXPECT_EQ(found.size(), 2U) << "the space's and the state directory's";
+  for (const auto& path : found) std::filesystem::remove(path);
+  node.start();
+}
+
+Restored answer(test::ClusterNode& node) {
+  opened(node);
+  return node.api().heads().restored(node.api().heads().id_of("test/restored"));
+}
+
+// What a host is told, for the space and for the state directory: "cannot tell" is never "own", and
+// a restore stands over restarts until its mark is cleared.
+TEST(NodeHeadsRestored, AHostIsToldWhatIsKnownAndNoMore) {
+  test::Cluster cluster;
+  test::ClusterNodeOptions options;
+  options.heads = true;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto absent = a.api().heads().restored(a.api().heads().id_of("test/not-open"));
+  EXPECT_FALSE(absent.finished);
+  EXPECT_EQ(absent.answer, RestoreAnswer::cannot_tell);
+  EXPECT_FALSE(absent.why.empty());
+
+  for (const auto& told : {answer(a), a.api().state_restored()}) {
+    EXPECT_TRUE(told.finished);
+    EXPECT_EQ(told.answer, RestoreAnswer::own_unchecked) << "no peer to ask";
+    EXPECT_EQ(told.peers_compared, 0U);
+    EXPECT_GT(told.own_since_unix_ms, 0U);
+  }
+
+  forget_own(a);
+  for (const auto& told : {answer(a), a.api().state_restored()}) {
+    EXPECT_TRUE(told.finished);
+    EXPECT_EQ(told.answer, RestoreAnswer::cannot_tell);
+  }
+  a.restart();
+  EXPECT_EQ(answer(a).answer, RestoreAnswer::own_unchecked);
+
+  dannan::test::TempDir saved;
+  back_up(a, saved.path() / "state");
+  restore(a, saved.path() / "state");
+  const auto space = answer(a);
+  const auto state = a.api().state_restored();
+  for (const auto& told : {space, state}) {
+    EXPECT_EQ(told.answer, RestoreAnswer::restored);
+    ASSERT_EQ(told.marks.size(), 1U);
+    EXPECT_EQ(told.marks[0].by, RestoredBy::copy);
+  }
+  a.restart();
+  EXPECT_EQ(answer(a).marks, space.marks);
+  EXPECT_EQ(a.api().state_restored().marks, state.marks);
+
+  const auto id = a.api().heads().id_of("test/restored");
+  EXPECT_FALSE(a.api().heads().clear_restored(id, state.marks[0].id)) << "the other's mark";
+  EXPECT_TRUE(a.api().heads().clear_restored(id, space.marks[0].id));
+  EXPECT_TRUE(a.api().clear_state_restored(state.marks[0].id));
+  EXPECT_EQ(answer(a).answer, RestoreAnswer::own_unchecked);
+  EXPECT_EQ(a.api().state_restored().answer, RestoreAnswer::own_unchecked);
+}
+
+TEST(NodeHeadsRestored, APeerComparedIsCountedAndWhatItShowsIsPosted) {
+  boost::asio::io_context io;  // Outlives the cluster, which may post to it until it stops.
+  test::Cluster cluster;
+  test::ClusterNodeOptions options;
+  options.spaces.push_back(test::founded_spec("test/restored"));
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto id = a.api().heads().id_of("test/restored");
+  const auto written = put(b, "theirs");
+  ASSERT_TRUE(written.finished) << written.why;
+  const auto read = a.api().heads().read(id, dagda::HeadRead::converged, 10s);
+  ASSERT_TRUE(read.finished) << read.why;
+  const auto before = a.api().heads().restored(id);
+  EXPECT_EQ(before.answer, RestoreAnswer::own_checked);
+  EXPECT_EQ(before.peers_compared, 1U);
+
+  std::vector<RestoreMark> told;
+  const auto watching = a.api().heads().watch_restored(id, io.get_executor(), [&](const RestoreMark& mark) { told.push_back(mark); });
+  ASSERT_TRUE(watching.watching) << watching.why;
+  // What a peer's head past this node's numbers leads to, as heads_replica_test.cpp shows.
+  auto& files = a.dagda_node().spaces()->find(id)->replica().own_files();
+  const auto mark = files.found_by_peer(std::nullopt, {});
+  EXPECT_TRUE(told.empty()) << "never inline";
+  io.poll();
+  io.restart();
+  EXPECT_EQ(told, std::vector<RestoreMark>{mark});
+  const auto after = a.api().heads().restored(id);
+  EXPECT_EQ(after.answer, RestoreAnswer::restored);
+  EXPECT_EQ(after.marks, told);
+
+  a.api().heads().unwatch_restored(id, watching.token);
+  (void)files.found_by_peer(std::nullopt, {});
+  io.poll();
+  EXPECT_EQ(told.size(), 1U);
+  EXPECT_FALSE(a.api().heads().watch_restored(a.api().heads().id_of("test/not-open"), io.get_executor(), [](const RestoreMark&) {}).watching);
 }
 
 }  // namespace
