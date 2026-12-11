@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 05:50Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 07:05Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -45,6 +45,11 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. **Left:** 0.5.0, on neptune's probe images
    (`restored-050`, not compiled); it holds nothing.
 
+5. **The hosted CI job's commands, tried on venus** (since 06:52Z, claim `ci`, 2 cores; `build/citry-run.sh`, logs in `/root/citry/`): `release/0.8.5` with `feature/ci-packages`
+   (a745a8c8) and `feature/ci-named-cases` (0c92bc4e) on the scratch branch `ci-try` (777517d9, never merged), each step in a fresh trixie container with the packaged libdannan-dev
+   0.14.1. `check` passed; `docs` and `release` run; `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
+   `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
+
 **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
 `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
 days. Ilmarinen told 06:21Z.
@@ -64,9 +69,11 @@ days. Ilmarinen told 06:21Z.
     the same when the node's commits are written again under the new author.
   - The tests: `feature/restored-node` (local, `build/wt-restored`, 2e5e71a2, twelve `HeadsReconcile.ARestoredNode*`); the first three also on `restored-070`, `restored-082` and
     `restored-050` (not checked: no Dannan 0.12 headers here; for neptune's probe images). Results: "Resume here", item 4.
-  - **Prove the step by hand** on 0.7.0 first (Ilmarinen's way back), then 0.8.2 and 0.5.0, each with its own directory layout: an older copy restored, the loss
-    seen without the file, none with it. After the 0.8.5 runs in hand; it holds neither the gate nor the tag. Until it passes 0.8.5's notes say "by reading, not
-    tried". Then tell the coordinator, Ilmarinen (it waits for the 0.7.0 result; it has the steps that make the loss certain: peers down, 20 commits against 1) and Ath.
+  - The step by hand is proved on 0.7.0, 0.8.2 and 0.8.5's code, and everyone is told; 0.5.0 is left.
+  - **Two further tests to write on the same branch, before the design goes out** (both are so far only read from the code): a restored node's majority commit
+    must not be answered as held when the peer drops its head (`Exchange::confirm`, heads/exchange.cpp:844, counts what `replicate_accepted_head` answers); and a
+    claim that reaches a peer at a covered number must not be collected before its head arrives. Start from `heads_caught_up_test.cpp:363-455`
+    (majority spaces, `interpose`) and the claims cases in `node_maintenance_test.cpp`.
   - **Promise to Ath: a head's clock never loses an author's entry** (its merge deletes by it). Nothing drops one today; no change that does lands before Ath is told.
     Ath is to decide coverage through `clock_covers` only, and is sent the new clock form before it lands.
 - **Asked by the coordinator (2026-12-11), for after 0.8.5's tag: a check of a stopped store before an upgrade.** Macha 0.98.0 and Ilmarinen 0.1.1 (from 0.7.0)
