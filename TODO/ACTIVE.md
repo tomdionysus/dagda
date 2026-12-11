@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 07:50Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 07:52Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -50,10 +50,11 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    0.14.1. `check`, `docs` and `release` passed (release 07:43Z: 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody); `tidy` and `coverage` run since 07:44Z (claim `ci` until 10:14Z); `tidy` and `coverage` next under a new claim. Not covered: the Codecov upload, the x86-64 jobs. To consider:
    `tools/ci.sh` there still defaults `DANNAN_TAG` to 0.14.0 for the sanitizer builds. Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
 
-6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, 9d1d2170; results and rule in `2026-12-11-repair-unnamed.md`):
+6. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
    `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
-   known limits. Sent to the coordinator 07:34Z. The holder-away case is written and green today: a guard for the fix. The case with a provider is written
-   (`StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo`, 9d1d2170): RED at 07:47Z on saturn, not expected. With the DATA disk alone replaced, the object that is claimed and named by nobody comes back (line 4308); the whole-store half had no failure. Whether the test's expectation or the code is wrong is to be found by reading, before either is changed. The older peer's case waits for the CONTROL question to exist.
+   known limits. Sent to the coordinator 07:34Z. The holder-away case is written and green today: a guard for the fix. The case with a provider
+   (`StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo`, c5dc921b) passes on 0.8.5's code (saturn, Clang Release, 07:50Z, 2 of 2 with its control case). Its first form (9d1d2170) failed by
+   a wrong expectation, not a fault: a node brings back what its OWN claims name (requirement L23, `ledger/claim_walk.h`), and the loss of a DATA disk leaves those standing. The older peer's case waits for the CONTROL question to exist.
    **The survey's cost is measured** at 10,000, 100,000 and 1,000,000 objects (scratch branch `survey-cost` 9b737bb3, `build/wt-survey`, never merged; ended 07:45Z, claim released):
    table in `2026-12-11-repair-unnamed.md`. Figures to the coordinator, and only after that build.
 
