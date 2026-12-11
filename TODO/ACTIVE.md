@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 08:30Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 10:10Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -10,7 +10,7 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 version (0.8.2 until 0.8.5 is out); 0.8.5 replaces it, and its notes say so. No arm64 packages of it are built; arm64's newest is 0.8.2 and the Pis stay on it. 0.8.3 and 0.8.4
 are installed on no Pi until the coordinator lifts the hold.
 
-**0.8.5 is the next version any host moves to. Its tag WAITS on one mend** (`2026-12-11-forgotten-node.md`). `release/0.8.5` (local, `build/wt-085`, 324234ac: a3921e37 plus notes) holds everything else in
+**0.8.5 is the next version any host moves to. Its tag WAITS on one mend** (`2026-12-11-forgotten-node.md`; the reasons and rulings behind 0.8.5: `2026-12-11-notes-085.md`). `release/0.8.5` (local, `build/wt-085`, 324234ac: a3921e37 plus notes) holds everything else in
 scope, and the scope is closed: anything more goes to the coordinator as a finding first. Runs done: `COMPLETED.md`, "0.8.5's runs before the gate".
 
 1. **The forgotten node. RED on both versions** (venus, Release: 0.8.5's code at 9a623d79, 05:16Z; 0.8.4 at a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after
@@ -74,10 +74,6 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
 that an acquire can now fail) and the install hold; the unnamed repair's design;
 Ilmarinen for its three answers. Dannan waits for nothing of ours.
 
-**The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
-`...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty
-days. Ilmarinen told 06:21Z.
-
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
 
 - **A restored node loses acknowledged writes (0.5.0 on). First in 0.8.6, ahead of everything there (the coordinator).** It reuses commit numbers its peers have seen;
@@ -128,15 +124,16 @@ days. Ilmarinen told 06:21Z.
 0.8.5 states both limits (notes, restore.md, registers.md); its scope stays closed.
 
 **After it, in order:**
-- **0.8.6:** repair of what nothing names, DATA and CONTROL (last section; draft
+- **0.8.6:** repair of what nothing names, DATA and CONTROL (`2026-12-11-notes-085.md`; draft
   `2026-12-11-repair-unnamed.md`; the survey's cost to the coordinator before the fix is built); the
-  truncation bound for a node never idle; the way out for claims under a node's id, with counts (last section), **on a condition** (the coordinator,
+  truncation bound for a node never idle; the way out for claims under a node's id, with the count and bytes of claims kept per node id (`2026-12-11-notes-085.md`), **on a condition** (the coordinator,
   2026-12-11): the design first shows that no claim a commit to a non-register space made is released when nothing names its object, the space not
   open or without a usable head there included (`listed_elsewhere` skips such a space; today the known nodes clocked at zero cover it). Tests first:
   no owner, one register space and another space with DATA claims, nothing of the other released or swept; the same with it not open; the same on a
   node restored from an older backup. Each runs with the other space writing under the node's id, as in a store 0.5.0 made, and is seen to fail once
   with the known nodes' clocking taken out (`register_reachability.cpp:257`) and nothing in its place; a random author, whose claims are never
-  released, is the second case. If the design cannot show it, the rule stays out; a status key for both owed counts;
+  released, is the second case. One case more: a register space is opened, or a peer whose head lists the id comes back, after the owner has
+  begun to release; no release made on the old view may be possible where that head still needs the DATA. If the design cannot show it, the rule stays out; a status key for both owed counts;
   **damage in the middle of a journal refuses** (draft: `TODO/2026-12-11-journal-damage.md`; to the coordinator first: after a power cut a later unsynced frame can be on the disk and an
   earlier one not, which is an ordinary crash and must open; show where the journal syncs, refuse only for damage before something synced; the damaged
   trie node taken for a tear, `ledger/object_trie.cpp:449`, goes with it); then the stuck holder's stale survey (`availability.cpp`: it surveys again
@@ -279,14 +276,12 @@ packaged (0.16.0). After the 0.8.4 tag: run the jobs' commands in a trixie conta
 neptune), merge to develop, and report develop's and main's runs to the coordinator.
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
-Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed; the
-gate commit 5fc3567e is merged into it (dcfdda09, not built), `feature/repair-credit` still to come. The
-code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
+Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed, tip 4a247983: the gate commit
+5fc3567e, `feature/clock-growth` and `feature/owed-counts` are merged into it, 0.8.5's work still to come. **Running since 10:01Z on saturn** (Clang Release, `/root/collect/durable-touched/`): its first
+build since those merges and the suites they touched; the whole suite waits until it stands on 0.8.6. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
-test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after the
-0.8.4 tag** (the coordinator). It now holds 0.8.4's first candidate (d9b486c2; merge 5fc3567e too) and `feature/clock-growth`, merged
-2026-12-10, conflicts in docs only, syntax checked, not built; so what is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
+test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after 0.8.6** (the coordinator). What is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 `dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
 byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
 memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
@@ -703,138 +698,3 @@ Each still governs; reopened only by asking.
 - **Bound from Dannan's plan:** Dagda is a peer hosted system linking Dannan; heads calls the owner's merge, never
   merges itself; head spaces take `replicas: N` at `open()`; ordered execution is `Registration.ordered`; store
   figures travel as Dannan adverts.
-
-## Repair covers only what something names (found 2026-12-11; shown by tests, "Resume here" item 6)
-
-Two holes, one fault of ours; no host is to register a provider or make claims to get round it.
-- **DATA:** the survey drops every id no provider lists and no register's `refs` names (`ledger/availability.cpp:74`, `:98`).
-- **CONTROL:** survey, pushes and pulls are DATA only (`store/availability.cpp:122`).
-
-What does bring an object back: the owed-copies thread; the claim walk (`ledger/claim_walk.cpp`, DATA and CONTROL), where this node
-claimed the object and kept its state; a foreground or read-ahead read, at best effort, into the cache and not the store where
-a block cache is on; and `ensure_local`, which returns true only once the store holds it. Neither read nor `ensure_local` claims.
-So a node that lost objects and state together (Ilmarinen keeps both under one directory) does not refill. Commits do claim
-(`Space::claim`, `heads/space.cpp:490`, from `introduced()`); the earlier note here that Ilmarinen makes no claims was wrong.
-
-**0.7.0 against 0.8.4, by reading, for Ilmarinen 0.1.1.** The claim walk, repair's step and the claim store are the same files. The
-survey differs only in how it calls its peers. The owed-copies journal gained CONTROL debts in 0.8.0, so a node returns to
-0.7.0 only with `control_owed_count` at 0. New for a host without a provider: since 0.8.1 the collector runs where a register
-space is open. With no provider it sweeps no CONTROL, and DATA only if claimed here and fully released. The owed thread's DATA side is the
-same; CONTROL is better (what an offer or claim missed is owed and paid).
-
-**Fault in 0.8.1 on: two spaces sharing an author lose live data (by reading, 2026-12-11; no test yet).** The release clock is by
-author alone (`heads/register_reachability.cpp:173`), and a claim does not say which space made it. In 0.5.0, the first with register spaces,
-a new space wrote under the node's id, so a register space and a tree space of one node share an author, and an upgraded store
-keeps its author file (`heads/replica.cpp:366`). The register space's clock then releases the tree space's claims, on every node
-that holds them, and the DATA goes after the grace. Spaces first written by 0.5.1 or later are safe. Decided by the coordinator: the fix goes
-in 0.8.5 if the test shows the loss, whatever version the live stores began on. It asks every host which version made its stores.
-Which hosts (answers 2026-12-11): Ilmarinen no (stores by 0.5.1-19); Manannan no (by 0.6.1, register spaces only); Macha no, by
-reading (heads off, so no space of Dagda's and the owner alone is asked); no store at Ath, Kvasir, Lugh, Aonbharr, Mimir. Lir and Louhi to
-answer. The lease space, one on every node with heads on, claims nothing and is not counted.
-The mirror, in every version: a provider's clock that lists an author another space also writes under releases that space's claims
-(`ledger/union_reachability.cpp:121`; 0.5.0 asks the provider alone). The fix covers both directions.
-Asked of the fix by the coordinator: it holds for existing stores as they are, matches by space (Aonbharr and Ath will have many register
-spaces a node), and is tested with a store 0.5.0 wrote, with a provider, and with heads off.
-To establish: whether anything claims again a live object wrongly released.
-
-**The coordinator's rulings (2026-12-11):** (1) the log line at open goes in 0.8.5: it names the space, says in plain words what it means, and
-is tested on the store 0.5.0's code wrote; (2) the mirror is covered, its own test red first; (3) 0.8.5's notes say how a host finds a wrong
-release (walk its heads, check each object is there), and whether anything claims it again; (4) **new, it decides Macha's install:** read what
-changed from 0.5.0 to 0.8.2 for existing data (`ledger/retention.cpp` first, then the claim store, the journal, every stored format): does a
-0.5.0 store open unchanged, is anything released or pruned that 0.5.0 would keep, can 0.5.0 open it again after; a provider registered and
-heads off. Order: the collector tests, 0.8.5's fix, then (4), or (4) while a test runs. Ilmarinen 0.1.1 waits only for the own-authors test
-and 0.8.4's arm64 packages: tell the coordinator as each is done.
-
-**A count of 0 does not make a return to 0.7.0 safe (Macha found it, 2026-12-11; confirmed by reading `ledger/owed_copies.cpp`).** Paying a
-CONTROL debt appends operation 4 and the journal is rewritten only past 1,024 frames (:88, :151), so operations 3 and 4 stay in
-`ledger/owed-copies.bin`; 0.7.0 refuses any operation but 1 and 2. For 0.8.5: rewrite the journal when the last CONTROL debt is paid, and at
-open when none is owed but such frames are there (a crash or a failed rewrite, and stores 0.8.0 to 0.8.4 left). Test first: the journal
-opened by 0.7.0's own code, seen to refuse, then to open. Correct the advice: `docs/guide/objects.md:72`, `CHANGELOG.md:112`, LLMS.yaml if it
-says so, 0.8.4's notes, `build/answers-after-083.md`. Until then, by hand and untested: no writers, both owed counts 0, stop the node, move
-the journal aside. Ilmarinen 0.1.1's rollback rests on it.
-
-**Notes for the next steps (2026-12-11, 01:30Z).**
-- **0.8.4's arm64 packages were built and lost.** Tag 0.8.4 in trixie on jupiter: 1261 passed in the package build, lintian clean, installed. The copy
-  out of the container then failed and the script hid it: that machine's Docker maps the container's root to a user that may not write to
-  root's directories. Before any package run: make `out/` writable to it, prove a write before the build, and never hide the copy's error.
-  Not built again (the coordinator). The script for 0.8.5 is mended: `build/gate-085/deb-run.sh`, sha256s inside and again after the copy.
-- **Runs.** venus: `feature/shared-author` is now cd99148e (tests) and e6ac3a01 (fix), `feature/owed-journal` 0987fa07 and 4442a98e, both local;
-  outputs `/root/collect/{author,journal}`. The first author run did not compile (an unbraced assertion); nothing was tested by it. jupiter:
-  `/root/gate-084/credit-{retry-red,retry-green,red-extent}`.
-- **The coordinator accepts the five points and 0.8.6's way out, and the journal's second fault is in 0.8.5's scope.** One store opened by each version
-  in turn is enough if one process cannot hold a mixed cluster; the notes say which was run. 0.8.5's notes also say: going back to 0.8.1 to
-  0.8.4 brings the author fault back; going back to 0.7.0 needs nothing owed, and how an operator reads both counts. (No status key carries
-  them: a host reads `owed_count()` and `control_owed_count()`; an operator reads the open's two lines, `N objects still owe copies` and
-  `N CONTROL debts still owed`, neither when nothing is owed.)
-- **0.8.6, one case added to the narrower rule, test first:** a register space is opened, or a peer whose head lists the id comes back, after the owner
-  has begun to release. No release made on the old view may be possible where that head still needs the DATA; if one is, say what stops it.
-- **Macha's reading, 0.5.0 (13ae9ff5) to 0.8.2 (9b6a42c7): finished and sent (2026-12-11), from the diffs, no test yet.** With a provider
-  registered and heads off: a 0.5.0 store opens unchanged; nothing is released or pruned that 0.5.0 would keep (no register space open, so the
-  union passes everything to the owner; the one new collector condition applies only with no owner and keeps more); 0.5.0 can open it again by
-  its formats, and ignores `owed-copies.bin`. New refusals at open: a journal frame that decrypts and cannot be read; a pack threshold, extent
-  size or claim batch past its limit. A release clock drops zeros before it is written. The store 0.5.0's code wrote tests it, back to 0.5.0 too.
-- **0.8.6 also gets a status key for both owed counts**, with the count and bytes of claims kept per node id (the coordinator).
-
-- **Macha 0.98.0 goes out on 0.8.5 (the coordinator, 2026-12-11), after its own upgrade test.** So this must pass before 0.8.5's tag: a store
-  0.5.0 really wrote, an owner registered, heads off, collector passes past the grace, then opened by 0.5.0 again. 0.8.5's notes get, for
-  who comes from 0.5.0: the two cases in which opening is now refused, limits as numbers and what an operator does (pack threshold at most
-  128 MiB, `local_format.h:70`; extent size 1 byte to 128 MiB, claim batch 1 to 1,000,000 ids, `store/messages.h:83,86`; a journal frame that
-  decrypts and cannot be read); and that 0.5.0 ignores owed copies. One node on 0.5.0 beside 0.8.5 is tested before the gate.
-- **The probe, how old stores are really written (designed, not written).** Apt has libdagda-dev 0.5.0, 0.7.1, 0.8.0 and 0.8.2 (arm64), each with its own
-  `dagda/test/fixtures/cluster.h` installed (the same file from 0.5.0 to 0.8.4) and its own Dannan (0.12.4, ..., 0.14.1). So one source,
-  `build/probe/probe.cpp`, compiled in a trixie container against each version's packages and against 0.8.5's build, run in turn over one
-  kept directory (`Cluster(kept, dead_after)`). No old version is built. Steps: (A) heads off, owner: 0.5.0 writes DATA and CONTROL under
-  the node's id; 0.8.5 opens, passes past the grace, nothing named or ahead of the clock is lost, what was let go goes; 0.5.0 opens it again.
-  (B) a tree space beside a register space: 0.5.0 writes; 0.8.2 loses the piece on a copy of the store; 0.8.5 keeps it and logs each space once.
-  (C) after 0.8.5: 0.8.2, 0.7.1, then 0.8.5 again over the same store. The cases are those of `node_maintenance_test.cpp` on
-  `feature/shared-author`. The three debs are in venus:/root/collect/probe/debs.
-
-**Lir's truncation, closed (2026-12-11): no fault of Dagda's.** The test writes on node 1 and watched node 0, which takes commits in batches: 246, 248 and
-218 records in the failing runs, under the 256 at which history is cut. Why 0.8.2 never failed is not shown. It holds nothing in 0.8.5.
-
-**Our own fault, in every version:** truncation is skipped on a busy pass (`node.cpp:1033`), so a node whose foreground never rests for
-`foreground_quiet` keeps all its history, with no bound. Wanted: past some multiple of the threshold it runs busy or not. Which release: to
-ask the coordinator.
-
-**The shared author's fix, settled (2026-12-11; replaces the proposal (a) to (c) above; on `feature/shared-author`).** Read for it: a release clock
-entry of 0 releases nothing (`ledger/retention.cpp:59`), and the union takes the lower of two clocks, so one entry of 0 covers the mirror too.
-1. `heads::RegisterReachability` takes a function for the nodes known (`Nodes::roster()` and this node). With a register space open, `release()`
-   clocks at 0: every node id it has seen since the process started (the roster drops an absent node after `dead_after`, so the set is kept),
-   and every author listed by a usable head of an open space that is no register space, where a register space's clock lists it too. The
-   authors withheld are found in `release_head()` and are part of its digest, or a published release would outlive a node's return.
-2. `Replica::leave_node_author(node)`, called by `Space`'s constructor: an author record under the node's own id takes a fresh author, the node id
-   kept among the past ones. It only looks when the record is not the node's (nothing is loaded or created), and runs before any commit, so
-   nothing is in flight. Without it point 1 would keep every later claim for ever: growth with no removal. `Space` logs it, naming the space.
-   So the log line at open says a space wrote under the node's id until now.
-3. What stays for ever: claims made before the upgrade under a node's id, each bounded by what was written then. Say so in the notes.
-4. Not covered: a node absent since this node started, whose other space is not open here, sharing its id with a register space open here.
-The tests' shared author is then made so: open, write the author record, commit (the load is lazy), stop, start, and let the collector pass.
-
-**Rulings by the coordinator (2026-12-11, second set).** (1) 0.8.5 is the next version any host moves to; 0.8.4's running arm64 build is let finish,
-staged and reported, and goes on apt with 0.8.5; no new 0.8.4 job. (2) 0.8.5's scope is closed: repair credit, the retry wake-up, the collector with
-shared authors and the mirror case, the log line at open, the owed-copies journal rewritten at the last CONTROL debt and at open. (3) The truncation
-bound goes in 0.8.6 (test first: foreground work that never pauses, history stays under the bound), unless Lir's figures show it is why its test
-fails on 1d9ab558, then in 0.8.5; that cause is known before 0.8.5 is tagged. (4) Moving `owed-copies.bin` aside is not published until Ilmarinen's
-rehearsal has shown it; the docs say a return from 0.8.0 to 0.8.4 to 0.7.0 is not supported once a CONTROL debt has existed. (5) The full list
-of 0.8.5's changes goes to the coordinator when its head is fixed, before the gate.
-
-**The shared author, the coordinator's five points (answered 2026-12-11, by reading; 1 to 3 to be tested before the gate).**
-(1) The fresh author is persisted by a file replace before the space finishes opening; add a test of a crash before that replace.
-(2) `heads/replica.cpp` is the same file in 0.5.1, 0.7.0, 0.8.2 and 0.8.4, and 0.5.0 reads the same record, so a return goes on under the new
-author. On 0.8.1 to 0.8.4 the old fault returns with it; 0.5.0 to 0.8.0 have no collector over register spaces. Open one store with each
-in turn. (3) Nothing checks a claim's author against the nodes known, so old nodes take the new one; an old collector reaches only what a
-register clock lists. Run a mixed cluster if one process can hold it, or say it was not run.
-(4) and (5), **proposed for 0.8.6:** while a register space is open, whatever an owner claims under a node's id stays for ever, past and future,
-so Macha must open no register space before 0.8.6 (its move to Ath would). Way out: withhold a node's id only while a register space lists it,
-or while this node cannot show its head of that space is up to date; otherwise the owner answers alone. Claiming again and retiring is
-needed only where a register space really wrote under the id, which no known store has. With it, a count and bytes per node id: a claim
-names no space, and the count needs a walk of the claim ledger, so not at open.
-
-**The owed-copies journal, a second fault (found 2026-12-11, in 0.7.0 too):** a compaction with nothing held wrote no `.next`, so its rename failed and
-the journal grew for good after about 512 debts owed and paid one at a time. Same mend, same branch; the coordinator is told.
-
-**0.8.6, decided by the coordinator (2026-12-11)**, ahead of DurableStore because it decides whether a replaced node gets its data back.
-Test first: no provider, three copies, one node replaced with an empty disk, repair alone brings back every DATA and CONTROL object;
-state kept and state lost. Likely fix for DATA: where nothing can say what is garbage, everything held counts; cost not known. Draft for
-CONTROL: each node pulls what its inventory names and it lacks (`ControlObjectFetch::pull`), with no new message. Open: whether
-CONTROL's copies are every member or the object's set, and its pace, as it is outside the DATA credit.
