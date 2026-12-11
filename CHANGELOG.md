@@ -78,6 +78,12 @@ asked before each delete, so it must be cheap. The register spaces' own provider
 
 Known faults, not fixed here:
 
+- **A node restored from an older copy of its own state can lose writes it has acknowledged, without a log line**, in every
+  version from 0.5.0 to this one. It numbers its commits on from the copy, and a commit under a number its peers have already
+  seen from it is dropped when they meet, though the host was told it stands. Before such a node first starts, put an
+  empty file `author-chain-broken` in each directory under `heads/` of its state directory (`docs/guide/restore.md`).
+  The fault and this step were found by reading; the step is not tried yet. A node that was only stopped or switched off is
+  not affected. The fix is planned for 0.8.6.
 - **Repair sends peers nothing that no inventory names.** On a host with no `ReachabilityProvider` registered that is
   everything but the DATA its open register spaces name. Such an object has the copies its write made, the second copy
   sent after it, the copies owed for it, retried every `owed_retry`, and whatever the host refills itself. A node still
@@ -92,10 +98,6 @@ Known faults, not fixed here:
   not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
   such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
 - **History is not truncated on a node whose foreground work never pauses.**
-- **A node restored from an older copy of its own state can lose new writes**, in every version so far. It numbers its
-  commits on from the copy, and its peers drop, without an error, commits under numbers they have already seen from it.
-  Before it first starts, put an empty file `author-chain-broken` in each directory under `heads/` of its state directory
-  (`docs/guide/restore.md`). A node that was only stopped or switched off is not affected.
 - **A node whose state is older than a register space's tombstone window can bring removed keys back** if it has
   commits its peers never saw, and nothing refuses or warns. The state may come from a backup, or the node was switched off or ran cut off from its peers that
   long. The window is 30 days unless the host set another. Check the age before such a node meets its peers, and read

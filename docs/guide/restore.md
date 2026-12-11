@@ -19,6 +19,12 @@ Put an empty file named `author-chain-broken` in each directory under `heads/` o
 directory. At its first commit in that space the node takes a new author id and starts again from
 one, and removes the file. Its earlier commits are still known as its own.
 
+This step was found by reading the code and is not yet proved by a run.
+
+The host's own counters go back with the backup too: a number the host gives out per node, such as an inode
+number, may already have been used by the node before it was restored, and a new author does not change that.
+A host that keeps such counters gives out none until the node has caught up, as below.
+
 ## How old the state may be
 
 Do not start a node on a state as old as the shortest tombstone window of its register spaces
