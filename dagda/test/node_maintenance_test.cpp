@@ -19,6 +19,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -420,6 +421,57 @@ TEST_P(AHeadDuringANodesSweep, KeepsWhatTheHeadNames) {
   EXPECT_TRUE(a.data().has(named));
   EXPECT_FALSE(a.data().has(unnamed)) << "the sweep never ran again";
   a.dagda_node().unregister_reachability(domain::domain_v1);
+  a.stop();
+}
+
+TEST(MeasureStamp, CostAndRebuilds) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces());
+  size_t opened_spaces = 0;
+  for (const size_t count : {1u, 16u, 64u}) {
+    for (; opened_spaces < count; ++opened_spaces) {
+      const auto id = open_registers(a, "measure/" + std::to_string(opened_spaces));
+      (void)commit_refs(a, id, "k", {});
+    }
+    (void)provider.inventory({});
+    constexpr int calls = 2000;
+    const auto from = std::chrono::steady_clock::now();
+    uint64_t sum = 0;
+    for (int i = 0; i < calls; ++i) sum ^= provider.known_generation();
+    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - from).count() / calls;
+    std::cout << "MEASURE spaces=" << count << " known_generation_ns=" << ns << " x" << (sum & 1) << std::endl;
+  }
+  // Twenty rounds: this node commits, a peer's sibling of that commit arrives, two passes.
+  const auto space = open_registers(a, "measure/rounds");
+  auto* opened = a.dagda_node().spaces()->find(space);
+  (void)commit_refs(a, space, "base", {});
+  int rebuilt = 0;
+  int passes = 0;
+  const auto pass = [&] {
+    const auto report = a.run_maintenance_once();
+    ++passes;
+    if (report.gc && report.gc->rebuilt_inventory) ++rebuilt;
+  };
+  for (int i = 0; i < 4; ++i) pass();
+  std::cout << "MEASURE settling passes=" << passes << " rebuilt=" << rebuilt << std::endl;
+  passes = rebuilt = 0;
+  for (int round = 0; round < 20; ++round) {
+    const auto parent = opened->current();
+    const auto held = opened->replica().accepted_heads();
+    ASSERT_TRUE(parent);
+    ASSERT_EQ(held.size(), 1u);
+    (void)commit_refs(a, space, "mine", {});
+    pass();
+    pass();
+    const auto record = peer_commit(a, space, *parent, held.front(), "theirs", {});
+    ASSERT_TRUE(opened->replica().store_commit(record));
+    (void)opened->accept(heads::Acceptance{record.generation, record.hash, 1, {a.id()}});
+    pass();
+    pass();
+  }
+  std::cout << "MEASURE rounds=20 passes=" << passes << " rebuilt=" << rebuilt << std::endl;
   a.stop();
 }
 
