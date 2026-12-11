@@ -413,6 +413,8 @@ TEST_F(LeaseKeeperTest, AHolderWhoseEpochWasPassedIsGrantedPastTheMark) {
   node_a.members.join(b);
   node_b.members.join(a);
   boost::asio::thread_pool pool(1);
+  const GrantId grant_a{a, {1}};
+  const GrantId grant_b{b, {2}};
   for (const bool by_take_over : {false, true}) {
     SCOPED_TRACE(by_take_over ? "take_over" : "acquire");
     Marked head;
@@ -428,8 +430,8 @@ TEST_F(LeaseKeeperTest, AHolderWhoseEpochWasPassedIsGrantedPastTheMark) {
 
     // The other side granted and released up to epoch 7, and the receiver saw it.
     head.mark = 7;
-    EXPECT_TRUE(receiver.admit("will", 7, b).admitted);
-    EXPECT_FALSE(receiver.admit("will", first.lease->epoch, a).admitted);
+    EXPECT_TRUE(receiver.admit("will", 7, grant_b).admitted);
+    EXPECT_FALSE(receiver.admit("will", first.lease->epoch, grant_a).admitted);
     if (!by_take_over) {
       EXPECT_EQ(ask(node_b).outcome, Acquisition::Outcome::held_elsewhere) << "the mark moves nobody else's lease";
     }
@@ -437,7 +439,7 @@ TEST_F(LeaseKeeperTest, AHolderWhoseEpochWasPassedIsGrantedPastTheMark) {
     ASSERT_EQ(again.outcome, Acquisition::Outcome::taken) << again.why;
     EXPECT_EQ(again.lease->holder, a);
     EXPECT_EQ(again.lease->epoch, 8u);
-    EXPECT_TRUE(receiver.admit("will", again.lease->epoch, a).admitted);
+    EXPECT_TRUE(receiver.admit("will", again.lease->epoch, grant_a).admitted);
 
     // Once past it, the mark asks for nothing more.
     const auto joins = head.records.joins();
