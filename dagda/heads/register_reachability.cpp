@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 #include "dagda/contract/stopping.h"
 #include "dagda/heads/exchange.h"
@@ -70,7 +71,10 @@ void refer(const Space& space, const RegisterMap& map, const SpaceView& view, co
 
 }  // namespace
 
-RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces) : _registers(registers), _spaces(spaces) {}
+RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes)
+    : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)) {
+  if (!_nodes) throw std::invalid_argument("the register spaces' reachability needs the nodes known");
+}
 
 std::vector<RegisterReachability::Open> RegisterReachability::open() const {
   std::vector<Open> out;
@@ -81,6 +85,18 @@ std::vector<RegisterReachability::Open> RegisterReachability::open() const {
 }
 
 size_t RegisterReachability::open_spaces() const { return open().size(); }
+
+std::set<NodeId> RegisterReachability::listed_elsewhere() const {
+  std::set<NodeId> out;
+  for (const auto* exchange : _spaces->exchanges()) {
+    if (_registers.find(exchange->space_id())) continue;
+    const auto* space = _spaces->find(exchange->space_id());
+    if (!space) continue;
+    for (const auto& head : space->usable_heads())
+      for (const auto& [author, sequence] : space->fields(space->view_of(HeadIdentity{head.generation, head.hash})).clock) out.insert(author);
+  }
+  return out;
+}
 
 uint64_t RegisterReachability::generation() {
   const auto spaces = open();
@@ -180,17 +196,31 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
     }
     held.push_back(std::move(one));
   }
+  for (const auto& node : _nodes()) _known_nodes.insert(node);
+  std::set<NodeId> elsewhere;
+  try {
+    elsewhere = listed_elsewhere();
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  // In the digest, so a release answered before an author was withheld is not used after.
+  for (const auto* withheld : {&_known_nodes, &elsewhere}) {
+    hash_u64(hash, withheld->size());
+    for (const auto& author : *withheld) hash.update(author.bytes);
+  }
   const Hash256 digest = hash.finish();
-  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.first == digest; });
+  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.head == digest; });
   if (found == _releases.end()) {
-    _releases.emplace_back(digest, std::move(held));
+    _releases.push_back(Release{digest, std::move(held), _known_nodes, std::move(elsewhere)});
     if (_releases.size() > releases_kept) _releases.erase(_releases.begin());
   }
   return digest;
 }
 
 contract::Reachability RegisterReachability::release(const contract::Hash256& head) {
-  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.first == head; });
+  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.head == head; });
   if (found == _releases.end()) throw std::invalid_argument("not a release head the register spaces answered");
   contract::Reachability out;
   out.complete = true;
@@ -200,7 +230,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
     const auto [at, inserted] = out.clock.try_emplace(author, sequence);
     if (!inserted) at->second = std::min(at->second, sequence);
   };
-  for (const auto& held : found->second) {
+  for (const auto& held : found->spaces) {
     auto* space = _spaces ? _spaces->find(held.id) : nullptr;
     const auto map = _registers.find(held.id);
     if (!space || !map) {
@@ -222,6 +252,9 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
       out.complete = false;
     }
   }
+  for (auto& [author, sequence] : out.clock)
+    if (found->elsewhere.contains(author)) sequence = 0;
+  for (const auto& node : found->nodes) out.clock[node] = 0;
   return out;
 }
 
