@@ -60,7 +60,8 @@ difference. An older node refuses the name, so it counts as not answering for CO
      `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` (`feature/repair-unnamed` 7cdd0820; two nodes, the second replaced whole; 0.8.5's code; saturn, arm64, Clang Release,
      07:24Z): red. Three hours on, with a grace of two, the first node has swept the object and the repaired copy still stands after 90 s of passes on both nodes.
    - A holder that was away while a claim was released still shows the claim, and may push to nodes that have swept the object. With the claim carried, they release and sweep it again.
-     Without it, it stays on them for good. One case for it.
+     Without it, it stays on them for good. `NodeMaintenance.AHolderBackAfterTheReleaseLeavesNoCopyBehind` (29046346, saturn, 07:35Z): green today, so it guards the fix. It does not
+     show whether the returning node sent anything; with the fix in, it must be seen to fail once with the claims left off the copy.
 2. **Who pushes.** Every holder sees the same peer lacking the object. Today's order of owners must hold for claimed objects too.
 3. **The claim travels with the copy, or not.** A pushed object nothing names and nobody claims at the receiver is never swept while
    that node has no provider, and is swept after its grace once it has one. Repair claims nothing today.
