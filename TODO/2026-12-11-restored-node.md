@@ -44,6 +44,10 @@ back from the later head met a cut (an entry whose parent is not held) at or abo
 and did not meet the head, the head is not an ancestor, whatever the clocks say, and the two are merged. This keeps the register spaces' writes also where A
 does not see the copy, unless history was cut in between. It does not help a host that judges by number in its own merge.
 
+C is weaker than it looks: a head fetched from a peer brings its history only down to the nearest whole body (`import_history_from_peer`,
+heads/exchange.cpp:488-501), so a gap there is ordinary and not a sign of age. Over a gap the clocks still decide. To let history answer more often the
+node would fetch the missing links before it drops a head of its own; what that costs on a long history has to be measured before it is proposed.
+
 A is the cure for what a restore does in practice, C limits the rest, B tells the operator. The author design that follows DurableStore covers what is left.
 
 ## What the coordinator asked
@@ -63,7 +67,8 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
 ## To check before it goes out
 
 - The red test, and a case each for the number passed, for A, for B, and for C with whole and with cut history.
-- What tells a cut in the history index from its root, over both kinds of parent (`previous_known`, `merge_parents`), and the walk's cost on this path.
+- A cut is an entry with a parent id the index does not hold (replica.cpp:1312-1334 passes over it in silence). A merge parent has no generation of its own in
+  the entry, so only an entry at or below the earlier head's generation ends the question. Still to settle: the walk's cost on this path, under the lock.
 - Birth time: seen on a Pi's ext4 (a `cp -p` gets a new one); still to see on xfs and btrfs, and in a container's volume; the call goes behind a port (Dannan's, if it will own it: ask).
 - A joiner, a seed recovery and `dagda-migrate`: each writes a state directory and must leave a true file or none.
 - `ExternalIdentity`: the host's own sequence goes back with the backup too, and the commit is then answered as covered (space.cpp:417-421) though it is new.
