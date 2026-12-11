@@ -89,7 +89,8 @@ A is the cure for what a restore does in practice, C limits the rest, B tells th
   the record anew: the file is missing at the first open, so it is made there. One case each in the tests.
 - **Settled, `ExternalIdentity`:** the host's own sequence goes back with the backup too, and its next commit is answered `covered` (space.cpp:417-421) though it is new:
   nothing is written. The origin and the number are the host's, so Dagda cannot tell a repeat from a retry; a new author does not help. The sign is the host's cue to
-  take its sequence past what the head's clock holds for its origin, or a new origin. To be said at `ExternalIdentity` (space.h:48-54) and in restore.md. Macha uses it: tell it.
+  take its sequence past what the head's clock holds for its origin, or a new origin. To be said at `ExternalIdentity` (space.h:48-54) and in restore.md. Macha has the same rule in its own catalogue: told 2026-12-11, 07:15Z,
+  with the question whether its start can read this node's old head only (its fuse_frontend.cpp:5116 raises the number past the clock of the view read at start). Not answered yet.
 - **Other numbers used twice after a restore, by reading:**
   - *Claims.* A claim bears its commit's number. A peer whose clock already covers (author, 11) and has not yet seen the restored node's new head finds the new object
     claimed at 11 and named by nothing: the collector may release the claim, and after the grace sweep the copy, before the head arrives. A new author (A) ends it, as
