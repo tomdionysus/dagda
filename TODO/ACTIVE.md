@@ -20,6 +20,37 @@ coordinator as a finding first. Docs check clean, formatted, LLMS.yaml passes; a
 **Runs done:** the collector, the shared author with its fixture cases, the owed journal, the retry wake-up, the read errors, the wider repair case, and the store 0.5.0 wrote (A to D). Counts and
 what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
 
+**Resume here: THE TAG WAITS on a finding (2026-12-11, 04:30Z, the coordinator's question).** By reading, not run: **a node's id withheld from the collector can be forgotten.**
+- `RegisterReachability` withholds (clocks at zero) the ids in `_known_nodes`: filled from `_nodes()` at each release head (register_reachability.cpp:199), kept in memory only.
+  `_nodes()` is this node's id and Dannan's `Nodes::roster()` (node.cpp:552-556), which is `Membership::all()`. Dannan drops a node from it, and from `known-nodes.bin`, once it
+  is not heard of for `forget_after` (30 days; membership.cpp:372-389, called from node.cpp:1683), and at an identity reset (302-318). `Nodes::retire()` does not touch it:
+  it takes the node out of the agreed roster (`Nodes::members()`, `agreed-nodes.bin`), which otherwise never loses one. Dannan 0.14.1 and its develop are the same here.
+- So: a peer wrote under its own id in both spaces (0.5.0), was gone 30 days, this node restarts, only the register space is open and its head still clocks that id: neither line 257
+  nor 255-256 withholds it, and the release clock covers the claims that id made here for the tree space. This node's own id is always withheld. No test covers it:
+  `TheRegisterSpacesWithholdEveryNodeEverKnown` covers an id forgotten within one process only.
+- **Next: the fifth form, test first, result to the coordinator BEFORE any product change** (a change voids the gate on a3921e37). On `feature/author-crash`
+  (`build/wt-crash/dagda/test/node_maintenance_test.cpp`, beside the fourth form). Plan: two nodes; both spaces open on both; a's author records written as 0.5.0's
+  (`author_as_0_5_0`); a commits a piece in the tree space, then 8 and more register commits; b holds the piece, its claim and the tree's nodes' claims under a's id (assert; exchange
+  options as `joined(2)` in heads_reconcile_test.cpp:113; `commit_piece` and `commit_refs` in the same file as the case); a stops; b forgets it through Dannan itself (a new
+  fixture option for `NodeConfig::forget_after` in `fixtures/cluster.h`, beside `config.dead_after` at 579; at least twice dead_after, so 3 s; wait until b's roster lacks a);
+  b also retires it; b restarts, opens the register space only; passes, sixty days; DATA, CONTROL and claims must still be there; then the tree space is opened. The clock test
+  `last.sequence >= claimed.sequence` must hold, and `later` must be collected. Check the bundle with it on venus (claim `collect`).
+- Mends to weigh if it fails, for the coordinator to choose: (a) withhold `Nodes::members()` as well: one line, covers forgetting but not a retired id or a reset one; (b) keep the
+  known ids in a sealed file here: misses ids forgotten before the upgrade; (c) release nothing while a space with a directory under `heads/` is not open here: covers all, but a
+  space a host gave up for good would stop release. Likely (c) with a way to drop a space, or reading the closed space's heads from its files. Not decided.
+
+**Second finding, RUN (venus, 0.8.5's code, 2fbf7ce7, 04:26Z):** the restored-node cases. `...IsNotTakenForOneItsPeersHold` failed as designed. The author-chain-broken case passed: the
+  remedy works on 0.8.5's code. **But `...UnderTheSameNumberIsMerged`, expected to pass, failed too, and worse:** with as many commits after the restore as after the backup, the nodes
+  settle on one head that has NEITHER the commit made before the loss NOR the one made after it, on both nodes. Likely cause, not proved: the clocks are equal, so each head's clock covers
+  the other's item and the merge takes each as deleted by the other side. So an acknowledged write made on a healthy cluster can go too. To do: CHANGELOG.md:81-84 and restore.md on
+  `release/0.8.5` say it loses the restored node's writes while it has made FEWER commits: they must also say this (notes only); same in `2026-12-11-restored-node.md`; the test's
+  comment ("expected to pass") is wrong, the case itself is right and stays red until the guard. Tell Ilmarinen and Ath.
+
+**Order on venus (claim `collect`; `build/late-run.sh`, results `/root/collect/late/steps.log`, `done`, then `all-done`):** the crash case's four forms green (dac4d16a), red-a (1081f23c),
+red-b (020e1821), then the restored-node cases on 0.7.0 and 0.8.2. The coordinator's condition: all four green on the release's code; with line 257 out the fourth fails at the claims or
+objects and the first three pass; with both out the first three fail, and (said before the run) the fourth fails too, at claims and objects, since nothing then withholds the node's id.
+The gate record says which protection each form proves, and that the first three do not prove line 257.
+
 **In progress:**
 1. **0.8.5's gate, once, on a3921e37** (venus, claim `gate`, `/root/gate-085/`, branch `gate-085` in `dagda.bundle`): `run.sh gcc check release docs` restarted 04:04Z.
    The first start, on 494e3d1b, was void: a test case built the register provider without the node ids (the collector check and the shared author merged with no text
