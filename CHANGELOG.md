@@ -3,8 +3,8 @@
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes
-anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below, and a
-disk read error taken for a torn tail, lose a copy or leave one missing. Take 0.8.5.
+anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below, a
+disk read error taken for a torn tail, and a write the disk refused lose a copy or leave one missing. Take 0.8.5.
 
 0.8.4 was published for amd64 only, and has those faults. Anyone who took it should move to 0.8.5. On arm64 the version
 before this one is 0.8.2, which has them too, as the notes on each say.
@@ -73,8 +73,24 @@ Fixed:
   path, the offset and the system's error, and the file is not changed; once the disk reads again, the next open finds
   everything. `dagda-migrate`'s rewrite of a journal under a new key had the same fault, and now stops the same way,
   leaving the old journal as it was.
+- **A write the disk refused no longer takes later ones with it.** When the state disk was full, or a write or sync of it
+  failed, the part of the record that got in was left in the journal. Once the disk took writes again the next records
+  went in behind it and were acknowledged. The next open cut the journal at that part, and everything after it was lost:
+  claims (the collector may then free the objects they kept), copies owed, and changes to the store's own tables, the
+  reference counts and the packs that hold the heads' nodes among them. Every version from 0.5.0 to 0.8.4 has this
+  fault. A journal now goes back to the end of its last synced record before it takes another. Where it cannot, each
+  further write fails with `takes nothing until its disk does` and the system's error, and it goes on by itself once the
+  disk does, with no restart. The records written together with one that failed fail with it. The heads' history file
+  lost nothing at an open, but a head read back from it before the next restart could fail to be found; it has the same
+  mend. The reference counts could also take one change twice after such a failure, with no restart, and so let go of an
+  object still named. They are now counted again from the start instead, and also when an open has to cut their journal
+  though the node had stopped cleanly, which is what a part left by an older version looks like (`reference counts lost
+  changes they were said to hold`). **The other parts an older version left are still there after the upgrade: read "If
+  a node's state disk was ever full" below.**
 - **Every cut of a journal is logged.** One warning gives the path, the offset, the bytes dropped and the reason. 0.5.0
-  to 0.8.4 said nothing when a frame's length was impossible or ran past the end of the file.
+  to 0.8.4 said nothing when a frame's length was impossible or ran past the end of the file. A journal, and the heads'
+  history, also says once when its writes begin to fail (`takes no writes`, with the system's error) and once when they
+  are good again (`takes writes again`).
 
 For the owner of a node that registers its own `ReachabilityProvider`: `generation()` and `known_generation()` must move
 whenever the set of heads accepted does, a second head at the same generation included, and `known_generation()` is now
@@ -122,7 +138,7 @@ Known faults, not fixed here:
   `docs/guide/restore.md` before emptying it: that is right only when the peers hold everything, and what no inventory
   names the host must put back itself.
 - **Damage in the middle of a journal is cut as a torn tail is.** A frame that does not decrypt, or whose length is
-  impossible, ends the replay, and the whole frames after it go with it: look for the warning above. A damaged node of
+  impossible, ends the replay, and the whole frames after it go with it: look for the warning above. 0.8.6 is planned to keep them. A damaged node of
   the claims ledger, met while its journal is replayed, cuts that journal in the same way.
 - **A commit whose deadline passed before it started says it may yet land**, though it will not. Evidence errs on the
   safe side here: read the head before trying again, as for any unfinished commit.
@@ -142,6 +158,18 @@ current heads name, on each node.
 
 Nothing claims such an object again by itself. A commit or a merge claims only what it brings in, repair and reads claim
 nothing, and an owed CONTROL claim is made under its old dot, which the release already covers.
+
+If a node's state disk was ever full, or failed a write, **ask before restarting that node, on any version**. 0.8.5 keeps
+the loss above from happening, but does not undo it: where an older version has left part of a record in a journal, the
+first open cuts it there with what follows, by 0.8.5 as by any version before it. Until the node stops, its memory still
+holds what that open would drop. 0.8.5 logs each cut with the path, the offset and the bytes dropped. 0.8.6 is planned
+to keep what follows such a part.
+
+For the claims, whose loss can end in a deleted object, a running node mends itself. It writes all its claims to their
+ledger and starts a new `retention/claims.log` after 8192 claims and releases, at 4 MiB, or in a quiet moment once the
+file holds 4096 records. So where `stat -c %w` on that file gives a time after the disk had room again, the claims are safe
+over a restart. An earlier time, or `-`, proves nothing: leave the node running, and ask. The time says nothing of the
+copies owed or of the heads' packs.
 
 Coming from 0.5.0: the store opens as it is and nothing is converted. Opening is now refused in two cases 0.5.0 let
 pass. The host does not start, and says why. The claims and the objects are as they were, but the other stores may have done
