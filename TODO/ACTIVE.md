@@ -17,11 +17,10 @@ nothing outside the 0.8.1-to-0.11.0 line starts. Dagda: 0.8.2 (the repin target)
 amd64, for his signed upload. Every consumer is told of arm64, the coordinator of both; Aonbharr, Kvasir, Manannan 0.5.2 and
 Lugh's x86-64 job wait for apt. A packaging fix goes on a `deb/0.8.2` branch; the tag does not move.
 
-**The order (the coordinator, 2026-12-10):** 0.8.4; DurableStore's merge and its own release, with repair's credit fix (below), on Dannan 0.14.x (Mimir's
+**The order (the coordinator, 2026-12-10):** 0.8.5 (repair's credit and the collector, below); DurableStore's merge and its own release on Dannan 0.14.x (Mimir's
 live nodes hold every key in memory and Dannan 0.15.0 restarts all three at once, so their keys go to disk first); the
 lease records and the head clock together; Manannan's pair; 0.9.0. Ath's lone-node read ships with DurableStore, or
-alone if that is held up. If 0.8.4's fix changes product code, its gate is check, release, clang and TSan, and Lir's
-heal test 10 times on the new commit; if only fixture and tests, the gate already set.
+alone if that is held up.
 
 **0. First: state that only grows (the maintainer, 2026-12-10).** "unbounded growth with a hard limit is just, stupid ... I
 expect you to not make mistakes like this, identify them if you have, and fix them", and never make another project change
@@ -108,26 +107,12 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
      `heads/caught_up.cpp:353`; soon the lease records' dots too. A fold joins clocks, so an author dropped on one side comes
      back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
 
-**1. First: 0.8.4, the slow heal.** 0.8.3 (af7ad96) is gated, tagged and not packaged: its deb build failed the heal test. The tag does
-not move. Branch `feature/heal-retry` (`build/wt-hunt`, off tag 0.8.3, pushed); design, waits and runs: `TODO/2026-12-10-convergence-thread.md` there.
-- **Two causes, proved.** Dannan's simulated transport dropped a call's no-progress watch (fixture: `WorldBoundTransport` keeps it; drop
-  ours at 0.15.0). And ours: maintenance's availability survey waited up to 30 s for a cut peer on the thread that converges the heads.
-- **The fix is written and proved at both levels** (jupiter, Release, 2026-12-10): convergence on its own thread, a cut peer paid for once
-  a round, a merge's claims owed to the replicator. Red on 0.8.4's own sources and with each part out, green with all: 36 of 36. The slow
-  heal needs a space founded during the split: the four cases founded before it passed on the old code.
-- **Within its bound, with room:** 15 s allowed; agreement took 5.5 s at most over the nine split moments, 5.2 s in the second-level test.
-- **Gated on 5fc3567e (2026-12-10), accepted by the coordinator:** check; clang 1329 passed (saturn); release 1329 passed and TSan 1329
-  passed with no race reports (jupiter); the 3 permission cases passed as nobody; docs passed with 1d9ab558's comments (venus).
-  Branch tip 54bdcb1f: documents only since 1d9ab558 (the changelog's two known faults, `objects.md` on the grace, LLMS.yaml as the
-  coordinator cleared it).
-- **Next, in order:** (a) **waiting on Lir's heal test, 10 times on 1d9ab558 (saturn); any failed run stops the release.** On 10 of 10 the
-  coordinator's word is already given: (b) merge to main and develop, tag, push both; (c) debs with `build/deb-in-trixie.sh`, its log
-  checked; lintian; `release.sh -n`; stage with sha256s; ask the maintainer (below); sha256s to the coordinator with
-  `build/answers-after-083.md`; word to Ilmarinen; (d) `gh workflow run deb.yml --ref main -f version=0.8.4` for amd64.
-- **For the report** (sent 23:36Z, kept for the release): the two rewritten tests, `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail`
-  and `AStopInAMergeGoesThroughAndSetsNothingAside`, are accepted as a change of specification.
-- **LLMS.yaml is live on main** (3e89c7ee, 2026-12-10, the maintainer's order; it describes 0.8.3), merged into develop and
-  `feature/heal-retry` (54bdcb1f, which keeps 0.8.4's text; its product code is the gated commit's). The LLMS.yaml session gets the three answers after the tag.
+**1. 0.8.4 is tagged (54bdcb1f, 2026-12-10)**, on main and develop, both servers; Lir's heal test 10 of 10. The record is in COMPLETED.md. Left:
+- arm64 packages: `/root/deb084/run.sh` on jupiter (`steps.log`, `deb.log`, `out/`). Then check the log, lintian, `release.sh -n`, stage in
+  tomcully-apt/incoming/dagda/0.8.4/ with sha256s, ask the maintainer, send the coordinator the sha256s with `build/answers-after-083.md` (its point 2
+  on differing extents is superseded by `feature/extent-sizes`), word to Ilmarinen.
+- amd64 packages: the `deb` workflow, started by hand for 0.8.4. Hosted CI on main and develop: report both runs to the coordinator.
+- The LLMS.yaml session gets main's commit and its three answers.
 - **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
