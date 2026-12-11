@@ -3,6 +3,69 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-10 and 11: answered questions and finished steps, moved from the plan
+
+**1. 0.8.4 is tagged (54bdcb1f, 2026-12-10)**, on main and develop, both servers; Lir's heal test 10 of 10. The record is in COMPLETED.md. Left:
+- amd64 packages: live on apt (run 48677561229), see above. Hosted CI on main and develop: report both runs to the coordinator.
+
+- **The release branch:** `release/0.8.5` (`build/wt-085`, from the 0.8.4 tag, local): both features squashed, changelog by hand, version, LLMS.yaml
+  (`versions: ["8"]`, the faults that remain, checker passes). Not built. It holds the two branches as they are now: a change on either is brought
+  over. Next, when the runs pass: the figures into the changelog, then the gate with `build/gate-085/run.sh` (as `/root/gate-084/run.sh`: a bundle
+  `dagda.bundle` whose branch is named `gate-085`), the 3 permission cases as nobody, docs, tag, debs (`build/gate-085/deb-in-trixie.sh`), amd64 by `deb`.
+- **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on the 0.8.4 tag, local). Both faults need an object past the grace whose
+  claim has not arrived. Written: the register spaces' stamp covers every usable head (a head this node cannot read makes the inventory incomplete),
+  and both sweeps ask whether the inventory is superseded before each delete, the CONTROL one outside the owner's epoch, and end deferred.
+  - Tests: `LedgerCollector.AHeadArrivingDuring...` (two), `NodeMaintenance.ASecondHeadAtTheSameGenerationMovesTheRegisterStamp`,
+    `AHeadDuringANodesSweep.KeepsWhatTheHeadNames` (child and sibling; the head is stood once the DATA gate has opened, with no claim made).
+  - Running (2026-12-11): red then green on venus, `/root/collect/out` (`collect-run.sh`), with a scratch measurement (`MEASURE` lines, branches
+    `collect-measure` and `collect-red-measure`, never merged): the stamp's cost with 1, 16 and 64 spaces, and the inventories built over 20
+    concurrent commits. The figures go to the coordinator before the design is settled. Guide, changelog and contract wording are written.
+  - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
+
+**Found answering Ilmarinen on 0.7.0 to 0.8.2 (2026-12-10; answered), for a release after 0.8.3:**
+
+- A node cannot go back below 0.8.0 after owing a CONTROL copy, even paid. The changelog is corrected. 
+
+- The upgrade page is written on `feature/durable-store` (`docs/guide/upgrade.md`, listed, docs-check passes). No test runs two
+  versions together, and the page says so.
+- It carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
+  under the dot of the commit that first named the index. `Scope::everywhere` stops at
+  `metadata_write_copies` nodes despite its name; its comment now says so, and the name stays (renaming it breaks callers).
+- A CONTROL claim answered `held_here` true with nothing named when it had dropped an object it could not fetch. Fixed on
+  `feature/durable-store`: `ClaimEvidence::unheld` names them. Syntax checked, not built or run; its case in
+  `context_test.cpp` is still to be seen failing on the old code. The owed counts are merged there too.
+- Decided: the owed-copies journal is not compacted when its last CONTROL debt is paid. It would only serve going back below
+  0.8.0, and the guide says to use the backup.
+- Ilmarinen's second question (2026-12-10; answered from the code): with no provider registered nothing on 0.8.3 frees
+  a CONTROL object, claimed or not (`collector.cpp:346` needs an owner's control epoch). No test puts an unclaimed
+  CONTROL object before that collector, and none shows that adopting a head leaves its tree nodes unclaimed: write both.
+  A version that collects without a provider must make the missing claims good first, or not need them.
+  Promised to Ilmarinen: a test with a register space and a tree space on one node, no provider, the tree space's DATA
+  and CONTROL and their claims intact after collector passes. Its state was first made on 0.5.1 or later, so each space
+  has its own random author.
+- A node restored from an older backup may reissue a commit number it used after the backup. **Answered from the code
+  (2026-12-10):** Dagda's own commits there can do it too (the lease space, a merge's claims), so a host holding its own
+  writes back is not enough. The step: an empty `author-chain-broken` in each `heads/<space>/` before the first start, and
+  the node takes a new author id. Guide `docs/guide/restore.md` and
+  `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken`, on `feature/durable-store`; the test
+  passed in saturn's suite, and Ilmarinen is told. The `caught_up` wait stays, for reads.
+
+
+**Lir's three questions on wills (2026-12-10, sent on the maintainer's word; the first waits on this answer):**
+1. The lease limit: answered, a defect of Dagda's (law 4's last case, discipline 4); item 0.
+2. A split (answered): their design has the smaller side publish no wills, for want of a majority. **Wrong after `dead_after`** (the
+   guide on `feature/durable-store`): each side counts only nodes it hears, so both take leases and publish. Ending the
+   connections at the heal is safe; say how soon, and that both sides may publish one will.
+3. Nobody to hold a commit, and nobody answered, must be two answers: part of the holders-on-a-commit call (above).
+
+
+**LLMS.yaml, with 0.8.4** (the maintainer's order, below): written, valid, in the
+release commit, cleared by the coordinator. After that commit is pushed, send the LLMS.yaml session its path and what the
+format could not say, what was bent and which sections were left out and why. It names arm64 alone; add amd64 if the Intel debs are built.
+Before the tag it moves to format 0.7.0 (links between projects, identifiers on standards, `checked_against`, a checker): seven
+points at the end of `../lir-develop-cluster/build/llms-yaml-order.md`, section 5.6 of `../LLMS.yaml/docs/specification.md`. Others
+will refer to our interfaces by the names in it, so choose names to keep. It names or links only projects public on GitHub.
+
 ## 0.8.5's runs before the gate (2026-12-11)
 
 Red on 0.8.4's code and then green: the collector (venus: 5 failed as designed, then 58 of 58); the shared author (venus:
