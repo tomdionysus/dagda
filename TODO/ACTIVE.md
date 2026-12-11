@@ -222,7 +222,7 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
    `feature/lease-records` (worktree `build/wt-lease`, pushed). Each record carries the dot of its commit and the head's clock
    judges a deletion, so a release leaves the table at once; one epoch floor for the table keeps any epoch from being reused;
    an epoch for a name with no record is set at commit; the bound refuses a new name, never a fold.
-   **State (the branch's tip 50da7130, pushed; its first build, of c2e4a491, is running on venus since 10:06Z, results in `/root/lease-run/out-first/`):** the fold, the commit rules, the codec, the tests (the two through the
+   **State (the branch's tip 7bd07fc4, pushed; its first build, of c2e4a491, stopped on a test that still gave the fence a holder, now mended; the tip is building on venus since 10:22Z, results in `/root/lease-run/out-second/`):** the fold, the commit rules, the codec, the tests (the two through the
    contract and the real exchange among them), the fuzz corpus, the fence, the changelog and the guide are written; so is `heads/clock.{h,cpp}`, used by nothing yet. Two faults of our own found
    on 2026-12-10 and closed there: 65,536 of the longest names come to 270 MB, past the 128 MiB a message may be, so a new name is also
    refused past 16 MiB of entries (`LeaseSpace::has_room`); and the list of unconfirmed claims kept a lost claim's name for ever.
@@ -278,8 +278,10 @@ neptune), merge to develop, and report develop's and main's runs to the coordina
 
 **2. In progress: DurableStore** (`2026-12-01-acceptor-store.md`; its last two sections are what was settled with
 Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree `build/wt-durable`, not pushed, tip 4a247983: the gate commit
-5fc3567e, `feature/clock-growth` and `feature/owed-counts` are merged into it, 0.8.5's work still to come. **Running since 10:01Z on saturn** (Clang Release, `/root/collect/durable-touched/`): its first
-build since those merges and the suites they touched; the whole suite waits until it stands on 0.8.6. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
+5fc3567e, `feature/clock-growth` and `feature/owed-counts` are merged into it, 0.8.5's work still to come. **Its first build since those merges,
+and the suites they touched, pass:** 226 of 226, none skipped (saturn, Clang Release, 4a247983, 2026-12-11 10:27Z, fixtures set; agreement, context, retention,
+SimStore, DistributedStore, messages, owed copies, clocks, registers). Running since 10:28Z: four rules taken out in turn (`/root/collect/durable-broken/`), among them the old
+CONTROL claim's answer and `whole_cluster()` answering false. The whole suite waits until it stands on 0.8.6. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
 test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after 0.8.6** (the coordinator). What is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
@@ -299,7 +301,7 @@ the device's own sync rate (its directory on the disk to measure, nothing else r
 before the merge.
 
 - Status does not publish the two owed-copies counts, so an operator cannot see when the next node may be taken. Add
-  `dagda.store.owed` and `owed_control`: written with their tests on `feature/owed-counts` (syntax checked, not built). For
+  `dagda.store.owed` and `owed_control`: written with their tests on `feature/owed-counts`, built and passed in the run above. For
   DurableStore's release, with the page.
 - **Docs gate, found 2026-12-10:** 0.8.4's docs step failed on two undocumented options in `store/availability.h`; fixed in
   1d9ab558 (comments only) and the step passes. The gate reads only the headers listed in `docs/CMakeLists.txt`, so a branch can
