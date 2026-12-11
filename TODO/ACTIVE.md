@@ -54,7 +54,7 @@ scope, and the scope is closed: anything more goes to the coordinator as a findi
    What it does, and a simpler rule to propose (without a provider everything held counts), are in `2026-12-11-repair-unnamed.md`.
 
 **Waits:** the coordinator for the forgotten-node mend (asked 06:20Z, 06:52Z, 07:13Z), the restore guard's design with its two questions (the lease rule in 0.8.6 or alone; hosts told
-that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Macha for whether its start can read this node's old head only (asked 07:15Z); Dannan's export step,
+that an acquire can now fail) and the install hold; Ilmarinen for its three answers; Dannan's export step,
 after which Dagda links every target against it and Dannan may tag.
 
 **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and
