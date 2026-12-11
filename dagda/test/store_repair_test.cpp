@@ -1498,7 +1498,7 @@ TEST_P(SmallClaimedObjects, ComeBackForWhatTheyWeigh) {
   Cluster cluster;
   auto metered = windowed(time);
   metered.store.replication = 1;
-  metered.repair.idle_bandwidth_fraction = 1.0;
+  metered.repair.initial_bandwidth = extent;
   metered.repair.max_bandwidth = extent;
   auto& holder = cluster.add("holder", options(1));
   auto& node = cluster.add("node", metered);
@@ -1518,11 +1518,12 @@ TEST_P(SmallClaimedObjects, ComeBackForWhatTheyWeigh) {
   ASSERT_EQ(back(), 0);
   node.context().events().notify(node.context().events().kind("storage"));
 
-  // Ten extents of credit, for a quarter of one in bytes.
+  // Nine extents of credit (the first pass starts the clock), for a quarter of one in bytes.
   for (int second = 0; second < seconds; ++second) {
     time.advance(1s);
     (void)node.run_maintenance_once();
   }
+  ASSERT_GT(back(), 0) << "the walk never had an extent of credit: " << node.repair().gates().last_credit_bytes;
   EXPECT_EQ(back(), static_cast<std::ptrdiff_t>(count));
 }
 
