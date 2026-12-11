@@ -43,9 +43,12 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
      writer and count, `claims.log` not cut at any open, releases made by both, the zero-clock release read from a frame and from a checkpoint.
      The condition for the tag is met; going back to 0.5.0 is shown for one node, an owner registered, heads off.
    - **B passed:** on the shared author's store 0.8.2 loses the piece and 0.8.5 keeps it.
-   - **C failed at 0.7.1:** it refused the store for a CONTROL frame at offset 0 of `owed-copies.bin`, nothing changed. 0.8.2 had opened and committed
-     just before it and leaves that frame: by reading, the way back the notes call unsupported, so the case's order is wrong. To show: the same store
-     by 0.8.5, then 0.7.1 at once, then 0.8.5. If 0.7.1 still refuses: a debt still owed (the notes hold) or a paid one (a fault).
+   - **C: 0.7.1 refuses the store** for a CONTROL claim's frame at offset 0 of `owed-copies.bin`, nothing changed, also on a store only 0.5.0 and 0.8.5
+     have opened, so 0.8.2 is not the cause. The debt is unpaid, not a paid one left behind (a 66-byte owed frame and its 46-byte writer). By reading:
+     a commit's claim on every node (`retain_on_peers`) runs on a worker after the commit returns; the case stops the node at once, the claim is
+     interrupted, and a debt is recorded even by a node alone; the next open pays it and the next hurried stop leaves another. `c-rest.sh` tests it (neptune, `Crest` in
+     `steps.log`, `done-rest`): after a rest nothing is owed and 0.7.1 opens; after a hurried stop it refuses. If so the notes hold and need one sentence:
+     stop the writes, let both counts reach 0, then stop the node. If a debt stays after the rest, it is a finding for the coordinator first.
    - **D** (heads off, two nodes) not run. The gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes:
      Ilmarinen's rehearsal.
 4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
@@ -63,7 +66,7 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
   node restored from an older backup. Each runs with the other space writing under the node's id, as in a store 0.5.0 made, and is seen to fail once
   with the known nodes' clocking taken out (`register_reachability.cpp:257`) and nothing in its place; a random author, whose claims are never
   released, is the second case. If the design cannot show it, the rule stays out; a status key for both owed counts;
-  **damage in the middle of a journal refuses** (design to the coordinator first: after a power cut a later unsynced frame can be on the disk and an
+  **damage in the middle of a journal refuses** (draft: `TODO/2026-12-11-journal-damage.md`; to the coordinator first: after a power cut a later unsynced frame can be on the disk and an
   earlier one not, which is an ordinary crash and must open; show where the journal syncs, refuse only for damage before something synced; the damaged
   trie node taken for a tear, `ledger/object_trie.cpp:449`, goes with it); then the stuck holder's stale survey (`availability.cpp`: it surveys again
   only when the peers change, a peer's used space shrinks, it loses something or its inventory is rebuilt). To answer for Ilmarinen: a debt that

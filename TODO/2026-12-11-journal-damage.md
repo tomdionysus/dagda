@@ -1,0 +1,69 @@
+# Damage in the middle of a journal (0.8.6, draft)
+
+**State:** a draft made by reading `release/0.8.5`. It goes to the coordinator before anything is built (2026-12-11): refuse
+only when the damage lies before something that was synced, and show from the code where the journal syncs. The trie's
+damaged node (`object_trie.cpp`, the replay in the constructor) comes under the same design.
+
+## Where each journal syncs (`dagda/ledger/sealed_journal.cpp`)
+
+`append` is one frame and then `sync()`. `append_unsynced` leaves the sync to the caller. A failed sync throws.
+
+| File | Written by | Unsynced frames at a crash |
+|---|---|---|
+| claims log, `retention/claims.log` | `append`, a frame at a time, under the store's lock (`retention.cpp`, `retain_batch`) | one, the last |
+| a trie's `journal.log` | `append`, a frame at a time (`ObjectTrie::write`) | one, the last |
+| node pack, `nodes.pack` | `append_unsynced` then `sync()` for each node (`NodePack::put`) | one, the last |
+| owed copies, DATA, and CONTROL paid | `append` | one, the last |
+| owed copies, CONTROL owed | `owe_control`: a frame for each debt, then one `sync()` | a whole batch |
+| a trie's `nodes-*` | many `append_unsynced`, one `sync()`, and only then the root is published (`checkpoint`, `rewrite`) | any number, but nothing names them |
+| a compaction's new file | one `sync()` before the rename | never seen under the journal's name |
+
+So in the first four an append starts only after the one before it was synced, or after that one's sync failed and was reported. An open cuts a
+tail before anything is appended after it.
+
+## The rule
+
+Today `replay` cuts at the first frame that fails, whatever the failure. Three kinds of failure, told apart:
+
+1. **The frame opens under its key and cannot be applied.** It is no tear, since its tag covers it whole: refuse. The claims log and the owed
+   copies do this now (`Refused`); the trie's journal does not, where a `DecodeError` (another version, an impossible count) is cut as a tear.
+2. **What `apply` reads beside the journal fails: a trie's node that does not open or does not match its hash.** The root was published after
+   its nodes were synced, so a node a root names is never a tear: refuse, naming the nodes file and its offset.
+3. **The frame itself does not open, or its length is impossible.** It is a tear if it is the last thing written. If a whole frame that opens
+   under the key stands anywhere after it, something was written later, so the damaged one had been synced: refuse, naming both offsets.
+
+For 3 the later frame is looked for at every byte after the damage, since a damaged length says nothing about where the next frame starts. A
+length that fits and a tag that verifies are both needed, so zeros or old blocks left by a power cut are never taken for one. The cost falls
+only on an open that would cut, and the claims log and the trie's journal are bounded by their checkpoints. To measure: the worst case, a log at its
+bound damaged at its first frame.
+
+A failed sync whose frame is later found damaged with whole frames after it is refused too. That is right: those later frames were acknowledged.
+
+**Owed copies need their own answer**, since a batch of CONTROL debts shares one sync: a later frame of the same batch can be on the disk while an
+earlier one is not, which is an ordinary crash. Options:
+- (a) keep the cut there, and say in the warning that debts may have been dropped. A lost debt loses no claim and no object, only the record that a copy
+  is still to be made. **Recommended**, once repair covers what nothing names (the other work of 0.8.6).
+- (b) a batch in one frame, under a new operation. One frame a sync everywhere, but 0.8.5 could then not open a store that still owes.
+
+## What it cannot show
+
+Damage in the very last frame looks like a tear, and is cut as one: the warning is all there is. A journal damaged where every later frame is damaged
+too is the same.
+
+## To check before it is sent
+
+- Which tries are authority (the claims ledger) and which are derived and may be rebuilt instead of refusing (`<state>/ledger/data-*`, `control`,
+  `referenced`): a node should not be kept from starting by an index it can make again.
+- `rekey` and `read_only` stop at the same place and need the same rule; `NodePack` already refuses any whole frame that does not open, the last one
+  included, which is stricter than rule 3 and may refuse an ordinary crash whose last frame has its full length.
+- What an operator does about a refusal: keep the directory, restore the node from its backup, as 0.8.5's notes say for the claims log.
+
+## Tests first
+
+Each on the claims log, the trie's journal and the node pack; red where today's code cuts.
+- A flipped byte in the first, a middle and the last but one frame's ciphertext, tag, nonce and length: refused, the file the same byte for byte.
+- The same in the last frame, a file cut at every byte of the last frame, and the last frame's blocks read as zeros at full length: opens, every
+  earlier claim there.
+- A batch of CONTROL debts with a middle frame zeroed: opens.
+- A node that the trie's root names, damaged: refused, and the journal not cut.
+- A trie's journal frame of another version: refused.
