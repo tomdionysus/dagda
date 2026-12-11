@@ -78,12 +78,9 @@ long a claim made meanwhile waits.
 
 ## Tests first
 
-Branch `feature/repair-unnamed` from `release/0.8.5` (`build/wt-unnamed`), written, not run yet. The two cases are at the end of
-`dagda/test/store_repair_test.cpp`, on its `repair_alone(3, 3)` options, each node's passes run by `run_maintenance_once()` within 90 s
-as `converge()` does, in two variants: the DATA disk alone lost (`remove_all(backend())`), and the whole Dagda store (`state()` and
-`backend()`; the node id and custody are in `_dir/node` and stay). Objects claimed and unclaimed, DATA (`objects().write`, ack
-`replicated`) and CONTROL (`control().put` then `offer`, `claims().retain(control)`). Beside it a control case with the DATA named by
-`publish_inventory`, which must be green today, so that a red is the naming's.
+Branch `feature/repair-unnamed` from `release/0.8.5` (`build/wt-unnamed`); the first case and its control have run (above). They are at the end of `dagda/test/store_repair_test.cpp`,
+in two variants: the DATA disk alone lost (`backend()` and the state's `backend-identities`, without which an empty directory is taken for a disk not mounted), and the whole Dagda store
+(`state()` and `backend()`; the node id and custody stay). DATA is written at `durable`: `replicated` answers at two of three, and the third copy is owed, paid within `owed_retry`.
 
 - No provider, three copies, one node given an empty disk: repair alone brings back every DATA and every CONTROL object.
 - A provider registered, an object released by the owner and swept at one node: repair does not bring it back.
