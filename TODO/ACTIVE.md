@@ -6,10 +6,10 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
-**0.8.4 is tagged and not published** (54bdcb1f, main and tag on both servers). The coordinator, 2026-12-11: it stays off apt on both
-architectures, it has the collector's fault, no host installs it, its packages are not built again, and 0.8.5 takes its place. The staged
-amd64 files stay where they are; the coordinator keeps them out of the signing.
-0.8.2 is on apt for both architectures. 0.8.3 and 0.8.4 are installed on no Pi until the coordinator lifts the hold.
+**0.8.4 is tagged** (54bdcb1f, main and tag on both servers) **and live on apt for amd64 only**, since 2026-12-11 02:44Z, by mistake: it was to
+stay off. The coordinator leaves it there; nobody uses it (it has the collector's fault), Intel jobs name their Dagda version (0.8.2 until 0.8.5 is
+out), and 0.8.5 replaces it as the newest. The 0.8.5 notes say so. No arm64 packages of it are built. arm64's newest is 0.8.2; the Pis stay on it.
+0.8.3 and 0.8.4 are installed on no Pi until the coordinator lifts the hold.
 
 **The order (the coordinator, 2026-12-11):** the wider repair case, the commit-by-commit run, the read-error and journal runs, the store 0.5.0
 wrote, then the list of changes (`build/changes-085.md`, a draft) to the coordinator, the gate, the tag.
@@ -173,7 +173,7 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
      back unless both agree it is retired; a retired author's claims must still be releasable, and its dots respected.
 
 **1. 0.8.4 is tagged (54bdcb1f, 2026-12-10)**, on main and develop, both servers; Lir's heal test 10 of 10. The record is in COMPLETED.md. Left:
-- amd64 packages: staged with the sha256s sent (2026-12-11, run 48677561229). Hosted CI on main and develop: report both runs to the coordinator.
+- amd64 packages: live on apt (run 48677561229), see above. Hosted CI on main and develop: report both runs to the coordinator.
 - **0.8.5, before DurableStore (the coordinator, 2026-12-10):** branched from the 0.8.4 tag, two things only: repair's credit fix
   (`feature/repair-credit`) and the collector's fix. Gate once on the final commit: check, release, clang, TSan. Lir's heal test only if head
   convergence changes. DurableStore then goes on top. The coordinator has the answers on repair (below); it waits for the runs' figures.
