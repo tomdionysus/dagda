@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 14:10Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-11 14:25Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -18,8 +18,9 @@ the coordinator gets that list.
 
 1. **The gate.** The bundle on all four Pis is a6081514. Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
    - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
-   - State at 14:04Z: `check` passed (13:27Z). `gcc`'s release suite runs on saturn since 13:27Z (claim `mend`), `asan` on venus since 12:56Z (claim `gate085`). Then clang, docs and TSan, each once, on the same commit; the crash
-     case's four forms are in those suites. The repair runs stand. `run.sh` and `tools/ci.sh` run each step once and repeat no case.
+   - State at 14:25Z: `check` passed (13:27Z). **The release suite passed** (14:10Z, saturn, GCC: 1400 tests from 142 suites, 1397 passed, the 3 permission cases skipped and passed as nobody). `asan` runs on venus since 12:56Z
+     (claim `gate085`), `clang` on saturn since 14:15Z (claim `mend`, `/root/gate-085/clang/`). Then docs and TSan, each once, on the same commit; the crash case's four forms are in those suites. The repair runs stand.
+     `run.sh` and `tools/ci.sh` run each step once and repeat no case.
    - **The gate record must say:** the 3 permission and TSan's 2 cases are counted by hand (a failure in `tools/ci.sh` after 0.8.5: `feature/ci-named-cases` 0c92bc4e, local, `build/wt-named`). Four cases owe no red run, 0.8.4 lacking what they
      call (three `HeadsReplica` ones and `TheRegisterSpacesWithholdEveryNodeEverKnown`). Void, and why: the wider repair's first pair, D's first two tries, the gate on 494e3d1b (a test did not compile after two merges; it never had a
      build, so this gate first proves the collector's and the shared author's mends together: name both suites with their counts). D does not cover a roll with heads on. C tried 0.7.1, not 0.7.0, which the live forge runs.
@@ -58,13 +59,23 @@ the coordinator gets that list.
      answered inside its deadline. The cure is not a longer deadline.
    - **DATA credit held while waiting for memory** (by reading, 0.7.0 and 0.8.5; nothing is lost for good, so not for 0.8.5; told 14:08Z). A local read (`read_stages`) takes the credit, then waits in `read_memory` for an extent of
      Dannan's retained memory, up to `call_no_progress` (300 s) where the read has no deadline. Four background reads fill the 4 background leases, 64 of 128 MiB, and everything behind them waits. Mend: memory first, then credit.
+     **Accepted for 0.8.6** with two conditions: every path that takes both is listed and takes them in that order; and it is said what a read holding memory does while it waits for credit, so the wait is not only turned round. A
+     read with no deadline does not wait 300 s unseen: the line names who holds the memory, as the credit's line names its holders. Paths found that hold credit while waiting for memory: `read_stages` in distributed_store.cpp
+     (about 2615, 2636, 2659); still to read: about 917, 932, 3506, 3875 and the public `admit_data`.
      Test: the budget filled by held buffers, four such reads, and background work that needs no buffer is still admitted. Ilmarinen's eight lines in full are asked for.
    - **Louhi's two** (accepted; a design note to the coordinator before the code). 1: a head a read or a notice names can be let go between two pages. Hold it, bounded by number, age and bytes, with a typed "head not held". 2: a notice
      can arrive before the view has moved. Post it after, queued in order under the watch lock. Conditions: a reader's hold outranks a notice's, tested by a paged load under writes that fill the bound; the cost in memory on a 4 GB node
      is stated, and the bound answers, never waits; no handler runs under the lock, with tests that read `current()`, commit and close the space from one; a hold ends with the space and the node's stop; a held head named in the
      inventory moves the generation numbers, or the note says why not. Also a test of two branches: the notice names the peer's, `local` gives the own, `get_register_at(after)` sees the key and `changed` lacks it.
    - **Tests that rely on repetition** (the maintainer's rule, under Decisions): `LeaseFence.ConcurrentActionsNeverLowerTheFloor`, `LeaseKeeperTest.OneKeeperDecidesFromManyThreads` and the threaded half of the object trie's snapshot
-     case become forced cases. `DeleteStress` (a soak, disabled) goes only on the coordinator's or the maintainer's word. **Still to read and report:** the other tests that start threads, and the seeded model tests.
+     case become forced cases. `DeleteStress` is not deleted: list the races it was meant to meet, write each as a forced case, and the name then holds those cases. **After the gate and the tag, not before:** read and report the other about 20 files
+     that start threads, and the seeded model tests.
+   - **A release of a lease that missed its majority can end another node's live claim** (Aonbharr's finding, confirmed by reading 0.8.5; no test yet). H releases at epoch + 1 without a majority; the commit stays in H's head and is
+     offered at the heal; N has claimed that epoch meanwhile, a little later, and `beats()` (lease.cpp:12) lets the earlier time win. The same for a claim that missed its majority against one that has it. Ilmarinen's case is the
+     likelier: a run at B or C that ends while A is away. Nothing in Dagda acts under a lease, the collector included, so it does not hold 0.8.5. **Beside it:** after such a release the node's own `read` answers nothing, and its
+     next `acquire` proposes epoch 1 and is `lost` each time, until another holder is recorded or the node restarts (head_records.cpp:71-125). Proposed for 0.8.6, in one design note with Louhi's two: no change of the merge, since
+     old and new nodes would then fold one pair into two different heads; a release is written with the greatest time, so any claim of that epoch beats it in every version. Check first who reads `since_unix_ms` (the removal
+     mark in `standing_lease` compares with it). Claim against claim waits for the lease records. Forced tests, red first: release without a majority, claim across, heal, the claim stands; release so, then acquire at the same node.
    - **Guide and LLMS.yaml on registers** (the coordinator, for Manannan): a value made from an earlier read is written with `RegisterExpect` for the version read, or absent; on a conflict the whole decision is made again from a new
      read; the condition does not cover two nodes committing at once, until G3. A removed and remade register never shows an old version: `next_stamp` is above the highest stamp the head has carried (told Manannan; no test yet).
 
