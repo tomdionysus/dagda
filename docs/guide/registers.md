@@ -36,7 +36,9 @@ Dagda always runs the collector, and no hosted system runs its own. The register
 a node feed it through the node's own reachability provider, whether or not the node owner has
 registered one; with an owner, the collector keeps what either names. What a register names
 stays, with the nodes of the space's tree; while a space holds more than one head, what each
-names stays and no claim its authors wrote is released. With no owner registered, the DATA
+names stays and no claim its authors wrote is released. While any register space is open on a node, no claim made
+there under a node's own id is released either, nor one under an author that another open space lists as well: a claim
+does not say which space made it (stores 0.5.0 wrote have such claims). With no owner registered, the DATA
 sweep frees only an object claimed on this node whose claims are all released, never one this
 node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its
