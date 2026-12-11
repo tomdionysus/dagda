@@ -22,6 +22,7 @@
 
 #include "dagda/domain/storage_key.h"
 #include "dagda/heads/codec.h"
+#include "dagda/heads/own_files.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/heads/tree.h"
@@ -117,6 +118,10 @@ struct ReplicaOptions {
   // Opens history.log to read at open, once per stream wanted; a plain file unless a
   // test holds a disk that stops answering.
   std::function<std::unique_ptr<std::istream>(const std::filesystem::path&)> history_reader;
+  // How a file tells itself from a copy of it (own_files.h); none: whether the directory is a
+  // restored copy is not known.
+  FileIdentityReader file_identity;
+  const dannan::contract::WallClock* wall = nullptr;  // Dates a restore found; none: undated.
 };
 
 class Replica {
@@ -165,6 +170,11 @@ class Replica {
   // the past ones, so a record with none past is under a node id. Called before the first
   // mutation; any other record, or none, is left unread.
   bool leave_node_author(const NodeId& node) DANNAN_EXCLUDES(_mutex);
+  // Whether this directory's files are this node's own or an older copy put back, looked at once by
+  // the constructor: a copy has a new author before the replica is anyone's to use.
+  const OwnFiles& own_files() const noexcept { return _own_files; }
+  // For clearing a mark.
+  OwnFiles& own_files() noexcept { return _own_files; }
   // This node's author ids, the current one first.
   std::vector<NodeId> author_ids(const NodeId& node, const HeadClock& head_clock) DANNAN_EXCLUDES(_mutex);
   // Whose the ids in this node's author record are, making no record where there is none.
@@ -324,7 +334,12 @@ class Replica {
   void recover_from_seed(const Record& seed, const std::string& reason) DANNAN_REQUIRES(_mutex);
   void load_author_locked(const NodeId& node, const HeadClock& head_clock) DANNAN_REQUIRES(_mutex);
   void persist_author_locked() DANNAN_REQUIRES(_mutex);
+  void take_author_locked(const NodeId& next) DANNAN_REQUIRES(_mutex);
   void rotate_author_locked(std::string_view why) DANNAN_REQUIRES(_mutex);
+  // The constructor's look at whether this directory is a copy put back, before anything else in it.
+  void settle_own_files(bool fresh) DANNAN_EXCLUDES(_mutex);
+  std::optional<NodeId> recorded_author_locked() DANNAN_REQUIRES(_mutex);
+  void follow_author_locked(const NodeId& next) DANNAN_REQUIRES(_mutex);
   // Arms the cooldown, logs once per episode, and returns the diagnosis.
   std::string flag_unreconstructable_locked(const Hash256& hash, dannan::contract::TimePoint now, std::string_view context) const DANNAN_REQUIRES(_mutex);
   // Walks the delta chain and names the first break.
@@ -362,6 +377,8 @@ class Replica {
   CostCounters* const _costs;
   const std::function<void(const std::filesystem::path&, std::string_view)> _replace_file;
   const std::function<std::unique_ptr<std::istream>(const std::filesystem::path&)> _history_reader;
+  // Its lock is taken inside _mutex.
+  OwnFiles _own_files;
 
   // Serialises durable mutations whose history append and fsync run without
   // _mutex; held across them.

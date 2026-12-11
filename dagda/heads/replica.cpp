@@ -157,10 +157,50 @@ Replica::Replica(ReplicaOptions options)
       _pause(std::move(options.pause)),
       _costs(options.costs),
       _replace_file(file_replacer(std::move(options.replace_file))),
-      _history_reader(std::move(options.history_reader)) {
+      _history_reader(std::move(options.history_reader)),
+      _own_files({options.directory, _local_key, options.aad, std::move(options.file_identity), options.wall, _replace_file, _logger}) {
   std::filesystem::create_directories(options.directory);
+  settle_own_files(std::filesystem::is_empty(options.directory));
   open(std::move(options.recovery_seed));
   _opening = false;
+}
+
+void Replica::settle_own_files(bool fresh) {
+  Lock lock(_mutex);
+  (void)_own_files.settle(
+      fresh, [this]() DANNAN_REQUIRES(_mutex) { return recorded_author_locked(); },
+      [this](const NodeId& next) DANNAN_REQUIRES(_mutex) { follow_author_locked(next); });
+}
+
+// Who authors here, by the record alone; nobody where there is none, or where it does not open,
+// which the first mutation reports.
+std::optional<NodeId> Replica::recorded_author_locked() {
+  if (!_author_loaded) {
+    if (!std::filesystem::exists(_author_path)) return std::nullopt;
+    try {
+      load_author_locked({}, {});
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+  }
+  return _author.id;
+}
+
+void Replica::take_author_locked(const NodeId& next) {
+  _author.past.insert(_author.past.begin(), _author.id);
+  if (_author.past.size() > 64) _author.past.resize(64);
+  _author.id = next;
+  _author.reserved = 0;
+  _author.accepted = 0;
+}
+
+// The author of a restored copy: a new one, the old kept among the past ones. It answers for a
+// broken chain too, so that mark goes.
+void Replica::follow_author_locked(const NodeId& next) {
+  take_author_locked(next);
+  persist_author_locked();
+  std::error_code ignored;
+  std::filesystem::remove(_author_chain_broken_path, ignored);
 }
 
 std::optional<Record> Replica::valid_seed(const std::optional<Record>& seed) const {
@@ -407,11 +447,7 @@ void Replica::persist_author_locked() {
 }
 
 void Replica::rotate_author_locked(std::string_view why) {
-  _author.past.insert(_author.past.begin(), _author.id);
-  if (_author.past.size() > 64) _author.past.resize(64);
-  _author.id = NodeId::random();
-  _author.reserved = 0;
-  _author.accepted = 0;
+  take_author_locked(NodeId::random());
   _logger.warn("metadata author chain cannot be continued (" + std::string(why) + "); authoring as a new author");
 }
 

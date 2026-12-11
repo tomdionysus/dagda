@@ -1206,6 +1206,46 @@ TEST(HeadsReplica, ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBr
   EXPECT_FALSE(std::filesystem::exists(mark));
 }
 
+// The same without the operator's file: the whole directory put back is known for a copy at its open,
+// before it has met a peer, so its next commit is a new author's first.
+TEST(HeadsReplica, ADirectoryPutBackFromABackupTakesANewAuthorAtItsOpen) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  const auto open = [&] {
+    auto options = bed.options();
+    options.file_identity = births.reader();
+    return std::make_unique<Replica>(std::move(options));
+  };
+  const auto node = NodeId::random();
+  const auto backup = bed.path("backup");
+  Dot before{};
+  {
+    auto replica = open();
+    EXPECT_EQ(replica->own_files().opened(), heads::OwnFiles::Opened::own);
+    before = replica->reserve_mutation_dot(node, {});
+    births.put_back(bed.path(), backup);
+    EXPECT_EQ(replica->reserve_mutation_dot(node, {{before.author, 1}}), (Dot{before.author, 2}));
+  }
+  EXPECT_EQ(open()->reserve_mutation_dot(node, {{before.author, 2}}), (Dot{before.author, 3})) << "an ordinary restart keeps its author";
+
+  births.put_back(backup, bed.path());
+  auto restored = open();
+  EXPECT_EQ(restored->own_files().opened(), heads::OwnFiles::Opened::copy);
+  const auto fresh = restored->reserve_mutation_dot(node, {{before.author, 1}});
+  EXPECT_NE(fresh.author, before.author);
+  EXPECT_EQ(fresh.sequence, 1U);
+  EXPECT_EQ(restored->author_ids(node, {}), (std::vector<NodeId>{fresh.author, before.author, node}));
+  const auto marks = restored->own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].old_author, std::optional(before.author));
+  EXPECT_EQ(marks[0].new_author, std::optional(fresh.author));
+
+  restored.reset();
+  auto again = open();
+  EXPECT_EQ(again->own_files().opened(), heads::OwnFiles::Opened::own);
+  EXPECT_EQ(again->reserve_mutation_dot(node, {{before.author, 1}, {fresh.author, 1}}), (Dot{fresh.author, 2}));
+}
+
 // Up to 0.5.0 a space with no author record wrote under the node's own id, as every other space of
 // that node did. It leaves that id at its next open, once, and keeps it among the past ones.
 TEST(HeadsReplica, ASpaceThatWroteUnderTheNodesIdLeavesItOnce) {
