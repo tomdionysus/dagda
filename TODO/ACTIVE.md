@@ -47,8 +47,11 @@ after 12 s (7 s). One commit was enough in both. Reported; to go into the notes.
      once none is. A commit's claim on every node runs after the commit returns, so a stop straight after a commit leaves a debt, even on a node
      alone, and the count still read 0 just before that stop. 0.8.5 pays it at the next open; after 0.8.5 has rested 0.7.1 opens and commits. The
      notes tell the operator: stop the writes, both counts 0 for a minute, then stop the node.
-   - **D** (heads off, two nodes) running, both in one holder container's network.  The gate record says it does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes:
-     Ilmarinen's rehearsal.
+   - **D passed** (03:05Z, `d.sh`; 0.5.0 beside 0.8.5, two nodes, an owner each, heads off): each reads and holds what the other wrote, side by
+     side, after its own absence and after both collected; each collector removed the one unclaimed object. CONTROL 0.8.5 wrote while 0.5.0 was
+     away arrives by itself; what 0.5.0 wrote meanwhile does not (no such debt before 0.8.0), and 0.8.5 fetches it with `ensure_local`. Two tries
+     before it are void: Docker refused the host's network, then the case asked `Control::get`, a local read, for that object.
+     The gate record says D does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
 4. Left in the notes: which mixed-version test was run; the limits checked again at the tag (packing 128 MiB,
    extents 1 to 128 MiB, claims 1 to 1,000,000 a batch), the retry of the owed copies named beside prompt replication if the notes leave it out.
 5. The gate, once, on the final commit: check, release, clang, TSan, docs (`build/gate-085/`), the 3 permission cases as nobody. The record says that
