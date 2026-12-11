@@ -26,8 +26,19 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
    **The gate record must say:** the permission step ran 3 cases and TSan's second run 2, counted by hand (`tools/ci.sh` names them in a filter, and a renamed case
    would pass as nothing run: made a failure in the script after 0.8.5); four cases owe no red run, since 0.8.4 lacks what they call (the three `HeadsReplica` ones and
    `TheRegisterSpacesWithholdEveryNodeEverKnown`); the first pair of wider repair runs and D's first two tries are void, and why; D does not cover a roll with heads on.
+   Also: C tried 0.7.1, not 0.7.0, which the live forge runs. The coordinator read the list whole; nothing comes out.
+   **Owed before the tag (the coordinator):** (a) the rekey stopping at a read error: `LedgerSealedJournal.AFailedReadRefusesARekeyAndLeavesTheFile`, one of the 7 that failed
+   on 0.8.4's code; tell it. (b) **A crash while a space takes its own author: no test shows claims and objects kept.** `HeadsReplica.ACrashBeforeTheNewAuthorIsRecorded...`
+   covers the author record only. A node case is to be written, on a branch from 494e3d1b, and run alone beside the gate: green, the tag stands on this gate; red, no tag.
+   In `node_maintenance_test.cpp` after `what_a_tree_space_claimed_stays` (its helpers do the setting up): a tree space and a register space written under the node's id, each
+   claiming an object; stop; the open cut by a directory at `author.meta.tmp` (or whatever name Dannan's `durable_replace_file` writes; `replica.cpp:122`) so the open is
+   refused with the old record whole; cut at the first space, then at the second with the first already changed; stop, half a record left as `.tmp`, open again; then both
+   authors are their own, each claim held as before, and after the collector's passes and 60 days nothing named is gone while a superseded object is. Seen to fail once with
+   `register_reachability.cpp:257` taken out.
 2. Then: merge to main and develop (CHANGELOG.md conflicts), tag, push to both servers, the packages, stage, report. At the tag check the limits in the notes again
    (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch).
+   At staging the coordinator wants: the path, sha256s for both architectures, the gate's counts with the 3 and the 2, and whether the step by hand after a restore is
+   still "not tried" in the notes as shipped. If its runs end before staging and change the text, change the notes only.
 3. **The restored-node runs** (venus, claim `collect`, `/root/collect/restored/`): below.
 
 **Two findings, by reading, no run yet, both with the coordinator (2026-12-11, from Ilmarinen's question); for 0.8.6, tests first, then the design to it:**
@@ -72,6 +83,8 @@ what each shows: `COMPLETED.md`, "0.8.5's runs before the gate".
   right clock and a stored head far ahead issues a stamp far ahead with no refusal, and its peers refuse the head. To answer: is it so, and is the opened head's stamp handed
   to the clock; does the node then go on acknowledging writes no peer takes (if so, beside the restore fault in 0.8.6); can the stopped-store check print the highest
   stored stamp against the wall clock for each register space (Manannan needs it before its 0.6.0 goes on a live node).
+  Read so far: registers are ordered by the stamp, and `next_stamp` is as Manannan says (`register_map.cpp:398-401`); a peer's head is admitted through `HlcClock::admit` (405-411),
+  and nothing seen yet hands the opened head's own stamp to the clock. Still to read: what becomes of a refused head, and the answers on leases, expiry and tombstones.
 - **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
