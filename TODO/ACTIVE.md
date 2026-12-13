@@ -6,6 +6,17 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
+**RESUMED 2026-12-13 (the maintainer: "Continue autonomously, until you need me").** Board name now `dagda-ee`.
+- **Running:** the rest of TSan on neptune (claim `tsan085`, until 10:45Z): `build/gate-085/tsan-rest.sh` builds 6cd3afcd in the TSan tree, then once each: the cases the cut-off run never reached (`rest`), the three mended
+  cases (`three`), ci.sh's two lone cases with the deadlock detector off (`two`), the permission cases as nobody (`nobody`). Results `/root/gate-085/tsan-rest/{steps.log,*.log,done}`; waiter `bfdyk5i2s`. Together with the 922 of
+  the cut-off run this is the whole TSan step once. If one of the three still fails, the cause was read wrongly: stop and tell the coordinator.
+- **The coordinator's questions on a head held without its tree (by reading so far):** (3, first) `ControlTreeNodeStore::get` (heads/control_node_store.cpp:31-35) falls back to `ensure_control_local`, which asks the active
+  peers; so while the writer is down a commit or read needing a node only it holds fails "tree node unavailable", and once it is back and active the next attempt fetches the node: it ends by itself (still to check: the
+  writer's CONTROL copy survives its restart, being claimed there). (1) Only the lease space sets `SpaceSpec::majority` (lease/lease_space.cpp:286): a register commit is answered from its writer alone with the peers owed
+  (heads/space.cpp:452-470), so the lost commit is the known one-copy risk, and no peer's reading counts towards it. For the lease space, still to check whether a confirming peer (`replicate_accepted_head`,
+  exchange.cpp:943-954: history entry and acceptance) can count without the tree, and whether the lease space has a tree at all. Then answer the coordinator, and add the known limit to 0.8.5's notes.
+- **Then:** the tag, merge, push and staging as ordered (the go-ahead was given before the stop and the stop replaced it; the maintainer's new word restores it).
+
 **STOPPED at 15:36Z, 2026-12-11, by the maintainer's order relayed by the coordinator ("Ok, stop all agents except tomcully.com").** Start nothing (no job, push, tag, merge, staging or hosted run) until the maintainer says so, or
 the coordinator passes on their word. The order replaces the coordinator's go-ahead for the rerun and the tag of 0.8.5. Nothing of Dagda's runs on any Pi; all claims are released.
 
