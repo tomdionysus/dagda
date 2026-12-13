@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-13 12:00Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-13 11:30Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -8,9 +8,10 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 **2026-12-13: 0.8.5 is tagged** (1a07de34, annotated, from main; the coordinator accepted it: "tag it"). main and develop (merge e050317b) and the tag are pushed to origin AND the forge (the forge hold
 is released by the coordinator's "Push to the forge and GitHub"; both servers level). Board name `dagda-ee`. The gate record is in COMPLETED.md.
-- **In progress:** the arm64 debs from the tag on neptune (claim `deb085`, `/root/deb085/`, `deb-run.sh 0.8.5`, waiter `bpflfctjl`); the hosted CI run 49094803482 on the tagged commit (waiter `b1uhnmdrt`). Then: check
-  the debs once (`libdannan0.14 (>= 0.14.1)`, installs beside 0.14.2), amd64 by the GitHub deb workflow on the tag, `release.sh -n`, stage both to `tomcully-apt/incoming/dagda/0.8.5/`, send the sha256s to the
-  coordinator (it gives the maintainer the signing alert), AskUserQuestion round (sign and upload; the `pull_request` trigger; holders for G9; range erase), delete merged branches (`release/0.8.5`).
+- **0.8.5 staged for signing (2026-12-13 11:2xZ):** `tomcully-apt/incoming/dagda/0.8.5/`, 10 files, arm64 (neptune, trixie container) and amd64 (deb workflow run 49098340569), each from the tag on Dannan
+  0.14.1; in-build suite 1329 passed, 71 skipped (68 Macha fixtures, 3 permission as root), 0 failed; lintian clean; arm64 installs beside libdannan0.14 0.14.2 (venus), amd64 beside 0.14.2 not tried. Hosted CI on the
+  tag green in every job (49094803482). `release.sh -n` lists the 10 files. Report with the sha256s sent to the coordinator (`build/staging-085.md`). `release/0.8.5` and `build/wt-085` deleted.
+  **Waits on the maintainer:** sign and upload (`release.sh dagda 0.8.5`); the questions asked with it (the `pull_request` trigger, holders for G9, range erase).
 - **DurableStore contract v2 accepted** (the coordinator, 2026-12-13; Mimir acknowledged: it passes its Suite, sizes `max_queued_bytes` to its nodes, sets `fresh` only from its own founding record). **Decision:**
   DurableStore releases on Dannan 0.15.0, the AEAD and KDF through `dannan::crypto::Suite` in `Parts`; it waits on 0.15.0's tag (order 87). Owed with it: the per-file salt and key, `max_frame_bytes` and the six refusals
   with their three mends (each test red first), `max_queued_bytes`, the WARN on `fresh`, the wiped-disk known limit, the open time per GiB measured once on a Pi 4 and once on a Pi 5.
