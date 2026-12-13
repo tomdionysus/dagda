@@ -27,7 +27,11 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   it from its first release.
 - **In progress (2026-12-13, about 11:20Z): the restore guard, 0.8.6's first item.** `feature/restore-guard` (`build/wt-guard`, local, never pushed; develop with 0.8.5 merged in, 952352dd).
   Building on venus under claim `main` (2 cores, until 13:17Z): the tree is at `/root/guard/src`, `run.sh` against the installed libdannan-dev 0.14.2, results in `/root/guard/built` and `build.log`.
-  (The first configure took a stale `dannan_DIR` from the old gate tree; the cache was cleared.) Next: each case red with its rule taken out, then green, once (`build/gate-085/guard-reds.py`, `redgreen.sh`);
+  (The first configure took a stale `dannan_DIR` from the old gate tree; the cache was cleared.) **Venus run (12:4xZ, 952352dd, GCC release): 1450 ran, 1440 passed, 10 failed** — the first run's
+  ten (below, "The guard's first green run") less `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` (passed), plus `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` (new:
+  `owners_answer.entered()` 1, expected 0, store_distributed_store_test.cpp:138; to read). The mends listed there were never made: the reds were run too early (`/root/guard/reds.txt`, every
+  rule's cases red, meaningless for the cases already red). **Next: the mends below first**, then those cases and their suites once, then the reds once.
+  Was:
   release the claim; merge to develop; send the coordinator the D error's answer (1).
 - **Item 2 is written, not yet built** on `feature/future-stamp` (`build/wt-stamp`, local, uncommitted, from 2c6d7f2a). Tests 25 to 28 in heads_register_map_test.cpp are the design's 1, 6 and 8,
   plus the line at open. The code: `RegisterStampAhead`; a `StampWatch` per hlc map (register_map.cpp: the check in `stamp()` before the empty-ops return, one error line and one info line per
