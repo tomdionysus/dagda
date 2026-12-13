@@ -24,8 +24,8 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
-- **Then:** the owed answers (G3 and G9 sizes, the upgrade check, the repetition list, DeleteStress's races as forced cases), then 0.8.6. The hybrid clock answer (`TODO/2026-12-11-hybrid-clock.md`, lines checked
-  at the tag) is sent to the coordinator 2026-12-13.
+- **Then:** the owed answers (the upgrade check, the repetition list, DeleteStress's races as forced cases), then 0.8.6. The hybrid clock answer (`TODO/2026-12-11-hybrid-clock.md`, lines checked
+  at the tag) is sent to the coordinator 2026-12-13, and so are the G3 and G9 sizes (`TODO/2026-12-13-g3-g9-sizes.md`: G9 medium, G3 large, after holders).
 - **Placed (the coordinator, 2026-12-13):** 0.8.6; the DurableStore release; then **holders per commit**, designed first (Lir's wills, Aonbharr's G9), with the new-envelope writes; then **range erase** (Ath on a
   fake until then); then wrap2, register-gc, the leases. Neither promised to a release number. Each design goes to the coordinator before code, with its tests from the harms. Holders must say what a reader sees
   for a commit standing short of its holders, and what happens when holders later drop below the count. Range erase must give its bound on span and how it meets a concurrent upsert inside the range. Lir,
