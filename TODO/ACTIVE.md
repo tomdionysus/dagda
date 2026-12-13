@@ -25,26 +25,25 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
-- **In progress (2026-12-13, about 11:20Z): the restore guard, 0.8.6's first item.** `feature/restore-guard` (`build/wt-guard`, local, never pushed; develop with 0.8.5 merged in, 952352dd).
-  Building on venus under claim `main` (2 cores, until 13:17Z): the tree is at `/root/guard/src`, `run.sh` against the installed libdannan-dev 0.14.2, results in `/root/guard/built` and `build.log`.
-  (The first configure took a stale `dannan_DIR` from the old gate tree; the cache was cleared.) **Venus run (12:4xZ, 952352dd, GCC release): 1450 ran, 1440 passed, 10 failed** — the first run's
-  ten (below, "The guard's first green run") less `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` (passed), plus `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` (new:
-  `owners_answer.entered()` 1, expected 0, store_distributed_store_test.cpp:138; to read). The mends listed there were never made: the reds were run too early (`/root/guard/reds.txt`, every
-  rule's cases red, meaningless for the cases already red). **Next: the mends below first**, then those cases and their suites once, then the reds once.
-  Was:
-  release the claim; merge to develop; send the coordinator the D error's answer (1).
-- **Item 2 is written, not yet built** on `feature/future-stamp` (`build/wt-stamp`, local, uncommitted, from 2c6d7f2a). Tests 25 to 28 in heads_register_map_test.cpp are the design's 1, 6 and 8,
-  plus the line at open. The code: `RegisterStampAhead`; a `StampWatch` per hlc map (register_map.cpp: the check in `stamp()` before the empty-ops return, one error line and one info line per
-  transition, `RegisterOptions::logger` filled by Context::Registers::open); the new `SpaceSpec::status`, published by node.cpp as `heads.<space>.stamp_ahead_ms` and `stamp_ahead_refusals`;
-  Space tells `on_head` of the committed head at open. A map serves one space (spec with another name throws). Syntax check clean (`build/syntax-stamp.sh`); docs written (time.md,
-  registers.md, CHANGELOG); open question 2 answered: leases carry no HLC stamps (wall expiry, lease/keeper.cpp:45), so no refusal there. Next: on a Pi each test red with the check (or the
-  open call) taken out and green with it in, once; the full suite; then commit and merge.
+- **Resume here (2026-12-13, about 13:00Z).**
+  1. **Item 2 (future-stamp refusal)**: `feature/future-stamp` at 00d73e44 (`build/wt-stamp`, local). Built on jupiter (`/root/stamp`, Dannan 0.14.2, GCC release, rc 0). Reds once
+     each: check out -> tests 25 and 26 fail; open call out -> test 27 fails; green: `HeadsRegisterMap.*` passes. The full suite runs on jupiter now (task b4nkqh3ft; `/root/stamp/reds.txt`,
+     `suite.log`), under claim `main` on corvus-jupiter. Then: release the claim; squash onto develop; push origin and the forge. Docs done (time.md, registers.md, CHANGELOG). Leases
+     carry no HLC stamps (wall expiry), so no refusal there.
+  2. **develop, not yet pushed**: a325d23c (`DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` waits for the prompt copy at the gate instead of counting it absent: the race the
+     venus run showed). Build it with item 2's merge and run that suite once before pushing.
+  3. **The restore guard** (`feature/restore-guard`, `build/wt-guard`, local, 952352dd plus an uncommitted mend). Venus run (952352dd, GCC release): 1450 ran, 1440 passed, 10 failed: the first
+     run's ten ("The guard's first green run", below) less `HeadsSurvey.ALeaseAcquireIsNotHeld...` (passed), plus the DistributedStore race (item 2 above). Its reds ran too early, before the
+     mends (`/root/guard/reds.txt` on venus); run them again after. **Mend 7 written, not built**: `Replica::accept`, own proposal: a held head that does not descend from it by history yet bears
+     its number in its clock -> leave the author, `Own::author_left` (replaces the by-clock-only check). Next: the test corrections listed below (each with its reason, only where the
+     accepted C says the test was wrong), explain the NodeMaintenance one; the first two are Macha's assertions with changed premises: report them to the coordinator. Then those cases and
+     their suites once, then `guard-reds-venus.py` once, then merge, and send the coordinator the D error's answer.
 - **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
   with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). Item 2 is coded next.
   **Item 3 goes ahead without Dannan (the maintainer, through Dannan, 2026-12-13: no call to lower the clock ceiling, ever).** A node whose ceiling is ahead waits for real time or rejoins under a
   new identity; the tool reports this node's ceiling (Dannan's `read_clock_ceiling`, or names `dannan-custody ceiling` where it is sealed) and never calls the space clear while it is ahead (test 12).
-  Whether the lease space carries HLC stamps: reported with the code.
-- **2026-12-13: signing 0.8.5 was held, and lifts on Ath's clean count.** Cause: Ath linked test objects compiled for 0.8.2 against libdagda.so.0.8.5 (valgrind: a write past 3,616 bytes, 0.8.2's
+  The lease space carries no HLC stamps (answered with item 2's code).
+- **2026-12-13: signing 0.8.5 was held, and lifted on Ath's clean count (published since; checked as served).** Cause: Ath linked test objects compiled for 0.8.2 against libdagda.so.0.8.5 (valgrind: a write past 3,616 bytes, 0.8.2's
   sizeof(Node); 0.8.5's is 3,864). Not 0.8.5's fault. **The 0.8.6 reading, done:** an import under repair_turn can meet history compaction, now on the maintenance thread beside convergence.
   It is a real meeting, but nothing is corrupted or answered wrongly: `Replica::import_history` rechecks a delta's parent under `_durable_mutex` (replica.cpp:1633-1638), and compaction holds both locks
   (2019-2048). But compaction clears every entry but the root (2040). A chain import paused between entries (exchange.cpp:470-511) then finds its delta's parent gone, or a head it imported unmaterialisable, and the run
