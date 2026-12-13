@@ -88,7 +88,7 @@ std::optional<SpaceView> Space::current() const {
   // Nothing is read here: a state already decoded, under a lock nothing does I/O on.
   Lock lock(_view_mutex);
   if (!_view_state) return std::nullopt;
-  return SpaceView{_view_generation, _view_revision, _view_hash, _view_state};
+  return SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
 }
 
 std::optional<SpaceView> Space::current(const dannan::sched::WorkContext& work) const {
@@ -150,7 +150,7 @@ SpaceView Space::local() {
   // The view follows, so the witness moves with this node's own head.
   (void)cache_record(head, decoded);
   Lock lock(_view_mutex);
-  SpaceView view{head.generation, _view_hash == head.hash ? _view_revision : 0, head.hash, decoded};
+  SpaceView view{head.generation, _view_hash == head.hash ? _view_revision : 0, head.hash, decoded, {}};
   _local_view = view;
   _local_view_revision = revision;
   return view;
@@ -158,48 +158,85 @@ SpaceView Space::local() {
 
 SpaceView Space::converged() {
   if (auto cached = cached_view()) return *cached;
-  const auto record = read_record();
+  const auto [record, short_why] = read_record();
   if (auto cached = cached_view()) return *cached;
   {
     // A commit in between can make what was just installed look stale. That is no
     // error: the coherent state just obtained serves, and the next read refreshes.
     Lock lock(_view_mutex);
     if (_view_state && (_view_generation > record.generation || (_view_generation == record.generation && _view_hash >= record.hash)))
-      return SpaceView{_view_generation, _view_revision, _view_hash, _view_state};
+      return SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
   }
-  return SpaceView{record.generation, 0, record.hash, state_of(record)};
+  return SpaceView{record.generation, 0, record.hash, state_of(record), short_why};
 }
 
-Record Space::read_record() {
+ComparedView Space::converged_by_majority(dannan::contract::TimePoint by) {
+  if (_spec.policy.is_node_local() || !_services.compare) return {converged(), 1, 1};
+  auto [head, compared, active, left_out] = _services.compare(by);
+  // As read_uncached(): the same read, counted. Short of a majority it is the caller's to refuse.
+  const auto record = maybe_reconfigure(head);
+  if (_replica->recovery_required()) _replica->mark_recovered();
+  return {SpaceView{record.generation, 0, record.hash, state_of(record), {}}, compared, active, std::move(left_out)};
+}
+
+ConvergedRecord Space::read_record() {
   if (auto cached = cached_record()) return *cached;
+  // The view as installed: a newer one than this read's stands, with its own label.
+  const auto installed = [&](const Record& record, State state, std::string short_why) -> ConvergedRecord {
+    auto kept = cache_record(record, std::move(state), short_why);
+    if (kept.hash == record.hash) return {std::move(kept), std::move(short_why)};
+    Lock lock(_view_mutex);
+    return {std::move(kept), _view_short};
+  };
   try {
-    const auto record = read_uncached();
-    return cache_record(record, state_of(record));
+    auto read = read_uncached();
+    return installed(read.record, state_of(read.record), std::move(read.short_why));
   } catch (const MaintenanceStopping&) {
     throw;
-  } catch (const std::exception&) {
-    // Reads never wait for peers or for a merge: this node's own head serves.
+  } catch (const std::exception& error) {
+    // Reads never wait for peers or for a merge: this node's own head serves, said to be no more.
     const auto heads = usable_heads();
     if (!_replica->recovery_required() && !heads.empty()) {
       const auto own = own_head(heads);
-      if (own.generation > 1) return cache_record(own, state_of(own));
+      if (own.generation > 1) {
+        auto why = std::string("this node's own head, the read having failed: ") + error.what();
+        noted_short(why);
+        return installed(own, state_of(own), std::move(why));
+      }
     }
     throw;
   }
 }
 
-Record Space::read_base() {
+ConvergedRecord Space::read_base() {
   if (_services.converge) return _services.converge();
   auto heads = usable_heads();
   if (heads.empty()) throw HeadsNotReady("no head here yet, and this node has no exchange to find one");
-  return heads.size() == 1 ? std::move(heads.front()) : own_head(heads);
+  return {heads.size() == 1 ? std::move(heads.front()) : own_head(heads), {}};
 }
 
-// R6: a read may commit a policy and clear recovery.
-Record Space::read_uncached() {
-  auto record = maybe_reconfigure(read_base());
+// R6: a read may commit a policy and clear recovery; one cut short does neither.
+ConvergedRecord Space::read_uncached() {
+  auto read = read_base();
+  if (!read.short_why.empty()) {
+    noted_short(read.short_why);
+    return read;
+  }
+  read.record = maybe_reconfigure(read.record);
   if (_replica->recovery_required()) _replica->mark_recovered();
-  return record;
+  return read;
+}
+
+void Space::noted_short(const std::string& why) {
+  _converged_short.fetch_add(1, std::memory_order_relaxed);
+  _logger.debug("head space " + name() + " read cut short: " + why);
+  Lock lock(_view_mutex);
+  _converged_short_last = why;
+}
+
+std::string Space::converged_short_last() const {
+  Lock lock(_view_mutex);
+  return _converged_short_last;
 }
 
 Record Space::maybe_reconfigure(const Record& initial) {
@@ -218,7 +255,7 @@ Record Space::maybe_reconfigure(const Record& initial) {
     _services.publish_policy(proposed);
   } else {
     HistoryEntry::Body body{};
-    accept_locally(proposed, {}, &body);
+    (void)accept_locally(proposed, {}, &body);
   }
   _logger.info("metadata policy transition committed generation=" + std::to_string(proposed.generation));
   return cache_record(proposed, changed);
@@ -296,12 +333,13 @@ State Space::state_of(const Record& record) const {
   return _spec.codec->decode_full(record.payload);
 }
 
-Record Space::cache_record(const Record& record, State state) {
+Record Space::cache_record(const Record& record, State state, std::string short_why) {
   if (_spec.on_head) _spec.on_head(state);
   Lock lock(_view_mutex);
   // Reads can complete out of order; never back to an older record.
   if (_view_record && newer_than(_view_record->generation, _view_record->hash, record)) return *_view_record;
   _view_record = record;
+  _view_short = std::move(short_why);
   view_taken_locked();
   if (!_view_state || _view_generation != record.generation || _view_hash != record.hash) {
     const bool moved = !_view_state || [&]() DANNAN_REQUIRES(_view_mutex) {
@@ -319,9 +357,21 @@ Record Space::cache_record(const Record& record, State state) {
   return record;
 }
 
+std::optional<std::chrono::milliseconds> Space::view_age() const {
+  const auto now = (_services.view_time ? _services.view_time : _time)->now();
+  Lock lock(_view_mutex);
+  if (!_view_record) return std::nullopt;
+  return std::chrono::floor<std::chrono::milliseconds>(now - _view_taken_at);
+}
+
 void Space::view_taken_locked() {
-  if (_services.view_ttl) _view_until = (_services.view_time ? _services.view_time : _time)->now() + *_services.view_ttl;
-  if (_services.remote) _view_remote_epoch = _services.remote().epoch;
+  _view_taken_at = (_services.view_time ? _services.view_time : _time)->now();
+  if (_services.view_ttl) _view_until = _view_taken_at + *_services.view_ttl;
+  if (_services.remote) {
+    const auto remote = _services.remote();
+    _view_remote_epoch = remote.epoch;
+    _view_remote_generation = remote.generation;
+  }
 }
 
 bool Space::view_current_locked(uint64_t generation) const {
@@ -329,15 +379,17 @@ bool Space::view_current_locked(uint64_t generation) const {
   if (_replica->committed_generation() > generation) return false;
   if (_services.remote) {
     const auto remote = _services.remote();
-    if (remote.epoch != _view_remote_epoch || remote.generation > generation) return false;
+    if (remote.epoch != _view_remote_epoch) return false;
+    // A view cut short is behind what was heard when it was read; only news past that stales it.
+    if (remote.generation > (_view_short.empty() ? generation : std::max(generation, _view_remote_generation))) return false;
   }
   return true;
 }
 
-std::optional<Record> Space::cached_record() const {
+std::optional<ConvergedRecord> Space::cached_record() const {
   Lock lock(_view_mutex);
   if (!_view_record || !view_current_locked(_view_record->generation)) return std::nullopt;
-  return _view_record;
+  return ConvergedRecord{*_view_record, _view_short};
 }
 
 // The decoded state is valid for its record but no proof the record is current: this
@@ -346,7 +398,7 @@ std::optional<SpaceView> Space::cached_view() const {
   Lock lock(_view_mutex);
   if (!_view_record || !_view_state || _view_record->generation != _view_generation || _view_record->hash != _view_hash) return std::nullopt;
   if (!view_current_locked(_view_generation)) return std::nullopt;
-  return SpaceView{_view_generation, _view_revision, _view_hash, _view_state};
+  return SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
 }
 
 // ---- The commit -------------------------------------------------------------
@@ -396,14 +448,20 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
   // This mutation's dot, kept across retries so an attempt that was accepted after
   // all is recognised rather than made twice.
   std::optional<Dot> dot;
+  // The proposal under `dot` that the replica took, if it took one.
+  std::optional<Hash256> stands;
   if (identity && !identity->sequence) throw std::invalid_argument("metadata mutation identity sequence must be non-zero");
 
-  for (size_t attempt = 0; attempt < retries; ++attempt) {
+  // An attempt that only finds this node restored is not counted: it has a new author after it, whom no head names.
+  for (size_t attempt = 0; attempt < retries;) {
     Record current;
     auto local_heads = usable_heads();
     const bool recovering = _replica->recovery_required();
     if (recovering || local_heads.empty() || (local_heads.size() == 1 && local_heads.front().generation <= 1)) {
-      current = read_uncached();
+      auto read = read_uncached();
+      // No write stands on a read cut short (the ruling of 2026-12-13): the caller is told why.
+      if (!read.short_why.empty()) throw HeadsNotReady("not written: the read of the peers' heads it would stand on was cut short: " + read.short_why);
+      current = std::move(read.record);
       if (recovering) _replica->mark_recovered();
     } else {
       // A mutation asks no peer and waits for no merge. With several heads here it
@@ -424,7 +482,17 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
       out.attempts = attempt + 1;
       return out;
     };
-    if (dot && clock_covers(parent_fields.clock, *dot)) return covered();
+    if (dot && clock_covers(parent_fields.clock, *dot)) {
+      // The number alone says it only while this node gives each number once. Not taken yet, it is another commit's;
+      // taken, and the author left since, the links say whether it was dropped for one, as far as they reach.
+      const bool dropped = stands && _replica->has_left(dot->author) && _replica->history_contains(*stands) && *stands != current.hash &&
+                           !_replica->history_is_ancestor(*stands, current.hash);
+      if (!dropped && (stands || !_replica->leave_author_of(*dot))) return covered();
+    }
+    if (dot && _replica->has_left(dot->author)) {
+      dot.reset();
+      stands.reset();
+    }
     if (identity) {
       // Already accepted (before a crash, or merged by a peer).
       const auto found = parent_fields.clock.find(identity->origin);
@@ -482,7 +550,8 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
     try {
       CommitOutcome out;
       const auto publish_started = std::chrono::steady_clock::now();
-      accept_locally(proposed, delta_payload, &out.body);
+      // Once one of this number's proposals stands, a head that covers the number may be that one's.
+      if (!accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands)) continue;
       _replica->note_author_accepted(*dot);
       const auto publish_ms = ms_since(publish_started);
       _mutations.fetch_add(1, std::memory_order_relaxed);
@@ -503,7 +572,7 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
       // rather than minting a second mutation.
       _logger.debug("metadata mutation publish failed sequence=" + std::to_string(dot->sequence) + " attempt=" + std::to_string(attempt + 1) + "/" +
                     std::to_string(retries) + " error=" + error.what());
-      if (attempt + 1 == retries) throw;
+      if (++attempt == retries) throw;
       // Macha's pace between attempts, not a wait for anything in particular.
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -564,7 +633,7 @@ CommitClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFi
   return claims;
 }
 
-void Space::accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body) {
+bool Space::accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own, std::optional<Hash256>* taken) {
   if (!valid_record(record)) throw std::runtime_error("cannot publish invalid metadata commit");
   bool stored = false;
   if (delta.empty()) {
@@ -588,7 +657,21 @@ void Space::accept_locally(const Record& record, std::span<const uint8_t> delta,
   acceptance.hash = record.hash;
   acceptance.required = 1;
   acceptance.replicas = {_services.self};
-  if (!accept(acceptance)) throw std::runtime_error("local metadata acceptance persistence failed");
+  auto result = Replica::Own::refused;
+  if (own) {
+    const auto before = _replica->committed_identity();
+    bool heads_changed = false;
+    result = _replica->accept_own_commit(acceptance, *own, &heads_changed);
+    if (result == Replica::Own::author_left) return false;
+    if (result == Replica::Own::taken) {
+      if (taken) *taken = record.hash;
+      accepted(acceptance, before, heads_changed);
+    }
+  } else if (accept(acceptance)) {
+    result = Replica::Own::taken;
+  }
+  if (result == Replica::Own::refused) throw std::runtime_error("local metadata acceptance persistence failed");
+  return true;
 }
 
 std::optional<std::string> Space::admit(const Hash256& hash, const NodeId& peer) const {
@@ -625,15 +708,19 @@ bool Space::hold_introduced(const Hash256& hash) const {
   }
 }
 
-bool Space::accept(const Acceptance& acceptance) {
+bool Space::accept(const Acceptance& acceptance, bool* behind_by_clock) {
   const auto before = _replica->committed_identity();
   bool heads_changed = false;
-  if (!_replica->accept_commit(acceptance, &heads_changed)) return false;
+  if (!_replica->accept_commit(acceptance, &heads_changed, behind_by_clock)) return false;
+  accepted(acceptance, before, heads_changed);
+  return true;
+}
+
+void Space::accepted(const Acceptance& acceptance, const HeadIdentity& before, bool heads_changed) {
   const auto after = _replica->committed();
   if (heads_changed && after.hash != before.hash && _services.seed) _services.seed->remember(_services.space, after);
   if (_services.accepted) _services.accepted(acceptance, heads_changed, after);
   notice_if_moved();
-  return true;
 }
 
 uint64_t Space::watch(boost::asio::any_io_executor executor, std::function<void(HeadMoved)> notice) {
@@ -714,7 +801,7 @@ SpaceView Space::view_of(const HeadIdentity& head) const {
   const auto held = _replica->materialized(head.hash);
   if (!held || held->record.generation != head.generation)
     throw HeadsNotReady("heads::Space::view_of: this node does not hold the head at generation " + std::to_string(head.generation));
-  return {held->record.generation, 0, held->record.hash, held->state};
+  return {held->record.generation, 0, held->record.hash, held->state, {}};
 }
 
 void Space::owe(Record head, std::optional<OwedClaims> claims) {
