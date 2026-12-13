@@ -1,18 +1,18 @@
 # The check of a stopped store before an upgrade (design, 2026-12-11)
 
-Asked by the coordinator for after 0.8.5's tag. By reading 0.8.5's tree (a3921e37 and later); nothing built or run.
+Asked by the coordinator for after 0.8.5's tag. By reading; lines checked at the 0.8.5 tag (1a07de34) and sent to the coordinator 2026-12-13; nothing built or run.
 
 ## Can open's checks be separated from its writes?
 
 Not without changing open, by calling it. Each writes as it checks:
 
-- `SealedJournal::replay` (ledger/sealed_journal.cpp:139-221) opens for writing, decodes each frame through the caller's `apply`, and cuts the file at the first frame it cannot read (206). `Refused` and a read
-  error change nothing (186-195).
+- `SealedJournal::replay` (ledger/sealed_journal.cpp:147-229) opens for writing, decodes each frame through the caller's `apply`, and cuts the file at the first frame it cannot read (218, after the caller's `before_cut`). `Refused` and a read
+  error change nothing (196-205).
 - `LocalStore`'s constructor makes the directories (local_store.cpp:130-131), removes temporary packs (697-699), cuts torn pack tails (721, 741, 764) and opens the accounting for writing (142).
   `rebuild_pack_index(false)` does not cut, but still removes the temporary files, and is private to a store already being opened.
 - The ledger, the owed copies, the retention, the trie and the author record do the same in their own constructors.
 
-What exists already and only reads: `SealedJournal::read_only` (338), `probe` (256), `holds_only_a_torn_frame` (273), `ObjectTrie`'s read-only walk. They repeat open's loop; they do not share it, and
+What exists already and only reads: `SealedJournal::read_only` (409, 454), `probe` (327), `holds_only_a_torn_frame` (344), `ObjectTrie`'s read-only walk. They repeat open's loop; they do not share it, and
 `dagda-migrate`'s manifest copies the claims journal's frames without decoding them.
 
 ## Two ways
@@ -32,7 +32,7 @@ shell script for the mount; open is not touched, so it can be built on 0.8.5's o
 
 To settle before building B:
 
-1. The first write to a file copies all of it up: each torn pack costs its size in the upper directory, once. `O_RDWR` on a pack is enough to copy it, cut or not, and `rebuild_pack_index(true)` opens EVERY pack so
+1. The first write to a file copies all of it up: each torn pack costs its size in the upper directory, once. `O_RDWR` on a pack is enough to copy it, cut or not, and `rebuild_pack_index(true)` (local_store.cpp:132) opens EVERY pack so
    (709). That would copy the whole packed store. **It is the thing that decides B**: either open takes `O_RDONLY` first and reopens to cut (a small change to open, then a gate), or the lower layer's
    filesystem must support reflinks, or A is needed for the packs alone.
 2. It needs root for the mount, or a user namespace.
