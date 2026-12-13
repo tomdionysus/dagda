@@ -438,8 +438,8 @@ struct DAGDA_EXPORT SpaceServices {
   /// Makes the node store a read reads through, asking a peer for a node not held here.
   std::function<std::unique_ptr<TreeNodeStore>()> read_nodes;
   ClaimBarrier* claims = nullptr;  ///< A commit's claims; none claims nothing.
-  /// The wall clock a commit is stamped by; outlives the space.
-  const dannan::contract::WallClock* wall = &dannan::contract::system_wall_clock();
+  /// Required: the wall clock a commit is stamped by; outlives the space.
+  const dannan::contract::WallClock* wall = nullptr;
   /// Checks a call's work context against what it declares it waits on; none checks nothing.
   dannan::sched::WaitGuard* guard = nullptr;
   /// The cache seed. None: nothing kept in the cache.

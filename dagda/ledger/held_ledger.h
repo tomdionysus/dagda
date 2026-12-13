@@ -40,8 +40,10 @@ namespace dagda::ledger {
 // write up. Thread-safe.
 class DAGDA_EXPORT HeldLedger {
  public:
-  // Opens the trie in `dir`. Throws as ObjectTrie's constructor does.
-  HeldLedger(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, ObjectTrie::Options options, dannan::status::ScopedLogger logger);
+  // Opens the trie in `dir`. Throws as ObjectTrie's constructor does. `files`
+  // makes its writes durable; its owner keeps it alive.
+  HeldLedger(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, ObjectTrie::Options options, dannan::status::ScopedLogger logger,
+             dannan::storage::FileSystem& files);
 
   // Whether it holds a complete record: seeded once, kept since. Waits on
   // nothing.
@@ -93,6 +95,7 @@ class DAGDA_EXPORT HeldLedger {
   void write_journal(std::span<const ObjectTrie::Change>) DANNAN_REQUIRES(_flush_mutex) DANNAN_NO_THREAD_SAFETY_ANALYSIS;
 
   const std::filesystem::path _dir;
+  dannan::storage::FileSystem& _files;
   std::atomic_bool _seeded{false};
   uint16_t _verify_next = 0;
   // Held across a flush (the journal's fsync), so journal writes and

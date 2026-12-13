@@ -27,6 +27,7 @@
 
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/reachability.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
 namespace {
@@ -501,7 +502,9 @@ TEST(Context, AnOwnerReadsItsOwnTreeAtAViewOrANamedHead) {
   const auto bytes = [](std::string_view text) { return store::Bytes(text.begin(), text.end()); };
   auto options = Context::Registers::defaults();
   options.hlc = &a.context().hlc();
-  const heads::RegisterMap owner(options);
+  const dannan::test::SteppedWall owner_wall;
+  const dannan::test::SteppedTime owner_time;
+  const heads::RegisterMap owner(options, owner_wall, owner_time);
   const auto& tree = owner.tree();
   const auto executor = a.context().time().executor();
   const auto wait = [](auto& future) { return future.wait_for(std::chrono::seconds(30)) == std::future_status::ready; };

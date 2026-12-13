@@ -61,7 +61,7 @@ TEST(NodeSeams, AStoreOpensInTheStateDirectoryItsHostShares) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   EXPECT_TRUE(std::filesystem::exists(shared.state / "storage-layout"));
-  EXPECT_TRUE(dannan::identity::KeyCustody::exists(shared.state));
+  EXPECT_TRUE(dannan::identity::KeyCustody::exists(cluster.ports().files(), shared.state));
   const auto bytes = test::pattern(64 * 1024, 7);
   const auto id = store::object_id(bytes);
   ASSERT_TRUE(node.store().put(id, bytes));
@@ -76,7 +76,9 @@ TEST(NodeSeams, AStoreOpensInTheStateDirectoryItsHostShares) {
 // its Dannan node by hand.
 TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
   dannan::test::TempDir dir;
-  test::CryptoRoot crypto;
+  test::TestPorts ports;
+  auto& crypto = ports.crypto;
+  test::RecordingSink sink;
   test::ClusterIo io;
   std::ofstream(dir.path() / "cluster.key") << "seams test";
   const auto source = dannan::identity::KeySource::typed_passphrase(
@@ -86,20 +88,22 @@ TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
       },
       dannan::identity::Argon2Costs{1024, 1, 1});
   const auto dannan_state = dir.path() / "node";
-  (void)dannan::identity::KeyCustody::create(dannan_state, source, crypto.dannan());
+  (void)dannan::identity::KeyCustody::create(ports.files(), dannan_state, source, crypto.dannan());
   dannan::NodeConfig config;
   config.state_path = dannan_state;
-  config.key = test::load_cluster_key(dir.path() / "cluster.key");
+  config.key = test::load_cluster_key(ports.files(), dir.path() / "cluster.key");
   config.listen_host = "127.0.0.1";
   config.advertise_host = "127.0.0.1";
   config.port = 0;
   config.version = "dagda-test";
   config.custody = source;
-  config.log = std::make_shared<test::RecordingSink>();
-  dannan::Node host(io.context, crypto.dannan(), config);
+  dannan::Node host(io.context, ports.ports({.log = &sink}), config);
   ASSERT_FALSE(host.context().identity().certificate().has_value());
 
   NodeOptions options;
+  options.wall = &ports.wall();
+  options.files = &ports.files();
+  options.store_files = &ports.store_files();
   options.state = dir.path() / "state";
   // A disk mounted there: a node never makes a backend's directory.
   std::filesystem::create_directories(dir.path() / "data");
@@ -122,19 +126,23 @@ TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
 // never makes one up (cluster key v2: nothing here derives it from Dannan's key).
 TEST(NodeSeams, ANodeGivenNoStorageKeyIsRefused) {
   dannan::test::TempDir dir;
-  test::CryptoRoot crypto;
+  test::TestPorts ports;
+  auto& crypto = ports.crypto;
+  test::RecordingSink sink;
   test::ClusterIo io;
   std::ofstream(dir.path() / "cluster.key") << "seams test";
   dannan::NodeConfig config;
   config.state_path = dir.path() / "node";
-  config.key = test::load_cluster_key(dir.path() / "cluster.key");
+  config.key = test::load_cluster_key(ports.files(), dir.path() / "cluster.key");
   config.listen_host = "127.0.0.1";
   config.advertise_host = "127.0.0.1";
   config.port = 0;
   config.version = "dagda-test";
-  config.log = std::make_shared<test::RecordingSink>();
-  dannan::Node host(io.context, crypto.dannan(), config);
+  dannan::Node host(io.context, ports.ports({.log = &sink}), config);
   NodeOptions options;
+  options.wall = &ports.wall();
+  options.files = &ports.files();
+  options.store_files = &ports.store_files();
   options.state = dir.path() / "state";
   options.maintenance.automatic = false;
   std::string why;
@@ -554,7 +562,8 @@ class WatchingSink final : public dannan::status::LogSink {
 // A node on a Dannan node built here, for what the cluster fixture does not carry.
 struct HandBuiltNode {
   dannan::test::TempDir dir;
-  test::CryptoRoot crypto;
+  test::TestPorts ports;
+  test::CryptoRoot& crypto = ports.crypto;
   test::ClusterIo io;
   std::shared_ptr<WatchingSink> sink = std::make_shared<WatchingSink>();
   std::function<void(NodeOptions&)> configure;
@@ -577,18 +586,21 @@ struct HandBuiltNode {
           return dannan::identity::Secret(std::span(reinterpret_cast<const uint8_t*>(phrase.data()), phrase.size()));
         },
         dannan::identity::Argon2Costs{1024, 1, 1});
-    if (!dannan::identity::KeyCustody::exists(dir.path() / "node")) (void)dannan::identity::KeyCustody::create(dir.path() / "node", source, crypto.dannan());
+    if (!dannan::identity::KeyCustody::exists(ports.files(), dir.path() / "node"))
+      (void)dannan::identity::KeyCustody::create(ports.files(), dir.path() / "node", source, crypto.dannan());
     dannan::NodeConfig config;
     config.state_path = dir.path() / "node";
-    config.key = test::load_cluster_key(dir.path() / "cluster.key");
+    config.key = test::load_cluster_key(ports.files(), dir.path() / "cluster.key");
     config.listen_host = "127.0.0.1";
     config.advertise_host = "127.0.0.1";
     config.port = 0;
     config.version = "dagda-test";
     config.custody = source;
-    config.log = sink;
-    host = std::make_unique<dannan::Node>(io.context, crypto.dannan(), config);
+    host = std::make_unique<dannan::Node>(io.context, ports.ports({.log = sink.get()}), config);
     NodeOptions options;
+    options.wall = &ports.wall();
+    options.files = &ports.files();
+    options.store_files = &ports.store_files();
     options.state = state();
     // A disk mounted there: a node never makes a backend's directory.
     std::filesystem::create_directories(data());

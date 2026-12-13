@@ -106,6 +106,7 @@ OwnFiles::OwnFiles(Options options)
       _marks_path(_options.directory / "restored.meta"),
       _own_aad(_options.aad(own_magic)),
       _marks_aad(_options.aad(marks_magic)) {
+  if (!_options.files) throw std::invalid_argument("a head directory's own files need the file system");
   try {
     _marks = read_marks();
   } catch (const std::exception& error) {
@@ -157,11 +158,11 @@ bool OwnFiles::write_own_locked() {
   }
   if (!identity) {
     std::filesystem::remove(making, ignored);
-    if (std::filesystem::remove(_own_path)) dannan::identity::durable_sync_directory(_options.directory);
+    if (std::filesystem::remove(_own_path)) dannan::identity::durable_sync_directory(_options.directory, *_options.files);
     return false;
   }
   if (::rename(making.c_str(), _own_path.c_str()) != 0) refuse("cannot put in place", _own_path);
-  dannan::identity::durable_sync_directory(_options.directory);
+  dannan::identity::durable_sync_directory(_options.directory, *_options.files);
   _since = since;
   return true;
 }

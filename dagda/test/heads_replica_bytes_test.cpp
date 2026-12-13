@@ -46,6 +46,7 @@
 #include "dagda/heads/space.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/heads.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/crypto.h"
@@ -74,13 +75,13 @@ std::filesystem::path macha_fixtures() {
   return "../../macha/build/macha-fixtures";
 }
 
-std::shared_ptr<const domain::StorageKey> fixture_key() {
+std::shared_ptr<const domain::StorageKey> fixture_key(dannan::storage::FileSystem& files) {
   dannan::test::TempDir dir;
   {
     std::ofstream key(dir.path() / "cluster.key", std::ios::binary);
     key << "macha-fixture-cluster-key\n";
   }
-  return test::shared_storage_key_v1(dir.path() / "cluster.key");
+  return test::shared_storage_key_v1(files, dir.path() / "cluster.key");
 }
 
 Bytes read_file(const std::filesystem::path& path) {
@@ -278,7 +279,8 @@ struct ProofCounts {
 
 // Everything a state's files say, through Dagda's code. `directory` holds the five
 // files and is the replica's own, so a state may be reopened after.
-ProofCounts prove_state(const domain::StorageKey& key, const std::shared_ptr<const domain::StorageKey>& shared_key, const std::filesystem::path& directory) {
+ProofCounts prove_state(test::TestPorts& ports, const domain::StorageKey& key, const std::shared_ptr<const domain::StorageKey>& shared_key,
+                        const std::filesystem::path& directory) {
   ProofCounts counts;
   const auto history = read_file(directory / "history.log");
   const auto checkpoint_file = read_file(directory / "checkpoint.meta");
@@ -324,6 +326,8 @@ ProofCounts prove_state(const domain::StorageKey& key, const std::shared_ptr<con
   options.aad = machas_aad();
   options.codec = std::make_shared<OpaqueCodec>(std::move(known));
   options.logger = test::quiet_logger();
+  options.time = &ports.steady();
+  options.files = &ports.files();
   Replica replica(std::move(options));
 
   EXPECT_FALSE(replica.recovery_required());
@@ -419,8 +423,9 @@ TEST_P(HeadsReplicaCheckedIn, EveryFrameOpensAndReplays) {
   for (const auto& [name, bytes] : read_checked_in(GetParam())) {
     if (name != "current.meta") write_file(dir.path() / name, bytes);
   }
-  const auto key = fixture_key();
-  const auto counts = prove_state(*key, key, dir.path());
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
+  const auto counts = prove_state(ports, *key, key, dir.path());
   EXPECT_GT(counts.frames, 0U);
   EXPECT_EQ(counts.heads, GetParam() == "twoheads" ? 2U : 1U);
   if (GetParam() == "state-scratch") {
@@ -465,8 +470,9 @@ TEST_P(HeadsReplicaFixture, EveryFrameOpensAndReplays) {
   dannan::test::TempDir dir;
   const auto directory = dir.path() / "state";
   copy_state(metadata, directory);
-  const auto key = fixture_key();
-  const auto counts = prove_state(*key, key, directory);
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
+  const auto counts = prove_state(ports, *key, key, directory);
   EXPECT_EQ(counts.frames, GetParam().frames);
   EXPECT_EQ(counts.delta, GetParam().delta);
   EXPECT_EQ(counts.deltas_replayed, GetParam().deltas_replayed);
@@ -501,7 +507,8 @@ INSTANTIATE_TEST_SUITE_P(
 // unaccepted: the record the checkpoint named, no certificate.
 TEST(HeadsReplicaBytes, AMachaSeedOpensAndRecovers) {
   const auto files = read_checked_in("seed");
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto seed = decode_record(open_file(*key, seed_magic, seed_magic, files.at("current.meta")));
   EXPECT_EQ(encode_record(seed), open_file(*key, seed_magic, seed_magic, files.at("current.meta")));
   expect_seal_reproduces(*key, seed_magic, files.at("current.meta"), encode_record(seed));
@@ -524,6 +531,8 @@ TEST(HeadsReplicaBytes, AMachaSeedOpensAndRecovers) {
   options.codec = std::make_shared<OpaqueCodec>();
   options.logger = test::quiet_logger();
   options.recovery_seed = seed;
+  options.time = &ports.steady();
+  options.files = &ports.files();
   Replica replica(std::move(options));
   EXPECT_TRUE(replica.recovery_required());
   EXPECT_EQ(replica.committed().hash, seed.hash);
@@ -536,7 +545,8 @@ TEST(HeadsReplicaBytes, AMachaSeedOpensAndRecovers) {
 TEST(HeadsReplicaBytes, BothFixtureSeedsOpen) {
   const auto root = macha_fixtures() / "state-scratch-0.93.4-seed";
   if (!std::filesystem::exists(root / "cache-b")) GTEST_SKIP() << "state-scratch-0.93.4-seed is not here (DAGDA_MACHA_FIXTURES)";
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   for (const char* node : {"a", "b"}) {
     const auto file = read_file(root / (std::string("cache-") + node) / "metadata/current.meta");
     const auto seed = decode_record(open_file(*key, seed_magic, seed_magic, file));
@@ -549,7 +559,8 @@ TEST(HeadsReplicaBytes, BothFixtureSeedsOpen) {
 TEST(HeadsReplicaBytes, ACommitExtendsMachasStateAndItAllReopens) {
   dannan::test::TempDir dir;
   for (const auto& [name, bytes] : read_checked_in("state-scratch")) write_file(dir.path() / name, bytes);
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto open = [&] {
     ReplicaOptions options;
     options.directory = dir.path();
@@ -559,6 +570,8 @@ TEST(HeadsReplicaBytes, ACommitExtendsMachasStateAndItAllReopens) {
     options.aad = machas_aad();
     options.codec = std::make_shared<OpaqueCodec>();
     options.logger = test::quiet_logger();
+    options.time = &ports.steady();
+    options.files = &ports.files();
     return std::make_unique<Replica>(std::move(options));
   };
   Record next;
@@ -628,7 +641,8 @@ class ClockOnly final : public Mutation {
 TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateUnderAnAuthorOfItsOwn) {
   dannan::test::TempDir dir;
   for (const auto& [name, bytes] : read_checked_in("state-scratch")) write_file(dir.path() / name, bytes);
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto open = [&] {
     ReplicaOptions replica;
     replica.directory = dir.path();
@@ -638,11 +652,14 @@ TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateUnderAnAuthorOfItsOwn) {
     replica.aad = machas_aad();
     replica.codec = std::make_shared<OpaqueCodec>();
     replica.logger = test::quiet_logger();
+    replica.time = &ports.steady();
+    replica.files = &ports.files();
     SpaceSpec spec;
     spec.name = "macha/namespace";
     spec.codec = replica.codec;
     SpaceServices services;
     services.self = test::author(1);
+    services.wall = &ports.wall();
     services.commit_nodes = [] { return std::make_unique<MemoryTreeNodeStore>(); };
     services.read_nodes = [] { return std::make_unique<MemoryTreeNodeStore>(); };
     return std::make_unique<Space>(std::move(spec), std::move(replica), std::move(services));
@@ -700,7 +717,7 @@ TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateUnderAnAuthorOfItsOwn) {
   EXPECT_EQ(next.record.previous, first.hash);
 }
 
-std::unique_ptr<Replica> open_macha_state(const std::filesystem::path& directory, const std::shared_ptr<const domain::StorageKey>& key,
+std::unique_ptr<Replica> open_macha_state(test::TestPorts& ports, const std::filesystem::path& directory, const std::shared_ptr<const domain::StorageKey>& key,
                                           OpaqueCodec::Known known = {}) {
   ReplicaOptions options;
   options.directory = directory;
@@ -710,6 +727,8 @@ std::unique_ptr<Replica> open_macha_state(const std::filesystem::path& directory
   options.aad = machas_aad();
   options.codec = std::make_shared<OpaqueCodec>(std::move(known));
   options.logger = test::quiet_logger();
+  options.time = &ports.steady();
+  options.files = &ports.files();
   return std::make_unique<Replica>(std::move(options));
 }
 
@@ -721,7 +740,8 @@ TEST(HeadsReplicaBytes, AMachaNodeInRecoveryOpensStillInRecovery) {
   dannan::test::TempDir dir;
   for (const auto& [name, bytes] : files) write_file(dir.path() / name, bytes);
   EXPECT_FALSE(files.contains("heads.meta"));
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto stamp = std::string(".corrupt.1793982986266051000");
 
   const auto frames = walk_frames(*key, files.at("history.log"));
@@ -745,7 +765,7 @@ TEST(HeadsReplicaBytes, AMachaNodeInRecoveryOpensStillInRecovery) {
   Reader author_reader(author_plain);
   const NodeId author{author_reader.fixed<16>()};
   for (int run = 0; run < 2; ++run) {
-    auto replica = open_macha_state(dir.path(), key);
+    auto replica = open_macha_state(ports, dir.path(), key);
     EXPECT_TRUE(replica->recovery_required());
     EXPECT_EQ(replica->committed().hash, frames[0].entry.hash);
     EXPECT_EQ(replica->committed().generation, 9U);
@@ -758,7 +778,7 @@ TEST(HeadsReplicaBytes, AMachaNodeInRecoveryOpensStillInRecovery) {
     for (const auto& [name, bytes] : files) EXPECT_EQ(read_file(dir.path() / name), bytes) << name;
   }
   // The marked chain: this node's next commit is a new author's, as Macha's is.
-  auto replica = open_macha_state(dir.path(), key);
+  auto replica = open_macha_state(ports, dir.path(), key);
   const auto clock = opaque_fields(replica->committed().payload).clock;
   const auto dot = replica->reserve_mutation_dot(author, clock);
   EXPECT_NE(dot.author, author);
@@ -769,7 +789,8 @@ TEST(HeadsReplicaBytes, AMachaNodeInRecoveryOpensStillInRecovery) {
 TEST(HeadsReplicaBytes, AMachaNodeInRecoveryAgainstItsDumpSeedAndPeer) {
   const auto root = macha_fixtures() / "state-scratch-0.93.4-recovery";
   if (!std::filesystem::exists(root / "a/metadata")) GTEST_SKIP() << "state-scratch-0.93.4-recovery is not here (DAGDA_MACHA_FIXTURES)";
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto frames = walk_frames(*key, read_file(root / "a/metadata/history.log"));
   expect_matches_dump(frames, root / "macha-metadata-dump-a.txt");
   ASSERT_EQ(frames.size(), 1U);
@@ -787,8 +808,9 @@ TEST(HeadsReplicaBytes, AMachaNodeInRecoveryAgainstItsDumpSeedAndPeer) {
 TEST(HeadsReplicaBytes, TwoAcceptedHeadsAtAGenerationStayTwo) {
   dannan::test::TempDir dir;
   for (const auto& [name, bytes] : read_checked_in("twoheads")) write_file(dir.path() / name, bytes);
-  const auto key = fixture_key();
-  const auto replica = open_macha_state(dir.path(), key);
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
+  const auto replica = open_macha_state(ports, dir.path(), key);
   const auto heads = replica->accepted_heads();
   ASSERT_EQ(heads.size(), 2U);
   EXPECT_EQ(heads[0].generation, 4U);
@@ -885,7 +907,8 @@ class HeadsReplicaDamagedCopy : public testing::TestWithParam<RealDamageCase> {}
 TEST_P(HeadsReplicaDamagedCopy, EveryOtherRealFrameSurvives) {
   const auto files = load_real_state(GetParam().state);
   if (files.empty()) GTEST_SKIP() << GetParam().state << " is not here (DAGDA_MACHA_FIXTURES)";
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto& history = files.at("history.log");
   const auto frames = walk_frames(*key, history);
   ASSERT_GT(frames.size(), 1U);
@@ -910,7 +933,7 @@ TEST_P(HeadsReplicaDamagedCopy, EveryOtherRealFrameSurvives) {
     const auto held = held_without(frames, lost);
     Record next;
     {
-      auto replica = open_macha_state(dir.path(), key, known);
+      auto replica = open_macha_state(ports, dir.path(), key, known);
       EXPECT_FALSE(replica->recovery_required());
       EXPECT_EQ(replica->committed().hash, committed.hash);
       expect_held(*replica, frames, held, committed.hash);
@@ -929,7 +952,7 @@ TEST_P(HeadsReplicaDamagedCopy, EveryOtherRealFrameSurvives) {
       ASSERT_TRUE(replica->store_commit(next));
       ASSERT_TRUE(replica->accept_commit({next.generation, next.hash, 1, {test::author(1)}}));
     }
-    auto again = open_macha_state(dir.path(), key, known);
+    auto again = open_macha_state(ports, dir.path(), key, known);
     EXPECT_EQ(again->committed().hash, next.hash);
     EXPECT_TRUE(again->history_entry(next.hash).has_value());
     expect_held(*again, frames, held, committed.hash);
@@ -957,7 +980,8 @@ INSTANTIATE_TEST_SUITE_P(Macha0934, HeadsReplicaDamagedCopy, testing::ValuesIn(e
 // holds: every real frame on both sides of it stays where it is read.
 TEST(HeadsReplicaBytes, ADamagedRegionInARealHistoryLosesNoFrame) {
   const auto files = read_checked_in("state-scratch");
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto& history = files.at("history.log");
   const auto frames = walk_frames(*key, history);
   ASSERT_EQ(frames.size(), 13U);
@@ -975,7 +999,7 @@ TEST(HeadsReplicaBytes, ADamagedRegionInARealHistoryLosesNoFrame) {
   for (const auto& [name, bytes] : files)
     if (name != "history.log" && name != "current.meta") write_file(dir.path() / name, bytes);
   write_file(dir.path() / "history.log", damaged);
-  const auto replica = open_macha_state(dir.path(), key);
+  const auto replica = open_macha_state(ports, dir.path(), key);
   EXPECT_FALSE(replica->recovery_required());
   EXPECT_EQ(replica->committed().hash, committed.hash);
   expect_held(*replica, frames, held_without(frames, std::nullopt), committed.hash);

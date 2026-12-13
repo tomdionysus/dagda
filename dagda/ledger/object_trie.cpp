@@ -169,7 +169,7 @@ struct ObjectTrie::Snapshot::Source {
 std::filesystem::path ObjectTrie::nodes_path(uint64_t generation) const { return _dir / ("nodes-" + std::to_string(generation) + ".bin"); }
 
 std::unique_ptr<SealedJournal> ObjectTrie::open_nodes(uint64_t generation) const {
-  return std::make_unique<SealedJournal>(nodes_path(generation), _key, nodes_aad, max_frame, _logger, _read);
+  return std::make_unique<SealedJournal>(nodes_path(generation), _key, nodes_aad, max_frame, _logger, _files, _read);
 }
 
 size_t ObjectTrie::footprint(const Node& node) noexcept {
@@ -409,15 +409,16 @@ void ObjectTrie::publish_root() const {
   const auto check = sha256(writer.data());
   writer.fixed(check.bytes);
   const auto& bytes = writer.data();
-  dannan::identity::durable_replace_file(_dir / "root", std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  dannan::identity::durable_replace_file(_dir / "root", std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), _files);
 }
 
 ObjectTrie::ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger,
-                       JournalRead read)
+                       dannan::storage::FileSystem& files, JournalRead read)
     : _dir(std::move(dir)),
       _key(std::move(key)),
       _options(std::move(options)),
       _logger(std::move(logger)),
+      _files(files),
       _read(std::move(read)),
       _cache(std::make_shared<NodeCache>(_options.cache_bytes)) {
   if (!_key) throw std::invalid_argument("an object trie needs a key");
@@ -450,7 +451,7 @@ ObjectTrie::ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::
   }
   _nodes = open_nodes(_generation);
   if (!_root.empty()) _root.node = load(_root);
-  _journal = std::make_unique<SealedJournal>(_dir / "journal.log", _key, journal_aad, max_frame, _logger, _read);
+  _journal = std::make_unique<SealedJournal>(_dir / "journal.log", _key, journal_aad, max_frame, _logger, _files, _read);
   _journal->replay([&](std::span<const uint8_t> plain) { apply_unjournaled(decode_journal_frame(plain)); }, max_frame, "object trie journal",
                    _options.before_cut);
   if (_format1) {
@@ -544,7 +545,7 @@ void ObjectTrie::rewrite(std::shared_ptr<const domain::StorageKey> key) {
   const auto next = _generation + 1;
   std::error_code ec;
   std::filesystem::remove(nodes_path(next), ec);
-  auto fresh = std::make_unique<SealedJournal>(nodes_path(next), key, nodes_aad, max_frame, _logger);
+  auto fresh = std::make_unique<SealedJournal>(nodes_path(next), key, nodes_aad, max_frame, _logger, _files);
   // Every node is copied: unsave the tree, then save it into the new file.
   std::function<Child(const Child&)> copy = [&](const Child& child) -> Child {
     if (child.empty()) return {};
@@ -574,7 +575,7 @@ void ObjectTrie::rekey(std::shared_ptr<const domain::StorageKey> key) {
   checkpoint();
   rewrite(std::move(key));
   // The emptied journal appends under the new key from here.
-  _journal = std::make_unique<SealedJournal>(_dir / "journal.log", _key, journal_aad, max_frame, _logger);
+  _journal = std::make_unique<SealedJournal>(_dir / "journal.log", _key, journal_aad, max_frame, _logger, _files);
 }
 
 std::vector<ObjectTrie::Change> ObjectTrie::decode_journal_frame(std::span<const uint8_t> plain) {

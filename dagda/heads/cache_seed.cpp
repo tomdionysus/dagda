@@ -28,8 +28,8 @@ std::filesystem::path seed_path(const store::PersistentBlockCache::SeedPlace& pl
 }  // namespace
 
 CacheSeed::CacheSeed(const store::PersistentBlockCache& cache, std::shared_ptr<const domain::StorageKey> key, domain::DomainId domain, Magic magic,
-                     dannan::status::ScopedLogger logger)
-    : _cache(cache), _key(std::move(key)), _domain(domain), _magic(magic), _logger(std::move(logger)) {
+                     dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files)
+    : _cache(cache), _key(std::move(key)), _domain(domain), _magic(magic), _logger(std::move(logger)), _files(files) {
   if (!_key) throw std::invalid_argument("a cache seed needs its key");
 }
 
@@ -42,7 +42,7 @@ void CacheSeed::remember(const SpaceId& space, const Record& record) {
     }
     try {
       const auto sealed = seal_file(*_key, _magic, seed_aad(_domain, space, _magic), encode_record(record));
-      dannan::identity::durable_replace_file(seed_path(place, space), std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()));
+      dannan::identity::durable_replace_file(seed_path(place, space), std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()), _files);
       dannan::contract::Lock lock(_mutex);
       _remembered[space] = {record.hash, place.opening};
     } catch (const std::exception& error) {

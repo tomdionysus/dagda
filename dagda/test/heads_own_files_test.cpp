@@ -16,6 +16,7 @@
 
 #include "dagda/heads/own_files.h"
 #include "dagda/test/fixtures/heads.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/identity/durable_file.h"
 
 namespace dagda::test {
@@ -33,6 +34,7 @@ class StepWall final : public dannan::contract::WallClock {
 };
 
 struct OwnBed {
+  TestPorts ports;
   dannan::test::TempDir dir;
   FakeBirths births;
   StepWall wall;
@@ -47,8 +49,10 @@ struct OwnBed {
   OwnBed() { std::filesystem::create_directories(path()); }
 
   OwnFiles files(std::function<void(const std::filesystem::path&, std::string_view)> replace = {}) {
-    if (!replace) replace = [](const std::filesystem::path& to, std::string_view contents) { dannan::identity::durable_replace_file(to, contents); };
-    return OwnFiles({path(), key, heads::replica_aad(neutral_domain(), neutral_space()), births.reader(), &wall, std::move(replace), quiet_logger()});
+    if (!replace)
+      replace = [this](const std::filesystem::path& to, std::string_view contents) { dannan::identity::durable_replace_file(to, contents, ports.files()); };
+    return OwnFiles(
+        {path(), key, heads::replica_aad(neutral_domain(), neutral_space()), births.reader(), &wall, std::move(replace), quiet_logger(), &ports.files()});
   }
   Opened settle(OwnFiles& files, bool fresh = false) {
     return files.settle(

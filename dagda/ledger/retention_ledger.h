@@ -23,7 +23,7 @@ namespace dagda::ledger {
 class DAGDA_EXPORT RetentionLedger final : public contract::ObjectLedger {
  public:
   RetentionLedger(contract::ClaimStore& claims, const contract::ObjectStore& data, const contract::ObjectStore& control,
-                  const dannan::contract::TimeSource& time = dannan::contract::steady_time_source()) noexcept
+                  const dannan::contract::TimeSource& time) noexcept
       : _claims(claims), _data(data), _control(control), _time(time) {}
 
   dannan::sched::Page<ObjectId, ObjectId> claimed(contract::RetentionClass, dannan::sched::Cursor<ObjectId> from, dannan::sched::Budget&) const override;

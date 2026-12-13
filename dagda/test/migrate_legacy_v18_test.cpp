@@ -26,6 +26,7 @@
 #include "dagda/store/sealing.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/legacy_v18.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/crypto.h"
@@ -52,16 +53,22 @@ Bytes pattern(size_t n, uint8_t salt = 0) {
   return out;
 }
 
-// A key file as an operator writes one, loaded as version 1, as Macha's and a root's storage key take it.
-dannan::identity::ClusterKey cluster_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
-  const auto path = dir.path() / "cluster.key";
-  std::ofstream(path, std::ios::binary) << contents;
-  return test::load_cluster_key_v1(path);
-}
+// The root's file system every key file is read through.
+class MigrateLegacyV18 : public ::testing::Test {
+ protected:
+  // A key file as an operator writes one, loaded as version 1, as Macha's and a root's storage key take it.
+  dannan::identity::ClusterKey cluster_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
+    const auto path = dir.path() / "cluster.key";
+    std::ofstream(path, std::ios::binary) << contents;
+    return test::load_cluster_key_v1(ports.files(), path);
+  }
 
-domain::StorageKey storage_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
-  return domain::StorageKey(cluster_key(dir, contents).derive(domain::storage_key_label_v1, 32));
-}
+  domain::StorageKey storage_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
+    return domain::StorageKey(cluster_key(dir, contents).derive(domain::storage_key_label_v1, 32));
+  }
+
+  test::TestPorts ports;
+};
 
 constexpr std::string_view plaintext = "An object Macha sealed under its own id.";
 constexpr char object_hex[] = "3e2d0f89b0b998fb97c9c3972a6f50791847d4cd70101c3910f971c77d43a4f8";
@@ -71,7 +78,7 @@ constexpr char tag_hex[] = "6f6aa83135d5e163f1b04d0c9ec0758c";
 
 // Macha: OpensWhatMachaSealed. Bytes Macha sealed open here, with the size
 // and the id checked.
-TEST(MigrateLegacyV18, OpensWhatMachaSealed) {
+TEST_F(MigrateLegacyV18, OpensWhatMachaSealed) {
   dannan::test::TempDir dir;
   const auto key = storage_key(dir);
   const auto id = store::object_id(bytes_of(plaintext));
@@ -88,7 +95,7 @@ TEST(MigrateLegacyV18, OpensWhatMachaSealed) {
 // Macha: SealsMachasBytesUnderTheSameNonce. Under the same nonce the v18
 // sealing produces Macha's bytes exactly: AES-256-GCM with the id as the
 // associated data.
-TEST(MigrateLegacyV18, SealsMachasBytesUnderTheSameNonce) {
+TEST_F(MigrateLegacyV18, SealsMachasBytesUnderTheSameNonce) {
   dannan::test::TempDir dir;
   const auto key = storage_key(dir);
   const auto id = store::object_id(bytes_of(plaintext));
@@ -102,7 +109,7 @@ TEST(MigrateLegacyV18, SealsMachasBytesUnderTheSameNonce) {
 
 // A v18 ciphertext cannot be passed off as another object's either: the id
 // is authenticated.
-TEST(MigrateLegacyV18, AnotherIdDoesNotOpen) {
+TEST_F(MigrateLegacyV18, AnotherIdDoesNotOpen) {
   dannan::test::TempDir dir;
   const auto key = storage_key(dir);
   const auto plain = pattern(1000, 4);
@@ -118,7 +125,7 @@ TEST(MigrateLegacyV18, AnotherIdDoesNotOpen) {
 }
 
 // Authentic v18 bytes that are not the object recorded are refused.
-TEST(MigrateLegacyV18, OpenChecksTheSizeAndTheId) {
+TEST_F(MigrateLegacyV18, OpenChecksTheSizeAndTheId) {
   dannan::test::TempDir dir;
   const auto key = storage_key(dir);
   const auto plain = pattern(1000, 5);
@@ -131,7 +138,7 @@ TEST(MigrateLegacyV18, OpenChecksTheSizeAndTheId) {
 }
 
 // Macha: TheEmptyObjectSealsToATagAlone, its v18 tag.
-TEST(MigrateLegacyV18, TheEmptyObjectSealsToATagAlone) {
+TEST_F(MigrateLegacyV18, TheEmptyObjectSealsToATagAlone) {
   dannan::test::TempDir dir;
   const auto key = storage_key(dir);
   const auto id = store::object_id({});
@@ -145,7 +152,7 @@ TEST(MigrateLegacyV18, TheEmptyObjectSealsToATagAlone) {
 }
 
 // Macha's backend marker, byte for byte, is parsed and nothing else is.
-TEST(MigrateLegacyV18, ParsesMachasBackendMarker) {
+TEST_F(MigrateLegacyV18, ParsesMachasBackendMarker) {
   const auto marker = parse_backend_marker_v18("macha-backend-v18 abababababababababababababababab cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd");
   ASSERT_TRUE(marker.has_value());
   EXPECT_EQ(dannan::identity::to_string(marker->node), "abababababababababababababababab");

@@ -28,7 +28,7 @@ using dannan::net::Writer;
 // Before a trie's journal is cut. Under a dirty state that is a crash during a change. Under a clean one the frames cut
 // off are changes the state stands on, so the counts may be too low, and an object still named would be let go: the
 // state is removed first, which leaves no root. Removed, not rewritten: that needs no room on a full disk.
-void distrust_clean_state(const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger) {
+void distrust_clean_state(const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger, dannan::storage::FileSystem& files) {
   const auto path = dir / "state";
   std::ifstream in(path, std::ios::binary);
   if (!in) return;
@@ -36,13 +36,14 @@ void distrust_clean_state(const std::filesystem::path& dir, const dannan::status
   if (in.get() == 0) return;
   logger.warn("reference counts lost changes they were said to hold, and are counted again from the start path=" + dir.string());
   std::filesystem::remove(path);
-  dannan::identity::durable_sync_directory(dir);
+  dannan::identity::durable_sync_directory(dir, files);
 }
 
-ObjectTrie::Options options_for(size_t cache_bytes, const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger) {
+ObjectTrie::Options options_for(size_t cache_bytes, const std::filesystem::path& dir, const dannan::status::ScopedLogger& logger,
+                                dannan::storage::FileSystem& files) {
   ObjectTrie::Options options;
   options.cache_bytes = cache_bytes;
-  options.before_cut = [dir, logger] { distrust_clean_state(dir, logger); };
+  options.before_cut = [dir, logger, &files] { distrust_clean_state(dir, logger, files); };
   return options;
 }
 
@@ -91,11 +92,12 @@ std::optional<std::vector<ObjectTrie::Change>> changes_for(const ObjectTrie& tri
 }  // namespace
 
 ReferenceCounts::ReferenceCounts(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, size_t cache_bytes,
-                                 dannan::status::ScopedLogger logger)
+                                 dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files)
     : _dir(std::move(dir)),
       _logger(std::move(logger)),
-      _extents(_dir / "extents", key, options_for(cache_bytes - cache_bytes / 4, _dir, _logger), _logger),
-      _nodes(_dir / "nodes", key, options_for(cache_bytes / 4, _dir, _logger), _logger) {
+      _files(files),
+      _extents(_dir / "extents", key, options_for(cache_bytes - cache_bytes / 4, _dir, _logger, _files), _logger, _files),
+      _nodes(_dir / "nodes", key, options_for(cache_bytes / 4, _dir, _logger, _files), _logger, _files) {
   std::ifstream in(_dir / "state", std::ios::binary);
   if (!in) return;
   const Bytes bytes{std::istreambuf_iterator<char>(in), {}};
@@ -134,7 +136,7 @@ void ReferenceCounts::write_state(bool clean) const {
   writer.u64(totals.entries);
   writer.u64(totals.extent_count);
   const auto& bytes = writer.data();
-  dannan::identity::durable_replace_file(_dir / "state", std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  dannan::identity::durable_replace_file(_dir / "state", std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), _files);
 }
 
 void ReferenceCounts::reset(const std::optional<ObjectId>& root, std::vector<ObjectId> extents, std::vector<ObjectId> nodes, Totals totals) {

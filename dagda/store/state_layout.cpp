@@ -38,7 +38,7 @@ std::string migrate_first(const std::filesystem::path& state) {
   return "layout v18 (Macha's) is not opened by the store: migrate it in place first with `dagda-migrate --state " + state.string() + " ...`";
 }
 
-void open_state_layout(const std::filesystem::path& state, const SealingScheme& sealing) {
+void open_state_layout(const std::filesystem::path& state, const SealingScheme& sealing, dannan::storage::FileSystem& files) {
   std::filesystem::create_directories(state);
   const auto marker = state / "storage-layout";
   const auto expected = state_layout_marker(sealing);
@@ -72,7 +72,7 @@ void open_state_layout(const std::filesystem::path& state, const SealingScheme& 
     throw std::runtime_error("state " + state.string() + " holds a store's " + std::string(name) + " and no storage-layout marker, so it is " + not_dagda_v19 +
                              ": the store begins only in an empty state directory, or one holding nothing but its host's files");
   }
-  dannan::identity::durable_replace_file(marker, expected + "\n");
+  dannan::identity::durable_replace_file(marker, expected + "\n", files);
 }
 
 }  // namespace dagda::store

@@ -2017,12 +2017,15 @@ TEST(StoreClaimLocks, AClaimFindsAMarkedObjectNotPresent) {
 struct ControlSweep {
   explicit ControlSweep(ClusterNode& swept, std::function<void(const ObjectId&)> before_removal = {}) : node(swept) {
     const auto key = std::make_shared<const domain::StorageKey>(node.node_local_key());
-    data_seen = std::make_unique<ledger::UnreferencedSince>(node.state() / "sweep-data.bin", key, node.context().logger("sweep"));
-    control_seen = std::make_unique<ledger::UnreferencedSince>(node.state() / "sweep-control.bin", key, node.context().logger("sweep"));
+    // The node's own wall clock and file system, as its collector has them.
+    const auto opened = node.node_options();
+    data_seen = std::make_unique<ledger::UnreferencedSince>(node.state() / "sweep-data.bin", key, node.context().logger("sweep"), *opened.files);
+    control_seen = std::make_unique<ledger::UnreferencedSince>(node.state() / "sweep-control.bin", key, node.context().logger("sweep"), *opened.files);
     ledger::CollectorOptions swept_options;
     swept_options.before_control_removal = std::move(before_removal);
-    collector = std::make_unique<ledger::Collector>(node.ledger(), provider, node.data(), node.control(), *data_seen, *control_seen, swept_options,
-                                                    ledger::CollectorServices{node.context().logger("sweep"), node.context().observations(), time});
+    collector =
+        std::make_unique<ledger::Collector>(node.ledger(), provider, node.data(), node.control(), *data_seen, *control_seen, swept_options,
+                                            ledger::CollectorServices{node.context().logger("sweep"), node.context().observations(), time, *opened.wall});
     provider.epoch = contract::ControlEpoch{1, time.now()};
   }
 

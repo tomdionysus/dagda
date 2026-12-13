@@ -71,8 +71,9 @@ std::map<ObjectId, uint64_t> open_unreferenced_since(const domain::StorageKey& k
   return decode_unreferenced_since(plain);
 }
 
-UnreferencedSince::UnreferencedSince(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger)
-    : _path(std::move(path)), _key(std::move(key)), _logger(std::move(logger)) {
+UnreferencedSince::UnreferencedSince(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
+                                     dannan::storage::FileSystem& files)
+    : _path(std::move(path)), _key(std::move(key)), _logger(std::move(logger)), _files(files) {
   if (!_key) throw std::invalid_argument("the sightings file needs the node-local key");
   std::ifstream in(_path, std::ios::binary);
   if (!in) return;
@@ -127,7 +128,7 @@ void UnreferencedSince::save() {
   const auto bytes = seal_unreferenced_since(*_key, sightings);
   try {
     std::filesystem::create_directories(_path.parent_path());
-    dannan::identity::durable_replace_file(_path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+    dannan::identity::durable_replace_file(_path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), _files);
   } catch (const std::exception& error) {
     _logger.warn("unreferenced-since: cannot write " + _path.string() + ": " + error.what());
     Lock lock(_mutex);

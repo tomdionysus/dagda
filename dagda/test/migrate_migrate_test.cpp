@@ -299,7 +299,7 @@ TEST(MigrateState, ThePlainSightingsFilesAreSealed) {
   const auto sealed = read(v18.state / "retention" / "unreferenced-data.bin");
   EXPECT_NE(sealed, plain);
   EXPECT_EQ(ledger::open_unreferenced_since(*v18.node_local(), sealed), seen);
-  ledger::UnreferencedSince loaded(v18.state / "retention" / "unreferenced-data.bin", v18.node_local(), test::quiet_logger());
+  ledger::UnreferencedSince loaded(v18.state / "retention" / "unreferenced-data.bin", v18.node_local(), test::quiet_logger(), bed.ports.files());
   EXPECT_EQ(loaded.size(), 2u);
   EXPECT_TRUE(v18.migrate().already_v19);
   EXPECT_EQ(read(v18.state / "retention" / "unreferenced-data.bin"), sealed);
@@ -426,6 +426,7 @@ TEST(MigrateBack, ThereAndBackLeavesTheObjectsAndMarkersAsTheyWere) {
   (void)v18.migrate();
   EXPECT_NE(store_files(), before);
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
   const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
   EXPECT_TRUE(report.reverse);
@@ -467,6 +468,7 @@ TEST(MigrateBack, ARunThatStoppedIsFinishedByASecondRun) {
     EXPECT_THROW((void)v18.migrate(options), Stop);
     EXPECT_EQ(read_text(v18.state / "storage-layout"), "dagda-state-layout-going-forward\n");
     MigrationOptions back;
+    back.files = &bed.ports.files();
     back.cache = v18.cache;
     const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), back);
     EXPECT_EQ(report.loose_migrated, 3u);
@@ -483,6 +485,7 @@ TEST(MigrateBack, ARunThatStoppedIsFinishedByASecondRun) {
     (void)v18.migrate();
     size_t seen = 0;
     MigrationOptions options;
+    options.files = &bed.ports.files();
     options.cache = v18.cache;
     options.after_step = stopping_after(3, seen);
     EXPECT_THROW((void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options), Stop);
@@ -509,6 +512,7 @@ TEST(MigrateState, ALooseObjectKeepsItsTouchedTime) {
   (void)v18.migrate();
   EXPECT_EQ(std::filesystem::last_write_time(file), long_ago);
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
   (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
   EXPECT_EQ(std::filesystem::last_write_time(file), long_ago);
@@ -521,8 +525,9 @@ TEST(MigrateBack, RefusalsAndADryRunWriteNothing) {
   (void)v18.migrate();
   const auto before = v18.digest();
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
-  const auto wrong = cluster_key_from(bed.dir.path() / "wrong.key", "another cluster\n");
+  const auto wrong = cluster_key_from(bed.ports.files(), bed.dir.path() / "wrong.key", "another cluster\n");
   const auto refused = [&](const std::function<void()>& run, std::string_view expect) {
     try {
       run();
@@ -537,7 +542,7 @@ TEST(MigrateBack, RefusalsAndADryRunWriteNothing) {
   other.node = filled(0x01);
   refused([&] { (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), other); }, "belongs to node");
   {
-    store::StorageLock held(v18.backend);
+    store::StorageLock held(v18.backend, bed.ports.files());
     refused([&] { (void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options); }, "is in use");
   }
   auto dry = options;
@@ -589,8 +594,9 @@ TEST(MigrateState, AWrongKeyAndAnUnrecognisedDiskAreRefusedBeforeAnyWrite) {
     ADD_FAILURE() << "not refused";
     return {};
   };
-  const auto wrong = cluster_key_from(scratch / "wrong.key", "another cluster\n");
+  const auto wrong = cluster_key_from(bed.ports.files(), scratch / "wrong.key", "another cluster\n");
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
   auto why = refused([&] { migrate_state(v18.state, {v18.backend}, wrong, v18.node_local(), options); });
   EXPECT_NE(why.find("wrong cluster key"), std::string::npos) << why;
@@ -606,22 +612,24 @@ TEST(MigrateState, AWrongKeyAndAnUnrecognisedDiskAreRefusedBeforeAnyWrite) {
   EXPECT_NE(why.find("not a directory"), std::string::npos) << why;
   {
     // In use: the backend's lock held, as a running node holds it.
-    store::StorageLock held(v18.backend);
+    store::StorageLock held(v18.backend, bed.ports.files());
     why = refused([&] { migrate_state(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options); });
     EXPECT_NE(why.find("is in use"), std::string::npos) << why;
   }
   // Other states: no marker, another layout, another domain's v19.
+  MigrationOptions bare_options;
+  bare_options.files = &bed.ports.files();
   for (const auto& [text, expect] : std::vector<std::pair<std::string, std::string>>{
            {"macha-state-layout-v17\n", "neither layout v18"}, {"dagda-state-layout-v19 00112233445566778899aabbccddeeff\n", "neither layout v18"}}) {
     const auto other = scratch / "other-state";
     std::filesystem::create_directories(other);
     std::ofstream(other / "storage-layout", std::ios::binary) << text;
-    why = refused([&] { migrate_state(other, {}, v18.file_key(), v18.node_local(), {}); });
+    why = refused([&] { migrate_state(other, {}, v18.file_key(), v18.node_local(), bare_options); });
     EXPECT_NE(why.find(expect), std::string::npos) << why;
     std::filesystem::remove_all(other);
   }
   std::filesystem::create_directories(scratch / "bare");
-  why = refused([&] { migrate_state(scratch / "bare", {}, v18.file_key(), v18.node_local(), {}); });
+  why = refused([&] { migrate_state(scratch / "bare", {}, v18.file_key(), v18.node_local(), bare_options); });
   EXPECT_NE(why.find("no storage-layout marker"), std::string::npos) << why;
   EXPECT_EQ(read_text(v18.state / "storage-layout"), "macha-state-layout-v18\n");
 }
@@ -635,7 +643,7 @@ TEST(MigrateState, ALedgerUnderNeitherKeyIsRefusedAndTheStateStaysV18) {
   StoreBed bed;
   V18State v18(bed);
   const auto stranger_at = [&](const std::filesystem::path& dir) {
-    ledger::ObjectTrie stranger(dir, test::key_of(0x77), {}, test::quiet_logger());
+    ledger::ObjectTrie stranger(dir, test::key_of(0x77), {}, test::quiet_logger(), bed.ports.files());
     stranger.apply(std::vector<ledger::ObjectTrie::Change>{{v18.known, Bytes{1}}});
     stranger.checkpoint();
   };
@@ -676,6 +684,7 @@ TEST(MigrateState, ACrashMidWayLeavesADiskASecondRunFinishes) {
       // Secure memory is not inherited across a fork: the child derives its
       // own keys from the files and never touches the parent's.
       MigrationOptions options;
+      options.files = &bed.ports.files();
       options.cache = v18.cache;
       options.after_step = [](const MigrationReport& so_far) {
         if (so_far.loose_migrated + so_far.pack_records_migrated >= 3) test::child_exit(0);
@@ -712,7 +721,7 @@ TEST(MigrateState, ACrashMidWayLeavesADiskASecondRunFinishes) {
     EXPECT_EQ(pool.online_backends(), 0u);
     EXPECT_TRUE(test::saw(*bed.sink, "dagda-migrate --state " + v18.state.string()));
   }
-  EXPECT_THROW(store::open_state_layout(v18.state, v1), std::runtime_error);
+  EXPECT_THROW(store::open_state_layout(v18.state, v1, bed.ports.files()), std::runtime_error);
 
   const auto report = v18.migrate();
   EXPECT_EQ(report.loose_already, 3u);
@@ -734,6 +743,7 @@ TEST(MigrateState, ACrashBetweenLedgersIsResumed) {
   if (child == 0) {
     try {
       MigrationOptions options;
+      options.files = &bed.ports.files();
       options.cache = v18.cache;
       options.after_step = [](const MigrationReport& so_far) {
         if (so_far.ledgers_migrated >= 3) test::child_exit(0);
@@ -855,7 +865,7 @@ TEST(MigrateTool, DagdaMigrateRunsTheMigration) {
   {
     auto wrong = common;
     wrong[5] = (v18.root / "wrong.key").string();
-    (void)cluster_key_from(v18.root / "wrong.key", "another cluster\n");
+    (void)cluster_key_from(bed.ports.files(), v18.root / "wrong.key", "another cluster\n");
     const auto [code, output] = run(wrong, "wrong.log");
     EXPECT_EQ(code, std::optional<int>(1));
     EXPECT_NE(read_text(bed.dir.path() / "wrong.log").find("wrong cluster key"), std::string::npos);

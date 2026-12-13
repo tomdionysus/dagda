@@ -24,6 +24,7 @@
 #include "dagda/domain/wrap.h"
 #include "dagda/domain/wrap_keys.h"
 #include "dagda/test/fixtures/crypto.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/crypto/openssl/adapters.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/argon2.h"
@@ -316,10 +317,10 @@ TEST_F(DomainWrap, TheAdvertNamesTheKeyByItsDigest) {
 // never made up. The advert is published on the node's record.
 TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
   boost::asio::io_context io;
-  test::CryptoRoot crypto;
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   std::ofstream(dir.path() / "cluster.key") << "wrap test";
-  const auto cluster = test::load_cluster_key(dir.path() / "cluster.key");
+  const auto cluster = test::load_cluster_key(ports.files(), dir.path() / "cluster.key");
   const auto source = dannan::identity::KeySource::typed_passphrase(
       [] {
         const std::string p = "node";
@@ -336,11 +337,11 @@ TEST_F(DomainWrap, TheNodesKeysComeFromItsCustodyOrAreAbsent) {
     config.version = "dagda-test";
     return config;
   };
-  (void)dannan::identity::KeyCustody::create(dir.path() / "a", source, crypto.dannan());
+  (void)dannan::identity::KeyCustody::create(ports.files(), dir.path() / "a", source, ports.crypto.dannan());
   auto with = config_of(dir.path() / "a");
   with.custody = source;
-  dannan::Node a(io, crypto.dannan(), with);
-  dannan::Node b(io, crypto.dannan(), config_of(dir.path() / "b"));
+  dannan::Node a(io, ports.ports(), with);
+  dannan::Node b(io, ports.ports(), config_of(dir.path() / "b"));
 
   const auto local = StorageKey::derive_node_local(a.context().identity());
   ASSERT_TRUE(local.has_value());

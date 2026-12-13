@@ -60,7 +60,7 @@ class DAGDA_EXPORT DurabilityDomain {
     // "durability.barrier_us.<representative's directory name>".
     dannan::status::Observations& observations;
     // When a batch window ends.
-    const dannan::contract::TimeSource& time = dannan::contract::steady_time_source();
+    const dannan::contract::TimeSource& time;
     // Told, once, the last generation made durable when a barrier fails and the
     // failure is latched: the owner keeps it where a later incarnation finds it.
     // Called on the worker with no lock held; what it throws is ignored.

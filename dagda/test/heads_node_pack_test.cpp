@@ -22,6 +22,7 @@
 #include "dagda/store/object_id.h"
 #include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/heads.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::heads {
@@ -34,22 +35,24 @@ Bytes node_bytes(const std::string& text) { return Bytes(text.begin(), text.end(
 Bytes aad() { return node_bytes("dagda/test/node-pack"); }
 
 TEST(HeadsNodePack, APutIsReadBackHereAndAfterReopening) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   ObjectId id{};
   {
-    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
     id = pack.put(node_bytes("a node"));
     EXPECT_EQ(id, store::object_id(node_bytes("a node")));
     EXPECT_EQ(pack.get(id), node_bytes("a node"));
   }
-  NodePack reopened(dir.path(), key_of(7), aad(), test::quiet_logger());
+  NodePack reopened(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
   EXPECT_EQ(reopened.get(id), node_bytes("a node"));
   EXPECT_EQ(reopened.nodes(), 1U);
 }
 
 TEST(HeadsNodePack, HeldBytesAreNotWrittenTwiceAndAnUnknownIdIsEmpty) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
-  NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+  NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
   const auto id = pack.put(node_bytes("once"));
   const auto bytes = pack.bytes();
   EXPECT_EQ(pack.put(node_bytes("once")), id);
@@ -60,24 +63,26 @@ TEST(HeadsNodePack, HeldBytesAreNotWrittenTwiceAndAnUnknownIdIsEmpty) {
 // Sealed: the plain node is nowhere in the file, and another key, or another space's
 // associated data, does not open it.
 TEST(HeadsNodePack, ItsFileIsSealedAndOpensOnlyUnderItsKeyAndSpace) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   {
-    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
     pack.put(node_bytes("secret grant"));
   }
   std::ifstream in(NodePack::file(dir.path()), std::ios::binary);
   const std::string on_disk((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   EXPECT_EQ(on_disk.find("secret grant"), std::string::npos);
-  EXPECT_THROW(NodePack(dir.path(), key_of(8), aad(), test::quiet_logger()), std::runtime_error);
-  EXPECT_THROW(NodePack(dir.path(), key_of(7), node_bytes("another space"), test::quiet_logger()), std::runtime_error);
+  EXPECT_THROW(NodePack(dir.path(), key_of(8), aad(), test::quiet_logger(), ports.files()), std::runtime_error);
+  EXPECT_THROW(NodePack(dir.path(), key_of(7), node_bytes("another space"), test::quiet_logger(), ports.files()), std::runtime_error);
 }
 
 // A put the disk had no room for leaves nothing before the next one's node.
 TEST(HeadsNodePack, ANodePutAfterTheDiskWasFullIsReadBackHereAndAfterReopening) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   ObjectId first{}, after{};
   {
-    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
     first = pack.put(node_bytes("first"));
     {
       const test::FullAt full(NodePack::file(dir.path()), 10);
@@ -89,7 +94,7 @@ TEST(HeadsNodePack, ANodePutAfterTheDiskWasFullIsReadBackHereAndAfterReopening) 
     EXPECT_EQ(read, node_bytes("after"));
   }
   std::unique_ptr<NodePack> reopened;
-  ASSERT_NO_THROW(reopened = std::make_unique<NodePack>(dir.path(), key_of(7), aad(), test::quiet_logger()));
+  ASSERT_NO_THROW(reopened = std::make_unique<NodePack>(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files()));
   EXPECT_EQ(reopened->get(first), node_bytes("first"));
   EXPECT_EQ(reopened->get(after), node_bytes("after"));
 }
@@ -97,29 +102,31 @@ TEST(HeadsNodePack, ANodePutAfterTheDiskWasFullIsReadBackHereAndAfterReopening) 
 // A put cut short by a crash leaves a partial frame at the end: it was never
 // acknowledged, so it is cut at open and what came before stands.
 TEST(HeadsNodePack, APartialLastFrameIsCutAtOpen) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   ObjectId kept{};
   {
-    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
     kept = pack.put(node_bytes("kept"));
     pack.put(node_bytes("cut short by a crash"));
   }
   const auto path = NodePack::file(dir.path());
   std::filesystem::resize_file(path, std::filesystem::file_size(path) - 5);
-  NodePack reopened(dir.path(), key_of(7), aad(), test::quiet_logger());
+  NodePack reopened(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
   EXPECT_EQ(reopened.get(kept), node_bytes("kept"));
   EXPECT_EQ(reopened.nodes(), 1U);
   // And it writes on after the cut.
   const auto again = reopened.put(node_bytes("after"));
-  EXPECT_EQ(NodePack(dir.path(), key_of(7), aad(), test::quiet_logger()).get(again), node_bytes("after"));
+  EXPECT_EQ(NodePack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files()).get(again), node_bytes("after"));
 }
 
 // Damage before the end is not a crash's: the pack refuses to open rather than drop
 // what lies after it.
 TEST(HeadsNodePack, DamageBeforeTheEndIsRefused) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   {
-    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+    NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
     pack.put(node_bytes("first"));
     pack.put(node_bytes("second"));
   }
@@ -133,14 +140,15 @@ TEST(HeadsNodePack, DamageBeforeTheEndIsRefused) {
     file.seekp(10);
     file.put(byte);
   }
-  EXPECT_THROW(NodePack(dir.path(), key_of(7), aad(), test::quiet_logger()), std::runtime_error);
+  EXPECT_THROW(NodePack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files()), std::runtime_error);
 }
 
 // Compaction keeps exactly the live nodes, the file shrinks to them, and a reopen sees
 // the same.
 TEST(HeadsNodePack, CompactionKeepsOnlyTheLiveNodes) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
-  NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+  NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
   std::vector<ObjectId> ids;
   for (int i = 0; i < 100; ++i) ids.push_back(pack.put(node_bytes("node " + std::to_string(i) + std::string(200, '.'))));
   const auto before = pack.bytes();
@@ -151,15 +159,16 @@ TEST(HeadsNodePack, CompactionKeepsOnlyTheLiveNodes) {
   EXPECT_LT(pack.bytes(), before / 10);
   EXPECT_EQ(std::filesystem::file_size(NodePack::file(dir.path())), pack.bytes());
   for (const auto& id : ids) EXPECT_EQ(pack.get(id).has_value(), live.contains(id));
-  NodePack reopened(dir.path(), key_of(7), aad(), test::quiet_logger());
+  NodePack reopened(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
   EXPECT_EQ(reopened.nodes(), 3U);
   EXPECT_EQ(reopened.get(ids[50]), node_bytes("node 50" + std::string(200, '.')));
 }
 
 // The pack as a tree's node store: a tree built into it is read back through it.
 TEST(HeadsNodePack, ATreeIsBuiltAndReadThroughIt) {
+  test::TestPorts ports;
   dannan::test::TempDir dir;
-  NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger());
+  NodePack pack(dir.path(), key_of(7), aad(), test::quiet_logger(), ports.files());
   test::NeutralEntries entries;
   for (int i = 0; i < 500; ++i) entries["k" + std::to_string(1000 + i)] = test::make_group(i);
   const auto writer = pack.factory()();

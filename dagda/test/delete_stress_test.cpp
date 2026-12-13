@@ -257,6 +257,9 @@ class Head {
     Hash256 hash{};
   };
 
+  // `time` dates each generation; it outlives the head.
+  explicit Head(const dannan::contract::TimeSource& time) : _time(time) {}
+
   uint64_t generation() const {
     std::shared_lock lock(_mutex);
     return _generation;
@@ -426,7 +429,7 @@ class Head {
     std::unique_lock epoch(_epoch);
     std::unique_lock lock(_mutex);
     ++_generation;
-    _since = dannan::contract::steady_time_source().now();
+    _since = _time.now();
   }
   std::vector<GarbageBatch> batches() const {
     std::shared_lock lock(_mutex);
@@ -475,7 +478,7 @@ class Head {
     auto& seen = _clock[dot.origin];
     seen = std::max(seen, dot.sequence);
     ++_generation;
-    _since = dannan::contract::steady_time_source().now();
+    _since = _time.now();
   }
   Hash256 hash_locked() const {
     Hash256 out{};
@@ -484,11 +487,12 @@ class Head {
     return out;
   }
 
+  const dannan::contract::TimeSource& _time;
   mutable std::shared_mutex _epoch;
   mutable std::shared_mutex _mutex;
   std::mutex _collecting;
   uint64_t _generation = 2;
-  TimePoint _since = dannan::contract::steady_time_source().now();
+  TimePoint _since = _time.now();
   std::map<ObjectId, Entry> _entries;
   std::vector<ObjectId> _live;
   std::vector<ObjectId> _retired;
@@ -627,8 +631,10 @@ constexpr auto gc_quiet_after_change = 50ms;
 // out), with real time where that has a stepped clock.
 class StressLoop {
  public:
-  StressLoop(ClusterNode& node, NodeOwner& owner, Head& head, Tally& tally, const Params& params, std::chrono::milliseconds grace)
-      : _node(node), _owner(owner), _head(head), _tally(tally), _params(params), _grace(grace), _last_generation(head.generation()) {
+  // `time` and `wall` are the real clocks the loop's pass reads; they outlive it.
+  StressLoop(ClusterNode& node, NodeOwner& owner, Head& head, Tally& tally, const Params& params, std::chrono::milliseconds grace,
+             const dannan::contract::TimeSource& time, const dannan::contract::WallClock& wall)
+      : _node(node), _owner(owner), _head(head), _tally(tally), _params(params), _grace(grace), _time(time), _wall(wall), _last_generation(head.generation()) {
     _observed_event = events();
     _node.dagda_node().register_reachability(domain::domain_v1, _owner);
     _thread = std::thread([this] { guarded(_tally, "loop", [this] { run(); }); });
@@ -678,7 +684,7 @@ class StressLoop {
     }
   }
   void pass() {
-    const auto& clock = dannan::contract::steady_time_source();
+    const auto& clock = _time;
     auto& repair = _node.repair();
     const auto now = clock.now();
     const std::chrono::milliseconds interval{std::max<uint64_t>(_params.pass_floor_ms, 1)};
@@ -781,7 +787,7 @@ class StressLoop {
   }
   void arm_retirement_wake() {
     const auto grace = std::chrono::duration_cast<std::chrono::nanoseconds>(_grace).count();
-    const auto now_ns = static_cast<int64_t>(dannan::contract::system_wall_clock().unix_ms()) * 1'000'000;
+    const auto now_ns = static_cast<int64_t>(_wall.unix_ms()) * 1'000'000;
     std::optional<int64_t> earliest;
     const auto inventory = _node.ledger().inventory();
     if (!inventory) return;
@@ -792,7 +798,7 @@ class StressLoop {
       const auto remaining = grace - elapsed;
       if (!earliest || remaining < *earliest) earliest = remaining;
     }
-    if (earliest) _gc_quiet_until = dannan::contract::steady_time_source().now() + std::chrono::nanoseconds(*earliest);
+    if (earliest) _gc_quiet_until = _time.now() + std::chrono::nanoseconds(*earliest);
   }
   // Up to the next wake: a change, or the bound. Not for correctness: for the load.
   void park() {
@@ -811,6 +817,8 @@ class StressLoop {
   Tally& _tally;
   const Params& _params;
   const std::chrono::milliseconds _grace;
+  const dannan::contract::TimeSource& _time;
+  const dannan::contract::WallClock& _wall;
   std::stop_source _stop;
   std::atomic<int> _at{-1};
   uint64_t _observed_event = 0;
@@ -828,10 +836,11 @@ class StressLoop {
 // removals, and readers holding views across all of that.
 class TrieChurn {
  public:
-  TrieChurn(std::filesystem::path dir, const Params& params, Tally& tally) : _params(params), _tally(tally) {
+  // `files` makes the ledgers' writes durable; it outlives the churn.
+  TrieChurn(std::filesystem::path dir, const Params& params, Tally& tally, dannan::storage::FileSystem& files) : _params(params), _tally(tally) {
     for (int i = 0; i < 2; ++i) {
       _ledgers.push_back(
-          std::make_unique<ledger::HeldLedger>(dir / ("held-" + std::to_string(i)), test::key_of(0x4e), test::small_options(), test::quiet_logger()));
+          std::make_unique<ledger::HeldLedger>(dir / ("held-" + std::to_string(i)), test::key_of(0x4e), test::small_options(), test::quiet_logger(), files));
       _ledgers.back()->seed([] { return std::vector<ObjectId>{}; });
     }
   }
@@ -996,7 +1005,7 @@ class StressBed {
       start_maintenance(i);
     }
 
-    TrieChurn churn(_cluster.dir() / "trie-churn", _params, _tally);
+    TrieChurn churn(_cluster.dir() / "trie-churn", _params, _tally, _ports.files());
     churn.start();
     std::vector<std::thread> threads;
     const auto spawn = [&](const std::string& where, std::function<void()> body) {
@@ -1115,7 +1124,8 @@ class StressBed {
     if (member.automatic)
       member.node->dagda_node().register_reachability(domain::domain_v1, *member.owner);
     else
-      member.loop = std::make_unique<StressLoop>(*member.node, *member.owner, _head, _tally, _params, std::chrono::milliseconds(_params.grace_ms));
+      member.loop = std::make_unique<StressLoop>(*member.node, *member.owner, _head, _tally, _params, std::chrono::milliseconds(_params.grace_ms),
+                                                 _ports.steady(), _ports.wall());
     member.up.store(true);
   }
 
@@ -1305,7 +1315,7 @@ class StressBed {
   void delete_batch(size_t index, std::mt19937_64& random, const NodeId& origin, uint64_t& sequence) {
     auto ids = _head.doom(random, _params.batch);
     if (ids.empty()) return;
-    const auto retired_at = static_cast<int64_t>(dannan::contract::system_wall_clock().unix_ms()) * 1'000'000;
+    const auto retired_at = static_cast<int64_t>(_ports.wall().unix_ms()) * 1'000'000;
     const RetentionDot dot{origin, ++sequence};
     bool retired = false;
     RetentionClock observed;
@@ -1787,8 +1797,10 @@ class StressBed {
 
   const Params _params;
   Tally _tally;
+  // The clocks and files of the head, the loops and the churn: first, so they outlive all of them.
+  test::TestPorts _ports;
   // The owners and the head outlive the nodes that call them: the cluster stops first.
-  Head _head;
+  Head _head{_ports.steady()};
   std::vector<std::unique_ptr<Member>> _nodes;
   Cluster _cluster{std::chrono::milliseconds(1500)};
   std::atomic_bool _running{true};
@@ -1811,8 +1823,9 @@ TEST(DeleteStress, DISABLED_HeldTriesThroughCheckpointsAndRewrites) {
   const Params params;
   Tally tally;
   dannan::test::TempDir dir;
+  test::TestPorts ports;
   {
-    TrieChurn churn(dir.path(), params, tally);
+    TrieChurn churn(dir.path(), params, tally, ports.files());
     churn.start();
     const auto until = Steady::now() + std::chrono::seconds(params.seconds);
     while (Steady::now() < until) std::this_thread::sleep_for(50ms);

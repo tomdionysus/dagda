@@ -48,7 +48,7 @@ struct SeedBed {
   std::filesystem::path root = bed.dir.path() / "cache";
   std::shared_ptr<const domain::StorageKey> key = test::key_of(51);
   PersistentBlockCache cache{{root, 4, true}, bed.key, bed.services()};
-  CacheSeed seed{cache, key, neutral_domain(), seed_magic, quiet_logger()};
+  CacheSeed seed{cache, key, neutral_domain(), seed_magic, quiet_logger(), bed.ports.files()};
 
   std::filesystem::path file(const SpaceId& space = neutral_space()) const { return root / "metadata" / (dannan::encoding::hex(space.bytes) + ".meta"); }
 };
@@ -137,12 +137,13 @@ TEST(HeadsSeed, WithoutASeedAPrimaryFailureNamesTheFile) {
   }
 
   // A recovery marker with no seed and no readable checkpoint also refuses.
+  test::TestPorts ports;
   ReplicaBed marked;
   {
     auto replica = marked.open();
   }
   flip_byte_at(marked.path() / "checkpoint.meta", 40);
-  dannan::identity::durable_replace_file(marked.path() / "recovery.required", "test");
+  dannan::identity::durable_replace_file(marked.path() / "recovery.required", "test", ports.files());
   EXPECT_THROW(marked.open(), std::runtime_error);
   // An invalid seed is no seed.
   auto forged = marked.genesis();
@@ -158,14 +159,14 @@ TEST(HeadsSeed, TheSeedSurvivesReopenAndFollowsTheCache) {
   const auto record = heads::genesis_record(test::NeutralCodec().genesis());
   {
     PersistentBlockCache cache({cache_root, 2, true}, bed.key, bed.services());
-    CacheSeed seed(cache, key, neutral_domain(), seed_magic, quiet_logger());
+    CacheSeed seed(cache, key, neutral_domain(), seed_magic, quiet_logger(), bed.ports.files());
     seed.remember(neutral_space(), record);
     ASSERT_TRUE(seed.load(neutral_space()).has_value());
     EXPECT_EQ(seed.load(neutral_space())->hash, record.hash);
   }
   {
     PersistentBlockCache reopened({cache_root, 2, true}, bed.key, bed.services());
-    CacheSeed seed(reopened, key, neutral_domain(), seed_magic, quiet_logger());
+    CacheSeed seed(reopened, key, neutral_domain(), seed_magic, quiet_logger(), bed.ports.files());
     ASSERT_TRUE(seed.load(neutral_space()).has_value());
     EXPECT_EQ(seed.load(neutral_space())->hash, record.hash);
     reopened.reconfigure({cache_root, 0, true});
@@ -190,13 +191,13 @@ TEST(HeadsSeed, AnotherDomainsOrSpacesSeedDoesNotOpen) {
   EXPECT_FALSE(bed.seed.load(other_space).has_value());
 
   // Another domain's seed, same key and space.
-  CacheSeed elsewhere(bed.cache, bed.key, domain::DomainId{{7}}, seed_magic, quiet_logger());
+  CacheSeed elsewhere(bed.cache, bed.key, domain::DomainId{{7}}, seed_magic, quiet_logger(), bed.bed.ports.files());
   EXPECT_FALSE(elsewhere.load(neutral_space()).has_value());
 
   // Another key, or another magic.
-  CacheSeed other_key(bed.cache, test::key_of(52), neutral_domain(), seed_magic, quiet_logger());
+  CacheSeed other_key(bed.cache, test::key_of(52), neutral_domain(), seed_magic, quiet_logger(), bed.bed.ports.files());
   EXPECT_FALSE(other_key.load(neutral_space()).has_value());
-  CacheSeed other_magic(bed.cache, bed.key, neutral_domain(), Magic{'O', 'T', 'H', 'E', 'R', 'S', 'E', 'D'}, quiet_logger());
+  CacheSeed other_magic(bed.cache, bed.key, neutral_domain(), Magic{'O', 'T', 'H', 'E', 'R', 'S', 'E', 'D'}, quiet_logger(), bed.bed.ports.files());
   EXPECT_FALSE(other_magic.load(neutral_space()).has_value());
 
   // The space's own still opens: nothing above disturbed it.
@@ -214,7 +215,7 @@ TEST(HeadsSeed, OffMeansNeitherReadNorWritten) {
   // Macha's prefer_metadata false: `seed` unset.
   CacheOptions options{cache_root, 4, false};
   PersistentBlockCache cache(options, bed.key, bed.services());
-  CacheSeed seed(cache, key, neutral_domain(), seed_magic, quiet_logger());
+  CacheSeed seed(cache, key, neutral_domain(), seed_magic, quiet_logger(), bed.ports.files());
   seed.remember(neutral_space(), record);
   EXPECT_FALSE(std::filesystem::exists(file));
 
@@ -253,13 +254,13 @@ TEST(HeadsSeed, ACorruptSeedIsAbsent) {
   auto forged = record;
   forged.hash.bytes[0] ^= 1;
   const auto sealed = seal_file(*bed.key, seed_magic, seed_aad(neutral_domain(), neutral_space(), seed_magic), encode_record(forged));
-  dannan::identity::durable_replace_file(bed.file(), {reinterpret_cast<const char*>(sealed.data()), sealed.size()});
+  dannan::identity::durable_replace_file(bed.file(), {reinterpret_cast<const char*>(sealed.data()), sealed.size()}, bed.bed.ports.files());
   EXPECT_FALSE(bed.seed.load(neutral_space()).has_value());
 
   // Truncated, and empty.
-  dannan::identity::durable_replace_file(bed.file(), "short");
+  dannan::identity::durable_replace_file(bed.file(), "short", bed.bed.ports.files());
   EXPECT_FALSE(bed.seed.load(neutral_space()).has_value());
-  dannan::identity::durable_replace_file(bed.file(), "");
+  dannan::identity::durable_replace_file(bed.file(), "", bed.bed.ports.files());
   EXPECT_FALSE(bed.seed.load(neutral_space()).has_value());
 }
 

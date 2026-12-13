@@ -20,6 +20,7 @@
 
 #include "dagda/domain/storage_key.h"
 #include "dagda/test/fixtures/crypto.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/crypto/openssl/standard.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
@@ -42,52 +43,59 @@ std::filesystem::path written(const dannan::test::TempDir& dir, const std::strin
   return path;
 }
 
+// The root's file system every key file is read through.
+class DomainStorageKey : public ::testing::Test {
+ protected:
+  test::TestPorts ports;
+};
+
 // The root loads the file as version 1 (SHA-256, HKDF-SHA256) and derives the storage key
 // from that, as Macha did.
-TEST(DomainStorageKey, DerivesMachasStorageKeyFromTheClusterKeyFile) {
+TEST_F(DomainStorageKey, DerivesMachasStorageKeyFromTheClusterKeyFile) {
   dannan::test::TempDir dir;
-  const auto cluster = test::load_cluster_key_v1(written(dir, key_file));
+  const auto cluster = test::load_cluster_key_v1(ports.files(), written(dir, key_file));
   // Macha's master: the SHA-256 of the file less its trailing CR and LF.
   EXPECT_EQ(hex(cluster.master().reveal()), "fc8b31b8d26898b022c16586fde3c06bfe6e46e3b1dfbf31211ba5485ebc1dbb");
   // Macha's ClusterKeys::storage: HKDF-SHA256(master, no salt, "macha/storage/v1").
   const StorageKey key(cluster.derive(storage_key_label_v1, 32));
   EXPECT_EQ(hex(key.bytes()), "879277d5274170fabe955dd8b14c14edbd54533790e24617b7cff11a9679bbd8");
-  EXPECT_EQ(hex(test::storage_key_v1(dir.path() / "cluster.key").bytes()), hex(key.bytes()));
+  EXPECT_EQ(hex(test::storage_key_v1(ports.files(), dir.path() / "cluster.key").bytes()), hex(key.bytes()));
 }
 
 // Pinned with Dannan (crypto-ports 2a): the same file and label give the same 32 bytes on
 // both sides of the stack.
-TEST(DomainStorageKey, MatchesDannansVersionOneKnownAnswer) {
+TEST_F(DomainStorageKey, MatchesDannansVersionOneKnownAnswer) {
   dannan::test::TempDir dir;
-  EXPECT_EQ(hex(test::storage_key_v1(written(dir, "known answer secret\n")).bytes()), "57632772427dd7afc4b4523f54d127611d6f3bc1d1611897957ef88d23c1cb21");
+  EXPECT_EQ(hex(test::storage_key_v1(ports.files(), written(dir, "known answer secret\n")).bytes()),
+            "57632772427dd7afc4b4523f54d127611d6f3bc1d1611897957ef88d23c1cb21");
 }
 
 // The file loaded as version 2 (SHA-384) gives another key, under which the store could not
 // open its data: why the root, never Dannan's v2 key, makes it.
-TEST(DomainStorageKey, AVersionTwoKeyGivesAnotherKey) {
+TEST_F(DomainStorageKey, AVersionTwoKeyGivesAnotherKey) {
   dannan::test::TempDir dir;
   const auto path = written(dir, key_file);
-  const auto v2 = test::load_cluster_key(path);
-  EXPECT_NE(hex(v2.derive(storage_key_label_v1, 32).reveal()), hex(test::storage_key_v1(path).bytes()));
+  const auto v2 = test::load_cluster_key(ports.files(), path);
+  EXPECT_NE(hex(v2.derive(storage_key_label_v1, 32).reveal()), hex(test::storage_key_v1(ports.files(), path).bytes()));
 }
 
 // Layout v20's storage key (TODO/2026-12-06-layout-v20.md, "The store key"): HKDF-SHA384 over
 // the v2 master (the SHA-384 of the file), no salt, storage_key_label_v2, 32 bytes. Computed
 // outside the code from the design and pinned with Dannan (ClusterKeyTest.StoreKeysMoveToTheseV2Keys).
-TEST(DomainStorageKey, MatchesDannansVersionTwoKnownAnswer) {
+TEST_F(DomainStorageKey, MatchesDannansVersionTwoKnownAnswer) {
   dannan::test::TempDir dir;
-  const auto v2 = test::load_cluster_key(written(dir, "known answer secret\n"));
+  const auto v2 = test::load_cluster_key(ports.files(), written(dir, "known answer secret\n"));
   const StorageKey key(v2.derive(storage_key_label_v2, 32));
   EXPECT_EQ(hex(key.bytes()), "eec8742b28a0085f318af3a72c787ab9e6b076d336e2cdb30ccde7a0e7304abc");
-  EXPECT_NE(hex(key.bytes()), hex(test::storage_key_v1(dir.path() / "cluster.key").bytes()));
+  EXPECT_NE(hex(key.bytes()), hex(test::storage_key_v1(ports.files(), dir.path() / "cluster.key").bytes()));
 }
 
 // The labels Dannan derives its own keys under are not Macha's: its auth key
 // and cluster id differ from Macha's, so neither may stand in for anything
 // Macha wrote. The storage key is the only one the store's bytes depend on.
-TEST(DomainStorageKey, DannansOwnLabelsAreNotMachas) {
+TEST_F(DomainStorageKey, DannansOwnLabelsAreNotMachas) {
   dannan::test::TempDir dir;
-  const auto cluster = test::load_cluster_key_v1(written(dir, key_file));
+  const auto cluster = test::load_cluster_key_v1(ports.files(), written(dir, key_file));
   // Macha's cluster id: the first 16 bytes of HKDF(master, "macha/cluster-id/v1").
   EXPECT_NE(hex(cluster.cluster_id()), "f8119b5593004911566ebfdcb5951b0d");
   EXPECT_EQ(hex(cluster.cluster_id()), "8adff876bbc85ad6d8e7abc4db1d6dc7");
@@ -96,11 +104,11 @@ TEST(DomainStorageKey, DannansOwnLabelsAreNotMachas) {
   EXPECT_EQ(hex(cluster.derive("macha/auth/v1", 32).reveal()), "363d7ce7101df259c698ffb6ec64c03d01c0c1cf43b0db982c0bc31163ffece3");
 }
 
-TEST(DomainStorageKey, TrailingLineEndsAreNotPartOfTheKey) {
+TEST_F(DomainStorageKey, TrailingLineEndsAreNotPartOfTheKey) {
   dannan::test::TempDir bare_dir;
   dannan::test::TempDir crlf_dir;
-  const auto bare = test::storage_key_v1(written(bare_dir, "dagda known-answer cluster key"));
-  const auto crlf = test::storage_key_v1(written(crlf_dir, "dagda known-answer cluster key\n\r\n"));
+  const auto bare = test::storage_key_v1(ports.files(), written(bare_dir, "dagda known-answer cluster key"));
+  const auto crlf = test::storage_key_v1(ports.files(), written(crlf_dir, "dagda known-answer cluster key\n\r\n"));
   EXPECT_EQ(hex(bare.bytes()), hex(crlf.bytes()));
 }
 
@@ -109,7 +117,7 @@ TEST(DomainStorageKey, TrailingLineEndsAreNotPartOfTheKey) {
 // sealed under that. Dannan 0.15.0's custody upgrade keeps the seal root, so the key Dagda
 // derives from the upgraded custody through the root's v1 Kdf is the same 32 bytes, computed
 // here from the seal root directly; the custody's own (HKDF-SHA384) derivation is another key.
-TEST(DomainStorageKey, TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge) {
+TEST_F(DomainStorageKey, TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge) {
   dannan::test::TempDir dir;
   const dannan::crypto::openssl::StandardSuite crypto(dannan::crypto::algorithm::es256);
   const auto seal_root = dannan::identity::Secret::random(32);
@@ -119,7 +127,7 @@ TEST(DomainStorageKey, TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge) {
   const auto source =
       dannan::identity::KeySource::typed_passphrase([&] { return dannan::identity::Secret(passphrase.reveal()); }, dannan::identity::Argon2Costs{1024, 1, 1});
   const dannan::crypto::openssl::EvpAead aead(dannan::crypto::algorithm::aes_256_gcm);
-  const auto custody = dannan::identity::KeyCustody::upgrade(dir.path(), source, crypto.suite(), {crypto.suite().kdf_v1, aead});
+  const auto custody = dannan::identity::KeyCustody::upgrade(ports.files(), dir.path(), source, crypto.suite(), {crypto.suite().kdf_v1, aead});
 
   const auto label = std::span(reinterpret_cast<const uint8_t*>(node_local_label.data()), node_local_label.size());
   const auto expected = dannan::identity::hkdf_sha256_secret(seal_root.reveal(), {}, label);
@@ -128,7 +136,7 @@ TEST(DomainStorageKey, TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge) {
   EXPECT_NE(hex(bridge.bytes()), hex(custody.derive(node_local_label).reveal()));
 }
 
-TEST(DomainStorageKey, IsThirtyTwoBytesOrRefused) {
+TEST_F(DomainStorageKey, IsThirtyTwoBytesOrRefused) {
   EXPECT_THROW(StorageKey(dannan::identity::Secret::random(16)), std::invalid_argument);
   const auto random = dannan::identity::Secret::random(32);
   const std::string expected = hex(random.reveal());

@@ -103,8 +103,20 @@ Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, std::share
   open_store();
 }
 
+namespace {
+
+// The ports the node's owner must hand it: there is no default wall clock or file system.
+NodeOptions required_ports(NodeOptions options) {
+  if (options.wall == nullptr) throw std::invalid_argument("a node needs a wall clock (NodeOptions::wall)");
+  if (options.files == nullptr) throw std::invalid_argument("a node needs a file system (NodeOptions::files)");
+  if (options.store_files == nullptr) throw std::invalid_argument("a node needs its store's files (NodeOptions::store_files)");
+  return options;
+}
+
+}  // namespace
+
 Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options, OpenLater)
-    : _context(context), _crypto(crypto), _key(std::move(key)), _options(std::move(options)), _logger(context.logger("dagda.node")) {
+    : _context(context), _crypto(crypto), _key(std::move(key)), _options(required_ports(std::move(options))), _logger(context.logger("dagda.node")) {
   refusing([this] { prepare(); });
 }
 
@@ -243,7 +255,7 @@ void Node::open() {
   step("open state-layout");
   const auto lock = [&](const std::filesystem::path& root) {
     try {
-      _locks.push_back(std::make_unique<store::StorageLock>(root));
+      _locks.push_back(std::make_unique<store::StorageLock>(root, *_options.files));
     } catch (const std::exception& error) {
       throw NodeRefused(root.string() + " is in use (another node, or dagda-migrate, holds it): " + error.what());
     }
@@ -256,7 +268,7 @@ void Node::open() {
   _opening_data = false;
   const bool begun_here = !std::filesystem::exists(_options.state / "storage-layout");
   try {
-    store::open_state_layout(_options.state, scheme);
+    store::open_state_layout(_options.state, scheme, *_options.files);
   } catch (const std::exception& error) {
     throw NodeRefused(error.what());
   }
@@ -317,8 +329,10 @@ void Node::open() {
         .aad = heads::replica_aad(domain::node_local_domain(_context.identity().id()), heads::SpaceId{}),
         .identity = _options.file_identity,
         .wall = _options.wall,
-        .replace_file = [](const std::filesystem::path& path, std::string_view bytes) { dannan::identity::durable_replace_file(path, bytes); },
+        .replace_file = [&files = *_options.files](const std::filesystem::path& path,
+                                                   std::string_view bytes) { dannan::identity::durable_replace_file(path, bytes, files); },
         .logger = _context.logger("dagda.restored"),
+        .files = _options.files,
     });
     // No author writes here: each space's directory has its own.
     (void)_own_files->settle(begun_here, [] { return std::optional<heads::NodeId>(); }, [](const heads::NodeId&) {});
@@ -334,8 +348,9 @@ void Node::open() {
 
   const auto services = [&](std::string scope) {
     auto& progress = _options.startup_progress ? *_options.startup_progress : _progress;
-    return store::LocalStore::Services{_context.threads(),       _context.observations(), progress,          _context.logger(std::move(scope)),
-                                       _context.time().source(), *_options.wall,          _context.buffers()};
+    return store::LocalStore::Services{_context.threads(),       _context.observations(), progress,        _context.logger(std::move(scope)),
+                                       _context.time().source(), *_options.wall,          *_options.files, *_options.store_files,
+                                       _context.buffers()};
   };
   const auto cache_bytes = _options.ledger_cache_bytes;
   const auto& self = _context.identity();
@@ -410,9 +425,8 @@ void Node::open() {
       const auto quiet = _options.repair.foreground_quiet;
       auto& activity = *_activity;
       _credit = std::make_unique<store::DataResourceArbiter>(
-          admission.data_inflight_bytes, admission.foreground_reserve_bytes, admission.background_concurrency, admission.no_progress,
-          [&activity, quiet] { return activity.recently_active(dannan::sched::WorkClass::foreground, quiet); }, _context.logger("dagda.credit"),
-          _context.time().source());
+          admission.data_inflight_bytes, admission.foreground_reserve_bytes, admission.background_concurrency, admission.no_progress, _context.time().source(),
+          [&activity, quiet] { return activity.recently_active(dannan::sched::WorkClass::foreground, quiet); }, _context.logger("dagda.credit"));
       // When that window closes, so a waiter turned away for the user looks again then.
       _credit->foreground_presence_ends([&activity, quiet]() -> std::optional<std::chrono::milliseconds> {
         const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(activity.idle_for(dannan::sched::WorkClass::foreground));
@@ -454,12 +468,13 @@ void Node::open() {
 
     step("open claims");
     startup_stage("retention");
-    _claims = std::make_unique<ledger::RetentionStore>(_options.state, _node_local, _context.logger("dagda.claims"),
+    _claims = std::make_unique<ledger::RetentionStore>(_options.state, _node_local, _context.logger("dagda.claims"), *_options.files,
                                                        ledger_cache_share(cache_bytes, LedgerShare::claims));
 
     step("open reference-counts");
     _references = std::make_unique<ledger::ReferenceCounts>(_options.state / "ledger" / "referenced", _node_local,
-                                                            ledger_cache_share(cache_bytes, LedgerShare::references), _context.logger("dagda.references"));
+                                                            ledger_cache_share(cache_bytes, LedgerShare::references), _context.logger("dagda.references"),
+                                                            *_options.files);
   } catch (const std::exception& error) {
     // Told as it fails, while the pool may still be recovering (local_state.cpp:183).
     tell_failure(false, error.what());
@@ -492,7 +507,7 @@ void Node::open() {
   // The copies this node's writes still owe, kept across a restart (none without the
   // node-local key that seals it).
   if (_node_local && store_options.owed_copies)
-    _owed = std::make_unique<ledger::OwedCopies>(_options.state / "ledger" / "owed-copies.bin", _node_local, _context.logger("dagda.owed"));
+    _owed = std::make_unique<ledger::OwedCopies>(_options.state / "ledger" / "owed-copies.bin", _node_local, _context.logger("dagda.owed"), *_options.files);
   _store = std::make_unique<store::DistributedStore>(
       _context, store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(), _activity.get(), _owed.get()},
       store_options);
@@ -514,7 +529,7 @@ void Node::open() {
         return _options.front(peer, frame, request);
       };
     _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{
-        _context, *_control, *_store, *_cache, _key, _node_local, _options.domain.id, _options.state, _options.wall, std::move(exchange),
+        _context, *_control, *_store, *_cache, _key, _node_local, _options.domain.id, _options.state, _options.wall, _options.files, std::move(exchange),
         _options.garbage_grace, &pass_time(), std::move(front), [this] { wake_maintenance(); }, _metadata_event, _claims_event, _options.file_identity});
     for (auto spec : _options.spaces) {
       const auto name = spec.name;
@@ -574,10 +589,10 @@ void Node::open() {
   step("open maintenance");
   {
     dannan::contract::Lock held(_maintenance_mutex);
-    _data_sightings =
-        std::make_unique<ledger::UnreferencedSince>(_options.state / "retention" / "unreferenced-data.bin", _node_local, _context.logger("dagda.gc"));
-    _control_sightings =
-        std::make_unique<ledger::UnreferencedSince>(_options.state / "retention" / "unreferenced-control.bin", _node_local, _context.logger("dagda.gc"));
+    _data_sightings = std::make_unique<ledger::UnreferencedSince>(_options.state / "retention" / "unreferenced-data.bin", _node_local,
+                                                                  _context.logger("dagda.gc"), *_options.files);
+    _control_sightings = std::make_unique<ledger::UnreferencedSince>(_options.state / "retention" / "unreferenced-control.bin", _node_local,
+                                                                     _context.logger("dagda.gc"), *_options.files);
     _local_cpu.emplace(_options.maintenance.cpu);
     _gates = std::make_unique<MaintenanceGates>(_options.repair.foreground_quiet);
     _register_reachability = std::make_unique<heads::RegisterReachability>(_register_spaces, _spaces.get(), [this] {
@@ -714,7 +729,7 @@ void Node::hold_root(const std::filesystem::path& root) {
   if (_reloadable_locks.contains(root)) return;
   // A refresh racing a reload that let this root go does not take it back.
   if (!_wanted_roots.contains(root)) throw std::runtime_error(root.string() + " is no longer configured");
-  _reloadable_locks.emplace(root, std::make_unique<store::StorageLock>(root));
+  _reloadable_locks.emplace(root, std::make_unique<store::StorageLock>(root, *_options.files));
 }
 
 void Node::arm_status() {
@@ -897,7 +912,7 @@ void Node::reconfigure(const NodeReload& reload) {
     std::error_code ec;
     if (root != reload.cache.path && !std::filesystem::is_directory(root, ec)) continue;
     try {
-      added.emplace(root, std::make_unique<store::StorageLock>(root));
+      added.emplace(root, std::make_unique<store::StorageLock>(root, *_options.files));
     } catch (const std::exception& error) {
       // The cache is turned off, as at open; a disk held elsewhere refuses the reload.
       if (root == reload.cache.path) {
@@ -940,7 +955,7 @@ void Node::persist_scrub_due() {
   try {
     const auto dir = _options.state / "maintenance";
     std::filesystem::create_directories(dir);
-    dannan::identity::durable_replace_file(dir / "scrub.next", std::to_string(_scrub_due_unix_ms) + "\n");
+    dannan::identity::durable_replace_file(dir / "scrub.next", std::to_string(_scrub_due_unix_ms) + "\n", *_options.files);
   } catch (const std::exception& error) {
     _logger.debug(std::string("maintenance: scrub schedule persistence unavailable: ") + error.what());
   }

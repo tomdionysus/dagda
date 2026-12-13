@@ -245,7 +245,8 @@ DataWorkContext work(const DataResourceArbiter& arbiter, FrameType frame) { retu
 // may only refuse work nobody is waiting for.
 TEST(StoreIoPressure, AForegroundRequestIsNeverRefusedBecauseTheDiskIsSlow) {
   DiskServiceMonitor monitor(quiet(), defaults);
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms);
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, ports.steady());
   arbiter.observe_device(&monitor, 1);
   for (int i = 0; i < 30; ++i) monitor.note(9000ms, 4 * 1024 * 1024);
   ASSERT_TRUE(monitor.pressured());
@@ -269,7 +270,8 @@ TEST(StoreIoPressure, AForegroundRequestIsNeverRefusedBecauseTheDiskIsSlow) {
 // the loader waits only if it would make a foreground user wait.
 TEST(StoreIoPressure, TheLoaderRunsFreelyUnderPressureWithNoForegroundUser) {
   DiskServiceMonitor monitor(quiet(), defaults);
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, [] { return false; });
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, ports.steady(), [] { return false; });
   arbiter.observe_device(&monitor, 1);
   for (int i = 0; i < 30; ++i) monitor.note(9000ms, 4 * 1024 * 1024);
   ASSERT_TRUE(monitor.pressured());
@@ -293,7 +295,8 @@ TEST(StoreIoPressure, TheLoaderRunsFreelyUnderPressureWithNoForegroundUser) {
 // foreground user present the loader yields to a trickle, not a stop.
 TEST(StoreIoPressure, TheLoaderYieldsToAForegroundUserOnASlowDevice) {
   DiskServiceMonitor monitor(quiet(), defaults);
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, [] { return false; });
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, ports.steady(), [] { return false; });
   arbiter.observe_device(&monitor, 1);
   for (int i = 0; i < 30; ++i) monitor.note(9000ms, 4 * 1024 * 1024);
   ASSERT_TRUE(monitor.pressured());
@@ -330,7 +333,8 @@ TEST(StoreIoPressure, TheLoaderYieldsToAForegroundUserOnASlowDevice) {
 TEST(StoreIoPressure, AForegroundUserBetweenTwoExtentsIsStillPresent) {
   DiskServiceMonitor monitor(quiet(), defaults);
   std::atomic_bool watching{true};
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, [&] { return watching.load(); });
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, ports.steady(), [&] { return watching.load(); });
   arbiter.observe_device(&monitor, 1);
   for (int i = 0; i < 30; ++i) monitor.note(9000ms, 4 * 1024 * 1024);
   ASSERT_TRUE(monitor.pressured());
@@ -361,7 +365,8 @@ TEST(StoreIoPressure, AForegroundUserBetweenTwoExtentsIsStillPresent) {
 TEST(StoreIoPressure, AWaitingLoaderSeesTheForegroundUserGoWithNothingReleased) {
   DiskServiceMonitor monitor(quiet(), defaults);
   std::atomic_bool watching{true};
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 1h, [&] { return watching.load(); });
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 1h, ports.steady(), [&] { return watching.load(); });
   arbiter.observe_device(&monitor, 1);
   for (int i = 0; i < 30; ++i) monitor.note(9000ms, 4 * 1024 * 1024);
   ASSERT_TRUE(monitor.pressured());
@@ -384,7 +389,8 @@ TEST(StoreIoPressure, AWaitingLoaderSeesTheForegroundUserGoWithNothingReleased) 
 TEST(StoreIoPressure, AWaiterWakesWhenTheWindowClosesOrThePressureEnds) {
   DiskServiceMonitor monitor(quiet(), defaults);
   std::atomic<int64_t> present_for_ms{300};
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 1h, [&] { return present_for_ms.load() > 0; });
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 1h, ports.steady(), [&] { return present_for_ms.load() > 0; });
   arbiter.foreground_presence_ends([&]() -> std::optional<std::chrono::milliseconds> {
     const auto left = present_for_ms.load();
     return left > 0 ? std::optional(std::chrono::milliseconds(left)) : std::nullopt;
@@ -418,7 +424,8 @@ TEST(StoreIoPressure, AWaiterWakesWhenTheWindowClosesOrThePressureEnds) {
 // background work keeps feeding the monitor and the average can fall.
 TEST(StoreIoPressure, BackgroundWorkAlwaysDrainsOnAPressuredDevice) {
   DiskServiceMonitor monitor(quiet(), defaults);
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, [] { return true; });
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, ports.steady(), [] { return true; });
   arbiter.observe_device(&monitor, 1);
   for (int i = 0; i < 200; ++i) monitor.note(30000ms, 4 * 1024 * 1024);
   ASSERT_TRUE(monitor.pressured());
@@ -446,13 +453,14 @@ TEST(StoreIoPressure, BackgroundWorkAlwaysDrainsOnAPressuredDevice) {
 // so does asking the arbiter or the device's DATA share in its name.
 TEST(StoreIoPressure, ControlCannotEnterTheDataArbiterAtAll) {
   DiskServiceMonitor monitor(quiet(), defaults);
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms);
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, ports.steady());
   arbiter.observe_device(&monitor, 1);
   for (int i = 0; i < 30; ++i) monitor.note(9000ms, 4 * 1024 * 1024);
   ASSERT_TRUE(monitor.pressured());
 
   EXPECT_THROW(DataWorkContext{FrameType::control}, std::invalid_argument);
-  IoReserve io;
+  IoReserve io(IoReserveOptions{}, ports.steady());
   EXPECT_THROW(admit_data(&arbiter, &io, FrameType::control, 4096, 100ms), std::invalid_argument);
   EXPECT_THROW(admit_data(nullptr, nullptr, FrameType::control, 4096, 100ms), std::invalid_argument);
   EXPECT_EQ(arbiter.stats().used_bytes, 0u);
@@ -461,7 +469,8 @@ TEST(StoreIoPressure, ControlCannotEnterTheDataArbiterAtAll) {
 // Macha: test_with_no_device_admission_is_exactly_what_it_was. Without an
 // observed device, pressure never refuses anything.
 TEST(StoreIoPressure, WithNoDeviceAdmissionIsExactlyWhatItWas) {
-  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms);
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(16 * 1024 * 1024, 4 * 1024 * 1024, 8, 500ms, ports.steady());
   std::vector<DataResourceArbiter::Lease> loaders;
   for (int i = 0; i < 6; ++i) {
     auto lease = arbiter.try_acquire(work(arbiter, FrameType::loader), 1024 * 1024);

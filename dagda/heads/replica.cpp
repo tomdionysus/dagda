@@ -53,8 +53,8 @@ Bytes read_whole(const std::filesystem::path& path) {
 }
 
 // The directory holding `path`.
-void sync_directory(const std::filesystem::path& path) {
-  dannan::identity::durable_sync_directory(path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path());
+void sync_directory(const std::filesystem::path& path, dannan::storage::FileSystem& files) {
+  dannan::identity::durable_sync_directory(path.parent_path().empty() ? std::filesystem::path(".") : path.parent_path(), files);
 }
 
 void truncate_durable(const std::filesystem::path& path, uint64_t size) {
@@ -79,18 +79,18 @@ std::string corrupt_stamp() {
   return ".corrupt." + std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
 }
 
-std::filesystem::path quarantine_tail(const std::filesystem::path& path, std::span<const uint8_t> tail) {
+std::filesystem::path quarantine_tail(const std::filesystem::path& path, std::span<const uint8_t> tail, dannan::storage::FileSystem& files) {
   std::filesystem::path quarantine = path.string() + corrupt_stamp();
-  dannan::identity::durable_replace_file(quarantine, as_text(tail));
+  dannan::identity::durable_replace_file(quarantine, as_text(tail), files);
   return quarantine;
 }
 
-std::optional<std::filesystem::path> quarantine_file(const std::filesystem::path& path, const std::string& suffix) {
+std::optional<std::filesystem::path> quarantine_file(const std::filesystem::path& path, const std::string& suffix, dannan::storage::FileSystem& files) {
   if (!std::filesystem::exists(path)) return std::nullopt;
   std::filesystem::path quarantine = path.string() + suffix;
   if (::rename(path.c_str(), quarantine.c_str()) != 0)
     throw std::runtime_error("cannot quarantine metadata file " + path.string() + ": " + std::strerror(errno));
-  sync_directory(path);
+  sync_directory(path, files);
   return quarantine;
 }
 
@@ -101,6 +101,16 @@ bool certificate_adds_nothing(const Acceptance& held, const Acceptance& incoming
   if (incoming.required == 0) return true;
   if (incoming.required < held.required) return false;
   return std::includes(held.replicas.begin(), held.replicas.end(), incoming.replicas.begin(), incoming.replicas.end());
+}
+
+const dannan::contract::TimeSource& required_time(const dannan::contract::TimeSource* time) {
+  if (!time) throw std::invalid_argument("a replica needs its steady clock");
+  return *time;
+}
+
+dannan::storage::FileSystem& required_files(dannan::storage::FileSystem* files) {
+  if (!files) throw std::invalid_argument("a replica needs its file system");
+  return *files;
 }
 
 const std::shared_ptr<const Codec>& required_codec(const std::shared_ptr<const Codec>& codec) {
@@ -118,9 +128,10 @@ const AadRule& required_rule(const AadRule& rule) {
   return rule;
 }
 
-std::function<void(const std::filesystem::path&, std::string_view)> file_replacer(std::function<void(const std::filesystem::path&, std::string_view)> given) {
+std::function<void(const std::filesystem::path&, std::string_view)> file_replacer(std::function<void(const std::filesystem::path&, std::string_view)> given,
+                                                                                  dannan::storage::FileSystem& files) {
   if (given) return given;
-  return [](const std::filesystem::path& path, std::string_view contents) { dannan::identity::durable_replace_file(path, contents); };
+  return [&files](const std::filesystem::path& path, std::string_view contents) { dannan::identity::durable_replace_file(path, contents, files); };
 }
 
 dannan::status::ScopedLogger logger_of(const std::optional<dannan::status::ScopedLogger>& given) {
@@ -153,13 +164,14 @@ Replica::Replica(ReplicaOptions options)
       _accept_pristine_genesis_authority(options.accept_pristine_genesis_authority),
       _materialized_limit_bytes(options.materialization_cache_limit_bytes),
       _tree_store(std::move(options.tree_store)),
-      _time(options.time ? *options.time : dannan::contract::steady_time_source()),
+      _time(required_time(options.time)),
+      _files(required_files(options.files)),
       _logger(logger_of(options.logger)),
       _pause(std::move(options.pause)),
       _costs(options.costs),
-      _replace_file(file_replacer(std::move(options.replace_file))),
+      _replace_file(file_replacer(std::move(options.replace_file), _files)),
       _history_reader(std::move(options.history_reader)),
-      _own_files({options.directory, _local_key, options.aad, std::move(options.file_identity), options.wall, _replace_file, _logger}) {
+      _own_files({options.directory, _local_key, options.aad, std::move(options.file_identity), options.wall, _replace_file, _logger, &_files}) {
   std::filesystem::create_directories(options.directory);
   settle_own_files(std::filesystem::is_empty(options.directory));
   open(std::move(options.recovery_seed));
@@ -302,7 +314,7 @@ void Replica::recover_from_seed(const Record& seed, const std::string& reason) {
 
   std::vector<std::filesystem::path> quarantined;
   for (const auto* path : {&_checkpoint_path, &_journal_path, &_history_path, &_heads_path}) {
-    if (auto moved = quarantine_file(*path, stamp)) quarantined.push_back(*moved);
+    if (auto moved = quarantine_file(*path, stamp, _files)) quarantined.push_back(*moved);
   }
 
   _current = seed;
@@ -415,7 +427,7 @@ void Replica::mark_recovered() {
   std::error_code error;
   const bool removed = std::filesystem::remove(_recovery_path, error);
   if (error) throw std::runtime_error("cannot clear metadata recovery marker " + _recovery_path.string() + ": " + error.message());
-  if (removed) sync_directory(_recovery_path);
+  if (removed) sync_directory(_recovery_path, _files);
   _recovery_required = false;
   _logger.info("metadata replica recovery complete generation=" + std::to_string(_committed.generation));
 }
@@ -689,7 +701,7 @@ void Replica::load_journal() {
   if (valid != bytes.size()) {
     if (trailing_problem.empty()) trailing_problem = "trailing bytes after last complete frame";
     const auto tail = input.subspan(valid);
-    const auto quarantine = quarantine_tail(_journal_path, tail);
+    const auto quarantine = quarantine_tail(_journal_path, tail, _files);
     truncate_durable(_journal_path, valid);
     _logger.warn("metadata journal recovered path=" + _journal_path.string() + " offset=" + std::to_string(valid) +
                  " discarded_bytes=" + std::to_string(tail.size()) + " quarantine=" + quarantine.string() + " reason=" + trailing_problem);
@@ -914,7 +926,7 @@ void Replica::load_history() {
       Bytes tail(static_cast<size_t>(tail_size));
       if (tail_size && !stream.read(reinterpret_cast<char*>(tail.data()), static_cast<std::streamsize>(tail_size)))
         throw std::runtime_error("cannot read corrupt metadata history tail");
-      quarantine = quarantine_tail(_history_path, tail).string();
+      quarantine = quarantine_tail(_history_path, tail, _files).string();
     }
     stream_owner.reset();
     truncate_durable(_history_path, valid);

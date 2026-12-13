@@ -37,6 +37,7 @@
 #include "dagda/heads/replica.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/tree.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/test/fixtures/stepped_time.h"
@@ -417,6 +418,7 @@ class FakeBirths {
 
 // What a replica runs on in a test, and how to open one at a path.
 struct ReplicaBed {
+  TestPorts ports;
   dannan::test::TempDir dir;
   dannan::test::SteppedTime time;
   std::shared_ptr<const domain::StorageKey> content_key = key_of(41);
@@ -432,6 +434,7 @@ struct ReplicaBed {
     out.aad = heads::replica_aad(neutral_domain(), neutral_space());
     out.codec = codec;
     out.time = &time;
+    out.files = &ports.files();
     out.logger = quiet_logger();
     return out;
   }

@@ -282,8 +282,7 @@ class DAGDA_EXPORT RegisterMap {
   /// std::invalid_argument for tombstone_wins without TombstonePolicy::never, a window not
   /// longer than zero, or a founding entry past the bounds. `wall` judges expiry
   /// (SpaceServices::wall on a node), `time` a read's budget deadline; both outlive this.
-  explicit RegisterMap(RegisterOptions options, const dannan::contract::WallClock& wall = dannan::contract::system_wall_clock(),
-                       const dannan::contract::TimeSource& time = dannan::contract::steady_time_source());
+  RegisterMap(RegisterOptions options, const dannan::contract::WallClock& wall, const dannan::contract::TimeSource& time);
   /// The spec's codec, merge and founding keep the tree alive past it.
   ~RegisterMap();
   /// Not copyable.
@@ -296,9 +295,10 @@ class DAGDA_EXPORT RegisterMap {
   /// stamped past the bound (status: stamp_ahead_ms, stamp_ahead_refusals). A map serves one
   /// space: another name throws std::invalid_argument.
   SpaceSpec spec(std::string name) const;
-  /// The same of a map made from `options` with the default clocks, which need not outlive
-  /// the spec. Throws as the constructor does.
-  static SpaceSpec spec(std::string name, RegisterOptions options);
+  /// The same of a map made from `options`, `wall` and `time`, which need not outlive the
+  /// spec; the clocks must outlive it when the options stamp from them. Throws as the
+  /// constructor does.
+  static SpaceSpec spec(std::string name, RegisterOptions options, const dannan::contract::WallClock& wall, const dannan::contract::TimeSource& time);
 
   /// The options the map was made with.
   const RegisterOptions& options() const noexcept { return _options; }
