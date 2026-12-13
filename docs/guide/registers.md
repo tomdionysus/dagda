@@ -256,6 +256,21 @@ does holds it back. The bound, with the default options:
   `ExchangeOptions::retry_backoff` (30 s), doubling to `ExchangeOptions::retry_backoff_most`
   (300 s).
 
+### A converged read has one time point
+
+A host's converged read asks its peers within one time point, `ExchangeOptions::survey_call`
+(2.5 s) after it begins: the survey, each head's holders and each fetch of a head's history all
+end by it, and no stage starts past it. A node runs every space's host jobs on one worker, so
+this bounds how long one read can hold the others behind it.
+
+A read the time point cuts short still answers, with the best head it had by then (this node's
+own at least), and says what it left in `SpaceView::short_why`, each `<host> (<stage>)`. Nothing
+is written on such a view: a mutation that would stand on it refuses with `HeadsNotReady`,
+naming why, and a lease claim reads by majority instead. Readers of the space queued behind a
+short read take its answer rather than asking the same silent peer again, until newer news is
+heard. `Space::converged_short()` counts the reads cut short since start, and
+`Space::converged_short_last()` gives the last one's why.
+
 The merged head moves each node's committed head, so a host's watch posts it and `changed()`
 from the head the host loaded at shows the winner. Maintenance must run for any of this: a test
 fixture with it off (`SimStoreOptions::maintenance`, off by default) sees only its own writes

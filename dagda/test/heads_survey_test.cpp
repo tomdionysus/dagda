@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <future>
 #include <optional>
 #include <set>
 #include <string>
@@ -25,12 +26,14 @@
 
 #include "dagda/context.h"
 #include "dagda/heads/exchange.h"
+#include "dagda/lease/head_records.h"
 #include "dagda/lease/keeper.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/test/fixtures/gate.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
 namespace {
@@ -59,6 +62,9 @@ heads::SpaceId space_of(ClusterNode& node) { return node.api().heads().id_of(spa
 heads::Space& space_on(ClusterNode& node) { return *node.dagda_node().spaces()->find(space_of(node)); }
 
 heads::Exchange& exchange_on(ClusterNode& node) { return *node.dagda_node().spaces()->exchange(space_of(node)); }
+
+// A read by majority given the contract's deadline. These nodes keep the system's clock.
+heads::ComparedView by_majority(ClusterNode& node) { return space_on(node).converged_by_majority(dannan::contract::Clock::now() + contract_deadline); }
 
 ClusterNodeOptions founder() {
   ClusterNodeOptions out;
@@ -205,20 +211,20 @@ TEST(HeadsSurvey, AReadByMajorityCountsTheNodesThatAnsweredWithTheirHeads) {
   ASSERT_TRUE(three.start());
 
   // It answers at a majority, so the third node counts only when it was as quick.
-  const auto all = space_on(three.a).converged_by_majority();
+  const auto all = by_majority(three.a);
   EXPECT_EQ(all.active, 3u);
   EXPECT_TRUE(all.by_majority());
   EXPECT_TRUE(all.left_out.empty());
   EXPECT_EQ(all.view.hash, space_on(three.a).replica().committed().hash);
 
   refuses(three.c, {numbers().get_heads});
-  const auto without_c = space_on(three.a).converged_by_majority();
+  const auto without_c = by_majority(three.a);
   EXPECT_EQ(without_c.compared, 2u);
   EXPECT_EQ(without_c.active, 3u);
   EXPECT_TRUE(without_c.by_majority());
 
   refuses(three.b, {numbers().get_heads});
-  const auto alone = space_on(three.a).converged_by_majority();
+  const auto alone = by_majority(three.a);
   EXPECT_EQ(alone.compared, 1u);
   EXPECT_EQ(alone.active, 3u);
   EXPECT_FALSE(alone.by_majority());
@@ -239,7 +245,7 @@ TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerWhoseHeadCannotBeHad) {
   write_key(three.b, "kept from the others");
   const auto ahead = space_on(three.b).replica().committed();
 
-  const auto read = space_on(three.a).converged_by_majority();
+  const auto read = by_majority(three.a);
   EXPECT_EQ(read.active, 3u);
   EXPECT_EQ(read.compared, 2u) << "b was counted, and its head is not in the view";
   EXPECT_FALSE(space_on(three.a).replica().history_is_ancestor(ahead.hash, read.view.hash));
@@ -247,14 +253,14 @@ TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerWhoseHeadCannotBeHad) {
   auto silent = pushes;
   silent.insert(numbers().get_heads);
   refuses(three.c, silent);
-  const auto short_of_one = space_on(three.a).converged_by_majority();
+  const auto short_of_one = by_majority(three.a);
   EXPECT_FALSE(short_of_one.by_majority());
   ASSERT_EQ(short_of_one.left_out.size(), 2u);
   EXPECT_TRUE(std::any_of(short_of_one.left_out.begin(), short_of_one.left_out.end(),
                           [](const heads::NodeNotCompared& node) { return node.why == "its head could not be had here"; }));
 
   three.b.interpose({});
-  const auto whole = space_on(three.a).converged_by_majority();
+  const auto whole = by_majority(three.a);
   EXPECT_EQ(whole.compared, 2u) << "b counts once its head can be had";
   EXPECT_TRUE(space_on(three.a).replica().history_is_ancestor(ahead.hash, whole.view.hash));
 }
@@ -267,7 +273,7 @@ TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerThatHasNotOpenedTheSpace) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   write_key(a, "first");
-  const auto read = space_on(a).converged_by_majority();
+  const auto read = by_majority(a);
   EXPECT_EQ(read.active, 2u);
   EXPECT_EQ(read.compared, 1u);
   EXPECT_FALSE(read.by_majority());
@@ -283,7 +289,7 @@ TEST(HeadsSurvey, AReadByMajorityGoesOnWithoutTheNodeItDoesNotNeed) {
   dannan::test::GateOpener opener(gate);
   never_answers_its_heads(three.c, gate);
   const auto started = std::chrono::steady_clock::now();
-  const auto read = space_on(three.a).converged_by_majority();
+  const auto read = by_majority(three.a);
   EXPECT_LT(std::chrono::steady_clock::now() - started, contract_deadline);
   EXPECT_EQ(read.compared, 2u);
   EXPECT_TRUE(read.by_majority());
@@ -311,7 +317,7 @@ TEST(HeadsSurvey, APeerThatCommitsWhileItsHeadIsReadStillCounts) {
   std::exception_ptr failed;
   std::thread reading([&] {
     try {
-      read = space_on(three.a).converged_by_majority();
+      read = by_majority(three.a);
     } catch (const std::exception&) {
       failed = std::current_exception();
     }
@@ -326,6 +332,151 @@ TEST(HeadsSurvey, APeerThatCommitsWhileItsHeadIsReadStillCounts) {
   EXPECT_EQ(read.compared, 2u);
   EXPECT_TRUE(read.by_majority());
   EXPECT_TRUE(space_on(three.a).replica().history_is_ancestor(answered.hash, read.view.hash));
+}
+
+// The lease space where a cannot read past b and c: b holds a lease a never saw, whose history it
+// gives a nothing while `history` is shut, and c takes a's asks for its heads and answers none
+// while `heads` is shut. A's clock is `time`, which ends a's calls only as the test moves it, and
+// nothing marks a peer dead while it stands still. A's survey_call is `survey`, and given `second`
+// it holds a second space of its own, the survey space.
+struct HeldLeaseSpace {
+  explicit HeldLeaseSpace(dannan::test::SteppedTime& time, std::chrono::milliseconds survey = patient().exchange.survey_call, bool second = false)
+      : a(cluster.add("a", stepped(time, survey, second))) {}
+
+  static ClusterNodeOptions stepped(dannan::test::SteppedTime& time, std::chrono::milliseconds survey, bool second) {
+    auto out = patient(second ? founder() : ClusterNodeOptions{});
+    out.exchange.survey_call = survey;
+    out.time = &time;
+    return out;
+  }
+
+  // A's converged read of `space`, run as a host's is, on its spaces worker.
+  std::future<HeadReadEvidence> read(const heads::SpaceId& space) {
+    return std::async(std::launch::async, [this, space] { return a.api().heads().read(space, HeadRead::converged, contract_deadline); });
+  }
+
+  // A holds "work" first when `holding`. Empty, or the step that failed.
+  std::string start(bool holding) {
+    std::string step = "start";
+    try {
+      return start_steps(holding, step) ? std::string() : step;
+    } catch (const std::exception& error) {
+      return step + ": " + error.what();
+    }
+  }
+
+  bool start_steps(bool holding, std::string& step) {
+    cluster.start_all();
+    step = "converged";
+    if (!cluster.converged()) return false;
+    step = "the lease space";
+    if (!hold_the_lease_space({&a, &b, &c})) return false;
+    if (holding) {
+      step = "a's acquire";
+      work = a.api().leases().acquire("test", "work", contract_deadline).lease;
+      if (!work) return false;
+    }
+    step = "b's acquire";
+    refuses(a, {numbers().put_history_entry, numbers().put_commit, numbers().accept_commit});
+    const auto from_a = a.id();
+    b.interpose([this, from_a](dannan::net::MessageType type, const dannan::membership::NodeRecord& from,
+                               const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type == numbers().get_history_entry && from.id == from_a) history.enter_and_wait();
+      return std::nullopt;
+    });
+    if (b.api().leases().acquire("test", "other", contract_deadline).outcome != lease::Acquisition::Outcome::taken) return false;
+    c.interpose([this, from_a](dannan::net::MessageType type, const dannan::membership::NodeRecord& from,
+                               const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type != numbers().get_heads || from.id != from_a) return std::nullopt;
+      // A held ask keeps one of c's two control workers until the gate opens, which no handler of
+      // Dagda's does; c holds one and refuses the rest at once, so its other worker answers.
+      ++asks;
+      if (heads.entered() >= 1) return dannan::net::Handled::failed(503, "held_back", "c holds an ask already");
+      heads.enter_and_wait();
+      return std::nullopt;
+    });
+    return true;
+  }
+
+  // Outlive the cluster: a held ask may still be leaving a gate after it opens.
+  dannan::test::Gate history;
+  dannan::test::Gate heads;
+  std::atomic<int> asks{0};  // a's asks of c for heads, held or refused
+  Cluster cluster{std::chrono::hours(24)};
+  ClusterNode& a;
+  ClusterNode& b = cluster.add("b");
+  ClusterNode& c = cluster.add("c");
+  std::optional<lease::Lease> work;
+};
+
+// One time point bounds a converged read (the ruling of 2026-12-13, found by gdb in the guard's
+// hang): each node runs every space's host jobs and the lease refreshes on one worker, and a read
+// went survey, then each head's holders, then each fetch of its history, survey_call each, so one
+// read held every space's calls several survey_calls. Now the read asks nothing past survey_call
+// from its start: with b's head out of reach and c silent, a's clock moved only by survey_call at a
+// time, the release is answered with a result, and a read of another space queued behind it is
+// not held past its own survey.
+TEST(HeadsSurvey, AConvergedReadHoldsTheSpacesWorkerOneSurveyCallAtMost) {
+  dannan::test::SteppedTime time;
+  constexpr auto survey = 2500ms;
+  HeldLeaseSpace space(time, survey, true);
+  ASSERT_EQ(space.start(true), "");
+
+  std::future<lease::Release> releasing;
+  std::future<HeadReadEvidence> other;
+  dannan::test::GateOpener open_history(space.history);
+  dannan::test::GateOpener open_heads(space.heads);
+  releasing = std::async(std::launch::async, [&] { return space.a.api().leases().release("test", "work", *space.work, contract_deadline); });
+  ASSERT_TRUE(space.heads.wait_for_entries(1, 15s)) << "c was never asked";
+  other = space.read(space_of(space.a));
+  // The release reads twice, before its commit and after it, and each read is answered within one
+  // survey_call on a's clock, whatever it waits on: calls end on a's clock (Dannan's place_call), so
+  // with no further step only a stage started past its read's time point could hold them. The first
+  // waits on c's held survey; the second, after the commit, on b's held history (c refuses it).
+  time.advance(survey + 1ms);
+  ASSERT_TRUE(space.history.wait_for_entries(1, 15s)) << "the release's second read never reached b's history";
+  time.advance(survey + 1ms);
+  // Shorter than the store's own deadline, so a read held is named here, not by its throw.
+  ASSERT_EQ(releasing.wait_for(10s), std::future_status::ready)
+      << "a read ran past its time point; c asked " << space.asks.load() << ", b's history " << space.history.entered();
+  const auto released = releasing.get();
+  EXPECT_TRUE(released.released) << released.why;
+  // The read queued behind it is not held: c refuses it, and nothing else is in its way.
+  ASSERT_EQ(other.wait_for(10s), std::future_status::ready) << "the queued read was held";
+  const auto read = other.get();
+  EXPECT_TRUE(read.finished) << read.why;
+}
+
+// Readers of one space queued behind its read take that read's answer (the ruling's single-flight):
+// a read the time point cut short says what it left, and stands until something newer is heard, so
+// the second reader asks c nothing.
+TEST(HeadsSurvey, ReadersQueuedBehindAShortReadTakeItsAnswer) {
+  dannan::test::SteppedTime time;
+  constexpr auto survey = 2500ms;
+  HeldLeaseSpace space(time, survey);
+  ASSERT_EQ(space.start(false), "");
+  const auto lease_space = space.a.api().heads().id_of("lease");
+
+  dannan::test::GateOpener open_history(space.history);
+  dannan::test::GateOpener open_heads(space.heads);
+  auto first = space.read(lease_space);
+  ASSERT_TRUE(space.heads.wait_for_entries(1, 15s)) << "c was never asked";
+  auto second = space.read(lease_space);
+  // c holds its first ask and refuses the rest, so every ask is counted in `asks`, held or refused.
+  const auto asked = space.asks.load();
+  time.advance(survey + 1ms);
+  // Each wait is shorter than the store's own deadline, so a read held is named here, not by its throw.
+  ASSERT_EQ(first.wait_for(10s), std::future_status::ready) << "the first read ran past its time point";
+  ASSERT_EQ(second.wait_for(10s), std::future_status::ready) << "the second read surveyed again; c asked " << space.asks.load() - asked << " more";
+  EXPECT_EQ(space.asks.load(), asked) << "c was asked again";
+  const auto one = first.get();
+  const auto two = second.get();
+  ASSERT_TRUE(one.finished && one.view) << one.why;
+  ASSERT_TRUE(two.finished && two.view) << two.why;
+  EXPECT_EQ(one.view->hash, two.view->hash);
+  EXPECT_NE(one.view->short_why.find("its head's history not had by the read's time point"), std::string::npos) << one.view->short_why;
+  EXPECT_EQ(two.view->short_why, one.view->short_why);
+  EXPECT_GE(space.a.dagda_node().spaces()->find(lease_space)->converged_short(), 1U);
 }
 
 // The lease space is busy: between b's answer and a's fetch of its head, b takes another lease. A's acquire
