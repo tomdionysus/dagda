@@ -16,6 +16,11 @@ What it keeps:
 - **Leases**: one holder per name, cluster-wide, with an epoch that fences a holder that has
   lost it. See @ref leases "Leases".
 
+**Before deploying: every node's clock must be synchronised, and the store must not start until
+it is.** Two nodes more than a few seconds apart stop taking each other's register writes, and a
+node that writes with its clock far ahead leaves stamps in the future. See @ref time "The problem
+is Time" for why, and for what to install on each platform.
+
 For a hosted system's tests there are two installed fixtures: an in-process cluster of real
 nodes on loopback, and a store on each of Dannan's simulated nodes. See
 @ref simulation "Testing on simulated nodes".
@@ -34,6 +39,7 @@ what happened, never as a bare yes or no.
 
 ## Guides
 
+- @ref time "The problem is Time": why every node's clock must be synchronised, and how to do it. Read it first.
 - @ref objects "Objects": where an object lives, the copies a write owes, and the copy count.
 - @ref registers "Registers": the register map, its order, and reading at a head.
 - @ref leases "Leases": holding a name, epochs, and fencing writes with them.
