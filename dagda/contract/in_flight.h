@@ -23,10 +23,44 @@
 
 namespace dagda::contract {
 
+/// Counts the outcomes given to the waits that share it, so that one thread can take the answers of
+/// several calls as they come. Thread-safe.
+class CallArrivals {
+ public:
+  /// One more outcome was given.
+  void note() {
+    {
+      std::lock_guard lock(_mutex);
+      ++_count;
+    }
+    _noted.notify_all();
+  }
+  /// How many were given so far. Waits on nothing.
+  size_t count() const {
+    std::lock_guard lock(_mutex);
+    return _count;
+  }
+  /// Waits until more than `seen` were given: while a call that shares this is outstanding, at most
+  /// that call's deadline, or until a stop.
+  void wait_past(size_t seen) const {
+    std::unique_lock lock(_mutex);
+    _noted.wait(lock, [&] { return _count > seen; });
+  }
+
+ private:
+  mutable std::mutex _mutex;
+  mutable std::condition_variable _noted;
+  size_t _count = 0;
+};
+
 /// One call's outcome, given once: by the call's completion, or by a stop before it. A waiter
 /// sleeps until one of them gives it, and wakes for nothing else.
 class CallWait {
  public:
+  CallWait() = default;
+  /// `arrivals`, when given, is told once the outcome is.
+  explicit CallWait(std::shared_ptr<CallArrivals> arrivals) : _arrivals(std::move(arrivals)) {}
+
   /// The first outcome given stands; a later one is dropped.
   void give(dannan::net::CallOutcome outcome) {
     {
@@ -35,6 +69,7 @@ class CallWait {
       _outcome = std::move(outcome);
     }
     _given.notify_all();
+    if (_arrivals) _arrivals->note();
   }
   /// Whether an outcome has been given. Waits on nothing.
   bool given() const {
@@ -55,6 +90,7 @@ class CallWait {
   }
 
  private:
+  const std::shared_ptr<CallArrivals> _arrivals;
   mutable std::mutex _mutex;
   std::condition_variable _given;
   std::optional<dannan::net::CallOutcome> _outcome;
