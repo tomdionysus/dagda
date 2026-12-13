@@ -25,14 +25,9 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
-- **Resume here (2026-12-13, about 13:00Z).**
-  1. **Item 2 (future-stamp refusal)**: `feature/future-stamp` at 00d73e44 (`build/wt-stamp`, local). Built on jupiter (`/root/stamp`, Dannan 0.14.2, GCC release, rc 0). Reds once
-     each: check out -> tests 25 and 26 fail; open call out -> test 27 fails; green: `HeadsRegisterMap.*` passes. The full suite runs on jupiter now (task b4nkqh3ft; `/root/stamp/reds.txt`,
-     `suite.log`), under claim `main` on corvus-jupiter. Then: release the claim; squash onto develop; push origin and the forge. Docs done (time.md, registers.md, CHANGELOG). Leases
-     carry no HLC stamps (wall expiry), so no refusal there.
-  2. **develop, not yet pushed**: a325d23c (`DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly` waits for the prompt copy at the gate instead of counting it absent: the race the
-     venus run showed). Build it with item 2's merge and run that suite once before pushing.
-  3. **The restore guard** (`feature/restore-guard`, `build/wt-guard`, local, 952352dd plus an uncommitted mend). Venus run (952352dd, GCC release): 1450 ran, 1440 passed, 10 failed: the first
+- **Resume here (2026-12-13, about 12:30Z).**
+  1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it.
+  2. **The restore guard** (`feature/restore-guard`, `build/wt-guard`, local, 952352dd plus an uncommitted mend). Venus run (952352dd, GCC release): 1450 ran, 1440 passed, 10 failed: the first
      run's ten ("The guard's first green run", below) less `HeadsSurvey.ALeaseAcquireIsNotHeld...` (passed), plus the DistributedStore race (item 2 above). Its reds ran too early, before the
      mends (`/root/guard/reds.txt` on venus); run them again after. **Mend 7 written, not built**: `Replica::accept`, own proposal: a held head that does not descend from it by history yet bears
      its number in its clock -> leave the author, `Own::author_left` (replaces the by-clock-only check). Next: the test corrections listed below (each with its reason, only where the

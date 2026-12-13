@@ -3,6 +3,16 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-13: 0.8.6 item 2, the future-stamp refusal
+
+23c09674 on develop (feature/future-stamp squashed). In an HLC register space a commit whose parent's highest stamp is more than `max_ahead` past the wall is refused
+with `RegisterStampAhead`; `StampWatch` keeps `heads.<space>.stamp_ahead_ms` and `stamp_ahead_refusals`, and a space opened with its head ahead says so at open. Leases carry
+no HLC stamps (wall expiry, lease/keeper.cpp:45), so they get no refusal. Docs: time.md, registers.md, CHANGELOG (Unreleased).
+
+Once each on jupiter, GCC release against libdannan-dev 0.14.2: red with the check taken out (tests 25 and 26 failed), red with the call at open taken out (test 27
+failed), green `HeadsRegisterMap.*` (31 passed), the full suite 1401 passed. With develop's race fix (a325d23c, `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly`
+waits for the prompt copy at the owner's gate) on the merged tree: `DistributedStore.*:HeadsRegisterMap.*` 74 passed.
+
 ## 2026-12-13: 0.8.5 gated and tagged
 
 Tag 0.8.5 (annotated) at 1a07de34, main fast-forwarded to it, develop merged (e050317b), pushed to origin and the forge (the forge hold of 2026-12-11 released by the
