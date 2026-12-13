@@ -26,7 +26,10 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
 - **Resume here (2026-12-13, about 12:30Z).**
-  1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it.
+  1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
+     the input read (done, finds nothing): the stamp's one reader is the head decoder (`register_map.cpp:178`, `in.u64()` then `in.finish()`, a short or long payload a
+     DecodeError); item 2 reads only that decoded u64 (`StampWatch::judge`, :600). Every u64 is in range: the physical part is `value >> 16`, under 2^48 ms, so the signed
+     difference with the wall cannot overflow; the largest stamp is about 8900 years ahead and is refused, never wrapped; zero is a head no HLC commit stamped.
   2. **The restore guard** (`feature/restore-guard`, `build/wt-guard`, local, 952352dd plus an uncommitted mend). Venus run (952352dd, GCC release): 1450 ran, 1440 passed, 10 failed: the first
      run's ten ("The guard's first green run", below) less `HeadsSurvey.ALeaseAcquireIsNotHeld...` (passed), plus the DistributedStore race (item 2 above). Its reds ran too early, before the
      mends (`/root/guard/reds.txt` on venus); run them again after. **Mend 7 written, not built**: `Replica::accept`, own proposal: a held head that does not descend from it by history yet bears
