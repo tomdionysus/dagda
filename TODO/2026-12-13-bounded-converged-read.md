@@ -81,6 +81,13 @@ survey_call at most (2.5 s default); say whether that is too long for hosts' dea
 - Single-flight test: two converged reads of the lease space on a while c's gate holds; advance
   once; both finished, same generation/hash, both short, c's gate entered once.
 
+## State at ~15:20Z
+
+Built on venus rc 0 with both tests written (`HeadsSurvey.AConvergedReadHoldsTheSpacesWorkerOneSurveyCallAtMost`,
+`HeadsSurvey.ReadersQueuedBehindAShortReadTakeItsAnswer`; the first replaces `AReleaseWaitsForNoPeerItCannotRead`, whose
+premise was wrong). Four -Wmissing-field-initializers on SpaceView aggregates fixed (space.cpp x3, heads_register_map_test).
+Next: rebuild, run both, then the reds, docs.
+
 ## State at ~15:10Z (code written in build/wt-guard, uncommitted, not yet built)
 
 Done: `SpaceView::short_why`, `ConvergedRecord` (implicit from Record so test converge hooks
