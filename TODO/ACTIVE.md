@@ -24,7 +24,12 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
-- **Then:** the owed answers (G3 and G9 sizes, the upgrade check, the hybrid clock, the repetition list, DeleteStress's races as forced cases), then 0.8.6.
+- **Then:** the owed answers (G3 and G9 sizes, the upgrade check, the repetition list, DeleteStress's races as forced cases), then 0.8.6. The hybrid clock answer (`TODO/2026-12-11-hybrid-clock.md`, lines checked
+  at the tag) is sent to the coordinator 2026-12-13.
+- **Placed (the coordinator, 2026-12-13):** 0.8.6; the DurableStore release; then **holders per commit**, designed first (Lir's wills, Aonbharr's G9), with the new-envelope writes; then **range erase** (Ath on a
+  fake until then); then wrap2, register-gc, the leases. Neither promised to a release number. Each design goes to the coordinator before code, with its tests from the harms. Holders must say what a reader sees
+  for a commit standing short of its holders, and what happens when holders later drop below the count. Range erase must give its bound on span and how it meets a concurrent upsert inside the range. Lir,
+  Aonbharr and Ath are stopped until the maintainer resumes them.
 - **Answered and accepted (2026-12-13), the head held without its tree:** a register commit is answered from its writer alone (heads/space.cpp:452-470), so a lost commit is the known one-copy risk; only the lease space asks a
   majority (lease/lease_space.cpp:283-286) and it has no tree, so no acknowledgement counts a node lacking one. A writer only restarted: commits needing its nodes fail "tree node unavailable" until it is back, then
   `ensure_control_local` (heads/control_node_store.cpp:31-35) fetches them: it ends by itself. In 0.8.5's notes as a known limit (2eedc2e9). 0.8.6: forced test first (hold the replicator's claims back, read at b, stop a),
