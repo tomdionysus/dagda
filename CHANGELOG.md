@@ -155,6 +155,14 @@ Known faults, not fixed here:
 - **No status key says what a node owes.** A host reads `DistributedStore::owed_count` (DATA) and `control_owed_count`
   (CONTROL). An operator has the lines at the open, `N objects still owe copies` and `N CONTROL debts still owed`;
   neither appears when nothing is owed.
+- **A node may hold a register head without the tree under it.** Found by reading the code, not yet shown by a test. A
+  node that reads a head fetches the record from its writer, but the tree nodes under it come later, by the writer's own
+  push. If the writer stops before that push, commits and reads at the other nodes that need one of those tree nodes fail
+  with `tree node unavailable`. Nothing is written, and the commit's evidence says it did not finish. When the writer is
+  back, the next attempt fetches the nodes and goes on by itself. If the writer is lost for good, nothing gives those
+  nodes back. Such a commit was acknowledged by its writer alone, the known risk of a register commit at the
+  `replicated` level. No acknowledgement counts a node that lacks the tree. Lease commits, the only ones acknowledged by a
+  majority, have no tree. 0.8.6 is planned to stop a head being used for this node's own commits until its tree is whole.
 
 Finding a claim released wrongly (0.8.1 to 0.8.4, in a store 0.5.0 first wrote, with a register space open): a release
 that was wrong looks like one that was right, so only the owner of the data can tell them apart. Walk what your own
