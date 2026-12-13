@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <functional>
 #include <set>
 #include <tuple>
@@ -549,19 +550,104 @@ class RegisterMerge final : public Merge {
   const std::shared_ptr<const RegisterTree> _tree;
 };
 
+}  // namespace
+
+// ---- The future stamp -------------------------------------------------------
+
+// How far an hlc space's head is past this node's wall: judged at every commit, told of every
+// head, read by Status. One error line when a head goes past the bound and one info line when
+// it no longer is, never one per commit, so a host retrying in a loop does not flood the log.
+// Thread-safe: atomics, and the name under its lock.
+class StampWatch {
+ public:
+  StampWatch(const dannan::contract::WallClock& wall, dannan::contract::HlcClock& hlc, std::optional<dannan::status::ScopedLogger> logger)
+      : _wall(wall), _hlc(hlc), _logger(std::move(logger)) {}
+
+  // The space this map serves, from spec(). A map serves one space.
+  void serve(const std::string& space) {
+    dannan::contract::Lock lock(_mutex);
+    if (_space.empty())
+      _space = space;
+    else if (_space != space)
+      throw std::invalid_argument("a register map serves one space: it was opened as " + _space + ", not " + space);
+  }
+
+  // A commit on a head whose highest stamp is `highest`: throws RegisterStampAhead past the bound.
+  void check(uint64_t highest) {
+    const auto ahead = judge(highest);
+    if (!ahead) return;
+    _refusals.fetch_add(1);
+    throw RegisterStampAhead(space(), *ahead, _hlc.max_ahead());
+  }
+
+  // A head become the one reads are at.
+  void observe(uint64_t highest) {
+    _highest.store(highest);
+    (void)judge(highest);
+  }
+
+  // Judged against the wall as it is now, so it clears without a commit.
+  std::vector<std::pair<std::string, uint64_t>> status() {
+    (void)judge(_highest.load());
+    return {{"stamp_ahead_ms", static_cast<uint64_t>(std::max<int64_t>(_ahead_ms.load(), 0))}, {"stamp_ahead_refusals", _refusals.load()}};
+  }
+
+ private:
+  // How far past the wall when past the bound; none otherwise. Logs a change either way.
+  std::optional<std::chrono::milliseconds> judge(uint64_t highest) {
+    const auto bound = _hlc.max_ahead();
+    // Zero is a head no HLC commit has stamped: the founding, or a Lamport one before it.
+    const int64_t ahead = highest == 0 ? 0 : static_cast<int64_t>(dannan::contract::HlcStamp{highest}.unix_ms()) - static_cast<int64_t>(_wall.unix_ms());
+    _ahead_ms.store(ahead);
+    const bool past = ahead > bound.count();
+    if (past != _refusing.exchange(past) && _logger) {
+      if (past)
+        _logger->error(RegisterStampAhead(space(), std::chrono::milliseconds(ahead), bound).what());
+      else
+        _logger->info("register space " + space() + ": its highest stamp is no longer past this node's clock; commits go on");
+    }
+    if (!past) return std::nullopt;
+    return std::chrono::milliseconds(ahead);
+  }
+
+  std::string space() const {
+    dannan::contract::Lock lock(_mutex);
+    return _space;
+  }
+
+  const dannan::contract::WallClock& _wall;
+  dannan::contract::HlcClock& _hlc;
+  const std::optional<dannan::status::ScopedLogger> _logger;
+  mutable dannan::contract::Mutex _mutex;
+  std::string _space DANNAN_GUARDED_BY(_mutex);
+  std::atomic<uint64_t> _highest{0};
+  std::atomic<int64_t> _ahead_ms{0};
+  std::atomic<uint64_t> _refusals{0};
+  std::atomic<bool> _refusing{false};
+};
+
+RegisterStampAhead::RegisterStampAhead(std::string space, std::chrono::milliseconds ahead, std::chrono::milliseconds bound)
+    : std::runtime_error("register space " + space + ": its highest stamp is " + std::to_string(ahead.count()) + " ms ahead of this node's clock (bound " +
+                         std::to_string(bound.count()) + " ms); commits are refused until the clock passes it or dagda-restamp rewrites the space"),
+      _space(std::move(space)),
+      _ahead(ahead) {}
+
+namespace {
+
 // ---- The mutation -----------------------------------------------------------
 
 class RegisterMutation final : public Mutation {
  public:
   RegisterMutation(const State& parent, std::shared_ptr<const RegisterTree> tree, RegisterForm form, std::shared_ptr<const std::vector<RegisterOp>> ops,
-                   std::shared_ptr<RegisterWritten> written, dannan::contract::HlcClock* hlc)
+                   std::shared_ptr<RegisterWritten> written, dannan::contract::HlcClock* hlc, std::shared_ptr<StampWatch> watch)
       : _parent(head_cast(parent)),
         _next(std::make_shared<RegisterHead>(_parent)),
         _tree(std::move(tree)),
         _form(form),
         _ops(std::move(ops)),
         _written(std::move(written)),
-        _hlc(form.stamp == StampKind::hlc ? hlc : nullptr) {
+        _hlc(form.stamp == StampKind::hlc ? hlc : nullptr),
+        _watch(_hlc ? std::move(watch) : nullptr) {
     _delta.lamport = _parent.lamport;
   }
 
@@ -592,6 +678,9 @@ class RegisterMutation final : public Mutation {
   }
 
   void stamp(const MutationContext& context) override {
+    // A head past the bound makes every commit on it one no peer takes, an empty one too, as it
+    // keeps the parent's highest stamp: refused before anything is stamped.
+    if (_watch) _watch->check(_parent.lamport);
     if (_ops->empty()) return;
     const auto stamp_now = next_stamp(_parent, _hlc);
     if (_written) _written->versions.clear();
@@ -683,6 +772,8 @@ class RegisterMutation final : public Mutation {
   const std::shared_ptr<RegisterWritten> _written;
   // The node's clock for an hlc space; none for Lamport.
   dannan::contract::HlcClock* const _hlc;
+  // The map's judge of a head past the bound; none for Lamport.
+  const std::shared_ptr<StampWatch> _watch;
   std::map<std::string, std::optional<Register>> _parents;
   RegisterDelta _delta;
 };
@@ -733,6 +824,7 @@ RegisterMap::RegisterMap(RegisterOptions options, const dannan::contract::WallCl
   _tree = std::make_shared<const RegisterTree>();
   _codec = std::make_shared<const RegisterCodec>(_tree);
   _merge = std::make_shared<const RegisterMerge>(_tree);
+  if (_options.form.stamp == StampKind::hlc) _watch = std::make_shared<StampWatch>(_wall, *_options.hlc, _options.logger);
 }
 
 RegisterMap::~RegisterMap() = default;
@@ -765,6 +857,12 @@ SpaceSpec RegisterMap::spec(std::string name) const {
   // A peer's head is admitted by its highest stamp where it is offered, never in the merge.
   if (_options.form.stamp == StampKind::hlc)
     spec.admit = [hlc = _options.hlc](const State& offered, const NodeId& peer) { return admit_head(*hlc, offered, peer); };
+  // How far the head is past the wall, said once when it goes past and once when it no longer is.
+  if (_watch) {
+    _watch->serve(spec.name);
+    spec.on_head = [watch = _watch](const State& head) { watch->observe(head_cast(head).lamport); };
+    spec.status = [watch = _watch] { return watch->status(); };
+  }
   return spec;
 }
 
@@ -777,8 +875,8 @@ SpaceSpec RegisterMap::spec(std::string name, RegisterOptions options) {
 MutationFactory RegisterMap::mutation(std::vector<RegisterOp> ops, std::shared_ptr<RegisterWritten> written) const {
   for (const auto& op : ops) check_bounds(op);
   auto shared = std::make_shared<const std::vector<RegisterOp>>(std::move(ops));
-  return [tree = _tree, form = _options.form, shared, written, hlc = _options.hlc](const State& parent) -> std::unique_ptr<Mutation> {
-    return std::make_unique<RegisterMutation>(parent, tree, form, shared, written, hlc);
+  return [tree = _tree, form = _options.form, shared, written, hlc = _options.hlc, watch = _watch](const State& parent) -> std::unique_ptr<Mutation> {
+    return std::make_unique<RegisterMutation>(parent, tree, form, shared, written, hlc, watch);
   };
 }
 

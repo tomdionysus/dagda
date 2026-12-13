@@ -1554,6 +1554,9 @@ void Node::publish_status() {
       head("convergence.completed_epoch", u64(demand.completed_epoch));
       head("convergence.latest_generation", u64(demand.latest_generation));
       head("convergence.scheduled", demand.scheduled);
+      // The owner's own counters, under names it chooses (a register space's stamp_ahead_ms).
+      if (const auto& owner = space.spec().status)
+        for (const auto& [name, value] : owner()) head(name, u64(value));
     }
   }
 

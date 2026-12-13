@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **A commit no peer would take is refused.** In an HLC register space whose head carries a stamp more than
+  `max_ahead` past this node's wall time (written while a clock was set ahead), every commit throws the new
+  `RegisterStampAhead`, naming the space and how far ahead, and nothing is written. Until now such a commit was
+  acknowledged by its writer and refused by every peer. One error line when it begins (at open too), one info line when
+  it ends; Status gains `dagda.heads.<space>.stamp_ahead_ms` and `stamp_ahead_refusals`. `RegisterOptions` gains
+  `logger`, filled by `registers().open`; `SpaceSpec` gains `status`, and `on_head` is now also told of the head a space
+  opens on. A `RegisterMap` serves one space: `spec()` under a second name throws `std::invalid_argument`.
+
 - **Documentation: "The problem is Time"** (`docs/guide/time.md`, linked from the README and the guide's first
   page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
   roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.

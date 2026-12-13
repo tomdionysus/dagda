@@ -31,10 +31,14 @@ Everything else about time does depend on them:
 - **A clock set ahead leaves stamps in the future.** A node that wrote while its clock was ahead
   stores stamps ahead of real time. A clock gets ahead in three ways, the most likely first: a bad
   time source (a misconfigured or faulty server, or a bad GPS receiver), a date set by hand, or a
-  restored image whose saved time is later than now. Its later writes
-  in that space keep stamping above them, and its peers refuse those writes as ahead until
-  real time passes them, which may be never in any useful sense. Correcting the clock afterwards
-  does not take the stamps back.
+  restored image whose saved time is later than now. Any later write in that space would stamp
+  above them, and every peer would refuse it as ahead, so Dagda refuses it first: while the space's
+  highest stamp is more than `max_ahead` past this node's wall time, every commit there throws
+  `RegisterStampAhead`, naming the space and how far ahead it is, and nothing is written. The node
+  logs one error line when this begins (on start, too, if the space opens that way) and one info
+  line when it ends, and Status shows `dagda.heads.<space>.stamp_ahead_ms` and
+  `dagda.heads.<space>.stamp_ahead_refusals`. A few seconds ahead clears by itself as real time
+  passes the stamps. Correcting the clock does not take the stamps back. Reads are not affected.
 
 The bounds are deliberately tight. A bound of minutes would let one bad clock decide every
 conflict for minutes. Keep every node's offset well under a second; a working time daemon keeps it
