@@ -60,7 +60,17 @@ project:
     constraints:
       - >-
         An object is one extent: at most 16 MiB as configured by default, and never above 128 MiB on the wire. A
-        register's value is at most 64 KiB, and it names at most 4096 objects.
+        register's value is at most 64 KiB, and it names at most 4096 objects. A register's key is at most 8 KiB. A
+        larger value goes in an object the register names. Objects past one extent, read and written by range, and
+        larger values and reference lists, are planned for 0.9.0.
+      - >-
+        A head space's record carries at most 65,536 clock origins. Each node whose state is lost and rebuilt adds one,
+        and none is removed, so a space that loses enough authors stops taking commits. One merge names at most 64
+        parents. Both are faults, to be removed in 0.9.0.
+      - >-
+        Two queues drop their oldest entries when full: claims owed to peers past 32 MiB, and prompt copies awaiting a
+        retry past 4096. What is dropped is made good only by repair. It is a fault, to be removed in 0.9.0.
+      - A write principal's id and its prefix are each at most 4096 bytes, and a lease's name at most 4096 bytes.
       - >-
         Each release is its own ABI, and a host built against another contract version is refused. The CMake package
         accepts only the exact version asked for.
