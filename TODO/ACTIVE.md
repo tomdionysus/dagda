@@ -1,17 +1,20 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-13 10:00Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-13 10:50Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
 **2026-12-13, resumed (the maintainer: "Continue autonomously, until you need me").** Board name `dagda-ee`. Forge pushes still held (origin only).
-- **Running:** the rest of TSan on neptune (claim `tsan085`, until 10:45Z, waiter `bfdyk5i2s`): `build/gate-085/tsan-rest.sh` builds 6cd3afcd in the TSan tree, then once each `rest` (the cases the cut-off run never
-  reached), `three` (the mended cases, each now asserting the whole tree is at the reader before the writer stops), `two` (ci.sh's lone cases, deadlock detector off), `nobody` (permission cases). Results
-  `/root/gate-085/tsan-rest/`. With the cut-off run's 922 (`/root/gate-085/tsan/tsan.log`, 1 failed: the case 6cd3afcd mends) it is the whole TSan step once. If one of the three fails, stop and tell the coordinator.
-- **Then (the coordinator, 2026-12-13: "Proceed to the tag once the TSan cases pass once; send me the counts"):** release the claim, the gate record, the tag, merge, push and staging as in item 2 below.
-  `release/0.8.5` is at 2eedc2e9: files differing from the gated a6081514 are CHANGELOG.md, LLMS.yaml, docs/guide/leases.md, docs/guide/registers.md and dagda/test/node_maintenance_test.cpp.
+- **TSan done (2026-12-13, neptune, 6cd3afcd's TSan tree, once each):** `rest` 475 ran, 471 passed, 3 skipped (the permission cases), 1 failed (`StoreRepair.ADebtOutlivesAQuietPass`, below); `three` 3 of 3 passed,
+  each asserting the whole tree at the reader before the writer stops; `two` 2 of 2 (deadlock detector off); `nobody` 3 of 3. No ThreadSanitizer report anywhere. With the cut-off run's 922 passed
+  (`/root/gate-085/tsan/tsan.log`; its one failure is among the three) that is the whole TSan step. Logs `/root/gate-085/tsan-rest/`.
+- **The fourth case's mend, 1a07de34 on `release/0.8.5`** (accepted by the coordinator): red with a huge share and green with 0 on saturn's clang release tree, once each (`/root/gate-085/redgreen2/`: red 2 of 4 copies,
+  green OK; the first try `redgreen/` ran the old binary by a wrong build path and is void, though its two runs of the gated binary, one failed and one passed, show the case raced). **Running now:** the case once under TSan on
+  neptune (`tsan-one.sh`, `/root/gate-085/tsan-one/`, waiter `bjiv3cwu7`; claim `tsan085`). If it passes: release the claim, send the coordinator the counts, then tag.
+- **Then the release (item 2 below).** `release/0.8.5` is at 1a07de34. Files differing from the gated a6081514: CHANGELOG.md, LLMS.yaml, docs/guide/leases.md, docs/guide/registers.md,
+  dagda/test/node_maintenance_test.cpp, dagda/test/store_repair_test.cpp. The notes name both new known limits (the head without its tree; the survey's real clock).
 - **Answered and accepted (2026-12-13), the head held without its tree:** a register commit is answered from its writer alone (heads/space.cpp:452-470), so a lost commit is the known one-copy risk; only the lease space asks a
   majority (lease/lease_space.cpp:283-286) and it has no tree, so no acknowledgement counts a node lacking one. A writer only restarted: commits needing its nodes fail "tree node unavailable" until it is back, then
   `ensure_control_local` (heads/control_node_store.cpp:31-35) fetches them: it ends by itself. In 0.8.5's notes as a known limit (2eedc2e9). 0.8.6: forced test first (hold the replicator's claims back, read at b, stop a),
@@ -662,6 +665,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **DurableStore after 0.8.6, in its own release, ahead of wrap2, register-gc and the lease work** (the coordinator, 2026-12-13, from its decision of 2026-12-10 and the maintainer's ruling that DurableStore
+  is built next). Why: Mimir's live nodes hold every key in memory and tomcully.com needs persistent storage now. Its contract goes to Mimir and the coordinator first, straight after the 0.8.5 tag.
+- **A test that races the real clock is unpaced for 0.8.5, and the clock goes behind a port in 0.8.6** (the coordinator, 2026-12-13). Why: the case tests a debt outliving a quiet pass, not pacing; the survey's
+  cost read from the real clock is a clock named outside the root, against the IoC rule, and the pacing gets its own forced test with `share` at its real value.
+- **A head held without its tree goes into 0.8.5's notes as a known limit, its mend into 0.8.6 with a forced test first** (the coordinator, 2026-12-13). Why: a register commit is answered from its writer
+  alone and only the tree-less lease space counts a majority, so no acknowledgement counts a node lacking the tree; the harm is the reader's refusals, which 0.8.6 stops.
 
 Each still governs; reopened only by asking.
 
