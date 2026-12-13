@@ -275,3 +275,9 @@ and converged_short in docs/ (heads guide) and the contract docs.
   status count; forced test with three stages held, red at survey + offer + survey = 7.5 s at the defaults), then the maintenance-lock mend (its own
   commit: accessors off `_maintenance_mutex` with written reasons, reachability keeps a narrower lock never held across network, the repair pass's
   time point as a named option with why and a count; forced test by name: a host call doesn't wait on the pass); the case set; the suite once.
+- **The port stopped, the coordinator asked:** the bounded read is woven into the guard's restructured read path (settle_heads/HeadSurvey,
+  read_by_majority, _compared_mutex, the HeldLeaseSpace fixture; a4fc4fe5, 2fa4a158), which develop lacks. Recommended three commits: (1) the
+  read-by-majority core with its tests, restore parts out; (2) the bounded read d7311503 unchanged; (3) the rest of the guard. The alternative, a
+  rewrite against develop's read_group, was advised against (a throwaway second implementation). `build/wt-bounded` holds the half-resolved
+  3-way apply (node.cpp, spaces.cpp, space.cpp, space.h resolved; exchange.*, head_records.cpp, the test not); discard it if (1)-(3) is taken.
+  Meanwhile: the guard's (A) and (B) on feature/restore-guard.
