@@ -28,6 +28,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   Building on venus under claim `main` (2 cores, until 13:17Z): the tree is at `/root/guard/src`, `run.sh` against the installed libdannan-dev 0.14.2, results in `/root/guard/built` and `build.log`.
   (The first configure took a stale `dannan_DIR` from the old gate tree; the cache was cleared.) Next: each case red with its rule taken out, then green, once (`build/gate-085/guard-reds.py`, `redgreen.sh`);
   release the claim; merge to develop; send the coordinator the D error's answer (1).
+- **Item 2 is starting** on `feature/future-stamp` (`build/wt-stamp`, local, from b7681e53's parent 2c6d7f2a); nothing written yet. Tests first: 1 to 8 of the design for the refusal.
 - **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
   with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). Item 2 is coded next.
   **Item 3 goes ahead without Dannan (the maintainer, through Dannan, 2026-12-13: no call to lower the clock ceiling, ever).** A node whose ceiling is ahead waits for real time or rejoins under a
@@ -710,6 +711,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **No lowering of Dannan's clock ceiling, ever (the maintainer, through Dannan, 2026-12-13: "Do not add it").** Reason: lowering it could let a node reissue a (stamp, node) it already used, in any hosted
+  system. A node whose ceiling is ahead waits for real time or rejoins under a new identity. `dagda-restamp` reads the ceiling (Dannan's `read_clock_ceiling`, or names `dannan-custody ceiling` where it is
+  sealed) and never calls a space clear while this node's ceiling is ahead.
+- **Designs for 0.8.6 items 2 to 4 accepted (the coordinator, 2026-12-13)**, with the remap's room, the tool's stamp at or below the wall, and mutual refusal between rewritten and unrewritten holders
+  (`TODO/2026-12-13-future-stamp.md`, tests 1 to 12). Then the import-and-compaction mend after item 2, with its scoped, deadline-bounded mark.
 
 - **The future stamp: refuse, with a way out (the maintainer, relayed by the coordinator 2026-12-13).** 0.8.6 carries, in order:
   1. The restore guard.
