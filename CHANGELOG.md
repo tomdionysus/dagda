@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Documentation: "The problem is Time"** (`docs/guide/time.md`, linked from the README and the guide's first
+  page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
+  roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.
+
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes

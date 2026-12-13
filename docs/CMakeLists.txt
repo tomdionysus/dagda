@@ -43,6 +43,7 @@ set(DAGDA_DOC_HEADERS
 )
 set(DAGDA_DOC_GUIDES
   guide/index.md
+  guide/time.md
   guide/objects.md
   guide/registers.md
   guide/leases.md
