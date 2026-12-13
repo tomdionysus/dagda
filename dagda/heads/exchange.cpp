@@ -1300,12 +1300,22 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   const auto full = _options.joiner ? _options.survey_call : _options.founding_survey_call;
   const auto bound = read ? std::min(full, survey_bound(read)) : full;
   const auto before = missed;
-  for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control, bound, missed))
-    if (acceptance.generation > 1) return read_group(active, FrameType::control, pause, &missed, read);
+  auto surveyed = discover_accepted_heads(active, FrameType::control, bound, missed);
   // A peer that missed a survey the time point cut short may hold the space: none is founded on it.
-  if (read && bound < full)
+  // The cut is the read's allowance against the call, not the time this survey started into the read,
+  // or a read given exactly the founding call would leave a peer it had waited the whole call for.
+  if (read && read->by - read->started < full)
     for (const auto& peer : active)
       if (missed.contains(peer.id) && !before.contains(peer.id)) read->leave(peer.host, "no answer for its heads by the read's time point");
+  const bool founded = std::any_of(surveyed.begin(), surveyed.end(), [](const auto& one) { return one.second.generation > 1; });
+  if (founded) {
+    // A bounded read settles on the survey it has: a second one would start where a silent peer
+    // left the time point, and so leave every peer.
+    if (!read) return read_group(active, FrameType::control, pause, &missed, read);
+    auto nodes = active;
+    std::erase_if(nodes, [&](const Peer& peer) { return missed.contains(peer.id); });
+    return settle_heads(nodes, std::move(surveyed), FrameType::control, pause, missed, read);
+  }
 
   if (_options.joiner) {
     const bool unanswered = std::any_of(active.begin(), active.end(), [&](const Peer& peer) { return missed.contains(peer.id); });
@@ -1334,7 +1344,8 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
 }
 
 ConvergedRecord Exchange::read_base() {
-  ReadBound read{_time.now() + _options.survey_call, {}};
+  const auto now = _time.now();
+  ReadBound read{now + _options.survey_call, {}, now};
   auto record = _space->replica().committed().generation <= 1 ? discover_or_form({}, nullptr, &read)
                                                               : read_group(_context.nodes().active(), FrameType::control, {}, nullptr, &read);
   return {std::move(record), read.why()};
@@ -1344,7 +1355,7 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
   constexpr const char* too_late = "no answer by the deadline";
   const auto& replica = _space->replica();
   // What it left is told by node in the count below, not as a short read.
-  ReadBound read{by, {}};
+  ReadBound read{by, {}, _time.now()};
   if (replica.committed().generation <= 1) (void)discover_or_form({}, nullptr, &read);
   read.left.clear();
   const auto active = _context.nodes().active();
@@ -1446,10 +1457,13 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
         const bool counts = one.answered && std::all_of(one.heads.begin(), one.heads.end(), [&](const Acceptance& head) {
                               return head.generation <= 1 || replica.history_is_ancestor(head.hash, out.record.hash);
                             });
+        // A head that answered but whose history the deadline cut off was not had for want of time, not
+        // because it cannot be had: it is told as the deadline.
+        const bool late = _time.now() >= by;
         if (counts)
           ++out.compared;
         else
-          out.left_out.push_back({one.peer.host, one.answered ? "its head could not be had here" : one.why});
+          out.left_out.push_back({one.peer.host, !one.answered ? one.why : late ? too_late : "its head could not be had here"});
       }
       if (out.compared >= needed) out.left_out.clear();
       if (all || out.compared >= needed) return out;
