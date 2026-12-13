@@ -35,7 +35,11 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` (10363 ms), commit 1's named red: the claim's read waits survey_call on a silent
   peer until commit 2 bounds it.** Report it so: commit 1 does not pass alone by that one test. Venus src holds commit 1 (`build/sync-venus.sh <worktree>`). Then, in order:
   1. **Commit 2 done (venus, GCC Release, -j 2, once, 2026-12-13): build rc 0; 1413 ran, 1341 passed, 71 skipped, 1 failed: the same claim test (10593 ms, "failed: no holder; not written: the deadline passed with the join still running"): its mend is commit 3's (B), so the test moved out of commits 1 and 2 into commit 3 (feature/squash now 50457d4e, 44ec8231; each differs from its run only by that test, so each passes alone, no rerun). Stall 1493 ms, single-flight 948 ms green; their reds were taken once each earlier (`:486`, `:516`).**
-  2. Commit 3 in `build/wt-guard` (feature/restore-guard, WIPs e449fe84 and 8999382a on d7311503, not built yet): the keeper refresh mend
+  2. **Commit 3 is e8877a5f on feature/squash** (made 2026-12-13 from the guard's tree 8999382a: the 30 guard-only files taken as the guard has them;
+     the 14 files develop also changed merged three-way from the guard's base f068cc54; four conflicts resolved by hand: space.cpp
+     view_taken_locked and space.h ComparedHead take the guard's (the view's time point, alignment beside left_out), node.cpp gains the two
+     restore status keys, CHANGELOG merges develop's unreleased entries and the guard's under "0.9.0 (not released)", plus a new entry for the
+     bounded read). Building with the suite once on venus. Was: commit 3 in `build/wt-guard` (feature/restore-guard, WIPs e449fe84 and 8999382a on d7311503, not built yet): the keeper refresh mend
      (`LeaseRecords::read_held`) and the evidence are written: `Acquisition`/`Release` gain `from_held_record` and `record_age`;
      `LeaseRecords::held_age()` (zero by default; HeadLeaseRecords answers `Space::view_age()`, from `_view_taken_at` set in
      view_taken_locked); docs/guide/leases.md says so and states a stale held_elsewhere is a liveness cost. Written too: the forced case
