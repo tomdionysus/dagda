@@ -428,11 +428,29 @@ TEST_P(AHealConverges, WithinItsBoundWheneverTheSplitFell) {
 
   nodes.network().partition({{0}, {1}});
   const auto split_at = world.now_ms();
-  ASSERT_TRUE(put_key(world, stores, 0, space, "zero"));
-  ASSERT_TRUE(put_key(world, stores, 1, space, "one"));
-  while (world.now_ms() - split_at < static_cast<uint64_t>(GetParam().held_ms)) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  const auto founded = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("founded"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(founded && founded->mutation.finished) << (founded ? founded->mutation.why : "never answered");
+  while (world.now_ms() - split_at < 5000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
   nodes.network().heal();
-  EXPECT_TRUE(agree_by_maintenance(world, stores, {space})) << "not within 15 s of the world after the heal";
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  const auto answer = call<CaughtUp>(
+      world, [&](auto executor, auto done) { stores.api(1).heads().caught_up(space, heads::Freshness::fresh, std::chrono::seconds(25), executor, done); });
+  ASSERT_TRUE(answer) << "never answered";
+  std::string behind;
+  for (const auto& one : answer->behind) behind += " generation " + std::to_string(one.head.generation);
+  EXPECT_TRUE(answer->finished) << answer->why;
+  EXPECT_TRUE(answer->caught_up) << "at generation " << answer->at.generation << ", behind" << behind;
+  // And by maintenance alone, at node 1's current view, which asks no peer.
+  bool adopted = false;
+  for (int step = 0; step < 150 && !adopted; ++step) {
+    const auto found = read(world, stores, 1, space, "k");
+    adopted = found && found->value == bytes("founded");
+    if (!adopted) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+  }
+  EXPECT_TRUE(adopted) << "node 1 had not adopted the founding 15 s of the world after the answer";
 }
 
 INSTANTIATE_TEST_SUITE_P(SimStore, AHealConverges,
@@ -443,6 +461,167 @@ INSTANTIATE_TEST_SUITE_P(SimStore, AHealConverges,
                            return std::string(tested.param.founded_before ? "FoundedBefore" : "FoundedDuring") + "Held" + std::to_string(tested.param.held_ms) +
                                   "ms";
                          });
+
+// A space open on both nodes and founded by neither is founded by node 0 alone while node 1 is cut
+// off, so node 1 never hears the founding's notice. After the heal node 1 adopts the founded head by
+// maintenance alone, and a fresh caught_up asked of it then answers true by its deadline: it waits
+// for this node to catch up (Context::Heads::caught_up). Aonbharr's finding on 0.8.5: node 1 stayed
+// at the genesis 40 s of the world after the heal, behind node 0's founding, and its fresh
+// caught_up(25 s) answered false.
+TEST(SimStore, AFollowerWhoseFounderFoundedInASplitAdoptsItsHeadOnceHealed) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+
+  nodes.network().partition({{0}, {1}});
+  const auto split_at = world.now_ms();
+  ASSERT_TRUE(put_key(world, stores, 0, space, "founded"));
+  while (world.now_ms() - split_at < 5000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  const auto answer = call<CaughtUp>(
+      world, [&](auto executor, auto done) { stores.api(1).heads().caught_up(space, heads::Freshness::fresh, std::chrono::seconds(25), executor, done); });
+  ASSERT_TRUE(answer) << "never answered";
+  std::string behind;
+  for (const auto& one : answer->behind) behind += " generation " + std::to_string(one.head.generation);
+  EXPECT_TRUE(answer->finished) << answer->why;
+  EXPECT_TRUE(answer->caught_up) << "at generation " << answer->at.generation << ", behind" << behind;
+  EXPECT_TRUE(agree_by_maintenance(world, stores, {space})) << "not within 15 s of the world after the answer";
+}
+
+// Aonbharr's shape exactly, maintenance off as a hosted system's fixture has it: node 1 opens the
+// space while both are up, then node 0, cut off, opens it for the first time and founds it alone.
+// After the heal node 1's fresh caught_up must answer true by its deadline, and node 1 must then read
+// what node 0 holds at its current view.
+TEST(SimStore, ANodeThatOpensASpaceOnlyWhileCutOffIsCaughtUpWithOnceHealed) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 1);
+
+  nodes.network().partition({{0}, {1}});
+  ASSERT_EQ(open_registers(world, stores, 0), space);
+  const auto split_at = world.now_ms();
+  while (world.now_ms() - split_at < 5000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  const auto answer = call<CaughtUp>(
+      world, [&](auto executor, auto done) { stores.api(1).heads().caught_up(space, heads::Freshness::fresh, std::chrono::seconds(25), executor, done); });
+  ASSERT_TRUE(answer) << "never answered";
+  std::string behind;
+  for (const auto& one : answer->behind) behind += " generation " + std::to_string(one.head.generation);
+  EXPECT_TRUE(answer->finished) << answer->why;
+  EXPECT_TRUE(answer->caught_up) << "at generation " << answer->at.generation << ", behind" << behind;
+  ASSERT_TRUE(put_key(world, stores, 0, space, "after"));
+  const auto again = call<CaughtUp>(
+      world, [&](auto executor, auto done) { stores.api(1).heads().caught_up(space, heads::Freshness::fresh, std::chrono::seconds(25), executor, done); });
+  ASSERT_TRUE(again) << "never answered";
+  EXPECT_TRUE(again->finished && again->caught_up) << again->why << " at generation " << again->at.generation;
+}
+
+// Aonbharr's order as its fixture has it (names_tenant_intake_test.cpp, 0.8.5): node 1 opens the
+// space while both are up; a cut and a heal pass with node 0 making no store call; once the nodes
+// see each other again node 0 opens the space for the first time, takes a lease and commits at once.
+// Node 1's fresh caught_up must then answer true by its deadline.
+TEST(SimStore, ANodeThatOpensASpaceJustAfterAHealAndCommitsIsCaughtUpWith) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.leases.absence = std::chrono::seconds(60);
+    node.leases.rank_step = std::chrono::seconds(10);
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 1);
+
+  nodes.network().partition({{0}, {1}});
+  const auto split_at = world.now_ms();
+  while (world.now_ms() - split_at < 5000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  ASSERT_EQ(open_registers(world, stores, 0), space);
+  const auto taken =
+      call<lease::Acquisition>(world, [&](auto executor, auto done) { stores.api(0).leases().acquire("test", "writer", deadline, executor, done); });
+  ASSERT_TRUE(taken);
+  ASSERT_EQ(taken->outcome, lease::Acquisition::Outcome::taken) << taken->why;
+  ASSERT_TRUE(put_key(world, stores, 0, space, "acme"));
+
+  const auto answer = call<CaughtUp>(
+      world, [&](auto executor, auto done) { stores.api(1).heads().caught_up(space, heads::Freshness::fresh, std::chrono::seconds(25), executor, done); });
+  ASSERT_TRUE(answer) << "never answered";
+  std::string behind;
+  for (const auto& one : answer->behind) behind += " generation " + std::to_string(one.head.generation);
+  EXPECT_TRUE(answer->finished) << answer->why;
+  EXPECT_TRUE(answer->caught_up) << "at generation " << answer->at.generation << ", behind" << behind;
+  EXPECT_TRUE(reads(world, stores, 1, space, "k", bytes("acme")));
+}
+
+// A node that commits while its history pushes to one peer fail, then restarts and opens the
+// space before its connections are back, still gets its first caught-up notice, and a converged
+// read it makes then posts by its deadline. Ilmarinen's rehearsal on 0.8.5: after such a restart
+// the per-space gate (watch_caught_up, then a converged read of 60 s) never finished for the one
+// space opened first, with no warning, 278 s on.
+TEST(SimStore, ANodeRestartedAfterItsHistoryPushesFailedPassesItsCaughtUpGate) {
+  World world(13);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.maintenance = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i);
+  const auto first = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(2).registers().commit(space, {heads::RegisterOp::put("k", bytes("first"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(first && first->mutation.finished);
+  ASSERT_TRUE(reads(world, stores, 0, space, "k", bytes("first")));
+
+  // Node 2 commits with node 1's acceptance while node 0 is cut off: its pushes to node 0 fail.
+  nodes.network().partition({{0}, {1, 2}});
+  const auto last = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(2).registers().commit(space, {heads::RegisterOp::put("k", bytes("last"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(last && last->mutation.finished) << (last ? last->mutation.why : "never answered");
+  test::run_paced(world, [] { return false; }, std::chrono::seconds(5));
+
+  nodes.restart(2);
+  ASSERT_TRUE(stores.up(2));
+  (void)open_registers(world, stores, 2);
+  nodes.network().heal();
+
+  auto notices = std::make_shared<std::vector<CaughtUp>>();
+  const auto watch = stores.api(2).heads().watch_caught_up(space, world.io.get_executor(), [notices](CaughtUp notice) { notices->push_back(notice); });
+  ASSERT_TRUE(watch.watching) << watch.why;
+  EXPECT_TRUE(test::run_paced(world, [&] { return !notices->empty(); }, std::chrono::seconds(60))) << "no caught-up notice within 60 s of the world";
+  const auto converged = call<HeadReadEvidence>(
+      world, [&](auto executor, auto done) { stores.api(2).heads().read(space, HeadRead::converged, std::chrono::seconds(60), executor, done); });
+  ASSERT_TRUE(converged) << "the converged read never posted";
+  EXPECT_TRUE(converged->finished) << converged->why;
+  EXPECT_TRUE(reads(world, stores, 0, space, "k", bytes("last"))) << "node 0 never caught up with the head node 2 kept";
+  stores.api(2).heads().unwatch_caught_up(space, watch.token);
+}
 
 // One peer cut off in the middle of its exchanges holds back neither the peers that answer nor the
 // other spaces: nodes 0 and 1 meet again at the moment node 2 goes, and agree on every space within
