@@ -48,7 +48,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      mend; each its own commit.
   4. Cases, suite once, push GitHub and the forge, COMPLETED.md, the one report (pending list in the design note's last section).
   5. The rest of part 1 (below); then part 2, its first step: feature/wrap2 (7e258901, pushed 2026-12-13) gets 0.8.4, 0.8.5 and develop merged, the SimNodes clock hook (Dannan c976a24), one build + suite + test/package on packaged 0.15.0; then DurableStore v2; the 0.9.0 gate once on packaged 0.15.0, cut on the coordinator's fresh yes.
-  Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer. **Waits on the maintainer:** whether to delete the stray branch `HEAD` the forge got from a glob push (2026-12-13; one from 2026-12-07 too).
+  Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer.
   **Dannan 0.15.0 is served** (checked arm64 and amd64): 0.9.0 builds on the packaged libdannan-dev 0.15.0, pinned exactly.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
      the input read (done, finds nothing): the stamp's one reader is the head decoder (`register_map.cpp:178`, `in.u64()` then `in.finish()`, a short or long payload a
