@@ -255,7 +255,7 @@ Record Space::maybe_reconfigure(const Record& initial) {
     _services.publish_policy(proposed);
   } else {
     HistoryEntry::Body body{};
-    accept_locally(proposed, {}, &body);
+    (void)accept_locally(proposed, {}, &body);
   }
   _logger.info("metadata policy transition committed generation=" + std::to_string(proposed.generation));
   return cache_record(proposed, changed);
@@ -357,8 +357,16 @@ Record Space::cache_record(const Record& record, State state, std::string short_
   return record;
 }
 
+std::optional<std::chrono::milliseconds> Space::view_age() const {
+  const auto now = (_services.view_time ? _services.view_time : _time)->now();
+  Lock lock(_view_mutex);
+  if (!_view_record) return std::nullopt;
+  return std::chrono::floor<std::chrono::milliseconds>(now - _view_taken_at);
+}
+
 void Space::view_taken_locked() {
-  if (_services.view_ttl) _view_until = (_services.view_time ? _services.view_time : _time)->now() + *_services.view_ttl;
+  _view_taken_at = (_services.view_time ? _services.view_time : _time)->now();
+  if (_services.view_ttl) _view_until = _view_taken_at + *_services.view_ttl;
   if (_services.remote) {
     const auto remote = _services.remote();
     _view_remote_epoch = remote.epoch;
@@ -440,9 +448,12 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
   // This mutation's dot, kept across retries so an attempt that was accepted after
   // all is recognised rather than made twice.
   std::optional<Dot> dot;
+  // The proposal under `dot` that the replica took, if it took one.
+  std::optional<Hash256> stands;
   if (identity && !identity->sequence) throw std::invalid_argument("metadata mutation identity sequence must be non-zero");
 
-  for (size_t attempt = 0; attempt < retries; ++attempt) {
+  // An attempt that only finds this node restored is not counted: it has a new author after it, whom no head names.
+  for (size_t attempt = 0; attempt < retries;) {
     Record current;
     auto local_heads = usable_heads();
     const bool recovering = _replica->recovery_required();
@@ -471,7 +482,17 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
       out.attempts = attempt + 1;
       return out;
     };
-    if (dot && clock_covers(parent_fields.clock, *dot)) return covered();
+    if (dot && clock_covers(parent_fields.clock, *dot)) {
+      // The number alone says it only while this node gives each number once. Not taken yet, it is another commit's;
+      // taken, and the author left since, the links say whether it was dropped for one, as far as they reach.
+      const bool dropped = stands && _replica->has_left(dot->author) && _replica->history_contains(*stands) && *stands != current.hash &&
+                           !_replica->history_is_ancestor(*stands, current.hash);
+      if (!dropped && (stands || !_replica->leave_author_of(*dot))) return covered();
+    }
+    if (dot && _replica->has_left(dot->author)) {
+      dot.reset();
+      stands.reset();
+    }
     if (identity) {
       // Already accepted (before a crash, or merged by a peer).
       const auto found = parent_fields.clock.find(identity->origin);
@@ -529,7 +550,8 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
     try {
       CommitOutcome out;
       const auto publish_started = std::chrono::steady_clock::now();
-      accept_locally(proposed, delta_payload, &out.body);
+      // Once one of this number's proposals stands, a head that covers the number may be that one's.
+      if (!accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands)) continue;
       _replica->note_author_accepted(*dot);
       const auto publish_ms = ms_since(publish_started);
       _mutations.fetch_add(1, std::memory_order_relaxed);
@@ -550,7 +572,7 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
       // rather than minting a second mutation.
       _logger.debug("metadata mutation publish failed sequence=" + std::to_string(dot->sequence) + " attempt=" + std::to_string(attempt + 1) + "/" +
                     std::to_string(retries) + " error=" + error.what());
-      if (attempt + 1 == retries) throw;
+      if (++attempt == retries) throw;
       // Macha's pace between attempts, not a wait for anything in particular.
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -611,7 +633,7 @@ CommitClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFi
   return claims;
 }
 
-void Space::accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body) {
+bool Space::accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own, std::optional<Hash256>* taken) {
   if (!valid_record(record)) throw std::runtime_error("cannot publish invalid metadata commit");
   bool stored = false;
   if (delta.empty()) {
@@ -635,7 +657,21 @@ void Space::accept_locally(const Record& record, std::span<const uint8_t> delta,
   acceptance.hash = record.hash;
   acceptance.required = 1;
   acceptance.replicas = {_services.self};
-  if (!accept(acceptance)) throw std::runtime_error("local metadata acceptance persistence failed");
+  auto result = Replica::Own::refused;
+  if (own) {
+    const auto before = _replica->committed_identity();
+    bool heads_changed = false;
+    result = _replica->accept_own_commit(acceptance, *own, &heads_changed);
+    if (result == Replica::Own::author_left) return false;
+    if (result == Replica::Own::taken) {
+      if (taken) *taken = record.hash;
+      accepted(acceptance, before, heads_changed);
+    }
+  } else if (accept(acceptance)) {
+    result = Replica::Own::taken;
+  }
+  if (result == Replica::Own::refused) throw std::runtime_error("local metadata acceptance persistence failed");
+  return true;
 }
 
 std::optional<std::string> Space::admit(const Hash256& hash, const NodeId& peer) const {
@@ -672,15 +708,19 @@ bool Space::hold_introduced(const Hash256& hash) const {
   }
 }
 
-bool Space::accept(const Acceptance& acceptance) {
+bool Space::accept(const Acceptance& acceptance, bool* behind_by_clock) {
   const auto before = _replica->committed_identity();
   bool heads_changed = false;
-  if (!_replica->accept_commit(acceptance, &heads_changed)) return false;
+  if (!_replica->accept_commit(acceptance, &heads_changed, behind_by_clock)) return false;
+  accepted(acceptance, before, heads_changed);
+  return true;
+}
+
+void Space::accepted(const Acceptance& acceptance, const HeadIdentity& before, bool heads_changed) {
   const auto after = _replica->committed();
   if (heads_changed && after.hash != before.hash && _services.seed) _services.seed->remember(_services.space, after);
   if (_services.accepted) _services.accepted(acceptance, heads_changed, after);
   notice_if_moved();
-  return true;
 }
 
 uint64_t Space::watch(boost::asio::any_io_executor executor, std::function<void(HeadMoved)> notice) {

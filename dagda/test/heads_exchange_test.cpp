@@ -1790,6 +1790,52 @@ TEST(HeadsMessages, ARefusedScopeStoresNothingAndSaysWhy) {
   EXPECT_EQ(replica_on(a).committed_generation(), generation);
 }
 
+// A yes to an acceptance counts the peer among the commit's holders. Where a peer lets the commit go on the clocks alone,
+// its history being cut above it, the clock may be another commit's under the same number (a node restored from an older
+// copy of its state), so the answer is no. Where its history reaches the commit, the peer holds all of it: yes.
+TEST(HeadsMessages, AHeadBehindByItsClockAloneIsNotAnsweredAsHeld) {
+  Cluster cluster;
+  auto& a = cluster.add("a", joined(2));
+  auto& b = cluster.add("b", joined(2));
+  cluster.start_all();
+  ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
+  dannan::membership::NodeRecord peer;
+  for (const auto& record : a.context().nodes().active())
+    if (record.id == b.id()) peer = record;
+
+  const auto offer = [&](const heads::Record& record) {
+    const auto answer = a.context().routes().call_and_wait(
+        peer, a.options().exchange.numbers.accept_commit,
+        heads::message::with_space(heads::encode_acceptance(test::accepted_by_two(record)), a.api().heads().id_of(space_name)),
+        dannan::sched::FrameType::control, 10s);
+    EXPECT_TRUE(answer.reply.has_value()) << answer.failure;
+    if (!answer.reply) throw std::runtime_error("no reply");
+    if (const auto refusal = dannan::net::refusal_of(*answer.reply)) throw std::runtime_error(refusal->code);
+    return store::message::decode_bool(answer.reply->payload);
+  };
+  const auto hash = [](uint8_t n) {
+    heads::Hash256 out{};
+    out.bytes[0] = n;
+    return out;
+  };
+
+  // b holds a head and, with history that reaches it, the commit before it.
+  const auto before = test::record_with_clock(8, hash(1), {{test::author(7), 3}}, {"before"});
+  const auto held = test::record_with_clock(9, before.hash, {{test::author(7), 4}}, {"before", "held"});
+  ASSERT_TRUE(replica_on(b).import_history(test::rootless_entry(before)));
+  auto joined_entry = test::rootless_entry(held);
+  joined_entry.previous_known = true;
+  ASSERT_TRUE(replica_on(b).import_history(joined_entry));
+  ASSERT_TRUE(replica_on(b).accept_commit(test::accepted_by_two(held)));
+  EXPECT_TRUE(offer(before));
+
+  // The same number from the same author, for a commit b's history does not reach. It sits below the cut (generation
+  // 7; b's history is whole down to 8), so only the clocks can let it go: at 8 the history itself answers no.
+  const auto lost = test::record_with_clock(7, hash(2), {{test::author(7), 3}}, {"lost"});
+  ASSERT_TRUE(replica_on(b).import_history(test::rootless_entry(lost)));
+  EXPECT_FALSE(offer(lost));
+}
+
 // ---- Stages -----------------------------------------------------------------
 
 struct StageRecord {

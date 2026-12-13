@@ -1,7 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 (not released)
 
+Contract version 9. It adds calls and changes none, so a host built against an earlier version is served as it was.
+
+Fixed:
+
+- **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
+  already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
+  copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
+  `docs/guide/restore.md` is needed only where the files cannot show it; the guide says where. **A host that keeps the
+  dot of a commit must take it from the attempt that succeeded:** an attempt that finds the restore is made again under
+  the new author, so `MutationContext::dot` can differ between two attempts of one mutation.
+- **A peer that lets a commit go on its clock alone no longer counts among its holders.** The commit then has no
+  majority and is answered so.
+- **A lease is claimed only on a record compared with a majority of the active nodes.** `acquire` and `take_over` can
+  now answer `failed`, with nothing written, where they claimed before. `docs/guide/leases.md` says when and what to do.
+- **A converged read holds its space for one `survey_call` at most.** A peer that never answers could hold a converged
+  read, and every call queued behind it on the space, for several survey calls. One time point now bounds the whole
+  read; a read cut short answers this node's own head and says so (`SpaceView::short_why`), and readers queued behind
+  it take its answer instead of surveying again. Status keys `dagda.heads.<space>.converged_short` and
+  `.converged_short_last` (`docs/guide/registers.md`).
 - **A commit no peer would take is refused.** In an HLC register space whose head carries a stamp more than
   `max_ahead` past this node's wall time (written while a clock was set ahead), every commit throws the new
   `RegisterStampAhead`, naming the space and how far ahead, and nothing is written. Until now such a commit was
@@ -10,6 +29,11 @@
   `logger`, filled by `registers().open`; `SpaceSpec` gains `status`, and `on_head` is now also told of the head a space
   opens on. A `RegisterMap` serves one space: `spec()` under a second name throws `std::invalid_argument`.
 
+New:
+
+- `Context::Heads::restored`, `watch_restored`, `unwatch_restored` and `clear_restored`, `Context::state_restored` and
+  `clear_state_restored`: whether this node was restored, in four answers that stay apart (`docs/guide/restore.md`).
+  Status keys `dagda.restored.marks`, `dagda.heads.<space>.restored_marks` and `.restore_peers_compared`.
 - **Documentation: "The problem is Time"** (`docs/guide/time.md`, linked from the README and the guide's first
   page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
   roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.

@@ -380,6 +380,9 @@ class Exchange {
   void note_validation(bool validated, std::string_view reason = {});
   /// What Status shows, as last refreshed.
   ExchangeStatus status() const noexcept;
+  /// How many peers this node has compared itself with since the space opened: every head such a peer
+  /// answered with was taken here, so a number of this node's that it knew would have been seen.
+  size_t peers_compared() const DANNAN_EXCLUDES(_compared_mutex);
   /// The convergence demand's counters.
   ConvergenceDemandDiagnostics demand() const noexcept { return _demand.diagnostics(); }
   /// What history transfers have done since start.
@@ -468,7 +471,7 @@ class Exchange {
   // node's own head is the answer. A head from a short read is returned uncached: the Space
   // installs it labelled.
   Record settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed,
-                      ReadBound* read = nullptr) DANNAN_EXCLUDES(_unacceptable_mutex);
+                      ReadBound* read = nullptr) DANNAN_EXCLUDES(_unacceptable_mutex, _compared_mutex);
   // survey_call, or the time left before `read`'s time point when that is less: zero once it has passed.
   std::chrono::milliseconds survey_bound(const ReadBound* read) const;
   // One merge and its publish: `left` is the lower hash. Throws what sets a head aside, a
@@ -524,6 +527,10 @@ class Exchange {
   std::map<Hash256, dannan::contract::TimePoint> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
   mutable dannan::contract::Mutex _refusals_mutex;
   std::map<NodeId, std::string> _refusals DANNAN_GUARDED_BY(_refusals_mutex);
+
+  // The peers whose every head was taken here since the open; nothing runs under it.
+  mutable dannan::contract::Mutex _compared_mutex;
+  std::set<NodeId> _compared DANNAN_GUARDED_BY(_compared_mutex);
 
   // Each peer's write-copies advert as last seen; nothing runs under it.
   dannan::contract::Mutex _roster_mutex;

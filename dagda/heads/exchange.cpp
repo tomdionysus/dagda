@@ -996,6 +996,11 @@ std::string Exchange::ReadBound::why() const {
   return out;
 }
 
+size_t Exchange::peers_compared() const {
+  Lock lock(_compared_mutex);
+  return _compared.size();
+}
+
 std::chrono::milliseconds Exchange::survey_bound(const ReadBound* read) const {
   if (!read) return _options.survey_call;
   const auto now = _time.now();
@@ -1021,8 +1026,13 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
   // Import each accepted head independently: the receiver stores the DAG material and the
   // certificate, and is never asked to replace its head.
   auto& local = _space->replica();
+  std::set<NodeId> not_taken;
+  const auto leave = [&](const ObservedHead& head) {
+    for (const auto& owner : head.owners) not_taken.insert(owner.id);
+  };
   // A head whose history the read's time point ended the fetch of: the read is short, by its holders.
   const auto left_by_time = [&](const ObservedHead& head) {
+    leave(head);
     for (const auto& owner : head.owners)
       if (owner.id != self()) read->leave(owner.host, "its head's history not had by the read's time point");
   };
@@ -1031,7 +1041,10 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
     {
       Lock lock(_unacceptable_mutex);
       const auto found = _unacceptable_until.find(hash);
-      if (found != _unacceptable_until.end() && _time.now() < found->second) continue;
+      if (found != _unacceptable_until.end() && _time.now() < found->second) {
+        leave(head);
+        continue;
+      }
     }
     std::vector<Peer> history_sources = head.owners;
     for (const auto& certificate : head.certificates) {
@@ -1059,7 +1072,10 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       imported = import_history_from_peer(owner, hash, frame, pause, _options.survey_call, read) || imported;
     }
     if (!imported) {
-      if (read && survey_bound(read) == std::chrono::milliseconds::zero()) left_by_time(head);
+      if (read && survey_bound(read) == std::chrono::milliseconds::zero())
+        left_by_time(head);
+      else
+        leave(head);
       continue;
     }
     // The owner's admission of a peer's head (D6's HLC), judged against the peer that holds it:
@@ -1074,6 +1090,7 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
     if (!refused)
       for (const auto& certificate : head.certificates) accepted = _space->accept(certificate) || accepted;
     if (!accepted) {
+      leave(head);
       {
         Lock lock(_unacceptable_mutex);
         _unacceptable_until[hash] = _time.now() + unacceptable_cooldown;
@@ -1092,6 +1109,13 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       for (const auto& owner : history_sources)
         if (owner.id != self()) (void)import_history_from_peer(owner, hash, frame, pause, _options.survey_call, read);
     }
+  }
+
+  {
+    Lock lock(_compared_mutex);
+    for (const auto& [_, head] : observed)
+      for (const auto& owner : head.owners)
+        if (owner.id != self() && !not_taken.contains(owner.id)) _compared.insert(owner.id);
   }
 
   // Taken lazily on seeing more than one head; heads are re-read once held. Guards no state,
