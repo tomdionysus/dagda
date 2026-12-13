@@ -49,6 +49,11 @@ then each time `caught_up` changes, in either direction. Readiness follows it: a
 must not serve a lagging view goes unready when the space falls behind and ready again when it
 catches up.
 
+A notice is not repeated. While the space stays caught up, nothing more is posted, however
+many commits arrive. So work begun on a notice that cannot finish (a read that runs out of time)
+must not wait for the next notice, which may never come. Retry it from `caught_up`'s answer
+instead: ask with `Freshness::fresh` and a deadline, and try again when it answers.
+
 @snippet caught_up.cpp watch
 
 ## Asking
