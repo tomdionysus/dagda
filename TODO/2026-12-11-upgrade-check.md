@@ -45,3 +45,17 @@ until 709 changes. **Recommended: B, with 709's change, second in 0.8.6, after t
 
 Tests first, either way: one store for each refusal and each cut, every file compared before and after the check, then really opened, the two answers equal. One case with a daemon holding the store.
 And, for Manannan, the highest stored stamp of each register space beside the wall clock.
+
+## Placed (the coordinator, 2026-12-13): 0.8.6 item 4, option B
+
+B, the real open over an overlay, with two additions ruled with it:
+
+- Open takes packs O_RDONLY first (local_store.cpp:709). It reopens a pack for writing only when
+  it has to write, so the check's open over the overlay writes nothing to the real files.
+- The check prints each register space's highest stamp beside the wall clock, and the distance
+  when it is ahead by more than `max_ahead`. This is the same measure as the refusal's
+  (`TODO/2026-12-13-future-stamp.md`), so the check names every space a started node would
+  refuse commits to.
+
+Tests: the harms already listed above, plus a store holding a space a year ahead, for which the
+check prints the space and the distance, and exits non-zero.
