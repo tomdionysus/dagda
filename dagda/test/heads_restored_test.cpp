@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "dagda/heads/own_files.h"
+#include "dagda/heads/sealed_file.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads_space.h"
 
@@ -64,6 +65,7 @@ MutationEvidence put(test::ClusterNode& node, const std::string& key) {
 }
 
 bool holds(const std::vector<NodeId>& ids, const NodeId& id) { return std::ranges::find(ids, id) != ids.end(); }
+bool holds_path(const std::vector<std::filesystem::path>& paths, const std::filesystem::path& path) { return std::ranges::find(paths, path) != paths.end(); }
 
 TEST(NodeHeadsRestored, ANodeWithHeadsOffFindsItsStateCopiedBack) {
   test::Cluster cluster;
@@ -146,13 +148,16 @@ TEST(NodeHeadsRestored, ASharedSpacePutBackWritesAsAnotherAuthor) {
   EXPECT_TRUE(clock.contains(*after)) << "the commit bears the new author";
 }
 
-// A backup from before own.meta.
+// A backup from before own.meta: none of them, the state directory's, this space's, and those of
+// the spaces the node opens itself.
 void forget_own(test::ClusterNode& node) {
+  const auto space = space_directory(node.state(), node.api().heads().id_of("test/restored")) / "own.meta";
   node.stop();
   std::vector<std::filesystem::path> found;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(node.state()))
     if (entry.path().filename() == "own.meta") found.push_back(entry.path());
-  EXPECT_EQ(found.size(), 2U) << "the space's and the state directory's";
+  EXPECT_TRUE(holds_path(found, node.state() / "ledger" / "own.meta")) << "the state directory's";
+  EXPECT_TRUE(holds_path(found, space)) << "the space's";
   for (const auto& path : found) std::filesystem::remove(path);
   node.start();
 }
