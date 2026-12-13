@@ -82,8 +82,8 @@ class DAGDA_EXPORT OwedCopies {
   /// Opens the record at `path`, replaying it; creates nothing until the first debt. Throws
   /// std::invalid_argument without a key, and std::runtime_error for a file that cannot be read
   /// or holds a frame this reader refuses.
-  /// `read` is how the journal is read.
-  OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
+  /// `files` makes its compaction durable, and its owner keeps it alive; `read` is how the journal is read.
+  OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files,
              JournalRead read = read_journal_file);
   /// Not copyable.
   OwedCopies(const OwedCopies&) = delete;
@@ -137,6 +137,7 @@ class DAGDA_EXPORT OwedCopies {
   const std::filesystem::path _path;
   const std::shared_ptr<const domain::StorageKey> _key;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   const JournalRead _read;
   mutable dannan::contract::Mutex _mutex;
   std::unique_ptr<SealedJournal> _journal DANNAN_GUARDED_BY(_mutex);

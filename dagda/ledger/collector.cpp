@@ -160,7 +160,7 @@ ReleaseStep Collector::release_step() {
   // branches it has not seen are not dominated by that clock and survive.
   out.head = _provider.release_head();
   if (out.head && *out.head != (out.release ? out.release->head() : contract::Hash256{})) {
-    dannan::status::ObservedDuration horizon_build(_services.observations, "maintenance.release_horizon.build_us");
+    dannan::status::ObservedDuration horizon_build(_services.observations, "maintenance.release_horizon.build_us", &_services.time);
     auto built = _builder.release(*out.head);
     out.built = true;
     out.complete = built.complete;

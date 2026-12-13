@@ -168,9 +168,10 @@ class DAGDA_EXPORT ObjectTrie {
   };
 
   // Opens the trie in `dir`, creating it if empty. Throws DecodeError or
-  // std::runtime_error if its published root cannot be read.
+  // std::runtime_error if its published root cannot be read. `files` makes each
+  // published root durable; its owner keeps it alive.
   ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger,
-             JournalRead read = read_journal_file);
+             dannan::storage::FileSystem& files, JournalRead read = read_journal_file);
   ~ObjectTrie();
   ObjectTrie(const ObjectTrie&) = delete;
   ObjectTrie& operator=(const ObjectTrie&) = delete;
@@ -280,6 +281,7 @@ class DAGDA_EXPORT ObjectTrie {
   std::shared_ptr<const domain::StorageKey> _key;
   const Options _options;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   const JournalRead _read;
   std::unique_ptr<SealedJournal> _journal;
   std::unique_ptr<SealedJournal> _nodes;

@@ -63,8 +63,4 @@ class DAGDA_EXPORT PosixLocalStoreFiles final : public LocalStoreFiles {
   std::vector<std::pair<std::filesystem::path, uint64_t>> list(const std::filesystem::path& dir) override DANNAN_EXCLUDES(dannan::contract::no_io);
 };
 
-// The process's PosixLocalStoreFiles. It holds no state, so one instance
-// living for the whole process serves every store.
-DAGDA_EXPORT LocalStoreFiles& posix_local_store_files() noexcept;
-
 }  // namespace dagda::store

@@ -28,6 +28,7 @@
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/legacy_v18.h"
 #include "dagda/test/fixtures/migrate.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -56,11 +57,12 @@ ObjectId random_id(std::mt19937_64& random) {
 TEST(Scale, DISABLED_ATrieOfAMillionIds) {
   constexpr uint64_t records = 1000000;
   dannan::test::TempDir dir;
+  test::TestPorts ports;
   std::mt19937_64 random(1);
   std::vector<ObjectId> sample;
   auto started = Clock::now();
   {
-    ledger::ObjectTrie trie(dir.path(), test::key_of(13), {}, test::quiet_logger());
+    ledger::ObjectTrie trie(dir.path(), test::key_of(13), {}, test::quiet_logger(), ports.files());
     std::vector<ledger::ObjectTrie::Change> batch;
     batch.reserve(10000);
     for (uint64_t i = 0; i < records; ++i) {
@@ -79,7 +81,7 @@ TEST(Scale, DISABLED_ATrieOfAMillionIds) {
   bench("trie.build", ms_since(started), records);
 
   started = Clock::now();
-  ledger::ObjectTrie trie(dir.path(), test::key_of(13), {}, test::quiet_logger());
+  ledger::ObjectTrie trie(dir.path(), test::key_of(13), {}, test::quiet_logger(), ports.files());
   const auto open_ms = ms_since(started);
   bench("trie.open", open_ms, 1);
   EXPECT_LT(open_ms, 30000);
@@ -231,7 +233,7 @@ TEST(Scale, DISABLED_ManifestsOfMachasCounts) {
   // A held ledger and the claims and counts of that size.
   std::sort(held.begin(), held.end());
   {
-    ledger::ObjectTrie trie(v18.state / "ledger" / ("data-" + dannan::identity::to_string(v18.token)), bed.key, {}, test::quiet_logger());
+    ledger::ObjectTrie trie(v18.state / "ledger" / ("data-" + dannan::identity::to_string(v18.token)), bed.key, {}, test::quiet_logger(), bed.ports.files());
     std::vector<ledger::ObjectTrie::Record> records;
     records.reserve(held.size());
     for (const auto& id : held) records.emplace_back(id, Bytes(8, 1));
@@ -241,7 +243,7 @@ TEST(Scale, DISABLED_ManifestsOfMachasCounts) {
     ledger::retention_format::ObjectState state;
     state.adds[v18.origin] = 1;
     const auto value = ledger::retention_format::encode_state(state);
-    ledger::ObjectTrie trie(v18.state / "retention" / "ledger-data", bed.key, {}, test::quiet_logger());
+    ledger::ObjectTrie trie(v18.state / "retention" / "ledger-data", bed.key, {}, test::quiet_logger(), bed.ports.files());
     std::vector<ledger::ObjectTrie::Record> records;
     records.reserve(held.size());
     for (const auto& id : held) records.emplace_back(id, value);
@@ -252,6 +254,7 @@ TEST(Scale, DISABLED_ManifestsOfMachasCounts) {
   const auto manifests = root;
   std::filesystem::create_directories(manifests);
   migrate::ManifestOptions options;
+  options.files = &bed.ports.files();
   options.backends = {v18.backend};
   options.cache = v18.cache;
   options.node = v18.node;

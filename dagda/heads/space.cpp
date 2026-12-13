@@ -40,6 +40,11 @@ void raise_to(std::atomic_uint64_t& slot, uint64_t value) {
   }
 }
 
+dannan::status::ScopedLogger required_logger(const std::optional<dannan::status::ScopedLogger>& given) {
+  if (!given) throw std::invalid_argument("a head space needs its logger");
+  return *given;
+}
+
 }  // namespace
 
 std::optional<std::string> policy_refusal(const Policy& policy) {
@@ -49,13 +54,8 @@ std::optional<std::string> policy_refusal(const Policy& policy) {
 }
 
 Space::Space(SpaceSpec spec, ReplicaOptions replica, SpaceServices services)
-    : _spec(std::move(spec)),
-      _services(std::move(services)),
-      _time(replica.time),
-      _costs(replica.costs),
-      _logger(replica.logger ? *replica.logger
-                             : dannan::status::ScopedLogger(dannan::status::console_sink(dannan::status::LogFormat::text, dannan::status::LogLevel::info),
-                                                            "dagda.heads")) {
+    : _spec(std::move(spec)), _services(std::move(services)), _time(replica.time), _costs(replica.costs), _logger(required_logger(replica.logger)) {
+  if (!_services.wall) throw std::invalid_argument("a head space needs its wall clock");
   if (const auto why = policy_refusal(_spec.policy)) throw std::invalid_argument(*why);
   if (!_spec.codec) throw std::invalid_argument("a head space needs its owner's codec");
   if (!_services.read_nodes || !_services.commit_nodes) throw std::invalid_argument("a head space needs its node stores");

@@ -26,6 +26,7 @@
 #include "dagda/store/sealing.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/node_id.h"
+#include "dannan/storage/file_system.h"
 
 // The migration of a node's layout v18 state and disks (Macha's) to layout
 // v19, in place (the maintainer, 2026-11-04 night: one layout, no backward
@@ -170,6 +171,9 @@ struct DAGDA_EXPORT MigrationReport {
 };
 
 struct DAGDA_EXPORT MigrationOptions {
+  /// Required: every durable write, rename and directory sync of the run goes through it, and it
+  /// outlives the run. A run without one is refused with std::invalid_argument.
+  dannan::storage::FileSystem* files = nullptr;
   // The control store's root; empty: <state>/metadata-objects.
   std::filesystem::path control{};
   // The persistent cache's root; empty: no cache.

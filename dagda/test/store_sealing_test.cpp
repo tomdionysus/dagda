@@ -26,6 +26,7 @@
 #include "dagda/store/object_id.h"
 #include "dagda/store/sealing.h"
 #include "dagda/test/fixtures/crypto.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/crypto.h"
@@ -57,7 +58,8 @@ Bytes pattern(size_t n, uint8_t salt = 0) {
 dannan::identity::ClusterKey cluster_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {
   const auto path = dir.path() / "cluster.key";
   std::ofstream(path, std::ios::binary) << contents;
-  return test::load_cluster_key_v1(path);
+  test::TestPorts ports;
+  return test::load_cluster_key_v1(ports.files(), path);
 }
 
 domain::StorageKey storage_key(const dannan::test::TempDir& dir, const std::string& contents = "dagda known-answer cluster key\r\n") {

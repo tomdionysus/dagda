@@ -66,9 +66,9 @@ struct DAGDA_EXPORT CollectorServices {
   dannan::status::ScopedLogger logger;
   dannan::status::Observations& observations;
   // When the sightings are saved, and how long a CONTROL epoch has stood.
-  const dannan::contract::TimeSource& time = dannan::contract::steady_time_source();
+  const dannan::contract::TimeSource& time;
   // This node's own clock: sightings and retirement ages.
-  const dannan::contract::WallClock& wall = dannan::contract::system_wall_clock();
+  const dannan::contract::WallClock& wall;
   // This node, as Macha's collection lines name it (node=, six hex digits).
   dannan::identity::NodeId node{};
 };

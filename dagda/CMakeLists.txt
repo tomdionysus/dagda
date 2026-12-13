@@ -116,7 +116,7 @@ set_target_properties(dagda PROPERTIES VERSION ${PROJECT_VERSION} SOVERSION ${PR
 # Dannan's fixtures are: dagda::test_fixtures brings dagda::dagda, and the consumer
 # links its own GoogleTest and names its DANNAN_TEST_TEMP_ROOT. Macha's fixtures and
 # the cases' own helpers stay in the tree.
-set(DAGDA_INSTALLED_FIXTURES cluster.h crypto.h heads.h heads_merge.h heads_space.h ledger.h sim_nodes.h store.h tree.h)
+set(DAGDA_INSTALLED_FIXTURES cluster.h crypto.h heads.h heads_merge.h heads_space.h ledger.h root.h sim_nodes.h store.h tree.h)
 add_library(dagda_test_fixtures_installed INTERFACE)
 target_link_libraries(dagda_test_fixtures_installed INTERFACE dagda)
 set_target_properties(dagda_test_fixtures_installed PROPERTIES EXPORT_NAME test_fixtures)

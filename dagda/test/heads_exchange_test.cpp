@@ -36,6 +36,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/encoding/base.h"
 #include "dannan/test/fixtures/gate.h"
@@ -1126,6 +1127,8 @@ TEST(HeadsExchange, ANodeTruncatesItsHistoryWithItsPeerAwayAndThePeerConverges) 
     opened.codec = std::make_shared<NeutralCodec>();
     opened.accept_pristine_genesis_authority = false;
     opened.logger = test::quiet_logger();
+    opened.time = &cluster.ports().steady();
+    opened.files = &cluster.ports().files();
     const heads::Replica stopped(std::move(opened));
     const auto held = stopped.accepted_heads();
     ASSERT_EQ(held.size(), 1u);
@@ -2048,7 +2051,8 @@ TEST(NodeHeads, MetadataRepairRunsFirstAndAVirginFollowerWaits) {
 // node's own maintenance thread, through the provider, with a peer: erased once, and the peer
 // follows the head.
 TEST(NodeHeads, AStaleRetirementIsErasedOnceByTheLoopAndThePeerFollows) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto options = live(1);
   options.wall = &wall;

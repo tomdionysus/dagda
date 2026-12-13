@@ -51,8 +51,10 @@ class DAGDA_EXPORT UnreferencedSince {
  public:
   // Loads `path` when it exists; a file that does not open under `key` (the
   // node-local key) or does not decode is logged and ignored, which only
-  // delays deletion. Throws std::invalid_argument without a key.
-  UnreferencedSince(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger);
+  // delays deletion. Throws std::invalid_argument without a key. `files` makes
+  // each save durable; its owner keeps it alive.
+  UnreferencedSince(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
+                    dannan::storage::FileSystem& files);
 
   // Records `now_unix_ms` as the first sighting when there is none, and
   // answers whether the object has been unreferenced for `grace`.
@@ -77,6 +79,7 @@ class DAGDA_EXPORT UnreferencedSince {
   const std::filesystem::path _path;
   const std::shared_ptr<const domain::StorageKey> _key;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   mutable dannan::contract::Mutex _mutex;
   std::map<ObjectId, Sighting> _seen DANNAN_GUARDED_BY(_mutex);
   bool _dirty DANNAN_GUARDED_BY(_mutex) = false;

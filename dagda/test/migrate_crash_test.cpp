@@ -119,6 +119,7 @@ TEST(MigrateCrash, APackRecordWhoseWriteBackWasCutShortIsFinished) {
   const auto new_bytes = std::span<const uint8_t>(as_v18).first(pack_header_size).subspan(pack_tag_offset);
   write_at(pack, pack_tag_offset, torn(old_bytes, new_bytes, {8, true}));
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
   const auto report = migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options);
   EXPECT_EQ(report.pack_records_torn_finished, 1u);
@@ -212,7 +213,7 @@ TEST(MigrateCrash, AJournalHoldingOnlyATornFrameIsNotRefused) {
   legacy::write_file(empty_trie / "journal.log", Bytes(20, 0x44));
   const auto report = v18.migrate();
   EXPECT_EQ(report.markers_rewritten, 3u);
-  ledger::RetentionStore claims(v18.state, v18.node_local(), test::quiet_logger());
+  ledger::RetentionStore claims(v18.state, v18.node_local(), test::quiet_logger(), bed.ports.files());
   EXPECT_EQ(claims.claims(contract::RetentionClass::data, v18.loose[1].first).adds, (std::map<NodeId, uint64_t>{{v18.origin, 1}}));
   EXPECT_EQ(std::filesystem::file_size(v18.state / "retention" / "claims.log"), 0u);
 }
@@ -241,6 +242,7 @@ TEST(MigrateState, ABackendTheStateKnowsAndTheRunWasNotGivenIsRefused) {
   EXPECT_EQ(v18.digest(), before);
   // Given, it migrates, and both markers follow.
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
   const auto report = migrate_state(v18.state, {v18.backend, second}, v18.file_key(), v18.node_local(), options);
   EXPECT_EQ(report.loose_migrated, 9u);
@@ -257,6 +259,7 @@ TEST(MigrateState, AV19StateGivenAV18BackendIsRefusedNotCalledDone) {
   const auto second = v18.root / "data-2";
   legacy::write_backend_marker_v18(v18.state, second, v18.node, filled(0xce), false);
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
   try {
     (void)migrate_state(v18.state, {v18.backend, second}, v18.file_key(), v18.node_local(), options);
@@ -280,6 +283,7 @@ TEST(MigrateBack, AStateCrashedOnTheWayBackIsRefusedUntilItIsFinished) {
   (void)v18.migrate();
   size_t seen = 0;
   MigrationOptions options;
+  options.files = &bed.ports.files();
   options.cache = v18.cache;
   options.after_step = [&](const MigrationReport&) {
     if (++seen == 3) throw Stop{};
@@ -287,7 +291,7 @@ TEST(MigrateBack, AStateCrashedOnTheWayBackIsRefusedUntilItIsFinished) {
   EXPECT_THROW((void)migrate_state_back(v18.state, {v18.backend}, v18.file_key(), v18.node_local(), options), Stop);
   options.after_step = {};
 
-  EXPECT_THROW(store::open_state_layout(v18.state, v1), std::runtime_error);
+  EXPECT_THROW(store::open_state_layout(v18.state, v1, bed.ports.files()), std::runtime_error);
   try {
     (void)v18.migrate();
     ADD_FAILURE() << "a forward run did not refuse";
@@ -321,6 +325,7 @@ struct CrashBed {
 
   void pass(const std::string& name) const {
     ManifestOptions options;
+    options.files = &v18.ports.files();
     options.backends = {v18.backend};
     options.cache = v18.cache;
     options.node = v18.node;
@@ -330,6 +335,7 @@ struct CrashBed {
 
   MigrationOptions run_options() const {
     MigrationOptions options;
+    options.files = &v18.ports.files();
     options.cache = v18.cache;
     options.batch_records = batch;
     return options;
@@ -510,7 +516,7 @@ TEST(MigrateCrashPhases, ASecondRunWhoseFirstDiedBeforeAnyWriteDoesEverything) {
 TEST(MigrateCrashPhases, ATrieStoppedAfterItsCheckpointIsFinished) {
   CrashBed crash;
   {
-    ledger::ObjectTrie trie(crash.v18.state / "retention" / "ledger-data", crash.bed.key, {}, test::quiet_logger());
+    ledger::ObjectTrie trie(crash.v18.state / "retention" / "ledger-data", crash.bed.key, {}, test::quiet_logger(), crash.bed.ports.files());
     trie.checkpoint();
   }
   (void)crash.v18.migrate();
@@ -549,7 +555,7 @@ TEST(MigrateCrashPhases, ATrieStoppedBeforeRemovingItsOldNodesIsDone) {
   const auto old_file = node_files(dir).at(0);
   const auto old_bytes = legacy::read_file(old_file);
   {
-    ledger::ObjectTrie trie(dir, crash.bed.key, {}, test::quiet_logger());
+    ledger::ObjectTrie trie(dir, crash.bed.key, {}, test::quiet_logger(), crash.bed.ports.files());
     trie.rekey(crash.v18.node_local());
   }
   legacy::write_file(old_file, old_bytes);
@@ -618,7 +624,7 @@ TEST(MigrateCrashPhases, AStateCrashedGoingForwardIsOpenedByNobody) {
   ASSERT_TRUE(crash.die_after(3, false));
   EXPECT_NE(read_text(crash.v18.state / "storage-layout"), "macha-state-layout-v18\n");
   try {
-    store::open_state_layout(crash.v18.state, v1);
+    store::open_state_layout(crash.v18.state, v1, crash.bed.ports.files());
     ADD_FAILURE() << "the store opened it";
   } catch (const std::runtime_error& error) {
     EXPECT_NE(std::string(error.what()).find("dagda-migrate --state"), std::string::npos) << error.what();
@@ -630,7 +636,7 @@ TEST(MigrateCrashPhases, AStateCrashedGoingForwardIsOpenedByNobody) {
 // A refusal leaves the marker as it found it: nothing has been written.
 TEST(MigrateCrashPhases, ARefusedRunLeavesTheMarkerAlone) {
   CrashBed crash;
-  store::StorageLock held(crash.v18.backend);
+  store::StorageLock held(crash.v18.backend, crash.bed.ports.files());
   EXPECT_THROW((void)crash.v18.migrate(), MigrationRefused);
   EXPECT_EQ(read_text(crash.v18.state / "storage-layout"), "macha-state-layout-v18\n");
 }

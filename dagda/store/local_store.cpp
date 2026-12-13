@@ -98,7 +98,7 @@ void check_pack_options(size_t pack_threshold, size_t pack_target_size) {
 }
 
 LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, std::shared_ptr<const domain::StorageKey> key, Services services,
-                       LocalStoreMode mode, std::shared_ptr<DurabilityDomain> durability_domain, LocalStoreFiles& files)
+                       LocalStoreMode mode, std::shared_ptr<DurabilityDomain> durability_domain)
     : _root(std::move(root)),
       _objects(_root / "objects"),
       _packs(_root / "packs"),
@@ -116,7 +116,8 @@ LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, st
       _logger(std::move(services.logger)),
       _wall(services.wall),
       _buffers(std::move(services.buffers)),
-      _files(files),
+      _files(services.store_files),
+      _file_system(services.file_system),
       _after_pack_append(std::move(options.after_pack_append)),
       _health_changed(std::move(options.health_changed)),
       _durability_domain(std::move(durability_domain)) {
@@ -146,7 +147,7 @@ LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, st
   if (!options.ledger_dir.empty()) {
     ledger::ObjectTrie::Options ledger_options;
     ledger_options.cache_bytes = options.ledger_cache_bytes;
-    _ledger = std::make_unique<ledger::HeldLedger>(options.ledger_dir, options.ledger_key, ledger_options, _logger.child("ledger"));
+    _ledger = std::make_unique<ledger::HeldLedger>(options.ledger_dir, options.ledger_key, ledger_options, _logger.child("ledger"), _file_system);
   }
 
   // Pack indexes are rebuilt from the append-only records at every start. A
@@ -299,7 +300,7 @@ void LocalStore::persist_accounting(uint64_t used, uint8_t operation, const Obje
 
 void LocalStore::sync_directory(const std::filesystem::path& directory) {
   // Best effort, as before: a directory that will not open is not counted, and a failed sync is left to the next barrier.
-  const auto synced = dannan::storage::posix_file_system().sync_directory(directory);
+  const auto synced = _file_system.sync_directory(directory);
   if (!synced && synced.error().operation == "open directory") return;
   _own_syncs.fetch_add(1, std::memory_order_relaxed);
 }

@@ -1089,10 +1089,10 @@ TEST(StoreLocalStore, ALooseObjectIsSealedAccountedAndReaffirmed) {
   }
 
   {
-    StorageLock first(bed.dir.path() / "locked");
+    StorageLock first(bed.dir.path() / "locked", bed.ports.files());
     bool rejected = false;
     try {
-      StorageLock second(bed.dir.path() / "locked");
+      StorageLock second(bed.dir.path() / "locked", bed.ports.files());
     } catch (...) {
       rejected = true;
     }

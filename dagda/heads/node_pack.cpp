@@ -37,8 +37,9 @@ constexpr size_t binding_bytes = sizeof(ObjectId{}.bytes);
 
 }  // namespace
 
-NodePack::NodePack(std::filesystem::path directory, std::shared_ptr<const domain::StorageKey> key, Bytes aad, dannan::status::ScopedLogger logger)
-    : _directory(std::move(directory)), _key(std::move(key)), _binding(store::object_id(aad)), _logger(std::move(logger)) {
+NodePack::NodePack(std::filesystem::path directory, std::shared_ptr<const domain::StorageKey> key, Bytes aad, dannan::status::ScopedLogger logger,
+                   dannan::storage::FileSystem& files)
+    : _directory(std::move(directory)), _key(std::move(key)), _binding(store::object_id(aad)), _logger(std::move(logger)), _files(files) {
   if (!_key) throw std::invalid_argument("a node pack needs a key");
   std::filesystem::create_directories(_directory);
   Lock lock(_mutex);
@@ -66,7 +67,7 @@ void NodePack::replay_locked() {
   if (scan.stopped_at_a_whole_frame)
     throw std::runtime_error("node pack " + path.string() + " holds a frame that does not open here, at frame " + std::to_string(scan.frames) +
                              ": damaged, another node's or another space's; nothing was changed");
-  _journal = std::make_unique<ledger::SealedJournal>(path, _key, pack_aad, max_node_bytes + binding_bytes, _logger);
+  _journal = std::make_unique<ledger::SealedJournal>(path, _key, pack_aad, max_node_bytes + binding_bytes, _logger, _files);
   std::map<ObjectId, uint64_t> index;
   uint64_t offset = 0;
   _journal->replay(
@@ -110,7 +111,7 @@ NodePack::Compaction NodePack::compact(const std::set<ObjectId>& live) {
   const auto beside = _directory / "nodes.pack.compacting";
   std::filesystem::remove(beside);
   {
-    ledger::SealedJournal fresh(beside, _key, pack_aad, max_node_bytes + binding_bytes, _logger);
+    ledger::SealedJournal fresh(beside, _key, pack_aad, max_node_bytes + binding_bytes, _logger, _files);
     for (const auto& [id, offset] : _index) {
       if (!live.contains(id)) {
         ++out.dropped;
@@ -125,7 +126,7 @@ NodePack::Compaction NodePack::compact(const std::set<ObjectId>& live) {
   if (!std::filesystem::exists(beside)) std::ofstream(beside, std::ios::binary).close();
   _journal.reset();
   std::filesystem::rename(beside, path);
-  dannan::identity::durable_sync_directory(_directory);
+  dannan::identity::durable_sync_directory(_directory, _files);
   replay_locked();
   out.bytes_after = _journal->bytes();
   return out;
@@ -165,8 +166,9 @@ constexpr Magic generations_magic{'D', 'G', 'N', 'L', 'G', 'E', 'N', '1'};
 
 }  // namespace
 
-NodeLocalGenerations::NodeLocalGenerations(std::filesystem::path file, std::shared_ptr<const domain::StorageKey> key, Bytes aad)
-    : _file(std::move(file)), _key(std::move(key)), _aad(std::move(aad)) {
+NodeLocalGenerations::NodeLocalGenerations(std::filesystem::path file, std::shared_ptr<const domain::StorageKey> key, Bytes aad,
+                                           dannan::storage::FileSystem& files)
+    : _file(std::move(file)), _key(std::move(key)), _aad(std::move(aad)), _files(files) {
   if (!_key) throw std::invalid_argument("node-local generations need a key");
   if (!std::filesystem::exists(_file)) return;
   std::ifstream in(_file, std::ios::binary);
@@ -206,7 +208,7 @@ void NodeLocalGenerations::raise(const Hash256& space, uint64_t generation) {
     writer.u64(at);
   }
   const auto sealed = seal_file(*_key, generations_magic, _aad, writer.take());
-  dannan::identity::durable_replace_file(_file, std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()));
+  dannan::identity::durable_replace_file(_file, std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()), _files);
   held = generation;
 }
 

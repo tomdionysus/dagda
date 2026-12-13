@@ -137,9 +137,8 @@ class DAGDA_EXPORT DataResourceArbiter {
   // (zero: no cap). Throws std::invalid_argument unless 0 < reserve <
   // capacity and the no-progress window is positive (no wait is unbounded).
   DataResourceArbiter(uint64_t capacity_bytes, uint64_t foreground_reserve_bytes, uint64_t background_concurrency,
-                      std::chrono::milliseconds no_progress_deadline, std::function<bool()> foreground_recently_active = {},
-                      std::optional<dannan::status::ScopedLogger> logger = std::nullopt,
-                      const dannan::contract::TimeSource& time = dannan::contract::steady_time_source());
+                      std::chrono::milliseconds no_progress_deadline, const dannan::contract::TimeSource& time,
+                      std::function<bool()> foreground_recently_active = {}, std::optional<dannan::status::ScopedLogger> logger = std::nullopt);
   DataResourceArbiter(const DataResourceArbiter&) = delete;
   DataResourceArbiter& operator=(const DataResourceArbiter&) = delete;
 
@@ -282,7 +281,7 @@ class DAGDA_EXPORT IoReserve {
   // Throws std::invalid_argument for no slots, or a reserve that leaves
   // DATA none (discipline 5: a share smaller than one operation is not a
   // share).
-  explicit IoReserve(IoReserveOptions options = {}, const dannan::contract::TimeSource& time = dannan::contract::steady_time_source());
+  IoReserve(IoReserveOptions options, const dannan::contract::TimeSource& time);
   IoReserve(const IoReserve&) = delete;
   IoReserve& operator=(const IoReserve&) = delete;
 

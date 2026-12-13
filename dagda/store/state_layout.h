@@ -13,6 +13,7 @@
 
 #include "dagda/export.h"
 #include "dagda/store/sealing.h"
+#include "dannan/storage/file_system.h"
 
 // The state directory's layout marker, Dagda's because it names the store's
 // layout: `<state>/storage-layout` holding "dagda-state-layout-v19 <domain>\n".
@@ -46,7 +47,8 @@ DAGDA_EXPORT std::string migrate_first(const std::filesystem::path& state);
 // is left alone. A v18 state is refused
 // with a reason naming dagda-migrate; anything else is refused too. Nothing
 // is changed by a refusal. A missing directory is created first. Call it
-// holding the state directory's StorageLock. Waits on the state device.
-DAGDA_EXPORT void open_state_layout(const std::filesystem::path& state, const SealingScheme& sealing);
+// holding the state directory's StorageLock. Waits on the state device. The
+// marker is written durably through `files`.
+DAGDA_EXPORT void open_state_layout(const std::filesystem::path& state, const SealingScheme& sealing, dannan::storage::FileSystem& files);
 
 }  // namespace dagda::store

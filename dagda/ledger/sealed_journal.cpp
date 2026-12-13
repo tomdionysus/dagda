@@ -105,12 +105,13 @@ int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset) { re
 int sync_journal_file(int fd) { return ::fsync(fd); }
 
 SealedJournal::SealedJournal(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, std::array<uint8_t, 8> aad, uint32_t max_frame,
-                             dannan::status::ScopedLogger logger, JournalRead read, JournalSync sync)
+                             dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files, JournalRead read, JournalSync sync)
     : _path(std::move(path)),
       _key(required(std::move(key))),
       _aad(aad),
       _max_frame(max_frame),
       _logger(std::move(logger)),
+      _files(files),
       _read(std::move(read)),
       _sync(std::move(sync)) {
   // A file read by offset and never replayed (the trie's nodes) appends
@@ -363,7 +364,7 @@ bool SealedJournal::holds_only_a_torn_frame(const std::filesystem::path& path, u
 }
 
 SealedJournal::Rekeyed SealedJournal::rekey(const std::filesystem::path& path, const domain::StorageKey& from, const domain::StorageKey& to,
-                                            std::array<uint8_t, 8> aad, uint32_t max_read_frame, const JournalRead& read) {
+                                            std::array<uint8_t, 8> aad, uint32_t max_read_frame, dannan::storage::FileSystem& files, const JournalRead& read) {
   Rekeyed out;
   std::error_code ec;
   const auto size = std::filesystem::file_size(path, ec);
@@ -402,7 +403,7 @@ SealedJournal::Rekeyed SealedJournal::rekey(const std::filesystem::path& path, c
   }
   ::close(fd);
   out.dropped_bytes = size - offset;
-  dannan::identity::durable_replace_file(path, rewritten);
+  dannan::identity::durable_replace_file(path, rewritten, files);
   return out;
 }
 
@@ -460,7 +461,7 @@ void SealedJournal::reset() {
   close_fd();
   _reset_due = true;
   try {
-    dannan::identity::durable_replace_file(_path, {});
+    dannan::identity::durable_replace_file(_path, {}, _files);
   } catch (const std::exception& error) {
     note_failed(error);
     throw;

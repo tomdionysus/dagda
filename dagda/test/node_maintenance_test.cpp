@@ -105,7 +105,8 @@ void refer_to_nothing(test::TestProvider& provider) {
 // With no provider registered the collector does nothing destructive, and
 // Status says so; repair still runs.
 TEST(NodeMaintenance, WithNoProviderTheCollectorRemovesNothingAndSaysSo) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -136,7 +137,8 @@ TEST(NodeMaintenance, TheDomainsGraceDecidesWhenAnUnreferencedObjectGoes) {
   test::TestProvider long_owner;
   refer_to_nothing(short_owner);
   refer_to_nothing(long_owner);
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions short_options;
   short_options.wall = &wall;
@@ -375,7 +377,8 @@ class AHeadDuringANodesSweep : public testing::TestWithParam<Arrives> {};
 TEST_P(AHeadDuringANodesSweep, KeepsWhatTheHeadNames) {
   test::TestProvider owner;
   refer_to_nothing(owner);
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   std::function<void()> at_data_gate;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -439,7 +442,8 @@ INSTANTIATE_TEST_SUITE_P(NodeMaintenance, AHeadDuringANodesSweep, testing::Value
 // one claimed by a commit still in flight stays; and an object this node never claimed stays,
 // whatever its age, since with no owner nothing says it is not an owner's.
 TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -500,7 +504,8 @@ TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
 // yet. This node's own head already covers the number the peer commits under, from before the
 // restore, so the claim looks like one whose commit came and went. It is not, and it stays.
 TEST(NodeMaintenance, ARestoredPeersClaimOutlivesTheWaitForItsHead) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -594,8 +599,8 @@ heads::Dot commit_piece(ClusterNode& node, const heads::SpaceId& space, const st
 // yet; or `author`, an id it had before. An upgraded store keeps it until it is opened
 // (Replica::leave_node_author). Written before the space's first commit, or with `reserved` the
 // highest number the author had given, so that no number it gives next is one a head already bears.
-void author_as_0_5_0(ClusterNode& node, const domain::StorageKey& key, const heads::SpaceId& space, const heads::Magic& magic,
-                     const std::optional<heads::NodeId>& author = std::nullopt, uint64_t reserved = 0) {
+void author_as_0_5_0(dannan::storage::FileSystem& files, ClusterNode& node, const domain::StorageKey& key, const heads::SpaceId& space,
+                     const heads::Magic& magic, const std::optional<heads::NodeId>& author = std::nullopt, uint64_t reserved = 0) {
   dannan::net::Writer plain;
   plain.fixed(author.value_or(node.id()).bytes);
   plain.u64(reserved);
@@ -604,7 +609,7 @@ void author_as_0_5_0(ClusterNode& node, const domain::StorageKey& key, const hea
   const auto aad = heads::replica_aad(domain::domain_v1, space)(magic);
   const auto sealed = heads::seal_file(key, magic, aad, plain.data());
   dannan::identity::durable_replace_file(heads::space_directory(node.state(), space) / "author.meta",
-                                         std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()));
+                                         std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()), files);
 }
 
 enum class Authors { own, shared };
@@ -615,7 +620,8 @@ enum class Owner { none, behind };
 // claimed is not the register space's to release, whoever wrote both, so after the collector's
 // passes and any grace the piece, its claim, and the tree's nodes with theirs are all still here.
 void what_a_tree_space_claimed_stays(Authors authors, Owner with) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -629,8 +635,8 @@ void what_a_tree_space_claimed_stays(Authors authors, Owner with) {
     const auto tree_magic = a.dagda_node().spaces()->find(tree)->spec().magics.author;
     const auto register_magic = a.dagda_node().spaces()->find(registers)->spec().magics.author;
     // Open, and nothing committed yet: the record is read at the first mutation.
-    author_as_0_5_0(a, key, tree, tree_magic);
-    author_as_0_5_0(a, key, registers, register_magic);
+    author_as_0_5_0(cluster.ports().files(), a, key, tree, tree_magic);
+    author_as_0_5_0(cluster.ports().files(), a, key, registers, register_magic);
   }
 
   const auto piece = orphan(a, 60);
@@ -726,7 +732,8 @@ class ACrashWhileSpacesLeaveTheNodesId : public testing::TestWithParam<Cut> {};
 // that open wrote stands, the old record is whole, and half a new one lies beside it. The next open
 // finishes the change. Every claim is there at that open, and the collector takes nothing named.
 TEST_P(ACrashWhileSpacesLeaveTheNodesId, LosesNoClaimAndNoObject) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -735,7 +742,8 @@ TEST_P(ACrashWhileSpacesLeaveTheNodesId, LosesNoClaimAndNoObject) {
   a.start();
   auto tree = open_tree(a, "test/own-state");
   auto registers = open_registers(a, "test/directory");
-  for (const auto& space : {tree, registers}) author_as_0_5_0(a, a.node_local_key(), space, a.dagda_node().spaces()->find(space)->spec().magics.author);
+  for (const auto& space : {tree, registers})
+    author_as_0_5_0(cluster.ports().files(), a, a.node_local_key(), space, a.dagda_node().spaces()->find(space)->spec().magics.author);
 
   const auto piece = orphan(a, 80);
   const auto held = orphan(a, 81);
@@ -943,9 +951,10 @@ ClusterNodeOptions stepped_options(const dannan::test::SteppedWall& wall, size_t
 }
 
 // Both spaces of `node` as 0.5.0 left them, under `author`: the node's own id, or one it had before.
-void both_author_as(ClusterNode& node, std::initializer_list<heads::SpaceId> spaces, const heads::NodeId& author, uint64_t reserved = 0) {
+void both_author_as(dannan::storage::FileSystem& files, ClusterNode& node, std::initializer_list<heads::SpaceId> spaces, const heads::NodeId& author,
+                    uint64_t reserved = 0) {
   for (const auto& space : spaces)
-    author_as_0_5_0(node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author, reserved);
+    author_as_0_5_0(files, node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author, reserved);
 }
 
 // What the node left behind does with the gone node's tree space: opens it only once the
@@ -959,7 +968,8 @@ class ANodeForgotten : public testing::TestWithParam<TreeHere> {};
 // was a node's. What the tree space claimed here under it is still not the register space's to
 // release.
 TEST_P(ANodeForgotten, KeepsWhatItsOtherSpaceClaimedHere) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto& a = cluster.add("a", stepped_options(wall, 2));
   auto& b = cluster.add("b", stepped_options(wall, 2));
@@ -972,7 +982,7 @@ TEST_P(ANodeForgotten, KeepsWhatItsOtherSpaceClaimedHere) {
     ASSERT_EQ(open_tree(b, "test/own-state"), tree);
   }
   ASSERT_EQ(open_registers(b, "test/directory"), registers);
-  both_author_as(a, {tree, registers}, a.id());
+  both_author_as(cluster.ports().files(), a, {tree, registers}, a.id());
 
   const auto piece = orphan(a, 90);
   ASSERT_EQ(orphan(b, 90), piece);
@@ -1019,7 +1029,8 @@ INSTANTIATE_TEST_SUITE_P(NodeMaintenance, ANodeForgotten, testing::Values(TreeHe
 // was away too. They raise its number past what its tree space claimed here: a number that moves
 // now does not make the author a space's own.
 TEST(NodeMaintenance, AForgottenNodesLastCommitsBroughtLateReleaseNothingItClaimedHere) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto& a = cluster.add("a", stepped_options(wall, 3));
   auto& b = cluster.add("b", stepped_options(wall, 3));
@@ -1030,7 +1041,7 @@ TEST(NodeMaintenance, AForgottenNodesLastCommitsBroughtLateReleaseNothingItClaim
   auto registers = open_registers(a, "test/directory");
   ASSERT_EQ(open_registers(b, "test/directory"), registers);
   ASSERT_EQ(open_registers(c, "test/directory"), registers);
-  both_author_as(a, {tree, registers}, a.id());
+  both_author_as(cluster.ports().files(), a, {tree, registers}, a.id());
 
   const auto piece = orphan(a, 92);
   ASSERT_EQ(orphan(b, 92), piece);
@@ -1072,7 +1083,8 @@ TEST(NodeMaintenance, AForgottenNodesLastCommitsBroughtLateReleaseNothingItClaim
 // It is this node that was away over thirty days: what it forgets at its start is a peer that is
 // well and comes back.
 TEST(NodeMaintenance, ANodeLongAwayReleasesNothingAPeerItForgotClaimedHere) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto& a = cluster.add("a", stepped_options(wall, 2));
   auto& b = cluster.add("b", stepped_options(wall, 2));
@@ -1081,7 +1093,7 @@ TEST(NodeMaintenance, ANodeLongAwayReleasesNothingAPeerItForgotClaimedHere) {
   auto tree = open_tree(a, "test/own-state");
   auto registers = open_registers(a, "test/directory");
   ASSERT_EQ(open_registers(b, "test/directory"), registers);
-  both_author_as(a, {tree, registers}, a.id());
+  both_author_as(cluster.ports().files(), a, {tree, registers}, a.id());
 
   const auto piece = orphan(a, 98);
   ASSERT_EQ(orphan(b, 98), piece);
@@ -1121,14 +1133,15 @@ TEST(NodeMaintenance, ANodeLongAwayReleasesNothingAPeerItForgotClaimedHere) {
 // under the id it had before: no node known has that id, and its registers name another node than
 // their author.
 TEST(NodeMaintenance, ANodeGivenANewIdReleasesNothingItClaimedUnderTheOldOne) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto& a = cluster.add("a", stepped_options(wall, 1));
   a.start();
   auto tree = open_tree(a, "test/own-state");
   auto registers = open_registers(a, "test/directory");
   const auto before = heads::NodeId::random();
-  both_author_as(a, {tree, registers}, before);
+  both_author_as(cluster.ports().files(), a, {tree, registers}, before);
 
   const auto made = claim_in_tree(a, tree, orphan(a, 99));
   ASSERT_EQ(made.dot.author, before);
@@ -1157,7 +1170,8 @@ TEST(NodeMaintenance, ANodeGivenANewIdReleasesNothingItClaimedUnderTheOldOne) {
 // one. A register it wrote under the old id still stands and names that id as a node's, so the
 // commits made since prove nothing.
 TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto& a = cluster.add("a", stepped_options(wall, 3));
   auto& b = cluster.add("b", stepped_options(wall, 3));
@@ -1170,7 +1184,7 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
   ASSERT_EQ(open_registers(b, "test/directory"), registers);
   ASSERT_EQ(open_registers(renamed, "test/directory"), registers);
   const auto old_id = a.id();
-  both_author_as(a, {tree, registers}, old_id);
+  both_author_as(cluster.ports().files(), a, {tree, registers}, old_id);
 
   const auto piece = orphan(a, 101);
   ASSERT_EQ(orphan(b, 101), piece);
@@ -1188,7 +1202,7 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
 
   // The record as the old id left it: its numbers reach the head's (with a lower one, the guard
   // rightly finds the files restored and takes another author).
-  both_author_as(renamed, {registers}, old_id, last.sequence);
+  both_author_as(cluster.ports().files(), renamed, {registers}, old_id, last.sequence);
   wall.advance(24h * 31);
   ASSERT_TRUE(forgotten_at(renamed, old_id));
   ASSERT_TRUE(forgotten_at(b, old_id)) << "never forgotten, so nothing is tested";
@@ -1208,7 +1222,8 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
 // What a live peer lets go of is still collected here: after a restart it takes one commit of the
 // peer's own, seen as the head, to know its author for a space's.
 TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto& a = cluster.add("a", stepped_options(wall, 2));
   auto& b = cluster.add("b", stepped_options(wall, 2));
@@ -1248,7 +1263,8 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
 // Two register spaces on one node, the second far past the first in number. What the first holds
 // stays, and so does the claim of a commit of its own still in flight, whoever wrote both.
 void what_each_register_space_claimed_stays(Authors authors) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -1259,7 +1275,7 @@ void what_each_register_space_claimed_stays(Authors authors) {
   auto two = open_registers(a, "test/two");
   if (authors == Authors::shared) {
     const auto key = a.node_local_key();
-    for (const auto& space : {one, two}) author_as_0_5_0(a, key, space, a.dagda_node().spaces()->find(space)->spec().magics.author);
+    for (const auto& space : {one, two}) author_as_0_5_0(cluster.ports().files(), a, key, space, a.dagda_node().spaces()->find(space)->spec().magics.author);
   }
   const auto held = orphan(a, 70);
   const auto in_flight = orphan(a, 71);
@@ -1338,7 +1354,8 @@ TEST(NodeMaintenance, TheRegisterSpacesWithholdEveryNodeEverKnown) {
 // that 0.5.0 still runs on: the owner has not seen it, so its clock does not release it. What the
 // owner alone claimed, under an id that is no node's, goes as ever.
 TEST(NodeMaintenance, AnOwnersClockReleasesNothingClaimedUnderANodesIdBesideARegisterSpace) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -1382,7 +1399,8 @@ TEST(NodeMaintenance, AnOwnersClockReleasesNothingClaimedUnderANodesIdBesideAReg
 // 0.5.0 took them, its store opened again. Nothing it names goes, nor anything claimed past what
 // its head has seen, in either class; what it let go of is collected as before.
 TEST(NodeMaintenance, WithHeadsOffNothingItsOwnerClaimedUnderTheNodesIdIsLost) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;
@@ -1444,7 +1462,8 @@ TEST(NodeMaintenance, WithHeadsOffNothingItsOwnerClaimedUnderTheNodesIdIsLost) {
 // orphan goes as it always has, and the nodes of the register space's tree stay, with their
 // claims.
 TEST(NodeMaintenance, AnOwnerAndTheRegisterSpacesAreBothKept) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.wall = &wall;

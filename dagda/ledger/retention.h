@@ -113,9 +113,10 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   // Throws std::runtime_error for a state with an unmoved older checkpoint,
   // or if the tries cannot be opened; SealedJournal::Refused, changing
   // nothing, for a log frame that opens but this version cannot read (a newer
-  // writer's operation or bound). Waits on the state device.
+  // writer's operation or bound). Waits on the state device. `files` makes its
+  // journals and markers durable; its owner keeps it alive.
   RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
-                 size_t cache_bytes = 8ULL * 1024 * 1024, JournalRead read = read_journal_file);
+                 dannan::storage::FileSystem& files, size_t cache_bytes = 8ULL * 1024 * 1024, JournalRead read = read_journal_file);
 
   void retain(RetentionClass, const ObjectId&, const RetentionDot&) override;
   void retain_batch(RetentionClass, const std::vector<ObjectId>&, const RetentionDot&) override;
@@ -158,6 +159,7 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   const std::filesystem::path _root;
   const std::shared_ptr<const domain::StorageKey> _key;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   // Held across the log's fsync, a lookup's node read and a checkpoint's
   // writes.
   mutable dannan::contract::IoMutex _mutex;

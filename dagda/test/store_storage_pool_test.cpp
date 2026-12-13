@@ -736,7 +736,7 @@ TEST(StoreStoragePool, AClaimedCopyIsUntouchable) {
   std::map<ObjectId, int> asked;
   const StoragePool::ClaimCheck claim = [&](const ObjectId& id) { return id == claimed || (id == late && ++asked[id] > 2); };
   ledger::UnreferencedSince sightings(bed.dir.path() / "state" / "retention" / "unreferenced-data.bin", bed.node_local,
-                                      dannan::status::ScopedLogger(bed.sink, "sightings"));
+                                      dannan::status::ScopedLogger(bed.sink, "sightings"), bed.ports.files());
   const std::vector<ObjectId> none;
   const auto sweep = [&](uint64_t now) {
     StoragePool::MaintenanceResult total;
@@ -784,7 +784,7 @@ TEST(StoreStoragePool, TheSliceThatCompletesASweepReportsEveryDeferralInItsPass)
     std::filesystem::last_write_time(object_path(disk, object_id(bytes)), std::filesystem::file_time_type::clock::now() - 48h);
   }
   ledger::UnreferencedSince sightings(bed.dir.path() / "state" / "retention" / "unreferenced-data.bin", bed.node_local,
-                                      dannan::status::ScopedLogger(bed.sink, "sightings"));
+                                      dannan::status::ScopedLogger(bed.sink, "sightings"), bed.ports.files());
   const std::vector<ObjectId> none;
   const uint64_t day0 = 1'000'000'000'000;
   const auto pass = [&](uint64_t now, size_t& deferred_slices) {

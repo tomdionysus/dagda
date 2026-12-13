@@ -126,7 +126,8 @@ class DAGDA_EXPORT Spaces {
     std::shared_ptr<const domain::StorageKey> local_key;                   ///< The node-local key, sealing a node-local space.
     domain::DomainId domain{};                                             ///< The domain every space's id is made in.
     std::filesystem::path state;                                           ///< The node's state directory.
-    const dannan::contract::WallClock* wall = nullptr;                     ///< Dates a set-aside head.
+    const dannan::contract::WallClock* wall = nullptr;                     ///< Dates a set-aside head. Required.
+    dannan::storage::FileSystem* files = nullptr;                          ///< Makes every space's files durable. Required.
     ExchangeOptions exchange;                                              ///< What each space's exchange runs under.
     std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};  ///< A set-aside head's wait, the domain's.
     const dannan::contract::TimeSource* time = nullptr;                    ///< What repair's turns are timed by; none: the node's.

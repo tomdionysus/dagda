@@ -24,6 +24,7 @@
 #include "dannan/contract/thread_safety.h"
 #include "dannan/sched/work.h"
 #include "dannan/status/log.h"
+#include "dannan/storage/file_system.h"
 
 namespace dagda::heads {
 
@@ -57,7 +58,9 @@ class DAGDA_EXPORT NodePack {
   // file, and std::invalid_argument for no key. Every frame carries the content address
   // of `aad` (the space's binding) ahead of its node, inside the seal: a pack moved to
   // another space does not open there.
-  NodePack(std::filesystem::path directory, std::shared_ptr<const domain::StorageKey> key, Bytes aad, dannan::status::ScopedLogger logger);
+  // `files` makes the pack's writes and renames durable; its owner keeps it alive.
+  NodePack(std::filesystem::path directory, std::shared_ptr<const domain::StorageKey> key, Bytes aad, dannan::status::ScopedLogger logger,
+           dannan::storage::FileSystem& files);
   NodePack(const NodePack&) = delete;
   NodePack& operator=(const NodePack&) = delete;
 
@@ -89,6 +92,7 @@ class DAGDA_EXPORT NodePack {
   const std::shared_ptr<const domain::StorageKey> _key;
   const ObjectId _binding;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
 
   mutable dannan::contract::Mutex _mutex;
   std::unique_ptr<ledger::SealedJournal> _journal DANNAN_GUARDED_BY(_mutex);
@@ -104,8 +108,9 @@ class DAGDA_EXPORT NodePack {
 // question for the maintainer). Thread-safe; raise() waits on the state device.
 class DAGDA_EXPORT NodeLocalGenerations {
  public:
-  // Throws std::runtime_error for a file that will not open under `key`.
-  NodeLocalGenerations(std::filesystem::path file, std::shared_ptr<const domain::StorageKey> key, Bytes aad);
+  /// Throws std::runtime_error for a file that will not open under `key`. `files` makes each raise
+  /// durable; its owner keeps it alive.
+  NodeLocalGenerations(std::filesystem::path file, std::shared_ptr<const domain::StorageKey> key, Bytes aad, dannan::storage::FileSystem& files);
   static std::filesystem::path file(const std::filesystem::path& state) { return state / "heads" / "node-local.generations"; }
 
   // Zero for a space never recorded.
@@ -117,6 +122,7 @@ class DAGDA_EXPORT NodeLocalGenerations {
   const std::filesystem::path _file;
   const std::shared_ptr<const domain::StorageKey> _key;
   const Bytes _aad;
+  dannan::storage::FileSystem& _files;
   mutable dannan::contract::Mutex _mutex;
   std::map<Hash256, uint64_t> _generations DANNAN_GUARDED_BY(_mutex);
 };

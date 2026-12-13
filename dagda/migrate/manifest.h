@@ -23,6 +23,7 @@
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/key_custody.h"
 #include "dannan/identity/node_id.h"
+#include "dannan/storage/file_system.h"
 
 // What says whether a node's data survived the migration. The disks are
 // migrated in place with no second copy to hold them against, so a read-only
@@ -100,6 +101,9 @@ DAGDA_EXPORT std::shared_ptr<MetadataManifestReader> metadata_manifest_reader(st
 // ---- The pass ---------------------------------------------------------------
 
 struct DAGDA_EXPORT ManifestOptions {
+  /// Required: the manifest is made durable through it, and it outlives the pass. A pass
+  /// without one is refused with std::invalid_argument.
+  dannan::storage::FileSystem* files = nullptr;
   // As migrate_state takes them, and they must be spelled the same in both
   // passes: a store is known by its path.
   std::vector<std::filesystem::path> backends{};

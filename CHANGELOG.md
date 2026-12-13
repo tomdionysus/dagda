@@ -31,6 +31,14 @@ Changed:
   custody; `StorageKey::derive_node_local(custody, kdf_v1)` makes it, through the suite's `kdf_v1`. An operator
   runs `dannan-custody upgrade` before `dagda-migrate` on a node whose custody is still v1
   (`DomainStorageKey.TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge`).
+- **Every clock, file system and store device is the root's (Dannan 0.15's ports).** Nothing in the library makes a
+  clock or names the POSIX file system; the program's root makes them once and hands them on, and they outlive what
+  they are handed to. **`NodeOptions::wall`, `files` and `store_files` are required** (null until set, and a node
+  given none refuses to open, naming it); so are `LocalStore::Services::store_files`, `ReplicaOptions::files`, `MigrationOptions::files` and
+  `ManifestOptions::files`.
+  `heads::RegisterMap` takes the wall clock and the steady time source it stamps by. `store::posix_local_store_files()`
+  is gone: the root holds a `store::PosixLocalStoreFiles`. A node's steady time is its Dannan context's, so a test that
+  steps a node's clock steps its network too (its dials' retries included).
 - **The ABI is kept across a minor's patches, and only the public interface is exported.** The library is built
   with `-fvisibility=hidden -fvisibility-inlines-hidden`; the classes and free functions of the installed headers
   carry `DAGDA_EXPORT` (`dagda/export.h`), which the installed fixtures use too. The SONAME is major.minor

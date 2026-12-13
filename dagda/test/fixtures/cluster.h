@@ -53,6 +53,7 @@
 #include "dagda/store/storage_server.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/identity/argon2.h"
@@ -335,8 +336,8 @@ class Cluster {
   explicit Cluster(std::chrono::milliseconds dead_after = std::chrono::milliseconds(1500))
       : _temp(std::in_place),
         _root(_temp->path()),
-        _key(written_key(_root)),
-        _ca(dannan::identity::CertificateAuthority::create("dagda test cluster", dannan::contract::system_wall_clock().unix_ms() - 60000)),
+        _key(written_key(_ports.files(), _root)),
+        _ca(dannan::identity::CertificateAuthority::create("dagda test cluster", _ports.wall().unix_ms() - 60000)),
         _dead_after(dead_after) {}
   // Over `kept`, made if missing and never removed: what one process wrote, another
   // opens again (the harness's recovery workload). The cluster key and the storage key
@@ -344,7 +345,7 @@ class Cluster {
   // is kept there too (`ca.key`, `ca.pem`), so a process given a copy of those two files,
   // on this machine or another, runs nodes of the same cluster.
   Cluster(std::filesystem::path kept, std::chrono::milliseconds dead_after)
-      : _root(std::move(kept)), _key(written_key(_root)), _ca(kept_ca(_root)), _dead_after(dead_after) {}
+      : _root(std::move(kept)), _key(written_key(_ports.files(), _root)), _ca(kept_ca(_ports.wall(), _root)), _dead_after(dead_after) {}
   ~Cluster() {
     // Every node stops before the io context it runs on.
     for (auto& node : _nodes) node->stop();
@@ -362,7 +363,9 @@ class Cluster {
   }
   std::vector<std::unique_ptr<ClusterNode>>& nodes() { return _nodes; }
   // The crypto ports every node of the cluster is given, from the tests' root.
-  CryptoRoot& crypto() { return _crypto; }
+  CryptoRoot& crypto() { return _ports.crypto; }
+  // The tests' root every node of the cluster is built from: its clocks, files and sink.
+  TestPorts& ports() { return _ports; }
   ClusterNode& operator[](size_t i) { return *_nodes.at(i); }
 
   // Every running node sees every running node active, each hosting node
@@ -445,14 +448,14 @@ class Cluster {
 
  private:
   // The cluster key file under `root`, written as an operator would, then loaded as the root does.
-  static dannan::identity::ClusterKey written_key(const std::filesystem::path& root) {
+  static dannan::identity::ClusterKey written_key(dannan::storage::FileSystem& files, const std::filesystem::path& root) {
     std::filesystem::create_directories(root);
     std::ofstream(root / "cluster.key") << "dagda cluster test";
-    return load_cluster_key(root / "cluster.key");
+    return load_cluster_key(files, root / "cluster.key");
   }
 
   // The CA under `root`: read if both its files are there, else made and written.
-  static dannan::identity::CertificateAuthority kept_ca(const std::filesystem::path& root) {
+  static dannan::identity::CertificateAuthority kept_ca(const dannan::contract::WallClock& wall, const std::filesystem::path& root) {
     std::filesystem::create_directories(root);
     const auto key_path = root / "ca.key";
     const auto certificate_path = root / "ca.pem";
@@ -463,21 +466,22 @@ class Cluster {
       const std::string pem((std::istreambuf_iterator<char>(certificate_in)), std::istreambuf_iterator<char>());
       return dannan::identity::CertificateAuthority(dannan::identity::SigningKey::from_pkcs8(key), dannan::identity::Certificate::from_pem(pem));
     }
-    auto ca = dannan::identity::CertificateAuthority::create("dagda test cluster", dannan::contract::system_wall_clock().unix_ms() - 60000);
+    auto ca = dannan::identity::CertificateAuthority::create("dagda test cluster", wall.unix_ms() - 60000);
     const auto key = ca.key().to_pkcs8();
     std::ofstream(key_path, std::ios::binary).write(reinterpret_cast<const char*>(key.reveal().data()), static_cast<std::streamsize>(key.size()));
     std::ofstream(certificate_path, std::ios::binary) << ca.certificate().pem();
     return ca;
   }
 
+  // The tests' root, first: the keys and the CA are made from it, and it outlives the io
+  // and the nodes.
+  TestPorts _ports;
   // The temporary directory, when the cluster made one; `_root` either way.
   std::optional<dannan::test::TempDir> _temp;
   std::filesystem::path _root;
   dannan::identity::ClusterKey _key;
   dannan::identity::CertificateAuthority _ca;
   const std::chrono::milliseconds _dead_after;
-  // Before the io and the nodes, so it outlives both.
-  CryptoRoot _crypto;
   ClusterIo _io;
   std::vector<std::unique_ptr<ClusterNode>> _nodes;
 };
@@ -529,7 +533,9 @@ inline dagda::NodeOptions ClusterNode::node_options() {
   out.repair = _options.repair;
   out.maintenance = _options.maintenance;
   out.garbage_grace = _options.garbage_grace;
-  if (_options.wall) out.wall = _options.wall;
+  out.wall = _options.wall ? _options.wall : &_cluster.ports().wall();
+  out.files = &_cluster.ports().files();
+  out.store_files = &_cluster.ports().store_files();
   out.status_interval = _options.status_interval;
   out.trace = _options.trace;
   out.startup_stage = _options.startup_stage;
@@ -589,25 +595,23 @@ inline void ClusterNode::open() {
   config.telemetry_interval = _options.telemetry_interval;
   config.connect_timeout = std::chrono::milliseconds(1000);
   config.version = "dagda-test";
-  config.log = _sink;
-  if (_options.network_wall) config.wall = _options.network_wall;
-  if (_options.time) {
-    _coarse = std::make_unique<CoarseTime>(*_options.time, std::chrono::milliseconds(250));
-    config.time = _coarse.get();
-  }
+  // The root's ports, with the node's own sink and any clock the case steps.
+  if (_options.time) _coarse = std::make_unique<CoarseTime>(*_options.time, std::chrono::milliseconds(250));
+  const auto ports = _cluster.ports().ports({.time = _coarse.get(), .wall = _options.network_wall, .log = _sink.get()});
   // Custody made once, the certificate issued over its key for this start.
   if (_options.custody) {
     const auto source = Cluster::custody_source();
     const auto& suite = _cluster.crypto().dannan();
-    if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source, suite);
-    const auto id = dannan::identity::load_or_create_node_id(config.state_path);
-    const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source, suite).public_key();
+    if (!dannan::identity::KeyCustody::exists(ports.files, config.state_path))
+      (void)dannan::identity::KeyCustody::create(ports.files, config.state_path, source, suite);
+    const auto id = dannan::identity::load_or_create_node_id(config.state_path, ports.files, _cluster.crypto().entropy);
+    const auto public_key = dannan::identity::KeyCustody::open(ports.files, config.state_path, source, suite).public_key();
     config.custody = source;
     config.ca_certificate = _cluster.ca().certificate();
-    config.certificate = _cluster.ca().issue(id, public_key, static_cast<uint64_t>(id.bytes[0]) + 1, config.wall->unix_ms() - 1000);
+    config.certificate = _cluster.ca().issue(id, public_key, static_cast<uint64_t>(id.bytes[0]) + 1, ports.wall.unix_ms() - 1000);
     config.use_cluster_key = true;
   }
-  _node = std::make_unique<dannan::Node>(_cluster.io().context, _cluster.crypto().dannan(), config);
+  _node = std::make_unique<dannan::Node>(_cluster.io().context, ports, config);
   _id = _node->context().identity().id();
   try {
     if (_options.open_later)

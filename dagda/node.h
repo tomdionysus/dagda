@@ -333,8 +333,14 @@ struct DAGDA_EXPORT NodeOptions {
   /// How often the node's figures are published to Dannan's Status surface.
   std::chrono::milliseconds status_interval{10000};
   /// The clock dates on disk are written by; the steady clock is the node's,
-  /// from context.time().source(). It outlives the node.
-  const dannan::contract::WallClock* wall = &dannan::contract::system_wall_clock();
+  /// from context.time().source(). Required: it outlives the node.
+  const dannan::contract::WallClock* wall = nullptr;
+  /// The file system every durable write and directory sync of the node goes through. Required:
+  /// it outlives the node.
+  dannan::storage::FileSystem* files = nullptr;
+  /// The store's pack and object files are read and written through it: a store::PosixLocalStoreFiles
+  /// the composition root makes, in a running node. Required: it outlives the node.
+  store::LocalStoreFiles* store_files = nullptr;
   /// How a file is asked for its inode and birth time, by which a node opened on a state put back
   /// from a backup knows it. Nothing: it cannot tell.
   heads::FileIdentityReader file_identity = heads::host_file_identity;

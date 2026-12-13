@@ -34,6 +34,7 @@
 #include "dagda/store/local_store_files.h"
 #include "dagda/store/storage_pool.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/status/observation.h"
 #include "dannan/supervise/startup.h"
@@ -100,54 +101,71 @@ inline std::optional<int> exit_code(pid_t child, std::chrono::milliseconds bound
   return std::nullopt;
 }
 
-// What a store runs on in a test: a directory, the node's services, a
-// logger that keeps what it is told, stepped time and a stepped wall clock.
-// The wall starts at the real date unless told otherwise, so it agrees with
-// the modification time a new file gets. The key is domain v1's from 1a's
-// known-answer cluster key; the node-local key, which every ledger is
-// sealed under, is a fixed stand-in for what custody would derive.
+// What a store runs on in a test: the test root's ports, a directory, the
+// node's services, a logger that keeps what it is told, stepped time and a
+// stepped wall clock. The wall starts at the real date unless told otherwise,
+// so it agrees with the modification time a new file gets. The key is domain
+// v1's from 1a's known-answer cluster key; the node-local key, which every
+// ledger is sealed under, is a fixed stand-in for what custody would derive.
 struct StoreBed {
-  explicit StoreBed(uint64_t wall_start_ms = dannan::contract::system_wall_clock().unix_ms()) : wall(wall_start_ms) {}
+  StoreBed() : wall(ports.wall().unix_ms()) {}
+  explicit StoreBed(uint64_t wall_start_ms) : wall(wall_start_ms) {}
 
+  TestPorts ports;
   dannan::test::TempDir dir;
-  dannan::supervise::SupervisedThreads threads;
+  std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
+  dannan::supervise::SupervisedThreads threads{&ports.wall(), &ports.steady(), sink};
   dannan::status::Observations observations;
   dannan::supervise::StartupProgress progress;
-  std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
   dannan::test::SteppedTime time;
   dannan::test::SteppedWall wall;
+  store::LocalStoreFiles& local_files = ports.store_files();
   std::shared_ptr<const domain::StorageKey> key = known_answer_key();
   std::shared_ptr<const domain::StorageKey> node_local = key_of(0x4e);
 
   // A store that makes its own domain gets the steady clock for its window:
   // a test that awaits a batch hands in a domain on `time` instead.
   store::LocalStore::Services services() {
-    return {threads, observations, progress, dannan::status::ScopedLogger(sink, "store"), dannan::contract::steady_time_source(), wall};
+    return {threads, observations, progress, dannan::status::ScopedLogger(sink, "store"), ports.steady(), wall, ports.files(), local_files};
   }
   std::shared_ptr<store::DurabilityDomain> domain(const std::filesystem::path& root, std::chrono::milliseconds window) {
     std::filesystem::create_directories(root);
     return std::make_shared<store::DurabilityDomain>(1, root, store::DurabilityDomain::Services{threads, observations, time}, window);
   }
+  // A store on the bed's POSIX device (`local_files`) unless given another.
   std::unique_ptr<store::LocalStore> open(const std::filesystem::path& root, store::LocalStoreOptions options,
                                           store::LocalStoreMode mode = store::LocalStoreMode::authoritative,
-                                          std::shared_ptr<store::DurabilityDomain> domain = {},
-                                          store::LocalStoreFiles& files = store::posix_local_store_files()) {
+                                          std::shared_ptr<store::DurabilityDomain> domain = {}) {
+    return open(root, std::move(options), mode, std::move(domain), local_files);
+  }
+  std::unique_ptr<store::LocalStore> open(const std::filesystem::path& root, store::LocalStoreOptions options, store::LocalStoreMode mode,
+                                          std::shared_ptr<store::DurabilityDomain> domain, store::LocalStoreFiles& files) {
     // A store keeping a ledger seals it under the node's key.
     if (!options.ledger_dir.empty() && !options.ledger_key) options.ledger_key = node_local;
-    return std::make_unique<store::LocalStore>(root, options, key, services(), mode, std::move(domain), files);
+    auto with = services();
+    return std::make_unique<store::LocalStore>(root, options, key,
+                                               store::LocalStore::Services{with.threads, with.observations, with.progress, std::move(with.logger), with.time,
+                                                                           with.wall, with.file_system, files, with.buffers},
+                                               mode, std::move(domain));
   }
 
-  // A pool's services: its domains' windows on `time` (the steady clock
-  // unless a test steps them).
-  store::LocalStore::Services pool_services(const dannan::contract::TimeSource& on = dannan::contract::steady_time_source()) {
-    return {threads, observations, progress, dannan::status::ScopedLogger(sink, "pool"), on, wall};
+  // A pool's services: its domains' windows on the steady clock.
+  store::LocalStore::Services pool_services() { return pool_services(ports.steady()); }
+  // A pool's services: its domains' windows on `on` (a test that steps them).
+  store::LocalStore::Services pool_services(const dannan::contract::TimeSource& on) {
+    return {threads, observations, progress, dannan::status::ScopedLogger(sink, "pool"), on, wall, ports.files(), local_files};
   }
   // A pool of loose objects only, as Macha's StoragePool constructor makes by
-  // default; its own node and process epoch unless given.
+  // default; its own node and process epoch unless given; its domains on the
+  // steady clock.
   std::unique_ptr<store::StoragePool> pool(const std::filesystem::path& state, std::vector<store::StorageBackendOptions> backends,
                                            std::chrono::milliseconds window = std::chrono::milliseconds(500),
-                                           dannan::identity::NodeId node = dannan::identity::NodeId::random(),
-                                           const dannan::contract::TimeSource& on = dannan::contract::steady_time_source()) {
+                                           dannan::identity::NodeId node = dannan::identity::NodeId::random()) {
+    return pool(state, std::move(backends), window, node, ports.steady());
+  }
+  // The same, its domains' windows on `on`.
+  std::unique_ptr<store::StoragePool> pool(const std::filesystem::path& state, std::vector<store::StorageBackendOptions> backends,
+                                           std::chrono::milliseconds window, dannan::identity::NodeId node, const dannan::contract::TimeSource& on) {
     store::StoragePoolOptions options;
     options.backends = std::move(backends);
     options.durability_batch_window = window;

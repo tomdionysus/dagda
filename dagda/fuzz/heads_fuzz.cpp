@@ -27,6 +27,7 @@
 #include "dagda/heads/sealed_file.h"
 #include "dagda/heads/tree.h"
 #include "dannan/fuzz/fuzz.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda::fuzz {
 namespace {
@@ -123,7 +124,9 @@ Bytes register_delta(const heads::HeadClock& clock, const std::optional<std::vec
 // A map with default options, a tree of every register shape deep enough for a branch,
 // and a head naming it: what a delta applies to and what a fetched node is read against.
 struct RegisterFixture {
-  heads::RegisterMap map{heads::RegisterOptions{}};
+  dannan::test::SteppedWall wall;
+  dannan::test::SteppedTime time;
+  heads::RegisterMap map{heads::RegisterOptions{}, wall, time};
   heads::MemoryTreeNodeStore nodes;
   store::ObjectId root{};
   heads::State parent;

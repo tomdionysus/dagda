@@ -180,7 +180,8 @@ TEST(StoreRemove, AClaimTheCallersClockHasNotSeenKeepsThatNodesCopyAndIsNamed) {
 // and, after b's grace on b's own clock, the copy goes.
 TEST(StoreRemove, TheCollectorFreesWhatTheDeleteLeftOnceItsClaimsGo) {
   test::TestProvider provider;
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   auto a_options = options(2);
   auto b_options = options(2);

@@ -195,7 +195,7 @@ void recovery_open(const std::filesystem::path& kept, const harness::Report& rep
   harness::Reopened out;
   const auto before = harness::process_figures();
   const auto read_before = harness::io_field("read_bytes");
-  const auto wall_started = dannan::contract::system_wall_clock().unix_ms();
+  const auto wall_started = cluster.ports().wall().unix_ms();
   const auto started = harness::Clock::now();
   std::atomic<bool> stop{false};
   std::thread watch([&] {

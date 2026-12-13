@@ -1555,7 +1555,7 @@ void Pass::run(const std::filesystem::path& manifest) {
   if (_temporaries) say("temporaries not compared: " + std::to_string(_temporaries));
   std::filesystem::rename(partial, manifest);
   // Best effort, as before: the manifest is whole either way, and a run that finds it gone writes it again.
-  (void)dannan::storage::posix_file_system().sync_directory(where.parent_path());
+  (void)_options.files->sync_directory(where.parent_path());
   _summary.manifest_bytes = std::filesystem::file_size(manifest);
 }
 
@@ -1582,6 +1582,7 @@ std::string ManifestSummary::summary() const {
 
 ManifestSummary write_manifest(const std::filesystem::path& manifest, const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> domain_key,
                                std::shared_ptr<const domain::StorageKey> node_local, const ManifestOptions& options) {
+  if (!options.files) throw std::invalid_argument("write_manifest needs ManifestOptions::files");
   ManifestSummary summary;
   Pass pass(state, std::move(domain_key), std::move(node_local), options, summary);
   pass.run(manifest);

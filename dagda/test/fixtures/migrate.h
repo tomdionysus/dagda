@@ -135,10 +135,12 @@ inline dannan::identity::KeySource custody_source() {
       dannan::identity::Argon2Costs{1024, 1, 1});
 }
 
-// Writes a cluster key file and gives domain v1's storage key from it, as a root makes it.
-inline std::shared_ptr<const domain::StorageKey> cluster_key_from(const std::filesystem::path& file, std::string_view contents = cluster_key_text) {
+// Writes a cluster key file and gives domain v1's storage key from it, read through `files`, as a
+// root makes it.
+inline std::shared_ptr<const domain::StorageKey> cluster_key_from(dannan::storage::FileSystem& files, const std::filesystem::path& file,
+                                                                  std::string_view contents = cluster_key_text) {
   std::ofstream(file, std::ios::binary) << contents;
-  return shared_storage_key_v1(file);
+  return shared_storage_key_v1(files, file);
 }
 
 // A v18 state built from the known answers and more: a backend with loose
@@ -155,10 +157,12 @@ struct V18State {
         backend(root / "data"),
         control(state / "metadata-objects"),
         cache(root / "cache"),
-        cluster_key_file(root / "cluster.key") {
+        cluster_key_file(root / "cluster.key"),
+        ports(bed.ports),
+        crypto(bed.ports.crypto) {
     std::filesystem::create_directories(root);
-    (void)cluster_key_from(cluster_key_file);
-    (void)dannan::identity::KeyCustody::create(node_state, custody_source(), crypto.dannan());
+    (void)cluster_key_from(ports.files(), cluster_key_file);
+    (void)dannan::identity::KeyCustody::create(ports.files(), node_state, custody_source(), crypto.dannan());
     // The id the disks carry, in Dannan's file, as the operator arranges it.
     std::ofstream(node_state / "node-id") << dannan::identity::to_string(node) << "\n";
     const auto& key = *bed.key;
@@ -196,7 +200,7 @@ struct V18State {
     std::vector<ObjectId> held;
     for (const auto& [id, data] : loose) held.push_back(id);
     for (const auto& [id, data] : packed) held.push_back(id);
-    seed_ledger(state / "ledger" / ("data-" + dannan::identity::to_string(token)), bed.key, held);
+    seed_ledger(ports.files(), state / "ledger" / ("data-" + dannan::identity::to_string(token)), bed.key, held);
 
     // The control store, two loose objects, its ledger seeded.
     std::vector<ObjectId> control_held;
@@ -206,7 +210,7 @@ struct V18State {
       control_objects.emplace_back(object_id(data), data);
       control_held.push_back(object_id(data));
     }
-    seed_ledger(state / "ledger" / "control", bed.key, control_held);
+    seed_ledger(ports.files(), state / "ledger" / "control", bed.key, control_held);
     {
       const auto data = pattern(2000, 30);
       legacy::write_loose_v18(cache, key, object_id(data), data);
@@ -215,7 +219,7 @@ struct V18State {
 
     // Claims: two checkpointed into the tries, one left in the journal.
     {
-      ledger::RetentionStore claims(state, bed.key, quiet_logger());
+      ledger::RetentionStore claims(state, bed.key, quiet_logger(), ports.files());
       claims.retain(contract::RetentionClass::data, loose[1].first, {origin, 1});
       claims.retain(contract::RetentionClass::control, control_objects[0].first, {origin, 2});
       EXPECT_TRUE(claims.compact_if_needed(0));
@@ -223,16 +227,17 @@ struct V18State {
     }
     // Reference counts at a root.
     {
-      ledger::ReferenceCounts counts(state / "ledger" / "referenced", bed.key, 1 << 20, quiet_logger());
+      ledger::ReferenceCounts counts(state / "ledger" / "referenced", bed.key, 1 << 20, quiet_logger(), ports.files());
       references_root = control_objects[0].first;
       counts.reset(references_root, {loose[1].first, loose[1].first, packed[1].first}, {control_objects[1].first}, {7, 3});
     }
   }
 
-  static void seed_ledger(const std::filesystem::path& dir, std::shared_ptr<const domain::StorageKey> key, std::vector<ObjectId> ids) {
+  static void seed_ledger(dannan::storage::FileSystem& files, const std::filesystem::path& dir, std::shared_ptr<const domain::StorageKey> key,
+                          std::vector<ObjectId> ids) {
     ledger::ObjectTrie::Options options;
     options.cache_bytes = 1 << 20;
-    ledger::HeldLedger ledger(dir, std::move(key), options, quiet_logger());
+    ledger::HeldLedger ledger(dir, std::move(key), options, quiet_logger(), files);
     // The known-answer object is both loose and packed: held once.
     std::sort(ids.begin(), ids.end());
     ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -240,14 +245,16 @@ struct V18State {
   }
 
   // Domain v1's storage key from the cluster key file as it is now.
-  std::shared_ptr<const domain::StorageKey> file_key() const { return shared_storage_key_v1(cluster_key_file); }
-  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source(), crypto.dannan()); }
+  std::shared_ptr<const domain::StorageKey> file_key() const { return shared_storage_key_v1(ports.files(), cluster_key_file); }
+  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(ports.files(), node_state, custody_source(), crypto.dannan()); }
   // The node-local key as dagda-migrate's root makes it: the bridge, through the Suite's kdf_v1.
   std::shared_ptr<const domain::StorageKey> node_local() const {
     return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), crypto.dannan().kdf_v1));
   }
+  // Through the bed's file system unless the options name another.
   MigrationReport migrate(MigrationOptions options = {}) const {
     options.cache = cache;
+    if (!options.files) options.files = &ports.files();
     return migrate::migrate_state(state, {backend}, file_key(), node_local(), options);
   }
   // Every file under the node, digested.
@@ -270,8 +277,10 @@ struct V18State {
   std::vector<std::pair<ObjectId, Bytes>> packed;
   std::vector<std::pair<ObjectId, Bytes>> control_objects;
   std::vector<std::pair<ObjectId, Bytes>> cache_objects;
-  // The suite custody is made and opened under, as dagda-migrate's root holds it.
-  CryptoRoot crypto;
+  // The bed's root: the files everything here is written through, and the suite custody is made
+  // and opened under, as dagda-migrate's root holds it.
+  TestPorts& ports;
+  CryptoRoot& crypto;
 };
 
 // What a migrated state must read back as, through the v19 store: every
@@ -283,7 +292,7 @@ inline void expect_v19_opens(StoreBed& bed, const V18State& v18) {
   EXPECT_EQ(read_text(v18.backend / ".macha.backend"), migrated_marker);
   EXPECT_EQ(read_text(store::backend_identity_path(v18.state, v18.backend)), migrated_marker);
   EXPECT_EQ(hex(legacy::read_file(loose_path(v18.backend / "objects", v18.known))), loose_v19_hex);
-  store::open_state_layout(v18.state, v1);
+  store::open_state_layout(v18.state, v1, bed.ports.files());
   {
     store::StoragePoolOptions options;
     options.backends = {{v18.backend, 64 * mib, 0}};
@@ -320,7 +329,7 @@ inline void expect_v19_opens(StoreBed& bed, const V18State& v18) {
     for (const auto& [id, data] : v18.cache_objects) EXPECT_EQ(cache.get(id), std::optional<Bytes>(data));
   }
   {
-    ledger::RetentionStore claims(v18.state, node_local, quiet_logger());
+    ledger::RetentionStore claims(v18.state, node_local, quiet_logger(), bed.ports.files());
     EXPECT_EQ(claims.claims(contract::RetentionClass::data, v18.loose[1].first).adds, (std::map<NodeId, uint64_t>{{v18.origin, 1}}));
     EXPECT_EQ(claims.claims(contract::RetentionClass::control, v18.control_objects[0].first).adds, (std::map<NodeId, uint64_t>{{v18.origin, 2}}));
     EXPECT_EQ(claims.claims(contract::RetentionClass::data, v18.packed[1].first).adds, (std::map<NodeId, uint64_t>{{v18.origin, 3}}));
@@ -328,7 +337,7 @@ inline void expect_v19_opens(StoreBed& bed, const V18State& v18) {
     EXPECT_EQ(claims.claim_objects(contract::RetentionClass::control), 1u);
   }
   {
-    ledger::ReferenceCounts counts(v18.state / "ledger" / "referenced", node_local, 1 << 20, quiet_logger());
+    ledger::ReferenceCounts counts(v18.state / "ledger" / "referenced", node_local, 1 << 20, quiet_logger(), bed.ports.files());
     EXPECT_EQ(counts.root(), std::optional<ObjectId>(v18.references_root));
     EXPECT_EQ(counts.totals().entries, 7u);
     EXPECT_EQ(counts.totals().extent_count, 3u);

@@ -198,10 +198,12 @@ int main(int argc, char** argv) {
     if (arguments.options.contains("compare-before") || arguments.options.contains("compare-after")) return compare(arguments);
     const std::filesystem::path state = need(arguments, "state");
     const std::filesystem::path node_state = need(arguments, "node-state");
-    // The composition root: domain v1's storage key from the cluster key file loaded as
-    // version 1 (SHA-256, HKDF-SHA256), as Macha's node and Dagda's root make it.
+    // The composition root: the file system every read and durable write goes through, made
+    // once here; domain v1's storage key from the cluster key file loaded as version 1
+    // (SHA-256, HKDF-SHA256), as Macha's node and Dagda's root make it.
+    dannan::storage::PosixFileSystem files;
     const dannan::crypto::openssl::EvpHash sha256(dannan::crypto::algorithm::sha256);
-    const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), need(arguments, "cluster-key"), sha256,
+    const auto v1 = dannan::identity::load_cluster_key(files, need(arguments, "cluster-key"), sha256,
                                                        std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
                                                        dannan::identity::cluster_key_v1);
     const auto cluster = std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
@@ -209,8 +211,9 @@ int main(int argc, char** argv) {
     // through the suite's kdf_v1, which the ledgers are sealed under until the v20 cut.
     const dannan::crypto::openssl::StandardSuite crypto(dannan::crypto::algorithm::es256);
     const auto node_local = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_node_local(
-        dannan::identity::KeyCustody::open(node_state, key_source(arguments), crypto.suite()), crypto.suite().kdf_v1));
+        dannan::identity::KeyCustody::open(files, node_state, key_source(arguments), crypto.suite()), crypto.suite().kdf_v1));
     dagda::migrate::MigrationOptions options;
+    options.files = &files;
     if (arguments.options.contains("control")) options.control = arguments.options.at("control");
     if (arguments.options.contains("cache")) options.cache = arguments.options.at("cache");
     options.dry_run = arguments.dry_run;
@@ -218,9 +221,9 @@ int main(int argc, char** argv) {
     options.read_every_record = arguments.read_every_record;
     if (arguments.options.contains("space")) options.space_name = arguments.options.at("space");
     // Read, never made: load_or_create would mint an id no disk carries.
-    if (!std::filesystem::exists(node_state / "node-id"))
-      throw std::runtime_error("no node-id in " + node_state.string() + ": --node-state is the directory holding the id the node's disks carry");
-    options.node = dannan::identity::load_or_create_node_id(node_state);
+    const auto node = dannan::identity::load_node_id(node_state, files);
+    if (!node) throw std::runtime_error("no node-id in " + node_state.string() + ": --node-state is the directory holding the id the node's disks carry");
+    options.node = *node;
     if (arguments.options.contains("write-manifest")) {
       dagda::migrate::ManifestOptions pass;
       pass.backends.assign(arguments.backends.begin(), arguments.backends.end());
@@ -231,6 +234,7 @@ int main(int argc, char** argv) {
       pass.resume = arguments.resume;
       pass.metadata = dagda::migrate::metadata_manifest_reader(options.space_name);
       pass.say = say_line;
+      pass.files = &files;
       // A test's way to stop a pass where a kill would find it: after this many
       // durable checkpoints the tool waits, saying so, for the signal that ends it.
       if (const char* hold = std::getenv("DAGDA_MIGRATE_TEST_HOLD_AFTER_CHECKPOINTS")) {

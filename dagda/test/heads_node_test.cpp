@@ -32,6 +32,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/encoding/base.h"
 #include "dannan/test/fixtures/gate.h"
@@ -505,7 +506,8 @@ TEST(NodeHeads, ARestartReplaysThroughTheControlStoreAndTheSeedRecovers) {
   const auto seed_file = a.options().cache.path / "metadata" / (dannan::encoding::hex(id.bytes) + ".meta");
   EXPECT_TRUE(std::filesystem::exists(seed_file));
   // Each commit that moves the committed record is remembered as it happens.
-  heads::CacheSeed seed(a.cache(), test::known_answer_key(), a.dagda_node().options().domain.id, test::neutral_seed_magic, test::quiet_logger());
+  heads::CacheSeed seed(a.cache(), test::known_answer_key(), a.dagda_node().options().domain.id, test::neutral_seed_magic, test::quiet_logger(),
+                        cluster.ports().files());
   const auto remembered = seed.load(id);
   ASSERT_TRUE(remembered);
   EXPECT_EQ(remembered->hash, head.hash);
@@ -544,7 +546,8 @@ TEST(NodeHeads, ARestartReplaysThroughTheControlStoreAndTheSeedRecovers) {
 // key and retires what it named stands in. Macha's `garbage` list is its owner's slot,
 // and the neutral owner has none, so `head.garbage.empty()` has nothing to assert here.
 TEST(NodeHeads, RetirementsLiveInBatchesInATreeBackedHead) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.spaces = {neutral_spec()};
@@ -624,7 +627,8 @@ TEST(NodeHeads, RetirementsLiveInBatchesInATreeBackedHead) {
 // waits out real seconds to see the generation hold; here maintenance is stepped, so
 // "no further commit" is said pass by pass.
 TEST(NodeHeads, AStaleRetirementInABatchIsErasedOnce) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.spaces = {neutral_spec()};
@@ -689,7 +693,8 @@ TEST(NodeHeads, AStaleRetirementInABatchIsErasedOnce) {
 // and so does a CONTROL object that nothing claims, as the tree of a head adopted from a peer is.
 // What the register space let go is freed, so the passes did remove.
 TEST(NodeHeads, ATreeSpaceBesideARegisterSpaceKeepsWhatItNamesWithNoProvider) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
   ClusterNodeOptions options;
   options.spaces = {neutral_spec()};

@@ -38,6 +38,7 @@
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/retention_ledger.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -60,7 +61,20 @@ ObjectId id_of(size_t i) {
   return id;
 }
 
-RetentionStore open_store(const std::filesystem::path& state) { return RetentionStore(state, test::known_answer_key(), test::quiet_logger()); }
+RetentionStore open_store(dannan::storage::FileSystem& files, const std::filesystem::path& state) {
+  return RetentionStore(state, test::known_answer_key(), test::quiet_logger(), files);
+}
+
+// Each test's root: the file system the claims are written through, and the
+// clock a page's budget is checked against.
+class LedgerClaimWalk : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+  const dannan::contract::TimeSource& steady() { return _ports.steady(); }
+
+ private:
+  test::TestPorts _ports;
+};
 
 struct FakeStore final : contract::ObjectStore {
   contract::HeldView held_view() const override { return {}; }
@@ -76,13 +90,13 @@ struct FakeStore final : contract::ObjectStore {
 // and page bounds 1..10: each live claim comes once, in order, pages stay
 // within the bound, only the last page is complete, and its cursor is the
 // start again.
-TEST(LedgerClaimWalk, TheRetentionLedgerPagesEveryLiveClaimOnce) {
+TEST_F(LedgerClaimWalk, TheRetentionLedgerPagesEveryLiveClaimOnce) {
   dannan::test::TempDir t;
   const auto origin = NodeId::random();
   FakeStore data;
   FakeStore control;
   for (size_t claims = 0; claims <= 9; ++claims) {
-    auto retention = open_store(t.path() / ("state-" + std::to_string(claims)));
+    auto retention = open_store(files(), t.path() / ("state-" + std::to_string(claims)));
     std::vector<ObjectId> live;
     std::vector<ObjectId> released;
     for (size_t i = 0; i < claims; ++i) {
@@ -95,7 +109,7 @@ TEST(LedgerClaimWalk, TheRetentionLedgerPagesEveryLiveClaimOnce) {
       std::vector<ObjectId> keep = live;
       EXPECT_EQ(retention.release_unreferenced(RetentionClass::data, keep, RetentionClock{{origin, 1}}, 64), released.size());
     }
-    const RetentionLedger ledger(retention, data, control);
+    const RetentionLedger ledger(retention, data, control, steady());
     for (size_t bound = 1; bound <= 10; ++bound) {
       std::vector<ObjectId> walked;
       Cursor<ObjectId> cursor;
@@ -129,12 +143,12 @@ TEST(LedgerClaimWalk, TheRetentionLedgerPagesEveryLiveClaimOnce) {
 }
 
 // Macha: test_retention_ledger_stops_for_cancellation_first.
-TEST(LedgerClaimWalk, TheRetentionLedgerStopsForCancellationFirst) {
+TEST_F(LedgerClaimWalk, TheRetentionLedgerStopsForCancellationFirst) {
   dannan::test::TempDir t;
-  auto retention = open_store(t.path() / "state");
+  auto retention = open_store(files(), t.path() / "state");
   retention.retain(RetentionClass::data, id_of(0), {NodeId::random(), 1});
   FakeStore stores;
-  const RetentionLedger ledger(retention, stores, stores);
+  const RetentionLedger ledger(retention, stores, stores, steady());
   std::atomic_bool cancelled{true};
   Budget budget(dannan::sched::WorkContext(dannan::sched::FrameType::control, {}, &cancelled));
   const auto page = ledger.claimed(RetentionClass::data, {}, budget);
@@ -143,14 +157,14 @@ TEST(LedgerClaimWalk, TheRetentionLedgerStopsForCancellationFirst) {
 }
 
 // Macha: test_retention_ledger_holds_by_class.
-TEST(LedgerClaimWalk, TheRetentionLedgerHoldsByClass) {
+TEST_F(LedgerClaimWalk, TheRetentionLedgerHoldsByClass) {
   dannan::test::TempDir t;
-  auto retention = open_store(t.path() / "state");
+  auto retention = open_store(files(), t.path() / "state");
   FakeStore data;
   FakeStore control;
   data.objects = {id_of(1)};
   control.objects = {id_of(2)};
-  const RetentionLedger ledger(retention, data, control);
+  const RetentionLedger ledger(retention, data, control, steady());
   for (size_t i : {1, 2, 3}) {
     EXPECT_EQ(ledger.held(RetentionClass::data, id_of(i)), i == 1);
     EXPECT_EQ(ledger.held(RetentionClass::control, id_of(i)), i == 2);
@@ -160,12 +174,12 @@ TEST(LedgerClaimWalk, TheRetentionLedgerHoldsByClass) {
 }
 
 // Macha: test_retention_ledger_publishes_horizons_and_refuses_an_incomplete_release.
-TEST(LedgerClaimWalk, TheRetentionLedgerPublishesHorizonsAndRefusesAnIncompleteRelease) {
+TEST_F(LedgerClaimWalk, TheRetentionLedgerPublishesHorizonsAndRefusesAnIncompleteRelease) {
   dannan::test::TempDir t;
-  auto retention = open_store(t.path() / "state");
+  auto retention = open_store(files(), t.path() / "state");
   FakeStore data;
   FakeStore control;
-  RetentionLedger ledger(retention, data, control);
+  RetentionLedger ledger(retention, data, control, steady());
   EXPECT_FALSE(ledger.inventory());
   EXPECT_FALSE(ledger.release());
 
@@ -196,12 +210,12 @@ TEST(LedgerClaimWalk, TheRetentionLedgerPublishesHorizonsAndRefusesAnIncompleteR
 }
 
 // Macha: test_retention_ledger_forwards_claims_releases_prunes_and_compacts.
-TEST(LedgerClaimWalk, TheRetentionLedgerForwardsClaimsReleasesPrunesAndCompacts) {
+TEST_F(LedgerClaimWalk, TheRetentionLedgerForwardsClaimsReleasesPrunesAndCompacts) {
   dannan::test::TempDir t;
-  auto retention = open_store(t.path() / "state");
+  auto retention = open_store(files(), t.path() / "state");
   FakeStore data;
   FakeStore control;
-  RetentionLedger ledger(retention, data, control);
+  RetentionLedger ledger(retention, data, control, steady());
   const auto origin = NodeId::random();
 
   // Claims as the store has them, per class.
@@ -351,7 +365,7 @@ void compare(const FakeLedger& ledger, const std::set<ObjectId>& refused, size_t
 // Macha: test_claim_walk_matches_the_walk_it_replaced_exhaustively. Every
 // held pattern over up to eight claims, credit 0..3 with and without refill,
 // and a refused claim.
-TEST(LedgerClaimWalk, MatchesTheWalkItReplacedExhaustively) {
+TEST_F(LedgerClaimWalk, MatchesTheWalkItReplacedExhaustively) {
   for (size_t n = 0; n <= 8; ++n)
     for (unsigned pattern = 0; pattern < (1U << n); ++pattern) {
       FakeLedger ledger;
@@ -370,7 +384,7 @@ TEST(LedgerClaimWalk, MatchesTheWalkItReplacedExhaustively) {
 // Macha: test_claim_walk_matches_the_walk_it_replaced_at_the_bound. Around
 // the step bound: 15, 16, 17, 32, 33 and 50 claims, all held, none held, and
 // every fifth missing, over enough steps to wrap twice.
-TEST(LedgerClaimWalk, MatchesTheWalkItReplacedAtTheBound) {
+TEST_F(LedgerClaimWalk, MatchesTheWalkItReplacedAtTheBound) {
   for (size_t n : {15, 16, 17, 32, 33, 50})
     for (int shape = 0; shape < 3; ++shape) {
       FakeLedger ledger;
@@ -386,7 +400,7 @@ TEST(LedgerClaimWalk, MatchesTheWalkItReplacedAtTheBound) {
 // Macha: test_claim_walk_follows_a_changing_ledger. Claims appear and
 // disappear between steps: the walk resumes after its cursor, whatever is
 // there now.
-TEST(LedgerClaimWalk, FollowsAChangingLedger) {
+TEST_F(LedgerClaimWalk, FollowsAChangingLedger) {
   FakeLedger ledger;
   for (size_t i = 0; i < 40; ++i) ledger.claims.push_back(id_of(i * 2));
   FakeRestorer ours;
@@ -441,9 +455,9 @@ struct Populated {
 
 // Macha: test_baseline_claim_walk_per_object. The claim walk as the pass
 // once made it: next_retained, then has() on the class's store, per object.
-TEST(LedgerClaimWalk, BaselineClaimWalkPerObject) {
+TEST_F(LedgerClaimWalk, BaselineClaimWalkPerObject) {
   Populated store;
-  auto retention = open_store(store.bed.dir.path() / "retention");
+  auto retention = open_store(files(), store.bed.dir.path() / "retention");
   retention.retain_batch(RetentionClass::data, store.present, {NodeId::random(), 1});
   constexpr int passes = 10;
   size_t walked = 0;
@@ -467,11 +481,11 @@ TEST(LedgerClaimWalk, BaselineClaimWalkPerObject) {
 // Macha: test_baseline_claim_walk_on_the_ledger_per_object. The same walk
 // through the contracts: ClaimWalk over a RetentionLedger, in its 16-claim
 // steps.
-TEST(LedgerClaimWalk, BaselineClaimWalkOnTheLedgerPerObject) {
+TEST_F(LedgerClaimWalk, BaselineClaimWalkOnTheLedgerPerObject) {
   Populated store;
-  auto retention = open_store(store.bed.dir.path() / "retention");
+  auto retention = open_store(files(), store.bed.dir.path() / "retention");
   retention.retain_batch(RetentionClass::data, store.present, {NodeId::random(), 1});
-  const RetentionLedger ledger(retention, *store.pool, *store.pool);
+  const RetentionLedger ledger(retention, *store.pool, *store.pool, steady());
   struct Unreached final : ClaimRestorer {
     size_t calls = 0;
     Outcome restore(RetentionClass, const ObjectId&) override {
