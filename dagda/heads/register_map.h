@@ -24,6 +24,7 @@
 #include "dannan/contract/hlc.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/sched/walk.h"
+#include "dannan/status/log.h"
 
 // The register map (D6, TODO/2026-11-20-register-map.md): Dagda's own owner of a head
 // space, so a hosted system opens one rather than writing its codec, merge and mutation.
@@ -122,6 +123,9 @@ struct RegisterOptions {
   /// head through; it outlives the map. Required for StampKind::hlc, unused for Lamport.
   /// Context::Registers::open fills it with the node's clock when it is none.
   dannan::contract::HlcClock* hlc = nullptr;
+  /// Where an hlc space says its head is stamped past the bound, and that it no longer is.
+  /// Context::Registers::open fills it with the node's when it is none; none writes nothing.
+  std::optional<dannan::status::ScopedLogger> logger;
 };
 
 /// The head as the codec decodes it.
@@ -207,6 +211,26 @@ class RegisterRefused final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+/// A commit refused in an hlc space whose head carries a stamp further past this node's wall
+/// time than the clock's max_ahead: every peer would refuse the head it made, so nothing is
+/// written (TODO/2026-12-13-future-stamp.md, item 2). It clears when the wall passes the stamp,
+/// or when dagda-restamp rewrites the space. Not a RegisterRefused, which is a form mismatch.
+class RegisterStampAhead final : public std::runtime_error {
+ public:
+  /// The refusal in `space`, its head `ahead` of the wall, past `bound`.
+  RegisterStampAhead(std::string space, std::chrono::milliseconds ahead, std::chrono::milliseconds bound);
+  /// The space's name.
+  const std::string& space() const noexcept { return _space; }
+  /// How far the head's highest stamp is past this node's wall time.
+  std::chrono::milliseconds ahead() const noexcept { return _ahead; }
+
+ private:
+  std::string _space;
+  std::chrono::milliseconds _ahead;
+};
+
+class StampWatch;
+
 /// What each key a commit wrote now holds, for the next conditional write. Filled on
 /// every attempt; the one that committed is what is left.
 struct RegisterWritten {
@@ -267,7 +291,9 @@ class RegisterMap {
   RegisterMap& operator=(const RegisterMap&) = delete;
 
   /// The codec, the merge, the tree and the founding, under `name`; for an hlc space also
-  /// the admission of a peer's head by its highest stamp.
+  /// the admission of a peer's head by its highest stamp, and on_head and status for a head
+  /// stamped past the bound (status: stamp_ahead_ms, stamp_ahead_refusals). A map serves one
+  /// space: another name throws std::invalid_argument.
   SpaceSpec spec(std::string name) const;
   /// The same of a map made from `options` with the default clocks, which need not outlive
   /// the spec. Throws as the constructor does.
@@ -285,7 +311,8 @@ class RegisterMap {
   /// The ops in one commit, all or nothing, each register stamped with one stamp. A
   /// conditional op whose parent register differs throws RegisterConflict from the edit; a
   /// head with other options throws RegisterRefused; an hlc space whose clock is out of
-  /// bounds refuses the mutation with what HlcClock::now throws. Throws
+  /// bounds refuses the mutation with what HlcClock::now throws, and one whose head carries a
+  /// stamp past the clock's max_ahead throws RegisterStampAhead, writing nothing. Throws
   /// std::invalid_argument at once for an op past the bounds or with no key. `written`, when
   /// given, is filled with each key's new version on every attempt.
   MutationFactory mutation(std::vector<RegisterOp> ops, std::shared_ptr<RegisterWritten> written = nullptr) const;
@@ -345,6 +372,8 @@ class RegisterMap {
   std::shared_ptr<const RegisterTree> _tree;
   std::shared_ptr<const Codec> _codec;
   std::shared_ptr<const Merge> _merge;
+  // How far an hlc space's head is past the wall; none for Lamport. A map serves one space.
+  std::shared_ptr<StampWatch> _watch;
 };
 
 }  // namespace dagda::heads

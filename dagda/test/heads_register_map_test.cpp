@@ -844,5 +844,118 @@ TEST(HeadsRegisterMap, ASpaceAdmitsByItsOwnersJudgement) {
   EXPECT_FALSE(bed.space->admit(unknown, author(9)));
 }
 
+// ---- The future stamp (TODO/2026-12-13-future-stamp.md, item 2) -----------------
+
+constexpr uint64_t year_ms = 365ull * 24 * 3600 * 1000;
+
+// The owner's status pairs, as the node publishes them under "heads.<space>.".
+uint64_t status_of(const SpaceSpec& spec, std::string_view key) {
+  EXPECT_TRUE(spec.status) << "a register space reports its stamp status";
+  if (!spec.status) return ~0ull;
+  for (const auto& [name, value] : spec.status())
+    if (name == key) return value;
+  ADD_FAILURE() << "no status key " << key;
+  return ~0ull;
+}
+
+RegisterOptions logged_hlc_options(dannan::contract::HlcClock& clock, const std::shared_ptr<dannan::test::RecordingSink>& sink) {
+  auto options = hlc_options(clock);
+  options.logger = dannan::status::ScopedLogger(sink, "dagda.registers");
+  return options;
+}
+
+// 25. (Design test 1.) A stored head a year ahead, a right clock, one commit: refused with
+// RegisterStampAhead naming the space, the distance and the way out, and nothing written. Every
+// peer would refuse the head the commit would have made.
+TEST(HeadsRegisterMap, ACommitOnAHeadStampedAYearAheadIsRefused) {
+  constexpr uint64_t start = 1793700000000ull;
+  NodeClock fast(start + year_ms);
+  NodeClock here(start);
+  Bench fast_bench(hlc_options(fast.clock));
+  Bench right(hlc_options(here.clock), &fast_bench.store);
+  auto a = fast_bench.node(1);
+  (void)fast_bench.commit(a, {RegisterOp::put("k", text("from the future"))});
+  ASSERT_TRUE(right.map.spec("test/registers").admit(a.state, author(1))) << "a peer refuses the head ahead";
+
+  auto b = right.node(2);
+  b.record = a.record;
+  b.state = a.state;
+  const auto before = b.record;
+  try {
+    (void)right.commit(b, {RegisterOp::put("k", text("now"))});
+    FAIL() << "a commit on a head a year ahead is refused";
+  } catch (const RegisterStampAhead& refused) {
+    EXPECT_EQ(refused.space(), "test/registers");
+    EXPECT_GE(refused.ahead(), std::chrono::milliseconds(year_ms));
+    const std::string what = refused.what();
+    EXPECT_NE(what.find("test/registers"), std::string::npos) << what;
+    EXPECT_NE(what.find("dagda-restamp"), std::string::npos) << what;
+  }
+  EXPECT_EQ(b.record.hash, before.hash);
+  EXPECT_EQ(b.record.generation, before.generation);
+  EXPECT_EQ(right.get(b, "k")->value, text("from the future"));
+}
+
+// 26. (Design test 6.) A head a few seconds past the bound, through a real Space: the commit that
+// made it stands, the next commits are refused with one error line between them, status says how
+// far and how many; once the wall passes the head, one info line, status back to 0, and commits
+// go on without the tool.
+TEST(HeadsRegisterMap, AHeadAFewSecondsAheadClearsWhenTheWallPassesIt) {
+  constexpr uint64_t start = 1793700000000ull;
+  NodeClock fast(start + 8'000);
+  auto sink = std::make_shared<dannan::test::RecordingSink>();
+  MapBed bed(logged_hlc_options(fast.clock, sink));
+  const auto spec = bed.map.spec("test/registers");
+  EXPECT_EQ(status_of(spec, "stamp_ahead_ms"), 0u);
+
+  (void)bed.map.commit(*bed.space, {RegisterOp::put("k", text("fast"))});
+  const auto generation = bed.space->replica().committed().generation;
+  EXPECT_EQ(status_of(spec, "stamp_ahead_ms"), 8'000u);
+  EXPECT_THROW((void)bed.map.commit(*bed.space, {RegisterOp::put("k", text("one"))}), RegisterStampAhead);
+  EXPECT_THROW((void)bed.map.commit(*bed.space, {RegisterOp::put("k", text("two"))}), RegisterStampAhead);
+  EXPECT_EQ(bed.space->replica().committed().generation, generation) << "nothing written";
+  EXPECT_EQ(status_of(spec, "stamp_ahead_refusals"), 2u);
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::error, "test/registers"), 1u) << sink->text();
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "test/registers"), 0u) << sink->text();
+
+  bed.bed.wall.advance(std::chrono::milliseconds(8'000));
+  EXPECT_EQ(status_of(spec, "stamp_ahead_ms"), 0u);
+  EXPECT_NO_THROW((void)bed.map.commit(*bed.space, {RegisterOp::put("k", text("caught up"))}));
+  EXPECT_EQ(bed.get("k")->value, text("caught up"));
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::error, "test/registers"), 1u) << sink->text();
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "test/registers"), 1u) << sink->text();
+}
+
+// 27. A space opened with its head already ahead says so at open, before any commit: an operator
+// sees it on start.
+TEST(HeadsRegisterMap, ASpaceOpenedWithItsHeadAheadSaysSoAtOpen) {
+  constexpr uint64_t start = 1793700000000ull;
+  NodeClock fast(start + 60'000);
+  MapBed bed(hlc_options(fast.clock));
+  (void)bed.map.commit(*bed.space, {RegisterOp::put("k", text("fast"))});
+
+  NodeClock here(start);
+  auto sink = std::make_shared<dannan::test::RecordingSink>();
+  const RegisterMap reopened(logged_hlc_options(here.clock, sink), bed.bed.wall);
+  bed.space.reset();
+  bed.bed.spec = reopened.spec("test/registers");
+  bed.space = bed.bed.open();
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::error, "test/registers"), 1u) << sink->text();
+  EXPECT_EQ(status_of(bed.bed.spec, "stamp_ahead_ms"), 60'000u);
+}
+
+// 28. (Design test 8.) A Lamport space is never refused, whatever its stamps: they are counts,
+// not wall time.
+TEST(HeadsRegisterMap, ALamportSpaceIsNeverRefusedForItsStamps) {
+  Bench bench;
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
+  auto head = std::make_shared<RegisterHead>(RegisterMap::head_of(a.state));
+  head->lamport = dannan::contract::HlcStamp::of(bench.wall.unix_ms() + year_ms, 0).value;
+  a.state = head;
+  EXPECT_NO_THROW((void)bench.commit(a, {RegisterOp::put("k", text("w"))}));
+  EXPECT_FALSE(bench.map.spec("test/registers").status) << "a Lamport space has no stamp status";
+}
+
 }  // namespace
 }  // namespace dagda::heads

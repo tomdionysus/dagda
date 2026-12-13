@@ -340,8 +340,12 @@ struct SpaceSpec {
   /// or a read is about to stand on: its state with the policy changed and its merge
   /// parents cleared, or nothing. May throw, ending what asked. None: never.
   std::function<std::optional<State>(const State&)> reconfigure;
-  /// Told of every head as it becomes the one reads are at.
+  /// Told of the committed head when the space opens, and of every head as it becomes the one
+  /// reads are at. Must not throw.
   std::function<void(const State&)> on_head;
+  /// The owner's counters for Status, each published as "heads.<space>.<name>". Called from the
+  /// node's status loop; waits on nothing. None: the owner reports nothing.
+  std::function<std::vector<std::pair<std::string, uint64_t>>()> status;
   /// Judges a head a peer offers before it is accepted here (D6's HLC admission): nothing to
   /// admit it, or why not. Called where a peer's head enters (its push, the survey's import),
   /// never in the merge and never for this node's own commits; a refused head stays out of

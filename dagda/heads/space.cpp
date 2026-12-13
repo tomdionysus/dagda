@@ -66,6 +66,16 @@ Space::Space(SpaceSpec spec, ReplicaOptions replica, SpaceServices services)
         " wrote until now under an author that may be a node id, as 0.5.0 and earlier had every space do; it has an author of its own from here on. Objects it "
         "claimed before stay claimed, as no space can tell those claims from another's");
   if (_services.seed) _services.seed->remember(_services.space, _replica->committed());
+  // The owner hears of the head it opens on, so what it reports of it is said on start. A head
+  // that cannot be decoded is the first read's to refuse, with its error, not the open's.
+  if (_spec.on_head) {
+    std::optional<State> opened;
+    try {
+      opened = state_of(_replica->committed());
+    } catch (const DecodeError&) {
+    }
+    if (opened) _spec.on_head(*opened);
+  }
 }
 
 void Space::enter(const dannan::sched::WorkContext& work, dannan::sched::Waits declared, std::string_view operation) const {

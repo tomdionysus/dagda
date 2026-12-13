@@ -146,8 +146,11 @@ Each refusal exits non-zero, says why, and writes nothing.
      until <time> or rejoins under a new identity, and it does not say the space is clear. Each
      holder runs the tool, so each holder's report covers that holder. The guide's section has the
      two ways out and the `dannan-custody ceiling` line in its checklist.
-2. Do the lease space's records carry HLC stamps in the same way? If so, they need the same
-   refusal. To be checked by reading before the code; reported with it.
+2. Do the lease space's records carry HLC stamps in the same way? **Answered by reading (with
+   item 2's code): no.** Nothing under dagda/lease names the HLC; a lease's expiry is wall
+   milliseconds judged through LeaseKeeper's WallClock (lease/keeper.cpp:45), so the refusal does
+   not apply there. A clock set ahead harms a lease differently (its expiry is judged early or late
+   by that node), which the two-second bound already limits.
 
 ## Tests, from the harms (the coordinator's four first)
 
