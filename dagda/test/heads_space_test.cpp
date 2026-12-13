@@ -159,6 +159,34 @@ TEST(HeadsCommit, ABodyIsADeltaOnlyWhenStrictlySmallerThanTheRecord) {
   EXPECT_EQ(body_with_padding(equal + 1), HistoryEntry::Body::full);
 }
 
+// Mutation::delta()'s rule: an empty delta is a mutation saying it has no cheaper form, and
+// the commit sends the whole record, the change kept (Ath's H9 pins it).
+TEST(HeadsCommit, AnEmptySuppliedDeltaCommitsTheWholeRecord) {
+  struct NoDelta final : Mutation {
+    explicit NoDelta(std::unique_ptr<Mutation> inner) : _inner(std::move(inner)) {}
+    void edit(const MutationContext& context) override { _inner->edit(context); }
+    void stamp(const MutationContext& context) override { _inner->stamp(context); }
+    void advance_clock(const MutationContext& context) override { _inner->advance_clock(context); }
+    void apply(const MutationContext& context) override { _inner->apply(context); }
+    State state() const override { return _inner->state(); }
+    Bytes delta() const override { return {}; }
+    Introduced introduced(const MutationContext& context) const override { return _inner->introduced(context); }
+    std::unique_ptr<Mutation> _inner;
+  };
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  const auto inner = neutral_mutation([](NeutralEditing& editing) { editing.set_note("k", "v"); });
+  const auto outcome = space->mutate_delta([&](const State& parent) -> std::unique_ptr<Mutation> { return std::make_unique<NoDelta>(inner(parent)); });
+  EXPECT_EQ(outcome.kind, CommitOutcome::Kind::committed);
+  EXPECT_EQ(outcome.body, HistoryEntry::Body::full);
+  const auto entry = space->replica().history_entry(outcome.record.hash);
+  ASSERT_TRUE(entry);
+  EXPECT_EQ(entry->body, HistoryEntry::Body::full);
+  EXPECT_EQ(entry->payload, outcome.record.payload);
+  EXPECT_EQ(head_of(*space->current()).notes.get().at("k"), "v");
+}
+
 // mutate() has no change declared: the codec's encode_delta says it, and when it says
 // a delta that does not reach the record, the frame is whole.
 TEST(HeadsCommit, MutateAsksTheCodecForTheDelta) {
