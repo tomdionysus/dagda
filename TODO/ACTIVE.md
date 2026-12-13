@@ -31,7 +31,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   cannot go in 0.9.0 without reordering the 0.8.6 mends, tell the coordinator why before deciding otherwise.
 - **Resume here (2026-12-13, about 16:10Z).** **In hand: the bounded converged read**, its own develop commit ahead of the guard. Design, decisions taken in code and
   live state: `TODO/2026-12-13-bounded-converged-read.md` ("State at ~17:05Z", read first). Code and both forced tests in `build/wt-guard` (uncommitted); single-flight test
-  green on venus (red not yet seen: the coordinator wants its red line); both forced tests green and red, report sent; named-assertion reds owed, then the guard; next: it green, the claim test's hang read from its stacks, each red without its half, docs
+  green on venus (red not yet seen: the coordinator wants its red line); bounded read done (named reds seen); docs, then the guard, item 1 and the maintenance-lock mend; next: it green, the claim test's hang read from its stacks, each red without its half, docs
   (`short_why`, `converged_short`), then the guard (item 2 below). **Dannan 0.15.0 is signed; its copy to the apt server is
   outstanding** (the coordinator, 2026-12-13): DurableStore v2 pins exactly 0.15.0, after the stall mend, the guard and caught_up; it builds on the package, not a local build.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,

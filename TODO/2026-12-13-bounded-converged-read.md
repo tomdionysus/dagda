@@ -253,3 +253,8 @@ and converged_short in docs/ (heads guide) and the contract docs.
   (`lease/head_records.cpp:114-157`): converged() + mutate_delta (local commit + one offer) + converged(), no retry. **Longest hold by one release:
   survey_call + majority_offer_call + survey_call = 7.5 s at the defaults (final).** Item 1 stays (the caller's deadline bounds the whole job);
   its red is survey + offer + survey without the cap, not retries x offer.
+- Item 1 kept (the coordinator): the reworded test (three stages held, the hold at or under the bound by name, red at survey + offer + survey).
+- **Named-assertion reds, done (venus, once each, restored):** greens stall 1103 ms, single-flight 647 ms. Red stall (`exchange.cpp:1005`):
+  `heads_survey_test.cpp:486` "a read ran past its time point; c asked 2, b's history 2" (10920 ms). Red single-flight (`space.cpp:360`):
+  `:516` "the second read surveyed again; c asked 1 more" (15499 ms). The bounded read is ready to squash as its own commit once docs land.
+- Next: docs (short_why, converged_short in docs/ and the contract comments); then the guard (A), (B), item 1, the maintenance-lock mend.
