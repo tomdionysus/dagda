@@ -28,9 +28,10 @@ Everything else about time does depend on them:
 - **Concurrent writes are decided by stamp.** Two writes to one register that neither node had seen
   the other make are settled last-writer-wins. Skew inside the bounds tips which one wins; the
   bounds keep any one node from winning every time.
-- **A clock that was far ahead leaves stamps in the future.** A node that wrote while its clock was
-  ahead (a machine without a real-time clock booting with a bad time, a mistyped date, a
-  virtual machine resumed with a stale clock) stores stamps ahead of real time. Its later writes
+- **A clock set ahead leaves stamps in the future.** A node that wrote while its clock was ahead
+  stores stamps ahead of real time. A clock gets ahead in three ways, the most likely first: a bad
+  time source (a misconfigured or faulty server, or a bad GPS receiver), a date set by hand, or a
+  restored image whose saved time is later than now. Its later writes
   in that space keep stamping above them, and its peers refuse those writes as ahead until
   real time passes them, which may be never in any useful sense. Correcting the clock afterwards
   does not take the stamps back.
@@ -39,9 +40,12 @@ The bounds are deliberately tight. A bound of minutes would let one bad clock de
 conflict for minutes. Keep every node's offset well under a second; a working time daemon keeps it
 to milliseconds.
 
-The danger is mostly at boot, not in drift. A clock that drifts is slewed back by any daemon long
-before it reaches two seconds. A clock that starts wrong, and a store that starts before the clock
-is put right, is how the stamps get into the future.
+Drift is not the danger. Any daemon slews a drifting clock back long before it reaches two seconds.
+A clock that is behind is not the danger either. Writes made before it is synchronised are refused
+by the two-second rule, or stamped above the highest stamp already seen. Neither leaves a stamp in
+the future. The danger is a clock set ahead, and a store started on it. So use time sources you
+trust, never set a node's date by hand while its store can run, and check the clock before
+starting a node put back from an image.
 
 ## What to install
 
@@ -91,8 +95,10 @@ sudo systemctl enable --now ntpsec
 ```
 
 **Raspberry Pi.** Most Pis have no battery-backed clock. A Pi boots with the time
-`fake-hwclock` saved at its last shutdown, or with an older one, and is wrong until the time
-daemon reaches a server. That is exactly the case the wait below exists for. A Pi 5 has a
+`fake-hwclock` saved at its last shutdown, so it starts behind, and stays behind until the time
+daemon reaches a server. That leaves no stamp in the future, but the node refuses its own commits
+until its clock is within two seconds of its peers. The wait below keeps the store from starting
+before then. A Pi 5 has a
 real-time clock, but it keeps time across power loss only with its battery fitted.
 
 ### Fedora, RHEL, Rocky Linux and AlmaLinux
@@ -147,7 +153,8 @@ clock (in a systemd unit, `After=time-sync.target` on the unit that starts it).
 A guest's clock can jump when it is paused, resumed, migrated or restored from a snapshot. Run
 chrony in the guest as on any machine. On KVM, also give it the host's clock as a source
 (`modprobe ptp_kvm`, then `refclock PHC /dev/ptp0 poll 2` in chrony's configuration). A guest
-restored from a snapshot is a node put back from a backup: see @ref restore "Restoring a node from a backup".
+restored from a snapshot is a node put back from a backup, and a snapshot whose saved time is
+later than now sets the clock ahead: see @ref restore "Restoring a node from a backup".
 
 ### A network without internet access
 
