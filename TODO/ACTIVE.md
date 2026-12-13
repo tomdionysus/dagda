@@ -24,15 +24,19 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
-- **Then:** 0.8.6. The repetition list is in (`TODO/2026-12-13-repetition-list.md`, folded into 0.8.6's item). Sent 2026-12-13: the upgrade check (`TODO/2026-12-11-upgrade-check.md`, B over an overlay with the change at local_store.cpp:709, asked to place it second in 0.8.6), the answers owed since 0.8.3 (`build/answers-after-083.md`). DeleteStress's races are listed as nine forced cases (`TODO/2026-12-13-delete-stress-races.md`). The hybrid clock answer (`TODO/2026-12-11-hybrid-clock.md`, lines checked
-  at the tag) is sent to the coordinator 2026-12-13, and so are the G3 and G9 sizes (`TODO/2026-12-13-g3-g9-sizes.md`: G9 medium, G3 large, after holders).
-- **0.8.6's order is ruled (Decisions, 2026-12-13, the future stamp):** the restore guard; the future-stamp refusal; the rewrite tool; the upgrade check B. The designs for 2 to 4 go
-  to the coordinator before code, with the four harm tests listed there. Next after the guard's build: draft the refusal's design (typed error naming the space and the distance, an error line, a status key).
-- **Docs, "The problem is Time"** (the maintainer, 2026-12-13; `docs/guide/time.md`, 2c4b999e, linked from the README and the guide index): why clocks must be synchronised, Dannan's 2 s and 5 s bounds
-  (node.h:309-312), and what to install on each platform. Dagda ships no service unit, so the coordinator was asked to have each host order its unit after `time-sync.target` with the wait service enabled.
-- **In progress (2026-12-13, about 12:00Z): the restore guard, 0.8.6's first item.** `feature/restore-guard` (`build/wt-guard`, local, never pushed) has develop merged in, with 0.8.5 (952352dd, clean). Next: build on a Pi
-  (`build/gate-085/guard-build.sh`, reds by `guard-reds.py` and `redgreen.sh`), each case red with its rule taken out, then green; then the D error's answer (1) to the coordinator with the merge.
-  Waiting for 2 cores on venus (a background `claim-board wait`); the tree and `run.sh` are at `/root/guard` there, built against the installed libdannan-dev 0.14.2.
+- **In progress (2026-12-13, about 11:20Z): the restore guard, 0.8.6's first item.** `feature/restore-guard` (`build/wt-guard`, local, never pushed; develop with 0.8.5 merged in, 952352dd).
+  Building on venus under claim `main` (2 cores, until 13:17Z): the tree is at `/root/guard/src`, `run.sh` against the installed libdannan-dev 0.14.2, results in `/root/guard/built` and `build.log`.
+  (The first configure took a stale `dannan_DIR` from the old gate tree; the cache was cleared.) Next: each case red with its rule taken out, then green, once (`build/gate-085/guard-reds.py`, `redgreen.sh`);
+  release the claim; merge to develop; send the coordinator the D error's answer (1).
+- **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 sent to the coordinator 2026-12-13**
+  (`TODO/2026-12-13-future-stamp.md`, the additions in `TODO/2026-12-11-upgrade-check.md`; b9a1b244). Waiting on its review, and on two open questions: who resets Dannan's persisted HLC ceiling
+  (recommended: a Dannan call that the tool invokes; needs Dannan before item 3), and whether the lease space carries HLC stamps (checked by reading, reported with the code).
+  Then: the author-chain test, the survey-cost clock, the writer-loss harm; journal damage (`build/wt-damage`); the head-without-its-tree test; the repetition fixes (`TODO/2026-12-13-repetition-list.md`,
+  `StoreDataWork.ACreditDeadlineIsOnTheInjectedTime` first); DeleteStress's nine forced cases (`TODO/2026-12-13-delete-stress-races.md`).
+- **Docs, "The problem is Time"** (the maintainer, 2026-12-13): `docs/guide/time.md` (2c4b999e, corrected dda08872 at the coordinator's word: future stamps come only from a clock set ahead; a Pi without its
+  clock boots behind). Linked from the README and the guide index. The hosts were asked through the coordinator to order their units after `time-sync.target` with the wait service enabled; Mimir,
+  Manannan and Ath have it, and the stopped ones get it when they resume.
+- **Sent and accepted 2026-12-13:** the hybrid clock answer, the G3 and G9 sizes (`TODO/2026-12-13-g3-g9-sizes.md`), the answers owed since 0.8.3, and ExactVersion until 0.9.0.
 - **Placed (the coordinator, 2026-12-13):** 0.8.6; the DurableStore release; then **holders per commit**, designed first (Lir's wills, Aonbharr's G9), with the new-envelope writes; then **range erase** (Ath on a
   fake until then); then wrap2, register-gc, the leases. Neither promised to a release number. Each design goes to the coordinator before code, with its tests from the harms. Holders must say what a reader sees
   for a commit standing short of its holders, and what happens when holders later drop below the count. Range erase must give its bound on span and how it meets a concurrent upsert inside the range. Lir,
