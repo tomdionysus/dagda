@@ -247,3 +247,9 @@ and converged_short in docs/ (heads guide) and the contract docs.
   call doesn't wait on the pass, on the stepped clock, red then green. TSan at the release's run covers it.
 - Single-flight test fault found: since c refuses after its first ask, `heads.entered()` could never grow, so "c was asked again" could not fire.
   Now it counts `asks`. Both tests wait 10 s (under the store's 15 s), so a red names its line.
+- **Correction (sent to the coordinator):** commit_path's retries are local (accept_locally conflicts, `space.cpp:526-559`); no retry runs the
+  offer. The majority is confirmed once, after it (`confirmed`/`confirm_majority`, :410-423), in one offer under one time point of
+  majority_offer_call, with put_history_entry/put_commit/accept clamped to it (`exchange.cpp:272-275`, :874). The release
+  (`lease/head_records.cpp:114-157`): converged() + mutate_delta (local commit + one offer) + converged(), no retry. **Longest hold by one release:
+  survey_call + majority_offer_call + survey_call = 7.5 s at the defaults (final).** Item 1 stays (the caller's deadline bounds the whole job);
+  its red is survey + offer + survey without the cap, not retries x offer.
