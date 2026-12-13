@@ -29,7 +29,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** (Part 1 lands on Dannan 0.14 first; no patch release, ruled 2026-12-13 ~16:30Z.)
   The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
   cannot go in 0.9.0 without reordering the 0.9.0 part 1 mends, tell the coordinator why before deciding otherwise.
-- **Resume here (2026-12-13, about 17:30Z on the board).** **The forge is a carbon copy of everything (the maintainer, 2026-12-13 ~17:05Z): every push goes to GitHub and the forge; no relayed hold overrides it.** **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
+- **Resume here (2026-12-13, about 17:55Z on the board).** **The forge is a carbon copy of everything (the maintainer, 2026-12-13 ~17:05Z): every push goes to GitHub and the forge; no relayed hold overrides it.** **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
   squash in three commits** (Decisions). `build/wt-squash`, branch feature/squash off develop: 95a4a056 (1, read-by-majority core) and f9b95883 (2,
   the bounded read). **Commit 1 counts (venus, GCC Release, -j 1, once): build rc 0; 1411 ran, 1339 passed, 71 skipped, 1 failed:
   `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` (10363 ms), commit 1's named red: the claim's read waits survey_call on a silent
@@ -44,6 +44,9 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      the claim test at survey 8 s green with the mend, red with (B)'s time point out; D's claim test red on commit 2. Then rebase the
      guard's rest onto commit 2 as commit 3.
   2b. **Develop onto Dannan 0.15.0, right after commit 3 (the coordinator, ~17:40Z, for Aonbharr serving on 0.15):** wrap2 gets 0.8.4, 0.8.5 and develop merged; the link-015 shim replaced by the real changes (seven headers take a clock, SimNodes clock hook c976a24); pin libdannan-dev 0.15.0 exactly; build, suite, test/package once on packaged 0.15.0; merge to develop; name the commit and count to the coordinator and Aonbharr. The rest of part 1 then lands on 0.15. Agreed (~17:45Z), with: no default clock left in any header (the IoC mend); a live 0.8.x patch branches from tag 0.8.5, never develop; a merge that resolves conflicts gets the same input read as any change.
+  2c. **Aonbharr's caught_up after a heal** (item 3 below), reordered ahead of item 1 by the coordinator (~17:55Z: Aonbharr's merge into develop waits
+     on it). Answer Aonbharr's "behind"/"unheard" question for its witness (no code) between steps, copied to the coordinator. No estimates; report each step when it passes.
+     The forge's stray `HEAD` branch is deleted (the maintainer's yes, 2026-12-13); GitHub had none.
   3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
      mend; each its own commit.
   4. Cases, suite once, push GitHub and the forge, COMPLETED.md, the one report (pending list in the design note's last section).
