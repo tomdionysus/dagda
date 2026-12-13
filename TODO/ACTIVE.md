@@ -760,7 +760,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **Forced tests wait on conditions only (the coordinator, 2026-12-13).** A real-time wait ends on its event, exists to turn a hang into a named
   failure, and its expiry is always the failure; the logic runs on the stepped clock.
 
-- **0.9.0 = DurableStore v2 + wrap/2, on Dannan 0.15.0 exactly (the coordinator, 2026-12-13).** Reason: Manannan 0.6, Ath and Aonbharr need both and repin once;
+- **0.9.0 = DurableStore v2 + wrap/2, on Dannan 0.15.0 exactly (the coordinator, 2026-12-13); 0.15.0 is served, checked on arm64 and amd64: build against the packaged libdannan-dev 0.15.0, pinned exactly.** Reason: Manannan 0.6, Ath and Aonbharr need both and repin once;
   0.8.6 stays on Dannan 0.14 so the fixes reach consumers without a repin. v20 prepare and the remaining PQ work go to the next minor.
 - **The bounded converged read (2026-12-13, under the coordinator's ruling).** The decisions taken in code: a short view is cached and labelled
   (`SpaceView::short_why`), so readers queued behind take its answer (single-flight); it stays current until news past the remote generation heard at read time, or
