@@ -135,7 +135,9 @@ TEST(DistributedStore, APutPublishesAtTheFloorAndCopiesPromptly) {
     const auto data = pattern(128 * 1024);
     const auto id = object_id(data);
     const auto evidence = writer.store().write(id, data, floor);
-    EXPECT_EQ(owners_answer.entered(), 0u);
+    // The prompt copy may set out at once; it is held at the owner, so the write returned
+    // with no owner's answer whichever thread ran first.
+    ASSERT_TRUE(owners_answer.wait_for_entries(1));
     EXPECT_TRUE(evidence.met);
     EXPECT_EQ(evidence.acknowledged(), 1u);
     EXPECT_TRUE(writer.data().has(id));
