@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-13 10:50Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-13 12:00Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -11,12 +11,14 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
 - **In progress:** the arm64 debs from the tag on neptune (claim `deb085`, `/root/deb085/`, `deb-run.sh 0.8.5`, waiter `bpflfctjl`); the hosted CI run 49094803482 on the tagged commit (waiter `b1uhnmdrt`). Then: check
   the debs once (`libdannan0.14 (>= 0.14.1)`, installs beside 0.14.2), amd64 by the GitHub deb workflow on the tag, `release.sh -n`, stage both to `tomcully-apt/incoming/dagda/0.8.5/`, send the sha256s to the
   coordinator (it gives the maintainer the signing alert), AskUserQuestion round (sign and upload; the `pull_request` trigger; holders for G9; range erase), delete merged branches (`release/0.8.5`).
-- **Sent:** the DurableStore contract to Mimir and the coordinator. Version 2 (`build/durable-contract.md`; v1 kept beside it) answers the coordinator's five points (sealing, the read cases,
-  idle, memory, fresh) and changes the interface: `Parts::suite` (the AEAD and the KDF through Dannan 0.15.0's port) and `DurableStoreOptions::max_queued_bytes`. **Waits on the coordinator:** whether
-  DurableStore's release goes onto Dannan 0.15.0 (recommended; P0 leaves no other way). Owed with that release: a salt and a key per file, the frame bound on both sides, the piece checks at open, a
-  windowed damage scan, a WARN line when `fresh` is honoured, a test per read case (red first), and the time to open per GiB on a Pi 4.
-- **New finding, Dagda-wide (2026-12-13), its own item after 0.8.6:** every sealed file (ledgers, journals, head history) seals per record under the one node-local key with random 96-bit nonces;
-  AES-GCM allows about 2^32 such seals per key, and one key serves a node for life. Mend: a salt and a key per file, derived through the KDF, a format change. Reported to the coordinator; nothing changed yet.
+- **DurableStore contract v2 accepted** (the coordinator, 2026-12-13; Mimir acknowledged: it passes its Suite, sizes `max_queued_bytes` to its nodes, sets `fresh` only from its own founding record). **Decision:**
+  DurableStore releases on Dannan 0.15.0, the AEAD and KDF through `dannan::crypto::Suite` in `Parts`; it waits on 0.15.0's tag (order 87). Owed with it: the per-file salt and key, `max_frame_bytes` and the six refusals
+  with their three mends (each test red first), `max_queued_bytes`, the WARN on `fresh`, the wiped-disk known limit, the open time per GiB measured once on a Pi 4 and once on a Pi 5.
+- **The nonce finding, sized and sent (2026-12-13), waiting on the coordinator to place it against 0.8.6; change nothing until then.** The busiest key is the domain storage key (every object, every member,
+  store/sealing.cpp:22-24; Macha's from the cluster key, never rotated), not the node-local key. 2^32 random-nonce seals per key (SP 800-38D, collision odds about n^2/2^97, 2^-33 at the limit): 136 years at 1 a
+  second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
+  (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
+  it from its first release.
 - **Then:** the owed answers (G3 and G9 sizes, the upgrade check, the hybrid clock, the repetition list, DeleteStress's races as forced cases), then 0.8.6.
 - **Answered and accepted (2026-12-13), the head held without its tree:** a register commit is answered from its writer alone (heads/space.cpp:452-470), so a lost commit is the known one-copy risk; only the lease space asks a
   majority (lease/lease_space.cpp:283-286) and it has no tree, so no acknowledgement counts a node lacking one. A writer only restarted: commits needing its nodes fail "tree node unavailable" until it is back, then
