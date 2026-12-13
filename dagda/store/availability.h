@@ -153,7 +153,7 @@ class DAGDA_EXPORT AvailabilityService {
   contract::ObjectLedger::InventoryHandle _joined_inventory;
   contract::HeldIdentity _joined_identity;
   dannan::contract::TimePoint _surveyed_at{};
-  dannan::contract::Clock::duration _surveyed_cost{};
+  dannan::contract::TimePoint::duration _surveyed_cost{};
   // A survey a peer could not finish: retried from retry_floor, doubling to
   // retry_ceiling, never parked; an answer clears it.
   dannan::sched::RetryState _retry;
