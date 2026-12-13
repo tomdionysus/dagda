@@ -28,7 +28,11 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   Building on venus under claim `main` (2 cores, until 13:17Z): the tree is at `/root/guard/src`, `run.sh` against the installed libdannan-dev 0.14.2, results in `/root/guard/built` and `build.log`.
   (The first configure took a stale `dannan_DIR` from the old gate tree; the cache was cleared.) Next: each case red with its rule taken out, then green, once (`build/gate-085/guard-reds.py`, `redgreen.sh`);
   release the claim; merge to develop; send the coordinator the D error's answer (1).
-- **Item 2 is starting** on `feature/future-stamp` (`build/wt-stamp`, local, from b7681e53's parent 2c6d7f2a); nothing written yet. Tests first: 1 to 8 of the design for the refusal.
+- **Item 2 is written, not yet built** on `feature/future-stamp` (`build/wt-stamp`, local, uncommitted, from 2c6d7f2a). Tests 25 to 28 in heads_register_map_test.cpp are the design's 1, 6 and 8,
+  plus the line at open. The code: `RegisterStampAhead`; a `StampWatch` per hlc map (register_map.cpp: the check in `stamp()` before the empty-ops return, one error line and one info line per
+  transition, `RegisterOptions::logger` filled by Context::Registers::open); the new `SpaceSpec::status`, published by node.cpp as `heads.<space>.stamp_ahead_ms` and `stamp_ahead_refusals`;
+  Space tells `on_head` of the committed head at open. A map serves one space (spec with another name throws). Next: a syntax check (`build/syntax-*.sh` pattern), then on a Pi each test red with
+  the check (or the open call) taken out and green with it in, once; the lease space's stamps read and reported; docs (time.md, the Registers guide); then commit and merge.
 - **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
   with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). Item 2 is coded next.
   **Item 3 goes ahead without Dannan (the maintainer, through Dannan, 2026-12-13: no call to lower the clock ceiling, ever).** A node whose ceiling is ahead waits for real time or rejoins under a
