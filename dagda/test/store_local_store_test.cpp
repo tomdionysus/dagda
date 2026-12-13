@@ -1175,6 +1175,24 @@ TEST(StoreLocalStore, AgesFollowTheWallClockAndATouch) {
   EXPECT_FALSE(store->has(object_id(large)));
 }
 
+// A fresh object is as old as the node's wall says, not the file system's: on a node whose wall
+// runs ahead of the real clock, a loose object just written is young, not collectable.
+TEST(StoreLocalStore, AFreshLooseObjectIsYoungOnAWallAheadOfTheRealClock) {
+  StoreBed bed;
+  const auto root = bed.dir.path() / "store";
+  auto store = bed.open(root, packed_options(64ULL * 1024 * 1024, 1024 * 1024));
+  const auto large = pattern(300 * 1024, 3);
+  const auto id = object_id(large);
+  bed.wall.advance(2h);
+  ASSERT_TRUE(store->put(id, large));
+  ASSERT_FALSE(store->is_packed(id));
+  EXPECT_FALSE(store->older_than(id, 1h));
+  EXPECT_FALSE(store->remove_if_older_than(id, 1h));
+  EXPECT_TRUE(store->has(id));
+  bed.wall.advance(2h);
+  EXPECT_TRUE(store->older_than(id, 1h));
+}
+
 // Every object held, packed and loose, once each.
 TEST(StoreLocalStore, ListsEveryObjectOnce) {
   StoreBed bed;

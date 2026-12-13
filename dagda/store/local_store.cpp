@@ -844,6 +844,9 @@ bool LocalStore::put_loose_locked(const ObjectId& id, const SealedRecord& sealed
       const auto header = encode_loose_header(sealed.plain_size, record);
       if (header.size() + sealed.ciphertext.size() != need) throw std::logic_error("local store loose object size mismatch");
       _files.install(file, header, sealed.ciphertext);
+      // Its age is read on the node's wall (age_ms), so it is stamped from it, as a touch is.
+      std::error_code stamp_error;
+      std::filesystem::last_write_time(file, wall_file_time(), stamp_error);
       installed_stamp = loose_stamp(file);
       if (!installed_stamp) throw std::runtime_error("cannot stat installed local object");
     }
