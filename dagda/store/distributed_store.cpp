@@ -718,6 +718,18 @@ struct DistributedStore::RepairState {
       retries.emplace(id, Retry{now + retry_first, retry_first});
     }
   }
+  // Until the first retry is due, rounded up so that waiting it out reaches the retry.
+  // Nothing is pulled while nothing here could store it, and a disk coming back is an
+  // event of its own: without one the pulls' are not counted.
+  std::optional<std::chrono::milliseconds> retry_in(TimePoint now, bool can_store) const {
+    std::optional<TimePoint> first;
+    for (const auto* retries : {&push_retries, &pull_retries}) {
+      if (retries == &pull_retries && !can_store) continue;
+      for (const auto& [id, retry] : *retries) first = first ? std::min(*first, retry.due) : retry.due;
+    }
+    if (!first) return std::nullopt;
+    return std::chrono::ceil<std::chrono::milliseconds>(std::max(*first - now, TimePoint::duration::zero()));
+  }
   // Schedules `id` again after retry_first, the delay not doubled: a pull a promise
   // holds back fetches as soon as the promise lapses.
   static void retry_soon(std::map<ObjectId, Retry>& retries, const ObjectId& id, TimePoint now) {
@@ -3878,6 +3890,7 @@ void DistributedStore::finish_repair_pass(RepairResult& result) {
   // A pass a list changed under may have passed objects before they were
   // listed: another runs rather than report settled.
   result.complete = !state.spans_change;
+  result.retry_in = state.retry_in(_time.now(), _data.online_backends() > 0);
   state.spans_change = false;
   state.passes.fetch_add(1, std::memory_order_relaxed);
   state.queue_at = 0;
@@ -4126,6 +4139,10 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     const auto capacity = peer.advert_u64(capacity_advert).value_or(0);
     return !capacity || used_of(peer) + extent <= capacity;
   };
+  // Whether the credit covers `bytes` more beside `planned`. The bank holds no more than the
+  // window, so a full one with nothing spent starts one object whatever its copies cost, and
+  // owes the rest: waiting for more credit would be waiting for ever.
+  const auto affords = [&](uint64_t planned, uint64_t bytes) { return spent + planned + bytes <= byte_budget || (!spent && !planned && byte_budget >= limit); };
   // What the diff says a peer holds, or nothing for a peer it did not ask.
   const auto known_present = [&](const NodeId& peer, const ObjectId& id) -> std::optional<bool> {
     if (!state.listed) return std::nullopt;
@@ -4221,7 +4238,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       // under a viewer), nor one the window has no room for.
       if (!lacking.empty()) {
         const uint64_t bytes = _data.payload_size(plan.id) * lacking.size();
-        if (spent + estimated + bytes > byte_budget) {
+        if (!affords(estimated, bytes)) {
           result.credit_limited = true;
           stop_all = true;
           break;
@@ -4358,7 +4375,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       // Credit pays for bytes put on the wire, never for finding out which are
       // needed.
       const uint64_t object_bytes = read->bytes.size() * wanted.size();
-      if (spent + object_bytes > byte_budget) {
+      if (!affords(0, object_bytes)) {
         result.credit_limited = true;
         stop_all = true;
         planned = p;
@@ -4367,6 +4384,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       for (const auto* peer : wanted) send_now(plans[p], *peer, read->bytes);
       spent += object_bytes;
       result.credit_spent += object_bytes;
+      result.overdrawn = spent > byte_budget ? spent - byte_budget : 0;
     }
     // What was offered past here is offered again from here, and the peer's
     // promise renewed.

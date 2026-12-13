@@ -619,11 +619,12 @@ class ClockOnly final : public Mutation {
   Bytes _payload;
 };
 
-// S4 on Macha's own state: a space's commit extends the head two real nodes left, with
-// the next dot of the author in author.meta. The frame seals as Macha's, the whole chain
+// S4 on Macha's own state: a space's commit extends the head two real nodes left. Macha's
+// author.meta names no author before its own, as a record of a node's id does, so the space
+// takes a new one, once, and the old one's entry stands. The frame seals as Macha's, the whole chain
 // still reads frame by frame, and it all reopens. Macha's own codec is what a real commit
 // runs at the port; this holds only what is Dagda's.
-TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateWithTheNextDot) {
+TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateUnderAnAuthorOfItsOwn) {
   dannan::test::TempDir dir;
   for (const auto& [name, bytes] : read_checked_in("state-scratch")) write_file(dir.path() / name, bytes);
   const auto key = fixture_key();
@@ -647,6 +648,9 @@ TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateWithTheNextDot) {
   };
   const MutationFactory mutation = [](const State& parent) { return std::make_unique<ClockOnly>(parent); };
 
+  const auto recorded_plain = open_file(*key, author_magic, author_magic, read_file(dir.path() / "author.meta"));
+  const NodeId recorded{Reader(recorded_plain).fixed<16>()};
+
   Record first;
   Dot dot;
   {
@@ -663,13 +667,17 @@ TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateWithTheNextDot) {
     EXPECT_EQ(outcome.body, HistoryEntry::Body::full);
     EXPECT_EQ(space->replica().committed().hash, first.hash);
 
-    // The clock moved by that one entry, and the author continues what author.meta held.
+    // The clock moved by that one entry, a new author's.
     auto expected = parent_clock;
     expected[dot.author] = dot.sequence;
     EXPECT_EQ(opaque_fields(first.payload).clock, expected);
-    const auto at = parent_clock.find(dot.author);
-    ASSERT_NE(at, parent_clock.end()) << "the fixture's own author";
-    EXPECT_GT(dot.sequence, at->second);
+    EXPECT_FALSE(parent_clock.contains(dot.author));
+    EXPECT_EQ(dot.sequence, 1U);
+    EXPECT_TRUE(parent_clock.contains(recorded));
+    // The id Macha's record held is kept among the past ones.
+    const auto authors = space->replica().own_authors();
+    EXPECT_EQ(authors.own, std::vector<NodeId>{dot.author});
+    EXPECT_EQ(authors.node, recorded);
     // Everything past the clock is the parent's, byte for byte.
     const auto tail = head.payload.size() - clock_offset(head.payload) - (4 + parent_clock.size() * 24);
     EXPECT_TRUE(
@@ -684,6 +692,7 @@ TEST(HeadsReplicaBytes, ASpaceCommitExtendsMachasStateWithTheNextDot) {
   auto reopened = open();
   EXPECT_EQ(reopened->replica().committed().hash, first.hash);
   EXPECT_FALSE(reopened->replica().recovery_required());
+  EXPECT_EQ(reopened->replica().own_authors().node, recorded);
   const auto next = reopened->mutate_delta(mutation);
   EXPECT_EQ(next.dot->author, dot.author);
   EXPECT_EQ(next.dot->sequence, dot.sequence + 1);

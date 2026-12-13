@@ -303,11 +303,13 @@ class StoragePool final : public contract::ObjectStore {
   /// if `claimed` says it is unclaimed both before the slice decides and again
   /// just before the irreversible delete, and, given `sightings`, only once
   /// this node has seen it unreferenced and unclaimed for `unreferenced_grace`
-  /// at `now_unix_ms` on its own clock. Single owner.
+  /// at `now_unix_ms` on its own clock. `superseded` is asked just before each delete, with the
+  /// object marked: true says the owner's heads have moved past `live`, and the slice ends there,
+  /// deferred and not complete, with every sighting kept. Single owner.
   MaintenanceResult gc_step(const contract::IdLookup& live, const std::vector<ObjectId>& protected_ids, std::chrono::milliseconds orphan_grace,
                             size_t operation_budget, const std::function<bool()>& should_yield = {}, const ClaimCheck& claimed = {},
                             ledger::UnreferencedSince* sightings = nullptr, uint64_t now_unix_ms = 0,
-                            std::chrono::milliseconds unreferenced_grace = std::chrono::milliseconds(0));
+                            std::chrono::milliseconds unreferenced_grace = std::chrono::milliseconds(0), const std::function<bool()>& superseded = {});
 
   /// A complete rebalance pass, for tests and explicit callers. Single owner.
   uint64_t rebalance_once(uint64_t budget_bytes = 0);

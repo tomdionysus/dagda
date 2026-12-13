@@ -60,6 +60,11 @@ Space::Space(SpaceSpec spec, ReplicaOptions replica, SpaceServices services)
   if (!_spec.codec) throw std::invalid_argument("a head space needs its owner's codec");
   if (!_services.read_nodes || !_services.commit_nodes) throw std::invalid_argument("a head space needs its node stores");
   _replica = std::make_unique<Replica>(std::move(replica));
+  if (_replica->leave_node_author(_services.self))
+    _logger.warn(
+        "head space " + name() +
+        " wrote until now under an author that may be a node id, as 0.5.0 and earlier had every space do; it has an author of its own from here on. Objects it "
+        "claimed before stay claimed, as no space can tell those claims from another's");
   if (_services.seed) _services.seed->remember(_services.space, _replica->committed());
 }
 
@@ -209,9 +214,18 @@ Record Space::maybe_reconfigure(const Record& initial) {
   return cache_record(proposed, changed);
 }
 
-std::vector<Record> Space::usable_heads() const {
+void Space::clear_stale_set_aside() const {
   if (_replica->set_aside_generation() && _services.membership_stamp && _set_aside_stamp.load(std::memory_order_acquire) != _services.membership_stamp())
     _replica->clear_set_aside();
+}
+
+std::vector<HeadIdentity> Space::usable_head_identities() const {
+  clear_stale_set_aside();
+  return _replica->usable_head_identities();
+}
+
+std::vector<Record> Space::usable_heads() const {
+  clear_stale_set_aside();
   if (!_replica->set_aside_generation()) {
     _set_aside_count.store(0, std::memory_order_relaxed);
     return _replica->accepted_heads();

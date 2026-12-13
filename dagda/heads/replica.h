@@ -158,8 +158,22 @@ class Replica {
   // A commit carrying this dot was accepted here. Memory only until the next
   // reservation (R9).
   void note_author_accepted(const Dot& dot) DANNAN_EXCLUDES(_mutex);
+  // Where this node still authors under a node id, as every space with no author record did
+  // up to 0.5.0, it takes an author of its own, the node id kept among the past ones; true when
+  // it did. That id is every such space's, so no clock can tell their claims apart. The id may be
+  // an earlier one of this node's: an author made at random always has the id it replaced among
+  // the past ones, so a record with none past is under a node id. Called before the first
+  // mutation; any other record, or none, is left unread.
+  bool leave_node_author(const NodeId& node) DANNAN_EXCLUDES(_mutex);
   // This node's author ids, the current one first.
   std::vector<NodeId> author_ids(const NodeId& node, const HeadClock& head_clock) DANNAN_EXCLUDES(_mutex);
+  // Whose the ids in this node's author record are, making no record where there is none.
+  struct OwnAuthors {
+    std::vector<NodeId> own;     // Made at random for this space, so nothing else wrote under them.
+    std::optional<NodeId> node;  // The node id the first of them replaced, or still authored under.
+  };
+  // Neither with no record, or one that cannot be read: the first mutation reports that.
+  OwnAuthors own_authors() DANNAN_EXCLUDES(_mutex);
 
   std::optional<HistoryEntry> history_entry(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   std::optional<HistoryLinks> history_links(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
@@ -269,7 +283,10 @@ class Replica {
   Bytes encode_history_frame(const HistoryEntry& entry) const;
   HistoryEntry read_history_entry(const HistoryIndexEntry& index) const;
   static HistoryIndexEntry index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes);
-  void write_history_frame(std::span<const uint8_t> bytes) const;
+  // Writes a frame at `at`, where the history's good bytes end: what a write that failed left past it
+  // is cut off first. One that fails leaves nothing, if the disk lets it be cut, and the next write
+  // cuts it otherwise. Logged once when writes begin to fail, and once when one is good again.
+  void write_history_frame(std::span<const uint8_t> bytes, uint64_t at) const;
   void append_history(const HistoryEntry& entry) DANNAN_REQUIRES(_mutex);
   void load_history() DANNAN_REQUIRES(_mutex);
   void load_heads() DANNAN_REQUIRES(_mutex);
@@ -376,6 +393,8 @@ class Replica {
   uint64_t _journal_bytes DANNAN_GUARDED_BY(_mutex) = 0;
   size_t _history_records DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _history_bytes DANNAN_GUARDED_BY(_mutex) = 0;
+  // A history write failed and none has been good since.
+  mutable std::atomic_bool _history_failing{false};
   bool _recovery_required DANNAN_GUARDED_BY(_mutex) = false;
   // True only inside the constructor, where a pause under the mutex abandons
   // nothing: the replica never existed.

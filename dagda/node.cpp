@@ -549,7 +549,11 @@ void Node::open() {
         std::make_unique<ledger::UnreferencedSince>(_options.state / "retention" / "unreferenced-control.bin", _node_local, _context.logger("dagda.gc"));
     _local_cpu.emplace(_options.maintenance.cpu);
     _gates = std::make_unique<MaintenanceGates>(_options.repair.foreground_quiet);
-    _register_reachability = std::make_unique<heads::RegisterReachability>(_register_spaces, _spaces.get());
+    _register_reachability = std::make_unique<heads::RegisterReachability>(_register_spaces, _spaces.get(), [this] {
+      std::vector<dannan::identity::NodeId> known{_context.identity().id()};
+      for (const auto& node : _context.nodes().roster()) known.push_back(node.id);
+      return known;
+    });
     _reachability = std::make_unique<ledger::UnionReachability>(*_register_reachability);
     {
       dannan::contract::Lock providers(_providers_mutex);
