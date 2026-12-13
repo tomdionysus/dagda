@@ -756,6 +756,17 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   rest of the guard; then item 1 and the maintenance-lock mend, each its own commit. Each builds and passes the suite alone; counts for (1)
   and (2) from one run each. Reason: the bounded read is woven into the read path (1) restructures; a port onto develop's old read_group would
   be a second implementation thrown away when the guard lands. Supersedes "the bounded read lands first".
+  Done in `build/wt-squash` (feature/squash): 95a4a056 (1; the restored-node lease case left to (3)), f9b95883 (2; the rebase forced
+  dropping the guard's not_taken/_compared bookkeeping, and D's claim test moves to (3) because it cannot pass before the refresh mend).
+- **A lease operation's warming refresh is not queued ahead of it (the coordinator, 2026-12-13 ~15:00Z).** Cause: keeper acquire,
+  take_over and release (keeper.cpp:105, :112, :121) call records.read(), which queues refresh() (head_records.cpp:73) on the single spaces
+  worker ahead of the join, bounded by survey_call alone; with survey_call over half the deadline the claim's time point passes while it
+  waits. The refresh changes no answer. Mend, with (B) in commit (3): those three read the cached record without a refresh, used only to
+  start the operation, never to decide it, a comment at each site. Forced cases: cache free and majority held -> the acquire refuses with
+  the majority's reasons; the claim test at survey 8 s, deadline 10 s: red now (seen: the store's completion did not arrive), green with
+  the mend, red with (B)'s time point taken out; all three named in the report. In item 1: a host-triggered refresh gets its own named
+  bound, single-flight per space (one queued or running), a refresh cut short counted in status; forced test: N host reads then a lease
+  operation whose time point, from acceptance, is met.
 - **One time point per host operation on the spaces worker (the coordinator, 2026-12-13).** The bound is the earlier of the caller's deadline and a
   named per-operation option; past it the operation refuses with why, counted in status. Reason: a release holds the single worker for
   survey_call + majority_offer_call + survey_call (7.5 s at the defaults) whatever the caller asked. Kept whole, not split across worker jobs,
