@@ -240,3 +240,10 @@ and converged_short in docs/ (heads guide) and the contract docs.
   data/control_sightings() (:766, :771) and publish_inventory() (:776), so a host call there waits for the pass. Proposed to the coordinator:
   one time point per repair pass, plus taking those accessors off the maintenance lock if they need only a stable pointer; forced test: a silent
   peer during repair, register_reachability meanwhile. Placement awaits its answer (beside item 1 or a separate 0.8.6 item).
+- **Placed (the coordinator):** the maintenance-lock mend goes in the guard work right after item 1, as its own commit. The main mend: take the
+  accessors off `_maintenance_mutex`, each with a written reason (a stable pointer set before start and never reset, or its own narrower lock;
+  anything mutated during a pass gets a narrower lock, never a bare read). register/unregister_reachability keep a lock, never one held across
+  network. Second guard: the repair pass's time point, a named option, with why and a count when a pass is cut short. Forced test: by name, a host
+  call doesn't wait on the pass, on the stepped clock, red then green. TSan at the release's run covers it.
+- Single-flight test fault found: since c refuses after its first ask, `heads.entered()` could never grow, so "c was asked again" could not fire.
+  Now it counts `asks`. Both tests wait 10 s (under the store's 15 s), so a red names its line.
