@@ -3,6 +3,33 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-13: 0.8.5 gated and tagged
+
+Tag 0.8.5 (annotated) at 1a07de34, main fast-forwarded to it, develop merged (e050317b), pushed to origin and the forge (the forge hold of 2026-12-11 released by the
+coordinator). The gated commit is a6081514; since then only tests, notes and LLMS.yaml differ: CHANGELOG.md, LLMS.yaml, docs/guide/leases.md, docs/guide/registers.md,
+dagda/test/node_maintenance_test.cpp, dagda/test/store_repair_test.cpp (list sent to the coordinator).
+
+The gate, once each, on a6081514 unless named:
+- check passed; docs passed (590eb56d, and again on 1a07de34).
+- Release, saturn, GCC: 1400 tests in 142 suites, 1397 passed; the 3 permission cases (NodeSeams.AStopBetweenBackends..., NodeSeams.AStopInsideTheClaimsCompaction...,
+  StoreRepair.ARootQuestionWhileHoldingsSeedIsRefused) then passed as nobody, counted by hand.
+- Clang, saturn: 1397 passed, the 3 as nobody, 0 warnings. ASan, venus: 687 in 69 suites, then the 3 as nobody.
+- TSan, neptune (6cd3afcd): rest 475 ran, 471 passed, 3 skipped (the permission cases), 1 failed (`StoreRepair.ADebtOutlivesAQuietPass`, 2 of 4 copies); three 3 of 3 (the
+  head-without-tree cases, asserting the whole tree at the reader before the writer stops); two 2 of 2 with the deadlock detector off, TSan's 2 lone cases, counted by hand;
+  nobody 3 of 3; with the cut-off run's 922 passed. No ThreadSanitizer report.
+- The fourth TSan case and its mend (1a07de34): the survey's pacing reads the real clock, which stepped passes do not move; `SlowLink` surveys unpaced (`share = 0`). Red with a
+  huge share (2 of 4 copies) and green with 0 once each on saturn's clang release tree (`/root/gate-085/redgreen2/`); the first red/green try is void (a wrong build path ran
+  the old binary). The case then passed once under TSan on neptune (967 ms). Owed in 0.8.6: the clock behind the port and a pacing test.
+
+What the record must say (the coordinator's list):
+- In the crash case no process was killed and no power was cut. Its first three forms prove lines 255-256, not 257; the fourth proves 257.
+- 494e3d1b never had a release build.
+- C tried 0.7.1, not 0.7.0. D is heads off; a roll with heads on is not covered.
+- The wider repair case's first pair of runs was void: the test's own hook refused every copy to both peers.
+- Four new cases owe no red run.
+- The by-hand step after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5.
+- Known in the notes: a register head held without its tree; the survey's real clock.
+
 ## The full-disk mend, in 0.8.5 (2026-12-11)
 
 Merged into `release/0.8.5` as 14a49eb9 and a6081514. Design: `2026-12-11-journal-damage.md`, "The mend". `ledger/sealed_journal.{h,cpp}` and the replica's `history.log`: a write or sync that fails cuts the file back to its last

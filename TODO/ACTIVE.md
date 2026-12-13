@@ -6,15 +6,13 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
-**2026-12-13, resumed (the maintainer: "Continue autonomously, until you need me").** Board name `dagda-ee`. Forge pushes still held (origin only).
-- **TSan done (2026-12-13, neptune, 6cd3afcd's TSan tree, once each):** `rest` 475 ran, 471 passed, 3 skipped (the permission cases), 1 failed (`StoreRepair.ADebtOutlivesAQuietPass`, below); `three` 3 of 3 passed,
-  each asserting the whole tree at the reader before the writer stops; `two` 2 of 2 (deadlock detector off); `nobody` 3 of 3. No ThreadSanitizer report anywhere. With the cut-off run's 922 passed
-  (`/root/gate-085/tsan/tsan.log`; its one failure is among the three) that is the whole TSan step. Logs `/root/gate-085/tsan-rest/`.
-- **The fourth case's mend, 1a07de34 on `release/0.8.5`** (accepted by the coordinator): red with a huge share and green with 0 on saturn's clang release tree, once each (`/root/gate-085/redgreen2/`: red 2 of 4 copies,
-  green OK; the first try `redgreen/` ran the old binary by a wrong build path and is void, though its two runs of the gated binary, one failed and one passed, show the case raced). **Running now:** the case once under TSan on
-  neptune (`tsan-one.sh`, `/root/gate-085/tsan-one/`, waiter `bjiv3cwu7`; claim `tsan085`). If it passes: release the claim, send the coordinator the counts, then tag.
-- **Then the release (item 2 below).** `release/0.8.5` is at 1a07de34. Files differing from the gated a6081514: CHANGELOG.md, LLMS.yaml, docs/guide/leases.md, docs/guide/registers.md,
-  dagda/test/node_maintenance_test.cpp, dagda/test/store_repair_test.cpp. The notes name both new known limits (the head without its tree; the survey's real clock).
+**2026-12-13: 0.8.5 is tagged** (1a07de34, annotated, from main; the coordinator accepted it: "tag it"). main and develop (merge e050317b) and the tag are pushed to origin AND the forge (the forge hold
+is released by the coordinator's "Push to the forge and GitHub"; both servers level). Board name `dagda-ee`. The gate record is in COMPLETED.md.
+- **In progress:** the arm64 debs from the tag on neptune (claim `deb085`, `/root/deb085/`, `deb-run.sh 0.8.5`, waiter `bpflfctjl`); the hosted CI run 49094803482 on the tagged commit (waiter `b1uhnmdrt`). Then: check
+  the debs once (`libdannan0.14 (>= 0.14.1)`, installs beside 0.14.2), amd64 by the GitHub deb workflow on the tag, `release.sh -n`, stage both to `tomcully-apt/incoming/dagda/0.8.5/`, send the sha256s to the
+  coordinator (it gives the maintainer the signing alert), AskUserQuestion round (sign and upload; the `pull_request` trigger; holders for G9; range erase), delete merged branches (`release/0.8.5`).
+- **Sent:** the DurableStore contract (`build/durable-contract.md`) to Mimir (received; Mimir builds 0.3.0 on it after its 0.2.3) and to the coordinator.
+- **Then:** the owed answers (G3 and G9 sizes, the upgrade check, the hybrid clock, the repetition list, DeleteStress's races as forced cases), then 0.8.6.
 - **Answered and accepted (2026-12-13), the head held without its tree:** a register commit is answered from its writer alone (heads/space.cpp:452-470), so a lost commit is the known one-copy risk; only the lease space asks a
   majority (lease/lease_space.cpp:283-286) and it has no tree, so no acknowledgement counts a node lacking one. A writer only restarted: commits needing its nodes fail "tree node unavailable" until it is back, then
   `ensure_control_local` (heads/control_node_store.cpp:31-35) fetches them: it ends by itself. In 0.8.5's notes as a known limit (2eedc2e9). 0.8.6: forced test first (hold the replicator's claims back, read at b, stop a),
@@ -25,8 +23,7 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
   17:51 still readable (if yes, a false alarm: a merged clock short an entry; if not, a lost acknowledged write). Either way a false rotation adds a clock entry for good (only 64 past authors kept): ours to fix.
   0.8.6: forced test (a newcomer commits from an older view, then a merge at the old node), beside the restore guard, which changes this check.
 - **Order, settled (the coordinator, 2026-12-13, from its decision of 2026-12-10):** 0.8.5, 0.8.6, then DurableStore (`feature/durable-store`) in its own release, ahead of wrap2, register-gc and the lease work. Why: Mimir's live
-  nodes hold every key in memory and tomcully.com needs persistent storage now. **Owed straight after the 0.8.5 tag:** the DurableStore contract (interface and guarantees) to Mimir and the coordinator, before the rest of
-  its build, so Mimir can start against it. Older mentions of "the 0.11.0 DurableStore" mean this release.
+  nodes hold every key in memory and tomcully.com needs persistent storage now. The contract was sent 2026-12-13. Older mentions of "the 0.11.0 DurableStore" mean this release.
 - **TSan's fourth failure (2026-12-13), a test racing the real clock:** `StoreRepair.ADebtOutlivesAQuietPass` got 2 copies of 4. The survey after an inventory change waits 20 times its last cost
   (availability.cpp:166-170), measured on the real clock (availability.cpp:136, 237), which the stepped passes do not move. Accepted for 0.8.5 (the coordinator): `SlowLink` surveys unpaced (`share = 0`), red with a huge
   share and green with 0 once each on saturn, the case once under TSan; 1a07de34 on `release/0.8.5`, notes name the survey's real clock as known. **Owed in 0.8.6 (the coordinator: a clock named outside the root, against
