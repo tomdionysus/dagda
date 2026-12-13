@@ -16,7 +16,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
 - **DurableStore contract v2 accepted** (the coordinator, 2026-12-13; Mimir acknowledged: it passes its Suite, sizes `max_queued_bytes` to its nodes, sets `fresh` only from its own founding record). **Decision:**
   DurableStore releases on Dannan 0.15.0, the AEAD and KDF through `dannan::crypto::Suite` in `Parts`; it waits on 0.15.0's tag (order 87). Owed with it: the per-file salt and key, `max_frame_bytes` and the six refusals
   with their three mends (each test red first), `max_queued_bytes`, the WARN on `fresh`, the wiped-disk known limit, the open time per GiB measured once on a Pi 4 and once on a Pi 5.
-- **The nonce finding, placed (the coordinator, 2026-12-13): 0.8.6 unchanged. The DurableStore release (Dannan 0.15.0) carries the reader for both envelopes, writes v19 everywhere except DurableStore (new envelope
+- **The nonce finding, placed (the coordinator, 2026-12-13): 0.9.0 part 1 unchanged. The DurableStore release (Dannan 0.15.0) carries the reader for both envelopes, writes v19 everywhere except DurableStore (new envelope
   from its first frame), and adds a seal counter per root key (domain and node-local) in figures and in the status hosts read. The next minor writes the new envelope once every member reads it.** Reason: no live key
   near the limit by the figures; the envelope arrives with the Suite anyway; the counter measures the live rate instead of inferring it.
 - **Plan item, no work yet (the coordinator, 2026-12-13):** the domain key comes from a cluster key that never changes, so it has no rotation. To be designed as its own item.
@@ -26,23 +26,25 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
 - **Ruled (the coordinator, 2026-12-13 ~15:45Z): 0.9.0 is the first Dagda minor on Dannan 0.15.0 (pinned exactly), and it carries DurableStore v2 AND wrap/2 with
-  the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** 0.8.6 stays on Dannan 0.14 as a patch of fixes.
+  the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** (Part 1 lands on Dannan 0.14 first; no patch release, ruled 2026-12-13 ~16:30Z.)
   The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
-  cannot go in 0.9.0 without reordering the 0.8.6 mends, tell the coordinator why before deciding otherwise.
-- **Resume here (2026-12-13, about 15:10Z on the board).** **In hand: the squash in three commits** (Decisions). `build/wt-squash`, branch
-  feature/squash off develop: 95a4a056 (1, read-by-majority core) and f9b95883 (2, the bounded read). Commit 1's build + full suite were
-  running once on venus (venus src synced to commit 1 by `build/sync-venus.sh <worktree>`; logs /root/guard/c1-build.log, c1-suite.log;
-  claim `main` on venus held for it). Then, in order:
+  cannot go in 0.9.0 without reordering the 0.9.0 part 1 mends, tell the coordinator why before deciding otherwise.
+- **Resume here (2026-12-13, about 16:30Z on the board).** **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
+  squash in three commits** (Decisions). `build/wt-squash`, branch feature/squash off develop: 95a4a056 (1, read-by-majority core) and f9b95883 (2,
+  the bounded read). Commit 1's build + full suite running once on venus (background, venus src synced to commit 1 by `build/sync-venus.sh
+  <worktree>`; logs /root/guard/c1-build.log, c1-suite.log; claim `main` on venus held for it). Then, in order:
   1. Commit 1's counts; commit 2: sync, build, suite once; the stall and single-flight tests red with commit 2's mend taken out (on commit 1).
-  2. Commit 3 in `build/wt-guard` (feature/restore-guard, uncommitted on top of d7311503): the keeper refresh mend is written
-     (`LeaseRecords::read_held`, keeper.cpp's three sites commented; head_records.cpp read() = refresh + read_held). Owed: the evidence
-     on non-writing answers (Acquisition gets `from_cache` and the view's age by the node's clock; Space keeps no converged time yet, only
-     `_view_until` at space.h:809, so add one), the docs line beside the absence window (a stale held_elsewhere is a liveness cost, not a
-     safety one), the forced case cache-free/majority-held, the claim test at survey 8 s (edited in wt-guard: red seen, then green with
-     the mend, then red with (B)'s time point out). Then rebase the guard's rest onto commit 2 as commit 3.
+  2. Commit 3 in `build/wt-guard` (feature/restore-guard, e449fe84 WIP on d7311503, more uncommitted): the keeper refresh mend
+     (`LeaseRecords::read_held`) and the evidence are written: `Acquisition`/`Release` gain `from_held_record` and `record_age`;
+     `LeaseRecords::held_age()` (zero by default; HeadLeaseRecords answers `Space::view_age()`, from `_view_taken_at` set in
+     view_taken_locked); docs/guide/leases.md says so and states a stale held_elsewhere is a liveness cost. Owed: build; the fixture
+     (test/fixtures/lease.h) if it needs held_age; the forced case cache-free/majority-held (HeldLeaseSpace in heads_survey_test.cpp);
+     the claim test at survey 8 s green with the mend, red with (B)'s time point out; D's claim test red on commit 2. Then rebase the
+     guard's rest onto commit 2 as commit 3.
   3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
      mend; each its own commit.
   4. Cases, suite once, push origin and forge, COMPLETED.md, the one report (pending list in the design note's last section).
+  5. The rest of part 1 (below), then develop moves to Dannan 0.15.0 with DurableStore and wrap/2. 0.9.0 is cut once, on the coordinator's fresh yes.
   Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer.
   **Dannan 0.15.0 is served** (checked arm64 and amd64): 0.9.0 builds on the packaged libdannan-dev 0.15.0, pinned exactly.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
@@ -75,7 +77,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      schedule. If (i): find why repair after the heal leaves node 2 behind. The forced test drives the heal on the stepped clock, red without the mend. To the coordinator before the
      mend: the design; after: the red line, the gate counts, the input read.
 - **Post-quantum, 0.9.0 (the maintainer through the coordinator, 2026-12-13; adds to P0):** "move all encryption that we control both ends of, and all certs we run, to PQE ASAP with minimal fallbacks, then retire the fallbacks." Both ends ours: PQ only in 0.9.0 (X25519MLKEM768 or ML-KEM, ML-DSA, through Dannan's crypto ports); certificates we run: ML-DSA; each fallback a named crypto::Relaxation (WARN on use, a refusing setting, a named retirement step); classical only on external links we cannot change, each listed; what 0.9.0 cannot carry says why (dependency and version, or a live migration needing the maintainer's go). **Owed: one short inventory to the coordinator after the guard squash, not before** (each classical path, both ends ours or not, PQ-only in 0.9.0 or why not, each fallback and its retirement step); the design goes in 0.9.0's plan.
-- **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal (done); (3) `dagda-restamp`; (4) the upgrade check B; (5) **head repair's pass bounded** (the coordinator, 2026-12-13: each get_history_record call at
+- **0.9.0 part 1, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal (done); (3) `dagda-restamp`; (4) the upgrade check B; (5) **head repair's pass bounded** (the coordinator, 2026-12-13: each get_history_record call at
   `exchange.cpp:540` has call_deadline, but the pass walks broken heads x peers in turn with no overall bound; one time point per pass, forced test: a silent
   peer during repair, the pass ends within its bound). The guard also gains **one time point per operation** (reads, offers, publish retries; the
   worker is held across retries today; `TODO/2026-12-13-bounded-converged-read.md`). **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
@@ -84,10 +86,10 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   new identity; the tool reports this node's ceiling (Dannan's `read_clock_ceiling`, or names `dannan-custody ceiling` where it is sealed) and never calls the space clear while it is ahead (test 12).
   The lease space carries no HLC stamps (answered with item 2's code).
 - **2026-12-13: signing 0.8.5 was held, and lifted on Ath's clean count (published since; checked as served).** Cause: Ath linked test objects compiled for 0.8.2 against libdagda.so.0.8.5 (valgrind: a write past 3,616 bytes, 0.8.2's
-  sizeof(Node); 0.8.5's is 3,864). Not 0.8.5's fault. **The 0.8.6 reading, done:** an import under repair_turn can meet history compaction, now on the maintenance thread beside convergence.
+  sizeof(Node); 0.8.5's is 3,864). Not 0.8.5's fault. **The 0.9.0 part 1 reading, done:** an import under repair_turn can meet history compaction, now on the maintenance thread beside convergence.
   It is a real meeting, but nothing is corrupted or answered wrongly: `Replica::import_history` rechecks a delta's parent under `_durable_mutex` (replica.cpp:1633-1638), and compaction holds both locks
   (2019-2048). But compaction clears every entry but the root (2040). A chain import paused between entries (exchange.cpp:470-511) then finds its delta's parent gone, or a head it imported unmaterialisable, and the run
-  fails and backs off, which can cost the 10 s promise. Push handlers could already meet it before 7186624e. **0.8.6 item, test first:** a chain import held between two entries, truncate_history run, the import
+  fails and backs off, which can cost the 10 s promise. Push handlers could already meet it before 7186624e. **0.9.0 part 1 item, test first:** a chain import held between two entries, truncate_history run, the import
   resumed; the run must finish in that turn (red today). The mend: an import in flight marks the replica as `_pending_history` does, and compaction passes while it is set. **The coordinator's bound
   (accepted, placed after item 2):** a scoped guard clears the mark on every exit path, and the mark carries the import's own deadline, so a stalled import never holds compaction off for ever. Second test: an import
   stalled past its deadline clears the mark, and compaction then runs on the stepped clock. Was: Ath on 0.8.5 (Dannan 0.14.1): `MergedNodesTest.FoundersConfiguredAlikeFoundOneVolume` aborts with
@@ -99,27 +101,27 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   clock boots behind). Linked from the README and the guide index. The hosts were asked through the coordinator to order their units after `time-sync.target` with the wait service enabled; Mimir,
   Manannan and Ath have it, and the stopped ones get it when they resume.
 - **Sent and accepted 2026-12-13:** the hybrid clock answer, the G3 and G9 sizes (`TODO/2026-12-13-g3-g9-sizes.md`), the answers owed since 0.8.3, and ExactVersion until 0.9.0.
-- **Placed (the coordinator, 2026-12-13):** 0.8.6; the DurableStore release; then **holders per commit**, designed first (Lir's wills, Aonbharr's G9), with the new-envelope writes; then **range erase** (Ath on a
+- **Placed (the coordinator, 2026-12-13):** 0.9.0 part 1; the DurableStore release; then **holders per commit**, designed first (Lir's wills, Aonbharr's G9), with the new-envelope writes; then **range erase** (Ath on a
   fake until then); then wrap2, register-gc, the leases. Neither promised to a release number. Each design goes to the coordinator before code, with its tests from the harms. Holders must say what a reader sees
   for a commit standing short of its holders, and what happens when holders later drop below the count. Range erase must give its bound on span and how it meets a concurrent upsert inside the range. Lir,
   Aonbharr and Ath are stopped until the maintainer resumes them.
 - **Answered and accepted (2026-12-13), the head held without its tree:** a register commit is answered from its writer alone (heads/space.cpp:452-470), so a lost commit is the known one-copy risk; only the lease space asks a
   majority (lease/lease_space.cpp:283-286) and it has no tree, so no acknowledgement counts a node lacking one. A writer only restarted: commits needing its nodes fail "tree node unavailable" until it is back, then
-  `ensure_control_local` (heads/control_node_store.cpp:31-35) fetches them: it ends by itself. In 0.8.5's notes as a known limit (2eedc2e9). 0.8.6: forced test first (hold the replicator's claims back, read at b, stop a),
+  `ensure_control_local` (heads/control_node_store.cpp:31-35) fetches them: it ends by itself. In 0.8.5's notes as a known limit (2eedc2e9). 0.9.0 part 1: forced test first (hold the replicator's claims back, read at b, stop a),
   then a head fetched by a read is not this node's commit base until its tree is whole, or the node goes back to the last whole head with a loud line.
-- **New finding (the coordinator, 2026-12-13), answered by reading, for 0.8.6:** Manannan's macnessa (0.8.2) logged "metadata author chain cannot be continued (the head lacks a mutation this node had accepted)" two seconds
+- **New finding (the coordinator, 2026-12-13), answered by reading, for 0.9.0 part 1:** Manannan's macnessa (0.8.2) logged "metadata author chain cannot be continued (the head lacks a mutation this node had accepted)" two seconds
   after a third node first joined and wrote; no host write at macnessa in the minute before. The check is `Replica::reserve_mutation_dot` (heads/replica.cpp:418-429), also called for a merge's claims
   (heads/exchange.cpp:1146) with the merged clock. A newcomer's write cannot by itself trip it; the head built on lacked macnessa's own last accepted commit. Asked of Manannan, read-only: is macnessa's last write before
   17:51 still readable (if yes, a false alarm: a merged clock short an entry; if not, a lost acknowledged write). Either way a false rotation adds a clock entry for good (only 64 past authors kept): ours to fix.
-  0.8.6: forced test (a newcomer commits from an older view, then a merge at the old node), beside the restore guard, which changes this check.
-- **Order, settled (the coordinator, 2026-12-13, from its decision of 2026-12-10):** 0.8.5, 0.8.6, then DurableStore (`feature/durable-store`) in its own release, ahead of wrap2, register-gc and the lease work. Why: Mimir's live
+  0.9.0 part 1: forced test (a newcomer commits from an older view, then a merge at the old node), beside the restore guard, which changes this check.
+- **Order, settled (the coordinator, 2026-12-13, from its decision of 2026-12-10):** 0.8.5, 0.9.0 part 1, then DurableStore (`feature/durable-store`) in its own release, ahead of wrap2, register-gc and the lease work. Why: Mimir's live
   nodes hold every key in memory and tomcully.com needs persistent storage now. The contract was sent 2026-12-13. Older mentions of "the 0.11.0 DurableStore" mean this release.
 - **TSan's fourth failure (2026-12-13), a test racing the real clock:** `StoreRepair.ADebtOutlivesAQuietPass` got 2 copies of 4. The survey after an inventory change waits 20 times its last cost
   (availability.cpp:166-170), measured on the real clock (availability.cpp:136, 237), which the stepped passes do not move. Accepted for 0.8.5 (the coordinator): `SlowLink` surveys unpaced (`share = 0`), red with a huge
-  share and green with 0 once each on saturn, the case once under TSan; 1a07de34 on `release/0.8.5`, notes name the survey's real clock as known. **Owed in 0.8.6 (the coordinator: a clock named outside the root, against
+  share and green with 0 once each on saturn, the case once under TSan; 1a07de34 on `release/0.8.5`, notes name the survey's real clock as known. **Owed in 0.9.0 part 1 (the coordinator: a clock named outside the root, against
   the IoC rule):** the survey's cost measured through the injected time source, and a new test that drives the pacing itself with `share` at its real value (a survey of a set cost falls due at 20 times that cost on the
   stepped clock, not before). Red first.
-- **0.8.6, in order:** restore guard (mend number 7, explain number 8, correct the eight tests only where the specification says the test was wrong, each with its reason; off shared branches until then; no cores from the
+- **0.9.0 part 1, in order:** restore guard (mend number 7, explain number 8, correct the eight tests only where the specification says the test was wrong, each with its reason; off shared branches until then; no cores from the
   gate), journal damage, repair of what nothing names, then the rest as below, with the two new forced cases above.
 
 The text below was written before the stop.
@@ -152,7 +154,7 @@ the coordinator gets that list.
    then `build/answers-after-083.md`. The report names the path, the sha256s of both architectures, the counts with the 3 and the 2, and that the step by hand after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5. At the tag
    check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch). Then the two answers owed (below), and a size each, no design, for Aonbharr's G3 (a register condition decided
    cluster-wide, or a write with an older lease epoch refused elsewhere) and G9 (a register commit that waits for a majority).
-3. **Then 0.8.6. Both designs are accepted (about 11:20Z), in this order:**
+3. **Then 0.9.0 part 1. Both designs are accepted (about 11:20Z), in this order:**
    - **The restore guard** (`2026-12-11-restored-node.md`): A, B, C and D with the state-directory mark. Every case in the notes first, each seen red. The four answers to the host stay apart, and "cannot tell" is never shown as "not
      restored". An ancestor decided by the clocks alone never counts towards a majority. The birth-time reading is a function handed in. **Before D is merged the coordinator gets the exact error, when it comes and what a caller does.**
      **Started** (`feature/restore-guard`, local, `build/wt-guard`, 2fa4a158, on the mended 0.8.5, with the red tests of `feature/restored-node`). Part C's walk is written (WIP, syntax checked, not run): `history_is_ancestor_locked` says whether a
@@ -229,7 +231,7 @@ the coordinator gets that list.
      answered inside its deadline. The cure is not a longer deadline.
    - **DATA credit held while waiting for memory** (by reading, 0.7.0 and 0.8.5; nothing is lost for good, so not for 0.8.5; told 14:08Z). A local read (`read_stages`) takes the credit, then waits in `read_memory` for an extent of
      Dannan's retained memory, up to `call_no_progress` (300 s) where the read has no deadline. Four background reads fill the 4 background leases, 64 of 128 MiB, and everything behind them waits. Mend: memory first, then credit.
-     **Accepted for 0.8.6** with two conditions: every path that takes both is listed and takes them in that order; and it is said what a read holding memory does while it waits for credit, so the wait is not only turned round. A
+     **Accepted for 0.9.0 part 1** with two conditions: every path that takes both is listed and takes them in that order; and it is said what a read holding memory does while it waits for credit, so the wait is not only turned round. A
      read with no deadline does not wait 300 s unseen: the line names who holds the memory, as the credit's line names its holders. Paths found that hold credit while waiting for memory: `read_stages` in distributed_store.cpp
      (about 2615, 2636, 2659). **All callers read at 0.7.0 (14:50Z):** only `read_stages` (both halves) takes both; every other one (writes, server, repair, removal, checks, local copies) holds credit for local disk work alone,
      and none across a call to a peer. `data_work.cpp` is the same file in 0.7.0 and 0.8.5. To repeat on 0.8.5's `distributed_store.cpp` when the mend is written.
@@ -256,7 +258,7 @@ the coordinator gets that list.
    - **A release of a lease that missed its majority can end another node's live claim** (Aonbharr's finding, confirmed by reading 0.8.5; no test yet). H releases at epoch + 1 without a majority; the commit stays in H's head and is
      offered at the heal; N has claimed that epoch meanwhile, a little later, and `beats()` (lease.cpp:12) lets the earlier time win. The same for a claim that missed its majority against one that has it. Ilmarinen's case is the
      likelier: a run at B or C that ends while A is away. Nothing in Dagda acts under a lease, the collector included, so it does not hold 0.8.5. **Beside it:** after such a release the node's own `read` answers nothing, and its
-     next `acquire` proposes epoch 1 and is `lost` each time, until another holder is recorded or the node restarts (head_records.cpp:71-125). **Accepted for 0.8.6** (the coordinator, about 14:20Z), in one design note with Louhi's two: no change of the merge, since
+     next `acquire` proposes epoch 1 and is `lost` each time, until another holder is recorded or the node restarts (head_records.cpp:71-125). **Accepted for 0.9.0 part 1** (the coordinator, about 14:20Z), in one design note with Louhi's two: no change of the merge, since
      old and new nodes would then fold one pair into two different heads; a release is written with the greatest time, so any claim of that epoch beats it in every version. Check first who reads `since_unix_ms` (the removal
      mark in `standing_lease` compares with it). Claim against claim waits for the lease records. Forced tests, red first: release without a majority, claim across, heal, the claim stands; release so, then acquire at the same node.
      **The note must answer five points:** (1) the readers of the time field in 0.7.0 to 0.8.5 too: anything that refuses a time far ahead, takes an age from it, carries it into a clock or overflows on it; (2) a claim that missed its
@@ -274,7 +276,7 @@ the coordinator gets that list.
      `settle_control_owed` (distributed_store.cpp:2193-2291) fetches a swept object back from a peer and claims it again, a full grace starting over, until the absent node returns or Dannan forgets it. Offer debts the same. Test first:
      three nodes, one away, an object released and swept on both others stays gone. The debt must end with the release or the sweep here, without dropping the debt of a commit whose object has not arrived yet.
 
-4. **0.8.6's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
+4. **0.9.0 part 1's "repair what nothing names", tests seen red on 0.8.5's code** (`feature/repair-unnamed`, local, `build/wt-unnamed`, c5dc921b; results and rule in `2026-12-11-repair-unnamed.md`):
    `StoreRepair.AReplacedNodeGetsBackWhatNothingNames` red, its control green; `NodeMaintenance.ARepairedCopyGoesWithItsRegistersClaim` red, the leak of a repaired copy that carries no claim, now in 0.8.5's
    known limits. Sent to the coordinator 07:34Z. The holder-away case is written and green today: a guard for the fix. The case with a provider
    (`StoreRepair.AReplacedNodeIsNotSentWhatTheOwnerLetGo`, c5dc921b) passes on 0.8.5's code (saturn, Clang Release, 07:50Z, 2 of 2 with its control case). Its first form (9d1d2170) failed by
@@ -295,11 +297,11 @@ the coordinator gets that list.
 **Waits:** the coordinator's word on the install hold. Ilmarinen's three questions no longer matter: its store was made by fc97bdc, which takes a random author where
 there is none (confirmed in the code). Dannan waits for nothing of ours.
 
-**Findings for 0.8.6 (2026-12-11, from Ilmarinen's question):**
+**Findings for 0.9.0 part 1 (2026-12-11, from Ilmarinen's question):**
 
-- **A restored node loses acknowledged writes (0.5.0 on). First in 0.8.6, ahead of everything there (the coordinator).** It reuses commit numbers its peers have seen;
+- **A restored node loses acknowledged writes (0.5.0 on). First in 0.9.0 part 1, ahead of everything there (the coordinator).** It reuses commit numbers its peers have seen;
   `accepted_head_is_ancestor_locked` (heads/replica.cpp:923-935) takes its head for an ancestor by the clock and drops it, silently, while it has made fewer commits
-  since the start than after the backup. Cure: the author design (with the lease records); for 0.8.6 a smaller guard, its design to the coordinator before code.
+  since the start than after the backup. Cure: the author design (with the lease records); for 0.9.0 part 1 a smaller guard, its design to the coordinator before code.
   It must cover: commits acknowledged before any peer's head is seen; the new number already past the old one, so two commits bear one number; what a majority
   commit's evidence says when the peer drops the head.
   - **The design, accepted: `TODO/2026-12-11-restored-node.md`.** The node sees that its files are a copy (a file that holds its own inode and birth time) and takes a
@@ -328,24 +330,24 @@ there is none (confirmed in the code). Dannan waits for nothing of ours.
     refuses (sealed_journal.cpp:156, from retention.cpp:301), and it reads every object; `--dry-run` may leave lock files.
   - **Answers written, by reading: `TODO/2026-12-11-upgrade-check.md`** (the real open over an overlay recommended; open takes every pack for writing, which must change first).
   - **Owed to the coordinator at the tag:** its size; whether open's checks come apart from its writes with open unchanged; whether it can be built on 0.8.5's own
-    code; a simpler way if there is one. Its preference: second in 0.8.6, after the restore guard, or a release of its own if small.
+    code; a simpler way if there is one. Its preference: second in 0.9.0 part 1, after the restore guard, or a release of its own if small.
 - **Owed to the coordinator once 0.8.5 is tagged and staged, before the repin to Dannan 0.15.0:** the answer on the hybrid clock, written:
   `TODO/2026-12-11-hybrid-clock.md` (check its line numbers at the tag, then send). Registers alone are ordered by a stamp. **Manannan's case is so:** the stored head's stamp
-  never reaches the clock, and the node acknowledges writes that no peer takes until the wall catches up, with a debug line only. It goes beside the restore guard in 0.8.6,
+  never reaches the clock, and the node acknowledges writes that no peer takes until the wall catches up, with a debug line only. It goes beside the restore guard in 0.9.0 part 1,
   design first; open: whether such a commit is refused, which needs a way to write the registers again under right stamps.
 - **A state older than a register space's tombstone window can bring removed keys back** if the node has commits its peers never saw (before it stopped, while cut off,
   or before it caught up). A head the peers' clock covers is dropped and revives nothing. The same for a running node cut off that long. After the repair of what
   nothing names. The design must say: what a node with a wrong wall clock does; that nothing of the old node's own commits is deleted and the operator is told which
   space, how old and what to do; that nodes all equally old start normally.
   Draft: `TODO/2026-12-11-tombstone-window.md` (the common base cannot answer it: its tree is not kept; the cure is
-  each register naming its writing commit, in the change of stored form; 0.8.6 gets a notice only. A recommendation, not yet sent).
+  each register naming its writing commit, in the change of stored form; 0.9.0 part 1 gets a notice only. A recommendation, not yet sent).
 - Leases have no such fault today: no product code removes a name, so no epoch starts again (read; the draft's section on leases). It is a condition on the lease records'
   change: a name taken out must not let its next taker start at an epoch given out before.
 
 0.8.5 states both limits (notes, restore.md, registers.md); its scope stays closed.
 
 **After it, in order:**
-- **0.8.6:** repair of what nothing names, DATA and CONTROL (`2026-12-11-notes-085.md`; draft
+- **0.9.0 part 1:** repair of what nothing names, DATA and CONTROL (`2026-12-11-notes-085.md`; draft
   `2026-12-11-repair-unnamed.md`; the survey's cost to the coordinator before the fix is built); the
   truncation bound for a node never idle; the way out for claims under a node's id, with the count and bytes of claims kept per node id (`2026-12-11-notes-085.md`), **on a condition** (the coordinator,
   2026-12-11): the design first shows that no claim a commit to a non-register space made is released when nothing names its object, the space not
@@ -360,7 +362,7 @@ there is none (confirmed in the code). Dannan waits for nothing of ours.
   trie node taken for a tear, `ledger/object_trie.cpp:449`, goes with it); then the stuck holder's stale survey (`availability.cpp`: it surveys again
   only when the peers change, a peer's used space shrinks, it loses something or its inventory is rebuilt). To answer for Ilmarinen: a debt that
   cannot be recorded is only logged and the write stands; still so for both kinds (`note_owed`, `note_control_owed`). Should the evidence say it?
-- **No attempt of a commit stamped after its deadline (Lir's need, by the coordinator, 2026-12-11), in the first release after 0.8.6 that touches
+- **No attempt of a commit stamped after its deadline (Lir's need, by the coordinator, 2026-12-11), in the first release after 0.9.0 part 1 that touches
   commits (DurableStore's).** Lir's reading is right, and the first attempt is open to it too: `Context::Heads::commit` (`context.cpp:411`) answers
   the caller at the deadline while the work still queued or waiting on the space's mutation lock goes on, and `Space::commit_path`
   (`heads/space.cpp:369`) is never told the deadline. More than a check: the deadline has to reach `commit_path` (a parameter of `Space::mutate`
@@ -502,10 +504,10 @@ Mimir). On the 0.8.x line, Dannan 0.14.1. Branch feature/durable-store, worktree
 and the suites they touched, pass:** 226 of 226, none skipped (saturn, Clang Release, 4a247983, 2026-12-11 10:27Z, fixtures set; agreement, context, retention,
 SimStore, DistributedStore, messages, owed copies, clocks, registers). Four rules taken out in turn, each
 failing its one test and no other of the five run (10:29 to 10:31Z, `/root/collect/durable-broken/`): the old CONTROL claim's answer (`Context.EachNounCompletesOnTheCallersStrandOnATwoNodeCluster`), `whole_cluster()` answering
-false, `founder` ignored, the rosters ignored (the three lone-node cases). The whole suite waits until it stands on 0.8.6. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
+false, `founder` ignored, the rosters ignored (the three lone-node cases). The whole suite waits until it stands on 0.9.0 part 1. The code is written and its 21 tests (`AgreeDurableStore.*`) pass on saturn (release build, 2026-12-10), the three for the
 damaged last write seen failing without the note. The whole suite with them: 1340 ran, 1337 passed, the 3 permission cases
 skipped (rerun them as nobody). Dannan has the results of the note and the listing
-test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after 0.8.6** (the coordinator). What is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
+test, and Ilmarinen the restore test's. Dagda 0.8.x does not use `dannan::agree`; Dannan's `recover()` fix is in 0.15.0. **It merges after 0.9.0 part 1** (the coordinator). What is left is its suite and squashing it onto develop. Values: Mimir now wants 512 MiB (Redis's limit), in place of 256 MiB; the format allows it.
 `dagda-agree-bench --large 536870912` (written on the branch, 450e75d, not run) keeps one of exactly that, checks one a
 byte over is refused, reopens and reads it back, with times and peak memory. A keep holds about two copies of its value in
 memory and compaction one more; a small keep queued behind a large one waits for it, though the design says otherwise.
@@ -761,6 +763,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **No Dagda 0.8.6: everything planned for it is "0.9.0, part 1" (the coordinator after the maintainer's question, 2026-12-13 ~16:30Z).** The bounded
+  read, the guard, item 1, the maintenance-lock mend, the keeper mend, caught_up after a heal, the future-stamp refusal and the rest land on develop as
+  planned (the three-commit squash, then the rest, each commit gated as agreed); no 0.8.6 tag, bump, packages or notes. After part 1, develop moves to
+  Dannan 0.15.0 with DurableStore and wrap/2; 0.9.0 is cut once, when the whole gate passes, on the coordinator's fresh yes. A live fault that cannot wait
+  goes to the coordinator for a patch decision. Reason: every consumer waiting on Dagda waits on 0.9.0; Ilmarinen 0.1.1 is gated on 0.8.5; the live
+  nodes take Dagda again only at the Dannan 0.15 restart. Supersedes "0.8.6 stays on Dannan 0.14 as a patch" wherever it stands.
 - **The squash lands in three commits (the coordinator, 2026-12-13 ~14:35Z).** (1) The read-by-majority core (settle_heads/HeadSurvey,
   read_by_majority, Space::converged_by_majority, the claim on a majority's view, their tests; nothing restore-specific), its reds named in
   the report. (2) The bounded read d7311503, changed only where the rebase forces, its two forced tests red without it on top of (1). (3) The
@@ -794,7 +802,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   failure, and its expiry is always the failure; the logic runs on the stepped clock.
 
 - **0.9.0 = DurableStore v2 + wrap/2, on Dannan 0.15.0 exactly (the coordinator, 2026-12-13); 0.15.0 is served, checked on arm64 and amd64: build against the packaged libdannan-dev 0.15.0, pinned exactly.** Reason: Manannan 0.6, Ath and Aonbharr need both and repin once;
-  0.8.6 stays on Dannan 0.14 so the fixes reach consumers without a repin. v20 prepare and the remaining PQ work go to the next minor.
+  Part 1 lands first on Dannan 0.14, then develop moves to 0.15.0; no 0.8.6 patch (ruled ~16:30Z). v20 prepare and the remaining PQ work go to the next minor.
 - **The bounded converged read (2026-12-13, under the coordinator's ruling).** The decisions taken in code: a short view is cached and labelled
   (`SpaceView::short_why`), so readers queued behind take its answer (single-flight); it stays current until news past the remote generation heard at read time, or
   view_ttl. No merge and no founding start on a short read or past the time point. A mutation refuses a short read (`HeadsNotReady`). The own-head fallback on a failed
@@ -807,17 +815,17 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   within the contract, so a Dagda fault; it goes right after the guard, before the import and compaction mend. A finished false fills `why` (each holder behind with its generation, each
   unheard). If the cause is the tracker's backoff, the cause is mended (a fresh query or membership event asks at once), never the schedule shortened.
 - **No admin module for Dagda (the maintainer, through the coordinator, 2026-12-13).** Each hosted system shows its own store in its own admin; tir-admin-ui takes
-  Dannan's components instead. The common admin shape is the coordinator's `TODO/2026-12-13-admin-plugins.md`. The 0.8.6 order is unchanged.
+  Dannan's components instead. The common admin shape is the coordinator's `TODO/2026-12-13-admin-plugins.md`. The 0.9.0 part 1 order is unchanged.
 - **Item 2's shape (2026-12-13, mine, within the accepted design).** The refusal's logger comes in through `RegisterOptions::logger`, an optional as the hlc pointer is, filled by
   `registers().open`: no function-static default (IoC). A register map serves one space, because the mutation must name its space in the refusal; `spec()` under a second name throws.
   Leases get no refusal: their expiry is wall time, not an HLC stamp.
 - **No lowering of Dannan's clock ceiling, ever (the maintainer, through Dannan, 2026-12-13: "Do not add it").** Reason: lowering it could let a node reissue a (stamp, node) it already used, in any hosted
   system. A node whose ceiling is ahead waits for real time or rejoins under a new identity. `dagda-restamp` reads the ceiling (Dannan's `read_clock_ceiling`, or names `dannan-custody ceiling` where it is
   sealed) and never calls a space clear while this node's ceiling is ahead.
-- **Designs for 0.8.6 items 2 to 4 accepted (the coordinator, 2026-12-13)**, with the remap's room, the tool's stamp at or below the wall, and mutual refusal between rewritten and unrewritten holders
+- **Designs for 0.9.0 part 1 items 2 to 4 accepted (the coordinator, 2026-12-13)**, with the remap's room, the tool's stamp at or below the wall, and mutual refusal between rewritten and unrewritten holders
   (`TODO/2026-12-13-future-stamp.md`, tests 1 to 12). Then the import-and-compaction mend after item 2, with its scoped, deadline-bounded mark.
 
-- **The future stamp: refuse, with a way out (the maintainer, relayed by the coordinator 2026-12-13).** 0.8.6 carries, in order:
+- **The future stamp: refuse, with a way out (the maintainer, relayed by the coordinator 2026-12-13).** 0.9.0 part 1 carries, in order:
   1. The restore guard.
   2. The future-stamp refusal. When an opened register space's highest stamp is further ahead than the clock admits, a commit to that space is refused with a typed
      error naming the space and the distance, an error log line and a status key.
@@ -840,27 +848,27 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **The maintainer's answers at 0.8.5's staging (2026-12-13):** (1) the maintainer signs and uploads 0.8.5 themselves. (2) The `pull_request` trigger is dropped from `ci.yml`: hosted CI runs on the push
   to develop and main only, so a pull request costs no matrix run. (3) **A register commit takes a number of holders the caller asks for** (1 is today's behaviour, majority one choice), with the count in
   the evidence and "stands here, short of the holders" told apart from "refused". Why: Lir's wills and Aonbharr's G9 need it, and it is a hole by the project's own evidence rule, not one project's ask.
-  Designed after 0.8.6 and DurableStore. (4) **Range erase is a general feature:** one atomic change whatever its span, composing with upserts in one commit. Designed in the same place; Ath builds on a fake until then.
+  Designed after 0.9.0 part 1 and DurableStore. (4) **Range erase is a general feature:** one atomic change whatever its span, composing with upserts in one commit. Designed in the same place; Ath builds on a fake until then.
 
 - **The DurableStore contract's second version: the interface gains the crypto suite and a queue bound** (2026-12-13, answering the coordinator's five points). Why: P0 requires the AEAD and the KDF
   through Dannan's port, which exists only from Dannan 0.15.0; and keeps waiting for the disk had no bound, growth with no removal under a hard limit (the maintainer's rule of 2026-12-10).
 
-- **DurableStore after 0.8.6, in its own release, ahead of wrap2, register-gc and the lease work** (the coordinator, 2026-12-13, from its decision of 2026-12-10 and the maintainer's ruling that DurableStore
+- **DurableStore after 0.9.0 part 1, in its own release, ahead of wrap2, register-gc and the lease work** (the coordinator, 2026-12-13, from its decision of 2026-12-10 and the maintainer's ruling that DurableStore
   is built next). Why: Mimir's live nodes hold every key in memory and tomcully.com needs persistent storage now. Its contract goes to Mimir and the coordinator first, straight after the 0.8.5 tag.
-- **A test that races the real clock is unpaced for 0.8.5, and the clock goes behind a port in 0.8.6** (the coordinator, 2026-12-13). Why: the case tests a debt outliving a quiet pass, not pacing; the survey's
+- **A test that races the real clock is unpaced for 0.8.5, and the clock goes behind a port in 0.9.0 part 1** (the coordinator, 2026-12-13). Why: the case tests a debt outliving a quiet pass, not pacing; the survey's
   cost read from the real clock is a clock named outside the root, against the IoC rule, and the pacing gets its own forced test with `share` at its real value.
-- **A head held without its tree goes into 0.8.5's notes as a known limit, its mend into 0.8.6 with a forced test first** (the coordinator, 2026-12-13). Why: a register commit is answered from its writer
-  alone and only the tree-less lease space counts a majority, so no acknowledgement counts a node lacking the tree; the harm is the reader's refusals, which 0.8.6 stops.
+- **A head held without its tree goes into 0.8.5's notes as a known limit, its mend into 0.9.0 part 1 with a forced test first** (the coordinator, 2026-12-13). Why: a register commit is answered from its writer
+  alone and only the tree-less lease space counts a majority, so no acknowledgement counts a node lacking the tree; the harm is the reader's refusals, which 0.9.0 part 1 stops.
 
 Each still governs; reopened only by asking.
 
 - **A test runs once (the maintainer, 2026-12-11):** "brute force 1000 run testing is poor engineering and will not be tolerated". A race or a crash is found by reading and shown by a test that forces the order or the failure,
   red without the mend and green with it. Where it cannot be forced, the missing seam is the work. No loops over seeds, no `--gtest_repeat`, no soak.
-- **The gate has one run with `-fsigned-char` on a Pi, from 0.8.6 (2026-12-11, the coordinator):** Dannan 0.9.0 to 0.14.2 can lose data where `char` is signed. Dagda's own code was read for the same mistake and has none;
+- **The gate has one run with `-fsigned-char` on a Pi, from 0.9.0 part 1 (2026-12-11, the coordinator):** Dannan 0.9.0 to 0.14.2 can lose data where `char` is signed. Dagda's own code was read for the same mistake and has none;
   `harness_macha.cpp` is read when next touched. For 0.8.5 the hosted x86-64 suite on the tagged commit stands in. DurableStore ships only on a Dannan with that mend.
 - **A register space releases only what a commit has proved to be a space's own author (2026-12-11, 0.8.5, accepted):** the proof is a peer's own commit read as a head, never history, and never holds up an open.
   Why: no list of node ids can be whole, since ids are forgotten and changed. The price: a quiet peer's garbage waits after a restart. The fallback (own authors only) is not needed.
-- **0.8.6 makes no wire change for a copy left unclaimed (2026-12-11, the coordinator):** it is garbage kept, not data lost; documented.
+- **0.9.0 part 1 makes no wire change for a copy left unclaimed (2026-12-11, the coordinator):** it is garbage kept, not data lost; documented.
 - **A receiver's fence gets the grant beside the record, not inside it (2026-12-11, `feature/lease-records`):** `EpochFence::admit` and
   `observe` take a `GrantId`; `Lease` gains no field. Why: the record's bytes do not carry the grant, so a field there would be lost in silence
   by every encode. A record observed without its grant teaches the epoch alone.
@@ -928,7 +936,7 @@ Each still governs; reopened only by asking.
   sets; 0.15.0 grows and lands later, so 0.9.0's gate (after 0.15.0's tag) waits longer. Nothing of Dagda's depends
   on it: repair already follows placement, a joining node is caught up by repair, and retirement (item 5) drains
   through Dagda's own repair and demotion.
-- **Mimir holds values whole in DurableStore (its own release after 0.8.6; once called 0.11.0), at most 256 MiB** (the maintainer, 2026-12-08, relayed by
+- **Mimir holds values whole in DurableStore (its own release after 0.9.0 part 1; once called 0.11.0), at most 256 MiB** (the maintainer, 2026-12-08, relayed by
   Mimir). Why: one store shape; Mimir caps its values to fit. The value-less form (2026-11-20) drops from 0.11.0's
   design.
 - **0.8.3 is the post-heal convergence fix alone, ahead of wrap2 and 0.9.0** (the coordinator, 2026-12-08). Why: Lir's
@@ -1045,6 +1053,6 @@ Each still governs; reopened only by asking.
 ## Decision (the coordinator at the maintainer's word, 2026-12-13 ~16:20Z): versions wait for a fresh yes
 
 No tag, version bump, release, package build or staging, or version announcement without asking the coordinator and a fresh yes given when the
-work is done; this covers versions already planned or approved (0.8.6, 0.9.0). Work, gates and test runs go on. When a version seems due, say what
-it carries and why it can't fold into a later one. Before 0.8.6 is cut, say whether it stays a separate patch or folds into 0.9.0. Supersedes the
+work is done; this covers versions already planned or approved (0.9.0). Work, gates and test runs go on. When a version seems due, say what
+it carries and why it can't fold into a later one. Supersedes the
 standing "tag minors and patches on a passed gate" autonomy.
