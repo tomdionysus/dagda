@@ -220,6 +220,7 @@ Space& Spaces::open(SpaceSpec spec) {
   services.owed_changed = [exchanging] { exchanging->wake_replicator(); };
   services.publish_policy = [exchanging](const Record& record) { (void)exchanging->publish_to_active(record); };
   services.confirm = [exchanging](const Record& record) { return exchanging->confirm(record); };
+  services.compare = [exchanging] { return exchanging->read_by_majority(); };
   services.view_ttl = _services.exchange.view_ttl;
   services.view_time = _services.exchange.view_time;
   services.remote = [exchanging] { return exchanging->remote_known(); };
