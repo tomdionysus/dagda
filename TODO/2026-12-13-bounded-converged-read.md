@@ -228,3 +228,15 @@ and converged_short in docs/ (heads guide) and the contract docs.
    so a silent peer doesn't hold repair for ever. But repair walks broken heads x peers in turn, each up to call_deadline, under maintenance, with
    no overall bound. An item in 0.8.6's order: one time point for a repair pass (or survey_call per call), with a forced test (a silent peer during
    repair, the pass ending within its bound).
+
+## The coordinator's conditions on one time point per operation, and where repair runs
+
+- Accepted (the coordinator): one time point per operation, taken at its start, in the guard work after the named-assertion reds. Conditions:
+  the bound is the earlier of the caller's deadline and a named per-operation option (agreeing with (B)); a refusal past it fills why and is
+  counted in status; the forced test asserts the worker's hold by name on the stepped clock (red: retries x offer without the cap); the report
+  states the final longest hold, put_history_entry calls traced.
+- Repair runs on `dagda.maintenance` (`node.cpp:610`, head_repair_locked :1035), on no worker and under no space's mutation lock, but under
+  `Node::_maintenance_mutex` for the whole pass (:1146). That lock is also taken by register/unregister_reachability (:714, :724), collector() (:758),
+  data/control_sightings() (:766, :771) and publish_inventory() (:776), so a host call there waits for the pass. Proposed to the coordinator:
+  one time point per repair pass, plus taking those accessors off the maintenance lock if they need only a stable pointer; forced test: a silent
+  peer during repair, register_reachability meanwhile. Placement awaits its answer (beside item 1 or a separate 0.8.6 item).
