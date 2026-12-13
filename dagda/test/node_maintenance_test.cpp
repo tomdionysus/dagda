@@ -496,6 +496,77 @@ TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
   a.stop();
 }
 
+// A peer put back from an older copy of its state commits again: its claim is here, its head not
+// yet. This node's own head already covers the number the peer commits under, from before the
+// restore, so the claim looks like one whose commit came and went. It is not, and it stays.
+TEST(NodeMaintenance, ARestoredPeersClaimOutlivesTheWaitForItsHead) {
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string name = "test/directory";
+  const auto space = open_registers(a, name);
+  ASSERT_EQ(open_registers(b, name), space);
+  ASSERT_TRUE(commit_refs(a, space, "k", {}));
+
+  a.stop();
+  dannan::test::TempDir saved;
+  std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
+  a.start();
+  ASSERT_TRUE(cluster.converged());
+  (void)open_registers(a, name);
+  heads::Dot last;
+  for (int n = 0; n < 8; ++n) last = commit_refs(a, space, "k", {});
+  ASSERT_TRUE(last);
+  const auto covered = [&] {
+    if (!b.api().heads().read(space, HeadRead::converged, register_deadline).finished) return 0ULL;
+    auto* opened = b.dagda_node().spaces()->find(space);
+    const auto view = opened->current();
+    if (!view) return 0ULL;
+    const auto clock = opened->fields(*view).clock;
+    const auto found = clock.find(last.author);
+    return found == clock.end() ? 0ULL : static_cast<unsigned long long>(found->second);
+  };
+  ASSERT_TRUE(test::wait_until([&] { return covered() >= last.sequence; }, 20s));
+  b.stop();
+  a.stop();
+
+  // Alone, so that its commit is made before it hears its peer.
+  std::filesystem::remove_all(a.state());
+  std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
+  a.start();
+  (void)open_registers(a, name);
+  const auto piece = orphan(a, 70);
+  const auto since = commit_refs(a, space, "since", {piece});
+  ASSERT_TRUE(since);
+  a.stop();
+
+  b.start();
+  (void)open_registers(b, name);
+  ASSERT_EQ(orphan(b, 70), piece);
+  const auto dropped = orphan(b, 71);
+  ASSERT_TRUE(commit_refs(b, space, "mine", {dropped}));
+  ASSERT_TRUE(commit_refs(b, space, "mine", {}));
+  // As the peer's own claim brings it, ahead of the head that names it.
+  b.claims().retain(contract::RetentionClass::data, piece, {since.author, since.sequence});
+
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto report = b.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+  }
+  EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, dropped)) << "the collector released nothing, so nothing is tested";
+  EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, piece)) << "an acknowledged commit's claim went before its head came";
+  wall.advance(24h * 60);
+  for (int pass = 0; pass < 3; ++pass) (void)b.run_maintenance_once();
+  EXPECT_TRUE(b.data().has(piece));
+  b.stop();
+}
+
 // A tree space beside the register spaces, as a host keeps its own state.
 heads::SpaceId open_tree(ClusterNode& node, const std::string& name) {
   const auto opened = node.api().heads().open(test::founded_spec(name), register_deadline);
@@ -521,12 +592,13 @@ heads::Dot commit_piece(ClusterNode& node, const heads::SpaceId& space, const st
 
 // The author record 0.5.0 wrote for a space that had none: the node's own id, nothing authored
 // yet; or `author`, an id it had before. An upgraded store keeps it until it is opened
-// (Replica::leave_node_author). Written before the space's first commit.
+// (Replica::leave_node_author). Written before the space's first commit, or with `reserved` the
+// highest number the author had given, so that no number it gives next is one a head already bears.
 void author_as_0_5_0(ClusterNode& node, const domain::StorageKey& key, const heads::SpaceId& space, const heads::Magic& magic,
-                     const std::optional<heads::NodeId>& author = std::nullopt) {
+                     const std::optional<heads::NodeId>& author = std::nullopt, uint64_t reserved = 0) {
   dannan::net::Writer plain;
   plain.fixed(author.value_or(node.id()).bytes);
-  plain.u64(0);
+  plain.u64(reserved);
   plain.u64(0);
   plain.u32(0);
   const auto aad = heads::replica_aad(domain::domain_v1, space)(magic);
@@ -871,8 +943,9 @@ ClusterNodeOptions stepped_options(const dannan::test::SteppedWall& wall, size_t
 }
 
 // Both spaces of `node` as 0.5.0 left them, under `author`: the node's own id, or one it had before.
-void both_author_as(ClusterNode& node, std::initializer_list<heads::SpaceId> spaces, const heads::NodeId& author) {
-  for (const auto& space : spaces) author_as_0_5_0(node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author);
+void both_author_as(ClusterNode& node, std::initializer_list<heads::SpaceId> spaces, const heads::NodeId& author, uint64_t reserved = 0) {
+  for (const auto& space : spaces)
+    author_as_0_5_0(node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author, reserved);
 }
 
 // What the node left behind does with the gone node's tree space: opens it only once the
@@ -1113,7 +1186,9 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
   ASSERT_TRUE(cluster.dead_to(b, old_id));
   ASSERT_TRUE(cluster.dead_to(renamed, old_id));
 
-  both_author_as(renamed, {registers}, old_id);
+  // The record as the old id left it: its numbers reach the head's (with a lower one, the guard
+  // rightly finds the files restored and takes another author).
+  both_author_as(renamed, {registers}, old_id, last.sequence);
   wall.advance(24h * 31);
   ASSERT_TRUE(forgotten_at(renamed, old_id));
   ASSERT_TRUE(forgotten_at(b, old_id)) << "never forgotten, so nothing is tested";

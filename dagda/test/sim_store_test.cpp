@@ -372,10 +372,12 @@ TEST(SimStore, ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed) {
   EXPECT_TRUE(*agreed == written[0] || *agreed == written[1]);
 }
 
-bool put_key(World& world, test::SimStore& stores, size_t i, const heads::SpaceId& space, std::string_view value) {
+testing::AssertionResult put_key(World& world, test::SimStore& stores, size_t i, const heads::SpaceId& space, std::string_view value) {
   const auto written = call<RegisterEvidence>(
       world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put("k", bytes(value))}, deadline, executor, done); });
-  return written && written->mutation.finished;
+  if (!written) return testing::AssertionFailure() << "no answer";
+  if (!written->mutation.finished) return testing::AssertionFailure() << "not finished: " << written->mutation.why;
+  return testing::AssertionSuccess();
 }
 
 // Whether nodes 0 and 1 come to hold one value of "k" in every space of `spaces`, by maintenance

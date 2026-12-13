@@ -258,6 +258,49 @@ TEST(HeadsCommit, ARetryThatFindsItsDotUncoveredCommitsUnderTheSameDot) {
   EXPECT_EQ(outcome.dot, dots[1]);
 }
 
+// A peer's head that arrives while a commit is being made, bearing `ahead` more than that commit's own number under
+// the same author: this node was restored, and what the peer holds under its numbers is other commits. Its history is
+// cut above this node's head, so only the clocks join the two. The commit is made again under another author; it is
+// neither dropped behind the peer's head nor answered as the one the peer's clock covers.
+void expect_made_again_beside_the_peers(uint64_t ahead) {
+  SpaceBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  bed.file_identity = births.reader();
+  auto space = bed.open();
+  bed.found(*space);
+  const auto base = space->replica().committed();
+  std::vector<Dot> dots;
+  std::optional<Record> theirs;
+  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& editing) {
+    dots.push_back(editing.context.dot);
+    if (!theirs) {
+      auto head = *NeutralCodec::as_head(editing.context.parent_state);
+      head.clock[dots[0].author] = dots[0].sequence + ahead;
+      head.notes.set("theirs", "held by the peer");
+      theirs = record_of(base.generation + 3, test::record_after(base, {1}).hash, head);
+      ASSERT_TRUE(space->replica().import_history(test::rootless_entry(*theirs)));
+      ASSERT_TRUE(space->replica().accept_commit(test::accepted_by_two(*theirs)));
+    }
+    editing.set_note("ours", "acknowledged");
+  }));
+  ASSERT_EQ(dots.size(), 2U) << "made once, and then dropped or taken for the peer's";
+  EXPECT_NE(dots[1].author, dots[0].author);
+  EXPECT_EQ(outcome.kind, CommitOutcome::Kind::committed);
+  EXPECT_EQ(outcome.dot, std::optional(dots[1]));
+  const auto held = space->replica().materialized(outcome.record.hash)->state;
+  EXPECT_TRUE(NeutralCodec::as_head(held)->notes.get().contains("ours"));
+  const auto heads = space->replica().accepted_heads();
+  EXPECT_TRUE(std::ranges::any_of(heads, [&](const Record& head) { return head.hash == outcome.record.hash; })) << "acknowledged and not held";
+  EXPECT_EQ(space->replica().own_files().marks().size(), 1U);
+}
+
+TEST(HeadsCommit, ACommitBehindAPeersHigherNumberIsMadeAgainUnderAnotherAuthor) { expect_made_again_beside_the_peers(2); }
+
+// The equal number is no sign when the head is taken, since a peer may show this node its own commit: only the commit
+// that finds its number used, and knows it was never taken, can tell.
+TEST(HeadsCommit, ACommitWhoseNumberAPeersHeadAlreadyBearsIsMadeAgainUnderAnotherAuthor) { expect_made_again_beside_the_peers(0); }
+
 // R10, D3: a corrupt author.meta throws out of the reservation, and every mutation with
 // it: Macha has no recovery, while reads go on.
 TEST(HeadsCommit, ACorruptAuthorRecordStopsMutationsAndNotReads) {

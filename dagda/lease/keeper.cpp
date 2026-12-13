@@ -102,14 +102,18 @@ void LeaseKeeper::acquire(LeaseRecords& records, const std::string& scope, const
                           boost::asio::any_io_executor executor, Done done, size_t rank, std::optional<milliseconds> absence) {
   // Rank waits are kept per lease: the scope and name, apart.
   const auto key = scope + std::string(1, '\0') + name;
-  const auto current = records.read(scope, name);
+  // The record held here starts the acquire and never decides a write: a claim is written only on
+  // the join's view compared with a majority. Read with no refresh, which would queue a converged
+  // read on the spaces' one worker ahead of the claim and spend its time point (2026-12-13).
+  const auto current = records.read_held(scope, name);
   claim(records, scope, name, current, decide(key, current, rank, absence), deadline, std::move(executor), std::move(done));
 }
 
 void LeaseKeeper::take_over(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
                             boost::asio::any_io_executor executor, Done done) {
   const auto key = scope + std::string(1, '\0') + name;
-  const auto current = records.read(scope, name);
+  // As acquire(): the record held here starts the take-over, the join's majority view decides it.
+  const auto current = records.read_held(scope, name);
   auto decision = current && current->holder == _self
                       ? Decision{Decision::Kind::held_here, std::nullopt, "held here at epoch " + std::to_string(current->epoch)}
                       : vacant(key, current);
@@ -118,12 +122,16 @@ void LeaseKeeper::take_over(LeaseRecords& records, const std::string& scope, con
 
 void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const std::string& name, const Lease& mine, std::chrono::milliseconds deadline,
                           boost::asio::any_io_executor executor, Released done) {
-  const auto current = records.read(scope, name);
+  // As acquire(): the record held here starts the release; the join folds with the converged view
+  // before it writes, and a refresh queued now would only stand ahead of that read.
+  const auto current = records.read_held(scope, name);
   const auto stands = standing(mine, current);
   if (!stands.holds) {
     Release out;
     out.lease = current;
     out.why = "not this node's to release: " + stands.why;
+    out.from_held_record = true;
+    out.record_age = records.held_age();
     boost::asio::post(executor, [done = std::move(done), out = std::move(out)]() mutable { done(std::move(out)); });
     return;
   }
@@ -149,6 +157,8 @@ void LeaseKeeper::claim(LeaseRecords& records, const std::string& scope, const s
     Acquisition out;
     out.lease = current;
     out.why = std::move(decision.why);
+    out.from_held_record = true;
+    out.record_age = records.held_age();
     out.outcome = decision.kind == Decision::Kind::held_here ? Acquisition::Outcome::held
                   : decision.kind == Decision::Kind::waiting ? Acquisition::Outcome::waiting
                                                              : Acquisition::Outcome::held_elsewhere;
