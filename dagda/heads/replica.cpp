@@ -1858,13 +1858,21 @@ Replica::Own Replica::accept(const Acceptance& input, const Dot* own, bool* head
     bool changed = false;
     // An accepted ancestor is not a head: remove it if already present.
     auto incoming = Behind::no;
+    bool numbered_elsewhere = false;
     for (const auto& [head, _] : _accepted_heads) {
       if (head == value.hash) continue;
       const auto behind = accepted_head_is_ancestor_locked(value.hash, head);
       if (behind != Behind::no) incoming = behind;
       if (behind == Behind::by_history) break;
+      if (!own || !_own_files.looks()) continue;
+      if (const auto other = materialized_locked(head)) {
+        const auto shown = other->fields.clock.find(own->author);
+        if (shown != other->fields.clock.end() && shown->second >= own->sequence) numbered_elsewhere = true;
+      }
     }
-    if (own && incoming == Behind::by_clock && _own_files.looks()) {
+    // A held head that does not descend from this commit, yet bears its number: another commit was
+    // made under it, by this author's restored past. Certain evidence; the commit is made again.
+    if (numbered_elsewhere && incoming != Behind::by_history) {
       leave_restored_author_locked();
       return Own::author_left;
     }
