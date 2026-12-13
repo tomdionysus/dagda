@@ -3,6 +3,14 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 0.8.5 published (2026-12-13)
+
+- **0.8.5 staged for signing (2026-12-13 11:2xZ):** `tomcully-apt/incoming/dagda/0.8.5/`, 10 files, arm64 (neptune, trixie container) and amd64 (deb workflow run 49098340569), each from the tag on Dannan
+  0.14.1; in-build suite 1329 passed, 71 skipped (68 Macha fixtures, 3 permission as root), 0 failed; lintian clean; arm64 installs beside libdannan0.14 0.14.2 (venus), amd64 beside 0.14.2 not tried. Hosted CI on the
+  tag green in every job (49094803482). `release.sh -n` lists the 10 files. Report with the sha256s sent to the coordinator (`build/staging-085.md`). `release/0.8.5` and `build/wt-085` deleted.
+  **Published (2026-12-13):** the maintainer signed and uploaded it. Checked as served from a throwaway apt root on jupiter: InRelease verifies, all 10 files' sha256 match the staged
+  ones, libdagda-dev installs beside Dannan 0.14.2; table sent to the coordinator. The other three questions are answered (Decisions, 2026-12-13): trigger dropped, holders per commit, range erase general.
+
 ## 2026-12-13: 0.8.6 item 2, the future-stamp refusal
 
 23c09674 on develop (feature/future-stamp squashed). In an HLC register space a commit whose parent's highest stamp is more than `max_ahead` past the wall is refused
