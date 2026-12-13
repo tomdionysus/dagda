@@ -1,6 +1,10 @@
 # Changelog
 
-## Next minor (0.9.0, unreleased; on `feature/wrap2`)
+## 0.9.0 (not released)
+
+Contract version 9, on Dannan 0.15.0. The contract a hosted system holds adds calls and changes none, so a host built
+against an earlier version is served as it was; the program's root changes, because `dagda::Node` takes the wrap suite
+and the storage key (below).
 
 Changed:
 
@@ -36,8 +40,39 @@ Changed:
   compares a patch with the minor's last tag by abidiff (`tools/abi-suppressions.ini`), failing on any change that
   needs a new minor.
 
-Added:
+Fixed:
 
+- **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
+  already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
+  copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
+  `docs/guide/restore.md` is needed only where the files cannot show it; the guide says where. **A host that keeps the
+  dot of a commit must take it from the attempt that succeeded:** an attempt that finds the restore is made again under
+  the new author, so `MutationContext::dot` can differ between two attempts of one mutation.
+- **A peer that lets a commit go on its clock alone no longer counts among its holders.** The commit then has no
+  majority and is answered so.
+- **A lease is claimed only on a record compared with a majority of the active nodes.** `acquire` and `take_over` can
+  now answer `failed`, with nothing written, where they claimed before. `docs/guide/leases.md` says when and what to do.
+- **A converged read holds its space for one `survey_call` at most.** A peer that never answers could hold a converged
+  read, and every call queued behind it on the space, for several survey calls. One time point now bounds the whole
+  read; a read cut short answers this node's own head and says so (`SpaceView::short_why`), and readers queued behind
+  it take its answer instead of surveying again. Status keys `dagda.heads.<space>.converged_short` and
+  `.converged_short_last` (`docs/guide/registers.md`).
+- **A commit no peer would take is refused.** In an HLC register space whose head carries a stamp more than
+  `max_ahead` past this node's wall time (written while a clock was set ahead), every commit throws the new
+  `RegisterStampAhead`, naming the space and how far ahead, and nothing is written. Until now such a commit was
+  acknowledged by its writer and refused by every peer. One error line when it begins (at open too), one info line when
+  it ends; Status gains `dagda.heads.<space>.stamp_ahead_ms` and `stamp_ahead_refusals`. `RegisterOptions` gains
+  `logger`, filled by `registers().open`; `SpaceSpec` gains `status`, and `on_head` is now also told of the head a space
+  opens on. A `RegisterMap` serves one space: `spec()` under a second name throws `std::invalid_argument`.
+
+New:
+
+- `Context::Heads::restored`, `watch_restored`, `unwatch_restored` and `clear_restored`, `Context::state_restored` and
+  `clear_state_restored`: whether this node was restored, in four answers that stay apart (`docs/guide/restore.md`).
+  Status keys `dagda.restored.marks`, `dagda.heads.<space>.restored_marks` and `.restore_peers_compared`.
+- **Documentation: "The problem is Time"** (`docs/guide/time.md`, linked from the README and the guide's first
+  page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
+  roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.
 - **A peer's wrap key, fetched from the node** (`domain::WrapKeys`, `Node::wrap_keys()`). `fetch(peer, deadline,
   executor, done)` asks the node for the key its advert names, over the session Dannan's handshake authenticated,
   checks it against the advertised digest, and keeps it by digest; it gives the key with the certificate Dannan's
@@ -56,7 +91,286 @@ Added:
   `identity::Digest48`; a hash of any other size is refused (`LayoutV20Ids.*`, known answers from the design). The
   prepare phase maps v19 ids to them before the cut.
 
-## 0.8.3: a heal converges promptly
+## 0.8.5: repair does not stall, and the collector keeps what a new head names
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes
+anything; an owner with a `ReachabilityProvider` of its own reads the note at the end. The first four faults below, a
+disk read error taken for a torn tail, and a write the disk refused lose a copy or leave one missing. Take 0.8.5.
+
+0.8.4 was published for amd64 only, and has those faults. Anyone on 0.8.4 for amd64: move to 0.8.5. Stop the node, and wait
+if its package is not there yet. On arm64 the version
+before this one is 0.8.2, which has them too, as the notes on each say.
+
+Fixed:
+
+- **The collector no longer deletes what a head the node has just accepted names.** 0.8.4 listed this as a known fault.
+  It took an object past `NodeOptions::garbage_grace` whose new claim had not arrived, and lost its last copy if no
+  other node held one. There were two ways in: a head accepted while a sweep was running, and a head accepted beside
+  another of the same generation, which left the collector's list standing as current. The list is now out of date as
+  soon as the set of accepted heads changes, and each delete, of DATA and of CONTROL, checks that first. Up to 0.8.4,
+  do not set `garbage_grace` shorter than the longest time a node may be away. That advice stays: no node can count a
+  head that has not reached it (`docs/guide/objects.md`).
+- **Repair sends an object that costs more than its credit can bank.** A push costs the object's size times the owners
+  lacking it, and the bank holds the larger of an extent and five seconds of the link, within `max_window_bytes` and the
+  transfer pool. A push that cost more never started, and what was queued behind it on that node waited too. With 16 MiB
+  extents and two owners lacking a copy, that takes a link under 6.4 MiB/s or a window under 32 MiB. The step that
+  stopped there started no pull either, so nodes that all repair could hold one another short: three nodes, each holding
+  one object the others lacked, stopped at 6 copies of 9, in two tests on 0.8.4's code. Such a push now starts from a full
+  bank and the rest is owed, so repair still keeps to the link's rate.
+
+  **Who it reaches.** Repair sends peers only what its node's inventory names: what a registered
+  `ReachabilityProvider` names and, from 0.8.1, the DATA the open register spaces name. A node with neither sends
+  nothing by repair and cannot stall there; the first known fault below says what that leaves out.
+
+  What follows is read in the code of 0.5.0, 0.7.0, 0.8.2 and 0.8.4, which are alike here; only the two runs above were
+  made. A push of size S to the k owners lacking it is refused while `k x S > max(E, min(W, 5 s x speed))`, with E the
+  extent size, W the lesser of `max_window_bytes` and the transfer pool less 4 E, and speed the sender's own estimate of
+  the link. One owner lacking a copy is never refused. Two are below 6.4 MiB/s at 16 MiB and 1.6 MiB/s at 4 MiB; three
+  below 9.6 and 2.4. Foreground work does not move the bound. **No lost copy is needed:** a write is acknowledged with
+  the copies its durability asked for, and when repair surveys before the rest are delivered, it holds that push at the
+  head of its queue, and everything behind it, after the copies have landed. So a large write over a slow line can stop
+  a node's repair. The node looks again when the set of peers changes, a peer's used space shrinks, it loses an object
+  itself, or its inventory is rebuilt. A commit rebuilds the inventory, so it can free such a node, but only where a
+  copy has landed since the last look; it is no remedy. Writes, the copies owed for them and reads do not use repair's
+  credit and go on. An older node in this state shows, under `dagda.`, `repair.gate.last` as `credit` and
+  `repair.gate.credit` rising, while `repair.copies_pushed`, `repair.copies_pulled`
+  and `repair.bytes` stand still and `repair.last_credit_bytes` stays at the full bank.
+- **Repair no longer rests while a copy waits on a retry.** An object a peer could not settle at once (a copy promised
+  and lost, a fetch that failed, a peer already fetching it) is tried again after a second, then at doubling delays. A
+  pass that left only such objects counted as finished, and nothing looked at them again until a node event or a new
+  survey. Repair now wakes when the first is due (`RepairResult::retry_in`).
+- **A register space no longer releases what another space claimed under the same author.** 0.8.1 to 0.8.4 have this
+  fault. In 0.5.0 every space of a node wrote under the node's own id, and a store it wrote kept doing so after an
+  upgrade. A claim does not say which space made it, so the collector took the register space's clock to answer for
+  the other space's claims too, and freed objects that space still named. A space first written by 0.5.1 or later has
+  an author of its own and was never open to it. Now, while a register space is open on the node, nothing claimed
+  under a node's own id is released, nor under an author that another open space lists as well. Nor is anything
+  released under an author not known to be a space's own. A node knows its own authors. It learns a peer's when the
+  collector sees, as a head, a commit of that peer whose registers name another node than the commit's author. So a
+  node gone or away for more than thirty days, which Dannan then forgets, keeps its claims. At its first open by 0.8.5
+  a space that wrote under the node's id takes an author of its own, once, and logs a warning that names it. So does a
+  space moved from Macha that has not written since: its author record looks the same as a node id's, and a new author
+  is right in either case. Each node protects only itself, so the fault is gone from a cluster when every node runs
+  0.8.5. Going back to 0.8.1 to 0.8.4 brings it back for what was claimed before. For a store that ran 0.8.1 to 0.8.4
+  with a register space open, see "Finding a claim released wrongly" below.
+- **Paid CONTROL debts leave the owed-copies journal.** Their frames stayed in it after the last was paid, and a version
+  before 0.8.0 refuses a journal that holds one. They now go when the last is paid, or, with more than 1024 DATA debts
+  held, by a later payment or at the next open; the open also takes out those 0.8.0 to 0.8.4 left.
+- **The owed-copies journal no longer grows when nothing is owed.** A compaction that found no debt held failed, warned
+  (`owed copies: compaction failed`) and kept the old journal, so debts that came and went one at a time grew it for
+  good.
+- **A disk read error no longer cuts a journal.** The claims journal, the claims ledger's own journals and the
+  owed-copies journal took a failed read for the torn tail a crash leaves, and cut off every whole frame from there on.
+  The claims in them were lost, and the collector could then free what they kept. The open is now refused, naming the
+  path, the offset and the system's error, and the file is not changed; once the disk reads again, the next open finds
+  everything. `dagda-migrate`'s rewrite of a journal under a new key had the same fault, and now stops the same way,
+  leaving the old journal as it was.
+- **A write the disk refused no longer takes later ones with it.** When the state disk was full, or a write or sync of it
+  failed, the part of the record that got in was left in the journal. Once the disk took writes again the next records
+  went in behind it and were acknowledged. The next open cut the journal at that part, and everything after it was lost:
+  claims (the collector may then free the objects they kept), copies owed, and changes to the store's own tables, the
+  reference counts and the packs that hold the heads' nodes among them. Every version from 0.5.0 to 0.8.4 has this
+  fault. A journal now goes back to the end of its last synced record before it takes another. Where it cannot, each
+  further write fails with `takes nothing until its disk does` and the system's error, and it goes on by itself once the
+  disk does, with no restart. The records written together with one that failed fail with it. The heads' history file
+  lost nothing at an open, but a head read back from it before the next restart could fail to be found; it has the same
+  mend. The reference counts could also take one change twice after such a failure, with no restart, and so let go of an
+  object still named. They are now counted again from the start instead, and also when an open has to cut their journal
+  though the node had stopped cleanly, which is what a part left by an older version looks like (`reference counts lost
+  changes they were said to hold`). **The other parts an older version left are still there after the upgrade: read "If
+  a node's state disk was ever full" below.**
+- **Every cut of a journal is logged.** One warning gives the path, the offset, the bytes dropped and the reason. 0.5.0
+  to 0.8.4 said nothing when a frame's length was impossible or ran past the end of the file. A journal, and the heads'
+  history, also says once when its writes begin to fail (`takes no writes`, with the system's error) and once when they
+  are good again (`takes writes again`).
+
+For the owner of a node that registers its own `ReachabilityProvider`: `generation()` and `known_generation()` must move
+whenever the set of heads accepted does, a second head at the same generation included, and `known_generation()` is now
+asked before each delete, so it must be cheap. The register spaces' own provider does both. The interface is unchanged.
+
+Known faults, not fixed here:
+
+- **A node restored from an older copy of its own state can lose writes it has acknowledged, without a log line**, in every
+  version from 0.5.0 to this one. It numbers its commits on from the copy, and a commit under a number its peers have already
+  seen from it is dropped when they meet, though the host was told it stands. Writes it made before the restore,
+  acknowledged while the cluster was healthy, can be lost too, on nodes that were never restored, in register spaces as well: those go where
+  it has made more commits since than it had made after the copy. So do not start a node from an older copy without this step.
+  Before it first starts, put an
+  empty file `author-chain-broken` in each directory under `heads/` of its state directory (`docs/guide/restore.md`).
+  Tests on this version's code show both losses, and none with the file there; on 0.5.0, 0.7.0 and 0.8.2 fewer cases were run,
+  with the same result, and other versions are not tried. A node that was only stopped or switched off is not affected. The fix is planned for 0.8.6.
+- **Repair sends peers nothing that no inventory names.** On a host with no `ReachabilityProvider` registered that is
+  everything but the DATA its open register spaces name. Such an object has the copies its write made, the second copy
+  sent after it, the copies owed for it, retried every `owed_retry`, and whatever the host refills itself. A node still
+  fetches back an object it has claimed and lost. Planned for 0.8.6.
+- **A copy repair made is not collected on a host with no `ReachabilityProvider`.** Where a register names DATA and repair
+  puts a copy on a node that lacked it, that copy carries no claim. When the register moves on, the other nodes free theirs
+  after the grace and that one stays. It takes space; nothing is lost. Planned for 0.8.6.
+- **Repair does not make lost CONTROL copies again.** Its survey covers DATA. A CONTROL object reaches a node when it is
+  written, by the copies its writer owes, when the node reads it, or by its claim. A node whose disk was replaced can
+  go on lacking a host's own CONTROL object that nothing there reads.
+- **Give every node of a cluster the same extent size.** A node refuses an object pushed to it that is longer than its
+  own extent size, and repair tries that push again without end, which takes the link's credit from other copies.
+- **A lease's record never leaves the lease table**, as in 0.8.4 below.
+- **A release or a claim of a lease that missed its majority can end a lease another node holds.** It stays on the node that
+  made it and is offered again when the cluster heals. If another node has claimed the lease at the same epoch
+  meanwhile, the earlier time wins, so that node can lose a lease it was rightly granted while it still works under it.
+  The node that made such a release can also be answered `lost` when it asks again, though the lease is free. Found by reading, not by a test; nothing
+  in Dagda acts under a lease, the collector included. A host: check `standing()` before each action, and read
+  `docs/guide/leases.md`. Planned for 0.8.6.
+- **A head that is being read, or that a notice names, is not kept for the reader**, and a notice can arrive before the
+  current view has moved. Start again on a head that is not held, and read at the head the notice names
+  (`docs/guide/registers.md`). Planned for 0.8.6.
+- **While a register space is open on a node, what was claimed there under a node's own id is never freed**, deleted or
+  not. This concerns stores 0.5.0 wrote, and an owner with a `ReachabilityProvider` that claims under the node's id:
+  such an owner should open no register space beside it yet. A later release lets the owner answer for those claims.
+- **After a restart, what a peer let go of is kept longer.** The collector frees it once it has seen a commit of that
+  peer's own as a register space's head, so in a space nobody writes to it waits, and what a peer gone for good had
+  claimed stays. 0.8.6 narrows this.
+- **Do not change a node's id and keep its store, where 0.5.0 first wrote that store.** The id is the file `node-id`
+  in the state directory: do not delete or replace it under a store in use. A node so changed on 0.5.1 to 0.8.4 went
+  on writing under its old id, and its peers can take that id for a space's own author once no register it wrote under
+  the old id is left. They may then free what its other spaces claimed under it there. A node that must have a new id
+  starts with a new state directory, a new custody and an empty store.
+- **History is not truncated on a node whose foreground work never pauses.**
+- **A node whose state is older than a register space's tombstone window can bring removed keys back** if it has
+  commits its peers never saw, and nothing refuses or warns. The state may come from a backup, or the node was switched off or ran cut off from its peers that
+  long. The window is 30 days unless the host set another. Check the age before such a node meets its peers, and read
+  `docs/guide/restore.md` before emptying it: that is right only when the peers hold everything, and what no inventory
+  names the host must put back itself.
+- **Damage in the middle of a journal is cut as a torn tail is.** A frame that does not decrypt, or whose length is
+  impossible, ends the replay, and the whole frames after it go with it: look for the warning above. 0.8.6 is planned to keep them. A damaged node of
+  the claims ledger, met while its journal is replayed, cuts that journal in the same way.
+- **A commit whose deadline passed before it started says it may yet land**, though it will not. Evidence errs on the
+  safe side here: read the head before trying again, as for any unfinished commit.
+- **No status key says what a node owes.** A host reads `DistributedStore::owed_count` (DATA) and `control_owed_count`
+  (CONTROL). An operator has the lines at the open, `N objects still owe copies` and `N CONTROL debts still owed`;
+  neither appears when nothing is owed.
+- **The survey's pacing reads the real clock.** After the inventory or this node's holdings change, the next survey
+  waits twenty times the last one's cost, and that cost is measured on the process's own clock rather than the time
+  source the node is given. No test drives this pacing yet. A test that steps the node's time cannot move it; one case
+  did not see a new object while it stepped, and now runs with the pacing off. 0.8.6 is planned to measure the cost
+  through the node's time source and test the pacing itself.
+- **A node may hold a register head without the tree under it.** Found by reading the code, not yet shown by a test. A
+  node that reads a head fetches the record from its writer, but the tree nodes under it come later, by the writer's own
+  push. If the writer stops before that push, commits and reads at the other nodes that need one of those tree nodes fail
+  with `tree node unavailable`. Nothing is written, and the commit's evidence says it did not finish. When the writer is
+  back, the next attempt fetches the nodes and goes on by itself. If the writer is lost for good, nothing gives those
+  nodes back. Such a commit was acknowledged by its writer alone, the known risk of a register commit at the
+  `replicated` level. No acknowledgement counts a node that lacks the tree. Lease commits, the only ones acknowledged by a
+  majority, have no tree. 0.8.6 is planned to stop a head being used for this node's own commits until its tree is whole.
+
+Finding a claim released wrongly (0.8.1 to 0.8.4, in a store 0.5.0 first wrote, with a register space open): a release
+that was wrong looks like one that was right, so only the owner of the data can tell them apart. Walk what your own
+current heads name, on each node.
+
+- `Context::Objects::copies` for DATA, or `Context::Control::copies`, with `held` at 0 and no node absent or
+  unanswered: the object is lost. Write it again, or restore it.
+- Held on this node, and `Context::Claims::retained` is false here: the object is there and nothing claims it. While
+  the heads are fed to the collector it is kept all the same; otherwise it goes once the grace has run. Claim it again with
+  `Context::Claims::retain`, under an origin that no space writes under and that your releases do not cover.
+
+Nothing claims such an object again by itself. A commit or a merge claims only what it brings in, repair and reads claim
+nothing, and an owed CONTROL claim is made under its old dot, which the release already covers.
+
+If a node's state disk was ever full, or failed a write, **ask before restarting that node, on any version**. 0.8.5 keeps
+the loss above from happening, but does not undo it: where an older version has left part of a record in a journal, the
+first open cuts it there with what follows, by 0.8.5 as by any version before it. Until the node stops, its memory still
+holds what that open would drop. 0.8.5 logs each cut with the path, the offset and the bytes dropped. 0.8.6 is planned
+to keep what follows such a part.
+
+For the claims, whose loss can end in a deleted object, a running node mends itself. It writes all its claims to their
+ledger and starts a new `retention/claims.log` after 8192 claims and releases, at 4 MiB, or in a quiet moment once the
+file holds 4096 records. So where `stat -c %w` on that file gives a time after the disk had room again, the claims are safe
+over a restart. An earlier time, or `-`, proves nothing: leave the node running, and ask. The time says nothing of the
+copies owed or of the heads' packs.
+
+Coming from 0.5.0: the store opens as it is and nothing is converted. Opening is now refused in two cases 0.5.0 let
+pass. The host does not start, and says why. The claims and the objects are as they were, but the other stores may have done
+what every open does before the refusal comes (cut a torn tail, bring the accounting up to date):
+
+- **A setting past what the store or the wire carries.** `pack_threshold` may be at most 128 MiB (134,217,728 bytes),
+  `extent_size` from 1 byte to 128 MiB, and `retain_batch` from 1 to 1,000,000 ids. The error names the setting, its
+  value and the limit: set it within the limit and start again.
+- **A claims journal (`retention/claims.log`) holding a frame that decrypts and cannot be applied.** The message is
+  `retention journal <path> holds a frame at offset N this version cannot read: <reason>; nothing was changed`. 0.5.0 cut
+  the journal there, dropped every claim after it and logged `retention journal recovered path=... offset=... reason=...`.
+  By reading the code, not by a test: 0.5.0 writes no such frame, in use or at a crash, and each of its starts cuts at
+  one, so a store 0.5.0 has run on has none unless its claims ledger (`retention/ledger-data`, `retention/ledger-control`)
+  is itself damaged. Before the upgrade, look for that line in the service's log: it means claims were dropped then. If
+  the open is refused, do not go back to 0.5.0 on the same store, since it would cut the journal, and do not delete the
+  journal: without its claims the collector may free what they kept. Keep the directory and restore the node from its
+  backup. An empty disk is no substitute, since repair brings back DATA only.
+
+0.5.0 can open the store again. It does not know `ledger/owed-copies.bin` and ignores it: copies still owed are not made
+while 0.5.0 runs, and are taken up when a later version opens the store. After a refusal do not start it on that store.
+
+Nodes can be moved one at a time. Tested: 0.5.0 beside 0.8.5, two nodes, each with a `ReachabilityProvider` and no heads,
+each away once while the other wrote, and both collecting. Nothing named was lost. A node that was away does not receive
+the CONTROL objects a 0.5.0 node wrote meanwhile, since 0.5.0 keeps no debt for them: fetch them with
+`Context::Control::ensure_local`, as under 0.5.0. A roll with heads on was not part of this test.
+
+Downgrade: a version before 0.8.0 opens the store once no copies are owed, DATA or CONTROL. A commit's claims on the
+other nodes are made after the commit returns, so a node stopped straight after a commit owes one, even a node alone, and
+both counts may still read 0 at that moment. So stop the writes, leave the node running until `owed_count` and
+`control_owed_count` have both read 0 for a minute (what is owed is tried again every 30 seconds), and then stop it. If
+the older version refuses (`owed copies <path> holds a frame at offset N this version cannot read`), it has changed
+nothing: start 0.8.5 again, wait in the same way, and stop it. Run with 0.7.1, on a lone node: refused after a stop straight after a
+commit, opened after the wait. From 0.8.0 to 0.8.4 such a return is not supported once a CONTROL debt has existed, paid
+or not: open the store with 0.8.5 first. Going back to 0.8.1 to 0.8.4 brings the faults above back.
+
+## 0.8.4: a peer cut off does not hold a heal
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.4`. No hosted system changes
+anything. The tag 0.8.3 failed its package build on the fixture's fault below and was never packaged.
+
+**Published for amd64 only; do not use it.** Its collector can delete what a register space or another space still
+names, the faults 0.8.5 fixes. No arm64 package of it was released. Take 0.8.5.
+
+Fixed:
+
+- **Head convergence no longer waits for the rest of maintenance.** One thread ran both, and repair's availability
+  survey waits up to 30 s for a peer cut off in the middle of it: no space converged meanwhile, so writes made in a
+  split could be seen on the other side some 25 s after the heal, where the guide promises about 10 s (Lir's finding,
+  in simulation). Convergence now has a thread of its own (`dagda.convergence`). What bounds the survey is unchanged.
+  The same order and limit stand in a real cluster; it was not measured on one.
+- **A peer that does not answer is waited for once a round, not once a space.** Each space paid for it in turn, about
+  5 s each, so one peer cut off could hold eight spaces for 40 s.
+- **A merge no longer waits for the peers to take its claims.** It did so holding the space's locks, up to 30 s for a
+  peer cut off, and writes to the space waited with it. The replicator now delivers them, as it does a write's, so a
+  peer may hold the merge before its claims.
+- **A joiner's survey of the heads is bounded** by `ExchangeOptions::survey_call` (2.5 s), not by the call deadline. A
+  joiner still founds nothing until every peer has answered; it asks again sooner.
+- **A stop no longer waits for maintenance's calls to a peer cut off.** The availability survey's and the CONTROL
+  fetch's calls were outside the stop's reach, up to 30 s.
+
+Fixed, in `dagda::test_fixtures`:
+
+- **A simulated call that is lost ends at its no-progress watch, as a real one does.** Dannan's simulated transport
+  drops a call's watch, so a history push lost as a split began lasted to its 5 minute deadline in place of 2.5 s,
+  and held that node's maintenance: the heal was then seen minutes late. `SimStore` now applies the watch itself, on
+  the world's clock. A hosted system's simulated split and heal tests may have failed on it, as Lir's did, and three
+  earlier hosted CI failures of Dagda's own heal tests (runs 47620544332, 47665050884 and 47944288220) fit it.
+
+Added:
+
+- `LLMS.yaml`, a map of the project for people and for software, linked from the README.
+- A guide to restoring a node from a backup (`docs/guide/restore.md`): the step before it starts, the same in
+  every 0.8 release, so that it repeats no commit number. A test holds it.
+
+Known faults, not fixed here:
+
+- **The collector may delete an object that a head the node has just accepted names.** It happens in a sweep already
+  running, or while that head stands beside another that it has not yet been merged with. It takes an object
+  that node has seen unreferenced and unclaimed for longer than `NodeOptions::garbage_grace` (30 days unless set), so
+  a split or an absence longer than that, and the object's claim not yet arrived. Its bytes are lost only if no other
+  node holds a copy. Earlier releases have it for writes; here it is slightly wider for merges, whose claims used to be
+  tried first. Found by reading the code, not seen. Until the next release closes it, do not set `garbage_grace` shorter
+  than the longest time a node may be away.
+- **In every release with leases, a lease's record never leaves the lease table**, which holds 65,536 names for the
+  whole cluster; past that every lease commit fails. `docs/guide/leases.md` says what is safe until the release that drops them.
+
+## 0.8.3: a heal converges promptly (never packaged; take 0.8.5)
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.3`. No hosted system changes
 anything.
@@ -108,7 +422,8 @@ Added:
   whether this node still owes CONTROL copies of it. Synchronous and asynchronous forms.
 
 Downgrade: a CONTROL debt's frame is new to the owed-copies journal, and a node older than 0.8.0 refuses a journal
-holding one. Pay the debts (`DistributedStore::control_owed_count` reaches 0) before going back.
+holding one, paid or not. Corrected with 0.8.5: paying the debts is not enough, as was said here. A return from 0.8.0 to
+0.8.4 is not supported once a CONTROL debt has existed; see 0.8.5.
 
 Fixed:
 

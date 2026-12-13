@@ -88,6 +88,12 @@ struct DAGDA_EXPORT Acquisition {
   std::optional<Lease> lease;
   /// Why, in words.
   std::string why;
+  /// True for held, held_elsewhere and waiting: answered from the record this node held, with
+  /// nothing read from the peers and nothing written. `lease` is that record's stamp.
+  bool from_held_record = false;
+  /// Then, how long since that record was taken, on the node's clock; nothing when unknown. A
+  /// stale held_elsewhere costs a retry, never a second holder: only a write's own read decides.
+  std::optional<std::chrono::milliseconds> record_age;
 };
 
 /// The outcome's name, for logs and evidence.
@@ -103,6 +109,11 @@ struct DAGDA_EXPORT Release {
   std::optional<Lease> lease;
   /// Why not, when not released.
   std::string why;
+  /// True when it was not this node's to release by the record it held: nothing read from the
+  /// peers, nothing written, and `lease` is that record's stamp.
+  bool from_held_record = false;
+  /// Then, how long since that record was taken, on the node's clock; nothing when unknown.
+  std::optional<std::chrono::milliseconds> record_age;
 };
 
 /// Where lease records live: THE STEP-4 SEAM. A lease record is a key in a
@@ -126,6 +137,13 @@ class DAGDA_EXPORT LeaseRecords {
   /// The record as this node holds it now; empty for none. Waits on nothing;
   /// thread-safe.
   virtual std::optional<Lease> read(const std::string& scope, const std::string& name) const = 0;
+  /// read() without what it does to keep the record fresh for later reads: what a lease
+  /// operation starts from, so nothing is queued ahead of the operation's own read. Waits on
+  /// nothing; thread-safe.
+  virtual std::optional<Lease> read_held(const std::string& scope, const std::string& name) const { return read(scope, name); }
+  /// How long since the records read_held() answers from were last taken, on the node's clock;
+  /// nothing before the first. Zero where they are always current (this node's own records).
+  virtual std::optional<std::chrono::milliseconds> held_age() const { return std::chrono::milliseconds::zero(); }
   /// Joins `proposed` into the record, written as the space writes, and
   /// completes on `executor` (never inline) by `deadline`. Thread-safe.
   virtual void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline,

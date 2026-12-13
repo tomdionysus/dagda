@@ -39,6 +39,8 @@ add_executable(dagda_tests
   heads_retirement_test.cpp
   heads_node_local_test.cpp
   heads_node_pack_test.cpp
+  heads_own_files_test.cpp
+  heads_restored_test.cpp
   heads_node_test.cpp
   heads_space_test.cpp
   heads_seed_test.cpp

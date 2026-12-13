@@ -12,9 +12,11 @@
 // 5a06d3c).
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -78,6 +80,20 @@ inline Bytes value_of(std::mt19937_64& random) {
   Bytes value(random() % 24);
   for (auto& byte : value) byte = static_cast<uint8_t>(random());
   return value;
+}
+
+// The device, but a read of `path` that takes in the byte at `at` fails as a disk does.
+inline ledger::JournalRead read_failing_at(std::filesystem::path path, uint64_t at) {
+  return [path = std::move(path), at](int fd, std::span<uint8_t> into, uint64_t offset) -> int64_t {
+    struct stat opened{};
+    struct stat named{};
+    const bool same = ::fstat(fd, &opened) == 0 && ::stat(path.c_str(), &named) == 0 && opened.st_dev == named.st_dev && opened.st_ino == named.st_ino;
+    if (same && offset <= at && at < offset + into.size()) {
+      errno = EIO;
+      return -1;
+    }
+    return ledger::read_journal_file(fd, into, offset);
+  };
 }
 
 // Ids that share leading bytes, so subtrees run several levels deep.

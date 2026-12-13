@@ -31,6 +31,16 @@ and is the datastore for the systems hosted above it.
 No call waits without a deadline, every completion is posted to the executor the caller
 passed, and a read that finds nothing succeeds with an empty value.
 
+## The problem is Time
+
+**Every node's wall clock must be synchronised, and the store must not start until it is.**
+Write order does not depend on the clocks, but admission does: a node refuses a peer's register
+writes stamped more than five seconds past its own clock, and a node more than two seconds off
+most of its peers refuses its own commits. A node that writes while its clock is far ahead
+leaves stamps in the future that correcting the clock does not take back. Run chrony (or
+another time daemon) on every machine and order the hosted system after `time-sync.target`.
+[docs/guide/time.md](docs/guide/time.md) says why, and what to install on each platform.
+
 ## Install
 
 Dagda needs a C++20 compiler, CMake 3.24 or later, the stack's Boost 1.92.0 (Asio; the
@@ -42,7 +52,7 @@ GoogleTest for the tests. Dannan is packaged for Debian 13; see
 From a release tag:
 
 ```bash
-git clone --branch 0.8.0 --depth 1 https://github.com/tomdionysus/dagda.git
+git clone --branch 0.8.5 --depth 1 https://github.com/tomdionysus/dagda.git
 cd dagda
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=<dannan prefix>
 cmake --build build -j8
@@ -64,7 +74,7 @@ Link `dagda::dagda`, naming the release you build against (a minor's patches kee
 that minor is accepted):
 
 ```cmake
-find_package(dagda 0.9.0 CONFIG REQUIRED)  # Dannan comes with it
+find_package(dagda 0.8.5 CONFIG REQUIRED)  # Dannan comes with it
 target_link_libraries(my_system PRIVATE dagda::dagda)
 ```
 
@@ -151,11 +161,15 @@ state through Dagda.
 
 ## Documentation
 
+- [docs/guide/time.md](docs/guide/time.md): keeping every node's clock synchronised. Read it
+  before deploying.
 - [docs/packaging.md](docs/packaging.md): the Debian packages and the install layout.
 - [docs/migration.md](docs/migration.md): moving a Macha node's store.
 - [docs/principles-and-laws.md](docs/principles-and-laws.md): the laws and disciplines
   every change follows.
 - [CONTRIBUTING.md](CONTRIBUTING.md): conventions, shared with the stack.
+- [LLMS.yaml](LLMS.yaml): a map of the project for people, AI agents and other software, in
+  the [LLMS.yaml](https://tomdionysus.github.io/LLMS.yaml/) format.
 
 ## Code of conduct
 

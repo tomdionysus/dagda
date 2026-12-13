@@ -20,9 +20,12 @@
 #include <fstream>
 #include <iterator>
 #include <random>
+#include <stdexcept>
+#include <string>
 #include <thread>
 
 #include "dagda/ledger/reference_counts.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
@@ -89,6 +92,140 @@ TEST(LedgerReferenceCounts, FollowAndSurviveARestart) {
   }
   ReferenceCounts interrupted(dir.path() / "referenced", key, 1 << 20, quiet_logger());
   EXPECT_FALSE(interrupted.root());
+}
+
+// Counts whose replacement failed part of the way stand at no root, in the process as after a restart, until they are
+// replaced whole.
+TEST(LedgerReferenceCounts, AReplacementTheDiskCutShortLeavesNoRoot) {
+  dannan::test::TempDir dir;
+  std::mt19937_64 random(29);
+  const auto a = id_of(random);
+  const auto b = id_of(random);
+  const auto root1 = id_of(random);
+  const auto root2 = id_of(random);
+  const auto path = dir.path() / "referenced";
+  {
+    ReferenceCounts counts(path, key_of(19), 1 << 20, quiet_logger());
+    counts.reset(root1, {a, b}, {}, {2, 2});
+    {
+      const test::FullAt full(path / "state", 1);
+      EXPECT_ANY_THROW(counts.reset(root2, {a}, {}, {1, 1}));
+    }
+    EXPECT_FALSE(counts.root());
+    EXPECT_FALSE(ReferenceCounts(path, key_of(19), 1 << 20, quiet_logger()).root());
+    counts.reset(root2, {a}, {}, {1, 1});
+    EXPECT_EQ(counts.root(), std::optional(root2));
+  }
+  const ReferenceCounts reopened(path, key_of(19), 1 << 20, quiet_logger());
+  EXPECT_EQ(reopened.root(), std::optional(root2));
+  EXPECT_EQ(count_of(reopened.views().extents, a), 1u);
+  EXPECT_FALSE(reopened.views().extents.get(b));
+}
+
+// What an older version left behind a write its disk cut short: part of a frame in the middle of a count trie's
+// journal, with a later change behind it, and the state clean. The open cuts the journal there, and the later change
+// goes with it.
+struct CountsWithAPartLeft {
+  explicit CountsWithAPartLeft(const char* trie) : journal(path / trie / "journal.log") {
+    {
+      ReferenceCounts counts(path, key_of(19), 1 << 20, quiet_logger());
+      counts.reset(root1, {a}, {a}, {1, 1});
+      EXPECT_TRUE(counts.change(root2, {b}, {}, {b}, {}, {2, 2}));
+      whole = std::filesystem::file_size(journal);
+      const auto frame = contents();
+      std::ofstream(journal, std::ios::binary | std::ios::app).write(frame.data(), 40);
+      // `a` gets its second reference, which the cut takes away.
+      EXPECT_TRUE(counts.change(root3, {a}, {}, {a}, {}, {3, 3}));
+    }
+    EXPECT_GT(std::filesystem::file_size(journal), whole + 40);
+    EXPECT_EQ(state_byte(), 1);
+  }
+  std::string contents() const {
+    std::ifstream in(journal, std::ios::binary);
+    return {std::istreambuf_iterator<char>(in), {}};
+  }
+  // The state file's clean byte, or -1 for no such file.
+  int state_byte() const {
+    std::ifstream in(path / "state", std::ios::binary);
+    in.seekg(8);
+    return in.get();
+  }
+
+  dannan::test::TempDir dir;
+  std::mt19937_64 random{31};
+  const ObjectId a = id_of(random);
+  const ObjectId b = id_of(random);
+  const ObjectId root1 = id_of(random);
+  const ObjectId root2 = id_of(random);
+  const ObjectId root3 = id_of(random);
+  const std::filesystem::path path = dir.path() / "referenced";
+  const std::filesystem::path journal;
+  uint64_t whole = 0;
+};
+
+constexpr const char* left_part_warning = "counted again from the start";
+
+// Counts that lost a change stand at no root, after that open and after the next, until they are replaced whole: at
+// their old root they would be too low, and an object still named would be let go. Said once.
+TEST(LedgerReferenceCounts, AJournalCutUnderACleanStateLeavesNoRoot) {
+  for (const auto* trie : {"extents", "nodes"}) {
+    SCOPED_TRACE(trie);
+    const CountsWithAPartLeft bed(trie);
+    const auto sink = std::make_shared<test::RecordingSink>();
+    {
+      ReferenceCounts counts(bed.path, key_of(19), 1 << 20, test::logger_into(sink));
+      EXPECT_EQ(std::filesystem::file_size(bed.journal), bed.whole);
+      EXPECT_FALSE(counts.root());
+    }
+    EXPECT_NE(bed.state_byte(), 1);
+    EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, left_part_warning), 1u) << sink->text();
+    ReferenceCounts again(bed.path, key_of(19), 1 << 20, test::logger_into(sink));
+    EXPECT_FALSE(again.root());
+    EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, left_part_warning), 1u) << sink->text();
+    again.reset(bed.root3, {bed.a, bed.a, bed.b}, {bed.a, bed.a, bed.b}, {3, 3});
+    const ReferenceCounts counted(bed.path, key_of(19), 1 << 20, quiet_logger());
+    EXPECT_EQ(counted.root(), std::optional(bed.root3));
+    EXPECT_EQ(count_of(counted.views().extents, bed.a), 2u);
+  }
+}
+
+// The mark is on disk before the journal is cut. The other way round, a stop between the two leaves a whole journal
+// and a clean state, and nothing at the next open to tell that a change is gone.
+TEST(LedgerReferenceCounts, AStopBetweenTheMarkAndTheCutStillLeavesNoRoot) {
+  for (const auto* trie : {"extents", "nodes"}) {
+    SCOPED_TRACE(trie);
+    const CountsWithAPartLeft bed(trie);
+    const auto uncut = bed.contents();
+    // The open stops there: its read of the part is the last thing it does with the journal before the mark.
+    int marks = 0;
+    ObjectTrie::Options options;
+    options.before_cut = [&] {
+      ++marks;
+      EXPECT_EQ(bed.contents(), uncut) << "cut before it was marked";
+      throw std::runtime_error("stopped here");
+    };
+    EXPECT_THROW(ObjectTrie(bed.path / trie, key_of(19), options, quiet_logger()), std::runtime_error);
+    EXPECT_EQ(marks, 1);
+    EXPECT_EQ(bed.contents(), uncut);
+    // And the disk as such a stop leaves it: marked, and the journal uncut.
+    (void)ReferenceCounts(bed.path, key_of(19), 1 << 20, quiet_logger());
+    std::ofstream(bed.journal, std::ios::binary).write(uncut.data(), static_cast<std::streamsize>(uncut.size()));
+    EXPECT_FALSE(ReferenceCounts(bed.path, key_of(19), 1 << 20, quiet_logger()).root());
+  }
+}
+
+// A crash in the middle of a change leaves a torn frame and a state that says so already: nothing to warn of.
+TEST(LedgerReferenceCounts, ATornFrameUnderADirtyStateIsNotWarnedOf) {
+  const CountsWithAPartLeft bed("extents");
+  std::filesystem::resize_file(bed.journal, bed.whole + 40);
+  {
+    std::ofstream state(bed.path / "state", std::ios::binary | std::ios::in | std::ios::out);
+    state.seekp(8);
+    state.put(0);
+  }
+  const auto sink = std::make_shared<test::RecordingSink>();
+  EXPECT_FALSE(ReferenceCounts(bed.path, key_of(19), 1 << 20, test::logger_into(sink)).root());
+  EXPECT_FALSE(test::saw(*sink, left_part_warning)) << sink->text();
 }
 
 // The state file is layout v18's byte for byte, a count is a u64 trie value,

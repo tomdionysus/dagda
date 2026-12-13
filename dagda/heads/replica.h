@@ -23,6 +23,7 @@
 #include "dagda/domain/storage_key.h"
 #include "dagda/export.h"
 #include "dagda/heads/codec.h"
+#include "dagda/heads/own_files.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/heads/tree.h"
@@ -118,6 +119,10 @@ struct DAGDA_EXPORT ReplicaOptions {
   // Opens history.log to read at open, once per stream wanted; a plain file unless a
   // test holds a disk that stops answering.
   std::function<std::unique_ptr<std::istream>(const std::filesystem::path&)> history_reader;
+  // How a file tells itself from a copy of it (own_files.h); none: whether the directory is a
+  // restored copy is not known.
+  FileIdentityReader file_identity;
+  const dannan::contract::WallClock* wall = nullptr;  // Dates a restore found; none: undated.
 };
 
 class DAGDA_EXPORT Replica {
@@ -159,8 +164,27 @@ class DAGDA_EXPORT Replica {
   // A commit carrying this dot was accepted here. Memory only until the next
   // reservation (R9).
   void note_author_accepted(const Dot& dot) DANNAN_EXCLUDES(_mutex);
+  // Where this node still authors under a node id, as every space with no author record did
+  // up to 0.5.0, it takes an author of its own, the node id kept among the past ones; true when
+  // it did. That id is every such space's, so no clock can tell their claims apart. The id may be
+  // an earlier one of this node's: an author made at random always has the id it replaced among
+  // the past ones, so a record with none past is under a node id. Called before the first
+  // mutation; any other record, or none, is left unread.
+  bool leave_node_author(const NodeId& node) DANNAN_EXCLUDES(_mutex);
+  // Whether this directory's files are this node's own or an older copy put back, looked at once by
+  // the constructor: a copy has a new author before the replica is anyone's to use.
+  const OwnFiles& own_files() const noexcept { return _own_files; }
+  // For clearing a mark.
+  OwnFiles& own_files() noexcept { return _own_files; }
   // This node's author ids, the current one first.
   std::vector<NodeId> author_ids(const NodeId& node, const HeadClock& head_clock) DANNAN_EXCLUDES(_mutex);
+  // Whose the ids in this node's author record are, making no record where there is none.
+  struct OwnAuthors {
+    std::vector<NodeId> own;     // Made at random for this space, so nothing else wrote under them.
+    std::optional<NodeId> node;  // The node id the first of them replaced, or still authored under.
+  };
+  // Neither with no record, or one that cannot be read: the first mutation reports that.
+  OwnAuthors own_authors() DANNAN_EXCLUDES(_mutex);
 
   std::optional<HistoryEntry> history_entry(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   std::optional<HistoryLinks> history_links(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
@@ -200,7 +224,25 @@ class DAGDA_EXPORT Replica {
   // Accepts a stored commit under a certificate, and moves the heads as it says.
   // `heads_changed` is decided under the lock, so announce from it rather than by
   // comparing copies. A held head under a certificate adding nothing costs a lookup.
-  bool accept_commit(const Acceptance& acceptance, bool* heads_changed = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  // `behind_by_clock`: the head offered was let go because a held head's clock covers its, and no held head's history
+  // reaches it. True is still returned, but this replica cannot say it holds that commit.
+  // A head whose clock shows this node's author above the last number it reserved was made after a backup this
+  // directory was put back from: where restores are looked for, the mark and a new author come before the head is taken.
+  bool accept_commit(const Acceptance& acceptance, bool* heads_changed = nullptr, bool* behind_by_clock = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  // What became of a commit this node made.
+  enum class Own : uint8_t {
+    taken,        // As accept_commit's true.
+    refused,      // As its false.
+    author_left,  // Not taken: the number it bears is another commit's, or may be. Make it again under the next number.
+  };
+  // As accept_commit, for a commit made here under `dot` and not yet taken. Nobody else has had that number from this
+  // node, so a head whose clock alone covers it shows a restore too. Without a look for restores, as accept_commit.
+  Own accept_own_commit(const Acceptance& acceptance, const Dot& dot, bool* heads_changed = nullptr) DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  // Whether this node no longer writes as `author`.
+  bool has_left(const NodeId& author) const DANNAN_EXCLUDES(_mutex);
+  // A head here covers `dot`, which this node reserved and no commit of its own has used: that shows a restore. Takes
+  // a new author if `dot`'s is still the current one; false, and nothing done, where restores are not looked for.
+  bool leave_author_of(const Dot& dot) DANNAN_EXCLUDES(_mutex);
 
   std::vector<Acceptance> accepted_head_certificates() const DANNAN_EXCLUDES(_mutex);
   // A head that cannot be reconstructed is excluded for its cooldown, not thrown.
@@ -270,7 +312,10 @@ class DAGDA_EXPORT Replica {
   Bytes encode_history_frame(const HistoryEntry& entry) const;
   HistoryEntry read_history_entry(const HistoryIndexEntry& index) const;
   static HistoryIndexEntry index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes);
-  void write_history_frame(std::span<const uint8_t> bytes) const;
+  // Writes a frame at `at`, where the history's good bytes end: what a write that failed left past it
+  // is cut off first. One that fails leaves nothing, if the disk lets it be cut, and the next write
+  // cuts it otherwise. Logged once when writes begin to fail, and once when one is good again.
+  void write_history_frame(std::span<const uint8_t> bytes, uint64_t at) const;
   void append_history(const HistoryEntry& entry) DANNAN_REQUIRES(_mutex);
   void load_history() DANNAN_REQUIRES(_mutex);
   void load_heads() DANNAN_REQUIRES(_mutex);
@@ -278,7 +323,10 @@ class DAGDA_EXPORT Replica {
   void ensure_history_root(const Record& record) DANNAN_REQUIRES(_mutex);
   void adopt_committed_head_locked() DANNAN_REQUIRES(_mutex);
   bool prune_accepted_heads_locked() DANNAN_REQUIRES(_mutex);
-  bool accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const DANNAN_REQUIRES(_mutex);
+  // How one accepted head was found to be behind another: by the links between them, or by their
+  // clocks alone, where the links that would say are cut. Only the first is proof.
+  enum class Behind : uint8_t { no, by_history, by_clock };
+  Behind accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const DANNAN_REQUIRES(_mutex);
   bool acceptance_matches_record_policy_locked(const Acceptance& acceptance, const Materialization& materialization) const DANNAN_REQUIRES(_mutex);
   void refresh_materialized_head_locked() DANNAN_REQUIRES(_mutex);
   // The head refreshed in memory; when the committed head moved, the journal is
@@ -297,14 +345,25 @@ class DAGDA_EXPORT Replica {
   std::shared_ptr<const Materialization> cache_materialization_locked(std::shared_ptr<const Materialization> value) const DANNAN_REQUIRES(_mutex);
   std::shared_ptr<const Materialization> materialized_locked(const Hash256& target) const DANNAN_REQUIRES(_mutex);
   std::optional<Record> historical_locked(const Hash256& target) const DANNAN_REQUIRES(_mutex);
-  bool history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause) const DANNAN_REQUIRES(_mutex);
+  // `cut`, where the answer is no, says that a link this replica does not hold could still lead to
+  // `ancestor`: an entry above it names a parent that is not here.
+  bool history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause, bool* cut = nullptr) const DANNAN_REQUIRES(_mutex);
   std::optional<Hash256> history_common_ancestor_locked(const Hash256& left, const Hash256& right) const DANNAN_REQUIRES(_mutex);
   void reset_checkpoint(const Record& record) DANNAN_REQUIRES(_mutex);
   void reset_checkpoint_journal_locked() DANNAN_REQUIRES(_mutex);
   void recover_from_seed(const Record& seed, const std::string& reason) DANNAN_REQUIRES(_mutex);
   void load_author_locked(const NodeId& node, const HeadClock& head_clock) DANNAN_REQUIRES(_mutex);
   void persist_author_locked() DANNAN_REQUIRES(_mutex);
+  void take_author_locked(const NodeId& next) DANNAN_REQUIRES(_mutex);
   void rotate_author_locked(std::string_view why) DANNAN_REQUIRES(_mutex);
+  // The constructor's look at whether this directory is a copy put back, before anything else in it.
+  void settle_own_files(bool fresh) DANNAN_EXCLUDES(_mutex);
+  std::optional<NodeId> recorded_author_locked() DANNAN_REQUIRES(_mutex);
+  void follow_author_locked(const NodeId& next) DANNAN_REQUIRES(_mutex);
+  // The mark of a restore that a peer's head showed, and the new author, both durable. Throws where they cannot be kept.
+  void leave_restored_author_locked() DANNAN_REQUIRES(_mutex);
+  // accept_commit and accept_own_commit; `own` is the number of a commit made here and not yet taken.
+  Own accept(const Acceptance& input, const Dot* own, bool* heads_changed, bool* behind_by_clock) DANNAN_EXCLUDES(_mutex, _durable_mutex);
   // Arms the cooldown, logs once per episode, and returns the diagnosis.
   std::string flag_unreconstructable_locked(const Hash256& hash, dannan::contract::TimePoint now, std::string_view context) const DANNAN_REQUIRES(_mutex);
   // Walks the delta chain and names the first break.
@@ -342,6 +401,8 @@ class DAGDA_EXPORT Replica {
   CostCounters* const _costs;
   const std::function<void(const std::filesystem::path&, std::string_view)> _replace_file;
   const std::function<std::unique_ptr<std::istream>(const std::filesystem::path&)> _history_reader;
+  // Its lock is taken inside _mutex.
+  OwnFiles _own_files;
 
   // Serialises durable mutations whose history append and fsync run without
   // _mutex; held across them.
@@ -377,6 +438,8 @@ class DAGDA_EXPORT Replica {
   uint64_t _journal_bytes DANNAN_GUARDED_BY(_mutex) = 0;
   size_t _history_records DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _history_bytes DANNAN_GUARDED_BY(_mutex) = 0;
+  // A history write failed and none has been good since.
+  mutable std::atomic_bool _history_failing{false};
   bool _recovery_required DANNAN_GUARDED_BY(_mutex) = false;
   // True only inside the constructor, where a pause under the mutex abandons
   // nothing: the replica never existed.

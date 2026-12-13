@@ -71,6 +71,17 @@ void HeadLeaseRecords::refresh() const {
 std::optional<Lease> HeadLeaseRecords::read(const std::string& scope, const std::string& name) const {
   if (!valid_scope(scope)) return std::nullopt;
   refresh();
+  return read_held(scope, name);
+}
+
+std::optional<std::chrono::milliseconds> HeadLeaseRecords::held_age() const {
+  auto* space = _shared->spaces.find(_shared->spaces.id_of(space_name()));
+  if (!space) return std::nullopt;
+  return space->view_age();
+}
+
+std::optional<Lease> HeadLeaseRecords::read_held(const std::string& scope, const std::string& name) const {
+  if (!valid_scope(scope)) return std::nullopt;
   auto* space = _shared->spaces.find(_shared->spaces.id_of(space_name()));
   if (!space) return std::nullopt;
   const auto view = space->current();
@@ -86,7 +97,7 @@ std::optional<Lease> HeadLeaseRecords::read(const std::string& scope, const std:
   return lease;
 }
 
-LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& key, const Lease& proposed) {
+LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& key, const Lease& proposed, dannan::contract::TimePoint by) {
   Joined out;
   try {
     auto& space = open_space(shared);
@@ -95,17 +106,35 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     // that does not account for another holder's lease at its epoch or above is not committed:
     // the record as it stands answers, and the caller's next try proposes from it. Two holders
     // at one epoch would leave a fence nothing to tell them apart by.
-    try {
-      const auto known = space.converged();
-      if (known.state)
-        if (const auto* there = LeaseSpace::head_of(known.state).table.find(key))
-          if (const auto current = standing_lease(*there); current && current->holder != proposed.holder && current->epoch >= proposed.epoch) {
-            out.standing = current;
-            return out;
-          }
-    } catch (const std::exception&) {
-      // No converged view to check against: the join below folds with what this node holds.
+    std::optional<heads::SpaceView> known;
+    if (!released(proposed)) {
+      // A claim is made only on a view compared with a majority, the majority a claim is confirmed
+      // by: the two share a node, so an epoch already given out is seen. This node's own records
+      // cannot answer for that once it has been put back from an older copy. The read asks
+      // nothing past `by`, so a peer that holds it answers here, as left out, by the deadline.
+      auto read = space.converged_by_majority(by);
+      if (!read.by_majority()) {
+        out.failure = "the lease's record was compared with " + std::to_string(read.compared) + " of " + std::to_string(read.active) +
+                      " active nodes, and a claim needs " + std::to_string(read.needed());
+        for (const auto& node : read.left_out) out.failure += "; not " + node.host + " (" + node.why + ")";
+        return out;
+      }
+      known = std::move(read.view);
+    } else {
+      // A release needs no majority's view: it gives up only this node's own claim. Its read asks
+      // nothing past `by`, so a peer that never answers cannot hold it past its deadline.
+      try {
+        known = space.converged_by_majority(by).view;
+      } catch (const std::exception&) {
+        // No converged view to check against: the join below folds with what this node holds.
+      }
     }
+    if (known && known->state)
+      if (const auto* there = LeaseSpace::head_of(known->state).table.find(key))
+        if (const auto current = standing_lease(*there); current && current->holder != proposed.holder && current->epoch >= proposed.epoch) {
+          out.standing = current;
+          return out;
+        }
     auto joined = std::make_shared<LeaseJoin>();
     try {
       try {
@@ -129,10 +158,12 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     }
     // The record as it stands: what this node's head holds after the join, folded with the
     // newest head known, which may carry a peer's claim the order prefers. The converged view
-    // can lag this node's own commit, so the two are joined.
+    // can lag this node's own commit, so the two are joined. Its read asks nothing past `by`: an
+    // unbounded one waited survey_call on a peer that never answers, past the deadline, though the
+    // claim had been compared and committed.
     std::optional<LeaseEntry> standing = joined->entry;
     try {
-      const auto view = space.converged();
+      const auto view = space.converged_by_majority(by).view;
       if (view.state)
         if (const auto* there = LeaseSpace::head_of(view.state).table.find(key)) standing = standing ? LeaseTable::merge(*standing, *there) : *there;
     } catch (const std::exception&) {
@@ -161,10 +192,18 @@ void HeadLeaseRecords::join(const std::string& scope, const std::string& name, c
   };
   if (!valid_scope(scope)) return failed(bad_scope);
   auto shared = _shared;
-  if (!shared->spaces.submit([shared, key = record_name(scope, name), proposed, deadline_of, answer, failed] {
+  // Half the deadline for the claim's read: a read that cannot make the claim says why in time,
+  // and the commit has the rest.
+  const auto by = _time.source().now() + deadline / 2;
+  if (!shared->spaces.submit([shared, key = record_name(scope, name), proposed, by, deadline_of, answer, failed] {
         if (deadline_of->answered()) return;
         if (shared->spaces.stopping()) return failed(node_stopping);
-        answer(commit_join(*shared, key, proposed));
+        shared->running.fetch_add(1);
+        struct Ended {
+          Shared& shared;
+          ~Ended() { shared.running.fetch_sub(1); }
+        } const ended{*shared};
+        answer(commit_join(*shared, key, proposed, by));
       }))
     return failed(node_stopping);
   // At the deadline the wait has already answered for itself: it posts the failure directly.

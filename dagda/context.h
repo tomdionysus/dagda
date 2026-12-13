@@ -70,13 +70,14 @@ class Node;
 /// version it was built against (Context::check_version, Context::require_version):
 /// this one, the frozen one, or any between; anything else is refused. Each version
 /// only adds to the one before, so every version from the frozen one up is served:
-/// 1 (Macha's port), 2, 3, 4, 5, 6, 7 and 8. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
+/// 1 (Macha's port), 2, 3, 4, 5, 6, 7, 8 and 9. 3: registers() (D6, 0.5.0). 4: Heads::lookup and
 /// Heads::list, an owner's reads of its own tree (0.5.1). 5: Heads::caught_up and
 /// Heads::watch_caught_up, the caught-up signal. 6: Leases::release, Leases::take_over and
 /// an absence window per acquire. 7: Objects::copies, the copy count. 8: CONTROL owed
 /// copies (a CONTROL offer or claim short of its scope owes the rest, paid as nodes return)
-/// and Control::copies, the CONTROL copy count.
-inline constexpr uint32_t context_version = 8;
+/// and Control::copies, the CONTROL copy count. 9: whether this node's files were restored from a
+/// backup (Heads::restored and its watch, state_restored).
+inline constexpr uint32_t context_version = 9;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
 
@@ -235,6 +236,38 @@ struct DAGDA_EXPORT CaughtUp {
 struct DAGDA_EXPORT CaughtUpWatch {
   bool watching = false;  ///< The watch is in place.
   uint64_t token = 0;     ///< Passed to Context::Heads::unwatch_caught_up to withdraw it.
+  std::string why;        ///< Why not: heads off, or no such space open here.
+};
+
+/// Whether this node's files are its own or an older copy put back. A value is added only with a new
+/// contract version; a host refuses one it does not know.
+enum class RestoreAnswer : uint8_t {
+  /// It cannot be told: the file system keeps no birth time, the files come from before 0.8.6 and
+  /// this is their first run on it, or the record of restores cannot be read. Never to be taken for
+  /// "not restored".
+  cannot_tell = 0,
+  restored = 1,       ///< They were put back: `marks` says when, and how it was found.
+  own_unchecked = 2,  ///< Their own by the files alone: no peer was compared since the open.
+  own_checked = 3,    ///< Their own by the files, and no head of the `peers_compared` peers says otherwise.
+};
+
+/// What is known of a restore, of one space's files or of the state directory's (Context::Heads::restored,
+/// Context::state_restored). A whole file system or machine put back brings its birth times with it,
+/// so only a peer can show that one.
+struct Restored {
+  bool finished = false;                              ///< The question could be asked.
+  RestoreAnswer answer = RestoreAnswer::cannot_tell;  ///< What a host acts on.
+  std::vector<heads::RestoreMark> marks;              ///< The restores found and not cleared, the oldest first.
+  uint64_t own_since_unix_ms = 0;                     ///< When these files were first recorded as this node's own: no restore before it can be told of.
+  size_t peers_compared = 0;                          ///< Peers whose every head was taken since the open; none for the state directory.
+  std::string why;                                    ///< Why not finished: heads off, or no such space open here.
+};
+
+/// A watch on a space's restores. `watching`: it is in place, and `token` withdraws it
+/// (Context::Heads::unwatch_restored); otherwise `why` says why not.
+struct RestoredWatch {
+  bool watching = false;  ///< The watch is in place.
+  uint64_t token = 0;     ///< Passed to Context::Heads::unwatch_restored to withdraw it.
   std::string why;        ///< Why not: heads off, or no such space open here.
 };
 
@@ -557,6 +590,8 @@ class DAGDA_EXPORT Context {
     static constexpr dannan::sched::Waits mutate_waits = heads::Space::mutate_waits;
     /// heads(): takes locks.
     static constexpr dannan::sched::Waits heads_waits = heads::Space::heads_waits;
+    /// The restored calls: a lock that a mark is written under, and clearing writes one.
+    static constexpr dannan::sched::Waits restored_waits = dannan::sched::local_waits;
 
     /// The id a name has in this node's domain. Waits on nothing.
     heads::SpaceId id_of(std::string_view name) const;
@@ -722,6 +757,24 @@ class DAGDA_EXPORT Context {
     /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is posted for
     /// the token after it returns. Waits on nothing.
     void unwatch_caught_up(const heads::SpaceId& space, uint64_t token);
+
+    /// Whether the space's files on this node are an older copy put back (contract version 9). After
+    /// one, commits bear a new author, so none is lost; what the host itself numbers on this node
+    /// may have been given out before and is the host's to check. A restore that the files do not
+    /// show is found when a peer's head is taken, so an answer with no peer compared can still
+    /// change: a host watches first, then asks. A mark outlives a restart and stands until
+    /// clear_restored(). A node-local space has no peer to compare. restored_waits.
+    Restored restored(const heads::SpaceId& space) const;
+    /// Posts each restore found from here on to `executor`, in order and never inline, once its mark
+    /// is kept. Only peers' heads find one after the open; one found by the files is there to be
+    /// read by restored(). The executor must outlive the watch. restored_waits.
+    RestoredWatch watch_restored(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(heads::RestoreMark)> notice);
+    /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is posted for
+    /// the token after it returns. restored_waits.
+    void unwatch_restored(const heads::SpaceId& space, uint64_t token);
+    /// Forgets the mark `id` names, durably, once the host has done what it must; false for a mark
+    /// that is not here or a space not open. Throws where the disk refuses. restored_waits.
+    bool clear_restored(const heads::SpaceId& space, const std::array<uint8_t, 16>& id);
 
    private:
     friend class Context;
@@ -1023,6 +1076,13 @@ class DAGDA_EXPORT Context {
   /// As check_version, throwing ContextVersionMismatch with the reason.
   void require_version(uint32_t built_against) const;
 
+  /// Whether the node's state directory is an older copy put back (contract version 9), with
+  /// NodeOptions::heads off too. Told by its files alone, at the start: it has no author, no peer is
+  /// compared, and own_unchecked is its best answer. Takes a lock a mark is written under.
+  Restored state_restored() const;
+  /// Forgets a mark of the state directory's, as Heads::clear_restored() does a space's.
+  bool clear_state_restored(const std::array<uint8_t, 16>& id);
+
   /// The domains this node holds.
   Domains& domains() noexcept { return _domains; }
   /// Content-addressed objects.
@@ -1045,6 +1105,7 @@ class DAGDA_EXPORT Context {
   Devices& devices() noexcept { return _devices; }
 
  private:
+  Node& _node;
   Domains _domains;
   Objects _objects;
   Claims _claims;

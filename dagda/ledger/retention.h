@@ -115,7 +115,7 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   // nothing, for a log frame that opens but this version cannot read (a newer
   // writer's operation or bound). Waits on the state device.
   RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
-                 size_t cache_bytes = 8ULL * 1024 * 1024);
+                 size_t cache_bytes = 8ULL * 1024 * 1024, JournalRead read = read_journal_file);
 
   void retain(RetentionClass, const ObjectId&, const RetentionDot&) override;
   void retain_batch(RetentionClass, const std::vector<ObjectId>&, const RetentionDot&) override;
@@ -153,7 +153,7 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
                    const std::function<bool(const ObjectId&, std::span<const uint8_t>)>& visit) const DANNAN_REQUIRES(_mutex);
   void create_locked() DANNAN_REQUIRES(_mutex);
   void load_journal_locked() DANNAN_REQUIRES(_mutex);
-  void load(size_t cache_bytes);
+  void load(size_t cache_bytes, const JournalRead& read);
 
   const std::filesystem::path _root;
   const std::shared_ptr<const domain::StorageKey> _key;

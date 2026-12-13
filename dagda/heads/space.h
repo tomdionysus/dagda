@@ -160,10 +160,12 @@ class DAGDA_EXPORT Merge {
 
 /// What an owner gives a mutation attempt. Valid for that attempt.
 struct DAGDA_EXPORT MutationContext {
-  const Record& parent;                             ///< The head the attempt extends.
-  const State& parent_state;                        ///< `parent` decoded by the owner's codec.
-  const HeadFields& parent_fields;                  ///< What the codec says of `parent_state`.
-  Dot dot;                                          ///< Durable before the owner sees it, and the same on every attempt.
+  const Record& parent;             ///< The head the attempt extends.
+  const State& parent_state;        ///< `parent` decoded by the owner's codec.
+  const HeadFields& parent_fields;  ///< What the codec says of `parent_state`.
+  /// Durable before the owner sees it, and the same on every attempt but one: where an attempt finds that this node
+  /// was restored from a backup, its number may be another commit's, and the next attempt has a new one.
+  Dot dot;
   const std::optional<ExternalIdentity>& identity;  ///< The caller's identity for the mutation, if any.
   /// The node store as it stands, here alone: a tree's, and any other CONTROL object the
   /// head will name.
@@ -233,7 +235,7 @@ class DAGDA_EXPORT ClaimBarrier {
   virtual bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
   /// A commit's claims on this node stand: what a claim's waiters wake on. Does nothing here.
   virtual void claimed() {}
-  /// The peers' share of a commit already accepted here, from the replicator. An object no
+  /// The peers' share of a commit or merge already accepted here, from the replicator. An object no
   /// node present holds is repair's to find, not a reason to stop. May throw, leaving it owed.
   /// Does nothing here.
   virtual void retain_on_peers(const Dot& dot, const CommitClaims& claims) {
@@ -287,6 +289,41 @@ struct DAGDA_EXPORT SpaceView {
   uint64_t revision = 0;
   Hash256 hash{};  ///< The head's record hash; with `generation`, its HeadIdentity.
   State state;     ///< The head decoded by the owner's codec.
+  /// Empty when the read that gave this view was whole. Otherwise the read's one time point
+  /// (survey_call after it began) passed before it was, and this names what it left, each
+  /// "<host> (<stage>)": the view is the best head it had by then, this node's own at least,
+  /// and nothing is written on it (a mutation refuses it; a claim reads by majority instead).
+  std::string short_why;
+};
+
+/// What a converged read of the peers' heads stood on, and, when its time point cut it
+/// short, what it left (SpaceView::short_why).
+struct ConvergedRecord {
+  ConvergedRecord() = default;
+  /// A whole read's head, or one cut short with what it left.
+  ConvergedRecord(Record read, std::string why = {}) : record(std::move(read)), short_why(std::move(why)) {}  // NOLINT(google-explicit-constructor)
+  Record record;                                                                                              ///< The head read.
+  std::string short_why;                                                                                      ///< Empty: the read was whole.
+};
+
+/// An active node a read was not compared with, and why.
+struct NodeNotCompared {
+  std::string host;  ///< The node, as the roster names it.
+  std::string why;   ///< No answer, a refusal, or a head that could not be had.
+};
+
+/// A view, and how many of the active nodes it was compared with.
+struct ComparedView {
+  SpaceView view;       ///< The view.
+  size_t compared = 1;  ///< The nodes whose every head the view holds, this one included.
+  size_t active = 1;    ///< The active nodes, this one included.
+  /// Short of a majority, every node that does not count. Empty with one: the nodes not heard by
+  /// then were not waited for, which says nothing against them.
+  std::vector<NodeNotCompared> left_out = {};
+  /// How many of the active nodes make a majority.
+  size_t needed() const noexcept { return active / 2 + 1; }
+  /// Whether it was compared with a majority: it then holds whatever a majority has confirmed.
+  bool by_majority() const noexcept { return compared >= needed(); }
 };
 
 /// A move of this node's committed head, as a watch is told of it (the three-systems
@@ -341,8 +378,12 @@ struct DAGDA_EXPORT SpaceSpec {
   /// or a read is about to stand on: its state with the policy changed and its merge
   /// parents cleared, or nothing. May throw, ending what asked. None: never.
   std::function<std::optional<State>(const State&)> reconfigure;
-  /// Told of every head as it becomes the one reads are at.
+  /// Told of the committed head when the space opens, and of every head as it becomes the one
+  /// reads are at. Must not throw.
   std::function<void(const State&)> on_head;
+  /// The owner's counters for Status, each published as "heads.<space>.<name>". Called from the
+  /// node's status loop; waits on nothing. None: the owner reports nothing.
+  std::function<std::vector<std::pair<std::string, uint64_t>>()> status;
   /// Judges a head a peer offers before it is accepted here (D6's HLC admission): nothing to
   /// admit it, or why not. Called where a peer's head enters (its push, the survey's import),
   /// never in the merge and never for this node's own commits; a refused head stays out of
@@ -381,6 +422,14 @@ class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+/// The head a read stood on, and how many of the active nodes it covers.
+struct ComparedHead {
+  Record record;                               ///< The head.
+  size_t compared = 1;                         ///< The nodes whose every head it holds in its history, this one included.
+  size_t active = 1;                           ///< The active nodes, this one included.
+  std::vector<NodeNotCompared> left_out = {};  ///< As ComparedView::left_out.
+};
+
 /// What a space runs on. The node fills this; a test may hold any part.
 struct DAGDA_EXPORT SpaceServices {
   NodeId self{};  ///< This node's id.
@@ -399,8 +448,9 @@ struct DAGDA_EXPORT SpaceServices {
   /// Moves when the membership does. A head set aside is retried when it has (R6, R8).
   std::function<uint64_t()> membership_stamp;
   /// What a read or a mutation with no usable head stands on: the exchange's survey, its
-  /// import, its founding and its fold of what they find. None: this node's own head.
-  std::function<Record()> converge;
+  /// import, its founding and its fold of what they find, all by one time point; a read that
+  /// left something by it says what. None: this node's own head.
+  std::function<ConvergedRecord()> converge;
   /// A commit was accepted here, and whether the head set and the committed record moved,
   /// for the exchange's adverts and notices. HeadsNotReady from here is an acceptance
   /// interrupted, which the mutation path retries with the same dot; nothing at Macha's
@@ -424,6 +474,9 @@ struct DAGDA_EXPORT SpaceServices {
   /// nodes, this one counted, hold it, and answers how many held it and how many were active.
   /// None: this node alone, one of one.
   std::function<std::pair<size_t, size_t>(const Record& record)> confirm;
+  /// What `converge` answers, read from the peers now, and how many of the active nodes it was
+  /// compared with, asking nothing past the time point given. None: this node alone, one of one.
+  std::function<ComparedHead(dannan::contract::TimePoint by)> compare;
 };
 
 /// One head space on this node: Macha's MetadataManager at 9a08846 as far as one node
@@ -495,11 +548,15 @@ class DAGDA_EXPORT Space {
   const SpaceSpec& spec() const noexcept { return _spec; }
   /// Takes a certificate for a commit this node stores, moving the seed and telling the
   /// exchange what moved: what a peer's acceptance and this node's own go through. False
-  /// when the replica would not hold it. Waits as Replica::accept_commit does.
-  bool accept(const Acceptance& acceptance);
+  /// when the replica would not hold it. `behind_by_clock` says the commit was let go on the
+  /// clocks alone, so this node does not vouch for it. Waits as Replica::accept_commit does.
+  bool accept(const Acceptance& acceptance, bool* behind_by_clock = nullptr);
 
   /// The newest decoded view this node holds, or nothing before the first. current_waits.
   std::optional<SpaceView> current() const DANNAN_EXCLUDES(_view_mutex);
+  /// How long since current()'s view was last taken, from a read or a commit, on the node's clock;
+  /// nothing before the first. current_waits.
+  std::optional<std::chrono::milliseconds> view_age() const DANNAN_EXCLUDES(_view_mutex);
   /// current(), checked against `work`.
   std::optional<SpaceView> current(const dannan::sched::WorkContext& work) const DANNAN_EXCLUDES(_view_mutex);
   /// Moves the current view to `at`, a head held here, when the view is behind it: a caught-up
@@ -519,6 +576,19 @@ class DAGDA_EXPORT Space {
   SpaceView converged() DANNAN_EXCLUDES(_view_mutex);
   /// converged(), checked against `work`.
   SpaceView converged(const dannan::sched::WorkContext& work) DANNAN_EXCLUDES(_view_mutex);
+  /// The view read from the peers now, whatever is cached, and how many of the active nodes it
+  /// was compared with: one counts when it answered with its heads and the view holds each in
+  /// its history, so not when it did not answer, has not opened the space, or holds a head that
+  /// could not be had or folded here. It answers as soon as a majority counts, so `compared` is
+  /// then not a count of all that agree. A peer whose head moves meanwhile still counts: the head
+  /// it answered with is in the view, and what it made after is as any commit made after the read.
+  /// With a majority (ComparedView::by_majority) the view holds
+  /// every commit confirm_majority() has acknowledged among the nodes active now, but one
+  /// confirmed by a peer since put back from an older copy. Short of one it is still the best
+  /// view to be had. Nothing it asks of a peer waits past `by`, on the node's clock: a peer that
+  /// has not answered by then is left out, "no answer by the deadline". Throws what converged()
+  /// throws when no head serves. converged_waits.
+  ComparedView converged_by_majority(dannan::contract::TimePoint by) DANNAN_EXCLUDES(_view_mutex);
   /// current()'s generation, without taking the view. generation_waits.
   uint64_t current_generation() const noexcept { return _available_generation.load(std::memory_order_acquire); }
   /// current()'s witness, without taking the view. generation_waits.
@@ -591,7 +661,12 @@ class DAGDA_EXPORT Space {
   /// Accepted heads, without those set aside. Reads can write (R6): a set-aside whose
   /// membership has moved is cleared here.
   std::vector<Record> usable_heads() const;
+  /// Which those are, in hash order, without reading any: what tells a caller that the set
+  /// has changed. Clears a set-aside as usable_heads() does.
+  std::vector<HeadIdentity> usable_head_identities() const;
 
+  /// Owes the peers `claims`, a merge's, beside whatever head is owed already. Waits on nothing.
+  void owe_claims(OwedClaims claims) DANNAN_EXCLUDES(_owed_mutex);
   /// Takes what is owed for the replicator to deliver, leaving nothing owed.
   OwedWork take_owed() DANNAN_EXCLUDES(_owed_mutex);
   /// Claims dropped past the bound since start. Waits on nothing.
@@ -604,6 +679,11 @@ class DAGDA_EXPORT Space {
   MutationTiming mutation_timing() const noexcept;
   /// Heads set aside as this node last looked. Waits on nothing.
   uint64_t set_aside_count() const noexcept { return _set_aside_count.load(std::memory_order_relaxed); }
+  /// Converged reads cut short by their time point since start (SpaceView::short_why), for
+  /// Status. Waits on nothing.
+  uint64_t converged_short() const noexcept { return _converged_short.load(std::memory_order_relaxed); }
+  /// What the last of those left; empty before any. Waits on nothing but the view lock.
+  std::string converged_short_last() const DANNAN_EXCLUDES(_view_mutex);
 
   /// Walks a view's tree a page at a time, Macha's entries(): a page of `view` after
   /// `from`, in key order, one budget operation per entry. A view with no tree has
@@ -704,9 +784,10 @@ class DAGDA_EXPORT Space {
   // A held head's tree root; none for a head with no tree. Throws HeadsNotReady for a
   // head this node does not hold.
   std::optional<ObjectId> root_of(const HeadIdentity& head) const;
-  Record read_base();
-  Record read_uncached();
-  Record read_record();
+  ConvergedRecord read_base();
+  // A read cut short commits nothing: no policy, and recovery stays owed.
+  ConvergedRecord read_uncached();
+  ConvergedRecord read_record();
   Record maybe_reconfigure(const Record& initial);
   CommitOutcome commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
                             bool supplied);
@@ -714,14 +795,23 @@ class DAGDA_EXPORT Space {
   CommitOutcome confirmed(CommitOutcome outcome);
   CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
                      const TreePause& pause);
-  void accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body);
+  // False, and nothing taken, only for a commit under `own`: see Replica::accept_own_commit. `taken` names the commit once the
+  // replica has the commit, whatever what follows throws.
+  bool accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own = nullptr,
+                      std::optional<Hash256>* taken = nullptr);
+  // What follows a commit the replica took.
+  void accepted(const Acceptance& acceptance, const HeadIdentity& before, bool heads_changed);
   void owe(Record head, std::optional<OwedClaims> claims) DANNAN_EXCLUDES(_owed_mutex);
+  void queue_owed(OwedClaims claims) DANNAN_REQUIRES(_owed_mutex);
   // The state of a record this node holds, shared where it can be. Throws when the
   // record decodes to nothing.
   State state_of(const Record& record) const;
-  // Reads move forward only: the view never goes back to an older record.
-  Record cache_record(const Record& record, State state) DANNAN_EXCLUDES(_view_mutex);
-  std::optional<Record> cached_record() const DANNAN_EXCLUDES(_view_mutex);
+  // Reads move forward only: the view never goes back to an older record. `short_why` labels a
+  // view from a read cut short, set with it so no reader sees it unlabelled.
+  Record cache_record(const Record& record, State state, std::string short_why = {}) DANNAN_EXCLUDES(_view_mutex);
+  std::optional<ConvergedRecord> cached_record() const DANNAN_EXCLUDES(_view_mutex);
+  // Counts a read that served less than a whole one, and keeps what it left.
+  void noted_short(const std::string& why) DANNAN_EXCLUDES(_view_mutex);
   std::optional<SpaceView> cached_view() const DANNAN_EXCLUDES(_view_mutex);
   // A cached record at `generation` still stands: its lifetime, the peers' epoch, and
   // nothing newer known here or there.
@@ -739,6 +829,8 @@ class DAGDA_EXPORT Space {
 
   // Guards no state: serialises mutations, as Macha's does, across each local commit.
   dannan::contract::IoMutex _mutation_mutex;
+  // A set-aside made under another membership is dropped, as a read of the heads does first.
+  void clear_stale_set_aside() const;
   // The membership heads were set aside under.
   mutable std::atomic_uint64_t _set_aside_stamp{0};
   mutable std::atomic_uint64_t _set_aside_count{0};
@@ -754,7 +846,14 @@ class DAGDA_EXPORT Space {
   std::optional<SpaceView> _local_view DANNAN_GUARDED_BY(_view_mutex);
   uint64_t _local_view_revision DANNAN_GUARDED_BY(_view_mutex) = 0;
   dannan::contract::TimePoint _view_until DANNAN_GUARDED_BY(_view_mutex){};
+  dannan::contract::TimePoint _view_taken_at DANNAN_GUARDED_BY(_view_mutex){};
   uint64_t _view_remote_epoch DANNAN_GUARDED_BY(_view_mutex) = 0;
+  // A view from a read cut short: what it left, and the peers' generation it was read at. It
+  // stands while nothing newer is heard, so readers queued behind it take it, not a survey each.
+  std::string _view_short DANNAN_GUARDED_BY(_view_mutex);
+  uint64_t _view_remote_generation DANNAN_GUARDED_BY(_view_mutex) = 0;
+  std::string _converged_short_last DANNAN_GUARDED_BY(_view_mutex);
+  std::atomic_uint64_t _converged_short{0};
   std::atomic_uint64_t _available_generation{0};
   std::atomic_uint64_t _available_revision{0};
 
