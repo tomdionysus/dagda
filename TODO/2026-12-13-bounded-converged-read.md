@@ -53,3 +53,30 @@ release and the join queued behind. Pre-existing on develop.
 
 New longest stall: one survey_call per converged read; N queued reads of different spaces cost N x
 survey_call at most (2.5 s default); say whether that is too long for hosts' deadlines.
+
+## Refinements worked out in code reading (2026-12-13 ~14:40Z)
+
+- Short is carried, not dropped: `SpaceView` gains `short_why` (empty = full; additive, documented),
+  set from what the bounded read left (discover's missed peers "(no answer to the survey)", a head
+  left by the time point "(its history not had by the read's time point)"). A short view IS cached,
+  labelled: `view_current_locked` for a short view compares the remote epoch/generation with what
+  they were when the read was taken (store `_view_remote_generation` at `view_taken_locked`), not
+  with the head's generation, so a second reader within view_ttl (250 ms default) joins it. That is
+  the single-flight half: the guard's fixture keeps a's view stale against b's remote generation, so
+  today every reader re-surveys (gated get_heads entered twice): red today, green with it.
+  A full view keeps the old rule.
+- On a short read, `read_uncached` skips `maybe_reconfigure` (a write) and `mark_recovered`
+  (condition 2). The Exchange reports the shortfall to the Space (`note_short`), read under
+  `_view_mutex`; the flag is reset at the start of each uncached read and set after `read_base`.
+- Plumbing: replace `std::optional<TimePoint> by` with `ReadBound* bound` (`{TimePoint by;
+  std::vector<std::string> left;}`) through read_group, discover_or_form, settle_heads,
+  import_history_from_peer, survey_bound; read_by_majority makes its own ReadBound.
+- Status per space: `heads.<name>.converged_short` (u64), `heads.<name>.converged_short_last`
+  (text); document in node.cpp's status comment (~:1472) and docs.
+- Stall test (a stepped, survey_call DEFAULT 2.5 s, not patient; patient stays for (B)): async
+  release; wait c's heads gate >= 1; advance survey_call + 1 ms; wait c's gate >= 2 (the fold's
+  survey: today the refresh is still at b's history gate, so this wait fails: red); advance again;
+  release ready, released. A read of a second space queued behind it is answered finished (needs
+  the test space opened on a, b, c: founded_spec(space_name)).
+- Single-flight test: two converged reads of the lease space on a while c's gate holds; advance
+  once; both finished, same generation/hash, both short, c's gate entered once.
