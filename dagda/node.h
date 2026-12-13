@@ -29,6 +29,7 @@
 #include "dagda/domain/domain.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/heads/own_files.h"
 #include "dagda/heads/register_reachability.h"
 #include "dagda/heads/register_spaces.h"
 #include "dagda/heads/space.h"
@@ -335,6 +336,9 @@ struct NodeOptions {
   /// The clock dates on disk are written by; the steady clock is the node's,
   /// from context.time().source(). It outlives the node.
   const dannan::contract::WallClock* wall = &dannan::contract::system_wall_clock();
+  /// How a file is asked for its inode and birth time, by which a node opened on a state put back
+  /// from a backup knows it. Nothing: it cannot tell.
+  heads::FileIdentityReader file_identity = heads::host_file_identity;
   /// In front of the storage server: a request it answers is not passed on
   /// (an owner's fault injection or accounting). Nothing: the server answers.
   /// It sees the head spaces' requests too, on the threads handling requests.
@@ -556,6 +560,11 @@ class Node {
   ledger::UnreferencedSince& data_sightings();
   /// The control store's sightings, as data_sightings().
   ledger::UnreferencedSince& control_sightings();
+
+  /// Whether the state directory is this node's own or a copy put back, and the restores found and
+  /// not cleared, with heads or without; each space says so of its own directory too
+  /// (heads::Replica::own_files). Valid while running().
+  heads::OwnFiles& own_files() { return *_own_files; }
 
   /// One GC pass, due whatever the schedule and the node's activity says, and
   /// one repair pass, on the caller's thread: what the maintenance thread
@@ -789,6 +798,8 @@ class Node {
   std::set<std::filesystem::path> _wanted_roots DANNAN_GUARDED_BY(_root_locks_mutex);
   std::shared_ptr<const domain::StorageKey> _node_local;
   std::optional<domain::WrapKey> _wrap;
+  // Whether the state directory itself is a copy put back, with heads or without them.
+  std::unique_ptr<heads::OwnFiles> _own_files;
   std::unique_ptr<store::StoragePool> _data;
   std::unique_ptr<store::DataResourceArbiter> _credit;
   std::unique_ptr<store::IoReserve> _io;

@@ -74,10 +74,34 @@ node holds it afterwards and whose `why` says how it decided:
 | `taken`          | yes      | The claim was written, and the record as it stands names this node.     |
 | `held_elsewhere` | no       | A member holds it, or a holder absent for less than the absence window. |
 | `waiting`        | no       | It may be taken, but this node's rank has not come yet.                 |
-| `lost`           | yes      | The claim was written, but another node's claim stands over it.         |
+| `lost`           | yes, or no | Another node's claim stands over this one: seen after the write, or in the majority's view before it, and then nothing was written. |
 | `failed`         | unknown  | The write did not complete; `why` says why.                             |
 
 A `failed` acquisition whose deadline passed may still land. Reading the record tells you.
+
+### The record is compared with a majority before a claim is written
+
+From 0.9.0 a claim, by `acquire` or `take_over`, is written only once this node's record has been compared
+with the heads of a majority of the active nodes, itself counted. Before, a node just restored from an older
+copy, or just back from a cut, could claim at an epoch already given out. What this changes for a caller:
+
+- When too few answer, the outcome is `failed`, nothing has been written and no epoch is used up. `why`
+  gives the count and names each node left out with its reason:
+  `the lease's record was compared with 1 of 3 active nodes, and a claim needs 2; not <host> (<why>); not ...`
+- It is an ordinary passing failure. Try again later, with a pause, as for any commit that did not get its
+  majority. A node that is down leaves the active nodes after Dannan's `dead_after` (30 s by default), and
+  is then no longer counted.
+- The comparison ends as soon as a majority has answered, so a slow node beyond it costs nothing. A node
+  that is needed and does not answer costs up to 2.5 s, within the caller's deadline.
+- A commit made on another node meanwhile does not disturb it.
+- `held`, `held_elsewhere` and `waiting` write nothing and are still decided on this node's own record.
+  They say so: `from_held_record` is true, `lease` is that record's stamp, and `record_age` is how long
+  since this node's view of the lease records was last taken, on its clock. A release refused as "not
+  this node's to release" carries the same evidence. `read` and `standing` ask nobody, as before.
+- An acquire, take-over or release queues nothing ahead of its own read: it starts from the record held
+  here and does not wait for a refresh of it, so its deadline is spent on the read that decides.
+
+The majority is of the active nodes, not of all members, so a node cut off alone can still claim (below).
 
 `rank` orders several candidate takers: a node the owner ranks `r` waits `r` times the rank step
 (`LeaseOptions::rank_step`, 30 s by default) from when it first found the lease free, so the
@@ -91,6 +115,12 @@ cluster, as Dannan's roster says. Once the holder has been absent for the *absen
 or a brief drop does not move the work), another member's `acquire` takes it, at the old epoch
 plus one. When the old holder comes back it reads the higher epoch, its `standing()` no longer
 holds, and its own `acquire` answers `held_elsewhere`.
+
+A `held_elsewhere` decided on a stale record is a cost in liveness, never in safety. The record may
+lag a release or a takeover elsewhere, and the caller waits for its next try. But no claim is written,
+and none is refused a write, on that record alone: a claim is written only on a view compared with a
+majority. `record_age` tells a stale answer from a fresh one. A caller that must move sooner than the
+views fold can try again after a pause.
 
 Two nodes can each take a free lease on their own view before either has seen the other's
 claim. When the heads fold, the lease order keeps one, and the other node learns that it lost,

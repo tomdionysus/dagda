@@ -184,6 +184,8 @@ Space& Spaces::open(SpaceSpec spec) {
   auto& source = _tree_source;
   replica.tree_store = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_replay(control, source)); };
   replica.time = &_services.context.time().source();
+  replica.wall = _services.wall;
+  replica.file_identity = _services.file_identity;
   replica.logger = _logger;
 
   SpaceServices services;
@@ -262,6 +264,8 @@ Space& Spaces::open_node_local_locked(SpaceSpec spec, const SpaceId& id) {
   replica.materialization_cache_limit_bytes = spec.materialization_cache_limit_bytes;
   replica.tree_store = nodes->factory();
   replica.time = &_services.context.time().source();
+  replica.wall = _services.wall;
+  replica.file_identity = _services.file_identity;
   replica.logger = _logger;
 
   SpaceServices services;
@@ -395,7 +399,11 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
     // A yes counts this node among the head's holders: it holds the tree the head introduced
     // first, whatever body brought the record (finding 1d).
     if (!exchange->space().hold_introduced(acceptance.form.hash)) return yes_no(false);
-    return yes_no(exchange->space().accept(acceptance.form));
+    // Nor does it count where the commit was let go on the clocks alone: they cannot tell it from another one under the
+    // same number, which a node restored from an older copy of its state writes.
+    bool behind_by_clock = false;
+    const bool taken = exchange->space().accept(acceptance.form, &behind_by_clock);
+    return yes_no(taken && !behind_by_clock);
   }
   if (type == n.notice) {
     const auto notice = message::addressed(payload, [](std::span<const uint8_t> bytes) { return message::decode_notice(bytes); });

@@ -334,6 +334,25 @@ TEST(HeadsSurvey, APeerThatCommitsWhileItsHeadIsReadStillCounts) {
   EXPECT_TRUE(space_on(three.a).replica().history_is_ancestor(answered.hash, read.view.hash));
 }
 
+TEST(HeadsSurvey, ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers) {
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& a = cluster.add("a", patient());
+  auto& b = cluster.add("b");
+  auto& c = cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  // Every node holds the lease space before c stops answering.
+  ASSERT_TRUE(hold_the_lease_space({&a, &b, &c}));
+
+  dannan::test::GateOpener opener(gate);
+  never_answers_its_heads(c, gate);
+  const auto started = std::chrono::steady_clock::now();
+  const auto taken = a.api().leases().acquire("test", "work", contract_deadline);
+  EXPECT_LT(std::chrono::steady_clock::now() - started, contract_deadline);
+  EXPECT_EQ(taken.outcome, lease::Acquisition::Outcome::taken) << lease::outcome_name(taken.outcome) << ": " << taken.why;
+}
+
 // The lease space where a cannot read past b and c: b holds a lease a never saw, whose history it
 // gives a nothing while `history` is shut, and c takes a's asks for its heads and answers none
 // while `heads` is shut. A's clock is `time`, which ends a's calls only as the test moves it, and
@@ -408,6 +427,77 @@ struct HeldLeaseSpace {
   ClusterNode& c = cluster.add("c");
   std::optional<lease::Lease> work;
 };
+
+// The claim's read asks nothing past its deadline (the restore guard's D, found by the guard's full
+// run, 2026-12-13): short of a majority it waited for every answer, survey_call at most, which on a
+// patient node outlasts the caller. Now the claim is refused before the caller's deadline, naming
+// each node it was not compared with, and the join has ended, not only answered.
+TEST(HeadsSurvey, AClaimShortOfAMajorityIsRefusedByItsDeadlineNamingEachNode) {
+  dannan::test::SteppedTime time;
+  // survey_call past the claim's time point, half the deadline, and short of the deadline: only the
+  // claim's own bound ends its read in time, and nothing waits on the patient node's minute.
+  HeldLeaseSpace space(time, 8s);
+  ASSERT_EQ(space.start(false), "");
+  auto& records = dynamic_cast<lease::HeadLeaseRecords&>(space.a.dagda_node().lease_records());
+
+  std::future<lease::Acquisition> acquiring;
+  // Open before the future waits on its thread, so a failure ends the test.
+  dannan::test::GateOpener open_history(space.history);
+  dannan::test::GateOpener open_heads(space.heads);
+  acquiring = std::async(std::launch::async, [&] { return space.a.api().leases().acquire("test", "work", contract_deadline); });
+  ASSERT_TRUE(space.heads.wait_for_entries(1, 15s)) << "c was never asked";
+  // Past the claim's read, half the deadline, and short of the deadline itself.
+  time.advance(contract_deadline / 2 + 1ms);
+  ASSERT_EQ(acquiring.wait_for(15s), std::future_status::ready) << "the claim's read waited past its deadline";
+  const auto taken = acquiring.get();
+  EXPECT_EQ(taken.outcome, lease::Acquisition::Outcome::failed) << lease::outcome_name(taken.outcome) << ": " << taken.why;
+  EXPECT_NE(taken.why.find("compared with 1 of 3 active nodes"), std::string::npos) << taken.why;
+  // b answered with its heads, but its head's history was not had by the time point: left, as one
+  // nobody gave is (settle_heads), so both peers are named by the deadline.
+  const auto by_deadline = taken.why.find("(no answer by the deadline)");
+  ASSERT_NE(by_deadline, std::string::npos) << taken.why;
+  EXPECT_NE(taken.why.find("(no answer by the deadline)", by_deadline + 1), std::string::npos) << taken.why;
+  EXPECT_TRUE(wait_until([&] { return records.joins_running() == 0; }, 15s)) << "the join answered and ran on";
+}
+
+// The record held here starts an acquire but never makes its write (the keeper mend's condition,
+// 2026-12-13): a's held record says "other" is free, since a refused b's pushes of it, and the
+// majority's view says b holds it. The acquire writes nothing and answers with the majority's
+// record and its reason. A second acquire, now on a record that names b, answers held_elsewhere
+// from it, saying so, with the record's stamp and age.
+TEST(HeadsSurvey, AnAcquireOnAHeldRecordThatMissesAClaimWritesNothingAndAnswersTheMajoritysHolder) {
+  dannan::test::SteppedTime time;
+  HeldLeaseSpace space(time);
+  ASSERT_EQ(space.start(false), "");
+  auto& records = space.a.dagda_node().lease_records();
+  ASSERT_FALSE(records.read_held("test", "other")) << "a held b's claim before the test";
+  // Every peer answers: a's majority read has b's head and its history.
+  space.history.open();
+  space.heads.open();
+
+  const auto refused = space.a.api().leases().acquire("test", "other", contract_deadline);
+  EXPECT_EQ(refused.outcome, lease::Acquisition::Outcome::lost) << lease::outcome_name(refused.outcome) << ": " << refused.why;
+  EXPECT_FALSE(refused.from_held_record) << "decided on the record held, not the majority's view";
+  ASSERT_TRUE(refused.lease) << refused.why;
+  EXPECT_EQ(refused.lease->holder, space.b.id());
+  EXPECT_EQ(refused.lease->epoch, 1U) << "a wrote a claim over b's";
+  EXPECT_NE(refused.why.find("no holder"), std::string::npos) << refused.why;
+  EXPECT_NE(refused.why.find("stands for"), std::string::npos) << refused.why;
+  const auto at_b = space.b.api().leases().read("test", "other");
+  ASSERT_TRUE(at_b);
+  EXPECT_EQ(at_b->holder, space.b.id());
+  EXPECT_EQ(at_b->epoch, 1U) << "a's claim reached b";
+
+  const auto again = space.a.api().leases().acquire("test", "other", contract_deadline);
+  EXPECT_EQ(again.outcome, lease::Acquisition::Outcome::held_elsewhere) << lease::outcome_name(again.outcome) << ": " << again.why;
+  EXPECT_TRUE(again.from_held_record);
+  ASSERT_TRUE(again.lease);
+  EXPECT_EQ(again.lease->holder, space.b.id());
+  EXPECT_EQ(again.lease->epoch, 1U);
+  // a's clock has not moved since its read took the view.
+  ASSERT_TRUE(again.record_age);
+  EXPECT_EQ(*again.record_age, 0ms);
+}
 
 // One time point bounds a converged read (the ruling of 2026-12-13, found by gdb in the guard's
 // hang): each node runs every space's host jobs and the lease refreshes on one worker, and a read

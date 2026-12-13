@@ -331,6 +331,8 @@ struct SpaceBed {
   std::function<void(const Acceptance&, bool, const Record&)> accepted;
   std::function<uint64_t()> membership;
   std::function<Record()> converge;
+  // How the replica asks about its own files; none: it looks for no restore.
+  heads::FileIdentityReader file_identity;
 
   std::unique_ptr<Space> open(const std::string& name = "space", bool pristine = true) {
     auto replica = bed.options(name);
@@ -338,6 +340,7 @@ struct SpaceBed {
     replica.costs = &costs;
     replica.accept_pristine_genesis_authority = pristine;
     replica.logger = logger_into(sink);
+    replica.file_identity = file_identity;
     SpaceServices services;
     services.self = self;
     services.commit_nodes = store.factory();

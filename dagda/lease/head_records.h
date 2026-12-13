@@ -53,6 +53,10 @@ class HeadLeaseRecords final : public LeaseRecords {
   /// on the spaces' thread, so a later read sees the newest head the peers hold; a refresh that
   /// fails leaves the view where it was. Waits on nothing; thread-safe.
   std::optional<Lease> read(const std::string& scope, const std::string& name) const override;
+  /// read() from the current view, queuing no refresh. Waits on nothing; thread-safe.
+  std::optional<Lease> read_held(const std::string& scope, const std::string& name) const override;
+  /// The lease space's view age (heads::Space::view_age); nothing before the space is open here.
+  std::optional<std::chrono::milliseconds> held_age() const override;
   /// Joins `proposed` into the record of `name` in `scope` by the lease order, committing on
   /// the spaces' thread (the space opened first if it is not), and answers on `executor`, never
   /// inline. Joined::standing is the record as it then stands: this node's head after the join

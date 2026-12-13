@@ -7,6 +7,8 @@
 
 #pragma once
 
+#include <sys/stat.h>
+
 // The neutral owner of a head space (the plan's section 2.0, Q1): a record with a
 // floor, a clock, merge parents, a tree root and a few notes, nothing any real
 // owner holds. Its forms are its own, so nothing here passes by matching another
@@ -372,6 +374,46 @@ inline const heads::SpaceId& neutral_space() {
   static const heads::SpaceId id = heads::space_id(neutral_domain(), "test/neutral");
   return id;
 }
+
+// Files' identities as a test has them: the inode is the file's, its birth a number that only
+// put_back() changes. A real birth time is no use here, as a copy made at once may share an inode
+// number and a clock tick with the file it replaced.
+class FakeBirths {
+ public:
+  // No birth time is kept on this file system.
+  bool unknown = false;
+
+  heads::FileIdentityReader reader() {
+    return [this](const std::filesystem::path& path) -> std::optional<heads::FileIdentity> {
+      if (unknown) return std::nullopt;
+      const auto inode = inode_of(path);
+      const auto [found, made] = _births.try_emplace(inode, _next);
+      if (made) ++_next;
+      return heads::FileIdentity{inode, found->second};
+    };
+  }
+
+  // Copies what is in `from` over `to`, as cp and tar do: every file in `to` by that is a new one.
+  void put_back(const std::filesystem::path& from, const std::filesystem::path& to) {
+    std::filesystem::create_directories(to);
+    for (const auto& file : std::filesystem::directory_iterator(from)) {
+      const auto target = to / file.path().filename();
+      std::filesystem::remove(target);
+      std::filesystem::copy_file(file.path(), target);
+      _births[inode_of(target)] = _next++;
+    }
+  }
+
+ private:
+  static uint64_t inode_of(const std::filesystem::path& path) {
+    struct stat told{};
+    if (::stat(path.c_str(), &told) != 0) throw std::runtime_error("no such file: " + path.string());
+    return told.st_ino;
+  }
+
+  std::map<uint64_t, uint64_t> _births;
+  uint64_t _next = 1;
+};
 
 // What a replica runs on in a test, and how to open one at a path.
 struct ReplicaBed {

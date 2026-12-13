@@ -14,6 +14,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -281,6 +282,74 @@ TEST(LeaseHeads, AReleaseLetsAnotherNodeTakeAtOnceAndATakeOverMovesAPresentHolde
   lease::EpochFence fence;
   fence.observe("client-7", *back.lease);
   EXPECT_FALSE(fence.admit("client-7", taken.lease->epoch).admitted);
+}
+
+// A node put back from an older copy finds a lease free that another has taken since, and takes it before it has
+// seen its peer's head. Two holders at one epoch, each told by a majority, leave a fence nothing to tell them
+// apart by. Run with the node's number for that claim used before the restore, and not.
+TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
+  for (const bool number_used : {false, true}) {
+    SCOPED_TRACE(number_used ? "the claim's number was used before the restore" : "the claim's number is new");
+    Cluster cluster;
+    auto& a = cluster.add("a");
+    auto& b = cluster.add("b");
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    const auto first = a.api().leases().acquire("test", "work", deadline);
+    ASSERT_EQ(first.outcome, Acquisition::Outcome::taken) << first.why;
+    const auto let_go = a.api().leases().release("test", "work", *first.lease, deadline);
+    ASSERT_TRUE(let_go.released) << let_go.why;
+
+    a.stop();
+    dannan::test::TempDir saved;
+    std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
+    if (number_used) {
+      a.start();
+      ASSERT_TRUE(cluster.converged());
+      const auto other = a.api().leases().acquire("test", "other", deadline);
+      ASSERT_EQ(other.outcome, Acquisition::Outcome::taken) << other.why;
+      ASSERT_TRUE(reads(b, "test", "other", other.lease));
+      a.stop();
+    }
+    ASSERT_TRUE(cluster.dead_to(b, a.id()));
+    ASSERT_TRUE(reads(b, "test", "work", let_go.lease));
+    const auto since = b.api().leases().acquire("test", "work", deadline);
+    ASSERT_EQ(since.outcome, Acquisition::Outcome::taken) << since.why;
+    ASSERT_TRUE(since.lease);
+
+    std::filesystem::remove_all(a.state());
+    std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
+    const auto get_heads = a.options().exchange.numbers.get_heads;
+    b.interpose(
+        [get_heads](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+          if (type == get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+          return std::nullopt;
+        });
+    a.start();
+    ASSERT_TRUE(cluster.converged());
+    ASSERT_TRUE(test::wait_until([&] { return a.api().leases().read("test", "work") == let_go.lease; }, settle))
+        << "the restored node has its peer's record already: the case proves nothing";
+    const auto again = a.api().leases().acquire("test", "work", deadline);
+    if (again.outcome == Acquisition::Outcome::taken) {
+      ASSERT_TRUE(again.lease);
+      EXPECT_NE(again.lease->epoch, since.lease->epoch) << "a and b were both told they hold it, at one epoch";
+      EXPECT_FALSE(b.api().leases().standing("test", "work", *since.lease).holds && a.api().leases().standing("test", "work", *again.lease).holds)
+          << "two holders";
+    }
+    // It could not compare its records with a majority, so it says so and writes nothing.
+    EXPECT_EQ(again.outcome, Acquisition::Outcome::failed) << lease::outcome_name(again.outcome);
+    EXPECT_NE(again.why.find("compared with 1 of 2 active nodes, and a claim needs 2"), std::string::npos) << again.why;
+    EXPECT_EQ(a.api().leases().read("test", "work"), let_go.lease) << "a refused claim changed the record";
+
+    // Heard again, a decides on its own record and writes, and the join finds b's claim standing: lost. Once it holds
+    // b's record, it does not write: held elsewhere.
+    b.interpose({});
+    const auto joined = a.api().leases().acquire("test", "work", deadline);
+    EXPECT_EQ(joined.outcome, Acquisition::Outcome::lost) << lease::outcome_name(joined.outcome) << ": " << joined.why;
+    const auto after = a.api().leases().acquire("test", "work", deadline);
+    EXPECT_EQ(after.outcome, Acquisition::Outcome::held_elsewhere) << lease::outcome_name(after.outcome) << ": " << after.why;
+    EXPECT_TRUE(reads(a, "test", "work", b.api().leases().read("test", "work"))) << "the two never agreed on the holder";
+  }
 }
 
 // A node alone is its own majority: it compares its records with nobody's, and takes.

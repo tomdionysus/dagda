@@ -86,7 +86,8 @@ std::optional<WriteEvidence> known(WriteEvidence evidence) {
 // ---- Version ----------------------------------------------------------------
 
 Context::Context(Node& node, heads::RegisterSpaces& register_spaces)
-    : _domains(node),
+    : _node(node),
+      _domains(node),
       _objects(node),
       _claims(node),
       _leases(node),
@@ -113,6 +114,61 @@ VersionCheck Context::check_version(uint32_t built_against) const noexcept {
 void Context::require_version(uint32_t built_against) const {
   const auto check = check_version(built_against);
   if (!check.accepted) throw ContextVersionMismatch(check.why);
+}
+
+// ---- A restore from a backup --------------------------------------------------
+
+namespace {
+
+Restored restored_of(const heads::OwnFiles& files, size_t peers_compared) {
+  Restored out;
+  auto standing = files.standing();
+  out.finished = true;
+  out.marks = std::move(standing.marks);
+  out.own_since_unix_ms = standing.own_since_unix_ms;
+  out.peers_compared = peers_compared;
+  if (!out.marks.empty())
+    out.answer = RestoreAnswer::restored;
+  else if (standing.can_tell)
+    out.answer = peers_compared == 0 ? RestoreAnswer::own_unchecked : RestoreAnswer::own_checked;
+  return out;
+}
+
+}  // namespace
+
+Restored Context::state_restored() const { return restored_of(_node.own_files(), 0); }
+
+bool Context::clear_state_restored(const std::array<uint8_t, 16>& id) { return _node.own_files().clear(id); }
+
+Restored Context::Heads::restored(const heads::SpaceId& space) const {
+  Restored out;
+  auto* found = find(space, out.why);
+  if (!found) return out;
+  // The peers first: a mark one of them brings meanwhile is then in the answer.
+  const auto* exchange = _node.spaces()->exchange(space);
+  const auto compared = exchange ? exchange->peers_compared() : 0;
+  return restored_of(found->replica().own_files(), compared);
+}
+
+RestoredWatch Context::Heads::watch_restored(const heads::SpaceId& space, boost::asio::any_io_executor executor,
+                                             std::function<void(heads::RestoreMark)> notice) {
+  RestoredWatch out;
+  auto* found = find(space, out.why);
+  if (!found) return out;
+  out.token = found->replica().own_files().watch(std::move(executor), std::move(notice));
+  out.watching = true;
+  return out;
+}
+
+void Context::Heads::unwatch_restored(const heads::SpaceId& space, uint64_t token) {
+  std::string why;
+  if (auto* found = find(space, why)) found->replica().own_files().unwatch(token);
+}
+
+bool Context::Heads::clear_restored(const heads::SpaceId& space, const std::array<uint8_t, 16>& id) {
+  std::string why;
+  auto* found = find(space, why);
+  return found && found->replica().own_files().clear(id);
 }
 
 // ---- Domains ----------------------------------------------------------------

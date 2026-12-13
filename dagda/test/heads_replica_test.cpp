@@ -787,6 +787,58 @@ TEST(HeadsReplica, AReturningReplicaAdoptsAHeadWhoseAncestryAPeerTruncated) {
   }
 }
 
+// Two commits with one number: a node put back from a backup counted on from it. `lost` is what it wrote
+// before, still held by its peer, and `since` what it wrote afterwards; both stand on `base`.
+struct NumberedTwice {
+  explicit NumberedTwice(const Record& genesis)
+      : base(record_with_clock(genesis.generation + 1, genesis.hash, {{author(1), 1}}, {"base"})),
+        lost(record_with_clock(base.generation + 1, base.hash, {{author(1), 2}}, {"base", "lost"})),
+        again(record_with_clock(base.generation + 1, base.hash, {{author(1), 2}}, {"base", "again"})),
+        since(record_with_clock(again.generation + 1, again.hash, {{author(1), 3}}, {"base", "again", "since"})) {}
+  Record base;
+  Record lost;
+  Record again;
+  Record since;
+};
+
+// Where history is whole down to the earlier head's generation it answers, and the clocks are not asked: `since`
+// was not written on `lost`, whatever its number says, so both stay to be merged. Either may be the one held first.
+TEST(HeadsReplica, AHeadThatWholeHistoryDoesNotJoinIsNoAncestorWhateverItsClockSays) {
+  for (const bool lost_first : {true, false}) {
+    SCOPED_TRACE(lost_first ? "the peer's: the lost commit was held first" : "the restored node's: its own commits were held first");
+    ReplicaBed bed;
+    const NumberedTwice numbered(bed.genesis());
+    const std::vector<const Record*> order = lost_first ? std::vector<const Record*>{&numbered.base, &numbered.lost, &numbered.again, &numbered.since}
+                                                        : std::vector<const Record*>{&numbered.base, &numbered.again, &numbered.since, &numbered.lost};
+    {
+      auto replica = bed.open();
+      for (const auto* record : order) ASSERT_TRUE(replica->store_commit(*record));
+      ASSERT_TRUE(replica->history_is_ancestor(numbered.base.hash, numbered.since.hash)) << "the history is not whole: nothing is tested";
+      ASSERT_FALSE(replica->history_is_ancestor(numbered.lost.hash, numbered.since.hash));
+      for (const auto* record : {order.front(), lost_first ? &numbered.lost : &numbered.since, order.back()})
+        ASSERT_TRUE(replica->accept_commit(accepted_by_two(*record)));
+      EXPECT_EQ(hashes_of(replica->accepted_heads()), sorted_hashes({&numbered.lost, &numbered.since}));
+    }
+    EXPECT_EQ(hashes_of(bed.open()->accepted_heads()), sorted_hashes({&numbered.lost, &numbered.since}));
+  }
+}
+
+// The same two heads where the later one's history was cut above the earlier: nothing but the clocks can say, and
+// they do, or a head from before every truncation would come back (AHeadFromBeforeTruncationIsRecognisedByItsClock).
+TEST(HeadsReplica, WhereHistoryIsCutAboveTheEarlierHeadTheClocksDecide) {
+  ReplicaBed bed;
+  const NumberedTwice numbered(bed.genesis());
+  auto replica = bed.open();
+  for (const auto* record : {&numbered.base, &numbered.lost}) {
+    ASSERT_TRUE(replica->store_commit(*record));
+    ASSERT_TRUE(replica->accept_commit(accepted_by_two(*record)));
+  }
+  ASSERT_TRUE(replica->import_history(rootless_entry(numbered.since)));
+  ASSERT_TRUE(replica->accept_commit(accepted_by_two(numbered.since)));
+  EXPECT_FALSE(replica->history_is_ancestor(numbered.base.hash, numbered.since.hash)) << "the history is whole: nothing is tested";
+  EXPECT_EQ(hashes_of(replica->accepted_heads()), just(numbered.since));
+}
+
 // Holds the write of one file until released: Macha's fsync_hold, at the seam
 // Dagda has for it, so the case runs on every platform and not only Linux.
 class WriteHold {
@@ -966,8 +1018,11 @@ TEST(HeadsReplica, TheSetAsideTimeOfAHeadNoLongerHeldIsForgotten) {
   const auto genesis = bed.genesis();
   const auto mine = record_with_clock(genesis.generation + 1, genesis.hash, {{a, 1}}, {"mine"});
   const auto theirs = record_with_clock(genesis.generation + 3, genesis.hash, {{b, 1}}, {"theirs"});
-  // Carries both.
-  const auto merged = record_with_clock(theirs.generation + 1, mine.hash, {{a, 1}, {b, 1}, {c, 1}}, {"mine", "theirs"});
+  // Carries both, on a previous nobody holds: its history is cut above both, so the clocks decide
+  // (the restore guard's C: where history is whole they may not).
+  Hash256 unheld{};
+  unheld.bytes[0] = 0x41;
+  const auto merged = record_with_clock(theirs.generation + 1, unheld, {{a, 1}, {b, 1}, {c, 1}}, {"mine", "theirs"});
   const uint64_t first = 10'000;
   const auto horizon = std::chrono::milliseconds(1000);
   const auto times = bed.path() / "set-aside.meta";
@@ -1153,6 +1208,115 @@ TEST(HeadsReplica, ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBr
   EXPECT_EQ(fresh.sequence, 1U);
   EXPECT_EQ(restored->author_ids(node, {}), (std::vector<NodeId>{fresh.author, before.author, node}));
   EXPECT_FALSE(std::filesystem::exists(mark));
+}
+
+// Where no birth time is kept the files say nothing, and a peer's head does: it bears a number of this node's
+// author above the last this node gave out, so the node gave it out before and forgot. No number is given again.
+TEST(HeadsReplica, APeersHeadPastTheLastNumberReservedTellsOfARestore) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  const auto open = [&] {
+    auto options = bed.options();
+    options.file_identity = births.reader();
+    return std::make_unique<Replica>(std::move(options));
+  };
+  const auto node = NodeId::random();
+  auto replica = open();
+  ASSERT_EQ(replica->own_files().opened(), heads::OwnFiles::Opened::cannot_tell);
+  const auto before = replica->reserve_mutation_dot(node, {});
+  const auto theirs = record_with_clock(bed.genesis().generation + 1, bed.genesis().hash, {{before.author, before.sequence + 2}}, {"theirs"});
+  commit_record(*replica, theirs);
+
+  const auto marks = replica->own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].by, heads::RestoredBy::peer);
+  EXPECT_EQ(marks[0].old_author, std::optional(before.author));
+  ASSERT_TRUE(marks[0].new_author);
+  EXPECT_NE(*marks[0].new_author, before.author);
+  EXPECT_EQ(hashes_of(replica->accepted_heads()), just(theirs)) << "the head that told it is taken all the same";
+  const HeadClock clock{{before.author, before.sequence + 2}};
+  EXPECT_EQ(replica->reserve_mutation_dot(node, clock), (Dot{*marks[0].new_author, 1}));
+
+  replica.reset();
+  replica = open();
+  EXPECT_EQ(replica->own_files().marks(), marks) << "kept until it is cleared";
+  EXPECT_EQ(replica->reserve_mutation_dot(node, clock), (Dot{*marks[0].new_author, 2})) << "one restore, one new author";
+}
+
+// This node's own last number in a peer's head is what every healthy peer shows.
+TEST(HeadsReplica, APeersHeadAtTheLastNumberReservedTellsOfNothing) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  auto options = bed.options();
+  options.file_identity = births.reader();
+  Replica replica(std::move(options));
+  const auto node = NodeId::random();
+  const auto own = replica.reserve_mutation_dot(node, {});
+  const HeadClock clock{{own.author, own.sequence}};
+  commit_record(replica, record_with_clock(bed.genesis().generation + 1, bed.genesis().hash, clock, {"own"}));
+  EXPECT_TRUE(replica.own_files().marks().empty());
+  EXPECT_EQ(replica.reserve_mutation_dot(node, clock), (Dot{own.author, own.sequence + 1}));
+}
+
+// A merge reserves a number from the clocks it joins, before its head is accepted: the same proof.
+TEST(HeadsReplica, AClockPastTheLastNumberReservedTellsOfARestoreAsTheNextIsGiven) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  auto options = bed.options();
+  options.file_identity = births.reader();
+  Replica replica(std::move(options));
+  const auto node = NodeId::random();
+  const auto before = replica.reserve_mutation_dot(node, {});
+  const auto next = replica.reserve_mutation_dot(node, {{before.author, before.sequence + 4}});
+  EXPECT_NE(next.author, before.author);
+  EXPECT_EQ(next.sequence, 1U);
+  const auto marks = replica.own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].by, heads::RestoredBy::peer);
+  EXPECT_EQ(marks[0].new_author, std::optional(next.author));
+}
+
+// The same without the operator's file: the whole directory put back is known for a copy at its open,
+// before it has met a peer, so its next commit is a new author's first.
+TEST(HeadsReplica, ADirectoryPutBackFromABackupTakesANewAuthorAtItsOpen) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  const auto open = [&] {
+    auto options = bed.options();
+    options.file_identity = births.reader();
+    return std::make_unique<Replica>(std::move(options));
+  };
+  const auto node = NodeId::random();
+  const auto backup = bed.path("backup");
+  Dot before{};
+  {
+    auto replica = open();
+    EXPECT_EQ(replica->own_files().opened(), heads::OwnFiles::Opened::own);
+    before = replica->reserve_mutation_dot(node, {});
+    births.put_back(bed.path(), backup);
+    EXPECT_EQ(replica->reserve_mutation_dot(node, {{before.author, 1}}), (Dot{before.author, 2}));
+  }
+  EXPECT_EQ(open()->reserve_mutation_dot(node, {{before.author, 2}}), (Dot{before.author, 3})) << "an ordinary restart keeps its author";
+
+  births.put_back(backup, bed.path());
+  auto restored = open();
+  EXPECT_EQ(restored->own_files().opened(), heads::OwnFiles::Opened::copy);
+  const auto fresh = restored->reserve_mutation_dot(node, {{before.author, 1}});
+  EXPECT_NE(fresh.author, before.author);
+  EXPECT_EQ(fresh.sequence, 1U);
+  EXPECT_EQ(restored->author_ids(node, {}), (std::vector<NodeId>{fresh.author, before.author, node}));
+  const auto marks = restored->own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].old_author, std::optional(before.author));
+  EXPECT_EQ(marks[0].new_author, std::optional(fresh.author));
+
+  restored.reset();
+  auto again = open();
+  EXPECT_EQ(again->own_files().opened(), heads::OwnFiles::Opened::own);
+  EXPECT_EQ(again->reserve_mutation_dot(node, {{before.author, 1}, {fresh.author, 1}}), (Dot{fresh.author, 2}));
 }
 
 // Up to 0.5.0 a space with no author record wrote under the node's own id, as every other space of
@@ -2038,9 +2202,13 @@ TEST(HeadsReplica, ThePreferredHeadIsTheHighestGenerationThenTheHigherHash) {
 TEST(HeadsReplica, AnAncestorChangesNothing) {
   ReplicaBed bed;
   const auto a = author(1);
-  const auto genesis = bed.genesis();
-  const auto old = record_with_clock(2, genesis.hash, {{a, 1}}, {"old"});
-  const auto now = record_with_clock(3, old.hash, {{a, 2}}, {"old", "now"});
+  (void)bed.genesis();
+  // `old` stands on a parent nobody holds, so the history behind `now` is cut above `covered`
+  // and the clocks may decide (the restore guard's C: where history is whole they may not).
+  Hash256 gone{};
+  gone.bytes[0] = 0x32;
+  const auto old = record_with_clock(3, gone, {{a, 1}}, {"old"});
+  const auto now = record_with_clock(4, old.hash, {{a, 2}}, {"old", "now"});
   Hash256 elsewhere{};
   elsewhere.bytes[0] = 0x31;
   const auto covered = record_with_clock(2, elsewhere, {{a, 1}}, {"covered"});
@@ -2054,7 +2222,7 @@ TEST(HeadsReplica, AnAncestorChangesNothing) {
   };
   {
     Replica replica(options);
-    ASSERT_TRUE(replica.store_commit(old));
+    ASSERT_TRUE(replica.import_history(rootless_entry(old)));
     ASSERT_TRUE(replica.accept_commit(accepted_by_two(old)));
     ASSERT_TRUE(replica.store_commit(now));
     ASSERT_TRUE(replica.accept_commit(accepted_by_two(now)));

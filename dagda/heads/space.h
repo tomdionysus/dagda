@@ -159,10 +159,12 @@ class Merge {
 
 /// What an owner gives a mutation attempt. Valid for that attempt.
 struct MutationContext {
-  const Record& parent;                             ///< The head the attempt extends.
-  const State& parent_state;                        ///< `parent` decoded by the owner's codec.
-  const HeadFields& parent_fields;                  ///< What the codec says of `parent_state`.
-  Dot dot;                                          ///< Durable before the owner sees it, and the same on every attempt.
+  const Record& parent;             ///< The head the attempt extends.
+  const State& parent_state;        ///< `parent` decoded by the owner's codec.
+  const HeadFields& parent_fields;  ///< What the codec says of `parent_state`.
+  /// Durable before the owner sees it, and the same on every attempt but one: where an attempt finds that this node
+  /// was restored from a backup, its number may be another commit's, and the next attempt has a new one.
+  Dot dot;
   const std::optional<ExternalIdentity>& identity;  ///< The caller's identity for the mutation, if any.
   /// The node store as it stands, here alone: a tree's, and any other CONTROL object the
   /// head will name.
@@ -421,9 +423,9 @@ class CommitNotReplicated final : public std::runtime_error {
 
 /// The head a read stood on, and how many of the active nodes it covers.
 struct ComparedHead {
-  Record record;        ///< The head.
-  size_t compared = 1;  ///< The nodes whose every head it holds in its history, this one included.
-  size_t active = 1;    ///< The active nodes, this one included.
+  Record record;                               ///< The head.
+  size_t compared = 1;                         ///< The nodes whose every head it holds in its history, this one included.
+  size_t active = 1;                           ///< The active nodes, this one included.
   std::vector<NodeNotCompared> left_out = {};  ///< As ComparedView::left_out.
 };
 
@@ -545,11 +547,15 @@ class Space {
   const SpaceSpec& spec() const noexcept { return _spec; }
   /// Takes a certificate for a commit this node stores, moving the seed and telling the
   /// exchange what moved: what a peer's acceptance and this node's own go through. False
-  /// when the replica would not hold it. Waits as Replica::accept_commit does.
-  bool accept(const Acceptance& acceptance);
+  /// when the replica would not hold it. `behind_by_clock` says the commit was let go on the
+  /// clocks alone, so this node does not vouch for it. Waits as Replica::accept_commit does.
+  bool accept(const Acceptance& acceptance, bool* behind_by_clock = nullptr);
 
   /// The newest decoded view this node holds, or nothing before the first. current_waits.
   std::optional<SpaceView> current() const DANNAN_EXCLUDES(_view_mutex);
+  /// How long since current()'s view was last taken, from a read or a commit, on the node's clock;
+  /// nothing before the first. current_waits.
+  std::optional<std::chrono::milliseconds> view_age() const DANNAN_EXCLUDES(_view_mutex);
   /// current(), checked against `work`.
   std::optional<SpaceView> current(const dannan::sched::WorkContext& work) const DANNAN_EXCLUDES(_view_mutex);
   /// Moves the current view to `at`, a head held here, when the view is behind it: a caught-up
@@ -788,7 +794,12 @@ class Space {
   CommitOutcome confirmed(CommitOutcome outcome);
   CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
                      const TreePause& pause);
-  void accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body);
+  // False, and nothing taken, only for a commit under `own`: see Replica::accept_own_commit. `taken` names the commit once the
+  // replica has the commit, whatever what follows throws.
+  bool accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own = nullptr,
+                      std::optional<Hash256>* taken = nullptr);
+  // What follows a commit the replica took.
+  void accepted(const Acceptance& acceptance, const HeadIdentity& before, bool heads_changed);
   void owe(Record head, std::optional<OwedClaims> claims) DANNAN_EXCLUDES(_owed_mutex);
   void queue_owed(OwedClaims claims) DANNAN_REQUIRES(_owed_mutex);
   // The state of a record this node holds, shared where it can be. Throws when the
@@ -834,6 +845,7 @@ class Space {
   std::optional<SpaceView> _local_view DANNAN_GUARDED_BY(_view_mutex);
   uint64_t _local_view_revision DANNAN_GUARDED_BY(_view_mutex) = 0;
   dannan::contract::TimePoint _view_until DANNAN_GUARDED_BY(_view_mutex){};
+  dannan::contract::TimePoint _view_taken_at DANNAN_GUARDED_BY(_view_mutex){};
   uint64_t _view_remote_epoch DANNAN_GUARDED_BY(_view_mutex) = 0;
   // A view from a read cut short: what it left, and the peers' generation it was read at. It
   // stands while nothing newer is heard, so readers queued behind it take it, not a survey each.
