@@ -129,12 +129,23 @@ untouched.
 Each refusal exits non-zero, says why, and writes nothing.
 
 **Open questions for the coordinator:**
-1. **Settled: a Dannan offline call, asked for Dannan 0.16.0. Item 3 is coded once Dannan agrees
-   the call's shape.** Dannan's persisted HLC ceiling is Dannan's file. A node whose clock ran ahead has a ceiling
-   ahead too, and its clock starts past it, so its next stamps are ahead whatever the tool does
-   to the space. Who resets it: does Dannan supply a tool, or does `dagda-restamp` call a Dannan
-   API? This must be settled with Dannan before item 3 is coded. Recommendation: a Dannan call,
-   which Dagda's tool invokes and reports.
+1. **Settled (the maintainer, 2026-12-13, through Dannan): Dannan adds no call to lower the clock
+   ceiling, in 0.16.0 or later.** Neither a new incarnation in the stamp's tiebreak nor a refusal
+   until hosted systems report. A node whose persisted ceiling is ahead of the wall has two ways out
+   (the coordinator, 2026-12-13): wait for real time to pass the ceiling (HybridClock starts past
+   it, dannan/contract/hlc.h:197-199), or rejoin under a new identity, as a fresh node that takes
+   the space from its peers. Its stamps then carry a different node id and cannot collide.
+   - **Reading the ceiling.** Dannan has an interface: `identity::read_clock_ceiling` for a node
+     without key custody (dannan/identity/clock_ceiling.h:33), and `dannan-custody ceiling`, which
+     reads either kind and prints the ceiling, the wall and the distance as JSON
+     (tools/dannan_custody.cpp:103-134). A sealed ceiling needs the node's credential.
+     `dagda-restamp --print` reads the plain file through Dannan's call. Where the ceiling is
+     sealed, it says so and names `dannan-custody ceiling`; it never takes a credential itself.
+   - **The report.** After a restamp, the tool prints this node's ceiling beside the wall. If it is
+     more than `max_ahead` ahead, it says that this node's commits stay refused until it waits
+     until <time> or rejoins under a new identity, and it does not say the space is clear. Each
+     holder runs the tool, so each holder's report covers that holder. The guide's section has the
+     two ways out and the `dannan-custody ceiling` line in its checklist.
 2. Do the lease space's records carry HLC stamps in the same way? If so, they need the same
    refusal. To be checked by reading before the code; reported with it.
 
@@ -163,3 +174,6 @@ Also:
     the same on two copies.
 11. A rewritten node started beside an unrewritten holder: each refuses the other with the reason,
     neither head goes back ahead, and the rewritten node's head is unchanged.
+12. A restamp on a node whose ceiling is ahead: the report names the ceiling and the two ways
+    out, and does not claim the space is clear; on a node with a sealed ceiling it names
+    `dannan-custody ceiling`.
