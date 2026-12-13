@@ -130,3 +130,11 @@ second space's read, advances as above) and the single-flight test (two host con
 one advance, both short, same hash, c's gate entered once). Build on venus (claim 2 cores), reds by
 reverting each half, clang-format, then the guard's cases and the suite. Docs to write: short_why
 and converged_short in docs/ (heads guide) and the contract docs.
+
+## Owed in the report (the coordinator, ~15:55Z)
+
+- Each half's red line: single-flight with the short view not cached as current; the stall with survey_bound giving plain survey_call.
+- The two fixture faults: what each was, its stack, and why neither hides a code fault.
+- Can a slow or silent caller in production tie up a node's control workers (two) as the gate did? A request is whole before dispatch, so only the
+  handler's own work holds a worker: read whether Dagda's control handlers (get_heads first, then the rest on the control class, and the
+  `dagda.heads.han` handle worker) can block without a bound. If one can, it is a third fault of the stall's family with its own forced test; if not, say what bounds it.
