@@ -3,6 +3,22 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## The squash: read by majority, the bounded converged read, safe restore (2026-12-13)
+
+- On develop as merge a92421a8 (feature/squash): 50457d4e (read by majority, claim a lease only on a view compared with a
+  majority), 44ec8231 (bound a converged read by one time point), e8877a5f (restore from an older copy safely, claim a
+  lease from the record held), 843787dc (mends from commit 3's first suite run: a bounded read settles on its survey, the
+  cut is judged by the read's allowance, a peer past the deadline is labelled so, and the lease join's reads are bounded
+  by its time point).
+- Each mend was shown red once with it removed: the lease acquire took 10.0 s against its 10 s deadline; the claim lacked
+  "(no answer by the deadline)"; SimStore "not asked for its heads by the read's time point" and "not founded".
+- **Gate (venus, GCC Release, once): 1461 ran, 1390 passed, 71 skipped, 0 failed (1331 s).** Venus because its tree was
+  built and the only free machine (neptune, 2 cores) needed a full build.
+- Docs: `docs/guide/restore.md` gains "Replacing a DATA disk" (Ilmarinen's ask, the manual step until the 0.9.0
+  command). LLMS.yaml gains the lease's majority and deadline, the converged read's bound, and the emptied-disk limit
+  (9563124b).
+- Open: SimStore.TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff takes 33-43 s, red or green; to be looked at.
+
 ## 0.8.5 published (2026-12-13)
 
 - **0.8.5 staged for signing (2026-12-13 11:2xZ):** `tomcully-apt/incoming/dagda/0.8.5/`, 10 files, arm64 (neptune, trixie container) and amd64 (deb workflow run 49098340569), each from the tag on Dannan
