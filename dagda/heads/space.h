@@ -213,7 +213,9 @@ class DAGDA_EXPORT Mutation {
   virtual void apply(const MutationContext& context) = 0;
   /// The working copy, cheap to take at any point after edit().
   virtual State state() const = 0;
-  /// The exact change, for mutate_delta. Its size decides the frame's body.
+  /// The exact change, for mutate_delta. Its size decides the frame's body: an empty delta,
+  /// or one not smaller than the new record, sends the whole record instead, and the commit
+  /// is the same either way. Returning empty is how a mutation says it has no cheaper form.
   virtual Bytes delta() const = 0;
   /// The objects the change brings in, for the commit's claims.
   virtual Introduced introduced(const MutationContext& context) const = 0;
