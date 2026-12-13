@@ -11,6 +11,7 @@
 #include <optional>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/lease/lease.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
@@ -22,7 +23,7 @@ namespace dagda::lease {
 // a member, and absence is measured on this node's steady clock from when
 // this node first knew the holder absent (requirement E7). A node's comes
 // from Dannan's roster (RosterMembership); a test's is driven by the test.
-class Membership {
+class DAGDA_EXPORT Membership {
  public:
   virtual ~Membership() = default;
   // This node. Waits on nothing; thread-safe.
@@ -41,7 +42,7 @@ class Membership {
 // restart), or, for a node the roster does not know, when this node first
 // asks about it. A node active again is a member at once and its absence
 // forgotten.
-class RosterMembership final : public Membership {
+class DAGDA_EXPORT RosterMembership final : public Membership {
  public:
   // `nodes` and `time` must outlive this; `time` is the clock the roster
   // measures absence on (`Context::time().source()`).

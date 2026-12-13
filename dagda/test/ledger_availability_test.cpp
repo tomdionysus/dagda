@@ -28,6 +28,7 @@
 #include "dagda/contract/horizon.h"
 #include "dagda/ledger/availability.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::ledger {
@@ -56,15 +57,24 @@ HeldFn holds(const std::set<ObjectId>& ids) {
 
 // A held trie over `ids`, as a disk's held ledger keeps one: ids with empty
 // values.
-std::unique_ptr<ObjectTrie> held_trie(const std::filesystem::path& dir, const std::set<ObjectId>& ids) {
+std::unique_ptr<ObjectTrie> held_trie(dannan::storage::FileSystem& files, const std::filesystem::path& dir, const std::set<ObjectId>& ids) {
   std::mt19937_64 random(ids.size());
   std::map<ObjectId, Bytes> records;
   for (const auto& id : ids) records.emplace(id, Bytes{});
-  return test::trie_of(dir, records, random);
+  return test::trie_of(files, dir, records, random);
 }
 
+// Each test's root: the file system its held tries are written through.
+class LedgerAvailability : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+
+ private:
+  test::TestPorts _ports;
+};
+
 // Macha: test_a_survey_a_peer_could_not_finish_keeps_what_was_unavailable.
-TEST(LedgerAvailability, ASurveyAPeerCouldNotFinishKeepsWhatWasUnavailable) {
+TEST_F(LedgerAvailability, ASurveyAPeerCouldNotFinishKeepsWhatWasUnavailable) {
   AvailabilitySurvey last;
   last.unavailable = {extent_id(1), extent_id(2), extent_id(3)};
   std::sort(last.unavailable.begin(), last.unavailable.end());
@@ -97,7 +107,7 @@ class FailingSource final : public TrieSource {
 // no peer holds of what this node lacks is unavailable, and each peer lacks
 // what this node holds and it does not, within what is referenced, on
 // however many disks either side holds them.
-TEST(LedgerAvailability, TheSurveyByDiffFindsWhatNoNodeHolds) {
+TEST_F(LedgerAvailability, TheSurveyByDiffFindsWhatNoNodeHolds) {
   std::set<ObjectId> referenced;
   for (uint32_t i = 0; i < 3000; ++i) referenced.insert(numbered_id(i * 7919));
   const auto pick = [&](auto keep) {
@@ -135,12 +145,12 @@ TEST(LedgerAvailability, TheSurveyByDiffFindsWhatNoNodeHolds) {
     return out;
   };
   dannan::test::TempDir dir;
-  auto here_a = held_trie(dir.path() / "here-a", split(mine, 0));
-  auto here_b = held_trie(dir.path() / "here-b", split(mine, 1));
+  auto here_a = held_trie(files(), dir.path() / "here-a", split(mine, 0));
+  auto here_b = held_trie(files(), dir.path() / "here-b", split(mine, 1));
   const auto here = std::make_shared<const TrieUnion>(std::vector{here_a->snapshot(), here_b->snapshot()});
-  auto one_a = held_trie(dir.path() / "one-a", split(first, 0));
-  auto one_b = held_trie(dir.path() / "one-b", split(first, 2));
-  auto two = held_trie(dir.path() / "two", second);
+  auto one_a = held_trie(files(), dir.path() / "one-a", split(first, 0));
+  auto one_b = held_trie(files(), dir.path() / "one-b", split(first, 2));
+  auto two = held_trie(files(), dir.path() / "two", second);
   UnionSource one_source(std::make_shared<const TrieUnion>(std::vector{one_a->snapshot(), one_b->snapshot()}));
   SnapshotSource two_source(two->snapshot());
   std::vector<TrieSource*> peers{&one_source, &two_source};
@@ -183,7 +193,7 @@ TEST(LedgerAvailability, TheSurveyByDiffFindsWhatNoNodeHolds) {
 // The diff has always learnt it and kept only whether some peer did; repair needs who,
 // to count an object's copies and to know where to fetch it. What a peer holds that
 // nothing refers to is not listed.
-TEST(LedgerAvailability, TheSurveyKeepsWhoHoldsWhatThisNodeLacks) {
+TEST_F(LedgerAvailability, TheSurveyKeepsWhoHoldsWhatThisNodeLacks) {
   std::set<ObjectId> referenced;
   for (uint32_t i = 0; i < 600; ++i) referenced.insert(numbered_id(i * 7919));
   const auto pick = [&](auto keep) {
@@ -213,10 +223,10 @@ TEST(LedgerAvailability, TheSurveyKeepsWhoHoldsWhatThisNodeLacks) {
   ASSERT_NE(holding(first), holding(second));
 
   dannan::test::TempDir dir;
-  auto here_trie = held_trie(dir.path() / "here", mine);
+  auto here_trie = held_trie(files(), dir.path() / "here", mine);
   const auto here = std::make_shared<const TrieUnion>(std::vector{here_trie->snapshot()});
-  auto one = held_trie(dir.path() / "one", first);
-  auto two = held_trie(dir.path() / "two", second);
+  auto one = held_trie(files(), dir.path() / "one", first);
+  auto two = held_trie(files(), dir.path() / "two", second);
   SnapshotSource one_source(one->snapshot());
   SnapshotSource two_source(two->snapshot());
   std::vector<TrieSource*> peers{&one_source, &two_source};
@@ -260,7 +270,7 @@ class ClaimingSource final : public TrieSource {
 // A peer claiming to hold an id outside the prefix it was asked about cannot
 // hide that id from repair: the diff with it fails, it counts as a peer that
 // could not answer, and the id is unknown, never held.
-TEST(LedgerAvailability, APeerClaimingAnIdOutsideThePrefixAskedHasNotAnswered) {
+TEST_F(LedgerAvailability, APeerClaimingAnIdOutsideThePrefixAskedHasNotAnswered) {
   std::set<ObjectId> referenced;
   for (uint32_t i = 0; i < 600; ++i) referenced.insert(numbered_id(i * 7919));
   // Referenced, held by nobody, and under no prefix the diff reads.
@@ -277,9 +287,9 @@ TEST(LedgerAvailability, APeerClaimingAnIdOutsideThePrefixAskedHasNotAnswered) {
     if (!mine.contains(id)) missing_here.push_back(id);
 
   dannan::test::TempDir dir;
-  auto here_trie = held_trie(dir.path() / "here", mine);
+  auto here_trie = held_trie(files(), dir.path() / "here", mine);
   const auto here = std::make_shared<const TrieUnion>(std::vector{here_trie->snapshot()});
-  auto peer_trie = held_trie(dir.path() / "peer", theirs);
+  auto peer_trie = held_trie(files(), dir.path() / "peer", theirs);
   const std::vector<ObjectId> referenced_list(referenced.begin(), referenced.end());
   std::vector<PeerDiff> diffs;
 
@@ -305,7 +315,7 @@ TEST(LedgerAvailability, APeerClaimingAnIdOutsideThePrefixAskedHasNotAnswered) {
 // Macha: test_what_this_node_lacks_is_the_referenced_set_less_every_disk.
 // What this node lacks: the referenced set, a trie and a list beside it, less
 // what any of its disks holds, for none to three disks.
-TEST(LedgerAvailability, WhatThisNodeLacksIsTheReferencedSetLessEveryDisk) {
+TEST_F(LedgerAvailability, WhatThisNodeLacksIsTheReferencedSetLessEveryDisk) {
   std::set<ObjectId> viewed;
   for (uint32_t i = 0; i < 2000; ++i) viewed.insert(numbered_id(i * 104729));
   // Beside the view: some ids of its own, one the view has as well.
@@ -313,7 +323,7 @@ TEST(LedgerAvailability, WhatThisNodeLacksIsTheReferencedSetLessEveryDisk) {
   std::set<ObjectId> referenced(viewed);
   referenced.insert(others.begin(), others.end());
   dannan::test::TempDir dir;
-  auto view = held_trie(dir.path() / "view", viewed);
+  auto view = held_trie(files(), dir.path() / "view", viewed);
   const contract::ReferencedSets sets(contract::ReferencedSets::Views{view->snapshot(), std::nullopt}, others, {});
   ASSERT_EQ(sets.size(contract::RetentionClass::data), referenced.size());
 
@@ -334,7 +344,7 @@ TEST(LedgerAvailability, WhatThisNodeLacksIsTheReferencedSetLessEveryDisk) {
       if (i++ % (count + 2) == count) next.insert(id);
     next.insert(others[count % 2]);
     next.insert(numbered_id(0xfffffff0 - static_cast<uint32_t>(count)));
-    disks.push_back(held_trie(dir.path() / ("disk" + std::to_string(count)), next));
+    disks.push_back(held_trie(files(), dir.path() / ("disk" + std::to_string(count)), next));
     held.push_back(next);
   }
 }
@@ -343,13 +353,13 @@ TEST(LedgerAvailability, WhatThisNodeLacksIsTheReferencedSetLessEveryDisk) {
 // (test_availability.cpp): the join pauses between pages over the ids beside the
 // held view too, so a stop asked for there ends it at the next page, not after
 // every id.
-TEST(LedgerAvailability, WhatIsNotHeldPausesOverTheIdsBesideTheView) {
+TEST_F(LedgerAvailability, WhatIsNotHeldPausesOverTheIdsBesideTheView) {
   const std::set<ObjectId> viewed{numbered_id(1), numbered_id(2)};
   std::vector<ObjectId> others;
   for (uint32_t i = 0; i < 10000; ++i) others.push_back(numbered_id(1000 + i));
   std::sort(others.begin(), others.end());
   dannan::test::TempDir dir;
-  auto view = held_trie(dir.path() / "view", viewed);
+  auto view = held_trie(files(), dir.path() / "view", viewed);
   const contract::ReferencedSets sets(contract::ReferencedSets::Views{view->snapshot(), std::nullopt}, others, {});
   const std::vector<ObjectTrie::Snapshot> parts;
 

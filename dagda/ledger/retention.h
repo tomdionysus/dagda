@@ -20,6 +20,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/object_trie.h"
 #include "dagda/ledger/sealed_journal.h"
 #include "dannan/contract/thread_safety.h"
@@ -50,7 +51,7 @@ inline constexpr uint8_t op_prune = 3;
 
 // One object's observed-remove state: per origin, the highest undominated
 // add and the highest remove context seen.
-struct ObjectState {
+struct DAGDA_EXPORT ObjectState {
   std::map<NodeId, uint64_t> adds;
   std::map<NodeId, uint64_t> removed;
   bool empty() const noexcept { return adds.empty() && removed.empty(); }
@@ -60,26 +61,26 @@ struct ObjectState {
 // A claims trie record: u16 n | (origin, u64 sequence) x n, for the adds
 // and then the removes, each in origin order. Throws std::runtime_error for
 // more than 65,535 origins on one side.
-Bytes encode_state(const ObjectState&);
+DAGDA_EXPORT Bytes encode_state(const ObjectState&);
 // Throws dannan::net::DecodeError for a zero origin or sequence, a repeated
 // origin, or truncated or trailing bytes.
-ObjectState decode_state(std::span<const uint8_t>);
+DAGDA_EXPORT ObjectState decode_state(std::span<const uint8_t>);
 // Whether a record holds any claim: its adds' count leads it.
-bool claimed(std::span<const uint8_t> record) noexcept;
+DAGDA_EXPORT bool claimed(std::span<const uint8_t> record) noexcept;
 
 // The WAL's frames, plaintext: op | class | ...
 // add: origin 16 | u64 sequence | u32 n | id x n.
-Bytes encode_add(RetentionClass, const RetentionDot&, std::span<const ObjectId>);
+DAGDA_EXPORT Bytes encode_add(RetentionClass, const RetentionDot&, std::span<const ObjectId>);
 // release: u32 n | (node 16, u64 sequence) x n | u32 m | id x m.
-Bytes encode_release(RetentionClass, const RetentionClock&, std::span<const ObjectId>);
+DAGDA_EXPORT Bytes encode_release(RetentionClass, const RetentionClock&, std::span<const ObjectId>);
 // prune: u32 n | id x n.
-Bytes encode_prune(RetentionClass, std::span<const ObjectId>);
+DAGDA_EXPORT Bytes encode_prune(RetentionClass, std::span<const ObjectId>);
 
 }  // namespace retention_format
 
 // Whether `root` (<state>/retention) holds a checkpoint from before the claims
 // ledger, which RetentionStore refuses to open without its ledger marker.
-bool retention_holds_unmoved_checkpoint(const std::filesystem::path& root);
+DAGDA_EXPORT bool retention_holds_unmoved_checkpoint(const std::filesystem::path& root);
 
 // Durable local evidence of which objects this node has promised to keep
 // (requirements L12, L13): the claims as an observed-remove set per object
@@ -105,16 +106,17 @@ bool retention_holds_unmoved_checkpoint(const std::filesystem::path& root);
 // reserved, and the first checkpoint removes them as Macha's does.
 //
 // Thread-safe; the release and prune walks each have one owner.
-class RetentionStore final : public contract::ClaimStore {
+class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
  public:
   // Opens or creates the claims under `state`/retention, replaying the log.
   // `cache_bytes` is shared by the two tries, three quarters to the DATA one.
   // Throws std::runtime_error for a state with an unmoved older checkpoint,
   // or if the tries cannot be opened; SealedJournal::Refused, changing
   // nothing, for a log frame that opens but this version cannot read (a newer
-  // writer's operation or bound). Waits on the state device.
+  // writer's operation or bound). Waits on the state device. `files` makes its
+  // journals and markers durable; its owner keeps it alive.
   RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
-                 size_t cache_bytes = 8ULL * 1024 * 1024, JournalRead read = read_journal_file);
+                 dannan::storage::FileSystem& files, size_t cache_bytes = 8ULL * 1024 * 1024, JournalRead read = read_journal_file);
 
   void retain(RetentionClass, const ObjectId&, const RetentionDot&) override;
   void retain_batch(RetentionClass, const std::vector<ObjectId>&, const RetentionDot&) override;
@@ -157,6 +159,7 @@ class RetentionStore final : public contract::ClaimStore {
   const std::filesystem::path _root;
   const std::shared_ptr<const domain::StorageKey> _key;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   // Held across the log's fsync, a lookup's node read and a checkpoint's
   // writes.
   mutable dannan::contract::IoMutex _mutex;

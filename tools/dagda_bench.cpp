@@ -57,7 +57,16 @@
 #include <thread>
 #include <vector>
 
+#include "dannan/config/environment.h"
+#include "dannan/contract/time_source.h"
+#include "dannan/crypto/algorithm.h"
+#include "dannan/crypto/openssl/adapters.h"
+#include "dannan/crypto/openssl/standard.h"
+#include "dannan/identity/cluster_key.h"
 #include "dannan/node.h"
+#include "dannan/ports.h"
+#include "dannan/status/log.h"
+#include "dannan/storage/file_system.h"
 
 namespace {
 
@@ -265,19 +274,36 @@ double ms_since(Clock::time_point start, Clock::time_point end = Clock::now()) {
 
 // ---- The node. ---------------------------------------------------------------------
 
+// The process's adapters, made once by main(), the composition root, and lent to the node.
+struct Root {
+  const dannan::contract::SteadyTimeSource steady;
+  const dannan::contract::SystemWallClock wall;
+  const dannan::config::ProcessEnvironment environment;
+  dannan::storage::PosixFileSystem files;
+  dannan::status::ConsoleSink log{wall};
+  // Dannan's standard suite, ES256 certificates until Dannan's handshake v3.
+  dannan::crypto::openssl::StandardSuite crypto{dannan::crypto::algorithm::es256};
+
+  dannan::Ports ports() { return {steady, wall, environment, files, log, crypto.suite()}; }
+};
+
 struct Running {
   asio::io_context io;
   std::optional<asio::executor_work_guard<asio::io_context::executor_type>> work;
   std::vector<std::thread> threads;
   std::unique_ptr<dannan::Node> node;
 
-  explicit Running(const Options& options, const std::string& name) {
+  Running(Root& root, const Options& options, const std::string& name) {
     work.emplace(asio::make_work_guard(io));
     for (int i = 0; i < 4; ++i) threads.emplace_back([this] { io.run(); });
     std::filesystem::create_directories(options.state / "dannan");
     dannan::NodeConfig config;
     config.state_path = options.state / "dannan";
-    config.key = dannan::identity::load_cluster_key(options.key);
+    // The cluster key as Dannan's root loads it: version 2, SHA-384 and HKDF-SHA384.
+    const dannan::crypto::openssl::EvpHash sha384(dannan::crypto::algorithm::sha384);
+    config.key = dannan::identity::load_cluster_key(root.files, options.key, sha384,
+                                                    std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha384),
+                                                    dannan::identity::cluster_key_v2);
     config.listen_host = "127.0.0.1";
     config.advertise_host = "127.0.0.1";
     config.port = options.port;
@@ -287,7 +313,7 @@ struct Running {
     config.heartbeat = 1000ms;
     config.dead_after = 6000ms;
     config.version = "dagda-bench";
-    node = std::make_unique<dannan::Node>(io, config);
+    node = std::make_unique<dannan::Node>(io, root.ports(), config);
   }
   // Stops the node and joins the io threads, so no handler or completion runs after;
   // called before a mode's figures and locals go.
@@ -571,8 +597,8 @@ class Replica {
   Samples _logs_per_group;
 };
 
-int run_replica(const Options& options) {
-  Running running(options, "replica-" + std::to_string(options.port));
+int run_replica(Root& root, const Options& options) {
+  Running running(root, options, "replica-" + std::to_string(options.port));
   Replica replica(options.state / "log", options.files == "per-log");
   auto& routes = running.node->context().routes();
   routes.add(log_append, {"bench_log_append", dannan::net::Lanes::control, dannan::net::Frames::any, false});
@@ -607,8 +633,8 @@ int run_replica(const Options& options) {
 
 // ---- The appender: Lir's PUBACK path. ----------------------------------------------
 
-int run_appender(const Options& options) {
-  Running running(options, "appender-" + std::to_string(options.port));
+int run_appender(Root& root, const Options& options) {
+  Running running(root, options, "appender-" + std::to_string(options.port));
   running.node->start();
   auto& context = running.node->context();
   const auto self = context.identity().id();
@@ -781,7 +807,8 @@ int main(int argc, char** argv) {
   signal(SIGTERM, [](int) { stopping = true; });
   signal(SIGINT, [](int) { stopping = true; });
   try {
-    return options.mode == "log-replica" ? run_replica(options) : run_appender(options);
+    Root root;
+    return options.mode == "log-replica" ? run_replica(root, options) : run_appender(root, options);
   } catch (const std::exception& error) {
     std::cerr << "dagda-bench: " << error.what() << "\n";
     return 1;

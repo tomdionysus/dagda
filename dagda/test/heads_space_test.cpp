@@ -1091,6 +1091,7 @@ TEST(HeadsSpace, RecoveryEndsWhenACommitOrAReadStandsOnWhatCameBack) {
     services.self = bed.self;
     services.commit_nodes = bed.store.factory();
     services.read_nodes = bed.store.factory();
+    services.wall = &bed.wall;
     auto named = bed.spec;
     named.codec = bed.bed.codec;
     bool found_nothing = true;

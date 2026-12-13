@@ -10,6 +10,7 @@
 #include <compare>
 #include <cstdint>
 
+#include "dagda/export.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/net/codec.h"
 
@@ -19,7 +20,7 @@ namespace dagda::store {
 /// to the process that issued it (Dannan's durability epoch, fresh on every start), the durability
 /// domain and the backend incarnation that took it. A ticket from an old process or a re-mounted
 /// disk names nothing current, so it satisfies nothing.
-struct DurabilityTicket {
+struct DAGDA_EXPORT DurabilityTicket {
   dannan::identity::NodeId epoch;  ///< The issuing process's durability epoch.
   uint64_t domain = 0;             ///< The durability domain that took the write.
   uint64_t generation = 0;         ///< The domain's generation that makes the write durable.
@@ -40,8 +41,8 @@ struct DurabilityTicket {
 /// Writes protocol 23's form, the put_object_deferred reply and the head of an
 /// object_durability_barrier request: epoch (16 bytes), then domain, generation and backend
 /// instance, each a big-endian u64.
-void encode(dannan::net::Writer& writer, const DurabilityTicket& ticket);
+DAGDA_EXPORT void encode(dannan::net::Writer& writer, const DurabilityTicket& ticket);
 /// Reads that form. Throws dannan::net::DecodeError on truncated input.
-DurabilityTicket decode_durability_ticket(dannan::net::Reader& reader);
+DAGDA_EXPORT DurabilityTicket decode_durability_ticket(dannan::net::Reader& reader);
 
 }  // namespace dagda::store

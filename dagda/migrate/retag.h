@@ -12,6 +12,7 @@
 #include <span>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 
 // A GCM tag moved from one associated data to another with no second pass over
 // the object. GHASH is linear in its blocks and a ciphertext block's term
@@ -26,7 +27,7 @@
 // makes a damaged record look whole.
 namespace dagda::migrate {
 
-class TagDeriver {
+class DAGDA_EXPORT TagDeriver {
  public:
   using Tag = std::array<uint8_t, 16>;
 

@@ -20,6 +20,7 @@
 
 #include "dagda/contract/claim_store.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/sealed_journal.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
@@ -30,7 +31,7 @@ namespace dagda::ledger {
 /// A CONTROL object's owed copies (the maintainer's decision, 2026-12-06, Ilmarinen's check 7):
 /// an offer that reached fewer than every node known, or a claim that reached fewer than its
 /// scope sought. Its key is the id, the kind and the dot; an offer has no dot.
-struct ControlDebt {
+struct DAGDA_EXPORT ControlDebt {
   /// What is owed.
   enum class Kind : uint8_t {
     /// The object, to every node known that does not hold it.
@@ -73,7 +74,7 @@ struct ControlDebt {
 ///
 /// Thread-safe. owe(), paid(), owe_control() and paid_control() wait on the state device when
 /// they change something; the reads wait on nothing.
-class OwedCopies {
+class DAGDA_EXPORT OwedCopies {
  public:
   /// The journal's associated data: what it is, and its version.
   static constexpr std::array<uint8_t, 8> aad{'o', 'w', 'e', 'd', 'c', 'p', 'y', '1'};
@@ -81,8 +82,8 @@ class OwedCopies {
   /// Opens the record at `path`, replaying it; creates nothing until the first debt. Throws
   /// std::invalid_argument without a key, and std::runtime_error for a file that cannot be read
   /// or holds a frame this reader refuses.
-  /// `read` is how the journal is read.
-  OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
+  /// `files` makes its compaction durable, and its owner keeps it alive; `read` is how the journal is read.
+  OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files,
              JournalRead read = read_journal_file);
   /// Not copyable.
   OwedCopies(const OwedCopies&) = delete;
@@ -136,6 +137,7 @@ class OwedCopies {
   const std::filesystem::path _path;
   const std::shared_ptr<const domain::StorageKey> _key;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   const JournalRead _read;
   mutable dannan::contract::Mutex _mutex;
   std::unique_ptr<SealedJournal> _journal DANNAN_GUARDED_BY(_mutex);

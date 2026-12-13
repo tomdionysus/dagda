@@ -71,7 +71,9 @@ std::vector<std::string> violations(const std::string& source) {
       const bool standard = match[1] == "<" && !std::regex_search(path, owner_path);
       if (!ours && !standard) out.push_back(std::to_string(line) + ": includes " + path);
     }
-    const auto code = code_of(text);
+    // Dannan's storage port is the stack's, not an owner's (Dannan 0.15): named by its namespace.
+    static const std::regex dannan_port(R"(\b(dannan::)?storage::FileSystem\b)");
+    const auto code = std::regex_replace(code_of(text), dannan_port, "");
     if (std::regex_search(code, match, owner_type)) out.push_back(std::to_string(line) + ": names " + match[1].str());
     from = end + 1;
   }
@@ -99,6 +101,8 @@ TEST(ContractIncludeDirection, TheScannerFindsWhatItLooksFor) {
   // and the words in comments and strings.
   EXPECT_TRUE(violations("#include <filesystem>\n#include \"dagda/ledger/object_trie.h\"\n#include \"dannan/net/codec.h\"\n").empty());
   EXPECT_TRUE(violations("std::filesystem::path p;  // the catalogue's\nconst char* s = \"catalogue inventory incomplete\";\n").empty());
+  EXPECT_TRUE(violations("void f(dannan::storage::FileSystem& files);\nstorage::FileSystem& _files;\n").empty());
+  EXPECT_EQ(violations("void f(storage::FileSystem&, FileSystem&);\n").size(), 1u);
 }
 
 TEST(ContractIncludeDirection, TheLedgerAndTheContractKnowNoOwnersTypes) {

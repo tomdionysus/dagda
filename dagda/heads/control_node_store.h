@@ -12,6 +12,7 @@
 #include <span>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/tree.h"
 #include "dagda/store/control_objects.h"
 #include "dagda/store/local_store.h"
@@ -25,7 +26,7 @@ namespace dagda::heads {
 // a tree (node-store agnostic, so it can be built offline) meets the store.
 //
 // Single owner: one read, commit or replay at a time.
-class ControlTreeNodeStore final : public TreeNodeStore {
+class DAGDA_EXPORT ControlTreeNodeStore final : public TreeNodeStore {
  public:
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::single_owner;
   static constexpr dannan::sched::Waits put_waits = dannan::sched::local_waits;
@@ -72,7 +73,7 @@ class ControlTreeNodeStore final : public TreeNodeStore {
 // The tree over one node's control store alone, for offline tools (a migration
 // runs with the cluster stopped): nothing goes to or comes from peers. Single
 // owner. Waits on the state device.
-class LocalTreeNodeStore final : public TreeNodeStore {
+class DAGDA_EXPORT LocalTreeNodeStore final : public TreeNodeStore {
  public:
   explicit LocalTreeNodeStore(store::LocalStore& control) : _control(control) {}
 

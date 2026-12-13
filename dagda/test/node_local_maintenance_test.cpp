@@ -116,7 +116,8 @@ TEST(NodeLocalMaintenance, TheStageHookHearsEveryLocalStageInMachasNames) {
     std::set<std::string> stages;
   };
   auto heard = std::make_shared<Heard>();
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   auto options = fast_link();
   options.wall = &wall;
   options.maintenance.stage = [heard](std::string_view stage) {
@@ -195,7 +196,8 @@ TEST(NodeLocalMaintenance, DeadPackBytesAreReclaimed) {
 // The scrub waits for its campaign; once due it finds what rotted and sets the
 // next date, which a restart keeps.
 TEST(NodeLocalMaintenance, TheScrubRunsWhenDueAndItsDateSurvivesARestart) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   auto options = fast_link();
   options.wall = &wall;
   Cluster cluster;
@@ -241,7 +243,8 @@ TEST(NodeLocalMaintenance, TheScrubRunsWhenDueAndItsDateSurvivesARestart) {
 
 // A date Macha's maintenance left is kept across the move.
 TEST(NodeLocalMaintenance, AScheduleMachaLeftIsHonoured) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   auto options = fast_link();
   options.wall = &wall;
   Cluster cluster;
@@ -256,7 +259,8 @@ TEST(NodeLocalMaintenance, AScheduleMachaLeftIsHonoured) {
 // A corrupt date far in the future does not stop the scrub: it is read as due
 // within one interval at most (the audit, D10).
 TEST(NodeLocalMaintenance, AFarFutureScheduleIsCappedAtOneInterval) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   auto options = fast_link();
   options.wall = &wall;
   Cluster cluster;
@@ -292,7 +296,8 @@ TEST(NodeLocalMaintenance, TheVerifyFindsWhatWentAndThenRests) {
 // Loader work holds every gated stage, whatever the credit and the schedule;
 // when it stops they run. The same goes for foreground work.
 TEST(NodeLocalMaintenance, BusyHoldsTheGatedStages) {
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
   auto options = fast_link();
   options.wall = &wall;
   options.repair.foreground_quiet = 300ms;
@@ -367,7 +372,7 @@ TEST(NodeReconfigure, BackendsAndCacheFollowALiveReload) {
   // Another process holds it: refused, nothing changed.
   {
     std::filesystem::create_directories(second);
-    store::StorageLock held(second);
+    store::StorageLock held(second, cluster.ports().files());
     auto wider = backends;
     wider.push_back({second, 64ULL * 1024 * 1024, 0});
     EXPECT_THROW(node.dagda_node().reconfigure({wider, {}}), NodeRefused);
@@ -383,7 +388,7 @@ TEST(NodeReconfigure, BackendsAndCacheFollowALiveReload) {
   node.dagda_node().reconfigure({wider, cache});
   EXPECT_EQ(node.data().online_backends(), 2u);
   EXPECT_TRUE(node.cache().enabled());
-  EXPECT_THROW(store::StorageLock taken(second), std::exception);
+  EXPECT_THROW(store::StorageLock taken(second, cluster.ports().files()), std::exception);
   EXPECT_EQ(node.dagda_node().options().pool.backends.size(), 2u);
   uint64_t moved = 0;
   for (int pass = 0; pass < 32; ++pass) moved += node.run_maintenance_once().local.rebalance.objects;
@@ -394,7 +399,7 @@ TEST(NodeReconfigure, BackendsAndCacheFollowALiveReload) {
   node.dagda_node().reconfigure({backends, {}});
   EXPECT_EQ(node.data().online_backends(), 1u);
   EXPECT_FALSE(node.cache().enabled());
-  EXPECT_NO_THROW(store::StorageLock free_again(second));
+  EXPECT_NO_THROW(store::StorageLock free_again(second, cluster.ports().files()));
 }
 
 // A reload naming one disk twice is refused before anything changes: no new root is
@@ -414,7 +419,7 @@ TEST(NodeReconfigure, AReloadRefusedForADuplicateBackendChangesNothing) {
   EXPECT_EQ(node.data().online_backends(), 1u);
   EXPECT_EQ(node.dagda_node().options().pool.backends.size(), backends.size());
   // Not locked by the refused reload: another may take it.
-  EXPECT_NO_THROW(store::StorageLock free(second));
+  EXPECT_NO_THROW(store::StorageLock free(second, cluster.ports().files()));
 }
 
 // Macha's reload touches only the pool's locks (local_state.cpp:189-193 at f0597a4):

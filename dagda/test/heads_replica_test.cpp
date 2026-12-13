@@ -31,6 +31,7 @@
 #include "dagda/heads/replica.h"
 #include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/heads.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/identity/durable_file.h"
 
 namespace dagda::heads {
@@ -843,7 +844,8 @@ TEST(HeadsReplica, WhereHistoryIsCutAboveTheEarlierHeadTheClocksDecide) {
 // Dagda has for it, so the case runs on every platform and not only Linux.
 class WriteHold {
  public:
-  explicit WriteHold(std::filesystem::path path) : _path(std::move(path)) {}
+  // `files` is what the held write is made through; it outlives this.
+  WriteHold(std::filesystem::path path, dannan::storage::FileSystem& files) : _path(std::move(path)), _files(files) {}
 
   std::function<void(const std::filesystem::path&, std::string_view)> writer() {
     return [this](const std::filesystem::path& path, std::string_view contents) {
@@ -855,7 +857,7 @@ class WriteHold {
           _changed.wait(lock, [&] { return !_armed; });
         }
       }
-      dannan::identity::durable_replace_file(path, contents);
+      dannan::identity::durable_replace_file(path, contents, _files);
     };
   }
   void arm() {
@@ -876,6 +878,7 @@ class WriteHold {
 
  private:
   const std::filesystem::path _path;
+  dannan::storage::FileSystem& _files;
   std::mutex _mutex;
   std::condition_variable _changed;
   bool _armed = false;
@@ -884,11 +887,12 @@ class WriteHold {
 
 // test_a_checkpoint_write_holds_no_reader_of_the_replica (SM:1812).
 TEST(HeadsReplica, ACheckpointWriteHoldsNoReader) {
+  test::TestPorts ports;
   ReplicaBed bed;
   const auto genesis = bed.genesis();
   const auto mine = record_with_clock(genesis.generation + 1, genesis.hash, {{author(1), 1}}, {"mine"});
   const auto theirs = record_with_clock(genesis.generation + 3, genesis.hash, {{author(2), 1}}, {"theirs"});
-  WriteHold hold(bed.path() / "checkpoint.meta");
+  WriteHold hold(bed.path() / "checkpoint.meta", ports.files());
   {
     auto options = bed.options();
     options.replace_file = hold.writer();
@@ -921,8 +925,9 @@ TEST(HeadsReplica, ACheckpointWriteHoldsNoReader) {
 // test_a_journal_compaction_holds_no_reader_of_the_replica (SM:1872). It fills the
 // journal by hand, as Macha's does: nothing writes one.
 TEST(HeadsReplica, AJournalCompactionHoldsNoReader) {
+  test::TestPorts ports;
   ReplicaBed bed;
-  WriteHold hold(bed.path() / "checkpoint.meta");
+  WriteHold hold(bed.path() / "checkpoint.meta", ports.files());
   Record last;
   {
     auto opened = bed.open();
@@ -2200,6 +2205,7 @@ TEST(HeadsReplica, ThePreferredHeadIsTheHighestGenerationThenTheHigherHash) {
 // C20, the first half: an ancestor of the held set changes nothing, by history or by
 // clock; no checkpoint is written for it. Live and after reopen.
 TEST(HeadsReplica, AnAncestorChangesNothing) {
+  test::TestPorts ports;
   ReplicaBed bed;
   const auto a = author(1);
   (void)bed.genesis();
@@ -2218,7 +2224,7 @@ TEST(HeadsReplica, AnAncestorChangesNothing) {
   const auto checkpoint_path = bed.path() / "checkpoint.meta";
   options.replace_file = [&](const std::filesystem::path& path, std::string_view contents) {
     if (path == checkpoint_path) checkpoint_writes.fetch_add(1);
-    dannan::identity::durable_replace_file(path, contents);
+    dannan::identity::durable_replace_file(path, contents, ports.files());
   };
   {
     Replica replica(options);

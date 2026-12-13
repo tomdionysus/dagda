@@ -28,6 +28,7 @@
 #include "dagda/contract/object_store.h"
 #include "dagda/domain/domain.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/held_ledger.h"
 #include "dagda/store/durability_domain.h"
 #include "dagda/store/local_store_files.h"
@@ -49,7 +50,7 @@ namespace dagda::store {
 // A record that was read in full and does not open (Macha 0.93.4): the bytes on
 // the disk are not this object. Any other exception from a read says the read did
 // not finish, and nothing about the object.
-class ObjectCorrupt final : public std::runtime_error {
+class DAGDA_EXPORT ObjectCorrupt final : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -59,10 +60,10 @@ inline constexpr std::string_view storage_lock_name = ".macha.lock";
 /// An exclusive lock on a store's root (`.macha.lock`): Dannan's state lock
 /// under the store's name, so two processes, or two nodes in one, never open
 /// one store. Throws std::runtime_error if it is held.
-class StorageLock final : public dannan::identity::StateLock {
+class DAGDA_EXPORT StorageLock final : public dannan::identity::StateLock {
  public:
-  /// Takes the lock on `root`. Throws std::runtime_error if it is held.
-  explicit StorageLock(const std::filesystem::path& root) : StateLock(root, storage_lock_name) {}
+  /// Takes the lock on `root`, through `files`. Throws std::runtime_error if it is held.
+  StorageLock(const std::filesystem::path& root, dannan::storage::FileSystem& files) : StateLock(root, storage_lock_name, files) {}
 };
 
 enum class LocalStoreMode : uint8_t {
@@ -74,7 +75,7 @@ enum class LocalStoreMode : uint8_t {
 
 /// What a local store is configured with: plain values a host's own config
 /// reader fills (Macha's YAML keeps reading them), with Macha's defaults.
-struct LocalStoreOptions {
+struct DAGDA_EXPORT LocalStoreOptions {
   /// Bytes the store may hold; non-zero.
   uint64_t limit = 0;
   /// Free space kept on the filesystem; a put that would cross it is refused.
@@ -125,7 +126,7 @@ struct LocalStoreOptions {
 // Refuses packing options that do not hold together (requirement S3) or that
 // would write a record the pack format cannot read back: a threshold past the
 // pack payload limit (local_format.h). Throws std::invalid_argument naming it.
-void check_pack_options(size_t pack_threshold, size_t pack_target_size);
+DAGDA_EXPORT void check_pack_options(size_t pack_threshold, size_t pack_target_size);
 
 // The node's one ledger cache, divided among the ledgers as Macha divides
 // storage.ledger_cache (cluster/local_state.cpp:29-50): three eighths to the
@@ -152,7 +153,7 @@ constexpr uint64_t ledger_cache_share(uint64_t total, LedgerShare share) noexcep
 }
 
 /// A local store's counters, as LocalStore::diagnostics() reads them.
-struct LocalStoreDiagnostics {
+struct DAGDA_EXPORT LocalStoreDiagnostics {
   /// Puts of a loose object already held whose file still had the stamp it was
   /// last checked with, so it was reaffirmed without a read.
   uint64_t loose_reaffirmation_fast_paths = 0;
@@ -192,7 +193,7 @@ struct LocalStoreDiagnostics {
 /// Lock order: an object's lock, then the pack stream's, then the index
 /// mutex. The index mutex is memory work only: every device operation runs
 /// with it released. Thread-safe unless an operation says otherwise.
-class LocalStore final : public contract::ObjectStore {
+class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
  public:
   /// What the store runs on, each one per node and injected.
   struct Services {
@@ -206,10 +207,15 @@ class LocalStore final : public contract::ObjectStore {
     /// The store's scoped logger.
     dannan::status::ScopedLogger logger;
     /// The default domain's batch window.
-    const dannan::contract::TimeSource& time = dannan::contract::steady_time_source();
+    const dannan::contract::TimeSource& time;
     /// Dates recorded on disk: a pack record's touched_ms, a loose object's
     /// modification time; and the ages compared against them.
-    const dannan::contract::WallClock& wall = dannan::contract::system_wall_clock();
+    const dannan::contract::WallClock& wall;
+    /// Dannan's file system: the store's directories are synced through it.
+    dannan::storage::FileSystem& file_system;
+    /// The store's pack and object files are read and written through it
+    /// (PosixLocalStoreFiles in a running node, made by the composition root).
+    LocalStoreFiles& store_files;
     /// The node's transfer pool (Context::buffers): a put of bytes the store
     /// may not seal in place seals into one of its buffers and gives it back once
     /// written. None, and it allocates.
@@ -244,8 +250,7 @@ class LocalStore final : public contract::ObjectStore {
   /// Replays the packs, then starts the scan and the presence walk as the
   /// accounting and the ledger need them. Waits on the device.
   LocalStore(std::filesystem::path root, LocalStoreOptions options, std::shared_ptr<const domain::StorageKey> key, Services services,
-             LocalStoreMode mode = LocalStoreMode::authoritative, std::shared_ptr<DurabilityDomain> durability_domain = {},
-             LocalStoreFiles& files = posix_local_store_files());
+             LocalStoreMode mode = LocalStoreMode::authoritative, std::shared_ptr<DurabilityDomain> durability_domain = {});
   // Stops the walks, makes the last mutation durable and writes a clean
   // checkpoint.
   ~LocalStore();
@@ -538,6 +543,7 @@ class LocalStore final : public contract::ObjectStore {
   const std::shared_ptr<dannan::sched::BufferPool> _buffers;
   // Object and pack file I/O; called only with _mutex released.
   LocalStoreFiles& _files;
+  dannan::storage::FileSystem& _file_system;
   const std::function<void(const ObjectId&)> _after_pack_append;
   const std::function<void()> _health_changed;
   ObjectLocks _object_locks;

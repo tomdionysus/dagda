@@ -364,8 +364,10 @@ std::string flag(std::string_view name, bool value) { return std::string(name) +
 // The traced node's bed: the node's own collector, repair and survey on stepped
 // time, as Macha's pass runs on its manual clock while reachability is on real time.
 struct Traced {
+  // Read once, for the wall's real start date.
+  test::TestPorts ports;
   dannan::test::SteppedTime time;
-  dannan::test::SteppedWall wall{dannan::contract::system_wall_clock().unix_ms()};
+  dannan::test::SteppedWall wall{ports.wall().unix_ms()};
   TraceLog log;
   // What a test hangs on a trace line: a stop, or a failure.
   std::function<void(std::string_view kind)> on_trace;

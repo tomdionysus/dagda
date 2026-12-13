@@ -28,6 +28,7 @@
 
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 #include "dannan/net/codec.h"
@@ -47,12 +48,21 @@ ObjectId id(uint8_t n) {
 dannan::status::ScopedLogger quiet() { return test::quiet_logger(); }
 std::shared_ptr<const domain::StorageKey> key() { return test::key_of(0x4e); }
 
+// Each test's root: the file system the sightings are saved through.
+class LedgerUnreferencedSince : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+
+ private:
+  test::TestPorts _ports;
+};
+
 // Macha: test_an_object_matures_a_grace_after_its_first_sighting. The wait
 // runs from this node's first sighting, whatever the time is when it is
 // asked again.
-TEST(LedgerUnreferencedSince, AnObjectMaturesAGraceAfterItsFirstSighting) {
+TEST_F(LedgerUnreferencedSince, AnObjectMaturesAGraceAfterItsFirstSighting) {
   dannan::test::TempDir dir;
-  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet());
+  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet(), files());
   EXPECT_FALSE(seen.matured(id(1), 1'000, 500ms));
   EXPECT_FALSE(seen.matured(id(1), 1'499, 500ms));
   EXPECT_TRUE(seen.matured(id(1), 1'500, 500ms));
@@ -65,9 +75,9 @@ TEST(LedgerUnreferencedSince, AnObjectMaturesAGraceAfterItsFirstSighting) {
 }
 
 // Macha: test_an_object_referenced_again_starts_its_wait_afresh.
-TEST(LedgerUnreferencedSince, AnObjectReferencedAgainStartsItsWaitAfresh) {
+TEST_F(LedgerUnreferencedSince, AnObjectReferencedAgainStartsItsWaitAfresh) {
   dannan::test::TempDir dir;
-  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet());
+  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet(), files());
   EXPECT_FALSE(seen.matured(id(1), 1'000, 500ms));
   seen.forget(id(1));
   EXPECT_EQ(seen.size(), 0u);
@@ -76,9 +86,9 @@ TEST(LedgerUnreferencedSince, AnObjectReferencedAgainStartsItsWaitAfresh) {
 }
 
 // Macha: test_a_clock_set_back_restarts_the_wait.
-TEST(LedgerUnreferencedSince, AClockSetBackRestartsTheWait) {
+TEST_F(LedgerUnreferencedSince, AClockSetBackRestartsTheWait) {
   dannan::test::TempDir dir;
-  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet());
+  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet(), files());
   EXPECT_FALSE(seen.matured(id(1), 10'000, 500ms));
   EXPECT_FALSE(seen.matured(id(1), 4'000, 500ms));
   EXPECT_FALSE(seen.matured(id(1), 4'499, 500ms));
@@ -86,9 +96,9 @@ TEST(LedgerUnreferencedSince, AClockSetBackRestartsTheWait) {
 }
 
 // Macha: test_a_completed_sweep_drops_sightings_of_objects_no_longer_held.
-TEST(LedgerUnreferencedSince, ACompletedSweepDropsSightingsOfObjectsNoLongerHeld) {
+TEST_F(LedgerUnreferencedSince, ACompletedSweepDropsSightingsOfObjectsNoLongerHeld) {
   dannan::test::TempDir dir;
-  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet());
+  UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet(), files());
   (void)seen.matured(id(1), 1'000, 500ms);
   (void)seen.matured(id(2), 1'000, 500ms);
   seen.pass_complete();
@@ -103,11 +113,11 @@ TEST(LedgerUnreferencedSince, ACompletedSweepDropsSightingsOfObjectsNoLongerHeld
 // Macha: test_sightings_survive_a_restart. A restart keeps the sightings, so
 // a node restarted more often than the grace still deletes; an unreadable
 // table only starts the waits again.
-TEST(LedgerUnreferencedSince, SightingsSurviveARestart) {
+TEST_F(LedgerUnreferencedSince, SightingsSurviveARestart) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "retention" / "unreferenced.bin";
   {
-    UnreferencedSince seen(path, key(), quiet());
+    UnreferencedSince seen(path, key(), quiet(), files());
     (void)seen.matured(id(1), 1'000, 500ms);
     (void)seen.matured(id(2), 1'200, 500ms);
     seen.save();
@@ -120,7 +130,7 @@ TEST(LedgerUnreferencedSince, SightingsSurviveARestart) {
     EXPECT_TRUE(std::filesystem::exists(path));
   }
   {
-    UnreferencedSince seen(path, key(), quiet());
+    UnreferencedSince seen(path, key(), quiet(), files());
     EXPECT_EQ(seen.size(), 1u);
     EXPECT_TRUE(seen.matured(id(1), 1'500, 500ms));
     // Loaded sightings count as renewed for the first sweep after it.
@@ -129,13 +139,13 @@ TEST(LedgerUnreferencedSince, SightingsSurviveARestart) {
   }
   std::ofstream(path, std::ios::binary | std::ios::trunc) << "damaged";
   auto sink = std::make_shared<test::RecordingSink>();
-  UnreferencedSince seen(path, key(), test::logger_into(sink));
+  UnreferencedSince seen(path, key(), test::logger_into(sink), files());
   EXPECT_EQ(seen.size(), 0u);
   EXPECT_TRUE(test::saw(*sink, "unreferenced-since: ignoring"));
 }
 
 // Macha: test_the_sightings_codec_round_trips_and_refuses_damage.
-TEST(LedgerUnreferencedSince, TheSightingsCodecRoundTripsAndRefusesDamage) {
+TEST_F(LedgerUnreferencedSince, TheSightingsCodecRoundTripsAndRefusesDamage) {
   const std::map<ObjectId, uint64_t> sightings{{id(1), 7}, {id(9), 1'234'567}};
   const auto bytes = encode_unreferenced_since(sightings);
   EXPECT_EQ(decode_unreferenced_since(bytes), sightings);
@@ -177,7 +187,7 @@ TEST(LedgerUnreferencedSince, TheSightingsCodecRoundTripsAndRefusesDamage) {
 // ms) in id order, big-endian), and on disk one frame under the node-local
 // key that opens to them and to nothing under another key: save() never
 // writes the table in the clear.
-TEST(LedgerUnreferencedSince, TheFileIsTheTableSealedUnderTheNodeLocalKey) {
+TEST_F(LedgerUnreferencedSince, TheFileIsTheTableSealedUnderTheNodeLocalKey) {
   const std::map<ObjectId, uint64_t> sightings{{id(9), 1'234'567}, {id(1), 7}};
   const auto expected = dannan::encoding::unhex(
                             "00000001"
@@ -192,7 +202,7 @@ TEST(LedgerUnreferencedSince, TheFileIsTheTableSealedUnderTheNodeLocalKey) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "retention" / "unreferenced-data.bin";
   {
-    UnreferencedSince seen(path, key(), quiet());
+    UnreferencedSince seen(path, key(), quiet(), files());
     (void)seen.matured(id(9), 1'234'567, 1ms);
     (void)seen.matured(id(1), 7, 1ms);
     seen.save();
@@ -205,10 +215,10 @@ TEST(LedgerUnreferencedSince, TheFileIsTheTableSealedUnderTheNodeLocalKey) {
   EXPECT_THROW((void)open_unreferenced_since(*test::key_of(0x11), written), std::runtime_error);
   // Under another key the file is ignored, which only delays deletion.
   auto sink = std::make_shared<test::RecordingSink>();
-  UnreferencedSince other(path, test::key_of(0x11), test::logger_into(sink));
+  UnreferencedSince other(path, test::key_of(0x11), test::logger_into(sink), files());
   EXPECT_EQ(other.size(), 0u);
   EXPECT_TRUE(test::saw(*sink, "unreferenced-since: ignoring"));
-  EXPECT_THROW(UnreferencedSince(path, nullptr, quiet()), std::invalid_argument);
+  EXPECT_THROW(UnreferencedSince(path, nullptr, quiet(), files()), std::invalid_argument);
 }
 
 }  // namespace

@@ -19,10 +19,12 @@
 #include <string_view>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/sealed_file.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/status/log.h"
+#include "dannan/storage/file_system.h"
 
 /// Whether a directory's files are this node's own or a copy put back.
 namespace dagda::heads {
@@ -40,7 +42,7 @@ struct FileIdentity {
 /// that cannot be asked about.
 using FileIdentityReader = std::function<std::optional<FileIdentity>(const std::filesystem::path&)>;
 /// The host's own answer, by statx (Linux) or stat (macOS). Waits on the file's disk.
-std::optional<FileIdentity> host_file_identity(const std::filesystem::path& path);
+DAGDA_EXPORT std::optional<FileIdentity> host_file_identity(const std::filesystem::path& path);
 
 /// How a restore was found.
 enum class RestoredBy : uint8_t {
@@ -71,7 +73,7 @@ struct RestoreMark {
 /// a backup older than own.meta.
 ///
 /// Thread-safe. Waits on the directory's disk under its lock, which nests inside its owner's.
-class OwnFiles {
+class DAGDA_EXPORT OwnFiles {
  public:
   /// The most marks kept; past it the oldest goes, with a warning.
   static constexpr size_t marks_limit = 64;
@@ -85,7 +87,8 @@ class OwnFiles {
     const dannan::contract::WallClock* wall = nullptr;  ///< Dates a mark and the file; none: undated, as 0.
     /// Replaces a file durably.
     std::function<void(const std::filesystem::path&, std::string_view)> replace_file;
-    dannan::status::ScopedLogger logger;  ///< Where a restore is told.
+    dannan::status::ScopedLogger logger;           ///< Where a restore is told.
+    dannan::storage::FileSystem* files = nullptr;  ///< Required: the directory is synced through it. Outlives this.
   };
 
   /// What the directory's own file said at the open.

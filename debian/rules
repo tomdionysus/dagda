@@ -7,7 +7,7 @@
 #
 # The CMake install rules say where everything goes; this splits it between the
 # library, its development files and the tools. The library's package is named
-# for its SONAME, the whole version, and debian/control names it.
+# for its SONAME, major.minor, and debian/control names it.
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 include /usr/share/dpkg/architecture.mk
@@ -36,11 +36,11 @@ ifeq ($(TESTS),ON)
 endif
 
 # A host built against this library depends on at least the release it was built
-# with (each release is its own package while the SONAME is the whole version).
-# The minimum is the release itself, not the package's full version: a build
-# from a git snapshot (0.5.0+git1.g...) would otherwise demand that snapshot, and
-# a rebuild from the tag, which sorts below it, would satisfy nothing.
-LIBRARY_VERSION := $(patsubst libdagda%,%,$(LIBRARY))
+# with: a minor's patches keep its ABI but may add to it, so the minimum is the
+# patch, CMakeLists.txt's version, not the package's full version: a build from a
+# git snapshot (0.9.0+git1.g...) would otherwise demand that snapshot, and a
+# rebuild from the tag, which sorts below it, would satisfy nothing.
+LIBRARY_VERSION := $(shell sed -nE 's/^project\(dagda VERSION ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt)
 
 override_dh_makeshlibs:
 	dh_makeshlibs -V '$(LIBRARY) (>= $(LIBRARY_VERSION))'

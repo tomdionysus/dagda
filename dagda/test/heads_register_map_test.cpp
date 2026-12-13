@@ -65,6 +65,7 @@ struct BenchNode {
 // and the reconciler call of the owner, in their order, and nothing else.
 struct Bench {
   dannan::test::SteppedWall wall;
+  dannan::test::SteppedTime time;
   MemoryTreeNodeStore own_store;
   // Its own, or another bench's: two nodes with their own clocks over one store.
   MemoryTreeNodeStore& store;
@@ -72,7 +73,8 @@ struct Bench {
   Record founded;
   State founded_state;
 
-  explicit Bench(RegisterOptions options = {}, MemoryTreeNodeStore* shared = nullptr) : store(shared ? *shared : own_store), map(std::move(options), wall) {
+  explicit Bench(RegisterOptions options = {}, MemoryTreeNodeStore* shared = nullptr)
+      : store(shared ? *shared : own_store), map(std::move(options), wall, time) {
     const auto genesis = genesis_record(map.codec()->genesis());
     founded_state = map.spec("test/registers").founding(store);
     founded = test::make_record(2, genesis.hash, map.codec()->encode_full(founded_state));
@@ -139,7 +141,7 @@ struct MapBed {
   RegisterMap map;
   std::unique_ptr<Space> space;
 
-  explicit MapBed(RegisterOptions options = {}) : map(std::move(options), bed.wall) {
+  explicit MapBed(RegisterOptions options = {}) : map(std::move(options), bed.wall, bed.bed.time) {
     bed.spec = map.spec("test/registers");
     bed.bed.codec = map.codec();
     space = bed.open();
@@ -491,10 +493,10 @@ TEST(HeadsRegisterMap, TheOptionsAreRecordedInTheHeadAndAnotherOpeningIsRefused)
   // An HLC space with no clock to stamp by: refused at open, with its reason.
   RegisterOptions hlc;
   hlc.form.stamp = StampKind::hlc;
-  EXPECT_THROW((void)RegisterMap{hlc}, RegisterRefused);
+  EXPECT_THROW((void)RegisterMap(hlc, bed.bed.wall, bed.bed.bed.time), RegisterRefused);
 
   // Other options over this head.
-  const RegisterMap other(never_reused(), bed.bed.wall);
+  const RegisterMap other(never_reused(), bed.bed.wall, bed.bed.bed.time);
   ASSERT_TRUE(other.refusal(bed.view()));
   const auto reader = bed.bed.store.factory()();
   EXPECT_THROW((void)other.get(bed.view(), "k", *reader), RegisterRefused);
@@ -745,6 +747,7 @@ struct MemoryCeiling final : dannan::contract::HlcCeiling {
 // One node's hybrid clock on a wall the case moves.
 struct NodeClock {
   dannan::test::SteppedWall wall;
+  dannan::test::SteppedTime time;
   MemoryCeiling ceiling;
   dannan::contract::HybridClock clock;
   explicit NodeClock(uint64_t start_ms) : wall(start_ms), clock(wall, ceiling, std::chrono::seconds(5)) {}
@@ -770,7 +773,7 @@ TEST(HeadsRegisterMap, ACommitStampedBeyondTheBoundIsRefusedAtAcceptance) {
   const auto stamp = RegisterMap::head_of(a.state).lamport;
   EXPECT_GE(dannan::contract::HlcStamp{stamp}.unix_ms(), start + 60'000);
 
-  const RegisterMap at_b(hlc_options(here.clock));
+  const RegisterMap at_b(hlc_options(here.clock), here.wall, here.time);
   const auto spec = at_b.spec("test/registers");
   ASSERT_TRUE(spec.admit) << "an HLC space admits a peer's head";
   const auto refused = spec.admit(a.state, author(1));
@@ -782,7 +785,7 @@ TEST(HeadsRegisterMap, ACommitStampedBeyondTheBoundIsRefusedAtAcceptance) {
   here.wall.advance(std::chrono::milliseconds(60'000));
   EXPECT_FALSE(spec.admit(a.state, author(1)));
   // A Lamport space admits everything: it has no clock to judge by.
-  EXPECT_FALSE(RegisterMap::spec("test/lamport", {}).admit);
+  EXPECT_FALSE(RegisterMap::spec("test/lamport", {}, here.wall, here.time).admit);
 }
 
 // 23. A node whose clock is out of bounds against its peers refuses a mutation with that
@@ -936,7 +939,7 @@ TEST(HeadsRegisterMap, ASpaceOpenedWithItsHeadAheadSaysSoAtOpen) {
 
   NodeClock here(start);
   auto sink = std::make_shared<dannan::test::RecordingSink>();
-  const RegisterMap reopened(logged_hlc_options(here.clock, sink), bed.bed.wall);
+  const RegisterMap reopened(logged_hlc_options(here.clock, sink), bed.bed.wall, bed.bed.bed.time);
   bed.space.reset();
   bed.bed.spec = reopened.spec("test/registers");
   bed.space = bed.bed.open();

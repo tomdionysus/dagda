@@ -13,6 +13,7 @@
 #include <functional>
 #include <utility>
 
+#include "dagda/export.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/status/log.h"
@@ -23,7 +24,7 @@ namespace dagda::store {
 // reports (DiskServiceMonitor::Sample). At namespace scope so their default
 // member initializers are complete before the monitor uses them, which GCC
 // requires.
-struct DiskServiceThresholds {
+struct DAGDA_EXPORT DiskServiceThresholds {
   // Expected cost on a healthy device: fixed overhead plus per-MiB time.
   // Deliberately generous (about 8 MB/s): the question is "far worse than it
   // should be", not "fast". Scaling by size keeps a 4 MiB write and a 4 KiB
@@ -42,7 +43,7 @@ struct DiskServiceThresholds {
   uint32_t outlier_percent = 1000;
 };
 
-struct DiskServiceSample {
+struct DAGDA_EXPORT DiskServiceSample {
   uint64_t operations = 0;
   uint64_t bytes = 0;
   // EWMA completion latency, microseconds. Reported only; not size-aware, so
@@ -79,7 +80,7 @@ struct DiskServiceSample {
 // commits), so a loader cannot delay a commit or a health answer. That is the
 // admission side's (data_work.h: the DATA credit arbiter, which this monitor
 // feeds, and the device reserve); the monitor is kept as Macha has it.
-class DiskServiceMonitor {
+class DAGDA_EXPORT DiskServiceMonitor {
  public:
   using Thresholds = DiskServiceThresholds;
   using Sample = DiskServiceSample;
@@ -139,7 +140,7 @@ class DiskServiceMonitor {
 // Times one local store operation on the injected time and reports it on
 // destruction, so early returns and exceptions are still measured. A null
 // monitor measures nothing.
-class DiskServiceTimer {
+class DAGDA_EXPORT DiskServiceTimer {
  public:
   DiskServiceTimer(DiskServiceMonitor* monitor, uint64_t bytes, const dannan::contract::TimeSource& time) noexcept
       : _monitor(monitor), _time(time), _bytes(bytes), _started(monitor ? time.now() : dannan::contract::TimePoint{}) {}

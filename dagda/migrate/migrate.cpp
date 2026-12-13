@@ -168,7 +168,7 @@ Ledger migrate_journal(const std::filesystem::path& path, std::array<uint8_t, 8>
   const auto size = std::filesystem::file_size(path, ec);
   report.bytes_read += ec ? 0 : size;
   if (options.dry_run) return Ledger::migrated;
-  const auto done = ledger::SealedJournal::rekey(path, from, to, aad, max_read_frame);
+  const auto done = ledger::SealedJournal::rekey(path, from, to, aad, max_read_frame, *options.files);
   report.ledger_tail_bytes_dropped += done.dropped_bytes;
   report.bytes_written += ec ? 0 : size - done.dropped_bytes;
   return Ledger::migrated;
@@ -187,7 +187,7 @@ Ledger migrate_trie(const std::filesystem::path& dir, std::shared_ptr<const doma
     if (entry.is_regular_file()) before += entry.file_size(ec);
   report.bytes_read += before;
   if (options.dry_run) return Ledger::migrated;
-  ledger::ObjectTrie trie(dir, std::move(from), {}, dannan::status::ScopedLogger(std::make_shared<SayingSink>(options.say), "migrate.trie"));
+  ledger::ObjectTrie trie(dir, std::move(from), {}, dannan::status::ScopedLogger(std::make_shared<SayingSink>(options.say), "migrate.trie"), *options.files);
   trie.rekey(std::move(to));
   report.bytes_written += trie.stats().node_file_bytes;
   return Ledger::migrated;
@@ -233,7 +233,7 @@ Ledger migrate_sightings(const std::filesystem::path& path, const domain::Storag
   report.bytes_read += bytes.size();
   if (options.dry_run) return Ledger::migrated;
   const auto written = options.reverse ? ledger::encode_unreferenced_since(table) : ledger::seal_unreferenced_since(to, table);
-  dannan::identity::durable_replace_file(path, std::string_view(reinterpret_cast<const char*>(written.data()), written.size()));
+  dannan::identity::durable_replace_file(path, std::string_view(reinterpret_cast<const char*>(written.data()), written.size()), *options.files);
   report.bytes_written += written.size();
   return Ledger::migrated;
 }
@@ -465,7 +465,8 @@ struct Point {
 
 class ProgressRecord {
  public:
-  ProgressRecord(const std::filesystem::path& state, bool reverse, const std::vector<std::filesystem::path>& stores) : _path(state / progress_record_name) {
+  ProgressRecord(const std::filesystem::path& state, bool reverse, const std::vector<std::filesystem::path>& stores, dannan::storage::FileSystem& files)
+      : _path(state / progress_record_name), _files(files) {
     std::ostringstream head;
     head << "dagda-migrate progress 1\n" << (reverse ? "back" : "forward") << "\n" << stores.size() << "\n";
     for (const auto& store : stores) head << store.string() << "\n";
@@ -491,7 +492,7 @@ class ProgressRecord {
   void write(const Point& point, const std::string& at = {}) const {
     std::ostringstream out;
     out << _head << point.store << " " << point.part << " " << point.index << " " << point.offset << "\n" << at << "\nend\n";
-    dannan::identity::durable_replace_file(_path, out.str());
+    dannan::identity::durable_replace_file(_path, out.str(), _files);
   }
   void remove() const {
     std::error_code ec;
@@ -500,6 +501,7 @@ class ProgressRecord {
 
  private:
   std::filesystem::path _path;
+  dannan::storage::FileSystem& _files;
   std::string _head;
 };
 
@@ -711,12 +713,12 @@ void remove_temporaries(const std::filesystem::path& state, const std::vector<st
 // metadata alone. From the first write to the last the marker says so, which
 // Macha and the store both refuse; a second run finishes from it without reading
 // the disks again.
-void migrate_heads_alone(const std::filesystem::path& state, const std::filesystem::path& layout_marker, const dannan::identity::ClusterKey& cluster,
-                         const dannan::identity::KeyCustody& custody, const MigrationOptions& options, MigrationReport& report) {
+void migrate_heads_alone(const std::filesystem::path& state, const std::filesystem::path& layout_marker, std::shared_ptr<const domain::StorageKey> domain_key,
+                         std::shared_ptr<const domain::StorageKey> node_local, const MigrationOptions& options, MigrationReport& report) {
   std::vector<std::unique_ptr<store::StorageLock>> locks;
   const auto lock = [&](const std::filesystem::path& root) {
     try {
-      locks.push_back(std::make_unique<store::StorageLock>(root));
+      locks.push_back(std::make_unique<store::StorageLock>(root, *options.files));
     } catch (const std::exception& error) {
       throw MigrationRefused(root.string() + " is in use (is the node running?): " + error.what());
     }
@@ -724,21 +726,20 @@ void migrate_heads_alone(const std::filesystem::path& state, const std::filesyst
   std::error_code ec;
   lock(state);
   if (!options.cache.empty() && std::filesystem::is_directory(options.cache, ec)) lock(options.cache);
-  const auto domain_key = domain::StorageKey::derive_v1(cluster);
-  const auto node_local = domain::StorageKey::derive_node_local(custody);
   {
     MigrationOptions quiet = options;
     quiet.dry_run = true;
     quiet.after_step = {};
     quiet.say = {};
     MigrationReport scratch;
-    migrate_heads_metadata(state, domain_key, node_local, quiet, scratch, true);
+    migrate_heads_metadata(state, *domain_key, *node_local, quiet, scratch, true);
   }
   say(options, "state " + state.string() + ": nothing refused");
   remove_temporaries(state, {}, options);
-  if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, std::string(store::state_layout_going_forward_heads) + "\n");
-  migrate_heads_metadata(state, domain_key, node_local, options, report, false);
-  if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, store::state_layout_marker(store::SealingScheme::v19(domain::domain_v1)) + "\n");
+  if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, std::string(store::state_layout_going_forward_heads) + "\n", *options.files);
+  migrate_heads_metadata(state, *domain_key, *node_local, options, report, false);
+  if (!options.dry_run)
+    dannan::identity::durable_replace_file(layout_marker, store::state_layout_marker(store::SealingScheme::v19(domain::domain_v1)) + "\n", *options.files);
   ++report.markers_rewritten;
   say(options, "marker " + layout_marker.string());
   step(options, report);
@@ -1065,7 +1066,9 @@ std::string MigrationReport::summary() const {
 }
 
 MigrationReport migrate_state(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                              const dannan::identity::ClusterKey& cluster, const dannan::identity::KeyCustody& custody, const MigrationOptions& options) {
+                              std::shared_ptr<const domain::StorageKey> domain_key, std::shared_ptr<const domain::StorageKey> node_local,
+                              const MigrationOptions& options) {
+  if (!options.files) throw std::invalid_argument("migrate_state needs MigrationOptions::files");
   MigrationReport report;
   report.dry_run = options.dry_run;
   const store::SealingScheme to = store::SealingScheme::v19(domain::domain_v1);
@@ -1088,7 +1091,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
     // The metadata's pass, which the later stage asks for and a stopped one
     // finishes whatever it is asked.
     if (heads_stopped || (options.heads && heads_metadata_pending(state, options.cache, options.space_name))) {
-      migrate_heads_alone(state, layout_marker, cluster, custody, options, report);
+      migrate_heads_alone(state, layout_marker, domain_key, node_local, options, report);
       say(options, report.summary());
       return report;
     }
@@ -1135,7 +1138,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   std::vector<std::unique_ptr<store::StorageLock>> locks;
   const auto lock = [&](const std::filesystem::path& root) {
     try {
-      locks.push_back(std::make_unique<store::StorageLock>(root));
+      locks.push_back(std::make_unique<store::StorageLock>(root, *options.files));
     } catch (const std::exception& error) {
       throw MigrationRefused(root.string() + " is in use (is the node running?): " + error.what());
     }
@@ -1144,9 +1147,6 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   for (const auto& backend : found) lock(backend.path);
   if (have_control) lock(control);
   if (have_cache) lock(options.cache);
-
-  const auto domain_key = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(cluster));
-  const auto node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody));
 
   // Every refusal before the first write: the node id, the key, what the
   // store would refuse to open, and every ledger.
@@ -1204,7 +1204,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   if (have_cache) stores.emplace_back("cache ", options.cache);
   std::vector<std::filesystem::path> store_paths;
   for (const auto& [_, path] : stores) store_paths.push_back(path);
-  const ProgressRecord record(state, false, store_paths);
+  const ProgressRecord record(state, false, store_paths, *options.files);
   std::optional<Point> resume;
   std::string resume_at;
   bool by_header = false;
@@ -1226,7 +1226,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   if (!by_header && layout == store::state_layout_going_forward) say(options, "no progress record of this run: every record is read whole");
   // From the first write to the last the state is part v18 and part v19. Under
   // v18's marker a Macha restarted on it would read the moved part as corrupt.
-  if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, std::string(store::state_layout_going_forward) + "\n");
+  if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, std::string(store::state_layout_going_forward) + "\n", *options.files);
 
   // Objects first: a backend, the control store and the cache are each a
   // tree of loose files and packs.
@@ -1245,7 +1245,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
 
   // Markers last: the backends', their mirrors, then the state's.
   const auto rewrite = [&](const std::filesystem::path& path, const std::string& text) {
-    if (!options.dry_run) dannan::identity::durable_replace_file(path, text);
+    if (!options.dry_run) dannan::identity::durable_replace_file(path, text, *options.files);
     ++report.markers_rewritten;
     report.bytes_written += options.dry_run ? 0 : text.size();
     say(options, "marker " + path.string());
@@ -1271,15 +1271,15 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
 }
 
 MigrationReport migrate_state_back(const std::filesystem::path& state, const std::vector<std::filesystem::path>& backends,
-                                   const dannan::identity::ClusterKey& cluster, const dannan::identity::KeyCustody& custody, const MigrationOptions& given) {
+                                   std::shared_ptr<const domain::StorageKey> domain_key, std::shared_ptr<const domain::StorageKey> node_local,
+                                   const MigrationOptions& given) {
+  if (!given.files) throw std::invalid_argument("migrate_state_back needs MigrationOptions::files");
   MigrationOptions options = given;
   options.reverse = true;
   MigrationReport report;
   report.dry_run = options.dry_run;
   report.reverse = true;
   const store::SealingScheme v19 = store::SealingScheme::v19(domain::domain_v1);
-  const auto domain_key = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(cluster));
-  const auto node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody));
 
   std::error_code ec;
   if (!std::filesystem::is_directory(state, ec)) throw MigrationRefused("state " + state.string() + " is not a directory");
@@ -1340,7 +1340,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
   std::vector<std::unique_ptr<store::StorageLock>> locks;
   const auto lock = [&](const std::filesystem::path& root) {
     try {
-      locks.push_back(std::make_unique<store::StorageLock>(root));
+      locks.push_back(std::make_unique<store::StorageLock>(root, *options.files));
     } catch (const std::exception& error) {
       throw MigrationRefused(root.string() + " is in use (is the node running?): " + error.what());
     }
@@ -1386,7 +1386,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
   if (have_cache) stores.emplace_back("cache ", options.cache);
   std::vector<std::filesystem::path> store_paths;
   for (const auto& [_, path] : stores) store_paths.push_back(path);
-  const ProgressRecord record(state, true, store_paths);
+  const ProgressRecord record(state, true, store_paths, *options.files);
   std::optional<Point> resume;
   std::string resume_at;
   bool by_header = false;
@@ -1408,7 +1408,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
   // From the first write to the last the state is part v18 and part v19. Under
   // either marker Macha or the store would open it and read the other part as
   // corrupt, and a forward run would call it done.
-  if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, std::string(store::state_layout_going_back) + "\n");
+  if (!options.dry_run) dannan::identity::durable_replace_file(layout_marker, std::string(store::state_layout_going_back) + "\n", *options.files);
   for (uint64_t i = 0; i < stores.size(); ++i) {
     say(options, stores[i].first + stores[i].second.string());
     ObjectsRun run{&record, resume, resume_at, i, false};
@@ -1421,7 +1421,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
 
   // Markers last, as going forward: a disk is v19 until everything is v18.
   const auto rewrite = [&](const std::filesystem::path& path, const std::string& text) {
-    if (!options.dry_run) dannan::identity::durable_replace_file(path, text);
+    if (!options.dry_run) dannan::identity::durable_replace_file(path, text, *options.files);
     ++report.markers_rewritten;
     report.bytes_written += options.dry_run ? 0 : text.size();
     say(options, "marker " + path.string());
@@ -1446,7 +1446,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
   } else if (!options.dry_run) {
     // v18 when the run began (a forward run's crash, or nothing to do): it says
     // so again, which is no change to report.
-    dannan::identity::durable_replace_file(layout_marker, std::string(state_layout_v18) + "\n");
+    dannan::identity::durable_replace_file(layout_marker, std::string(state_layout_v18) + "\n", *options.files);
   }
   if (!options.dry_run) record.remove();
   say(options, report.summary());

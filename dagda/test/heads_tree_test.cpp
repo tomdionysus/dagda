@@ -44,7 +44,9 @@ using test::NeutralRef;
 using test::NeutralTree;
 using test::shaped_entries;
 
-const dannan::contract::TimeSource& steady() { return dannan::contract::steady_time_source(); }
+// The trees' reads are bounded by operations here, so a frozen clock serves as their deadline's.
+const dannan::test::SteppedTime frozen;
+const dannan::contract::TimeSource& steady() { return frozen; }
 
 NeutralItem page_item(uint64_t n) {
   NeutralItem item;

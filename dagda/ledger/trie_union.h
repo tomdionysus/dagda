@@ -13,6 +13,7 @@
 #include <span>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/ledger/object_trie.h"
 #include "dagda/ledger/trie_diff.h"
 
@@ -31,7 +32,7 @@ namespace dagda::ledger {
 //
 // Immutable; thread-safe; waits on the state device (the parts' nodes) only
 // while it is made and when asked about a subtree several parts share.
-class TrieUnion {
+class DAGDA_EXPORT TrieUnion {
  public:
   explicit TrieUnion(std::vector<ObjectTrie::Snapshot> parts, const TrieUnion* hint = nullptr);
 
@@ -55,7 +56,7 @@ class TrieUnion {
 };
 
 // A union as a source.
-class UnionSource final : public TrieSource {
+class DAGDA_EXPORT UnionSource final : public TrieSource {
  public:
   explicit UnionSource(std::shared_ptr<const TrieUnion> trie) : _trie(std::move(trie)) {}
   ObjectTrie::Summary root() override { return _trie->root(); }

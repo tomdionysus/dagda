@@ -134,11 +134,12 @@ inline void check_matches(const ObjectTrie& trie, const std::map<ObjectId, Bytes
 }
 
 // Unsaved until the caller checkpoints: in-memory nodes and saved ones are
-// both read by the tests that need each.
-inline std::unique_ptr<ObjectTrie> trie_of(const std::filesystem::path& dir, const std::map<ObjectId, Bytes>& records, std::mt19937_64& random) {
+// both read by the tests that need each. Its files are written through `files`.
+inline std::unique_ptr<ObjectTrie> trie_of(dannan::storage::FileSystem& files, const std::filesystem::path& dir, const std::map<ObjectId, Bytes>& records,
+                                           std::mt19937_64& random) {
   auto options = small_options();
   options.checkpoint_bytes = 64ULL * 1024 * 1024;
-  auto trie = std::make_unique<ObjectTrie>(dir, key_of(8), options, quiet_logger());
+  auto trie = std::make_unique<ObjectTrie>(dir, key_of(8), options, quiet_logger(), files);
   std::vector<ObjectTrie::Change> changes;
   for (const auto& [id, value] : records) changes.push_back({id, value});
   std::shuffle(changes.begin(), changes.end(), random);

@@ -866,9 +866,9 @@ SpaceSpec RegisterMap::spec(std::string name) const {
   return spec;
 }
 
-SpaceSpec RegisterMap::spec(std::string name, RegisterOptions options) {
+SpaceSpec RegisterMap::spec(std::string name, RegisterOptions options, const dannan::contract::WallClock& wall, const dannan::contract::TimeSource& time) {
   // The spec's codec, merge and founding hold the tree; the map itself need not outlive it.
-  const RegisterMap map(std::move(options));
+  const RegisterMap map(std::move(options), wall, time);
   return map.spec(std::move(name));
 }
 

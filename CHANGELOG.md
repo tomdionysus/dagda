@@ -2,7 +2,51 @@
 
 ## 0.9.0 (not released)
 
-Contract version 9. It adds calls and changes none, so a host built against an earlier version is served as it was.
+Contract version 9, on Dannan 0.15.0. The contract a hosted system holds adds calls and changes none, so a host built
+against an earlier version is served as it was; the program's root changes, because `dagda::Node` takes the wrap suite
+and the storage key (below).
+
+Changed:
+
+- **The domain key wrap is post-quantum (wrap/2).** A domain key is wrapped to a member by the hybrid KEM
+  X25519MLKEM768, the shared secret through HKDF-SHA384 into an AES-256-GCM key, the record signed by the wrapper's
+  identity key. The wrap key pair is the KEM's, derived from a node-local seed. Every algorithm is a port of
+  Dannan's (`dannan/crypto/ports.h`), and the program's root picks them: **`dagda::Node` takes a
+  `domain::WrapSuite`** (KEM, KDF, AEAD, entropy, identity verifier and hash, by reference) as its second
+  constructor argument. The `dagda.wrap` advert names the key by KEM id, hash id and SHA-384 digest, and every node
+  advertises, certificate or not. wrap/1 records and adverts are refused; there is no compatibility path (the
+  maintainer's 2026-11-04 ruling).
+- **The storage key is the root's, by constructor (cluster key v2).** Dannan's cluster key is now version 2
+  (SHA-384, HKDF-SHA384); domain v1's storage key is made by the program's root from the same file loaded as version
+  1 (`dannan::identity::cluster_key_v1`), so data sealed under it still opens. **`dagda::Node` takes the
+  `std::shared_ptr<const domain::StorageKey>` as its third constructor argument**, and refuses a null one;
+  `NodeOptions::key` and `StorageKey::derive_v1` are gone. `migrate_state`, `migrate_state_back`,
+  `migrate_heads_alone` and `write_manifest` take the storage key, not a `ClusterKey`.
+- **Built on Dannan 0.15.0** (its crypto ports and custody v2). The root builds Dannan's `StandardSuite` and gives
+  it to `dannan::Node` and custody. The node-local key stays on the bridge until the v20 cut: HKDF-SHA256 from the
+  seal root (`Identity::derive_local_v1`), which the ledgers and node-local heads on disk are sealed under, and the
+  node's startup WARN names it; `dagda-migrate --to-v20` re-seals them under Dannan's HKDF-SHA384 `derive_local`,
+  so the cut runs on Dannan 0.15.x. The wrap key moves to `derive_local` now (nothing persisted is wrapped to it).
+  **`migrate_state`, `migrate_state_back` and `write_manifest` take the node-local key from the root**, not
+  custody; `StorageKey::derive_node_local(custody, kdf_v1)` makes it, through the suite's `kdf_v1`. An operator
+  runs `dannan-custody upgrade` before `dagda-migrate` on a node whose custody is still v1
+  (`DomainStorageKey.TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge`).
+- **Every clock, file system and store device is the root's (Dannan 0.15's ports).** Nothing in the library makes a
+  clock or names the POSIX file system; the program's root makes them once and hands them on, and they outlive what
+  they are handed to. **`NodeOptions::wall`, `files` and `store_files` are required** (null until set, and a node
+  given none refuses to open, naming it); so are `LocalStore::Services::store_files`, `ReplicaOptions::files`, `MigrationOptions::files` and
+  `ManifestOptions::files`.
+  `heads::RegisterMap` takes the wall clock and the steady time source it stamps by. `store::posix_local_store_files()`
+  is gone: the root holds a `store::PosixLocalStoreFiles`. A node's steady time is its Dannan context's, so a test that
+  steps a node's clock steps its network too (its dials' retries included).
+- **The ABI is kept across a minor's patches, and only the public interface is exported.** The library is built
+  with `-fvisibility=hidden -fvisibility-inlines-hidden`; the classes and free functions of the installed headers
+  carry `DAGDA_EXPORT` (`dagda/export.h`), which the installed fixtures use too. The SONAME is major.minor
+  (`libdagda.so.0.9`), the library's package `libdagda0.9`, and the CMake package accepts any patch of the minor at
+  or above the one asked for (`SameMinorVersion`); a host's package depends on at least the patch it was built
+  with. `tools/ci.sh exports` fails on any exported symbol outside `tools/exports.txt`, and `tools/ci.sh abi`
+  compares a patch with the minor's last tag by abidiff (`tools/abi-suppressions.ini`), failing on any change that
+  needs a new minor.
 
 Fixed:
 
@@ -37,6 +81,23 @@ New:
 - **Documentation: "The problem is Time"** (`docs/guide/time.md`, linked from the README and the guide's first
   page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
   roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.
+- **A peer's wrap key, fetched from the node** (`domain::WrapKeys`, `Node::wrap_keys()`). `fetch(peer, deadline,
+  executor, done)` asks the node for the key its advert names, over the session Dannan's handshake authenticated,
+  checks it against the advertised digest, and keeps it by digest; it gives the key with the certificate Dannan's
+  handshake proved for the node, or why there is none. New message types `dagda.get_wrap_key` (775) and
+  `dagda.wrap_key_reply` (776). Tests: `DomainClusterKeys.APeersWrapKeyIsFetchedFromItCheckedAndKeptByDigest`,
+  `DomainClusterKeys.AWrapKeyRequestCarryingBytesIsRefused`, `DomainWrapKeys.AWrapKeyReplyIsTheKemIdThenTheKey`; fuzz
+  target `domain_wrap_key_reply`.
+- **Layout v20's storage key label**, `domain::storage_key_label_v2` ("dagda/storage/2"): the key the v20 cut
+  re-seals the store under, `StorageKey(v2.derive(storage_key_label_v2, 32))`, pinned to Dannan's known answer
+  (`DomainStorageKey.MatchesDannansVersionTwoKnownAnswer`).
+- **A WARN at startup while the store is on the bridge key**: a v19 store is sealed under a key from the SHA-256
+  cluster master, and the node says so once per store, naming `dagda-migrate --to-v20`
+  (`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`).
+- **Layout v20's ids, computed beside v19's**: `store::object_id_v20`, `heads::space_id_v20`, `domain::domain_v2`
+  and `domain::node_local_domain_v2`, SHA-384 through the Hash port the root chose, as Dannan's
+  `identity::Digest48`; a hash of any other size is refused (`LayoutV20Ids.*`, known answers from the design). The
+  prepare phase maps v19 ids to them before the cut.
 
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 

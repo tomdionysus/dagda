@@ -25,6 +25,7 @@
 #include "dagda/ledger/sealed_journal.h"
 #include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::ledger {
@@ -41,11 +42,20 @@ store::ObjectId id(uint32_t n) {
 dannan::status::ScopedLogger quiet() { return test::quiet_logger(); }
 std::shared_ptr<const domain::StorageKey> key() { return test::key_of(0x0e); }
 
-TEST(LedgerOwedCopies, ADebtSurvivesARestartUntilItIsPaid) {
+// Each test's root: the file system the record is written through.
+class LedgerOwedCopies : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+
+ private:
+  test::TestPorts _ports;
+};
+
+TEST_F(LedgerOwedCopies, ADebtSurvivesARestartUntilItIsPaid) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     EXPECT_EQ(owed.size(), 0u);
     EXPECT_FALSE(std::filesystem::exists(path)) << "nothing is created before the first debt";
     EXPECT_TRUE(owed.owe(id(1)));
@@ -54,23 +64,23 @@ TEST(LedgerOwedCopies, ADebtSurvivesARestartUntilItIsPaid) {
     EXPECT_EQ(owed.frames(), 2u);
   }
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     EXPECT_EQ(owed.owed(), (std::vector<store::ObjectId>{id(1), id(2)}));
     EXPECT_TRUE(owed.paid(id(1)));
     EXPECT_FALSE(owed.paid(id(1))) << "paid once";
     EXPECT_FALSE(owed.paid(id(9))) << "never owed";
   }
-  OwedCopies owed(path, key(), quiet());
+  OwedCopies owed(path, key(), quiet(), files());
   EXPECT_EQ(owed.owed(), std::vector<store::ObjectId>{id(2)});
   EXPECT_TRUE(owed.contains(id(2)));
   EXPECT_FALSE(owed.contains(id(1)));
 }
 
-TEST(LedgerOwedCopies, ADebtOwedAfterTheDiskWasFullOutlivesARestart) {
+TEST_F(LedgerOwedCopies, ADebtOwedAfterTheDiskWasFullOutlivesARestart) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     EXPECT_TRUE(owed.owe(id(1)));
     {
       const test::FullAt full(path, 10);
@@ -78,15 +88,15 @@ TEST(LedgerOwedCopies, ADebtOwedAfterTheDiskWasFullOutlivesARestart) {
     }
     EXPECT_TRUE(owed.owe(id(3)));
   }
-  OwedCopies owed(path, key(), quiet());
+  OwedCopies owed(path, key(), quiet(), files());
   EXPECT_EQ(owed.owed(), (std::vector<store::ObjectId>{id(1), id(3)}));
 }
 
-TEST(LedgerOwedCopies, AJournalFullOfPaidDebtsIsCompactedAndKeepsWhatIsOwed) {
+TEST_F(LedgerOwedCopies, AJournalFullOfPaidDebtsIsCompactedAndKeepsWhatIsOwed) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     for (uint32_t n = 0; n < 2000; ++n) ASSERT_TRUE(owed.owe(id(n)));
     // Every one paid but the last three: the journal shrinks to what is held.
     for (uint32_t n = 0; n < 1997; ++n) ASSERT_TRUE(owed.paid(id(n)));
@@ -96,32 +106,32 @@ TEST(LedgerOwedCopies, AJournalFullOfPaidDebtsIsCompactedAndKeepsWhatIsOwed) {
     // Appends follow the compacted frames.
     ASSERT_TRUE(owed.owe(id(5000)));
   }
-  OwedCopies owed(path, key(), quiet());
+  OwedCopies owed(path, key(), quiet(), files());
   // In id order: 5000's first byte, 0x88, sorts before 1997's, 0xcd.
   EXPECT_EQ(owed.owed(), (std::vector<store::ObjectId>{id(5000), id(1997), id(1998), id(1999)}));
 }
 
-TEST(LedgerOwedCopies, ACompactionThatNeverRenamedIsIgnored) {
+TEST_F(LedgerOwedCopies, ACompactionThatNeverRenamedIsIgnored) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     ASSERT_TRUE(owed.owe(id(7)));
   }
   std::ofstream(path.string() + ".next") << "a crash's half-written compaction";
-  OwedCopies owed(path, key(), quiet());
+  OwedCopies owed(path, key(), quiet(), files());
   EXPECT_EQ(owed.owed(), std::vector<store::ObjectId>{id(7)});
   EXPECT_FALSE(std::filesystem::exists(path.string() + ".next"));
 }
 
-TEST(LedgerOwedCopies, AnotherKeyReadsNoDebt) {
+TEST_F(LedgerOwedCopies, AnotherKeyReadsNoDebt) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     ASSERT_TRUE(owed.owe(id(3)));
   }
-  OwedCopies other(path, test::key_of(0x0f), quiet());
+  OwedCopies other(path, test::key_of(0x0f), quiet(), files());
   EXPECT_EQ(other.size(), 0u);
 }
 
@@ -146,13 +156,13 @@ ControlDebt claim(uint32_t n, uint64_t sequence, size_t writer_bytes) {
   return out;
 }
 
-TEST(LedgerOwedCopies, AControlDebtSurvivesARestartUntilItIsPaidApartFromTheDataDebts) {
+TEST_F(LedgerOwedCopies, AControlDebtSurvivesARestartUntilItIsPaidApartFromTheDataDebts) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   // The longest writer the wire carries: an id and a prefix of 4096 bytes each.
   const auto long_claim = claim(1, 9, 1 + 4 + 4096 + 4 + 4096);
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     EXPECT_EQ(owed.owe_control({offer(1), long_claim, claim(1, 10, 3)}), 3u);
     EXPECT_EQ(owed.owe_control({offer(1)}), 0u) << "a debt already recorded is not written again";
     EXPECT_EQ(owed.control_size(), 3u);
@@ -162,7 +172,7 @@ TEST(LedgerOwedCopies, AControlDebtSurvivesARestartUntilItIsPaidApartFromTheData
     ASSERT_TRUE(owed.owe(id(1)));
   }
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     const auto held = owed.owed_control();
     ASSERT_EQ(held.size(), 3u);
     EXPECT_NE(std::find(held.begin(), held.end(), long_claim), held.end()) << "the claim's dot, sought and writer came back";
@@ -171,7 +181,7 @@ TEST(LedgerOwedCopies, AControlDebtSurvivesARestartUntilItIsPaidApartFromTheData
     EXPECT_FALSE(owed.paid_control(offer(2))) << "never owed";
     EXPECT_TRUE(owed.contains(id(1))) << "the DATA debt stands";
   }
-  OwedCopies owed(path, key(), quiet());
+  OwedCopies owed(path, key(), quiet(), files());
   EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(1), claim(1, 10, 3)}));
   ASSERT_TRUE(owed.paid_control(offer(1)));
   ASSERT_TRUE(owed.paid_control(claim(1, 10, 3)));
@@ -179,26 +189,26 @@ TEST(LedgerOwedCopies, AControlDebtSurvivesARestartUntilItIsPaidApartFromTheData
   EXPECT_TRUE(owed.contains(id(1)));
 }
 
-TEST(LedgerOwedCopies, ACompactionKeepsTheControlDebts) {
+TEST_F(LedgerOwedCopies, ACompactionKeepsTheControlDebts) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     ASSERT_EQ(owed.owe_control({offer(70000), claim(70001, 4, 40)}), 2u);
     for (uint32_t n = 0; n < 2000; ++n) ASSERT_TRUE(owed.owe(id(n)));
     for (uint32_t n = 0; n < 2000; ++n) ASSERT_TRUE(owed.paid(id(n)));
     EXPECT_LT(owed.frames(), 1100u) << "compacted";
   }
-  OwedCopies owed(path, key(), quiet());
+  OwedCopies owed(path, key(), quiet(), files());
   EXPECT_EQ(owed.size(), 0u);
   EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(70000), claim(70001, 4, 40)}));
 }
 
 // What 0.7.0 makes of a journal: its own replay, which knows the two DATA operations and refuses
 // every other frame, and the store with it. The journal under it has not changed since.
-std::vector<store::ObjectId> read_by_0_7_0(const std::filesystem::path& path) {
+std::vector<store::ObjectId> read_by_0_7_0(dannan::storage::FileSystem& files, const std::filesystem::path& path) {
   std::set<store::ObjectId> owed;
-  SealedJournal journal(path, key(), OwedCopies::aad, 256, quiet());
+  SealedJournal journal(path, key(), OwedCopies::aad, 256, quiet(), files);
   journal.replay(
       [&](std::span<const uint8_t> frame) {
         if (frame.size() != 33) throw SealedJournal::Refused("an owed-copies frame of " + std::to_string(frame.size()) + " bytes");
@@ -217,34 +227,34 @@ std::vector<store::ObjectId> read_by_0_7_0(const std::filesystem::path& path) {
 
 // The last CONTROL debt paid takes every CONTROL frame with it, so the version before them opens
 // the store again (Macha's finding, 2026-12-11).
-TEST(LedgerOwedCopies, TheLastControlDebtPaidLeavesAJournalAnOlderVersionReads) {
+TEST_F(LedgerOwedCopies, TheLastControlDebtPaidLeavesAJournalAnOlderVersionReads) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
-  OwedCopies owed(path, key(), quiet());
+  OwedCopies owed(path, key(), quiet(), files());
   ASSERT_TRUE(owed.owe(id(7)));
   ASSERT_EQ(owed.owe_control({offer(1), claim(2, 9, 40)}), 2u);
   ASSERT_TRUE(owed.paid_control(offer(1)));
-  EXPECT_THROW((void)read_by_0_7_0(path), SealedJournal::Refused) << "one is still owed";
+  EXPECT_THROW((void)read_by_0_7_0(files(), path), SealedJournal::Refused) << "one is still owed";
   ASSERT_TRUE(owed.paid_control(claim(2, 9, 40)));
-  EXPECT_EQ(read_by_0_7_0(path), std::vector<store::ObjectId>{id(7)});
+  EXPECT_EQ(read_by_0_7_0(files(), path), std::vector<store::ObjectId>{id(7)});
   ASSERT_TRUE(owed.paid(id(7)));
-  EXPECT_TRUE(read_by_0_7_0(path).empty());
+  EXPECT_TRUE(read_by_0_7_0(files(), path).empty());
   // And with nothing else held.
   ASSERT_EQ(owed.owe_control({offer(3)}), 1u);
   ASSERT_TRUE(owed.paid_control(offer(3)));
-  EXPECT_TRUE(read_by_0_7_0(path).empty());
+  EXPECT_TRUE(read_by_0_7_0(files(), path).empty());
   EXPECT_EQ(owed.frames(), 0u);
 }
 
 // Versions 0.8.0 to 0.8.4 left the frames of paid CONTROL debts. The next open takes them out. With
 // many DATA debts held this version leaves them too until then, so that a payment never rewrites a
 // long journal: that is how the case makes one.
-TEST(LedgerOwedCopies, AnOpenTakesOutThePaidControlFramesAnEarlierRunLeft) {
+TEST_F(LedgerOwedCopies, AnOpenTakesOutThePaidControlFramesAnEarlierRunLeft) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   std::vector<store::ObjectId> held;
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     for (uint32_t n = 0; n < 1100; ++n) {
       ASSERT_TRUE(owed.owe(id(n)));
       held.push_back(id(n));
@@ -253,24 +263,24 @@ TEST(LedgerOwedCopies, AnOpenTakesOutThePaidControlFramesAnEarlierRunLeft) {
     ASSERT_TRUE(owed.paid_control(offer(1)));
     EXPECT_EQ(owed.frames(), 1102u);
   }
-  EXPECT_THROW((void)read_by_0_7_0(path), SealedJournal::Refused);
+  EXPECT_THROW((void)read_by_0_7_0(files(), path), SealedJournal::Refused);
   std::sort(held.begin(), held.end());
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     EXPECT_EQ(owed.frames(), 1100u);
     EXPECT_EQ(owed.owed(), held);
   }
-  EXPECT_EQ(read_by_0_7_0(path), held);
+  EXPECT_EQ(read_by_0_7_0(files(), path), held);
 }
 
 // Debts that come and go one at a time leave nothing held when the journal is due its compaction:
 // it stays small on the disk, nothing warns, and an older version reads it.
-TEST(LedgerOwedCopies, AJournalWithNothingOwedDoesNotGrow) {
+TEST_F(LedgerOwedCopies, AJournalWithNothingOwedDoesNotGrow) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   const auto sink = std::make_shared<test::RecordingSink>();
   {
-    OwedCopies owed(path, key(), test::logger_into(sink));
+    OwedCopies owed(path, key(), test::logger_into(sink), files());
     uintmax_t largest = 0;
     for (uint32_t n = 0; n < 3000; ++n) {
       ASSERT_TRUE(owed.owe(id(n)));
@@ -281,25 +291,25 @@ TEST(LedgerOwedCopies, AJournalWithNothingOwedDoesNotGrow) {
       ASSERT_TRUE(owed.paid(id(n)));
       ASSERT_LE(owed.frames(), 1026u) << "after " << n;
     }
-    EXPECT_TRUE(read_by_0_7_0(path).empty());
+    EXPECT_TRUE(read_by_0_7_0(files(), path).empty());
     ASSERT_TRUE(owed.owe(id(5000)));
   }
   EXPECT_FALSE(test::saw(*sink, "compaction failed"));
-  EXPECT_EQ(read_by_0_7_0(path), std::vector<store::ObjectId>{id(5000)});
-  OwedCopies owed(path, key(), quiet());
+  EXPECT_EQ(read_by_0_7_0(files(), path), std::vector<store::ObjectId>{id(5000)});
+  OwedCopies owed(path, key(), quiet(), files());
   EXPECT_EQ(owed.owed(), std::vector<store::ObjectId>{id(5000)});
 }
 
-TEST(LedgerOwedCopies, RefusesToRunWithoutAKey) { EXPECT_THROW(OwedCopies(std::filesystem::path("x"), nullptr, quiet()), std::invalid_argument); }
+TEST_F(LedgerOwedCopies, RefusesToRunWithoutAKey) { EXPECT_THROW(OwedCopies(std::filesystem::path("x"), nullptr, quiet(), files()), std::invalid_argument); }
 
 // Debts recorded together are owed together: where the disk has room for the first alone, none is, here or after a
 // restart, and the same call goes through once there is room.
-TEST(LedgerOwedCopies, DebtsTheDiskCutShortAreNoneOfThemOwed) {
+TEST_F(LedgerOwedCopies, DebtsTheDiskCutShortAreNoneOfThemOwed) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";
   const std::vector<ControlDebt> debts{offer(1), offer(2)};
   {
-    OwedCopies owed(path, key(), quiet());
+    OwedCopies owed(path, key(), quiet(), files());
     ASSERT_EQ(owed.owe_control({offer(9)}), 1u);
     const auto one = std::filesystem::file_size(path);
     {
@@ -308,10 +318,10 @@ TEST(LedgerOwedCopies, DebtsTheDiskCutShortAreNoneOfThemOwed) {
     }
     EXPECT_EQ(owed.control_size(), 1u);
     EXPECT_EQ(owed.frames(), 1u);
-    EXPECT_EQ(OwedCopies(path, key(), quiet()).control_size(), 1u);
+    EXPECT_EQ(OwedCopies(path, key(), quiet(), files()).control_size(), 1u);
     EXPECT_EQ(owed.owe_control(debts), 2u);
   }
-  EXPECT_EQ(OwedCopies(path, key(), quiet()).control_size(), 3u);
+  EXPECT_EQ(OwedCopies(path, key(), quiet(), files()).control_size(), 3u);
 }
 
 }  // namespace

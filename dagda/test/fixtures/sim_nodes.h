@@ -18,12 +18,17 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "dagda/node.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
+#include "dannan/crypto/openssl/standard.h"
+#include "dannan/crypto/suite.h"
 #include "dannan/identity/argon2.h"
 #include "dannan/identity/certificate.h"
 #include "dannan/identity/key_custody.h"
@@ -83,10 +88,12 @@ bool run_paced(dannan::test::sim::World& world, Done&& done, std::chrono::millis
 /// Dagda moves to a Dannan whose simulated transport keeps the watch itself (asked for in 0.15.0).
 class WorldBoundTransport final : public dannan::net::Transport, public std::enable_shared_from_this<WorldBoundTransport> {
  public:
-  /// `inner` is the world's transport for the node; `world` the world; `world_thread` the thread
-  /// that steps it. Made by std::make_shared.
-  WorldBoundTransport(std::shared_ptr<dannan::net::Transport> inner, dannan::test::sim::World& world, std::thread::id world_thread)
-      : _inner(std::move(inner)), _world(world), _io(world.io), _world_thread(world_thread) {}
+  /// `inner` is the world's transport for the node; `world` the world; `time` the world's time, the
+  /// clock a posted call's fresh handle reads its idleness on; `world_thread` the thread that steps
+  /// it. Made by std::make_shared.
+  WorldBoundTransport(std::shared_ptr<dannan::net::Transport> inner, dannan::test::sim::World& world, const dannan::contract::TimeSource* time,
+                      std::thread::id world_thread)
+      : _inner(std::move(inner)), _world(world), _time(time), _io(world.io), _world_thread(world_thread) {}
 
   /// Straight through.
   void listen() override { _inner->listen(); }
@@ -112,7 +119,7 @@ class WorldBoundTransport final : public dannan::net::Transport, public std::ena
     }
     boost::asio::post(_io, [self = shared_from_this(), peer, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
                             watch]() mutable { (void)self->call(peer, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
-    return std::make_shared<dannan::net::CallHandle>();
+    return std::make_shared<dannan::net::CallHandle>(_time);
   }
   /// The call to an endpoint, as the other.
   std::shared_ptr<dannan::net::CallHandle> call(const dannan::net::Endpoint& endpoint, dannan::net::MessageType type, dannan::net::Bytes payload,
@@ -125,7 +132,7 @@ class WorldBoundTransport final : public dannan::net::Transport, public std::ena
     boost::asio::post(_io,
                       [self = shared_from_this(), endpoint, type, payload = std::move(payload), frame, executor = std::move(executor), done = std::move(done),
                        watch]() mutable { (void)self->call(endpoint, type, std::move(payload), frame, std::move(executor), std::move(done), watch); });
-    return std::make_shared<dannan::net::CallHandle>();
+    return std::make_shared<dannan::net::CallHandle>(_time);
   }
   /// The send: at once on the world's thread; posted from any other, answering true.
   bool send(const dannan::identity::NodeId& peer, dannan::net::Lane lane, const dannan::net::Message& message, dannan::sched::FrameType frame,
@@ -214,6 +221,7 @@ class WorldBoundTransport final : public dannan::net::Transport, public std::ena
   const std::shared_ptr<dannan::net::Transport> _inner;
   std::atomic<bool> _calling{true};
   dannan::test::sim::World& _world;
+  const dannan::contract::TimeSource* const _time;
   boost::asio::io_context& _io;
   const std::thread::id _world_thread;
 };
@@ -344,11 +352,25 @@ class SimStore {
   struct Shared {
     Shared(dannan::test::sim::SimNodes& sim, Options given) : nodes(sim), options(std::move(given)) {}
 
-    // An authority valid from before the world's first wall time (NodeClock's epoch, less any
+    // The cluster's authority as dannan-ca keeps it: a key from the Suite's Signer, certificates
+    // through the Suite's Certificates, so a node key made under that Suite (ML-DSA-65) is one it
+    // can certify. Valid from before the world's first wall time (NodeClock's epoch, less any
     // skew a test gives), so its certificates are already valid in simulated time.
-    static dannan::identity::CertificateAuthority authority() {
-      return dannan::identity::CertificateAuthority::create("dagda sim cluster", 1'790'000'000'000ull - 3'600'000ull);
-    }
+    struct Authority {
+      explicit Authority(const dannan::crypto::Suite& of)
+          : suite(of),
+            key(of.identity.generate()),
+            cert(of.certificates.make_ca(of.identity, key, "dagda sim cluster", {1'790'000'000'000ull - 3'600'000ull, dannan::identity::default_ca_validity})) {
+      }
+      const dannan::identity::Certificate& certificate() const { return cert; }
+      dannan::identity::Certificate issue(const dannan::identity::NodeId& node, std::span<const uint8_t> public_key, uint64_t serial,
+                                          uint64_t now_unix_ms) const {
+        return suite.certificates.issue_node(suite.identity, key, cert, node, public_key, serial, {now_unix_ms, dannan::identity::default_node_validity});
+      }
+      const dannan::crypto::Suite& suite;
+      dannan::crypto::Secret key;
+      dannan::identity::Certificate cert;
+    };
     // A passphrase with light costs, as the in-process cluster's.
     static dannan::identity::KeySource custody_source() {
       return dannan::identity::KeySource::typed_passphrase(
@@ -368,11 +390,13 @@ class SimStore {
       if (!std::filesystem::exists(config.state_path / "node-id"))
         std::ofstream(config.state_path / "node-id") << dannan::identity::to_string(nodes.id(i)) << "\n";
       const auto source = custody_source();
-      if (!dannan::identity::KeyCustody::exists(config.state_path)) (void)dannan::identity::KeyCustody::create(config.state_path, source);
-      const auto public_key = dannan::identity::KeyCustody::open(config.state_path, source).node_key().public_key();
+      auto& files = ports.files();
+      if (!dannan::identity::KeyCustody::exists(files, config.state_path))
+        (void)dannan::identity::KeyCustody::create(files, config.state_path, source, identities.suite());
+      const auto public_key = dannan::identity::KeyCustody::open(files, config.state_path, source, identities.suite()).public_key();
       config.custody = source;
       config.ca_certificate = ca.certificate();
-      config.certificate = ca.issue(nodes.id(i), public_key, ++serial, config.wall->unix_ms() - 1000);
+      config.certificate = ca.issue(nodes.id(i), public_key, ++serial, nodes.clock(i).unix_ms() - 1000);
       config.use_cluster_key = true;
       bind_to_world(config);
     }
@@ -389,21 +413,25 @@ class SimStore {
           if (std::this_thread::get_id() == thread) return schedule(after, std::move(task));
           boost::asio::post(io, [schedule, after, task = std::move(task)]() mutable { schedule(after, std::move(task)); });
         };
+      const auto* time = nodes.network().time();
       if (auto transport = config.transport)
-        config.transport = [&world, thread, transport](dannan::net::TransportHooks hooks) -> std::shared_ptr<dannan::net::Transport> {
+        config.transport = [&world, time, thread, transport](dannan::net::TransportHooks hooks) -> std::shared_ptr<dannan::net::Transport> {
           hooks.serve = answered_on_world(std::move(hooks.serve), world.io, thread);
-          return std::make_shared<WorldBoundTransport>(transport(std::move(hooks)), world, thread);
+          return std::make_shared<WorldBoundTransport>(transport(std::move(hooks)), world, time, thread);
         };
     }
 
     NodeOptions node_options(size_t i) {
       NodeOptions out;
       out.state = paths.at(i) / "dagda";
-      out.key = known_answer_key();
       if (options.keeps_backend) out.pool.backends.push_back({out.state.parent_path() / "data", options.limit, 0});
       out.heads = true;
       out.maintenance.automatic = options.maintenance;
       out.exchange.dead_after = std::chrono::milliseconds(2000);
+      // Dates on disk in real time, as a real node's; its files through the root's.
+      out.wall = &ports.wall();
+      out.files = &ports.files();
+      out.store_files = &ports.store_files();
       if (options.configure) options.configure(i, out);
       return out;
     }
@@ -411,7 +439,7 @@ class SimStore {
     void build(size_t i, dannan::Node& node) {
       if (stores.size() <= i) stores.resize(i + 1);
       if (options.keeps_backend) std::filesystem::create_directories(paths.at(i) / "data");
-      stores[i] = std::make_unique<dagda::Node>(node.context(), node_options(i), dagda::Node::OpenLater{});
+      stores[i] = std::make_unique<dagda::Node>(node.context(), ports.crypto.suite, known_answer_key(), node_options(i), dagda::Node::OpenLater{});
     }
 
     void open(size_t i, bool lost) {
@@ -443,9 +471,15 @@ class SimStore {
     Options options;
     // The thread that steps the world: the test's, which makes the fixture.
     const std::thread::id world_thread = std::this_thread::get_id();
-    dannan::identity::CertificateAuthority ca = authority();
+    // Custody is made under the identity algorithm SimNodes' own Suite signs with (Dannan's
+    // StandardSuite, ML-DSA-65), so its nodes open it; before the authority, which uses it.
+    dannan::crypto::openssl::StandardSuite identities;
+    Authority ca{identities.suite()};
     uint64_t serial = 0;
     std::vector<std::filesystem::path> paths;
+    // The tests' root: the crypto ports, the wall clock and the files every store is given;
+    // before the stores, so it outlives them.
+    TestPorts ports;
     std::vector<std::unique_ptr<dagda::Node>> stores;
   };
 

@@ -20,6 +20,8 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/export.h"
+
 // A pass over a disk at the disk's rate (TODO/2026-11-19-migrate-speed.md): one thread
 // produces the items in order (reading what must be read in order), workers transform
 // them on their own threads (authenticating, reading what can be read apart), and the
@@ -28,7 +30,7 @@
 // and its resume points are exactly a serial pass's.
 namespace dagda::migrate {
 
-struct PipelineLimits {
+struct DAGDA_EXPORT PipelineLimits {
   // Worker threads; at least one.
   size_t workers = 1;
   // Items produced and not yet consumed: at most this many, and while more than one

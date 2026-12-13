@@ -471,17 +471,18 @@ TEST(StoreLayoutV19, AV19ObjectMovedToAnotherDomainOrIdDoesNotOpen) {
 // another domain and Macha's v18 (store_state_layout_test has its bytes).
 TEST(StoreLayoutV19, TheStateLayoutMarkerNamesTheDomain) {
   dannan::test::TempDir dir;
+  test::TestPorts ports;
   const auto v19 = dir.path() / "v19";
-  open_state_layout(v19, SealingScheme::v19(the_domain()));
+  open_state_layout(v19, SealingScheme::v19(the_domain()), ports.files());
   EXPECT_EQ(read_file(v19 / "storage-layout"), std::string("dagda-state-layout-v19 ") + domain_hex + "\n");
-  open_state_layout(v19, SealingScheme::v19(the_domain()));
-  EXPECT_THROW(open_state_layout(v19, SealingScheme::v19(domain::domain_v1)), std::runtime_error);
-  EXPECT_THROW(open_state_layout(v19, SealingScheme::v19(other_domain())), std::runtime_error);
+  open_state_layout(v19, SealingScheme::v19(the_domain()), ports.files());
+  EXPECT_THROW(open_state_layout(v19, SealingScheme::v19(domain::domain_v1), ports.files()), std::runtime_error);
+  EXPECT_THROW(open_state_layout(v19, SealingScheme::v19(other_domain()), ports.files()), std::runtime_error);
   EXPECT_EQ(read_file(v19 / "storage-layout"), std::string("dagda-state-layout-v19 ") + domain_hex + "\n");
   const auto v18 = dir.path() / "v18";
   std::filesystem::create_directories(v18);
   std::ofstream(v18 / "storage-layout") << "macha-state-layout-v18\n";
-  EXPECT_THROW(open_state_layout(v18, SealingScheme::v19(domain::domain_v1)), std::runtime_error);
+  EXPECT_THROW(open_state_layout(v18, SealingScheme::v19(domain::domain_v1), ports.files()), std::runtime_error);
   EXPECT_EQ(read_file(v18 / "storage-layout"), "macha-state-layout-v18\n");
 }
 

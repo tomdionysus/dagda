@@ -42,8 +42,19 @@ void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& clai
   if (!claims.control.empty()) (void)_store.retain_control(claims.control, claim, store::DistributedStore::ClaimScope::every_node);
 }
 
+namespace {
+
+// The services a node must hand the spaces: there is no default wall clock or file system.
+Spaces::Services required(Spaces::Services services) {
+  if (services.wall == nullptr) throw std::invalid_argument("the head spaces need a wall clock");
+  if (services.files == nullptr) throw std::invalid_argument("the head spaces need a file system");
+  return services;
+}
+
+}  // namespace
+
 Spaces::Spaces(Services services)
-    : _services(std::move(services)),
+    : _services(required(std::move(services))),
       _barrier(_services.store, [this] { _services.context.events().notify(_services.claims_event); }),
       _tree_source(_services.store, _services.exchange.tree_node_call),
       _guard(_services.context.logger("dagda.heads")),
@@ -56,7 +67,7 @@ Spaces::Spaces(Services services)
     const std::string_view label = "dagda/node-local/generations/1";
     aad.insert(aad.end(), label.begin(), label.end());
     aad.insert(aad.end(), domain.bytes.begin(), domain.bytes.end());
-    _generations = std::make_unique<NodeLocalGenerations>(NodeLocalGenerations::file(_services.state), _services.local_key, std::move(aad));
+    _generations = std::make_unique<NodeLocalGenerations>(NodeLocalGenerations::file(_services.state), _services.local_key, std::move(aad), *_services.files);
   }
   bind_routes();
 }
@@ -162,7 +173,7 @@ Space& Spaces::open(SpaceSpec spec) {
   if (_spaces.contains(id)) throw std::invalid_argument("head space " + spec.name + " is open already");
   if (spec.policy.is_node_local()) return open_node_local_locked(std::move(spec), id);
 
-  auto seed = std::make_unique<CacheSeed>(_services.cache, _services.content_key, _services.domain, spec.seed_magic, _logger);
+  auto seed = std::make_unique<CacheSeed>(_services.cache, _services.content_key, _services.domain, spec.seed_magic, _logger, *_services.files);
 
   ReplicaOptions replica;
   replica.directory = space_directory(_services.state, id);
@@ -185,6 +196,7 @@ Space& Spaces::open(SpaceSpec spec) {
   replica.tree_store = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_replay(control, source)); };
   replica.time = &_services.context.time().source();
   replica.wall = _services.wall;
+  replica.files = _services.files;
   replica.file_identity = _services.file_identity;
   replica.logger = _logger;
 
@@ -250,7 +262,7 @@ Space& Spaces::open_node_local_locked(SpaceSpec spec, const SpaceId& id) {
   const auto self = _services.context.identity().id();
   const auto domain = domain::node_local_domain(self);
   const auto directory = space_directory(_services.state, id);
-  auto pack = std::make_unique<NodePack>(directory / "nodes", _services.local_key, replica_aad(domain, id)(Magic{}), _logger);
+  auto pack = std::make_unique<NodePack>(directory / "nodes", _services.local_key, replica_aad(domain, id)(Magic{}), _logger, *_services.files);
   auto* nodes = pack.get();
 
   ReplicaOptions replica;
@@ -265,6 +277,7 @@ Space& Spaces::open_node_local_locked(SpaceSpec spec, const SpaceId& id) {
   replica.tree_store = nodes->factory();
   replica.time = &_services.context.time().source();
   replica.wall = _services.wall;
+  replica.files = _services.files;
   replica.file_identity = _services.file_identity;
   replica.logger = _logger;
 

@@ -19,12 +19,15 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <memory>
 #include <stdexcept>
 #include <thread>
 
 #include "dagda/store/durability_domain.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/status/observation.h"
 #include "dannan/supervise/supervised.h"
+#include "dannan/test/fixtures/recording_sink.h"
 #include "dannan/test/fixtures/stepped_time.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -39,7 +42,9 @@ constexpr auto bound = 10s;
 struct Bed {
   dannan::test::TempDir dir;
   std::filesystem::path root = dir.path() / "objects";
-  dannan::supervise::SupervisedThreads threads;
+  test::TestPorts ports;
+  std::shared_ptr<dannan::test::RecordingSink> sink = std::make_shared<dannan::test::RecordingSink>();
+  dannan::supervise::SupervisedThreads threads{&ports.wall(), &ports.steady(), sink};
   dannan::status::Observations observations;
   dannan::test::SteppedTime time;
 
@@ -68,11 +73,12 @@ TEST(StoreDurabilityDomain, ABarrierIsTimedPerFilesystem) {
   dannan::test::TempDir t;
   const auto root = t.path() / "barrier-timed-objects";
   std::filesystem::create_directories(root);
-  dannan::supervise::SupervisedThreads threads;
+  test::TestPorts ports;
+  dannan::supervise::SupervisedThreads threads{&ports.wall(), &ports.steady(), std::make_shared<dannan::test::RecordingSink>()};
   dannan::status::Observations observations;
   auto& series = observations.histogram("durability.barrier_us.barrier-timed-objects");
   const auto before = series.snapshot().count;
-  auto domain = std::make_shared<DurabilityDomain>(1, root, DurabilityDomain::Services{threads, observations}, 1ms);
+  auto domain = std::make_shared<DurabilityDomain>(1, root, DurabilityDomain::Services{threads, observations, ports.steady()}, 1ms);
   const auto file = root / "object";
   std::ofstream(file) << "bytes";
   domain->await_durable(domain->complete_mutation(file, root), DurabilityUrgency::immediate);

@@ -21,6 +21,7 @@
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/ledger/trie_union.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::ledger {
@@ -31,12 +32,21 @@ using test::id_of;
 using test::prefix_of;
 using test::trie_of;
 
+// Each test's root: the file system its tries are written through.
+class LedgerTrieUnion : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+
+ private:
+  test::TestPorts _ports;
+};
+
 // Macha: test_a_union_of_tries_reads_as_one_trie_of_their_records. Below
 // every prefix their union reads as one trie holding their records does,
 // however the records are split and shared among the parts, and diffs
 // against it as equal. One made from the last after some puts and removals
 // reads as one made afresh.
-TEST(LedgerTrieUnion, ReadsAsOneTrieOfTheirRecords) {
+TEST_F(LedgerTrieUnion, ReadsAsOneTrieOfTheirRecords) {
   std::mt19937_64 random(25);
   const Bytes one_held{0, 0, 0, 0, 0, 0, 0, 1};
   for (const size_t size : {size_t{0}, size_t{90}, size_t{3000}})
@@ -51,7 +61,7 @@ TEST(LedgerTrieUnion, ReadsAsOneTrieOfTheirRecords) {
       }
       std::vector<dannan::test::TempDir> dirs(count);
       std::vector<std::unique_ptr<ObjectTrie>> tries;
-      for (size_t i = 0; i < count; ++i) tries.push_back(trie_of(dirs[i].path(), held[i], random));
+      for (size_t i = 0; i < count; ++i) tries.push_back(trie_of(files(), dirs[i].path(), held[i], random));
       const auto snapshots = [&] {
         std::vector<ObjectTrie::Snapshot> out;
         for (const auto& trie : tries) out.push_back(trie->snapshot());
@@ -61,7 +71,7 @@ TEST(LedgerTrieUnion, ReadsAsOneTrieOfTheirRecords) {
         std::map<ObjectId, Bytes> all;
         for (const auto& part : held) all.insert(part.begin(), part.end());
         dannan::test::TempDir whole_dir;
-        const auto whole = trie_of(whole_dir.path(), all, random);
+        const auto whole = trie_of(files(), whole_dir.path(), all, random);
         const auto one = whole->snapshot();
         EXPECT_TRUE(merged->root() == (ObjectTrie::Summary{one.size(), one.root_hash()}));
         std::vector<ObjectTrie::Prefix> prefixes{ObjectTrie::Prefix{}};

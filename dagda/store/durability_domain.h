@@ -20,6 +20,7 @@
 #include <thread>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/status/observation.h"
@@ -48,7 +49,7 @@ enum class DurabilityUrgency : uint8_t {
 //
 // A failed barrier is sticky: every later mutation and wait rethrows it, and
 // the domain is never reused. Thread-safe.
-class DurabilityDomain {
+class DAGDA_EXPORT DurabilityDomain {
  public:
   using Generation = uint64_t;
 
@@ -59,7 +60,7 @@ class DurabilityDomain {
     // "durability.barrier_us.<representative's directory name>".
     dannan::status::Observations& observations;
     // When a batch window ends.
-    const dannan::contract::TimeSource& time = dannan::contract::steady_time_source();
+    const dannan::contract::TimeSource& time;
     // Told, once, the last generation made durable when a barrier fails and the
     // failure is latched: the owner keeps it where a later incarnation finds it.
     // Called on the worker with no lock held; what it throws is ignored.

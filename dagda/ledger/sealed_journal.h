@@ -18,8 +18,10 @@
 #include <string_view>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/status/log.h"
+#include "dannan/storage/file_system.h"
 
 namespace dagda::ledger {
 
@@ -29,12 +31,12 @@ using Bytes = store::Bytes;
 // bytes read, 0 at the end of the file, or -1 with errno set. Handed to whoever opens a journal,
 // so a test's can fail; read_journal_file is the device.
 using JournalRead = std::function<int64_t(int fd, std::span<uint8_t> into, uint64_t offset)>;
-int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset);
+DAGDA_EXPORT int64_t read_journal_file(int fd, std::span<uint8_t> into, uint64_t offset);
 
 // How a journal is made durable: as fsync(2), 0 or -1 with errno set. Handed in like the read,
 // so a test's can fail; sync_journal_file is the device.
 using JournalSync = std::function<int(int fd)>;
-int sync_journal_file(int fd);
+DAGDA_EXPORT int sync_journal_file(int fd);
 
 // An append-only journal of sealed frames, the one crash-safe journal the
 // retention store and the object trie share (requirement L2; Macha's layout
@@ -60,11 +62,13 @@ int sync_journal_file(int fd);
 // Every operation but reader() and its FrameReader waits on the state
 // device. Not thread-safe: its owner serialises every call, const ones
 // included.
-class SealedJournal {
+class DAGDA_EXPORT SealedJournal {
  public:
-  // Opens nothing yet; the file is created on the first append.
+  /// Opens nothing yet; the file is created on the first append. `files` makes a reset durable; its
+  /// owner keeps it alive for the journal's life.
   SealedJournal(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, std::array<uint8_t, 8> aad, uint32_t max_frame,
-                dannan::status::ScopedLogger logger, JournalRead read = read_journal_file, JournalSync sync = sync_journal_file);
+                dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files, JournalRead read = read_journal_file,
+                JournalSync sync = sync_journal_file);
   ~SealedJournal();
   SealedJournal(const SealedJournal&) = delete;
   SealedJournal& operator=(const SealedJournal&) = delete;
@@ -155,7 +159,7 @@ class SealedJournal {
   // file. Throws std::runtime_error if the first frame does not open under
   // `from`, or the device fails a read, writing nothing. Waits on the state device.
   static Rekeyed rekey(const std::filesystem::path& path, const domain::StorageKey& from, const domain::StorageKey& to, std::array<uint8_t, 8> aad,
-                       uint32_t max_read_frame, const JournalRead& read = read_journal_file);
+                       uint32_t max_read_frame, dannan::storage::FileSystem& files, const JournalRead& read = read_journal_file);
 
   struct ReadOnlyScan {
     uint64_t frames = 0;
@@ -197,6 +201,7 @@ class SealedJournal {
   const std::array<uint8_t, 8> _aad;
   const uint32_t _max_frame;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   const JournalRead _read;
   const JournalSync _sync;
   uint64_t _frames = 0;

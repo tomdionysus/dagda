@@ -32,6 +32,7 @@
 #include "dagda/ledger/object_trie.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/reachability.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
 namespace dagda::ledger {
@@ -53,21 +54,30 @@ ObjectId id(uint8_t n) {
 std::vector<ObjectId> ids_of(std::span<const ObjectId> span) { return {span.begin(), span.end()}; }
 
 // A frozen view of a counted trie holding `ids`.
-ObjectTrie::Snapshot view_of(const std::filesystem::path& dir, const std::vector<ObjectId>& ids) {
-  ObjectTrie trie(dir, test::key_of(0), {}, test::quiet_logger());
+ObjectTrie::Snapshot view_of(dannan::storage::FileSystem& files, const std::filesystem::path& dir, const std::vector<ObjectId>& ids) {
+  ObjectTrie trie(dir, test::key_of(0), {}, test::quiet_logger(), files);
   std::vector<ObjectTrie::Change> changes;
   for (const auto& object : ids) changes.push_back({object, Bytes(8, 1)});
   trie.apply(changes);
   return trie.snapshot();
 }
 
+// Each test's root: the file system its views' tries are written through.
+class LedgerHorizonBuilder : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+
+ private:
+  test::TestPorts _ports;
+};
+
 // Macha: test_inventory_is_both_live_sets_and_the_catalogue_control_set. The
 // owner's counted DATA, its other DATA and its CONTROL make the inventory; a
 // retirement whose object any of them refers to again is stale.
-TEST(LedgerHorizonBuilder, TheInventoryIsBothLiveSetsAndTheControlSet) {
+TEST_F(LedgerHorizonBuilder, TheInventoryIsBothLiveSetsAndTheControlSet) {
   dannan::test::TempDir dir;
   Reachability answer;
-  answer.views.data = view_of(dir.path() / "extents", {id(3), id(1)});
+  answer.views.data = view_of(files(), dir.path() / "extents", {id(3), id(1)});
   answer.generation = 9;
   answer.garbage = {Garbage{id(2), 5, {}}, Garbage{id(8), 6, {}}};
   answer.data = {id(2), id(3)};
@@ -91,12 +101,12 @@ TEST(LedgerHorizonBuilder, TheInventoryIsBothLiveSetsAndTheControlSet) {
 // counted CONTROL nodes join its other CONTROL in the inventory, and its
 // batches are referenced CONTROL too; an owner that cannot read a node
 // throws, and no inventory is built rather than a shorter one.
-TEST(LedgerHorizonBuilder, TheInventoryControlSetHoldsTheOwnersNodes) {
+TEST_F(LedgerHorizonBuilder, TheInventoryControlSetHoldsTheOwnersNodes) {
   dannan::test::TempDir dir;
   std::vector<ObjectId> walked;
   for (uint8_t n = 100; n < 140; ++n) walked.push_back(id(n));
   test::TestProvider provider;
-  provider.answer.views.control = view_of(dir.path() / "nodes", walked);
+  provider.answer.views.control = view_of(files(), dir.path() / "nodes", walked);
   provider.answer.control = {id(7)};
   provider.answer.batches = {contract::GarbageBatch{id(9), 1, 3}};
   provider.answer.complete = true;
@@ -116,7 +126,7 @@ TEST(LedgerHorizonBuilder, TheInventoryControlSetHoldsTheOwnersNodes) {
 // head: the DATA and CONTROL it refers to (Macha: its files' extents but not
 // holes, conflict alternatives, both catalogue roots' objects, every tree
 // node), stamped with the head and its clock.
-TEST(LedgerHorizonBuilder, TheReleaseAtAHeadIsWhatItRefersTo) {
+TEST_F(LedgerHorizonBuilder, TheReleaseAtAHeadIsWhatItRefersTo) {
   contract::Hash256 head{};
   head.bytes[0] = 0x51;
   contract::NodeId writer{};
@@ -146,7 +156,7 @@ TEST(LedgerHorizonBuilder, TheReleaseAtAHeadIsWhatItRefersTo) {
 
 // Macha: test_an_unreadable_catalogue_root_leaves_the_release_incomplete.
 // What could be read is still in the horizon, and it is incomplete.
-TEST(LedgerHorizonBuilder, AnUnreadablePartLeavesTheReleaseIncomplete) {
+TEST_F(LedgerHorizonBuilder, AnUnreadablePartLeavesTheReleaseIncomplete) {
   contract::Hash256 head{};
   head.bytes[0] = 0x52;
   test::TestProvider provider;
@@ -165,7 +175,7 @@ TEST(LedgerHorizonBuilder, AnUnreadablePartLeavesTheReleaseIncomplete) {
 // Macha: test_an_unreadable_tree_node_leaves_the_release_incomplete. An
 // owner that cannot answer at all gives an incomplete build at that head,
 // never an exception and never a complete empty one.
-TEST(LedgerHorizonBuilder, AHeadThatCannotBeReadLeavesTheReleaseIncomplete) {
+TEST_F(LedgerHorizonBuilder, AHeadThatCannotBeReadLeavesTheReleaseIncomplete) {
   contract::Hash256 head{};
   head.bytes[0] = 0x53;
   test::TestProvider provider;
@@ -177,7 +187,7 @@ TEST(LedgerHorizonBuilder, AHeadThatCannotBeReadLeavesTheReleaseIncomplete) {
 }
 
 // Macha: test_an_empty_head_releases_against_nothing.
-TEST(LedgerHorizonBuilder, AnEmptyHeadReleasesAgainstNothing) {
+TEST_F(LedgerHorizonBuilder, AnEmptyHeadReleasesAgainstNothing) {
   contract::Hash256 head{};
   head.bytes[0] = 0x54;
   test::TestProvider provider;

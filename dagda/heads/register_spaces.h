@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/register_map.h"
 #include "dagda/heads/sealed_file.h"
 #include "dannan/contract/thread_safety.h"
@@ -25,7 +26,7 @@ namespace dagda::heads {
 /// it to both; it holds no space, only the maps.
 ///
 /// Thread-safe; every operation waits on its own lock alone.
-class RegisterSpaces {
+class DAGDA_EXPORT RegisterSpaces {
  public:
   /// Every operation is thread-safe.
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
