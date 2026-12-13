@@ -29,23 +29,25 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** (Part 1 lands on Dannan 0.14 first; no patch release, ruled 2026-12-13 ~16:30Z.)
   The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
   cannot go in 0.9.0 without reordering the 0.9.0 part 1 mends, tell the coordinator why before deciding otherwise.
-- **Resume here (2026-12-13, about 16:30Z on the board).** **The forge is a carbon copy of everything (the maintainer, 2026-12-13 ~17:05Z): every push goes to GitHub and the forge; no relayed hold overrides it.** **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
+- **Resume here (2026-12-13, about 17:30Z on the board).** **The forge is a carbon copy of everything (the maintainer, 2026-12-13 ~17:05Z): every push goes to GitHub and the forge; no relayed hold overrides it.** **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
   squash in three commits** (Decisions). `build/wt-squash`, branch feature/squash off develop: 95a4a056 (1, read-by-majority core) and f9b95883 (2,
-  the bounded read). Commit 1's build + full suite running once on venus (background, venus src synced to commit 1 by `build/sync-venus.sh
-  <worktree>`; logs /root/guard/c1-build.log, c1-suite.log; claim `main` on venus held for it). Then, in order:
-  1. Commit 1's counts; commit 2: sync, build, suite once; the stall and single-flight tests red with commit 2's mend taken out (on commit 1).
-  2. Commit 3 in `build/wt-guard` (feature/restore-guard, e449fe84 WIP on d7311503, more uncommitted): the keeper refresh mend
+  the bounded read). **Commit 1 counts (venus, GCC Release, -j 1, once): build rc 0; 1411 ran, 1339 passed, 71 skipped, 1 failed:
+  `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` (10363 ms), commit 1's named red: the claim's read waits survey_call on a silent
+  peer until commit 2 bounds it.** Report it so: commit 1 does not pass alone by that one test. Venus src holds commit 1 (`build/sync-venus.sh <worktree>`). Then, in order:
+  1. Commit 2: sync, build, suite once; the stall and single-flight tests red with commit 2's mend taken out (on commit 1).
+  2. Commit 3 in `build/wt-guard` (feature/restore-guard, WIPs e449fe84 and 8999382a on d7311503, not built yet): the keeper refresh mend
      (`LeaseRecords::read_held`) and the evidence are written: `Acquisition`/`Release` gain `from_held_record` and `record_age`;
      `LeaseRecords::held_age()` (zero by default; HeadLeaseRecords answers `Space::view_age()`, from `_view_taken_at` set in
-     view_taken_locked); docs/guide/leases.md says so and states a stale held_elsewhere is a liveness cost. Owed: build; the fixture
-     (test/fixtures/lease.h) if it needs held_age; the forced case cache-free/majority-held (HeldLeaseSpace in heads_survey_test.cpp);
+     view_taken_locked); docs/guide/leases.md says so and states a stale held_elsewhere is a liveness cost. Written too: the forced case
+     `HeadsSurvey.AnAcquireOnAHeldRecordThatMissesAClaimWritesNothingAndAnswersTheMajoritysHolder` (`lost`, nothing written; docs table: `lost` is
+     "yes, or no"). Owed: build;
      the claim test at survey 8 s green with the mend, red with (B)'s time point out; D's claim test red on commit 2. Then rebase the
      guard's rest onto commit 2 as commit 3.
   3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
      mend; each its own commit.
   4. Cases, suite once, push GitHub and the forge, COMPLETED.md, the one report (pending list in the design note's last section).
   5. The rest of part 1 (below); then part 2, its first step: feature/wrap2 (7e258901, pushed 2026-12-13) gets 0.8.4, 0.8.5 and develop merged, the SimNodes clock hook (Dannan c976a24), one build + suite + test/package on packaged 0.15.0; then DurableStore v2; the 0.9.0 gate once on packaged 0.15.0, cut on the coordinator's fresh yes.
-  Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer.
+  Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer. **Waits on the maintainer:** whether to delete the stray branch `HEAD` the forge got from a glob push (2026-12-13; one from 2026-12-07 too).
   **Dannan 0.15.0 is served** (checked arm64 and amd64): 0.9.0 builds on the packaged libdannan-dev 0.15.0, pinned exactly.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
      the input read (done, finds nothing): the stamp's one reader is the head decoder (`register_map.cpp:178`, `in.u64()` then `in.finish()`, a short or long payload a
