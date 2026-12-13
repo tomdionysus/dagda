@@ -11,7 +11,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
 - **0.8.5 staged for signing (2026-12-13 11:2xZ):** `tomcully-apt/incoming/dagda/0.8.5/`, 10 files, arm64 (neptune, trixie container) and amd64 (deb workflow run 49098340569), each from the tag on Dannan
   0.14.1; in-build suite 1329 passed, 71 skipped (68 Macha fixtures, 3 permission as root), 0 failed; lintian clean; arm64 installs beside libdannan0.14 0.14.2 (venus), amd64 beside 0.14.2 not tried. Hosted CI on the
   tag green in every job (49094803482). `release.sh -n` lists the 10 files. Report with the sha256s sent to the coordinator (`build/staging-085.md`). `release/0.8.5` and `build/wt-085` deleted.
-  **Waits on the maintainer:** sign and upload (`release.sh dagda 0.8.5`); the questions asked with it (the `pull_request` trigger, holders for G9, range erase).
+  **Waits on the maintainer:** sign and upload (`release.sh dagda 0.8.5`); the maintainer said they would. The other three questions are answered (Decisions, 2026-12-13): trigger dropped, holders per commit, range erase general.
 - **DurableStore contract v2 accepted** (the coordinator, 2026-12-13; Mimir acknowledged: it passes its Suite, sizes `max_queued_bytes` to its nodes, sets `fresh` only from its own founding record). **Decision:**
   DurableStore releases on Dannan 0.15.0, the AEAD and KDF through `dannan::crypto::Suite` in `Parts`; it waits on 0.15.0's tag (order 87). Owed with it: the per-file salt and key, `max_frame_bytes` and the six refusals
   with their three mends (each test red first), `max_queued_bytes`, the WARN on `fresh`, the wiped-disk known limit, the open time per GiB measured once on a Pi 4 and once on a Pi 5.
@@ -291,8 +291,7 @@ there is none (confirmed in the code). Dannan waits for nothing of ours.
 
 **Hosted CI is green** on main (run 48677444745) and develop (48677478037), and so is `deb` (48677561229), 2026-12-11.
 
-**For the maintainer, at 0.8.5's staging:** sign and upload it; drop the `pull_request` trigger; a number of holders asked for
-per commit; range erase as a general feature.
+**Asked at 0.8.5's staging and answered (2026-12-13):** see Decisions.
 
 ## Later work, in order
 
@@ -400,7 +399,7 @@ after a check, is recorded by name and tip in COMPLETED.md, then deleted on both
   same `pass()`. Fixed on `feature/repair-credit` (local): `RepairResult::retry_in`, and a resting repair wakes then. Test:
   `StoreRepair.ARetryLeftWaitingWakesRepairWithNoEvent`; it must be seen failing without the `repair.cpp` and `distributed_store.cpp` change.
   Not the cause of 8 of 9.
-- **To ask the maintainer:** sign and upload 0.8.5; the `pull_request` trigger; holders on a commit (Lir's and Aonbharr's, below); range erase (above).
+- **Answered (2026-12-13, Decisions):** holders per commit (Lir's and Aonbharr's, below) and range erase (above) are both accepted as general features.
 - Waiting on it: Mimir, Ath, Lir, Ilmarinen 0.1.1. **Install hold:** neither 0.8.3 nor 0.8.4 on a Pi itself until the coordinator lifts it.
 - Open, not the cause: a peer that missed an ask stays set aside for `dead_after` (30 s) after the heal (`_stalled_until`), so the first
   push after it is refused here. Should an answer clear it?
@@ -674,6 +673,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **The maintainer's answers at 0.8.5's staging (2026-12-13):** (1) the maintainer signs and uploads 0.8.5 themselves. (2) The `pull_request` trigger is dropped from `ci.yml`: hosted CI runs on the push
+  to develop and main only, so a pull request costs no matrix run. (3) **A register commit takes a number of holders the caller asks for** (1 is today's behaviour, majority one choice), with the count in
+  the evidence and "stands here, short of the holders" told apart from "refused". Why: Lir's wills and Aonbharr's G9 need it, and it is a hole by the project's own evidence rule, not one project's ask.
+  Designed after 0.8.6 and DurableStore. (4) **Range erase is a general feature:** one atomic change whatever its span, composing with upserts in one commit. Designed in the same place; Ath builds on a fake until then.
 
 - **The DurableStore contract's second version: the interface gains the crypto suite and a queue bound** (2026-12-13, answering the coordinator's five points). Why: P0 requires the AEAD and the KDF
   through Dannan's port, which exists only from Dannan 0.15.0; and keeps waiting for the disk had no bound, growth with no removal under a hard limit (the maintainer's rule of 2026-12-10).
