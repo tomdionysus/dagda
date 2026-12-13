@@ -31,7 +31,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   cannot go in 0.9.0 without reordering the 0.8.6 mends, tell the coordinator why before deciding otherwise.
 - **Resume here (2026-12-13, about 16:10Z).** **In hand: the bounded converged read**, its own develop commit ahead of the guard. Design, decisions taken in code and
   live state: `TODO/2026-12-13-bounded-converged-read.md` ("State at ~17:05Z", read first). Code and both forced tests in `build/wt-guard` (uncommitted); single-flight test
-  green on venus (red not yet seen: the coordinator wants its red line); bounded read done (named reds seen); docs, then the guard, item 1 and the maintenance-lock mend; next: it green, the claim test's hang read from its stacks, each red without its half, docs
+  green on venus (red not yet seen: the coordinator wants its red line); bounded read done and documented; porting it onto develop alone (build/wt-bounded, 8 conflicts), then the guard, item 1 and the maintenance-lock mend; next: it green, the claim test's hang read from its stacks, each red without its half, docs
   (`short_why`, `converged_short`), then the guard (item 2 below). **Dannan 0.15.0 is signed; its copy to the apt server is
   outstanding** (the coordinator, 2026-12-13): DurableStore v2 pins exactly 0.15.0, after the stall mend, the guard and caught_up; it builds on the package, not a local build.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
@@ -749,6 +749,16 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **One time point per host operation on the spaces worker (the coordinator, 2026-12-13).** The bound is the earlier of the caller's deadline and a
+  named per-operation option; past it the operation refuses with why, counted in status. Reason: a release holds the single worker for
+  survey_call + majority_offer_call + survey_call (7.5 s at the defaults) whatever the caller asked. Kept whole, not split across worker jobs,
+  so the job contract stands. In the guard work after (A) and (B).
+- **No host call waits on a maintenance pass (the coordinator, 2026-12-13).** The accessors come off `Node::_maintenance_mutex`, each with a
+  written reason; reachability keeps a narrower lock, never one held across network; the repair pass gets a time point (a named option, why
+  and a count). Reason: a repair pass holds that lock for broken heads x peers x call_deadline, and host calls take it. Its own commit after item 1.
+- **Forced tests wait on conditions only (the coordinator, 2026-12-13).** A real-time wait ends on its event, exists to turn a hang into a named
+  failure, and its expiry is always the failure; the logic runs on the stepped clock.
 
 - **0.9.0 = DurableStore v2 + wrap/2, on Dannan 0.15.0 exactly (the coordinator, 2026-12-13).** Reason: Manannan 0.6, Ath and Aonbharr need both and repin once;
   0.8.6 stays on Dannan 0.14 so the fixes reach consumers without a repin. v20 prepare and the remaining PQ work go to the next minor.

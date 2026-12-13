@@ -258,3 +258,20 @@ and converged_short in docs/ (heads guide) and the contract docs.
   `heads_survey_test.cpp:486` "a read ran past its time point; c asked 2, b's history 2" (10920 ms). Red single-flight (`space.cpp:360`):
   `:516` "the second read surveyed again; c asked 1 more" (15499 ms). The bounded read is ready to squash as its own commit once docs land.
 - Next: docs (short_why, converged_short in docs/ and the contract comments); then the guard (A), (B), item 1, the maintenance-lock mend.
+
+## State at the squash (read first after compaction)
+
+- Docs done: `docs/guide/registers.md` "A converged read has one time point" (short_why, the refusal, single-flight, converged_short and _last;
+  the status keys are listed at `node.cpp:1472` and already carry them). Doc comments on SpaceView::short_why and converged_short were complete.
+- The bounded read is committed on feature/restore-guard as **d7311503** (WIP, clang-formatted; build/wt-guard), on top of the guard's ~20 commits.
+- **The port to develop alone has started:** worktree `build/wt-bounded`, branch feature/bounded-read off develop, `git apply --3way` of d7311503's
+  patch (`build/bounded-read.patch`): 8 files conflict (exchange.cpp/.h, space.cpp/.h, spaces.cpp, lease/head_records.cpp, node.cpp,
+  heads_survey_test.cpp); 4 clean. The bounded read stands on guard pieces: the read by majority and ReadBound/left_out (a4fc4fe5, 2fa4a158) and
+  the HeldLeaseSpace fixture (29f7ce57, a4fc4fe5). Resolve by taking only what the bounded read needs; if it can't stand without the read by
+  majority, tell the coordinator before landing anything, with a recommendation (bring a4fc4fe5's ReadBound core along, or land the read by
+  majority first as its own commit).
+- Venus /root/guard/src matches build/wt-guard (both reds restored). No claim held.
+- After the port: the guard (A), (B), item 1 (one time point per operation: the earlier of the caller's deadline and a named option; why plus a
+  status count; forced test with three stages held, red at survey + offer + survey = 7.5 s at the defaults), then the maintenance-lock mend (its own
+  commit: accessors off `_maintenance_mutex` with written reasons, reachability keeps a narrower lock never held across network, the repair pass's
+  time point as a named option with why and a count; forced test by name: a host call doesn't wait on the pass); the case set; the suite once.
