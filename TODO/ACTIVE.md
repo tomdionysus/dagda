@@ -38,7 +38,9 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   It is a real meeting, but nothing is corrupted or answered wrongly: `Replica::import_history` rechecks a delta's parent under `_durable_mutex` (replica.cpp:1633-1638), and compaction holds both locks
   (2019-2048). But compaction clears every entry but the root (2040). A chain import paused between entries (exchange.cpp:470-511) then finds its delta's parent gone, or a head it imported unmaterialisable, and the run
   fails and backs off, which can cost the 10 s promise. Push handlers could already meet it before 7186624e. **0.8.6 item, test first:** a chain import held between two entries, truncate_history run, the import
-  resumed; the run must finish in that turn (red today). The mend: an import in flight marks the replica as `_pending_history` does, and compaction passes while it is set. Was: Ath on 0.8.5 (Dannan 0.14.1): `MergedNodesTest.FoundersConfiguredAlikeFoundOneVolume` aborts with
+  resumed; the run must finish in that turn (red today). The mend: an import in flight marks the replica as `_pending_history` does, and compaction passes while it is set. **The coordinator's bound
+  (accepted, placed after item 2):** a scoped guard clears the mark on every exit path, and the mark carries the import's own deadline, so a stalled import never holds compaction off for ever. Second test: an import
+  stalled past its deadline clears the mark, and compaction then runs on the stepped clock. Was: Ath on 0.8.5 (Dannan 0.14.1): `MergedNodesTest.FoundersConfiguredAlikeFoundOneVolume` aborts with
   "malloc(): invalid size (unsorted)"; passed on 0.8.2. Suspect 7186624e (convergence thread) against a harness that drives the heads itself. Ath diagnoses on venus; the trace comes to Dagda and the coordinator.
   Dagda sends its reading of 7186624e: what happens when a host calls the heads path while the convergence thread runs.
   Then: the author-chain test, the survey-cost clock, the writer-loss harm; journal damage (`build/wt-damage`); the head-without-its-tree test; the repetition fixes (`TODO/2026-12-13-repetition-list.md`,
