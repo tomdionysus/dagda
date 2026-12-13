@@ -44,7 +44,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
      mend; each its own commit.
   4. Cases, suite once, push origin and forge, COMPLETED.md, the one report (pending list in the design note's last section).
-  5. The rest of part 1 (below); then part 2 (DurableStore v2, wrap/2) on packaged Dannan 0.15.0, moved to 0.16.0 when served; the 0.9.0 gate once on 0.16.0, cut on the coordinator's fresh yes.
+  5. The rest of part 1 (below); then part 2, its first step: feature/wrap2 (7e258901, pushed 2026-12-13) gets 0.8.4, 0.8.5 and develop merged, the SimNodes clock hook (Dannan c976a24), one build + suite + test/package on packaged 0.15.0; then DurableStore v2, moved to 0.16.0 when served; the 0.9.0 gate once on 0.16.0, cut on the coordinator's fresh yes.
   Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer.
   **Dannan 0.15.0 is served** (checked arm64 and amd64): 0.9.0 builds on the packaged libdannan-dev 0.15.0, pinned exactly.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
