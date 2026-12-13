@@ -169,7 +169,7 @@ struct ObjectTrie::Snapshot::Source {
 std::filesystem::path ObjectTrie::nodes_path(uint64_t generation) const { return _dir / ("nodes-" + std::to_string(generation) + ".bin"); }
 
 std::unique_ptr<SealedJournal> ObjectTrie::open_nodes(uint64_t generation) const {
-  return std::make_unique<SealedJournal>(nodes_path(generation), _key, nodes_aad, max_frame, _logger);
+  return std::make_unique<SealedJournal>(nodes_path(generation), _key, nodes_aad, max_frame, _logger, _read);
 }
 
 size_t ObjectTrie::footprint(const Node& node) noexcept {
@@ -412,8 +412,14 @@ void ObjectTrie::publish_root() const {
   dannan::identity::durable_replace_file(_dir / "root", std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
 }
 
-ObjectTrie::ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger)
-    : _dir(std::move(dir)), _key(std::move(key)), _options(options), _logger(std::move(logger)), _cache(std::make_shared<NodeCache>(options.cache_bytes)) {
+ObjectTrie::ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger,
+                       JournalRead read)
+    : _dir(std::move(dir)),
+      _key(std::move(key)),
+      _options(std::move(options)),
+      _logger(std::move(logger)),
+      _read(std::move(read)),
+      _cache(std::make_shared<NodeCache>(_options.cache_bytes)) {
   if (!_key) throw std::invalid_argument("an object trie needs a key");
   std::filesystem::create_directories(_dir);
   if (std::ifstream in(_dir / "root", std::ios::binary); in) {
@@ -444,8 +450,9 @@ ObjectTrie::ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::
   }
   _nodes = open_nodes(_generation);
   if (!_root.empty()) _root.node = load(_root);
-  _journal = std::make_unique<SealedJournal>(_dir / "journal.log", _key, journal_aad, max_frame, _logger);
-  _journal->replay([&](std::span<const uint8_t> plain) { apply_unjournaled(decode_journal_frame(plain)); }, max_frame, "object trie journal");
+  _journal = std::make_unique<SealedJournal>(_dir / "journal.log", _key, journal_aad, max_frame, _logger, _read);
+  _journal->replay([&](std::span<const uint8_t> plain) { apply_unjournaled(decode_journal_frame(plain)); }, max_frame, "object trie journal",
+                   _options.before_cut);
   if (_format1) {
     // Each value becomes its eight big-endian bytes, in the current format.
     auto records = next(std::nullopt, _root.count);

@@ -16,6 +16,7 @@ $schema: https://tomdionysus.github.io/LLMS.yaml/schema/v1.yaml
 
 project:
   name: Dagda
+  version: 0.8.5
   description: >-
     A distributed object store for a cluster of trusted machines, as a C++20
     library. It keeps objects, claims, shared state and leases across a set of
@@ -29,7 +30,7 @@ project:
   license: GPL-3.0-only
   repository: https://github.com/tomdionysus/dagda
   manifest: https://raw.githubusercontent.com/tomdionysus/dagda/HEAD/LLMS.yaml
-  checked_against: "0.8.4"
+  checked_against: "0.8.5"
   intent:
     goals:
       - A write is acknowledged only once the durability the caller asked for holds, with the nodes that hold it named.
@@ -52,9 +53,7 @@ project:
       Dagda is the store of the Tir stack. It was extracted from the Macha media
       filesystem and made general, and runs inside each node's process on Dannan.
     environment:
-      - >-
-        Debian 13 on arm64 and amd64 is what the packages are published for. On amd64 the suite runs without the cases
-        that need recorded Macha data (68 of them in 0.8.2's build), so those are proved on arm64 alone.
+      - Debian 13 on arm64 and amd64, which the packages are published for.
     assumptions:
       - The nodes of a cluster trust one another. The store does not defend against a member that lies.
       - The nodes' clocks agree within a bound. A register write is refused on a node whose clock is outside it.
@@ -67,15 +66,23 @@ project:
         accepts only the exact version asked for.
       - >-
         A lease needs a majority of the nodes that are active, as each node sees them, so both sides of a long split
-        can come to hold one name. Data is fenced by the lease's epoch, as docs/guide/leases.md explains.
+        can come to hold one name, even at the same epoch. The epoch fences out an older holder's writes, not those
+        of a holder at the same epoch. docs/guide/leases.md explains both.
       - >-
         A cluster can lease 65,536 different names in its life, because a released lease's record is never dropped.
         It is a fault, to be removed in a later release.
       - >-
-        Set NodeOptions::garbage_grace (30 days unless set) no shorter than the longest time a node may be away. Past it,
-        a node can delete its copy of an object that a head it has just accepted names, if the claim has not arrived yet,
-        and an object's last copy can be lost so. It is a fault, to be removed in the next release. docs/guide/objects.md
-        explains it.
+        Set NodeOptions::garbage_grace (30 days unless set) no shorter than the longest time a node may be away. An object
+        that nothing has named for longer may be gone by the time a new head names it again, so write it again first.
+        docs/guide/objects.md explains it.
+      - >-
+        Repair copies to other nodes only DATA objects that the owner's ReachabilityProvider or an open register space
+        names. Without a provider, nothing else is copied again after a disk is lost, beyond the copies a write owes. A
+        lost copy of a CONTROL object a host wrote is not made again unless the node reads it or is sent its claim. Both
+        are faults, to be removed in a later release.
+      - >-
+        Every node of a cluster is given the same extent size. Repair to a node with a smaller one fails without end. It
+        is a fault, to be removed in a later release.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 
 stack:
@@ -169,6 +176,7 @@ interfaces:
     description: >-
       The versioned C++ interface a hosted system holds: domains, objects, claims, head spaces, registers, leases and
       status. Each call has an asynchronous form and a waiting one.
+    versions: ["8"]
     specification:
       - path: dagda/context.h
         authority: reference
@@ -397,7 +405,9 @@ verification:
   - title: Unit, cluster and simulation tests
     path: dagda/test/
     kind: tests
-    description: Time is injected and stepped. Clusters run in one process, on loopback connections and on a simulated network.
+    description: >-
+      Time is injected and stepped. Clusters run in one process, on loopback connections and on a simulated network. The
+      cases that need recorded Macha data (68 in 0.8.2's build) are proved on arm64 alone.
   - title: Fuzz targets for what a peer or a disk supplies
     path: dagda/fuzz/
     kind: tests

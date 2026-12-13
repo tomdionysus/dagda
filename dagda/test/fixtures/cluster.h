@@ -174,6 +174,9 @@ struct ClusterNodeOptions {
   // sightings by (a stepped one, for a case that waits out a grace).
   std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
   const dannan::contract::WallClock* wall = nullptr;
+  // The Dannan node's wall clock, when a case wants it stepped: what it forgets an unheard
+  // node by.
+  const dannan::contract::WallClock* network_wall = nullptr;
   // Step 7a's node cases: a node with no key custody (refused), and another
   // node's Dagda state or DATA backend in place of this node's own.
   bool custody = true;
@@ -581,6 +584,7 @@ inline void ClusterNode::open() {
   config.connect_timeout = std::chrono::milliseconds(1000);
   config.version = "dagda-test";
   config.log = _sink;
+  if (_options.network_wall) config.wall = _options.network_wall;
   if (_options.time) {
     _coarse = std::make_unique<CoarseTime>(*_options.time, std::chrono::milliseconds(250));
     config.time = _coarse.get();

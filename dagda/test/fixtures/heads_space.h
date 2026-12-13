@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -375,15 +376,24 @@ class NeutralSpaceProvider final : public contract::ReachabilityProvider {
  public:
   NeutralSpaceProvider(Space& space, std::function<std::unique_ptr<heads::TreeNodeStore>()> read_nodes) : _space(space), _read_nodes(std::move(read_nodes)) {}
 
-  uint64_t generation() override { return _space.replica().generation(); }
-  uint64_t known_generation() override { return generation(); }
+  // A digest of the space's generation and its usable heads, as the contract asks: it moves
+  // when a second head stands at the same generation.
+  uint64_t generation() override { return stamp(_space.usable_head_identities()); }
+  uint64_t known_generation() override { return generation() == latest.generation ? latest.generation : std::numeric_limits<uint64_t>::max(); }
   contract::Reachability inventory(const std::function<void()>& pause) override {
+    const auto stamped = stamp(_space.usable_head_identities());
     const auto view = _space.local();
     auto out = answer(*NeutralCodec::as_head(view.state), pause);
+    for (const auto& head : _space.usable_heads()) {
+      if (head.hash == view.hash) continue;
+      const auto other = answer(*NeutralCodec::as_head(_space.view_of({head.generation, head.hash}).state), pause);
+      out.data.insert(out.data.end(), other.data.begin(), other.data.end());
+      out.control.insert(out.control.end(), other.control.begin(), other.control.end());
+    }
     const auto reader = _read_nodes();
     out.batches = neutral_batches(*NeutralCodec::as_head(view.state));
     out.garbage = heads::retirements_of(out.batches, *reader, neutral_batch_magic, nullptr, pause);
-    out.generation = view.generation;
+    out.generation = stamped;
     out.complete = true;
     latest = out;
     return out;
@@ -439,6 +449,17 @@ class NeutralSpaceProvider final : public contract::ReachabilityProvider {
   std::function<void(const NeutralHead&, contract::Reachability&)> extra_roots;
 
  private:
+  uint64_t stamp(const std::vector<heads::HeadIdentity>& heads) const {
+    uint64_t out = _space.replica().generation() + 1;
+    for (const auto& head : heads) {
+      uint64_t leading = 0;
+      for (size_t i = 0; i < 8; ++i) leading = (leading << 8) | head.hash.bytes[i];
+      out = (out * 1099511628211ULL) ^ leading;
+    }
+    // Neither of the answers with a meaning of their own.
+    return out == 0 || out == std::numeric_limits<uint64_t>::max() ? 1 : out;
+  }
+
   contract::Reachability answer(const NeutralHead& head, const std::function<void()>& pause) {
     contract::Reachability out;
     if (!head.root) return out;

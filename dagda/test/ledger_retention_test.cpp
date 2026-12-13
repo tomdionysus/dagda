@@ -45,6 +45,7 @@
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/sealed_journal.h"
 #include "dagda/store/object_id.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/encoding/base.h"
@@ -81,6 +82,26 @@ ObjectId id(uint8_t n) {
   ObjectId out{};
   out.bytes[0] = n;
   return out;
+}
+
+// A claim refused for want of room costs no later claim: one acknowledged once there is room again is there after a
+// restart. Lost, its object is the collector's to remove.
+TEST(LedgerRetention, AClaimMadeAfterTheDiskWasFullOutlivesARestart) {
+  dannan::test::TempDir t;
+  const auto origin = NodeId::random();
+  {
+    auto retention = open_store(t.path());
+    retention.retain(data, id(1), {origin, 1});
+    {
+      const test::FullAt full(t.path() / "retention" / "claims.log", 10);
+      EXPECT_THROW(retention.retain(data, id(2), {origin, 2}), std::runtime_error);
+    }
+    retention.retain(data, id(3), {origin, 3});
+    EXPECT_TRUE(retention.retained(data, id(3)));
+  }
+  auto reopened = open_store(t.path());
+  EXPECT_TRUE(reopened.retained(data, id(1)));
+  EXPECT_TRUE(reopened.retained(data, id(3)));
 }
 
 // Macha: test_retention_claims_are_causal_durable_and_observed_remove.

@@ -198,8 +198,7 @@ RepairLists Repair::lists() const {
 
 RepairResult Repair::transfer(Turn& turn, const RepairLists& lists) {
   const auto started = dannan::contract::Clock::now();
-  auto out = _store.repair_step(lists, static_cast<uint64_t>(_credit), RepairWindow{burst()},
-                                [&] { return _share.should_yield(_time.now(), higher_class_active(turn)); });
+  auto out = _store.repair_step(lists, credit(), RepairWindow{burst()}, [&] { return _share.should_yield(_time.now(), higher_class_active(turn)); });
   // Split by whether a higher class was present as the step ended: repair idle
   // against repair on its share.
   const std::string load = higher_class_active(turn) ? "loaded" : "idle";
@@ -213,8 +212,13 @@ RepairResult Repair::transfer(Turn& turn, const RepairLists& lists) {
                      " remote_ops=" + std::to_string(out.remote_operations) + " in_flight=" + std::to_string(out.in_flight) +
                      " complete=" + std::to_string(out.complete ? 1 : 0) + " yielded=" + std::to_string(out.yielded ? 1 : 0));
   _walks_restored = 0;
-  _credit = std::max(0.0, _credit - static_cast<double>(out.credit_spent));
+  spend(out);
   return out;
+}
+
+void Repair::spend(const RepairResult& out) {
+  const double floor = std::min(0.0, _credit);
+  _credit = std::max(floor, _credit - static_cast<double>(out.credit_spent)) - static_cast<double>(out.overdrawn);
 }
 
 void Repair::observe(const RepairResult& out, const std::string& load) {
@@ -226,7 +230,7 @@ void Repair::observe(const RepairResult& out, const std::string& load) {
 
 RepairResult Repair::drain(std::chrono::milliseconds deadline) {
   auto out = _store.repair_drain(deadline);
-  _credit = std::max(0.0, _credit - static_cast<double>(out.credit_spent));
+  spend(out);
   // What landed is recorded as a step's is, split by whether a higher class is present.
   observe(out, paced_by() ? "loaded" : "idle");
   return out;
@@ -237,7 +241,7 @@ RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step)
   if (step.yielded) return RepairSettled::yielded;
   if (!step.complete || step.in_flight || walks.restored || step.bytes_transferred || walks.unfinished) return RepairSettled::more_work;
   if (walks.waiting_for_credit) return RepairSettled::waiting_for_credit;
-  _credit = 0.0;
+  _credit = std::min(0.0, _credit);
   return RepairSettled::quiescent;
 }
 
@@ -259,7 +263,8 @@ RepairPass Repair::pass(std::stop_token stop) {
   const std::shared_ptr<const void> identity[3] = {current.inventory, current.pull, current.lacks};
   const auto events = _context.events().total();
   if (_quiescent) {
-    if (events == _quiescent_events && std::equal(std::begin(identity), std::end(identity), std::begin(_quiescent_lists))) {
+    const bool retry_due = _quiescent_until && now >= *_quiescent_until;
+    if (!retry_due && events == _quiescent_events && std::equal(std::begin(identity), std::end(identity), std::begin(_quiescent_lists))) {
       note(RepairGate::quiescent);
       return out;
     }
@@ -280,8 +285,11 @@ RepairPass Repair::pass(std::stop_token stop) {
   }
   note(RepairGate::ran);
   if (settle(walks, out.step) == RepairSettled::quiescent) {
-    // Nothing to do: quiet until an event or the survey's lists change.
+    // Nothing to do: quiet until an event, until the survey's lists change, or until the
+    // first object the pass left on a retry is due.
     _quiescent = true;
+    _quiescent_until.reset();
+    if (out.step.retry_in) _quiescent_until = now + *out.step.retry_in;
     _quiescent_events = events;
     std::copy(std::begin(identity), std::end(identity), std::begin(_quiescent_lists));
   }

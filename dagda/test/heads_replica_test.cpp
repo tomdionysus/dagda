@@ -29,6 +29,7 @@
 
 #include "dagda/contract/stopping.h"
 #include "dagda/heads/replica.h"
+#include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dannan/identity/durable_file.h"
 
@@ -1154,6 +1155,59 @@ TEST(HeadsReplica, ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBr
   EXPECT_FALSE(std::filesystem::exists(mark));
 }
 
+// Up to 0.5.0 a space with no author record wrote under the node's own id, as every other space of
+// that node did. It leaves that id at its next open, once, and keeps it among the past ones.
+TEST(HeadsReplica, ASpaceThatWroteUnderTheNodesIdLeavesItOnce) {
+  ReplicaBed bed;
+  const auto replica = bed.open();
+  const auto fresh = NodeId::random();
+  EXPECT_FALSE(replica->leave_node_author(fresh)) << "no record yet, so nothing to leave";
+  const auto author = replica->reserve_mutation_dot(fresh, {}).author;
+
+  // A record whose author is the id asked about, as 0.5.0 left one.
+  auto reopened = bed.open();
+  EXPECT_FALSE(reopened->leave_node_author(fresh)) << "its author is its own already";
+  EXPECT_TRUE(reopened->leave_node_author(author));
+  EXPECT_FALSE(reopened->leave_node_author(author));
+  const auto next = reopened->reserve_mutation_dot(author, {{author, 1}});
+  EXPECT_NE(next.author, author);
+  EXPECT_EQ(next.sequence, 1U);
+  EXPECT_EQ(bed.open()->author_ids(author, {}), (std::vector<NodeId>{next.author, author, fresh}));
+}
+
+// The new author is on the disk before the open that chose it ends, so before anything is written
+// under it. A crash before its record replaces the old one leaves the old one whole, and a later
+// open chooses again; once it is replaced, every later open has that one.
+TEST(HeadsReplica, ACrashBeforeTheNewAuthorIsRecordedLeavesTheNodesIdToTheNextOpen) {
+  ReplicaBed bed;
+  const auto file = bed.path() / "author.meta";
+  const auto author = bed.open()->reserve_mutation_dot(NodeId::random(), {}).author;
+  const auto kept = bed.path() / "kept";
+  std::filesystem::copy_file(file, kept);
+  ASSERT_TRUE(bed.open()->leave_node_author(author));
+  std::filesystem::rename(kept, file);
+  std::ofstream(file.string() + ".tmp") << "half a record";
+
+  ASSERT_TRUE(bed.open()->leave_node_author(author));
+  const auto chosen = bed.open()->author_ids(author, {}).front();
+  EXPECT_NE(chosen, author);
+  for (uint64_t sequence = 1; sequence < 4; ++sequence) {
+    const auto replica = bed.open();
+    EXPECT_FALSE(replica->leave_node_author(author));
+    EXPECT_EQ(replica->reserve_mutation_dot(author, {}), (Dot{chosen, sequence}));
+  }
+}
+
+TEST(HeadsReplica, AnUnreadableAuthorRecordIsTheFirstMutationsToReport) {
+  ReplicaBed bed;
+  const auto node = NodeId::random();
+  (void)bed.open()->reserve_mutation_dot(node, {});
+  std::ofstream(bed.path() / "author.meta", std::ios::trunc) << "damaged";
+  const auto replica = bed.open();
+  EXPECT_FALSE(replica->leave_node_author(node));
+  EXPECT_THROW((void)replica->reserve_mutation_dot(node, {}), std::runtime_error);
+}
+
 // test_a_lost_author_record_starts_a_new_author (SM:2291).
 TEST(HeadsReplica, ALostAuthorRecordStartsANewAuthor) {
   ReplicaBed bed;
@@ -1600,6 +1654,102 @@ TEST(HeadsReplica, AStoredCommitIsNotAHeadUntilAcceptedAndHistoryGrowsByTheDelta
   EXPECT_EQ(reopened_again->current().hash, delta_next.hash);
   EXPECT_EQ(reopened_again->committed().hash, delta_next.hash);
   EXPECT_EQ(test::neutral_head_from(reopened_again->current().payload).notes.get().at("item"), "456");
+}
+
+// The same, read back without a restart: an entry written after one the disk cut short is found where it is.
+TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullIsReadBackHere) {
+  ReplicaBed bed;
+  auto replica = bed.open("node", {}, true, 1024);
+  auto head = head_with({"item"}, {{author(1), 7}});
+  head.notes.set("padding", std::string(4000, 'x'));
+  commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+  head.notes.set("item", "2");
+  head.clock[author(1)] = 8;
+  const auto second = record_after(replica->current(), neutral_payload(head));
+  {
+    const test::FullAt full(bed.path("node") / "history.log", 10);
+    bool stored = false;
+    try {
+      stored = replica->store_commit(second);
+    } catch (const std::exception&) {
+    }
+    EXPECT_FALSE(stored);
+  }
+  commit_record(*replica, second);
+  head.notes.set("item", "3");
+  head.clock[author(1)] = 9;
+  commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+  const auto read = replica->materialized(second.hash);
+  ASSERT_NE(read, nullptr);
+  EXPECT_EQ(read->record.payload, second.payload);
+}
+
+// The operator is told once when the history takes no writes, and once when it takes them again.
+TEST(HeadsReplica, AHistoryThatCannotBeWrittenIsSaidOnceAndSoIsItsReturn) {
+  ReplicaBed bed;
+  const auto sink = std::make_shared<test::RecordingSink>();
+  auto options = bed.options("node");
+  options.accept_pristine_genesis_authority = true;
+  options.logger = test::logger_into(sink);
+  Replica replica(std::move(options));
+  auto head = head_with({"item"}, {{author(1), 7}});
+  commit_record(replica, record_after(replica.current(), neutral_payload(head)));
+  head.notes.set("item", "2");
+  head.clock[author(1)] = 8;
+  const auto second = record_after(replica.current(), neutral_payload(head));
+  for (int i = 0; i < 3; ++i) {
+    const test::FullAt full(bed.path("node") / "history.log", 10);
+    try {
+      EXPECT_FALSE(replica.store_commit(second));
+    } catch (const std::exception&) {
+    }
+  }
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, "history.log takes no writes: "), 1u) << sink->text();
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "history.log takes writes again"), 0u) << sink->text();
+  commit_record(replica, second);
+  head.notes.set("item", "3");
+  head.clock[author(1)] = 9;
+  commit_record(replica, record_after(replica.current(), neutral_payload(head)));
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, "history.log takes no writes: "), 1u) << sink->text();
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "history.log takes writes again"), 1u) << sink->text();
+}
+
+// A history entry the disk had no room for leaves nothing before the next one: what is accepted once there is room
+// again is whole after a restart, and none of it is set aside as a damaged tail.
+TEST(HeadsReplica, HistoryWrittenAfterTheDiskWasFullOutlivesARestart) {
+  ReplicaBed bed;
+  Record third;
+  {
+    auto replica = bed.open("node");
+    auto head = head_with({"item"}, {{author(1), 7}});
+    head.notes.set("padding", std::string(4000, 'x'));
+    commit_record(*replica, record_after(replica->current(), neutral_payload(head)));
+    head.notes.set("item", "2");
+    head.clock[author(1)] = 8;
+    const auto second = record_after(replica->current(), neutral_payload(head));
+    {
+      const test::FullAt full(bed.path("node") / "history.log", 10);
+      bool stored = false;
+      try {
+        stored = replica->store_commit(second);
+      } catch (const std::exception&) {
+      }
+      EXPECT_FALSE(stored);
+    }
+    commit_record(*replica, second);
+    head.notes.set("item", "3");
+    head.clock[author(1)] = 9;
+    third = record_after(replica->current(), neutral_payload(head));
+    commit_record(*replica, third);
+  }
+  auto reopened = bed.open("node");
+  EXPECT_EQ(reopened->committed().hash, third.hash);
+  EXPECT_EQ(reopened->current().hash, third.hash);
+  for (const auto& entry : std::filesystem::directory_iterator(bed.path("node"))) {
+    const auto name = entry.path().filename().string();
+    EXPECT_EQ(name.find("corrupt"), std::string::npos) << name;
+    EXPECT_EQ(name.find("quarantine"), std::string::npos) << name;
+  }
 }
 
 // The same case's journal half: state accepted but not committed stays current after

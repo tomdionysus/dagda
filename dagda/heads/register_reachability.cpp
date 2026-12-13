@@ -13,6 +13,7 @@
 #include <span>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 
 #include "dagda/contract/stopping.h"
 #include "dagda/heads/exchange.h"
@@ -45,19 +46,38 @@ uint64_t as_generation(const Hash256& digest) {
   return out;
 }
 
+// One space's part of the stamp: its view, and which heads are usable here. The heads are part
+// of it because one can stand beside another, or go, with the view and its generation unmoved.
+void stamp_space(Sha256Hasher& hash, const SpaceId& id, uint64_t generation, uint64_t revision, std::span<const HeadIdentity> heads) {
+  hash.update(id.bytes);
+  hash_u64(hash, generation);
+  hash_u64(hash, revision);
+  hash_u64(hash, heads.size());
+  for (const auto& head : heads) {
+    hash_u64(hash, head.generation);
+    hash.update(head.hash.bytes);
+  }
+}
+
 // What one view of a register space refers to: the objects its registers name (DATA) and the
-// nodes of its tree (CONTROL). Throws when a node or a list cannot be read.
-void refer(const Space& space, const RegisterMap& map, const SpaceView& view, const TreeNodeStore& nodes, const std::function<void()>& pause,
-           contract::Reachability& out) {
-  const auto named = map.named_objects(view, nodes, pause);
+// nodes of its tree (CONTROL). Answers who wrote its registers. Throws when a node or a list
+// cannot be read.
+RegisterWriters refer(const Space& space, const RegisterMap& map, const SpaceView& view, const TreeNodeStore& nodes, const std::function<void()>& pause,
+                      contract::Reachability& out) {
+  RegisterWriters writers;
+  const auto named = map.named_objects(view, nodes, pause, &writers);
   out.data.insert(out.data.end(), named.begin(), named.end());
-  if (!space.spec().tree) return;
+  if (!space.spec().tree) return writers;
   if (const auto root = space.fields(view).root) space.spec().tree->collect_nodes(*root, nodes, out.control, pause);
+  return writers;
 }
 
 }  // namespace
 
-RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces) : _registers(registers), _spaces(spaces) {}
+RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes)
+    : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)) {
+  if (!_nodes) throw std::invalid_argument("the register spaces' reachability needs the nodes known");
+}
 
 std::vector<RegisterReachability::Open> RegisterReachability::open() const {
   std::vector<Open> out;
@@ -69,6 +89,35 @@ std::vector<RegisterReachability::Open> RegisterReachability::open() const {
 
 size_t RegisterReachability::open_spaces() const { return open().size(); }
 
+std::set<NodeId> RegisterReachability::listed_elsewhere() const {
+  std::set<NodeId> out;
+  for (const auto* exchange : _spaces->exchanges()) {
+    if (_registers.find(exchange->space_id())) continue;
+    const auto* space = _spaces->find(exchange->space_id());
+    if (!space) continue;
+    for (const auto& head : space->usable_heads())
+      for (const auto& [author, sequence] : space->fields(space->view_of(HeadIdentity{head.generation, head.hash})).clock) out.insert(author);
+  }
+  return out;
+}
+
+void RegisterReachability::prove(const Space& space, const RegisterMap& map, const Record& head, const SpaceView& view, const RegisterWriters& writers) {
+  if (head.generation < 2 || writers.newest.empty()) return;
+  const auto clock = space.fields(view).clock;
+  if (std::all_of(clock.begin(), clock.end(), [&](const auto& entry) { return _proven.contains(entry.first); })) return;
+  std::optional<NodeId> author;
+  try {
+    author = map.sole_author(space.view_of(HeadIdentity{head.generation - 1, head.previous}), view);
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception&) {
+    return;  // A parent not held, or not readable, proves nothing.
+  }
+  // Every register it wrote bears its stamp, above any its parent carried, and names the node
+  // that wrote it. Where that is the author itself, the space wrote under the node's id.
+  if (author && !writers.newest.contains(*author)) _proven.insert(*author);
+}
+
 uint64_t RegisterReachability::generation() {
   const auto spaces = open();
   if (spaces.empty()) return 0;
@@ -76,9 +125,10 @@ uint64_t RegisterReachability::generation() {
   hash_text(hash, "dagda.register-reachability.generation");
   for (const auto& entry : spaces) {
     const auto* space = _spaces->find(entry.id);
-    hash.update(entry.id.bytes);
-    hash_u64(hash, space ? space->current_generation() : 0);
-    hash_u64(hash, space ? space->current_revision() : 0);
+    if (space)
+      stamp_space(hash, entry.id, space->current_generation(), space->current_revision(), space->usable_head_identities());
+    else
+      stamp_space(hash, entry.id, 0, 0, {});
   }
   return as_generation(hash.finish());
 }
@@ -102,38 +152,49 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
   hash_text(stamp, "dagda.register-reachability.generation");
   for (const auto& entry : spaces) {
     auto* space = _spaces->find(entry.id);
-    stamp.update(entry.id.bytes);
     if (!space) {
       out.complete = false;
-      hash_u64(stamp, 0);
-      hash_u64(stamp, 0);
+      stamp_space(stamp, entry.id, 0, 0, {});
       continue;
     }
+    // Which heads are usable, read before the heads themselves: one that arrives while they
+    // are read is not in the stamp, so generation() moves past this inventory.
+    std::vector<HeadIdentity> identities;
+    uint64_t generation = 0;
+    uint64_t revision = 0;
     try {
+      identities = space->usable_head_identities();
       // A sole head held here and not yet read: the view moves to it, as a read would, so the
       // collector is not held behind a space no host has read since.
       const auto heads = space->usable_heads();
+      // One accepted and not among those read cannot be read here: what it refers to is unknown.
+      for (const auto& at : identities)
+        if (std::none_of(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == at.hash; })) out.complete = false;
       if (heads.size() == 1) space->follow(HeadIdentity{heads.front().generation, heads.front().hash});
       const auto view = space->current();
-      if (!view) {
-        out.complete = false;
-        hash_u64(stamp, 0);
-        hash_u64(stamp, 0);
-        continue;
-      }
-      hash_u64(stamp, view->generation);
-      hash_u64(stamp, view->revision);
-      const auto nodes = space->reader();
-      refer(*space, *entry.map, *view, *nodes, pause, out);
-      // With several heads, what each names stays too, whichever the merge keeps.
-      if (heads.size() > 1)
+      if (view) {
+        generation = view->generation;
+        revision = view->revision;
+        const auto nodes = space->reader();
+        const auto read = [&](const SpaceView& at, const Record* head) {
+          const auto writers = refer(*space, *entry.map, at, *nodes, pause, out);
+          _known_nodes.insert(writers.all.begin(), writers.all.end());
+          if (head) prove(*space, *entry.map, *head, at, writers);
+        };
+        const auto viewed = std::find_if(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == view->hash; });
+        read(*view, viewed == heads.end() ? nullptr : &*viewed);
+        // What every other usable head names stays too, whichever a merge keeps.
         for (const auto& head : heads)
-          if (head.hash != view->hash) refer(*space, *entry.map, space->view_of(HeadIdentity{head.generation, head.hash}), *nodes, pause, out);
+          if (head.hash != view->hash) read(space->view_of(HeadIdentity{head.generation, head.hash}), &head);
+      } else {
+        out.complete = false;
+      }
     } catch (const contract::MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
       out.complete = false;
     }
+    stamp_space(stamp, entry.id, generation, revision, identities);
   }
   out.generation = spaces.empty() ? 0 : as_generation(stamp.finish());
   _last_stamp = out.generation;
@@ -144,11 +205,15 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
   const auto spaces = open();
   if (spaces.empty()) return std::nullopt;
   std::vector<HeldSpace> held;
+  auto spaces_own = _proven;
   Sha256Hasher hash;
   hash_text(hash, "dagda.register-reachability.release");
   for (const auto& entry : spaces) {
-    const auto* space = _spaces->find(entry.id);
+    auto* space = _spaces->find(entry.id);
     if (!space) return std::nullopt;
+    const auto authors = space->replica().own_authors();
+    spaces_own.insert(authors.own.begin(), authors.own.end());
+    if (authors.node) _known_nodes.insert(*authors.node);
     HeldSpace one{entry.id, {}};
     for (const auto& head : space->usable_heads()) one.heads.push_back(HeadIdentity{head.generation, head.hash});
     if (one.heads.empty()) return std::nullopt;
@@ -161,17 +226,32 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
     }
     held.push_back(std::move(one));
   }
+  for (const auto& node : _nodes()) _known_nodes.insert(node);
+  std::set<NodeId> elsewhere;
+  try {
+    elsewhere = listed_elsewhere();
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+  // In the digest, so a release answered before an author was withheld is not used after, and
+  // one newly known to be a space's own brings another.
+  for (const auto* authors : {&_known_nodes, &elsewhere, &spaces_own}) {
+    hash_u64(hash, authors->size());
+    for (const auto& author : *authors) hash.update(author.bytes);
+  }
   const Hash256 digest = hash.finish();
-  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.first == digest; });
+  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.head == digest; });
   if (found == _releases.end()) {
-    _releases.emplace_back(digest, std::move(held));
+    _releases.push_back(Release{digest, std::move(held), std::move(elsewhere), std::move(spaces_own)});
     if (_releases.size() > releases_kept) _releases.erase(_releases.begin());
   }
   return digest;
 }
 
 contract::Reachability RegisterReachability::release(const contract::Hash256& head) {
-  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.first == head; });
+  const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.head == head; });
   if (found == _releases.end()) throw std::invalid_argument("not a release head the register spaces answered");
   contract::Reachability out;
   out.complete = true;
@@ -181,7 +261,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
     const auto [at, inserted] = out.clock.try_emplace(author, sequence);
     if (!inserted) at->second = std::min(at->second, sequence);
   };
-  for (const auto& held : found->second) {
+  for (const auto& held : found->spaces) {
     auto* space = _spaces ? _spaces->find(held.id) : nullptr;
     const auto map = _registers.find(held.id);
     if (!space || !map) {
@@ -192,7 +272,8 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
       const auto nodes = space->reader();
       for (const auto& at : held.heads) {
         const auto view = space->view_of(at);
-        refer(*space, *map, view, *nodes, {}, out);
+        const auto writers = refer(*space, *map, view, *nodes, {}, out);
+        _known_nodes.insert(writers.all.begin(), writers.all.end());
         // A sole head gives its clock; with several the space abstains: every author any of
         // them lists is clocked at zero, so no claim it wrote is released.
         for (const auto& [author, sequence] : space->fields(view).clock) lower(author, held.heads.size() == 1 ? sequence : 0);
@@ -203,6 +284,10 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
       out.complete = false;
     }
   }
+  for (auto& [author, sequence] : out.clock)
+    if (found->elsewhere.contains(author) || !found->spaces_own.contains(author)) sequence = 0;
+  // All known now: the heads just read may name a writer no inventory has.
+  for (const auto& node : _known_nodes) out.clock[node] = 0;
   return out;
 }
 

@@ -8,16 +8,64 @@ A restored node has forgotten what it did after the backup, while its peers have
 gave its commits must not be used again. The step below is done on the restored files, before the
 node first starts.
 
+Keep the file `node-id` in the state directory as the backup has it. A node that must have a new id
+starts with a new state directory, a new custody and an empty store: under a store 0.5.0 first wrote,
+a changed id can let its peers free what it still claims there.
+
 ## Its commits: a new author in every head space
 
 Each node numbers its commits in a space, one after another, and peers take a number to mean every
 commit of that author up to it. A restored node would count on from the backup's number, and a
-commit under a number its peers have already seen is one they ignore. Dagda makes commits of its
-own, for leases and when it merges, so holding the host's writes back does not prevent it.
+commit under a number its peers have already seen is one they ignore. What is lost goes on every node,
+those never restored included, and depends on how many commits the node makes in that space before it
+meets its peers, against how many it had made there after the backup:
+
+- fewer: what it wrote since the restore;
+- as many: both, in a space whose merge goes by the clock. A register space keeps both;
+- more: what it wrote after the backup and before the restore, acknowledged while the cluster was healthy.
+
+So never start a node from an older copy without the step below. Dagda
+makes commits of its own, for leases and when it merges, so holding the host's writes back does not
+prevent it.
 
 Put an empty file named `author-chain-broken` in each directory under `heads/` of the node's state
 directory. At its first commit in that space the node takes a new author id and starts again from
 one, and removes the file. Its earlier commits are still known as its own.
+
+Tests with two nodes restore an older copy, and show each of these losses without the file and none with
+it: on 0.8.5's code for the three counts, in a register space and in a space of the host's own; on 0.5.0,
+0.7.0 and 0.8.2 for the first two counts, with the file for the first only, in a space of the host's own. Other versions
+are not tried.
+
+The host's own counters go back with the backup too: a number the host gives out per node, such as an inode
+number, may already have been used by the node before it was restored, and a new author does not change that.
+A host that keeps such counters gives out none until the node has caught up, as below.
+
+## How old the state may be
+
+Do not start a node on a state as old as the shortest tombstone window of its register spaces
+(`heads::TombstonePolicy`, 30 days by default) or older. Count to the moment the node has caught up,
+not to its start. By then its peers may have dropped the record of a removal while the old state still
+holds the removed key. If the node also has commits its peers never saw, the two are merged and the key
+comes back: a removed account or key, say. Such commits are ones made just before it stopped, while it
+was cut off, or after its start and before it caught up, Dagda's own among them. Dagda does not check
+the age, at the open or at a merge, so whoever restores must. A space that keeps its tombstones for
+good (`TombstonePolicy::never`) has no such limit.
+
+The same holds for a node that was switched off that long, and for nodes that kept running but were
+cut off from each other that long: there either side can bring back what the other removed.
+
+Such a node can be started empty instead, and its peers fill it, **only if** they are up, current and
+between them hold everything it holds. Keep its old state until that is sure, and check first:
+
+- **It is the only node, or every node was off that long.** Do not empty it: that loses the data. Start
+  the nodes on the states they have. Nodes that stopped together have dropped no removal the others
+  still lack; if one ran on much longer than the rest, that one is the current one.
+- **It wrote while it was cut off.** Emptying it loses those writes. Copy them out through the host
+  first and write them again afterwards.
+- **It holds objects no inventory names.** Repair brings an empty node only DATA and CONTROL that a
+  peer's `ReachabilityProvider` names, and the DATA its open register spaces name. Anything else, a host's own
+  CONTROL objects among them, the host must put back itself.
 
 ## Before the host serves
 

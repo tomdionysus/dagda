@@ -36,7 +36,9 @@ Dagda always runs the collector, and no hosted system runs its own. The register
 a node feed it through the node's own reachability provider, whether or not the node owner has
 registered one; with an owner, the collector keeps what either names. What a register names
 stays, with the nodes of the space's tree; while a space holds more than one head, what each
-names stays and no claim its authors wrote is released. With no owner registered, the DATA
+names stays and no claim its authors wrote is released. While any register space is open on a node, no claim made
+there under a node's own id is released either, nor one under an author that another open space lists as well: a claim
+does not say which space made it (stores 0.5.0 wrote have such claims). With no owner registered, the DATA
 sweep frees only an object claimed on this node whose claims are all released, never one this
 node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its
@@ -105,8 +107,8 @@ How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
 - **A window**, 30 days by default (`register_tombstone_window`, Dannan's `forget_after`). A
   tombstone whose commit is older than the window is dropped by the next mutation that
   touches its leaf; the merge never drops one. A fold inside the window never revives a
-  removed key. A node away for longer than the window, coming back with an old write of a
-  removed key, does revive it: that node is past Dannan's forget too and rejoins as new.
+  removed key. A node whose state is older than the window, after a long absence or from a
+  backup, can revive a removed key, and nothing in Dagda refuses or warns: see @ref restore "Restoring a node".
 - **Never**: tombstones are kept for good. With `tombstone_wins` as well, a removed key is
   never written again: a put onto its tombstone is refused as a conflict.
 
@@ -183,6 +185,11 @@ load. `get_at`, `get_register_at` and `list_at` take the head to read at. They a
 that head held, whatever has been committed since, for as long as this node holds the head;
 a head it does not hold answers unfinished, saying so.
 
+A head that is read is not kept for the reader. Once the space has moved on, this node may let go of
+the head in the middle of a load that takes several pages, and the next page then answers
+unfinished because the head is not held. Drop what was loaded, take the head as it is now, and load the
+whole from there. Never go on at another head with the pages already read.
+
 @snippet registers.cpp moves
 
 ## Following changes
@@ -190,8 +197,14 @@ a head it does not hold answers unfinished, saying so.
 Once loaded at one head, a host follows the space from there. `Context::heads().watch()` on
 the space's id posts a notice (`heads::HeadMoved`, a `before` and an `after`) to the
 executor given, never inline, each time this node's committed head moves, by a commit here or
-one taken from a peer. The notices are posted in the order of the moves, each one's `before`
-the previous one's `after`, so they chain from the head the host loaded at.
+one taken from a peer. The notices form one chain: each one's `before` is the `after` of the one
+before it. Follow them by those names, not by arrival, since two moves made close together on two
+threads can be posted the other way round: a notice whose `before` is not the head the host stands
+at is early, and waits for the one it follows.
+
+Read at the head the notice names, its `after`, with `get_at`, `get_register_at`, `list_at` or
+`changed`. Do not read the current view for it, with `get`, `list` or a `local` read of the head: a notice can
+arrive before the current view has moved, and such a read then answers the older head.
 
 @snippet registers.cpp watch
 
@@ -200,7 +213,8 @@ whose registers differ between two heads this node holds, with both sides as hel
 tombstone is a register here; a side with nothing is none). It reads only where the two
 trees differ, so it costs the change, not the map. Applying it from the loaded head to a
 notice's `after` brings the host exactly up to that head, and the next notice goes on from
-there.
+there. Both heads must still be held. When either is not, the answer is unfinished: load the whole
+again at the `after` of the newest notice, as for a load cut short.
 
 @snippet registers.cpp changed
 

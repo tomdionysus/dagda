@@ -67,7 +67,9 @@ struct ControlDebt {
 ///
 /// CONTROL debts (ControlDebt) share the journal and are kept apart from the DATA debts: an
 /// id can owe both. Their frames are variable-length, so a node older than 0.8.0 refuses a
-/// journal holding one.
+/// journal holding one, paid or not. Once the last CONTROL debt is paid their frames are taken
+/// out: at once while 1024 DATA debts or fewer are held, or else by a later payment or the next
+/// open.
 ///
 /// Thread-safe. owe(), paid(), owe_control() and paid_control() wait on the state device when
 /// they change something; the reads wait on nothing.
@@ -79,7 +81,9 @@ class OwedCopies {
   /// Opens the record at `path`, replaying it; creates nothing until the first debt. Throws
   /// std::invalid_argument without a key, and std::runtime_error for a file that cannot be read
   /// or holds a frame this reader refuses.
-  OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger);
+  /// `read` is how the journal is read.
+  OwedCopies(std::filesystem::path path, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
+             JournalRead read = read_journal_file);
   /// Not copyable.
   OwedCopies(const OwedCopies&) = delete;
   /// Not copyable.
@@ -124,6 +128,7 @@ class OwedCopies {
   static ControlKey key_of(const ControlDebt& debt) { return {debt.id, debt.kind, debt.dot}; }
 
   void append(uint8_t op, const store::ObjectId& id) DANNAN_REQUIRES(_mutex);
+  void compact_if_due() DANNAN_REQUIRES(_mutex);
   void compact() DANNAN_REQUIRES(_mutex);
   void apply(std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex);
   size_t held() const DANNAN_REQUIRES(_mutex) { return _owed.size() + _control.size(); }
@@ -131,11 +136,14 @@ class OwedCopies {
   const std::filesystem::path _path;
   const std::shared_ptr<const domain::StorageKey> _key;
   const dannan::status::ScopedLogger _logger;
+  const JournalRead _read;
   mutable dannan::contract::Mutex _mutex;
   std::unique_ptr<SealedJournal> _journal DANNAN_GUARDED_BY(_mutex);
   std::set<store::ObjectId> _owed DANNAN_GUARDED_BY(_mutex);
   std::map<ControlKey, ControlDebt> _control DANNAN_GUARDED_BY(_mutex);
   size_t _frames DANNAN_GUARDED_BY(_mutex) = 0;
+  // Whether the journal holds a frame of a CONTROL debt, paid ones included.
+  bool _control_frames DANNAN_GUARDED_BY(_mutex) = false;
 };
 
 }  // namespace dagda::ledger

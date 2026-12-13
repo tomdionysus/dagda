@@ -134,14 +134,14 @@ Bytes encode_prune(RetentionClass type, std::span<const ObjectId> ids) {
 }  // namespace retention_format
 
 RetentionStore::RetentionStore(const std::filesystem::path& state, std::shared_ptr<const domain::StorageKey> key, dannan::status::ScopedLogger logger,
-                               size_t cache_bytes)
+                               size_t cache_bytes, JournalRead read)
     : _root(state / "retention"),
       _key(std::move(key)),
       _logger(std::move(logger)),
-      _journal(_root / "claims.log", _key, retention_format::journal_aad, retention_format::max_journal_frame, _logger) {
+      _journal(_root / "claims.log", _key, retention_format::journal_aad, retention_format::max_journal_frame, _logger, read) {
   if (!_key) throw std::invalid_argument("a retention store needs a key");
   std::filesystem::create_directories(_root);
-  load(cache_bytes);
+  load(cache_bytes, read);
 }
 
 RetentionStore::ClassLedger& RetentionStore::class_for(RetentionClass type) { return type == RetentionClass::data ? _data : _control; }
@@ -309,7 +309,7 @@ void RetentionStore::load_journal_locked() {
       retention_format::max_read_frame, "retention journal");
 }
 
-void RetentionStore::load(size_t cache_bytes) {
+void RetentionStore::load(size_t cache_bytes, const JournalRead& read) {
   Lock lock(_mutex);
   const bool marked = std::filesystem::exists(_root / "ledger");
   if (!marked && retention_holds_unmoved_checkpoint(_root))
@@ -319,8 +319,8 @@ void RetentionStore::load(size_t cache_bytes) {
   data_options.cache_bytes = cache_bytes - cache_bytes / 4;
   ObjectTrie::Options control_options;
   control_options.cache_bytes = cache_bytes / 4;
-  _data.trie = std::make_unique<ObjectTrie>(_root / "ledger-data", _key, data_options, _logger);
-  _control.trie = std::make_unique<ObjectTrie>(_root / "ledger-control", _key, control_options, _logger);
+  _data.trie = std::make_unique<ObjectTrie>(_root / "ledger-data", _key, data_options, _logger, read);
+  _control.trie = std::make_unique<ObjectTrie>(_root / "ledger-control", _key, control_options, _logger, read);
   if (!marked) {
     // Tries holding claims under no marker: Macha rebuilt both empty and
     // replayed the journal, losing every checkpointed claim
