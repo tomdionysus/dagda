@@ -155,6 +155,11 @@ Known faults, not fixed here:
 - **No status key says what a node owes.** A host reads `DistributedStore::owed_count` (DATA) and `control_owed_count`
   (CONTROL). An operator has the lines at the open, `N objects still owe copies` and `N CONTROL debts still owed`;
   neither appears when nothing is owed.
+- **The survey's pacing reads the real clock.** After the inventory or this node's holdings change, the next survey
+  waits twenty times the last one's cost, and that cost is measured on the process's own clock rather than the time
+  source the node is given. No test drives this pacing yet. A test that steps the node's time cannot move it; one case
+  did not see a new object while it stepped, and now runs with the pacing off. 0.8.6 is planned to measure the cost
+  through the node's time source and test the pacing itself.
 - **A node may hold a register head without the tree under it.** Found by reading the code, not yet shown by a test. A
   node that reads a head fetches the record from its writer, but the tree nodes under it come later, by the writer's own
   push. If the writer stops before that push, commits and reads at the other nodes that need one of those tree nodes fail

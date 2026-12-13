@@ -601,11 +601,15 @@ TEST(StoreRepair, ACopyThatCostsMoreThanTheBankIsStillSentAndItsCostIsOwed) {
 struct SlowLink {
   static constexpr uint64_t rate = 100 * 1024;
 
-  SlowLink(dannan::test::SteppedTime& time, double fraction) {
+  SlowLink(dannan::test::SteppedTime& time, double fraction, unsigned survey_share = 0) {
     auto slow = windowed(time);
     slow.store.replication = 3;
     slow.repair.max_bandwidth = rate;
     slow.repair.idle_bandwidth_fraction = fraction;
+    // The survey's pacing waits a multiple of its last cost, measured on the real clock, which
+    // the stepped passes here do not move: unpaced, a list held between passes is surveyed at the
+    // next one, however slowly the build runs.
+    slow.availability.share = survey_share;
     writer = &cluster.add("writer", slow);
     owners = {&cluster.add("one", options(3)), &cluster.add("two", options(3))};
     cluster.start_all();
