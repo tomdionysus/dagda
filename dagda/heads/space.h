@@ -286,6 +286,21 @@ struct SpaceView {
   uint64_t revision = 0;
   Hash256 hash{};  ///< The head's record hash; with `generation`, its HeadIdentity.
   State state;     ///< The head decoded by the owner's codec.
+  /// Empty when the read that gave this view was whole. Otherwise the read's one time point
+  /// (survey_call after it began) passed before it was, and this names what it left, each
+  /// "<host> (<stage>)": the view is the best head it had by then, this node's own at least,
+  /// and nothing is written on it (a mutation refuses it; a claim reads by majority instead).
+  std::string short_why;
+};
+
+/// What a converged read of the peers' heads stood on, and, when its time point cut it
+/// short, what it left (SpaceView::short_why).
+struct ConvergedRecord {
+  ConvergedRecord() = default;
+  /// A whole read's head, or one cut short with what it left.
+  ConvergedRecord(Record read, std::string why = {}) : record(std::move(read)), short_why(std::move(why)) {}  // NOLINT(google-explicit-constructor)
+  Record record;                                                                                              ///< The head read.
+  std::string short_why;                                                                                      ///< Empty: the read was whole.
 };
 
 /// An active node a read was not compared with, and why.
@@ -430,8 +445,9 @@ struct SpaceServices {
   /// Moves when the membership does. A head set aside is retried when it has (R6, R8).
   std::function<uint64_t()> membership_stamp;
   /// What a read or a mutation with no usable head stands on: the exchange's survey, its
-  /// import, its founding and its fold of what they find. None: this node's own head.
-  std::function<Record()> converge;
+  /// import, its founding and its fold of what they find, all by one time point; a read that
+  /// left something by it says what. None: this node's own head.
+  std::function<ConvergedRecord()> converge;
   /// A commit was accepted here, and whether the head set and the committed record moved,
   /// for the exchange's adverts and notices. HeadsNotReady from here is an acceptance
   /// interrupted, which the mutation path retries with the same dot; nothing at Macha's
@@ -456,8 +472,8 @@ struct SpaceServices {
   /// None: this node alone, one of one.
   std::function<std::pair<size_t, size_t>(const Record& record)> confirm;
   /// What `converge` answers, read from the peers now, and how many of the active nodes it was
-  /// compared with. None: this node alone, one of one.
-  std::function<ComparedHead()> compare;
+  /// compared with, asking nothing past the time point given. None: this node alone, one of one.
+  std::function<ComparedHead(dannan::contract::TimePoint by)> compare;
 };
 
 /// One head space on this node: Macha's MetadataManager at 9a08846 as far as one node
@@ -562,8 +578,10 @@ class Space {
   /// With a majority (ComparedView::by_majority) the view holds
   /// every commit confirm_majority() has acknowledged among the nodes active now, but one
   /// confirmed by a peer since put back from an older copy. Short of one it is still the best
-  /// view to be had. Throws what converged() throws when no head serves. converged_waits.
-  ComparedView converged_by_majority() DANNAN_EXCLUDES(_view_mutex);
+  /// view to be had. Nothing it asks of a peer waits past `by`, on the node's clock: a peer that
+  /// has not answered by then is left out, "no answer by the deadline". Throws what converged()
+  /// throws when no head serves. converged_waits.
+  ComparedView converged_by_majority(dannan::contract::TimePoint by) DANNAN_EXCLUDES(_view_mutex);
   /// current()'s generation, without taking the view. generation_waits.
   uint64_t current_generation() const noexcept { return _available_generation.load(std::memory_order_acquire); }
   /// current()'s witness, without taking the view. generation_waits.
@@ -654,6 +672,11 @@ class Space {
   MutationTiming mutation_timing() const noexcept;
   /// Heads set aside as this node last looked. Waits on nothing.
   uint64_t set_aside_count() const noexcept { return _set_aside_count.load(std::memory_order_relaxed); }
+  /// Converged reads cut short by their time point since start (SpaceView::short_why), for
+  /// Status. Waits on nothing.
+  uint64_t converged_short() const noexcept { return _converged_short.load(std::memory_order_relaxed); }
+  /// What the last of those left; empty before any. Waits on nothing but the view lock.
+  std::string converged_short_last() const DANNAN_EXCLUDES(_view_mutex);
 
   /// Walks a view's tree a page at a time, Macha's entries(): a page of `view` after
   /// `from`, in key order, one budget operation per entry. A view with no tree has
@@ -754,9 +777,10 @@ class Space {
   // A held head's tree root; none for a head with no tree. Throws HeadsNotReady for a
   // head this node does not hold.
   std::optional<ObjectId> root_of(const HeadIdentity& head) const;
-  Record read_base();
-  Record read_uncached();
-  Record read_record();
+  ConvergedRecord read_base();
+  // A read cut short commits nothing: no policy, and recovery stays owed.
+  ConvergedRecord read_uncached();
+  ConvergedRecord read_record();
   Record maybe_reconfigure(const Record& initial);
   CommitOutcome commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
                             bool supplied);
@@ -770,9 +794,12 @@ class Space {
   // The state of a record this node holds, shared where it can be. Throws when the
   // record decodes to nothing.
   State state_of(const Record& record) const;
-  // Reads move forward only: the view never goes back to an older record.
-  Record cache_record(const Record& record, State state) DANNAN_EXCLUDES(_view_mutex);
-  std::optional<Record> cached_record() const DANNAN_EXCLUDES(_view_mutex);
+  // Reads move forward only: the view never goes back to an older record. `short_why` labels a
+  // view from a read cut short, set with it so no reader sees it unlabelled.
+  Record cache_record(const Record& record, State state, std::string short_why = {}) DANNAN_EXCLUDES(_view_mutex);
+  std::optional<ConvergedRecord> cached_record() const DANNAN_EXCLUDES(_view_mutex);
+  // Counts a read that served less than a whole one, and keeps what it left.
+  void noted_short(const std::string& why) DANNAN_EXCLUDES(_view_mutex);
   std::optional<SpaceView> cached_view() const DANNAN_EXCLUDES(_view_mutex);
   // A cached record at `generation` still stands: its lifetime, the peers' epoch, and
   // nothing newer known here or there.
@@ -808,6 +835,12 @@ class Space {
   uint64_t _local_view_revision DANNAN_GUARDED_BY(_view_mutex) = 0;
   dannan::contract::TimePoint _view_until DANNAN_GUARDED_BY(_view_mutex){};
   uint64_t _view_remote_epoch DANNAN_GUARDED_BY(_view_mutex) = 0;
+  // A view from a read cut short: what it left, and the peers' generation it was read at. It
+  // stands while nothing newer is heard, so readers queued behind it take it, not a survey each.
+  std::string _view_short DANNAN_GUARDED_BY(_view_mutex);
+  uint64_t _view_remote_generation DANNAN_GUARDED_BY(_view_mutex) = 0;
+  std::string _converged_short_last DANNAN_GUARDED_BY(_view_mutex);
+  std::atomic_uint64_t _converged_short{0};
   std::atomic_uint64_t _available_generation{0};
   std::atomic_uint64_t _available_revision{0};
 

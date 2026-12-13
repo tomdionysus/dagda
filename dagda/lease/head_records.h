@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <boost/asio/any_io_executor.hpp>
 #include <chrono>
 #include <map>
@@ -59,9 +60,14 @@ class HeadLeaseRecords final : public LeaseRecords {
   /// the record already stands at or above commits nothing and answers the record. `failure` is
   /// set, and nothing is known to be written, when the node is stopping, the commit threw, or
   /// `deadline` (on the node's timer) passed first; in the last case the join may yet land, and
-  /// reading the record will tell. Thread-safe.
+  /// reading the record will tell. A claim is read from the peers first, and that read asks
+  /// nothing past half of `deadline`, so a claim it cannot make answers why before the deadline
+  /// and leaves the rest to the commit. Thread-safe.
   void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
             JoinDone done) override;
+  /// How many joins are running on the spaces' thread now, so a caller can see that one has
+  /// ended and not only that it answered. Waits on nothing; thread-safe.
+  size_t joins_running() const noexcept { return _shared->running.load(); }
 
   /// The name of the head space every lease record lives in: "lease".
   static std::string space_name() { return "lease"; }
@@ -83,11 +89,14 @@ class HeadLeaseRecords final : public LeaseRecords {
     // than answering `held` for a record no other node may hold. Memory alone: a restart
     // forgets it, and the replicator will have offered the claim by then.
     std::map<std::string, NodeId> unconfirmed DANNAN_GUARDED_BY(mutex);
+    // Joins on the spaces' thread now.
+    std::atomic<size_t> running{0};
   };
 
   // The lease space, opened if it is not. On the spaces' thread. Throws what open throws.
   static heads::Space& open_space(Shared& shared);
-  static Joined commit_join(Shared& shared, const std::string& key, const Lease& proposed);
+  // A claim's read from the peers asks nothing past `by`.
+  static Joined commit_join(Shared& shared, const std::string& key, const Lease& proposed, dannan::contract::TimePoint by);
   void refresh() const;
 
   const std::shared_ptr<Shared> _shared;
