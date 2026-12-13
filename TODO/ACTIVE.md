@@ -44,7 +44,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
      mend; each its own commit.
   4. Cases, suite once, push origin and forge, COMPLETED.md, the one report (pending list in the design note's last section).
-  5. The rest of part 1 (below), then develop moves to Dannan 0.15.0 with DurableStore and wrap/2. 0.9.0 is cut once, on the coordinator's fresh yes.
+  5. The rest of part 1 (below); then part 2 (DurableStore v2, wrap/2) on packaged Dannan 0.15.0, moved to 0.16.0 when served; the 0.9.0 gate once on 0.16.0, cut on the coordinator's fresh yes.
   Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer.
   **Dannan 0.15.0 is served** (checked arm64 and amd64): 0.9.0 builds on the packaged libdannan-dev 0.15.0, pinned exactly.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
@@ -763,6 +763,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **0.9.0 is cut on Dannan 0.16.0, not 0.15.0 (the coordinator, 2026-12-13 ~16:45Z).** Part 1 stays on Dannan 0.14. Part 2 (DurableStore v2,
+  wrap/2) is developed against the packaged 0.15.0 so nothing waits on Dannan, then moves to 0.16.0 once served: a pin change plus what 0.16's
+  type changes force (listen::CertificatePaths, reach status), so code touching those stays thin. The 0.9.0 gate runs once, on 0.16.0. If the
+  gate is ready long before 0.16.0, tell the coordinator. Reason: each Dannan minor has its own SONAME; a 0.9.0 on 0.15 would be re-released
+  for 0.16 within weeks and every dependant would repin twice. Supersedes "0.9.0 on Dannan 0.15.0 exactly" wherever it stands.
 - **No Dagda 0.8.6: everything planned for it is "0.9.0, part 1" (the coordinator after the maintainer's question, 2026-12-13 ~16:30Z).** The bounded
   read, the guard, item 1, the maintenance-lock mend, the keeper mend, caught_up after a heal, the future-stamp refusal and the rest land on develop as
   planned (the three-commit squash, then the rest, each commit gated as agreed); no 0.8.6 tag, bump, packages or notes. After part 1, develop moves to
