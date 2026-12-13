@@ -125,6 +125,10 @@ class LeaseRecords {
   /// The record as this node holds it now; empty for none. Waits on nothing;
   /// thread-safe.
   virtual std::optional<Lease> read(const std::string& scope, const std::string& name) const = 0;
+  /// read() without what it does to keep the record fresh for later reads: what a lease
+  /// operation starts from, so nothing is queued ahead of the operation's own read. Waits on
+  /// nothing; thread-safe.
+  virtual std::optional<Lease> read_held(const std::string& scope, const std::string& name) const { return read(scope, name); }
   /// Joins `proposed` into the record, written as the space writes, and
   /// completes on `executor` (never inline) by `deadline`. Thread-safe.
   virtual void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline,

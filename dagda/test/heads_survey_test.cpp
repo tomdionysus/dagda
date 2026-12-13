@@ -434,7 +434,9 @@ struct HeldLeaseSpace {
 // each node it was not compared with, and the join has ended, not only answered.
 TEST(HeadsSurvey, AClaimShortOfAMajorityIsRefusedByItsDeadlineNamingEachNode) {
   dannan::test::SteppedTime time;
-  HeldLeaseSpace space(time);
+  // survey_call past the claim's time point, half the deadline, and short of the deadline: only the
+  // claim's own bound ends its read in time, and nothing waits on the patient node's minute.
+  HeldLeaseSpace space(time, 8s);
   ASSERT_EQ(space.start(false), "");
   auto& records = dynamic_cast<lease::HeadLeaseRecords&>(space.a.dagda_node().lease_records());
 
@@ -450,8 +452,11 @@ TEST(HeadsSurvey, AClaimShortOfAMajorityIsRefusedByItsDeadlineNamingEachNode) {
   const auto taken = acquiring.get();
   EXPECT_EQ(taken.outcome, lease::Acquisition::Outcome::failed) << lease::outcome_name(taken.outcome) << ": " << taken.why;
   EXPECT_NE(taken.why.find("compared with 1 of 3 active nodes"), std::string::npos) << taken.why;
-  EXPECT_NE(taken.why.find("(its head could not be had here)"), std::string::npos) << taken.why;
-  EXPECT_NE(taken.why.find("(no answer by the deadline)"), std::string::npos) << taken.why;
+  // b answered with its heads, but its head's history was not had by the time point: left, as one
+  // nobody gave is (settle_heads), so both peers are named by the deadline.
+  const auto by_deadline = taken.why.find("(no answer by the deadline)");
+  ASSERT_NE(by_deadline, std::string::npos) << taken.why;
+  EXPECT_NE(taken.why.find("(no answer by the deadline)", by_deadline + 1), std::string::npos) << taken.why;
   EXPECT_TRUE(wait_until([&] { return records.joins_running() == 0; }, 15s)) << "the join answered and ran on";
 }
 
