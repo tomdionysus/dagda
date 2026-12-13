@@ -29,11 +29,22 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** 0.8.6 stays on Dannan 0.14 as a patch of fixes.
   The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
   cannot go in 0.9.0 without reordering the 0.8.6 mends, tell the coordinator why before deciding otherwise.
-- **Resume here (2026-12-13, about 16:10Z).** **In hand: the bounded converged read**, its own develop commit ahead of the guard. Design, decisions taken in code and
-  live state: `TODO/2026-12-13-bounded-converged-read.md` ("State at ~17:05Z", read first). Code and both forced tests in `build/wt-guard` (uncommitted); single-flight test
-  green on venus (red not yet seen: the coordinator wants its red line); bounded read done and documented; porting it onto develop alone (build/wt-bounded, 8 conflicts), then the guard, item 1 and the maintenance-lock mend; next: it green, the claim test's hang read from its stacks, each red without its half, docs
-  (`short_why`, `converged_short`), then the guard (item 2 below). **Dannan 0.15.0 is signed; its copy to the apt server is
-  outstanding** (the coordinator, 2026-12-13): DurableStore v2 pins exactly 0.15.0, after the stall mend, the guard and caught_up; it builds on the package, not a local build.
+- **Resume here (2026-12-13, about 15:10Z on the board).** **In hand: the squash in three commits** (Decisions). `build/wt-squash`, branch
+  feature/squash off develop: 95a4a056 (1, read-by-majority core) and f9b95883 (2, the bounded read). Commit 1's build + full suite were
+  running once on venus (venus src synced to commit 1 by `build/sync-venus.sh <worktree>`; logs /root/guard/c1-build.log, c1-suite.log;
+  claim `main` on venus held for it). Then, in order:
+  1. Commit 1's counts; commit 2: sync, build, suite once; the stall and single-flight tests red with commit 2's mend taken out (on commit 1).
+  2. Commit 3 in `build/wt-guard` (feature/restore-guard, uncommitted on top of d7311503): the keeper refresh mend is written
+     (`LeaseRecords::read_held`, keeper.cpp's three sites commented; head_records.cpp read() = refresh + read_held). Owed: the evidence
+     on non-writing answers (Acquisition gets `from_cache` and the view's age by the node's clock; Space keeps no converged time yet, only
+     `_view_until` at space.h:809, so add one), the docs line beside the absence window (a stale held_elsewhere is a liveness cost, not a
+     safety one), the forced case cache-free/majority-held, the claim test at survey 8 s (edited in wt-guard: red seen, then green with
+     the mend, then red with (B)'s time point out). Then rebase the guard's rest onto commit 2 as commit 3.
+  3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
+     mend; each its own commit.
+  4. Cases, suite once, push origin and forge, COMPLETED.md, the one report (pending list in the design note's last section).
+  Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer.
+  **Dannan 0.15.0 is served** (checked arm64 and amd64): 0.9.0 builds on the packaged libdannan-dev 0.15.0, pinned exactly.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
      the input read (done, finds nothing): the stamp's one reader is the head decoder (`register_map.cpp:178`, `in.u64()` then `in.finish()`, a short or long payload a
      DecodeError); item 2 reads only that decoded u64 (`StampWatch::judge`, :600). Every u64 is in range: the physical part is `value >> 16`, under 2^48 ms, so the signed
@@ -767,6 +778,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   the mend, red with (B)'s time point taken out; all three named in the report. In item 1: a host-triggered refresh gets its own named
   bound, single-flight per space (one queued or running), a refresh cut short counted in status; forced test: N host reads then a lease
   operation whose time point, from acceptance, is met.
+- **Condition 1 means writes (the coordinator, 2026-12-13 ~15:10Z).** A cached record never makes or refuses a write; the three answers that
+  write nothing (held, held_elsewhere, waiting; keeper.cpp:48-67, :148-156) stay on the cache as today, and carry their evidence: from the
+  cache, the record's stamp (the Lease), and its age by the node's clock, added to Acquisition here. A stale held_elsewhere is a liveness
+  cost, not a safety one: said in the docs beside the absence window. Every acquire through a majority read is not part of this mend. D's
+  claim test moves to commit 3; its red on top of commit 2 is the one named.
 - **One time point per host operation on the spaces worker (the coordinator, 2026-12-13).** The bound is the earlier of the caller's deadline and a
   named per-operation option; past it the operation refuses with why, counted in status. Reason: a release holds the single worker for
   survey_call + majority_offer_call + survey_call (7.5 s at the defaults) whatever the caller asked. Kept whole, not split across worker jobs,
