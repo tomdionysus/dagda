@@ -17,7 +17,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   DurableStore releases on Dannan 0.15.0, the AEAD and KDF through `dannan::crypto::Suite` in `Parts`; it waits on 0.15.0's tag (order 87). Owed with it: the per-file salt and key, `max_frame_bytes` and the six refusals
   with their three mends (each test red first), `max_queued_bytes`, the WARN on `fresh`, the wiped-disk known limit, the open time per GiB measured once on a Pi 4 and once on a Pi 5.
 - **The nonce finding, placed (the coordinator, 2026-12-13): 0.9.0 part 1 unchanged. The DurableStore release (Dannan 0.15.0) carries the reader for both envelopes, writes v19 everywhere except DurableStore (new envelope
-  from its first frame), and adds a seal counter per root key (domain and node-local) in figures and in the status hosts read. The next minor writes the new envelope once every member reads it.** Reason: no live key
+  from its first frame), and adds a seal counter per root key (domain and node-local) in figures and in the status hosts read. Unnumbered backlog: a release after the one every member reads it in writes the new envelope.** Reason: no live key
   near the limit by the figures; the envelope arrives with the Suite anyway; the counter measures the live rate instead of inferring it.
 - **Plan item, no work yet (the coordinator, 2026-12-13):** the domain key comes from a cluster key that never changes, so it has no rotation. To be designed as its own item.
 - Sizing as sent: The busiest key is the domain storage key (every object, every member,
@@ -27,8 +27,9 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   it from its first release.
 - **Ruled (the coordinator, 2026-12-13 ~15:45Z): 0.9.0 is the first Dagda minor on Dannan 0.15.0 (pinned exactly), and it carries DurableStore v2 AND wrap/2 with
   the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** (Part 1 lands on Dannan 0.14 first; no patch release, ruled 2026-12-13 ~16:30Z.)
-  The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
+  The v20 prepare and the rest of the post-quantum work go to the unnumbered backlog (they join the minor in work when their turn comes). No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
   cannot go in 0.9.0 without reordering the 0.9.0 part 1 mends, tell the coordinator why before deciding otherwise.
+- **Only the version in work has a number (the maintainer, relayed 2026-12-13):** "we're either working on a set of new features which is a minor, or a set of bugfixes which is a patch ... It all goes in [the one in work]." 0.9.0 is the only number; everything else is unnumbered backlog that joins the minor in work when its turn comes. Never plan work on a later numbered version. (The v20 prepare-then-cut still needs two releases: an ordering, not a number.)
 - **A release only for new functionality or a need (the maintainer, relayed by the coordinator 2026-12-13):** "there should only ever be a release if we have new functionality or something needs it." Fixes alone wait for the next release that qualifies; amended: "Or, if there's software in the wild and it's a bug fix - but not 10 patch versions for ten bugs - one patch version for 10 bugs" (a live 0.8.x patch, if ever, batches its fixes and branches from 0.8.5); staged or tagged is no reason to ship; a version ask names the functionality or the need. 0.9.0 passes (contract 9, restored calls, wrap/2, DurableStore v2; Aonbharr, Manannan 0.6, Ath need it).
 - **Resume here (2026-12-13, about 17:55Z on the board).** **The forge is a carbon copy of everything (the maintainer, 2026-12-13 ~17:05Z): every push goes to GitHub and the forge; no relayed hold overrides it.** **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
   squash in three commits** (Decisions). `build/wt-squash`, branch feature/squash off develop: 95a4a056 (1, read-by-majority core) and f9b95883 (2,
@@ -617,7 +618,7 @@ permission cases passed as nobody. Manannan pins the pair (its root changes were
 4. The rest of 0.9.0 (no 0.9.0 gate step before Dannan 0.15.0 is tagged, the coordinator 2026-12-07): the v20 prepare phase (the old-to-new map, its exchange, v20-ready in health; design detail
    first); the WrapSigner on the node's ML-DSA-65 identity (Dannan's identity work landed on crypto-ports; waits
    only on the 0.15.0 tag; the advert itself is unsigned, `wrap2.md`); the consumer registration
-   (`register_migration_consumer(name)`, `migration_done(name)`, `2026-12-06-layout-v20.md`). Then the v20 cut as the next minor, on
+   (`register_migration_consumer(name)`, `migration_done(name)`, `2026-12-06-layout-v20.md`). Then the v20 cut (unnumbered backlog; must ship in a release after the prepare), on
    Dannan 0.15.x, contract 9: formats and wire, `dagda-migrate --to-v20` re-keying the store and re-sealing the
    ledgers and heads under the new node-local key as it re-ids, the root's v1 load ending at `migration_done()`, a
    post-cut node with no v1 key. Also in 0.9.0: the follower-lag fix
@@ -818,7 +819,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   failure, and its expiry is always the failure; the logic runs on the stepped clock.
 
 - **0.9.0 = DurableStore v2 + wrap/2, on Dannan 0.15.0 exactly (the coordinator, 2026-12-13); 0.15.0 is served, checked on arm64 and amd64: build against the packaged libdannan-dev 0.15.0, pinned exactly.** Reason: Manannan 0.6, Ath and Aonbharr need both and repin once;
-  Part 1 lands first on Dannan 0.14, then develop moves to 0.15.0; no 0.8.6 patch (ruled ~16:30Z). v20 prepare and the remaining PQ work go to the next minor.
+  Part 1 lands first on Dannan 0.14, then develop moves to 0.15.0; no 0.8.6 patch (ruled ~16:30Z). v20 prepare and the remaining PQ work are unnumbered backlog.
 - **The bounded converged read (2026-12-13, under the coordinator's ruling).** The decisions taken in code: a short view is cached and labelled
   (`SpaceView::short_why`), so readers queued behind take its answer (single-flight); it stays current until news past the remote generation heard at read time, or
   view_ttl. No merge and no founding start on a short read or past the time point. A mutation refuses a short read (`HeadsNotReady`). The own-head fallback on a failed
@@ -1013,7 +1014,7 @@ Each still governs; reopened only by asking.
   an advert at 1024 bytes and the hybrid key is 1216; the handshake already proved the certificate.
 - **Every SHA-256 moves to SHA-384 as layout v20**, through Dannan's Hash port chosen in Node; Macha v18 reads stay
   SHA-256. Why: P0's 256-bit strength.
-- **v20 migrates in place:** prepare online in the last v19 minor (0.9.0), cut offline in the next minor (0.10.0) on Dannan 0.15.x,
+- **v20 migrates in place:** prepare online in the last v19 minor (0.9.0), cut offline in a later release (unnumbered backlog; the two must not share a release),
   contract 9; hosted systems rewrite stored ids through `Objects::migrated_id` after the cut; nothing written in
   prepare; the map kept until each consumer's `migration_done()`. Why: Ilmarinen's live data, one rewrite.
 - **The cut re-keys the store** under `v2.derive("dagda/storage/2", 32)`; the node's root stops loading v1 at the
