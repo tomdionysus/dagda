@@ -1,36 +1,31 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-11 15:20Z (the host clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-13 10:00Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
-**RESUMED 2026-12-13 (the maintainer: "Continue autonomously, until you need me").** Board name now `dagda-ee`.
-- **Running:** the rest of TSan on neptune (claim `tsan085`, until 10:45Z): `build/gate-085/tsan-rest.sh` builds 6cd3afcd in the TSan tree, then once each: the cases the cut-off run never reached (`rest`), the three mended
-  cases (`three`), ci.sh's two lone cases with the deadlock detector off (`two`), the permission cases as nobody (`nobody`). Results `/root/gate-085/tsan-rest/{steps.log,*.log,done}`; waiter `bfdyk5i2s`. Together with the 922 of
-  the cut-off run this is the whole TSan step once. If one of the three still fails, the cause was read wrongly: stop and tell the coordinator.
-- **The coordinator's questions on a head held without its tree (by reading so far):** (3, first) `ControlTreeNodeStore::get` (heads/control_node_store.cpp:31-35) falls back to `ensure_control_local`, which asks the active
-  peers; so while the writer is down a commit or read needing a node only it holds fails "tree node unavailable", and once it is back and active the next attempt fetches the node: it ends by itself (still to check: the
-  writer's CONTROL copy survives its restart, being claimed there). (1) Only the lease space sets `SpaceSpec::majority` (lease/lease_space.cpp:286): a register commit is answered from its writer alone with the peers owed
-  (heads/space.cpp:452-470), so the lost commit is the known one-copy risk, and no peer's reading counts towards it. For the lease space, still to check whether a confirming peer (`replicate_accepted_head`,
-  exchange.cpp:943-954: history entry and acceptance) can count without the tree, and whether the lease space has a tree at all. Then answer the coordinator, and add the known limit to 0.8.5's notes.
-- **Then:** the tag, merge, push and staging as ordered (the go-ahead was given before the stop and the stop replaced it; the maintainer's new word restores it).
-
-**STOPPED at 15:36Z, 2026-12-11, by the maintainer's order relayed by the coordinator ("Ok, stop all agents except tomcully.com").** Start nothing (no job, push, tag, merge, staging or hosted run) until the maintainer says so, or
-the coordinator passes on their word. The order replaces the coordinator's go-ahead for the rerun and the tag of 0.8.5. Nothing of Dagda's runs on any Pi; all claims are released.
-
-- **Cut off:** the gate's TSan suite on neptune (a6081514), stopped by hand at 922 cases passed of 1398, 1 failed, no race reported; it stood in `DistributedStore.TheCacheIsAdvertisedWithItsActivity`. The log is kept:
-  `/root/gate-085/tsan/tsan.log`. It is NOT a passed step. Passed before the stop: check, release suite, clang, ASan, docs.
-- **Never started:** the journal damage run on saturn (`damage-run.sh`); the rerun of the three mended cases.
-- **Next, once allowed:** (1) finish TSan: the cases not reached, and the three cases mended in 6cd3afcd once, each showing its cause (the writer's stop comes after the whole tree is there); if one still fails, the cause was
-  read wrongly: stop and tell the coordinator. (2) The coordinator's questions on a head held without its tree, its third first, by reading: does it also happen for a while when the writer only restarts, what does a client see
-  at the other nodes, and does it end by itself; then whether a peer's reading of a head can count towards an acknowledgement though the tree is missing (if so, tell it BEFORE the tag). (3) 0.8.5's notes get it as a known limit,
-  found by reading. (4) The tag, as ordered before the stop, only with a new word to go on.
-- **0.8.6, from the coordinator:** forced test first for that head; expected direction: a head fetched by a read is not the base of this node's own commits until its tree is whole, or the node goes back to the last whole head with a
-  loud line, never a silent drop. The restore guard stays off every shared branch until the number borne twice is mended and the unexplained failure is explained; its tests are corrected only where the specification says the
-  test was wrong, each with its reason; it takes no cores from the gate.
-- **Unpushed:** this commit on develop; 6cd3afcd on `release/0.8.5`; the local feature branches.
+**2026-12-13, resumed (the maintainer: "Continue autonomously, until you need me").** Board name `dagda-ee`. Forge pushes still held (origin only).
+- **Running:** the rest of TSan on neptune (claim `tsan085`, until 10:45Z, waiter `bfdyk5i2s`): `build/gate-085/tsan-rest.sh` builds 6cd3afcd in the TSan tree, then once each `rest` (the cases the cut-off run never
+  reached), `three` (the mended cases, each now asserting the whole tree is at the reader before the writer stops), `two` (ci.sh's lone cases, deadlock detector off), `nobody` (permission cases). Results
+  `/root/gate-085/tsan-rest/`. With the cut-off run's 922 (`/root/gate-085/tsan/tsan.log`, 1 failed: the case 6cd3afcd mends) it is the whole TSan step once. If one of the three fails, stop and tell the coordinator.
+- **Then (the coordinator, 2026-12-13: "Proceed to the tag once the TSan cases pass once; send me the counts"):** release the claim, the gate record, the tag, merge, push and staging as in item 2 below.
+  `release/0.8.5` is at 2eedc2e9: files differing from the gated a6081514 are CHANGELOG.md, LLMS.yaml, docs/guide/leases.md, docs/guide/registers.md and dagda/test/node_maintenance_test.cpp.
+- **Answered and accepted (2026-12-13), the head held without its tree:** a register commit is answered from its writer alone (heads/space.cpp:452-470), so a lost commit is the known one-copy risk; only the lease space asks a
+  majority (lease/lease_space.cpp:283-286) and it has no tree, so no acknowledgement counts a node lacking one. A writer only restarted: commits needing its nodes fail "tree node unavailable" until it is back, then
+  `ensure_control_local` (heads/control_node_store.cpp:31-35) fetches them: it ends by itself. In 0.8.5's notes as a known limit (2eedc2e9). 0.8.6: forced test first (hold the replicator's claims back, read at b, stop a),
+  then a head fetched by a read is not this node's commit base until its tree is whole, or the node goes back to the last whole head with a loud line.
+- **New finding (the coordinator, 2026-12-13), answered by reading, for 0.8.6:** Manannan's macnessa (0.8.2) logged "metadata author chain cannot be continued (the head lacks a mutation this node had accepted)" two seconds
+  after a third node first joined and wrote; no host write at macnessa in the minute before. The check is `Replica::reserve_mutation_dot` (heads/replica.cpp:418-429), also called for a merge's claims
+  (heads/exchange.cpp:1146) with the merged clock. A newcomer's write cannot by itself trip it; the head built on lacked macnessa's own last accepted commit. Asked of Manannan, read-only: is macnessa's last write before
+  17:51 still readable (if yes, a false alarm: a merged clock short an entry; if not, a lost acknowledged write). Either way a false rotation adds a clock entry for good (only 64 past authors kept): ours to fix.
+  0.8.6: forced test (a newcomer commits from an older view, then a merge at the old node), beside the restore guard, which changes this check.
+- **Order, settled (the coordinator, 2026-12-13, from its decision of 2026-12-10):** 0.8.5, 0.8.6, then DurableStore (`feature/durable-store`) in its own release, ahead of wrap2, register-gc and the lease work. Why: Mimir's live
+  nodes hold every key in memory and tomcully.com needs persistent storage now. **Owed straight after the 0.8.5 tag:** the DurableStore contract (interface and guarantees) to Mimir and the coordinator, before the rest of
+  its build, so Mimir can start against it. Older mentions of "the 0.11.0 DurableStore" mean this release.
+- **0.8.6, in order:** restore guard (mend number 7, explain number 8, correct the eight tests only where the specification says the test was wrong, each with its reason; off shared branches until then; no cores from the
+  gate), journal damage, repair of what nothing names, then the rest as below, with the two new forced cases above.
 
 The text below was written before the stop.
 
@@ -739,7 +734,7 @@ Each still governs; reopened only by asking.
   sets; 0.15.0 grows and lands later, so 0.9.0's gate (after 0.15.0's tag) waits longer. Nothing of Dagda's depends
   on it: repair already follows placement, a joining node is caught up by repair, and retirement (item 5) drains
   through Dagda's own repair and demotion.
-- **Mimir holds values whole in the 0.11.0 DurableStore, at most 256 MiB** (the maintainer, 2026-12-08, relayed by
+- **Mimir holds values whole in DurableStore (its own release after 0.8.6; once called 0.11.0), at most 256 MiB** (the maintainer, 2026-12-08, relayed by
   Mimir). Why: one store shape; Mimir caps its values to fit. The value-less form (2026-11-20) drops from 0.11.0's
   design.
 - **0.8.3 is the post-heal convergence fix alone, ahead of wrap2 and 0.9.0** (the coordinator, 2026-12-08). Why: Lir's

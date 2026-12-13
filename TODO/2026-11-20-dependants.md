@@ -47,7 +47,7 @@ C. Constraints:
 proto-max-bulk-len, a documented difference from Valkey's 512 MB) and uses the 0.11.0 DurableStore holding values
 whole. The value-less form below (values = none, a `ValueSource`) is no longer needed by Mimir and drops from 0.11.0's
 design. Admitting a node is Dannan's, a thin policy over `Agreement::transfer()`; Dagda has no part. Mimir's stage 5
-waits on DurableStore 0.11.0.
+waits on DurableStore 0.11.0 (now its own release after 0.8.6, the coordinator 2026-12-13).
 
 A. **Nothing yet.** Stage 5 starts on Dagda's release current then.
 
