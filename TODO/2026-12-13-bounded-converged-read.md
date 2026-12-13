@@ -189,3 +189,16 @@ and converged_short in docs/ (heads guide) and the contract docs.
 - A mutation refuses a short read and retries; each retry is a fresh read costing up to survey_call (bounded by retries). Goes in the report.
 - Single-flight test: green, red pending. Reds: `space.cpp:360` (a short view is never current) and `exchange.cpp:1005` (survey_bound returns
   survey_call); apply on the venus copy with ssh sed, run once each, restore by scp from local.
+
+## State after the instrumented run (supersedes the 17:05Z race note)
+
+- Solved, with no code fault. Message order from one instrumented run (types: 784 put_history_entry, 786 accept, 787 get_history_entry,
+  788 has_history_entry, 789 get_heads, 794 notice): the release's survey asks b and c; c holds; **the read waits on c until the step** (here the
+  survey did not end early at the majority, so the 16:50Z note on that was wrong); after the step the release commits (788/784/786/794), then
+  **reads again** (789 to b and c, c refuses; 787 held at b), and that second read has its own time point, which never passes without another step.
+  Each read is answered within one survey_call; the release costs two. The test assumed one advance answers everything; the earlier greens were
+  timing (the second read sometimes ran before the step).
+- **Fixture fault 2, restated:** one advance for a release that reads twice. Fixed: advance, wait for the second read held at b, advance; green
+  (1107 ms). Fixture fault 1 (c's two control workers both held) stands.
+- Checked while here: `exchange.cpp:540`'s unbounded get_history_record call is head repair under maintenance, not the read path; the read's
+  history import (`import_history_from_peer`, ~:465-478) clamps each call to survey_bound(read).
