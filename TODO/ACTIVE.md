@@ -34,7 +34,11 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      yet bearing its number in its clock -> leave the author, `Own::author_left`); 2fb73ca0 the seven test corrections (below, each with its reason in the test); 33dac757
      `forget_own` counts by path (the node opens a space of its own, a third own.meta). Venus, GCC release: `HeadsReplica.*:HeadsMessages.*:HeadsCommit.*:NodeHeadsRestored.*:
      LeaseHeads.*:NodeMaintenance.*` 141 of 142, the one `forget_own`, then `NodeHeadsRestored.*` 7 passed. `guard-reds-venus.py` once: all 15 rules red, rebuilt rc 0.
-     **Running now**: the full suite once on venus (`/root/guard/suite2.log`), claim `main` on corvus-venus until 14:00Z. Then: release the claim; squash
+     Full suite once on venus: 1449 passed, 3 skipped, 1 failed: `HeadsSurvey.ALeaseAcquireIsNotHeldByAPeerThatNeverAnswers` ran out its 10 s (passes alone and in HeadsSurvey.*, a
+     load race). **Own D fault:** D made all three reads in `commit_join` majority reads, and a short `read_by_majority` waits on every outstanding call, bounded by survey_call (60 s on the
+     test's patient node), not the caller's deadline. **Proposed mend, sent to the coordinator, waiting on its yes:** (A) the release read and the post-commit fold back to `converged()`;
+     (B) the claim's read ends at the caller's deadline (a time point on the injected clock through commit_join), short -> `failed` naming "no answer by the deadline". Forced tests for each.
+     Then the guard's cases and the full suite once; squash
      onto develop; push; send the coordinator one report: the reds, the suite, the two Macha-premise corrections (TheSetAsideTime..., AnAncestorChangesNothing: history now
      whole there, so given a parent nobody holds), the D error's answer (`lease/head_records.cpp:105`, through `keeper.cpp:135`: `failed`, why "not written: the lease's
      record was compared with N of M active nodes, and a claim needs K; not <host> (<why>)...", from acquire and take_over only; the caller tries again), and item 2's input read.
