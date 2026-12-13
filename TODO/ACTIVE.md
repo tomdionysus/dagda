@@ -688,6 +688,26 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **The future stamp: refuse, with a way out (the maintainer, relayed by the coordinator 2026-12-13).** 0.8.6 carries, in order:
+  1. The restore guard.
+  2. The future-stamp refusal. When an opened register space's highest stamp is further ahead than the clock admits, a commit to that space is refused with a typed
+     error naming the space and the distance, an error log line and a status key.
+  3. The rewrite tool. With the space's nodes stopped, it rewrites the space's registers under right stamps, keeping register order. It refuses while any node holds the
+     store's lock.
+  4. The upgrade check, option B (the real open over an overlay). Open takes packs O_RDONLY first (local_store.cpp:709), and the check prints each register space's highest
+     stamp beside the wall clock.
+
+  Then the author-chain test, the survey-cost clock and the writer-loss harm, as already ordered. The designs for 2 to 4 go to the coordinator before code, with tests
+  from the harms:
+  - a stored head a year ahead, a right clock, one commit and two peers: the commit is refused and nothing is acknowledged;
+  - after the tool has run, the same commit is accepted by both peers;
+  - register order is kept across the rewrite;
+  - the tool is refused against a running daemon.
+
+  Why: an acknowledged write that no peer takes is the restore fault's harm again, and the tool is the way out that refusal needs (`TODO/2026-12-11-hybrid-clock.md`).
+  Also accepted: G9 medium (holders per commit), G3 large after holders (options (a) to (c) to the maintainer at its design), the extent-size answers, G1's design to the
+  maintainer after the staged hold, ExactVersion until 0.9.0.
+
 - **The maintainer's answers at 0.8.5's staging (2026-12-13):** (1) the maintainer signs and uploads 0.8.5 themselves. (2) The `pull_request` trigger is dropped from `ci.yml`: hosted CI runs on the push
   to develop and main only, so a pull request costs no matrix run. (3) **A register commit takes a number of holders the caller asks for** (1 is today's behaviour, majority one choice), with the count in
   the evidence and "stands here, short of the holders" told apart from "refused". Why: Lir's wills and Aonbharr's G9 need it, and it is a hole by the project's own evidence rule, not one project's ask.
