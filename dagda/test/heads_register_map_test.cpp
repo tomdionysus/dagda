@@ -58,7 +58,7 @@ struct BenchNode {
   NodeId id{};
   Record record;
   State state;
-  SpaceView view() const { return {record.generation, 0, record.hash, state}; }
+  SpaceView view() const { return {record.generation, 0, record.hash, state, {}}; }
 };
 
 // Nodes over one node store, each commit and fold made by hand: what Space's mutation path

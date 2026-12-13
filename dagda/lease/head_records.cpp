@@ -86,7 +86,7 @@ std::optional<Lease> HeadLeaseRecords::read(const std::string& scope, const std:
   return lease;
 }
 
-LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& key, const Lease& proposed) {
+LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::string& key, const Lease& proposed, dannan::contract::TimePoint by) {
   Joined out;
   try {
     auto& space = open_space(shared);
@@ -99,8 +99,9 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     if (!released(proposed)) {
       // A claim is made only on a view compared with a majority, the majority a claim is confirmed
       // by: the two share a node, so an epoch already given out is seen. This node's own records
-      // cannot answer for that once it has been put back from an older copy.
-      auto read = space.converged_by_majority();
+      // cannot answer for that once it has been put back from an older copy. The read asks
+      // nothing past `by`, so a peer that holds it answers here, as left out, by the deadline.
+      auto read = space.converged_by_majority(by);
       if (!read.by_majority()) {
         out.failure = "the lease's record was compared with " + std::to_string(read.compared) + " of " + std::to_string(read.active) +
                       " active nodes, and a claim needs " + std::to_string(read.needed());
@@ -109,8 +110,9 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
       }
       known = std::move(read.view);
     } else {
+      // A release needs no majority's view: it gives up only this node's own claim.
       try {
-        known = space.converged_by_majority().view;
+        known = space.converged();
       } catch (const std::exception&) {
         // No converged view to check against: the join below folds with what this node holds.
       }
@@ -147,7 +149,7 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     // can lag this node's own commit, so the two are joined.
     std::optional<LeaseEntry> standing = joined->entry;
     try {
-      const auto view = space.converged_by_majority().view;
+      const auto view = space.converged();
       if (view.state)
         if (const auto* there = LeaseSpace::head_of(view.state).table.find(key)) standing = standing ? LeaseTable::merge(*standing, *there) : *there;
     } catch (const std::exception&) {
@@ -176,10 +178,18 @@ void HeadLeaseRecords::join(const std::string& scope, const std::string& name, c
   };
   if (!valid_scope(scope)) return failed(bad_scope);
   auto shared = _shared;
-  if (!shared->spaces.submit([shared, key = record_name(scope, name), proposed, deadline_of, answer, failed] {
+  // Half the deadline for the claim's read: a read that cannot make the claim says why in time,
+  // and the commit has the rest.
+  const auto by = _time.source().now() + deadline / 2;
+  if (!shared->spaces.submit([shared, key = record_name(scope, name), proposed, by, deadline_of, answer, failed] {
         if (deadline_of->answered()) return;
         if (shared->spaces.stopping()) return failed(node_stopping);
-        answer(commit_join(*shared, key, proposed));
+        shared->running.fetch_add(1);
+        struct Ended {
+          Shared& shared;
+          ~Ended() { shared.running.fetch_sub(1); }
+        } const ended{*shared};
+        answer(commit_join(*shared, key, proposed, by));
       }))
     return failed(node_stopping);
   // At the deadline the wait has already answered for itself: it posts the failure directly.
