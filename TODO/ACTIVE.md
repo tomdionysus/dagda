@@ -29,7 +29,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** (Part 1 lands on Dannan 0.14 first; no patch release, ruled 2026-12-13 ~16:30Z.)
   The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
   cannot go in 0.9.0 without reordering the 0.9.0 part 1 mends, tell the coordinator why before deciding otherwise.
-- **Resume here (2026-12-13, about 16:30Z on the board).** **Forge hold stands (the coordinator, re-stated ~17:00Z): push to GitHub only; git.tomcully.com only in a slot the coordinator gives, until it and Ilmarinen lift the hold** (wrap2 7e258901 went to both, counted as a slot). **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
+- **Resume here (2026-12-13, about 16:30Z on the board).** **The forge is a carbon copy of everything (the maintainer, 2026-12-13 ~17:05Z): every push goes to GitHub and the forge; no relayed hold overrides it.** **No 0.8.6 (ruled ~16:30Z, Decisions): its items are "0.9.0 part 1".** **In hand: the
   squash in three commits** (Decisions). `build/wt-squash`, branch feature/squash off develop: 95a4a056 (1, read-by-majority core) and f9b95883 (2,
   the bounded read). Commit 1's build + full suite running once on venus (background, venus src synced to commit 1 by `build/sync-venus.sh
   <worktree>`; logs /root/guard/c1-build.log, c1-suite.log; claim `main` on venus held for it). Then, in order:
@@ -43,7 +43,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      guard's rest onto commit 2 as commit 3.
   3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
      mend; each its own commit.
-  4. Cases, suite once, push GitHub (origin) only, COMPLETED.md, the one report (pending list in the design note's last section).
+  4. Cases, suite once, push GitHub and the forge, COMPLETED.md, the one report (pending list in the design note's last section).
   5. The rest of part 1 (below); then part 2, its first step: feature/wrap2 (7e258901, pushed 2026-12-13) gets 0.8.4, 0.8.5 and develop merged, the SimNodes clock hook (Dannan c976a24), one build + suite + test/package on packaged 0.15.0; then DurableStore v2, moved to 0.16.0 when served; the 0.9.0 gate once on 0.16.0, cut on the coordinator's fresh yes.
   Venus scratch dirs /root/port* and /root/sq are mine; the harness refused an rm there, leave them for the maintainer.
   **Dannan 0.15.0 is served** (checked arm64 and amd64): 0.9.0 builds on the packaged libdannan-dev 0.15.0, pinned exactly.
@@ -134,7 +134,7 @@ are installed on no Pi until the coordinator lifts the hold.
 check. Reasons and rulings: `2026-12-11-notes-085.md`. 0.8.5 is closed: a new finding goes in only if 0.8.5 causes it or makes it worse. Tag without asking again; only tests, notes and LLMS.yaml may differ from the gated commit, and
 the coordinator gets that list.
 
-**Pushes to the forge are held since 13:18Z** (the coordinator; its nodes are being measured): push to origin only, and bring the forge level when the hold is released.
+**The forge hold of 13:18Z is void (the maintainer, ~17:05Z): the forge is a carbon copy of everything.
 
 1. **The gate.** The bundle on all four Pis is a6081514. Scripts and bundle in `build/gate-085/`, on the Pis `/root/gate-085/<name>/` (`steps.log`, `done`).
    - Steps `gcc` (check, release) and `asan` (GTEST_FILTER: `Heads*:NodeHeads*:Lease*:Ledger*:NodeMaintenance*:MaintenanceGates*:MaintenanceSteps*:StoreRemove*:*/Heads*:*/CollectorBesideAFold*`), each with a claim `gate085`.
