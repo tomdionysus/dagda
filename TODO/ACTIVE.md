@@ -33,10 +33,18 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   2. **The restore guard** (`feature/restore-guard`, `build/wt-guard`, local): 502f18f1 mend 7 (`Replica::accept`: a held head not descended from the own proposal by history
      yet bearing its number in its clock -> leave the author, `Own::author_left`); 2fb73ca0 the seven test corrections (below, each with its reason in the test); 33dac757
      `forget_own` counts by path (the node opens a space of its own, a third own.meta). Venus, GCC release: `HeadsReplica.*:HeadsMessages.*:HeadsCommit.*:NodeHeadsRestored.*:
-     LeaseHeads.*:NodeMaintenance.*` 141 of 142, the one `forget_own`, then `NodeHeadsRestored.*` 7 passed. **Running now**: `guard-reds-venus.py` once (task bqdo584fh,
-     `/root/guard/reds.txt`; the `ownclock` rule now takes out mend 7's line), claim `main` on corvus-venus until 14:00Z. Then: release the claim; the full suite once; squash
+     LeaseHeads.*:NodeMaintenance.*` 141 of 142, the one `forget_own`, then `NodeHeadsRestored.*` 7 passed. `guard-reds-venus.py` once: all 15 rules red, rebuilt rc 0.
+     **Running now**: the full suite once on venus (`/root/guard/suite2.log`), claim `main` on corvus-venus until 14:00Z. Then: release the claim; squash
      onto develop; push; send the coordinator one report: the reds, the suite, the two Macha-premise corrections (TheSetAsideTime..., AnAncestorChangesNothing: history now
-     whole there, so given a parent nobody holds), the D error's answer, and item 2's input read (item 1 above).
+     whole there, so given a parent nobody holds), the D error's answer (`lease/head_records.cpp:105`, through `keeper.cpp:135`: `failed`, why "not written: the lease's
+     record was compared with N of M active nodes, and a claim needs K; not <host> (<why>)...", from acquire and take_over only; the caller tries again), and item 2's input read.
+  3. **Aonbharr's caught_up after a heal** (2026-12-13, asked by Aonbharr and the coordinator): a healed member's fresh `caught_up(25 s)` answers false. Read: within the contract,
+     so Dagda's (a). Open branch: (i) `behind`, repair does not bring node 2 up; or (ii) `unheard`, a failed tracker ask backs off 1 s doubling to 30 s and a fresh query waits through
+     it (`caught_up.cpp:309`, :326). Aonbharr runs its case once printing finished, peers_compared, behind, unheard; then a forced test and the mend. Also: fill `why` for a finished
+     false (each holder behind with its generation, each unheard), in the same mend with a test asserting it. **Placed by the coordinator (2026-12-13): right after the guard lands,
+     before the import and compaction mend.** If (ii): mend the cause, not the timing: a fresh query (or a membership event) resets that peer's backoff and asks at once; never shorten the
+     schedule. If (i): find why repair after the heal leaves node 2 behind. The forced test drives the heal on the stepped clock, red without the mend. To the coordinator before the
+     mend: the design; after: the red line, the gate counts, the input read.
 - **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal (done); (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
   with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). 
   **Item 3 goes ahead without Dannan (the maintainer, through Dannan, 2026-12-13: no call to lower the clock ceiling, ever).** A node whose ceiling is ahead waits for real time or rejoins under a
