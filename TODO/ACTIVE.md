@@ -31,8 +31,9 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
 - **Item 2 is written, not yet built** on `feature/future-stamp` (`build/wt-stamp`, local, uncommitted, from 2c6d7f2a). Tests 25 to 28 in heads_register_map_test.cpp are the design's 1, 6 and 8,
   plus the line at open. The code: `RegisterStampAhead`; a `StampWatch` per hlc map (register_map.cpp: the check in `stamp()` before the empty-ops return, one error line and one info line per
   transition, `RegisterOptions::logger` filled by Context::Registers::open); the new `SpaceSpec::status`, published by node.cpp as `heads.<space>.stamp_ahead_ms` and `stamp_ahead_refusals`;
-  Space tells `on_head` of the committed head at open. A map serves one space (spec with another name throws). Next: a syntax check (`build/syntax-*.sh` pattern), then on a Pi each test red with
-  the check (or the open call) taken out and green with it in, once; the lease space's stamps read and reported; docs (time.md, the Registers guide); then commit and merge.
+  Space tells `on_head` of the committed head at open. A map serves one space (spec with another name throws). Syntax check clean (`build/syntax-stamp.sh`); docs written (time.md,
+  registers.md, CHANGELOG); open question 2 answered: leases carry no HLC stamps (wall expiry, lease/keeper.cpp:45), so no refusal there. Next: on a Pi each test red with the check (or the
+  open call) taken out and green with it in, once; the full suite; then commit and merge.
 - **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
   with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). Item 2 is coded next.
   **Item 3 goes ahead without Dannan (the maintainer, through Dannan, 2026-12-13: no call to lower the clock ceiling, ever).** A node whose ceiling is ahead waits for real time or rejoins under a
@@ -716,6 +717,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **Item 2's shape (2026-12-13, mine, within the accepted design).** The refusal's logger comes in through `RegisterOptions::logger`, an optional as the hlc pointer is, filled by
+  `registers().open`: no function-static default (IoC). A register map serves one space, because the mutation must name its space in the refusal; `spec()` under a second name throws.
+  Leases get no refusal: their expiry is wall time, not an HLC stamp.
 - **No lowering of Dannan's clock ceiling, ever (the maintainer, through Dannan, 2026-12-13: "Do not add it").** Reason: lowering it could let a node reissue a (stamp, node) it already used, in any hosted
   system. A node whose ceiling is ahead waits for real time or rejoins under a new identity. `dagda-restamp` reads the ceiling (Dannan's `read_clock_ceiling`, or names `dannan-custody ceiling` where it is
   sealed) and never calls a space clear while this node's ceiling is ahead.
