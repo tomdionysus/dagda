@@ -244,7 +244,7 @@ interfaces:
   - name: Test fixtures
     kind: api
     direction: provides
-    description: Clusters within one process, for a hosted system's own tests. They are headers, installed with the library.
+    description: Clusters within one process, for a hosted system's own tests, built on one root of ports (dagda/test/fixtures/root.h, over Dannan's RootPorts). They are headers, installed with the library.
     specification:
       path: dagda/test/fixtures/
       authority: reference
@@ -316,7 +316,7 @@ dependencies:
     kind: project
     relationship: requires
     needed_for: [build, runtime]
-    version: ">=0.14.0 <0.15.0"
+    version: ">=0.15.0 <0.16.0"
     url: https://github.com/tomdionysus/dannan
     description: Membership, calls between nodes, key custody, cryptography, time, durable files and logging. Its simulated network carries the tests.
   - name: Boost

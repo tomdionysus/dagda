@@ -3,6 +3,20 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## Step 2b: Dannan 0.15.0 and the root's ports (2026-12-13)
+
+- On develop as merge 021e87b3 (feature/wrap2): 60056d69 (the wall clock, durable files and store files come from the
+  composition root's ports through every constructor; the tests' one root is `dagda/test/fixtures/root.h`, installed;
+  `read_journal_file`/`sync_journal_file` exported; the include scanner allows `dannan::storage::FileSystem`), fe5bc8a9
+  (a read's budget deadline on the node's time: Dannan 0.15's retained-memory ledger reads deadlines on injected time, so
+  a real-clock deadline on a stepped node refused at once and the read skipped its remote stage).
+- Red first: the two StoreRepair read-deadline cases failed in the 20:35Z suite without fe5bc8a9 and pass with it.
+- **Gate (jupiter, GCC Release, Dannan 0.15.0 headers, once): 1476 ran, 1405 passed, 0 failed, 9 disabled (859 s).**
+  Package consumer and InstalledFixture.ACommitOnOneNodeOfTheClusterReachesTheOther passed (the first try found
+  `root.h` missing from the installed set). Exports: 2325 symbols, 0 outside tools/exports.txt, which now admits Dannan's
+  vague-linkage type information and the erased function types.
+- LLMS.yaml: Dannan range >=0.15.0 <0.16.0, the fixtures' root.
+
 ## The squash: read by majority, the bounded converged read, safe restore (2026-12-13)
 
 - On develop as merge a92421a8 (feature/squash): 50457d4e (read by majority, claim a lease only on a view compared with a
