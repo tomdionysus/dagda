@@ -43,7 +43,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      "yes, or no"). Owed: build;
      the claim test at survey 8 s green with the mend, red with (B)'s time point out; D's claim test red on commit 2. Then rebase the
      guard's rest onto commit 2 as commit 3.
-  2b. **Develop onto Dannan 0.15.0, right after commit 3 (the coordinator, ~17:40Z, for Aonbharr serving on 0.15):** wrap2 gets 0.8.4, 0.8.5 and develop merged; the link-015 shim replaced by the real changes (seven headers take a clock, SimNodes clock hook c976a24); pin libdannan-dev 0.15.0 exactly; build, suite, test/package once on packaged 0.15.0; merge to develop; name the commit and count to the coordinator and Aonbharr. The rest of part 1 then lands on 0.15.
+  2b. **Develop onto Dannan 0.15.0, right after commit 3 (the coordinator, ~17:40Z, for Aonbharr serving on 0.15):** wrap2 gets 0.8.4, 0.8.5 and develop merged; the link-015 shim replaced by the real changes (seven headers take a clock, SimNodes clock hook c976a24); pin libdannan-dev 0.15.0 exactly; build, suite, test/package once on packaged 0.15.0; merge to develop; name the commit and count to the coordinator and Aonbharr. The rest of part 1 then lands on 0.15. Agreed (~17:45Z), with: no default clock left in any header (the IoC mend); a live 0.8.x patch branches from tag 0.8.5, never develop; a merge that resolves conflicts gets the same input read as any change.
   3. Item 1 (with the refresh's own named bound, single-flight, counted; forced test N reads then a lease op), then the maintenance-lock
      mend; each its own commit.
   4. Cases, suite once, push GitHub and the forge, COMPLETED.md, the one report (pending list in the design note's last section).
