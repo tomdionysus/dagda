@@ -432,6 +432,9 @@ class Exchange {
   struct ReadBound {
     dannan::contract::TimePoint by{};
     std::vector<std::string> left;
+    // When the read began: its first survey was given `by - started`, which the time point cut short
+    // only if that is less than the survey's own call.
+    dannan::contract::TimePoint started{};
     void leave(const std::string& host, std::string_view stage);
     std::string why() const;  // `left`, joined; empty for a whole read.
   };

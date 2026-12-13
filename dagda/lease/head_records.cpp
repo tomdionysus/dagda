@@ -121,9 +121,10 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
       }
       known = std::move(read.view);
     } else {
-      // A release needs no majority's view: it gives up only this node's own claim.
+      // A release needs no majority's view: it gives up only this node's own claim. Its read asks
+      // nothing past `by`, so a peer that never answers cannot hold it past its deadline.
       try {
-        known = space.converged();
+        known = space.converged_by_majority(by).view;
       } catch (const std::exception&) {
         // No converged view to check against: the join below folds with what this node holds.
       }
@@ -157,10 +158,12 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     }
     // The record as it stands: what this node's head holds after the join, folded with the
     // newest head known, which may carry a peer's claim the order prefers. The converged view
-    // can lag this node's own commit, so the two are joined.
+    // can lag this node's own commit, so the two are joined. Its read asks nothing past `by`: an
+    // unbounded one waited survey_call on a peer that never answers, past the deadline, though the
+    // claim had been compared and committed.
     std::optional<LeaseEntry> standing = joined->entry;
     try {
-      const auto view = space.converged();
+      const auto view = space.converged_by_majority(by).view;
       if (view.state)
         if (const auto* there = LeaseSpace::head_of(view.state).table.find(key)) standing = standing ? LeaseTable::merge(*standing, *there) : *there;
     } catch (const std::exception&) {
