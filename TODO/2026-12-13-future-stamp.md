@@ -72,19 +72,48 @@ byte-identical commits on every node.
 
 **Use.**
 1. Stop every node holding the space.
-2. On each one, `dagda-restamp --store <dir> --space <name> --print` prints the head's id, its
-   highest stamp beside the wall clock, and the number of registers ahead. The operator checks
+2. On each one, `dagda-restamp --store <dir> --space <name> --print` prints, on one line, the
+   head's id, the generation the restamp will write, its highest stamp beside the wall clock, and
+   the number of registers ahead. The operator checks
    that the head ids match. If they differ, the nodes had not converged, and the tool refuses to
    rewrite (see below).
 3. On each one, `dagda-restamp --store <dir> --space <name> --head <id> --at <unix ms>`, with the
    same head and the same `--at` everywhere.
 4. Start the nodes.
 
+This order goes into the guide as its own section (`docs/guide/time.md`, "Rewriting a space
+stamped ahead"), with the reason each step is there (point 3).
+
+**A rewritten node beside an unrewritten holder** (point 3). If one holder is started before it
+was rewritten, the two sides refuse each other, and each says why:
+- The rewritten node refuses the old head through `admit`, because it is ahead. The reason names
+  the restamp: "peer <id> holds space <name> at a head stamped <d> ms ahead, rewritten here by
+  restamp of <head>; stop it and run dagda-restamp there with --head <head> --at <at>".
+- The unrewritten node refuses the restamp commit when it is offered. Merging it with its own head
+  would keep the higher stamp per register and put the space back ahead. Acceptance checks for a
+  restamp whose rewritten head is this node's own tip, or an ancestor of it, and refuses it with
+  the same instruction. That node's own commits are already refused by item 2.
+
+Neither side merges, so the space is not taken back ahead. Both log once, and both carry the
+reason in the status key `dagda.heads.<space>.stamp_ahead_peer`.
+
 **Rewrite.** One new commit on the head: generation + 1, the old head as its only parent, and a
-fixed author for the tool, so it is deterministic. Every register stamped at or below `--at` keeps
-its stamp. Every register stamped above `--at` is restamped. Their distinct stamps, in ascending
-order, map to `--at`'s millisecond with logical parts 1, 2, 3 and so on, carrying into the next
-millisecond past 65535. The map is monotone, so register order is kept, and so is the order
+fixed author for the tool, so it is deterministic. The commit records that it is a restamp: the
+head it rewrote, and `--at`. Every register stamped at or below `--at` keeps its stamp. Every
+register stamped above `--at` is restamped. Their distinct stamps, in ascending order, map to
+consecutive stamps starting just above the highest kept stamp in `--at`'s millisecond (logical
+part 0 when none is kept there).
+
+**The remap's room** (the coordinator's point 1). A millisecond holds 65536 logical values, the low
+16 bits (dannan/contract/hlc.h:42-46). When the registers ahead need more than the room left in
+`--at`'s millisecond, they spill into the following milliseconds, as long as the last mapped stamp
+stays at or below this machine's wall when the tool runs. Otherwise the tool refuses, saying how
+many distinct stamps need room and how many fit. The operator then picks an earlier `--at`, or
+waits.
+
+**The tool's own stamp** (point 2). The restamp commit's lamport is the highest mapped stamp, or
+`--at` when nothing was ahead. Either way it is at or below the wall when the tool runs, and the
+tool refuses otherwise. The map is monotone, so register order is kept, and so is the order
 between kept and restamped registers. The node id in each register is kept, so ties break as
 before. The head's lamport becomes the highest new stamp. Values, refs, expiry and tombstones are
 untouched.
@@ -100,7 +129,8 @@ untouched.
 Each refusal exits non-zero, says why, and writes nothing.
 
 **Open questions for the coordinator:**
-1. Dannan's persisted HLC ceiling is Dannan's file. A node whose clock ran ahead has a ceiling
+1. **Settled: a Dannan offline call, asked for Dannan 0.16.0. Item 3 is coded once Dannan agrees
+   the call's shape.** Dannan's persisted HLC ceiling is Dannan's file. A node whose clock ran ahead has a ceiling
    ahead too, and its clock starts past it, so its next stamps are ahead whatever the tool does
    to the space. Who resets it: does Dannan supply a tool, or does `dagda-restamp` call a Dannan
    API? This must be settled with Dannan before item 3 is coded. Recommendation: a Dannan call,
@@ -125,3 +155,11 @@ Also:
    error line and one info line (no repeat per commit), and the status key back to 0.
 7. A mismatched `--head`, and an `--at` ahead of the wall: each refused, nothing written.
 8. A Lamport space is never refused, whatever its stamps.
+9. The remap's room: registers ahead that spill past `--at`'s millisecond and stay at or below the
+   wall are mapped in order; registers ahead that would pass the wall are refused with the count,
+   and nothing is written. Also a kept stamp in `--at`'s millisecond with the mapped stamps placed
+   above it.
+10. The restamp commit's stamp is at or below the wall, and `--print`'s line names the generation,
+    the same on two copies.
+11. A rewritten node started beside an unrewritten holder: each refuses the other with the reason,
+    neither head goes back ahead, and the rewritten node's head is unchanged.
