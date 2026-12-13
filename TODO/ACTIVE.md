@@ -26,6 +26,10 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   it from its first release.
 - **Then:** 0.8.6. The repetition list is in (`TODO/2026-12-13-repetition-list.md`, folded into 0.8.6's item). Sent 2026-12-13: the upgrade check (`TODO/2026-12-11-upgrade-check.md`, B over an overlay with the change at local_store.cpp:709, asked to place it second in 0.8.6), the answers owed since 0.8.3 (`build/answers-after-083.md`). DeleteStress's races are listed as nine forced cases (`TODO/2026-12-13-delete-stress-races.md`). The hybrid clock answer (`TODO/2026-12-11-hybrid-clock.md`, lines checked
   at the tag) is sent to the coordinator 2026-12-13, and so are the G3 and G9 sizes (`TODO/2026-12-13-g3-g9-sizes.md`: G9 medium, G3 large, after holders).
+- **0.8.6's order is ruled (Decisions, 2026-12-13, the future stamp):** the restore guard; the future-stamp refusal; the rewrite tool; the upgrade check B. The designs for 2 to 4 go
+  to the coordinator before code, with the four harm tests listed there. Next after the guard's build: draft the refusal's design (typed error naming the space and the distance, an error line, a status key).
+- **Docs, "The problem is Time"** (the maintainer, 2026-12-13; `docs/guide/time.md`, 2c4b999e, linked from the README and the guide index): why clocks must be synchronised, Dannan's 2 s and 5 s bounds
+  (node.h:309-312), and what to install on each platform. Dagda ships no service unit, so the coordinator was asked to have each host order its unit after `time-sync.target` with the wait service enabled.
 - **In progress (2026-12-13, about 12:00Z): the restore guard, 0.8.6's first item.** `feature/restore-guard` (`build/wt-guard`, local, never pushed) has develop merged in, with 0.8.5 (952352dd, clean). Next: build on a Pi
   (`build/gate-085/guard-build.sh`, reds by `guard-reds.py` and `redgreen.sh`), each case red with its rule taken out, then green; then the D error's answer (1) to the coordinator with the merge.
   Waiting for 2 cores on venus (a background `claim-board wait`); the tree and `run.sh` are at `/root/guard` there, built against the installed libdannan-dev 0.14.2.
