@@ -34,8 +34,11 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   new identity; the tool reports this node's ceiling (Dannan's `read_clock_ceiling`, or names `dannan-custody ceiling` where it is sealed) and never calls the space clear while it is ahead (test 12).
   Whether the lease space carries HLC stamps: reported with the code.
 - **2026-12-13: signing 0.8.5 was held, and lifts on Ath's clean count.** Cause: Ath linked test objects compiled for 0.8.2 against libdagda.so.0.8.5 (valgrind: a write past 3,616 bytes, 0.8.2's
-  sizeof(Node); 0.8.5's is 3,864). Not 0.8.5's fault. Owed as a 0.8.6 reading, not a blocker: whether an import or merge under repair_turn can meet compact_history_if_safe, now that truncation runs on
-  the maintenance thread beside convergence; a real meeting gets a forced test. Was: Ath on 0.8.5 (Dannan 0.14.1): `MergedNodesTest.FoundersConfiguredAlikeFoundOneVolume` aborts with
+  sizeof(Node); 0.8.5's is 3,864). Not 0.8.5's fault. **The 0.8.6 reading, done:** an import under repair_turn can meet history compaction, now on the maintenance thread beside convergence.
+  It is a real meeting, but nothing is corrupted or answered wrongly: `Replica::import_history` rechecks a delta's parent under `_durable_mutex` (replica.cpp:1633-1638), and compaction holds both locks
+  (2019-2048). But compaction clears every entry but the root (2040). A chain import paused between entries (exchange.cpp:470-511) then finds its delta's parent gone, or a head it imported unmaterialisable, and the run
+  fails and backs off, which can cost the 10 s promise. Push handlers could already meet it before 7186624e. **0.8.6 item, test first:** a chain import held between two entries, truncate_history run, the import
+  resumed; the run must finish in that turn (red today). The mend: an import in flight marks the replica as `_pending_history` does, and compaction passes while it is set. Was: Ath on 0.8.5 (Dannan 0.14.1): `MergedNodesTest.FoundersConfiguredAlikeFoundOneVolume` aborts with
   "malloc(): invalid size (unsorted)"; passed on 0.8.2. Suspect 7186624e (convergence thread) against a harness that drives the heads itself. Ath diagnoses on venus; the trace comes to Dagda and the coordinator.
   Dagda sends its reading of 7186624e: what happens when a host calls the heads path while the convergence thread runs.
   Then: the author-chain test, the survey-cost clock, the writer-loss harm; journal damage (`build/wt-damage`); the head-without-its-tree test; the repetition fixes (`TODO/2026-12-13-repetition-list.md`,
