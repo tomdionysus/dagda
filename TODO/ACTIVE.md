@@ -40,7 +40,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      the 14 files develop also changed merged three-way from the guard's base f068cc54; four conflicts resolved by hand: space.cpp
      view_taken_locked and space.h ComparedHead take the guard's (the view's time point, alignment beside left_out), node.cpp gains the two
      restore status keys, CHANGELOG merges develop's unreleased entries and the guard's under "0.9.0 (not released)", plus a new entry for the
-     bounded read). Building with the suite once on venus. Was: commit 3 in `build/wt-guard` (feature/restore-guard, WIPs e449fe84 and 8999382a on d7311503, not built yet): the keeper refresh mend
+     bounded read). Build done on venus (75 steps); its suite running once there (started ~16:08Z). **Later builds go on jupiter, saturn or neptune, not venus (the maintainer, 2026-12-13: the weakest Pi); build/sync-venus.sh targets venus only, so a first build elsewhere is cold.** Revocations: Dagda neither subscribes nor reads revocation.node (wrap.cpp:196-200 uses covers() over a list only tests pass; told the coordinator). Was: commit 3 in `build/wt-guard` (feature/restore-guard, WIPs e449fe84 and 8999382a on d7311503, not built yet): the keeper refresh mend
      (`LeaseRecords::read_held`) and the evidence are written: `Acquisition`/`Release` gain `from_held_record` and `record_age`;
      `LeaseRecords::held_age()` (zero by default; HeadLeaseRecords answers `Space::view_age()`, from `_view_taken_at` set in
      view_taken_locked); docs/guide/leases.md says so and states a stale held_elsewhere is a liveness cost. Written too: the forced case
