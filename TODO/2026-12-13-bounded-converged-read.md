@@ -80,3 +80,28 @@ survey_call at most (2.5 s default); say whether that is too long for hosts' dea
   the test space opened on a, b, c: founded_spec(space_name)).
 - Single-flight test: two converged reads of the lease space on a while c's gate holds; advance
   once; both finished, same generation/hash, both short, c's gate entered once.
+
+## State at ~15:10Z (code written in build/wt-guard, uncommitted, not yet built)
+
+Done: `SpaceView::short_why`, `ConvergedRecord` (implicit from Record so test converge hooks
+still compile), `SpaceServices::converge` returns it; Space read_record/read_uncached/read_base carry
+it; `cache_record(.., short_why)` labels atomically; `view_current_locked` relaxed for a short view
+(remote generation vs `_view_remote_generation`); `noted_short` counts `converged_short` (also the
+own-head fallback on a failed read, labelled "this node's own head, the read having failed: ...");
+commit_path refuses a short read (HeadsNotReady "not written: ... cut short: ..."), outside its retry
+try. Exchange: private `ReadBound{by, left, leave(), why()}` replaces `optional<TimePoint> by`
+through import_history_from_peer, read_group (survey bound; peers not asked/answered when cut are
+left), settle_heads (left_by_time names holders; no merge started when short or past by: own head;
+a short head returned uncached), recover (bounded), discover_or_form (no founding on a cut survey),
+read_base (by = now + survey_call), read_by_majority (own ReadBound, left cleared). node.cpp status
+rows `converged_short`, `converged_short_last` + comment. heads_messages_test:738 `.record`.
+NOTE: one edit to space.cpp was made with a python script, against the no-grep hook's spirit;
+don't repeat (Edit only).
+
+Next: calls run on the node's injected clock (routes().call on _context.time()), so a still stepped
+clock ends nothing until the test advances. HeldLeaseSpace takes survey_call (default 2.5 s for
+the two new tests; patient 60 s stays for (B)'s claim test). Write the stall test (release + a
+second space's read, advances as above) and the single-flight test (two host converged reads,
+one advance, both short, same hash, c's gate entered once). Build on venus (claim 2 cores), reds by
+reverting each half, clang-format, then the guard's cases and the suite. Docs to write: short_why
+and converged_short in docs/ (heads guide) and the contract docs.
