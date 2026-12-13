@@ -150,3 +150,28 @@ and converged_short in docs/ (heads guide) and the contract docs.
   the history gate).
 - The claim test (B's) hangs the same way: a lease refresh's converged read holds the worker on patient's 60 s survey with a's clock still
   (/root/guard/claim-stacks.txt). Rework in (B): survey 2.5 s and advance.
+
+## State at ~16:50Z (supersedes 16:05Z; read this first after compaction)
+
+- **Stall test green** with two fixture changes (uncommitted, `build/wt-guard`; venus copy synced up to the diag version, resync before the next run):
+  1. **c holds one ask, refuses the rest at once** (`heads.entered() >= 1` -> 503 "c holds an ask already"; `asks` counts every ask). Fixture fault 1:
+     c held two asks at the gate, filling both of its control workers (`control_workers = 2`), so a's third ask was never dispatched and waited a
+     full bound; a held ask is the gate's doing, not a handler of Dagda's (see "control workers" below).
+  2. **One advance, then await the release** (no fixed count of c's entries). Fixture fault 2: the test assumed the order of jobs and asks; the
+     survey ends at a majority (`exchange.cpp:901`, held >= needed), so a read may reach b's held history before the advance or not, by timing.
+     Either way one survey_call answers the release and the queued read; neither assertion depends on the order.
+  - Proved: **calls end on the node's injected clock** (Dannan `node.cpp:1594` place_call, `TimeWait` on `_steady` = the fixture's CoarseTime over
+    SteppedTime): with no advance for 12 s real nothing ended (asks 1->1, history 0). After one advance the release and the queued read finish
+    with no further step; the real seconds between are the release's commit work on a niced Pi.
+  - The test body is now: start, release async, wait c's entry 1, queue `other`, one advance, release ready in 15 s and released, other finished.
+    The diag marks are removed locally; rerun once on venus to confirm, then the reds.
+- **Single-flight test green**; red not yet seen (the coordinator asked for its red line).
+- **Claim test (B's)**: hangs because a lease refresh's converged read sits on patient's 60 s survey with a's clock still; rework in (B) to
+  survey 2.5 s and advance.
+- **Control workers, the coordinator's question (answer for the report):** Dagda's control-frame handlers can't be tied up by a slow or silent
+  caller. A request is whole before dispatch. The mutating three (put_history_entry, put_commit, accept_commit) are deferred to the `dagda.heads.han`
+  worker (`spaces.cpp:349-355`, `defer` :106). The reads (get_heads, get_committed, get_current, get_identity, get_history_entry/record,
+  has_history_entry, notice; `spaces.cpp:399-427`) run inline and take only the replica's lock over local state. The lock order is mutation, then
+  replica (`space.h:482`), and a mutation's network waits hold `_mutation_mutex`, never the replica's. So an inline handler waits only on local work
+  (memory, the replica's disk reads). Still to read before sending: the store's control handlers (`distributed_store.cpp:142`, `:3415`), and whether
+  any replica path holds its lock across an fsync.

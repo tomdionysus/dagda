@@ -30,8 +30,8 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
   cannot go in 0.9.0 without reordering the 0.8.6 mends, tell the coordinator why before deciding otherwise.
 - **Resume here (2026-12-13, about 16:10Z).** **In hand: the bounded converged read**, its own develop commit ahead of the guard. Design, decisions taken in code and
-  live state: `TODO/2026-12-13-bounded-converged-read.md` ("State at ~16:05Z", read first). Code and both forced tests in `build/wt-guard` (uncommitted); single-flight test
-  green on venus (red not yet seen: the coordinator wants its red line); the stall test still red, diagnosing the worker order; next: it green, the claim test's hang read from its stacks, each red without its half, docs
+  live state: `TODO/2026-12-13-bounded-converged-read.md` ("State at ~16:50Z", read first). Code and both forced tests in `build/wt-guard` (uncommitted); single-flight test
+  green on venus (red not yet seen: the coordinator wants its red line); the stall test green after two fixture faults (one confirming rerun owed); next: it green, the claim test's hang read from its stacks, each red without its half, docs
   (`short_why`, `converged_short`), then the guard (item 2 below). **Dannan 0.15.0 is signed; its copy to the apt server is
   outstanding** (the coordinator, 2026-12-13): DurableStore v2 pins exactly 0.15.0, after the stall mend, the guard and caught_up; it builds on the package, not a local build.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
