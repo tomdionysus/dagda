@@ -202,3 +202,13 @@ and converged_short in docs/ (heads guide) and the contract docs.
   (1107 ms). Fixture fault 1 (c's two control workers both held) stands.
 - Checked while here: `exchange.cpp:540`'s unbounded get_history_record call is head repair under maintenance, not the read path; the read's
   history import (`import_history_from_peer`, ~:465-478) clamps each call to survey_bound(read).
+
+## Reds and the report sent (after the instrumented run)
+
+- Greens: stall 1107 ms, single-flight 687 ms. Reds, one run each, restored after: stall (survey_bound = survey_call, `exchange.cpp:1005`)
+  FAILED 15534 ms; single-flight (`space.cpp:360`, a short view never current) FAILED 15483 ms. Both surface as "the store's completion did not
+  arrive by its deadline" thrown from get(), not as the test's named assertion. Owed before the squash: both tests catch the throw and assert by
+  name (c's asks, how long the read was held), then each red rerun once.
+- Sent to the coordinator: the greens, the reds with that caveat, both fixture faults, and the control-worker answer (no third fault; the store's
+  control handlers at `storage_server.cpp:360-450` do local IO only, with 503 admission).
+- Next: named-assertion reds; the guard (A), (B) (claim test: survey 2.5 s and advance); the case set; the suite once; the squash; the report.
