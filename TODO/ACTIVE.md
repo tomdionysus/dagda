@@ -11,7 +11,12 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
 - **In progress:** the arm64 debs from the tag on neptune (claim `deb085`, `/root/deb085/`, `deb-run.sh 0.8.5`, waiter `bpflfctjl`); the hosted CI run 49094803482 on the tagged commit (waiter `b1uhnmdrt`). Then: check
   the debs once (`libdannan0.14 (>= 0.14.1)`, installs beside 0.14.2), amd64 by the GitHub deb workflow on the tag, `release.sh -n`, stage both to `tomcully-apt/incoming/dagda/0.8.5/`, send the sha256s to the
   coordinator (it gives the maintainer the signing alert), AskUserQuestion round (sign and upload; the `pull_request` trigger; holders for G9; range erase), delete merged branches (`release/0.8.5`).
-- **Sent:** the DurableStore contract (`build/durable-contract.md`) to Mimir (received; Mimir builds 0.3.0 on it after its 0.2.3) and to the coordinator.
+- **Sent:** the DurableStore contract to Mimir and the coordinator. Version 2 (`build/durable-contract.md`; v1 kept beside it) answers the coordinator's five points (sealing, the read cases,
+  idle, memory, fresh) and changes the interface: `Parts::suite` (the AEAD and the KDF through Dannan 0.15.0's port) and `DurableStoreOptions::max_queued_bytes`. **Waits on the coordinator:** whether
+  DurableStore's release goes onto Dannan 0.15.0 (recommended; P0 leaves no other way). Owed with that release: a salt and a key per file, the frame bound on both sides, the piece checks at open, a
+  windowed damage scan, a WARN line when `fresh` is honoured, a test per read case (red first), and the time to open per GiB on a Pi 4.
+- **New finding, Dagda-wide (2026-12-13), its own item after 0.8.6:** every sealed file (ledgers, journals, head history) seals per record under the one node-local key with random 96-bit nonces;
+  AES-GCM allows about 2^32 such seals per key, and one key serves a node for life. Mend: a salt and a key per file, derived through the KDF, a format change. Reported to the coordinator; nothing changed yet.
 - **Then:** the owed answers (G3 and G9 sizes, the upgrade check, the hybrid clock, the repetition list, DeleteStress's races as forced cases), then 0.8.6.
 - **Answered and accepted (2026-12-13), the head held without its tree:** a register commit is answered from its writer alone (heads/space.cpp:452-470), so a lost commit is the known one-copy risk; only the lease space asks a
   majority (lease/lease_space.cpp:283-286) and it has no tree, so no acknowledgement counts a node lacking one. A writer only restarted: commits needing its nodes fail "tree node unavailable" until it is back, then
@@ -662,6 +667,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **The DurableStore contract's second version: the interface gains the crypto suite and a queue bound** (2026-12-13, answering the coordinator's five points). Why: P0 requires the AEAD and the KDF
+  through Dannan's port, which exists only from Dannan 0.15.0; and keeps waiting for the disk had no bound, growth with no removal under a hard limit (the maintainer's rule of 2026-12-10).
 
 - **DurableStore after 0.8.6, in its own release, ahead of wrap2, register-gc and the lease work** (the coordinator, 2026-12-13, from its decision of 2026-12-10 and the maintainer's ruling that DurableStore
   is built next). Why: Mimir's live nodes hold every key in memory and tomcully.com needs persistent storage now. Its contract goes to Mimir and the coordinator first, straight after the 0.8.5 tag.
