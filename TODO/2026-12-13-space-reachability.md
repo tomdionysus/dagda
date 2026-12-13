@@ -39,7 +39,7 @@ unreferenced. If it did, turning this on would delete the live forge's packs, wh
 |---|---|---|---|
 | Ilmarinen (develop 2a4dd37) | Shard space (`repo/shard.cpp:61-99`, `references()` returns `{}` at :81-85): pack index, midx, reach index (CONTROL); LFS pieces (DATA); pack extents listed only inside the pack index's bytes (`git/pack_index.cpp:69-97`) | Held by each commit's `introduced()` claim (`shard.cpp:426-444`) and `ControlClaims` (every_node, never released, `repo/control_claims.h`) | Fills `references()` with the index, midx, reach index, LFS pieces and every pack extent directly; then declares; then AddPack's explicit claims go (the old ones are released once every node runs it). Its 0.2.0. |
 | Macha (feature/stack-config 585622f3) | Its own metadata replica, not a Dagda head space: extents, namespace nodes, tombstone batches, catalogue shards | Its own `ReachabilityProvider` (`src/ledger/macha_reachability.hpp:46-73`), registered per domain | Nothing: the union keeps what either provider names. |
-| Tir ML | Chunk ids in `ChunkedRecord` bytes, every one also in refs; legacy v1 `LatestRecord` holds one id in bytes only, decoded but written only by a test | Register refs | Nothing for current records. A v1 record still on disk is unprotected once its claim is released: worth telling Tir ML. |
+| Tir ML | Chunk ids in `ChunkedRecord` bytes, every one also in refs; every v1 `LatestRecord` put also named its id in refs (0f5d833 to 4b5f4bc, the coordinator) | Register refs | Nothing. |
 | Aonbharr | Content and gzip ids, every one in refs | Register refs | Nothing. |
 | Mimir (feature/checkpoints) | Checkpoint DATA named in refs | Register refs | Nothing. |
 | Manannan, Lugh | No objects | | Nothing. |
