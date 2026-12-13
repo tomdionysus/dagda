@@ -138,3 +138,15 @@ and converged_short in docs/ (heads guide) and the contract docs.
 - Can a slow or silent caller in production tie up a node's control workers (two) as the gate did? A request is whole before dispatch, so only the
   handler's own work holds a worker: read whether Dagda's control handlers (get_heads first, then the rest on the control class, and the
   `dagda.heads.han` handle worker) can block without a bound. If one can, it is a third fault of the stall's family with its own forced test; if not, say what bounds it.
+
+## State at ~16:05Z (stall test still red; read this first after compaction)
+
+- Single-flight test green (not yet seen red). Stall test: "the store's completion did not arrive by its deadline" (the release's real 15 s await).
+  gdb at 11 s (/root/guard/stall-stacks.txt on venus): a's spaces worker runs the queued host read of the survey space
+  (run_on_spaces -> converged -> read_base -> discover_or_form -> discover_accepted_heads -> wait_call), on the stepped clock; the release's future not
+  ready. So the order on the worker is not what the test assumed: c's 2nd entry may be the queued read, not the release's fold, and the release's
+  remaining work runs after it. Next: log which job made each c entry (print the space id in the interpose, or read a's DEBUG lines) before changing
+  the test again. Also check why discover_or_form waits after advance 2 (c refuses at >= 2 entries; b holds no survey space; b's control workers: one may be held by
+  the history gate).
+- The claim test (B's) hangs the same way: a lease refresh's converged read holds the worker on patient's 60 s survey with a's clock still
+  (/root/guard/claim-stacks.txt). Rework in (B): survey 2.5 s and advance.
