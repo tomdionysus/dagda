@@ -407,6 +407,10 @@ struct DAGDA_EXPORT RepairResult {
   /// What the credit pays for, from this step: each push's bytes as it is put on the
   /// wire, each pull's as it lands, and the offers'.
   uint64_t credit_spent = 0;
+  /// The part of credit_spent that was past the step's budget: the one object a full
+  /// bank may start though its copies cost more than the bank can hold. The caller owes
+  /// it, and the next bytes wait until it is earned.
+  uint64_t overdrawn = 0;
   /// Bytes still in the window as the step ends: transfers started and not landed.
   uint64_t in_flight = 0;
   size_t push_examined = 0;  ///< Objects the push looked at.
@@ -422,6 +426,10 @@ struct DAGDA_EXPORT RepairResult {
   /// The step stopped at an object needing a transfer the byte budget could
   /// not cover; that object is the first of the next step.
   bool credit_limited = false;
+  /// How long from the end of a complete pass until the first object left waiting on a
+  /// retry is due; empty when none waits. An owner that rests on a complete pass looks
+  /// again then: nothing else says that a retry has come due.
+  std::optional<std::chrono::milliseconds> retry_in{};
 };
 
 /// The bytes repair keeps in flight at once: the credit's burst (the repair redesign,
@@ -576,6 +584,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void begin_stop() noexcept {
     _stopping.store(true, std::memory_order_release);
     _calls.stop();
+    _control_fetch.begin_stop();
   }
 
   /// Writes. The blocking forms throw std::runtime_error for bytes that are
@@ -744,7 +753,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// One repair step: reports what landed since the last step, then tops up the window
   /// of transfers, the most urgent first, until `byte_budget` is spent, `window` is
   /// full, `should_yield` says so or nothing is left, and returns without waiting for
-  /// what it started. Each transfer completes on the store's executor and is kept
+  /// what it started. A budget of the whole window, with nothing spent, starts one object
+  /// whatever its copies cost (RepairResult::overdrawn): no later budget would be larger. Each transfer completes on the store's executor and is kept
   /// whatever the caller does meanwhile; a pull is stored by the store's workers as it
   /// lands. Single owner.
   RepairResult repair_step(const RepairLists& lists, uint64_t byte_budget, RepairWindow window, const std::function<bool()>& should_yield = {});

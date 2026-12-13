@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "dagda/store/messages.h"
+#include "dagda/store/peer_call.h"
 #include "dannan/net/message.h"
 
 namespace dagda::store {
@@ -30,10 +31,11 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
   std::string last_failure = "no active peer";
   for (const auto& target : _context.nodes().active()) {
     if (target.id == self) continue;
+    if (_calls.stopped()) return false;
     ++asked;
     const auto started = std::chrono::steady_clock::now();
     const auto outcome =
-        _context.routes().call_and_wait(target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
+        call_and_wait(_context, _calls, target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
     if (!outcome.reply) {
       // Macha's transport threw here, and its catch said so (control_objects.cpp:56).
       _logger.debug("control object read " + target.host + ": " + outcome.failure);
@@ -81,6 +83,7 @@ struct Gathered {
 
 bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe) {
   if (_control.valid(id)) return true;
+  if (_calls.stopped()) return false;
   const auto payload = message::encode_id(id);
   const auto self = _context.identity().id();
   const auto started = std::chrono::steady_clock::now();

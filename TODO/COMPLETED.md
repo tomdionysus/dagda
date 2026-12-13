@@ -3,6 +3,303 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## The squash: read by majority, the bounded converged read, safe restore (2026-12-13)
+
+- On develop as merge a92421a8 (feature/squash): 50457d4e (read by majority, claim a lease only on a view compared with a
+  majority), 44ec8231 (bound a converged read by one time point), e8877a5f (restore from an older copy safely, claim a
+  lease from the record held), 843787dc (mends from commit 3's first suite run: a bounded read settles on its survey, the
+  cut is judged by the read's allowance, a peer past the deadline is labelled so, and the lease join's reads are bounded
+  by its time point).
+- Each mend was shown red once with it removed: the lease acquire took 10.0 s against its 10 s deadline; the claim lacked
+  "(no answer by the deadline)"; SimStore "not asked for its heads by the read's time point" and "not founded".
+- **Gate (venus, GCC Release, once): 1461 ran, 1390 passed, 71 skipped, 0 failed (1331 s).** Venus because its tree was
+  built and the only free machine (neptune, 2 cores) needed a full build.
+- Docs: `docs/guide/restore.md` gains "Replacing a DATA disk" (Ilmarinen's ask, the manual step until the 0.9.0
+  command). LLMS.yaml gains the lease's majority and deadline, the converged read's bound, and the emptied-disk limit
+  (9563124b).
+- Open: SimStore.TwoNodesThatMeetAgreeOnEverySpaceWhileAThirdIsCutOff takes 33-43 s, red or green; to be looked at.
+
+## 0.8.5 published (2026-12-13)
+
+- **0.8.5 staged for signing (2026-12-13 11:2xZ):** `tomcully-apt/incoming/dagda/0.8.5/`, 10 files, arm64 (neptune, trixie container) and amd64 (deb workflow run 49098340569), each from the tag on Dannan
+  0.14.1; in-build suite 1329 passed, 71 skipped (68 Macha fixtures, 3 permission as root), 0 failed; lintian clean; arm64 installs beside libdannan0.14 0.14.2 (venus), amd64 beside 0.14.2 not tried. Hosted CI on the
+  tag green in every job (49094803482). `release.sh -n` lists the 10 files. Report with the sha256s sent to the coordinator (`build/staging-085.md`). `release/0.8.5` and `build/wt-085` deleted.
+  **Published (2026-12-13):** the maintainer signed and uploaded it. Checked as served from a throwaway apt root on jupiter: InRelease verifies, all 10 files' sha256 match the staged
+  ones, libdagda-dev installs beside Dannan 0.14.2; table sent to the coordinator. The other three questions are answered (Decisions, 2026-12-13): trigger dropped, holders per commit, range erase general.
+
+## 2026-12-13: 0.8.6 item 2, the future-stamp refusal
+
+23c09674 on develop (feature/future-stamp squashed). In an HLC register space a commit whose parent's highest stamp is more than `max_ahead` past the wall is refused
+with `RegisterStampAhead`; `StampWatch` keeps `heads.<space>.stamp_ahead_ms` and `stamp_ahead_refusals`, and a space opened with its head ahead says so at open. Leases carry
+no HLC stamps (wall expiry, lease/keeper.cpp:45), so they get no refusal. Docs: time.md, registers.md, CHANGELOG (Unreleased).
+
+Once each on jupiter, GCC release against libdannan-dev 0.14.2: red with the check taken out (tests 25 and 26 failed), red with the call at open taken out (test 27
+failed), green `HeadsRegisterMap.*` (31 passed), the full suite 1401 passed. With develop's race fix (a325d23c, `DistributedStore.APutPublishesAtTheFloorAndCopiesPromptly`
+waits for the prompt copy at the owner's gate) on the merged tree: `DistributedStore.*:HeadsRegisterMap.*` 74 passed.
+
+## 2026-12-13: 0.8.5 gated and tagged
+
+Tag 0.8.5 (annotated) at 1a07de34, main fast-forwarded to it, develop merged (e050317b), pushed to origin and the forge (the forge hold of 2026-12-11 released by the
+coordinator). The gated commit is a6081514; since then only tests, notes and LLMS.yaml differ: CHANGELOG.md, LLMS.yaml, docs/guide/leases.md, docs/guide/registers.md,
+dagda/test/node_maintenance_test.cpp, dagda/test/store_repair_test.cpp (list sent to the coordinator).
+
+The gate, once each, on a6081514 unless named:
+- check passed; docs passed (590eb56d, and again on 1a07de34).
+- Release, saturn, GCC: 1400 tests in 142 suites, 1397 passed; the 3 permission cases (NodeSeams.AStopBetweenBackends..., NodeSeams.AStopInsideTheClaimsCompaction...,
+  StoreRepair.ARootQuestionWhileHoldingsSeedIsRefused) then passed as nobody, counted by hand.
+- Clang, saturn: 1397 passed, the 3 as nobody, 0 warnings. ASan, venus: 687 in 69 suites, then the 3 as nobody.
+- TSan, neptune (6cd3afcd): rest 475 ran, 471 passed, 3 skipped (the permission cases), 1 failed (`StoreRepair.ADebtOutlivesAQuietPass`, 2 of 4 copies); three 3 of 3 (the
+  head-without-tree cases, asserting the whole tree at the reader before the writer stops); two 2 of 2 with the deadlock detector off, TSan's 2 lone cases, counted by hand;
+  nobody 3 of 3; with the cut-off run's 922 passed. No ThreadSanitizer report.
+- The fourth TSan case and its mend (1a07de34): the survey's pacing reads the real clock, which stepped passes do not move; `SlowLink` surveys unpaced (`share = 0`). Red with a
+  huge share (2 of 4 copies) and green with 0 once each on saturn's clang release tree (`/root/gate-085/redgreen2/`); the first red/green try is void (a wrong build path ran
+  the old binary). The case then passed once under TSan on neptune (967 ms). Owed in 0.8.6: the clock behind the port and a pacing test.
+
+What the record must say (the coordinator's list):
+- In the crash case no process was killed and no power was cut. Its first three forms prove lines 255-256, not 257; the fourth proves 257.
+- 494e3d1b never had a release build.
+- C tried 0.7.1, not 0.7.0. D is heads off; a roll with heads on is not covered.
+- The wider repair case's first pair of runs was void: the test's own hook refused every copy to both peers.
+- Four new cases owe no red run.
+- The by-hand step after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5.
+- Known in the notes: a register head held without its tree; the survey's real clock.
+
+## The full-disk mend, in 0.8.5 (2026-12-11)
+
+Merged into `release/0.8.5` as 14a49eb9 and a6081514. Design: `2026-12-11-journal-damage.md`, "The mend". `ledger/sealed_journal.{h,cpp}` and the replica's `history.log`: a write or sync that fails cuts the file back to its last
+synced frame, every call whose frame the cut removes fails, and appends are refused until a cut is synced; it works again by itself once there is room.
+
+- **Conditions met:** nobody is told "done" for a frame the cut removes; memory holds nothing the file does not; the refusal names the disk; a failed sync has its own red test; no nonce is used twice, since each seal draws a fresh
+  random one (`dannan/identity/crypto.cpp:227`, used by `sealed_journal.cpp:70` and `heads/sealed_file.cpp:81`).
+- **The reference counts:** an ordinary crash cannot leave them too low, since the state file is marked dirty before the tries change. A full disk could, in two ways: a part left in a trie's journal, cut at the next open with what
+  follows it while the state says clean; and, in the running process, a `change` or `reset` that failed part way and kept the old root, so the next census applied the same difference twice. The second is mended by `_root.reset()`. For
+  the first, `SealedJournal::replay` calls `before_cut` just ahead of its truncation; where `state` says clean the counts warn once, remove the state file and sync its directory. Removed, not rewritten as dirty: an unlink works on a full
+  disk, and a missing state already means "walk". The mark is durable before the cut, so a crash between them costs one census.
+- **Begin and end lines:** every `SealedJournal` and `history.log` say once `takes no writes: <why>` and once `takes writes again`.
+- **Runs** (saturn, Clang Release, arm64, Dannan 0.14.1): red 1 (aa5acb58, 12:20Z) 14 of 14 full-disk tests failed, each for its reason, 37 others passed; red 2 (a380ee47, 12:49Z) the 5 tests of the check and the lines failed, 45
+  others passed; green (c26b339b, 12:54Z) 842 of 842 over every ledger, heads, lease, maintenance and migration suite. On a real 8 MiB ext4 (ENOSPC), with the mend (a45e20c7): both cases pass; without it
+  (1ed963fc, 13:23Z) `SmallDisk.ClaimsMadeAfterItWasFullOutliveARestart` fails as expected and `SmallDisk.ACheckpointWhileRunningKeepsThem` passes, so a running node's checkpoint does mend the log.
+- **Left for 0.8.6, seen beside it:** `NodePack::compact` leaves no journal open when its rename or directory sync fails (the next call crashes, nothing is lost); `OwedCopies::compact` writes on to the new file after a failed
+  directory sync, and a power cut could then bring the old name back without debts recorded since. By reading.
+- `HeadsReplica.HistoryWrittenAfterTheDiskWasFullOutlivesARestart` passes without the mend too. `migrate/manifest.cpp` does not have the fault: a failed write ends the pass and a resume cuts back to the last checkpoint.
+- **Live nodes, by reading 0.7.0 (answered 12:31Z):** a checkpoint makes a new `claims.log`, so its birth (`stat -c %w`) is the last complete checkpoint. A running node mends a damaged log itself at its next one (8192 claims or releases,
+  4 MiB, or a quiet maintenance turn at 4096 frames); stopping it before that is what loses claims. Site B is restarted and well; nothing speaks against site C's stop unless its log shows a failed write since; A needs `claims.log`'s
+  birth. Their two reference count journals do not exist, which is normal in 0.7.0.
+
+## The mend of the forgotten node, and the link check against Dannan 0.15.0 (2026-12-11)
+
+- **The forgotten node's mend** (`feature/author-crash`, local until the coordinator's yes; arm64, Clang Release, Dannan 0.14.1, saturn). Without it (14b39ffb, 06:19Z): 6 of its 7 cases fail at the claims and
+  the objects, `ALivePeersGarbageGoesOnceItWritesAgain` passes as meant. First run with it (430d37c6, 09:07Z): the 7 pass, 3 others fail, all from what the mend changed (a warning's words, twice, and
+  Macha's author). Settled (1224db02, 09:39Z): the collector, heads, ledger, lease and register suites with Macha's fixtures, 713 of 713, none skipped. With rule 3 taken out (09:08Z) only
+  `APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne` fails. Cost of a pass over one register space, slowest of four: 10,000 registers 14.1 to 16.6 ms, 100,000 registers 142 to 166 ms.
+- **The link check** (Dannan 9b36f89, jupiter, scratch branch `link-015` from `feature/wrap2` with a shim for the removed defaults): 187 symbols needed, 9 gone by intended changes, none hidden. GCC Release,
+  every library, test, example and tool: 206 of 206 steps (09:17Z); install and the packaged consumer (09:18Z); every fuzzer: 224 of 224 (09:52Z); no undefined reference. Nothing was run: symbols only.
+  One change its changelog did not name, the clock of a simulated node, is mended in Dannan (c976a24).
+- **The two CONTROL collector tests owed to Ilmarinen exist and passed in the gate on a3921e37:** `NodeMaintenance.ARegisterSpaceReleasesNothingATreeSpaceClaimed` and `...ClaimedUnderTheSameAuthor` (node_maintenance_test.cpp:636-639): a register and a tree space, no provider, the tree's DATA, CONTROL and their claims intact after the passes and sixty days. Ilmarinen told 06:21Z.
+
+## 2026-12-10 and 11: answered questions and finished steps, moved from the plan
+
+**1. 0.8.4 is tagged (54bdcb1f, 2026-12-10)**, on main and develop, both servers; Lir's heal test 10 of 10. The record is in COMPLETED.md. Left:
+- amd64 packages: live on apt (run 48677561229), see above. Hosted CI on main and develop: report both runs to the coordinator.
+
+- **The release branch:** `release/0.8.5` (`build/wt-085`, from the 0.8.4 tag, local): both features squashed, changelog by hand, version, LLMS.yaml
+  (`versions: ["8"]`, the faults that remain, checker passes). Not built. It holds the two branches as they are now: a change on either is brought
+  over. Next, when the runs pass: the figures into the changelog, then the gate with `build/gate-085/run.sh` (as `/root/gate-084/run.sh`: a bundle
+  `dagda.bundle` whose branch is named `gate-085`), the 3 permission cases as nobody, docs, tag, debs (`build/gate-085/deb-in-trixie.sh`), amd64 by `deb`.
+- **The collector's fix:** `feature/collector-check` (`build/wt-collect`, on the 0.8.4 tag, local). Both faults need an object past the grace whose
+  claim has not arrived. Written: the register spaces' stamp covers every usable head (a head this node cannot read makes the inventory incomplete),
+  and both sweeps ask whether the inventory is superseded before each delete, the CONTROL one outside the owner's epoch, and end deferred.
+  - Tests: `LedgerCollector.AHeadArrivingDuring...` (two), `NodeMaintenance.ASecondHeadAtTheSameGenerationMovesTheRegisterStamp`,
+    `AHeadDuringANodesSweep.KeepsWhatTheHeadNames` (child and sibling; the head is stood once the DATA gate has opened, with no claim made).
+  - Running (2026-12-11): red then green on venus, `/root/collect/out` (`collect-run.sh`), with a scratch measurement (`MEASURE` lines, branches
+    `collect-measure` and `collect-red-measure`, never merged): the stamp's cost with 1, 16 and 64 spaces, and the inventories built over 20
+    concurrent commits. The figures go to the coordinator before the design is settled. Guide, changelog and contract wording are written.
+  - What no check can close: an object past the grace may go before the head that names it again arrives at all. Name only bytes just written or still named.
+
+**Found answering Ilmarinen on 0.7.0 to 0.8.2 (2026-12-10; answered), for a release after 0.8.3:**
+
+- A node cannot go back below 0.8.0 after owing a CONTROL copy, even paid. The changelog is corrected. 
+
+- The upgrade page is written on `feature/durable-store` (`docs/guide/upgrade.md`, listed, docs-check passes). No test runs two
+  versions together, and the page says so.
+- It carries the re-claim step Ilmarinen was given: a holder calls `Claims::retain` with `Scope::every_node`
+  under the dot of the commit that first named the index. `Scope::everywhere` stops at
+  `metadata_write_copies` nodes despite its name; its comment now says so, and the name stays (renaming it breaks callers).
+- A CONTROL claim answered `held_here` true with nothing named when it had dropped an object it could not fetch. Fixed on
+  `feature/durable-store`: `ClaimEvidence::unheld` names them. Built and passed on 2026-12-11, and its case in
+  `context_test.cpp` seen failing with the old answer put back (saturn, 10:29Z). The owed counts are merged there too.
+- Decided: the owed-copies journal is not compacted when its last CONTROL debt is paid. It would only serve going back below
+  0.8.0, and the guide says to use the backup.
+- Ilmarinen's second question (2026-12-10; answered from the code): with no provider registered nothing on 0.8.3 frees
+  a CONTROL object, claimed or not (`collector.cpp:346` needs an owner's control epoch). No test puts an unclaimed
+  CONTROL object before that collector, and none shows that adopting a head leaves its tree nodes unclaimed: write both.
+  A version that collects without a provider must make the missing claims good first, or not need them.
+  Promised to Ilmarinen: a test with a register space and a tree space on one node, no provider, the tree space's DATA
+  and CONTROL and their claims intact after collector passes. Its state was first made on 0.5.1 or later, so each space
+  has its own random author.
+- A node restored from an older backup may reissue a commit number it used after the backup. **Answered from the code
+  (2026-12-10):** Dagda's own commits there can do it too (the lease space, a merge's claims), so a host holding its own
+  writes back is not enough. The step: an empty `author-chain-broken` in each `heads/<space>/` before the first start, and
+  the node takes a new author id. Guide `docs/guide/restore.md` and
+  `HeadsReplica.ANodeRestoredFromABackupRepeatsNoNumberOnceItsChainIsMarkedBroken`, on `feature/durable-store`; the test
+  passed in saturn's suite, and Ilmarinen is told. The `caught_up` wait stays, for reads.
+
+
+**Lir's three questions on wills (2026-12-10, sent on the maintainer's word; the first waits on this answer):**
+1. The lease limit: answered, a defect of Dagda's (law 4's last case, discipline 4); item 0.
+2. A split (answered): their design has the smaller side publish no wills, for want of a majority. **Wrong after `dead_after`** (the
+   guide on `feature/durable-store`): each side counts only nodes it hears, so both take leases and publish. Ending the
+   connections at the heal is safe; say how soon, and that both sides may publish one will.
+3. Nobody to hold a commit, and nobody answered, must be two answers: part of the holders-on-a-commit call (above).
+
+
+**LLMS.yaml, with 0.8.4** (the maintainer's order, below): written, valid, in the
+release commit, cleared by the coordinator. After that commit is pushed, send the LLMS.yaml session its path and what the
+format could not say, what was bent and which sections were left out and why. It names arm64 alone; add amd64 if the Intel debs are built.
+Before the tag it moves to format 0.7.0 (links between projects, identifiers on standards, `checked_against`, a checker): seven
+points at the end of `../lir-develop-cluster/build/llms-yaml-order.md`, section 5.6 of `../LLMS.yaml/docs/specification.md`. Others
+will refer to our interfaces by the names in it, so choose names to keep. It names or links only projects public on GitHub.
+
+## 0.8.5's runs before the gate (2026-12-11)
+
+Red on 0.8.4's code and then green: the collector (venus: 5 failed as designed, then 58 of 58); the shared author (venus:
+3 failed, then 181 passed, 23 skipped; those 23 then passed with the fixtures at e6ac3a01, 29 of 29 in their suites); the owed journal (venus: 3 of 13 failed, then 13 of 13); the retry wake-up (jupiter: red, then 110 of 110).
+**A commit frees a stuck holder** (jupiter, 7f992b32, 0.8.4's repair): stuck at 6 of 9 copies after 307 s (and 160 s at 16 MiB), one commit, 9 of 9
+after 12 s (7 s). One commit was enough in both. Reported; in the notes.
+Why (by reading, 0.7.0 and 0.8.4 alike): the holder prices its push by the owners its last survey found lacking, and a copy landing elsewhere later changes
+nothing until it surveys again; a commit makes the collector publish a new inventory, so the survey is made again (`availability.cpp`). If no copy has landed since
+the survey, the commit frees nothing. 0.7.0 with no provider is not reached: only a provider's inventory starts the survey there (`node.cpp:735`, `collector.cpp:126`).
+
+**The wider repair case** (venus): red on 0.8.4's repair (b9ce6bc5), 1 failed as designed; green on the fix (3889689f), 111 of 111. The first pair of runs is void: the
+test's own hook refused every copy to both peers.
+
+
+**Read errors.** Red at f0e99023, 7 failed as designed, 282 passed; green at 6f886f8a, 289 passed; 21 fixture cases skipped in both.
+
+**The store 0.5.0's code wrote** (neptune, `/root/probe-085`, `build/probe/`; started with `bash run.sh <case>`, steps in `steps.log`).
+The product code probed is `release/0.8.5`'s; only `store_repair_test.cpp` differs.
+- **A passed** (02:53Z, six steps): 0.5.0 wrote it, then 0.8.5, 0.5.0, 0.8.5 with a checkpoint, 0.5.0, 0.8.5. Every claim the same by object,
+  writer and count, `claims.log` not cut at any open, releases made by both, the zero-clock release read from a frame and from a checkpoint.
+  The condition for the tag is met; going back to 0.5.0 is shown for one node, an owner registered, heads off.
+- **B passed:** on the shared author's store 0.8.2 loses the piece and 0.8.5 keeps it.
+- **C: settled, no fault** (03:00Z, `c-rest.sh`, a lone node): 0.7.1 refuses a store while a CONTROL claim is owed, nothing changed, and opens it
+  once none is. A commit's claim on every node runs after the commit returns, so a stop straight after a commit leaves a debt, even on a node
+  alone, and the count still read 0 just before that stop. 0.8.5 pays it at the next open; after 0.8.5 has rested 0.7.1 opens and commits. The
+  notes tell the operator: stop the writes, both counts 0 for a minute, then stop the node.
+- **D passed** (03:05Z, `d.sh`; 0.5.0 beside 0.8.5, two nodes, an owner each, heads off): each reads and holds what the other wrote, side by
+  side, after its own absence and after both collected; each collector removed the one unclaimed object. CONTROL 0.8.5 wrote while 0.5.0 was
+  away arrives by itself; what 0.5.0 wrote meanwhile does not (no such debt before 0.8.0), and 0.8.5 fetches it with `ensure_local`. Two tries
+  before it are void: Docker refused the host's network, then the case asked `Control::get`, a local read, for that object.
+  The gate record says D does not cover a roll with heads on, 0.7.0 beside 0.8.5 on three nodes: Ilmarinen's rehearsal.
+
+**The forgotten node** (full text: `2026-12-11-forgotten-node.md`). Red on 0.8.5's code (9a623d79, venus, 05:16Z) and on 0.8.4 (a612256f, 05:40Z): both forms of `ANodeForgotten` lose the DATA and CONTROL claims after two
+passes and the DATA object after sixty days. 0.7.0 has not got the fault. The mend (1224db02, saturn, Clang Release, 09:39Z): its 7 cases pass, and the collector, heads, ledger, lease and register suites with Macha's fixtures, 713 of
+713, none skipped. Without it 6 of 7 are red; with rule 3 out (`mend-rule3-out`) only `APeerGivenANewId...` fails. Cost, the slowest of four passes: 10,000 registers 14.1 to 16.6 ms, 100,000 registers 142 to 166 ms. Accepted by the
+coordinator and merged to `release/0.8.5` as 6d13f0a6, with one assertion added to the changed Macha-state case (the old author is in `past`).
+
+**The first gate, on a3921e37** (venus, arm64, GCC Release, 04:04-05:08Z; superseded by the one with the mend): check passed; 1368 cases in 140 suites, 1365 passed, the 3 permission cases then passed as nobody. `NodeMaintenance` 19,
+`HeadsReplica` 59, `LedgerCollector` 12, `LedgerUnionReachability` 7, `LedgerSealedJournal` 15, `StoreRepair` 96.
+
+**The crash case** (venus, 04:54Z): green at dac4d16a, 5 of 5; with line 257 out (1081f23c) the fourth form and `...EveryNodeEverKnown` fail; with 255-257 out (020e1821) all 5 fail, each at the claims or objects.
+
+**The restored node's cases are run** (venus, GCC Release; two nodes; kinds of loss on BOTH nodes). On 0.8.5's code (2e5e71a2, 06:51Z), twelve cases, 5 red and 7 green:
+- fewer commits since than lost (1 to 3): the writes since go, tree and registers;
+- as many (2 and 2): both sides' go in a tree whose merge goes by the clock; a register space keeps all;
+- more (3 to 1): the writes between the copy and the restore go, tree and registers;
+- with `author-chain-broken`: nothing lost in any of the six.
+On 0.5.0 (123cc842, 07:27Z), 0.7.0 (87eec176, 06:04Z) and 0.8.2 (499f391f, 06:28Z), tree only: 3 and 1 and 1 and 1 red, 3 and 1 with the file green. The notes and restore.md say all this. Told: the coordinator, Ilmarinen, Ath.
+The cause is as read (heads/replica.cpp:926-935): a head whose clock another's covers and passes is dropped, and equal clocks go to the space's own merge. 0.5.0 ran on
+neptune, arm64, in the `dagda-probe:0.5.0` image with Dannan 0.12.4. No version is left to try.
+
+**The hosted CI jobs' commands all pass** (venus, 06:52-09:51Z, each in a fresh trixie container with the packaged libdannan-dev 0.14.1; `release/0.8.5` with `feature/ci-packages` and
+`feature/ci-named-cases` on the scratch branch `ci-try` 777517d9): `check`, `docs`, `release`, `tidy`, `coverage`, all rc 0. 1368 cases in 140 suites, 1297 passed, 71 skipped: 68 for want of Macha's
+fixtures, which a hosted runner has not, and the 3 permission cases, which then passed as nobody. Coverage 93.9% of lines (24156 of 25729), 96.2% of functions. Not covered: the Codecov upload, the x86-64 jobs.
+Since then `feature/ci-packages` also names Dannan 0.14.1 for the sanitizer jobs (one default in `tools/ci.sh`; a shell syntax check only). Both branches merge to develop after 0.8.5; then the runs are reported to the coordinator.
+
+## 2026-12-10: 0.8.4 gated and tagged
+
+Tag 0.8.4 at 54bdcb1f, main fast-forwarded to it, develop merged (31a9faf3), pushed to origin and the forge. Since the gated commit
+1d9ab558 only CHANGELOG.md, LLMS.yaml and docs/guide/objects.md changed. 0.8.3 (af7ad96) stays tagged and was never packaged: its deb build
+failed the heal test. The design, waits and runs: `TODO/2026-12-10-convergence-thread.md`.
+
+- **Two causes of the slow heal, proved.** Dannan's simulated transport dropped a call's no-progress watch (the fixture's
+  `WorldBoundTransport` keeps it; ours goes at Dannan 0.15.0). And ours: maintenance's availability survey waited up to 30 s for a cut
+  peer on the thread that converges the heads.
+- **The fix:** convergence on its own thread, a cut peer paid for once a round, a merge's claims owed to the replicator. Red on the old
+  sources and with each part taken out, green with all: 36 of 36 (jupiter, release). It needs a space founded during the split to show.
+- **Gate (accepted by the coordinator):** check; clang 1329 passed (saturn); release 1329 passed and TSan 1329 passed with no race
+  reports (jupiter); the 3 permission cases passed as nobody; docs passed (venus). Macha's fixtures used.
+- **Lir's heal test on 1d9ab558, 10 of 10:** heal to takeover 261 to 287 ms, against about 24 s before. Two simulated nodes; it does not
+  check for missing objects or a stop during a merge.
+- Rewritten as a change of specification, accepted: `HeadsReconcile.AMergesClaimsOnPeersAreDeferredIfTheyFail` and
+  `AStopInAMergeGoesThroughAndSetsNothingAside`.
+- Shipped with the collector's gap and the lease table's bound documented as known faults.
+
+Branch removed from both servers, merged whole: `feature/heal-retry` 54bdcb1f64f52eda1560d14a124fb1e72e432f4a.
+
+## 2026-12-10: squash-merged branches removed from both servers
+
+The maintainer's "Delete after a check" (by the coordinator). Each was shown to be on develop: the squash commit has the
+branch's tree or diff, or every line the branch added was traced to develop. Deleted by name where each stood; a local ref
+of every tip stays at `refs/backup/branches/<name>` in the maintainer's clone. The two pull requests' heads, which GitHub
+keeps and the forge did not have, are on the forge as `github-pull/1` (c2d76eb) and `github-pull/2` (cdd7afc).
+
+| Branch | Tip | On develop as | Proof | Was on |
+|---|---|---|---|---|
+| `feature/audit-bugs` | ddd5d0e3cd819994e5fef5fb6a66347f349066d4 | a152140 | same diff | origin, forge |
+| `feature/bounded-survey` | 8fb074cf36876a5533a53c81c53c5e9d3892827d | fc97bdc | same tree | forge |
+| `feature/caught-up` | 868fd765aecad27d24c3be9c02dfc219a96d14a5 | df94647 | every line traced, only the changelog's wording differs | origin, forge |
+| `feature/convergence-bound` | 1c9aecb979f331e2a22305f6c9316257c9050abe | several | every line traced to develop (its guide text and simulated heal case) | origin, forge |
+| `feature/d5-leases` | 1dd8de8d8a2af5bcb6a6f9637ef4265bbb413b21 | 4844181 | same diff | forge |
+| `feature/d6-public` | a16428b72dff1fc9ef46f4ae89350b452f6b2685 | 00e0a9f | same diff | forge |
+| `feature/dannan-0.10.0` | 85117faf1091cf8d93a81a09984f84c1909db2e9 | 3500d4d | same diff | origin, forge |
+| `feature/dannan-0.14` | 51460b2c24e841dcc37ae29d660439f006d8cbae | 3f20c9d | same diff | origin, forge |
+| `feature/docs` | 95a316e94fe430d9e73ed76021b399c312367d4f | 6a69ad2 | same tree | forge |
+| `feature/docs-backfill` | 809e826e414056d55013c00adbbfca7185b333e0 | 6eb7da2 | the tip merged onto the squash commit changes nothing | origin, forge |
+| `feature/github-ci` | 537002423cd57513e17bf0889ad2b45635de8694 | eb4b480 | same diff | origin, forge |
+| `feature/lease-release` | b6f9a5e0f7b393dd7a506defc370340959e680df | 2e1263a | same tree | origin, forge |
+| `feature/majority-offer` | a0cace43cd9cc99a121a24f5f621c0939520f7da | b2d6ca3 | same diff | origin, forge |
+| `feature/no-advert-loop` | 374858e44aede344ce5baf26488d46a5819c7393 | 3c3c109 | every line traced but a superseded Dannan 0.12.3 pin and three comment lines | origin, forge |
+| `feature/no-polls` | b00e39365d30b5ed692a4bd97a595929e878e485 | 7290eb0 | the same | origin, forge |
+| `feature/owed-copies` | 176623643d329c84ee8c06989e4e316a898940f9 | 7ebf5dd | same diff | origin, forge |
+| `feature/registers-at` | 3d613a8dc8338218688bc759e72af258e0e3ff3c | 1bcb66c | same tree | forge |
+| `feature/sim-store` | 32400f78e3f15b6d2e5874e453a2109f1aee5202 | 399391d | same tree | forge |
+| `feature/single-buffer` | 546d9fdadeb33067d8211ec7398357f86cdb663d | 0c51c71 | every line traced | origin, forge |
+| `feature/stalled-heal` | a47ce56722c4cdea3ce7c168abf45c3a9ff15306 | 34dc3a9 | same diff | origin, forge |
+| `feature/store-health` | 6060f9ff849f324ebaed29f537f0f24d4d599d66 | 7dc0883 | the tip merged onto the squash commit changes nothing | origin, forge |
+
+Kept, not proved: `feature/repair-bound` 2357d8e (0c51c71 does the same work another way; 14 of its lines never landed) and
+`feature/replicator-rounds` 7d2800f (its counts of the replicator's rounds never landed).
+
+## 2026-12-10: merged branches removed from both servers
+
+The maintainer's order, by the coordinator. 78 branches and tags on GitHub, the same commit for each on the forge;
+nothing was missing. Deleted from both servers and locally, each tip an ancestor of develop or main on both:
+deb/0.6.0 93e947c, deb/0.6.1 833e9ea, deb/0.7.0 06bae9c, deb/0.7.1 0f97a22, deb/0.8.0 e79e4b5 (each the tag's own
+commit), hotfix/0.3.3 62f9d7d, release/0.3.2 962f89e, release/0.4.0 e90b0ba, feature/heal-convergence af7ad96, and
+squash/0.5.0 6a69ad2 (forge only). Kept though merged: deb/0.4.0 ed85cc8, which is not its tag's commit and is what its
+amd64 packages build from.
+
+## 2026-12-08: wrap2 gated against Dannan ea4a465
+
+feature/wrap2 8f429dd: 0.8.1 and 0.8.2 merged in, and the collector's `RegisterReachability`, `RegisterSpaces` and
+`UnionReachability` marked `DAGDA_EXPORT` (wrap2 builds with hidden visibility; the merged classes failed the suite's
+link). Gate on jupiter, Release with Macha's fixtures, Dannan ea4a465 built into a prefix as `DANNAN_PREFIX`: 1328
+ran, 1325 passed, the 3 permission cases passed as nobody. Pushed to origin and forge; Manannan pins the pair.
+Lir's post-heal finding reproduced by Dagda's own case (0557ea7, fails); the fix is 0.8.3.
+
+## 2026-12-10: 0.8.3 gated and tagged
+
+Lir's 120 s after a heal: both sides' first register-space runs began within milliseconds of the heal's burst of
+events, failed ("metadata accepted-head replication incomplete") and, nothing arriving later, waited the 30 s backoff,
+doubling. A run begun within `convergence_settle` of the last event its turn saw now re-arms the retry trigger at that
+event when it fails (`Exchange::_last_event`), so it is retried once the burst settles, once per burst. Proved by
+`HeadsExchange.ARunThatFailsBeforeItsBurstSettlesIsRetriedOnceItSettles` (unfixed: failed 2 of 3 on saturn; fixed:
+5 of 5, with the burst case and `SimStore.ASplitHeldPastTheBackoffConvergesPromptlyOnceHealed`, 5 of 5 each). Gate of
+record (saturn, Dannan 0.14.1, Macha's fixtures): 1315 ran, 1312 passed, the 3 permission cases passed as nobody (in
+ci.sh's mount namespace: /root is closed to nobody). Tag 0.8.3 and main at af7ad96, develop merged, pushed to origin
+and forge; merged into wrap2 as f10864d.
+
 ## 2026-12-08: 0.8.2 staged; 0.8.1 never packaged
 
 Tag 0.8.1's suite did not compile in the deb build (`node_maintenance_test.cpp:195`, an optional dot passed as a

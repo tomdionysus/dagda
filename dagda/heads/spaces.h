@@ -137,6 +137,7 @@ class DAGDA_EXPORT Spaces {
     std::function<void()> wake;                           ///< Told that a repair turn may be due.
     dannan::status::NodeEvents::Kind metadata_event = 0;  ///< The node event a metadata change raises.
     dannan::status::NodeEvents::Kind claims_event = 0;    ///< The node event a commit's claims raise.
+    FileIdentityReader file_identity;                     ///< Tells a space's files from a copy put back; none: it cannot tell.
   };
 
   /// Starts the spaces' thread and binds the routes; no space is open yet.

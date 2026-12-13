@@ -92,6 +92,9 @@ class DAGDA_EXPORT ObjectTrie {
     // The node file is rewritten once its superseded bytes exceed both its
     // live bytes and this.
     uint64_t rewrite_floor_bytes = 16ULL * 1024 * 1024;
+    // Called at the open before a journal that ends in a part of a frame is cut there, so
+    // changes may be lost with it (SealedJournal::replay).
+    std::function<void()> before_cut;
   };
   static constexpr size_t leaf_max = 128;
   static constexpr size_t value_max = 16 * 1024;
@@ -166,7 +169,8 @@ class DAGDA_EXPORT ObjectTrie {
 
   // Opens the trie in `dir`, creating it if empty. Throws DecodeError or
   // std::runtime_error if its published root cannot be read.
-  ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger);
+  ObjectTrie(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, Options options, dannan::status::ScopedLogger logger,
+             JournalRead read = read_journal_file);
   ~ObjectTrie();
   ObjectTrie(const ObjectTrie&) = delete;
   ObjectTrie& operator=(const ObjectTrie&) = delete;
@@ -276,6 +280,7 @@ class DAGDA_EXPORT ObjectTrie {
   std::shared_ptr<const domain::StorageKey> _key;
   const Options _options;
   const dannan::status::ScopedLogger _logger;
+  const JournalRead _read;
   std::unique_ptr<SealedJournal> _journal;
   std::unique_ptr<SealedJournal> _nodes;
   uint64_t _generation = 0;

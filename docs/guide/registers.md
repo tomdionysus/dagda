@@ -36,7 +36,9 @@ Dagda always runs the collector, and no hosted system runs its own. The register
 a node feed it through the node's own reachability provider, whether or not the node owner has
 registered one; with an owner, the collector keeps what either names. What a register names
 stays, with the nodes of the space's tree; while a space holds more than one head, what each
-names stays and no claim its authors wrote is released. With no owner registered, the DATA
+names stays and no claim its authors wrote is released. While any register space is open on a node, no claim made
+there under a node's own id is released either, nor one under an author that another open space lists as well: a claim
+does not say which space made it (stores 0.5.0 wrote have such claims). With no owner registered, the DATA
 sweep frees only an object claimed on this node whose claims are all released, never one this
 node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its
@@ -91,6 +93,13 @@ not.
 A node whose own clock is out of bounds against its peers issues no stamps: `now()` throws
 `ClockOutOfBounds`, and a commit is refused with that reason at once, never left waiting.
 
+A space whose head carries a stamp more than `max_ahead` past this node's wall time (written while
+a clock was set ahead) refuses every commit with `RegisterStampAhead`, whose `space()` and
+`ahead()` say where and how far, and writes nothing: every peer would refuse the head it made.
+This is not a `RegisterRefused`, which means the space was opened with other options. It clears
+when real time passes the stamp. A register map serves one space. See @ref time "The problem is
+Time".
+
 ### Lamport stamps
 
 The other stamp kind, `StampKind::lamport`, is a counter: each commit takes one more than the
@@ -105,8 +114,8 @@ How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
 - **A window**, 30 days by default (`register_tombstone_window`, Dannan's `forget_after`). A
   tombstone whose commit is older than the window is dropped by the next mutation that
   touches its leaf; the merge never drops one. A fold inside the window never revives a
-  removed key. A node away for longer than the window, coming back with an old write of a
-  removed key, does revive it: that node is past Dannan's forget too and rejoins as new.
+  removed key. A node whose state is older than the window, after a long absence or from a
+  backup, can revive a removed key, and nothing in Dagda refuses or warns: see @ref restore "Restoring a node".
 - **Never**: tombstones are kept for good. With `tombstone_wins` as well, a removed key is
   never written again: a put onto its tombstone is refused as a conflict.
 
@@ -183,6 +192,11 @@ load. `get_at`, `get_register_at` and `list_at` take the head to read at. They a
 that head held, whatever has been committed since, for as long as this node holds the head;
 a head it does not hold answers unfinished, saying so.
 
+A head that is read is not kept for the reader. Once the space has moved on, this node may let go of
+the head in the middle of a load that takes several pages, and the next page then answers
+unfinished because the head is not held. Drop what was loaded, take the head as it is now, and load the
+whole from there. Never go on at another head with the pages already read.
+
 @snippet registers.cpp moves
 
 ## Following changes
@@ -190,8 +204,14 @@ a head it does not hold answers unfinished, saying so.
 Once loaded at one head, a host follows the space from there. `Context::heads().watch()` on
 the space's id posts a notice (`heads::HeadMoved`, a `before` and an `after`) to the
 executor given, never inline, each time this node's committed head moves, by a commit here or
-one taken from a peer. The notices are posted in the order of the moves, each one's `before`
-the previous one's `after`, so they chain from the head the host loaded at.
+one taken from a peer. The notices form one chain: each one's `before` is the `after` of the one
+before it. Follow them by those names, not by arrival, since two moves made close together on two
+threads can be posted the other way round: a notice whose `before` is not the head the host stands
+at is early, and waits for the one it follows.
+
+Read at the head the notice names, its `after`, with `get_at`, `get_register_at`, `list_at` or
+`changed`. Do not read the current view for it, with `get`, `list` or a `local` read of the head: a notice can
+arrive before the current view has moved, and such a read then answers the older head.
 
 @snippet registers.cpp watch
 
@@ -200,7 +220,8 @@ whose registers differ between two heads this node holds, with both sides as hel
 tombstone is a register here; a side with nothing is none). It reads only where the two
 trees differ, so it costs the change, not the map. Applying it from the loaded head to a
 notice's `after` brings the host exactly up to that head, and the next notice goes on from
-there.
+there. Both heads must still be held. When either is not, the answer is unfinished: load the whole
+again at the `after` of the newest notice, as for a load cut short.
 
 @snippet registers.cpp changed
 
@@ -215,12 +236,17 @@ its stamps and takes it. The other node then reads the same register with the sa
 
 A commit offered as it is made reaches the peers that answer then. A peer that missed it, one
 cut off by a split or one that heals into the space with commits of its own, is brought level
-by the node's maintenance, never by a host's poll. The bound, with the default options:
+by the node's maintenance, never by a host's poll, on a thread of its own, so nothing else maintenance
+does holds it back. The bound, with the default options:
 
 - A peer's advert of a newer generation, or a roster event (a node joining, leaving or coming
-  back), leaves demand on the space. The next maintenance pass (`MaintenanceOptions::interval`,
+  back), leaves demand on the space. The next convergence round (`MaintenanceOptions::interval`,
   1 s) runs it: the heads are surveyed, the two branches merged by the space's merge, and the
-  merged head committed and offered. A healed pair is level within a pass of the heal.
+  merged head committed and offered. A healed pair is level within a round of the heal.
+- A peer that does not answer is waited for once a round, whatever the number of spaces: one survey
+  (`ExchangeOptions::survey_call`, 2.5 s) and, if it stops answering after that, one offer
+  (`ExchangeOptions::write_stall`, 2.5 s). It is then passed over until the next round, and the peers
+  that do answer converge without it.
 - A run that fails (a peer not answering, a merge that cannot yet be made) is retried once the
   events after it settle (`ExchangeOptions::convergence_settle`, 1 s after the last), and at
   most `ExchangeOptions::convergence_max_delay` (10 s) after the first of them. A run that fails
@@ -229,6 +255,21 @@ by the node's maintenance, never by a host's poll. The bound, with the default o
 - With no new event, a run that failed after its burst had settled waits
   `ExchangeOptions::retry_backoff` (30 s), doubling to `ExchangeOptions::retry_backoff_most`
   (300 s).
+
+### A converged read has one time point
+
+A host's converged read asks its peers within one time point, `ExchangeOptions::survey_call`
+(2.5 s) after it begins: the survey, each head's holders and each fetch of a head's history all
+end by it, and no stage starts past it. A node runs every space's host jobs on one worker, so
+this bounds how long one read can hold the others behind it.
+
+A read the time point cuts short still answers, with the best head it had by then (this node's
+own at least), and says what it left in `SpaceView::short_why`, each `<host> (<stage>)`. Nothing
+is written on such a view: a mutation that would stand on it refuses with `HeadsNotReady`,
+naming why, and a lease claim reads by majority instead. Readers of the space queued behind a
+short read take its answer rather than asking the same silent peer again, until newer news is
+heard. `Space::converged_short()` counts the reads cut short since start, and
+`Space::converged_short_last()` gives the last one's why.
 
 The merged head moves each node's committed head, so a host's watch posts it and `changed()`
 from the head the host loaded at shows the winner. Maintenance must run for any of this: a test

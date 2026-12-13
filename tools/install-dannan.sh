@@ -24,5 +24,10 @@ if [ -z "$dannan" ]; then
   echo "no libdannan-dev in [$low, $high) in the apt repository" >&2
   exit 1
 fi
+# DANNAN_GATED, when set and in the range, is the one the latest release's gate ran on.
+if [ -n "${DANNAN_GATED:-}" ] && dpkg --compare-versions "$DANNAN_GATED" ge "$low" && dpkg --compare-versions "$DANNAN_GATED" lt "$high"; then
+  dannan=$DANNAN_GATED
+fi
 echo "Dannan $dannan, for >= $low and << $high"
-apt-get install -y --no-install-recommends "libdannan-dev=$dannan"
+# Both packages are named, or apt takes the newest library.
+apt-get install -y --no-install-recommends "libdannan-dev=$dannan" "libdannan${dannan%.*}=$dannan"

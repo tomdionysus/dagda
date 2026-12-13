@@ -74,10 +74,34 @@ node holds it afterwards and whose `why` says how it decided:
 | `taken`          | yes      | The claim was written, and the record as it stands names this node.     |
 | `held_elsewhere` | no       | A member holds it, or a holder absent for less than the absence window. |
 | `waiting`        | no       | It may be taken, but this node's rank has not come yet.                 |
-| `lost`           | yes      | The claim was written, but another node's claim stands over it.         |
+| `lost`           | yes, or no | Another node's claim stands over this one: seen after the write, or in the majority's view before it, and then nothing was written. |
 | `failed`         | unknown  | The write did not complete; `why` says why.                             |
 
 A `failed` acquisition whose deadline passed may still land. Reading the record tells you.
+
+### The record is compared with a majority before a claim is written
+
+From 0.9.0 a claim, by `acquire` or `take_over`, is written only once this node's record has been compared
+with the heads of a majority of the active nodes, itself counted. Before, a node just restored from an older
+copy, or just back from a cut, could claim at an epoch already given out. What this changes for a caller:
+
+- When too few answer, the outcome is `failed`, nothing has been written and no epoch is used up. `why`
+  gives the count and names each node left out with its reason:
+  `the lease's record was compared with 1 of 3 active nodes, and a claim needs 2; not <host> (<why>); not ...`
+- It is an ordinary passing failure. Try again later, with a pause, as for any commit that did not get its
+  majority. A node that is down leaves the active nodes after Dannan's `dead_after` (30 s by default), and
+  is then no longer counted.
+- The comparison ends as soon as a majority has answered, so a slow node beyond it costs nothing. A node
+  that is needed and does not answer costs up to 2.5 s, within the caller's deadline.
+- A commit made on another node meanwhile does not disturb it.
+- `held`, `held_elsewhere` and `waiting` write nothing and are still decided on this node's own record.
+  They say so: `from_held_record` is true, `lease` is that record's stamp, and `record_age` is how long
+  since this node's view of the lease records was last taken, on its clock. A release refused as "not
+  this node's to release" carries the same evidence. `read` and `standing` ask nobody, as before.
+- An acquire, take-over or release queues nothing ahead of its own read: it starts from the record held
+  here and does not wait for a refresh of it, so its deadline is spent on the read that decides.
+
+The majority is of the active nodes, not of all members, so a node cut off alone can still claim (below).
 
 `rank` orders several candidate takers: a node the owner ranks `r` waits `r` times the rank step
 (`LeaseOptions::rank_step`, 30 s by default) from when it first found the lease free, so the
@@ -92,12 +116,31 @@ or a brief drop does not move the work), another member's `acquire` takes it, at
 plus one. When the old holder comes back it reads the higher epoch, its `standing()` no longer
 holds, and its own `acquire` answers `held_elsewhere`.
 
+A `held_elsewhere` decided on a stale record is a cost in liveness, never in safety. The record may
+lag a release or a takeover elsewhere, and the caller waits for its next try. But no claim is written,
+and none is refused a write, on that record alone: a claim is written only on a view compared with a
+majority. `record_age` tells a stale answer from a fresh one. A caller that must move sooner than the
+views fold can try again after a pause.
+
 Two nodes can each take a free lease on their own view before either has seen the other's
 claim. When the heads fold, the lease order keeps one, and the other node learns that it lost,
 either from `acquire` itself (`lost`) or, later, from `standing()`. Likewise, an old holder that
 was cut off rather than stopped still believes it holds the lease until its view receives the
 takeover. So two nodes can both believe they hold a lease until their views fold together. Code
 that acts under a lease must allow for that, and the fence below is how it does.
+
+This is not only a matter of a moment. Take two nodes that reach each other only through a third.
+When the third is away for longer than about 30 s, each of the two counts itself as the whole cluster,
+and both can be granted a free lease, at the same epoch, for as long as the third stays away. A fence by epoch does
+not tell those two apart. Work done under a lease must bear being done twice, or must not start
+while a member cannot be reached.
+
+A known fault makes a holder lose a lease it was rightly granted. A release is written at the old epoch plus one. If it
+does not reach a majority, it stays on the node that made it and is offered again when the cluster
+heals. Where another node has claimed the lease at that same epoch meanwhile, the earlier of the two
+times wins, so the old release can end the new claim, and a third node may then take the lease. Check
+`standing()` before each action, also when the epoch has not changed. After such a release, the node that made it can
+also be answered `lost` by `acquire`, though the lease is free, until another node has held it or the node restarts.
 
 The example takes a lease on one node of an in-process cluster, is refused it on the other while
 the holder is present, and checks the holder's standing:
@@ -170,6 +213,20 @@ of a client's connection rather than a node's absence (Lir's client ids and will
   and then the window; a window below `dead_after` adds nothing.
 
 Each is a majority commit, as `acquire` is: a lease is taken, released or taken over only where a
-majority of the active nodes holds the record. A hosted system that must serve both sides of a
-split keeps that state in a register instead, which either side may write and the heal merges by
-(stamp, node id) (see @ref registers "Registers").
+majority of the active nodes holds the record. *Active* is as each node sees it: a node that has
+heard nothing from its peers for Dannan's `dead_after` (30 s by default) counts only the nodes it
+still hears. So the majority refuses a minority side at the start of a split, and not for long: a
+node cut off alone is then a majority of one, and may take a lease whose holder has been absent for
+the window. Until the heal, both sides can hold one name, which is the case the epoch and its fence
+are for.
+
+State both sides of a split must be able to write goes in a register instead, and the heal merges it
+by (stamp, node id) (see @ref registers "Registers").
+
+## A fault: a lease's record never leaves
+
+In this release the record of every name ever leased stays in the cluster's one lease table, after a
+release too, and the table holds 65,536 names. Past that every lease commit fails, on every node. It is
+a fault of Dagda's and is being removed: a later release drops the record when the lease is released.
+Until then, lease names from a small fixed set, such as one a shard or a device, and not one for each
+client or message. A hosted system need not design round it for the long term.

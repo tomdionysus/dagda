@@ -34,6 +34,20 @@ not register a `ReachabilityProvider` to get it: that provider is the node owner
 Dagda always runs the collector, over the owner's provider unioned with its own, which answers
 what the register spaces open on the node name (see registers.md); no hosted system runs one.
 
+A copy lost later, with its disk, is another matter. The node itself fetches back an object it has
+claimed and lost. To other nodes, repair sends only the DATA that the owner's provider or an open
+register space names; on a node with no provider registered, nothing else is copied again. That is a
+fault, to be removed in a later release.
+
+It frees an object only after its node has seen it unreferenced and unclaimed for
+`NodeOptions::garbage_grace`, 30 days unless the host sets it. Set it no shorter than the longest time
+a node may be away or cut off. A node counts what a head names from the moment it accepts the head,
+whether or not the claims have arrived: a sweep already running sees the change before its next delete
+and stops there. What it cannot count is a head that has not reached it. So an object that nothing has
+named for longer than the grace may be gone from some nodes, or from all, by the time a new head that
+names it arrives. Name an object you have just written, or one that a current head still names; to use
+an older one again, write it again first.
+
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:
 
@@ -69,5 +83,7 @@ if (count.owed) {
 }
 ```
 
-A node older than 0.8.0 refuses an owed-copies journal holding a CONTROL debt: let
-`control_owed_count()` reach 0 before downgrading.
+A node older than 0.8.0 refuses an owed-copies journal that holds a frame of a CONTROL debt, paid or not.
+From 0.8.5 on, those frames go once the last is paid, so let the node owe nothing, DATA or CONTROL,
+before going back to such a version. Versions 0.8.0 to 0.8.4 left them in the journal for good: from
+those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed.

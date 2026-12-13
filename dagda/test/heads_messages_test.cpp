@@ -736,7 +736,7 @@ TEST_F(HeadsWireFixture, TheFoldMintsMachasOwnMergeFromItsTwoHeads) {
         ASSERT_TRUE(exchange.space().accept(Acceptance{parent->generation, parent->hash, 1, {from.id()}})) << state << " " << node;
       }
       ASSERT_EQ(replica.accepted_heads().size(), 2u) << state << " " << node;
-      const auto minted = exchange.read_base();
+      const auto minted = exchange.read_base().record;
       EXPECT_EQ(minted.generation, found->generation) << state << " " << node;
       EXPECT_EQ(minted.previous, found->previous) << state << " " << node;
       EXPECT_EQ(minted.hash, found->hash) << state << " " << node;

@@ -18,6 +18,9 @@
 #include <chrono>
 #include <exception>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <future>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -32,13 +35,16 @@
 #include "dagda/heads/control_node_store.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/messages.h"
+#include "dagda/heads/sealed_file.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_merge.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/reachability.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/test/fixtures/gate.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
 namespace {
@@ -462,6 +468,175 @@ TEST(HeadsReconcile, AHeadFromAnUnknownHistoryIsMerged) {
   EXPECT_TRUE(holds(node, "more"));
 }
 
+// A node put back from an older copy of its whole state, which commits before it meets its peers:
+// `lost` commits after the copy, then `since` after the restore, alone. `marked` has the step
+// restore.md gives done on the restored files before the node starts.
+struct Restored {
+  size_t lost;
+  size_t since;
+  bool marked;
+};
+
+class ARestoredNode : public testing::TestWithParam<Restored> {};
+
+// The space the case runs over: how it is opened after each start, written and read.
+struct RestoredSpace {
+  std::string name;
+  ClusterNodeOptions options;
+  std::function<bool(ClusterNode&)> open;
+  std::function<bool(ClusterNode&, const std::string&)> put;
+  std::function<bool(ClusterNode&, const std::string&)> has;
+};
+
+void loses_nothing_either_side_acknowledged(const Restored& with, const RestoredSpace& over) {
+  const auto [lost, since, marked] = with;
+  const auto one_head = [&](ClusterNode& a, ClusterNode& b) {
+    return wait_until(
+        [&] {
+          const auto mine = replica_on(a, over.name).accepted_heads();
+          const auto theirs = replica_on(b, over.name).accepted_heads();
+          return mine.size() == 1 && theirs.size() == 1 && mine.front().hash == theirs.front().hash;
+        },
+        30s);
+  };
+  const auto has_soon = [&](ClusterNode& node, const std::string& key) { return wait_until([&] { return over.has(node, key); }, 3s); };
+  Cluster cluster;
+  auto& a = cluster.add("a", over.options);
+  auto& b = cluster.add("b", over.options);
+  cluster.start_all();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(over.open(a));
+  ASSERT_TRUE(over.open(b));
+  ASSERT_TRUE(over.put(a, "before"));
+  ASSERT_TRUE(one_head(a, b));
+  const auto id = a.api().heads().id_of(over.name);
+
+  a.stop();
+  dannan::test::TempDir saved;
+  std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
+  a.start();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(over.open(a));
+  for (size_t i = 0; i < lost; ++i) ASSERT_TRUE(over.put(a, "lost/" + std::to_string(i)));
+  ASSERT_TRUE(one_head(a, b));
+  ASSERT_TRUE(has_soon(b, "lost/" + std::to_string(lost - 1)));
+  a.stop();
+  b.stop();
+
+  std::filesystem::remove_all(a.state());
+  std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
+  if (marked) std::ofstream(heads::space_directory(a.state(), id) / "author-chain-broken").flush();
+  a.start();
+  ASSERT_TRUE(over.open(a));
+  ASSERT_FALSE(over.has(a, "lost/0"));
+  // Answered: the host was told each of these stands.
+  for (size_t i = 0; i < since; ++i) ASSERT_TRUE(over.put(a, "since/" + std::to_string(i)));
+  ASSERT_TRUE(over.has(a, "since/" + std::to_string(since - 1)));
+
+  b.start();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(over.open(b));
+  ASSERT_TRUE(one_head(a, b));
+  for (auto* node : {&a, &b}) {
+    EXPECT_TRUE(has_soon(*node, "before")) << node->name();
+    for (size_t i = 0; i < lost; ++i)
+      EXPECT_TRUE(has_soon(*node, "lost/" + std::to_string(i))) << node->name() << " lost what was written before the restore: " << i;
+    for (size_t i = 0; i < since; ++i) EXPECT_TRUE(has_soon(*node, "since/" + std::to_string(i))) << node->name() << " lost what was written after it: " << i;
+  }
+}
+
+// Its commits take numbers its peers have already seen from it. Nothing either side was told
+// stands may go, whichever made the more. A space whose merge reads an entry one head lacks, and
+// its clock covers, as an erase: Macha's.
+TEST_P(ARestoredNode, LosesNothingOfATreeWhoseMergeGoesByTheClock) {
+  loses_nothing_either_side_acknowledged(
+      GetParam(), {space_name, live(2), [](ClusterNode&) { return true; }, [](ClusterNode& node, const std::string& key) { return writes(node, key); }, holds});
+}
+
+// The same over registers, whose merge keeps an entry only one head has.
+TEST_P(ARestoredNode, LosesNothingOfARegisterSpace) {
+  const std::string name = "test/restored-registers";
+  ClusterNodeOptions options;
+  options.maintenance.automatic = true;
+  options.maintenance.interval = 25ms;
+  options.maintenance.gc_interval = 1h;
+  const auto open = [=](ClusterNode& node) { return node.api().registers().open(name, Context::Registers::defaults(), 10s).opened; };
+  const auto put = [=](ClusterNode& node, const std::string& key) {
+    const auto evidence = node.api().registers().commit(node.api().heads().id_of(name), {heads::RegisterOp::put(key, store::Bytes{1}, {})}, 10s);
+    return evidence.mutation.finished;
+  };
+  const auto has = [=](ClusterNode& node, const std::string& key) {
+    const auto id = node.api().heads().id_of(name);
+    if (!node.api().heads().read(id, HeadRead::converged, 10s).finished) return false;
+    const auto read = node.api().registers().get(id, key, 10s);
+    return read.finished && read.value;
+  };
+  loses_nothing_either_side_acknowledged(GetParam(), {name, options, open, put, has});
+}
+
+std::string restored_name(const testing::TestParamInfo<Restored>& with) {
+  const auto& [lost, since, marked] = with.param;
+  return std::string(since < lost ? "FewerSince" : since == lost ? "AsManySince" : "MoreSince") + (marked ? "Marked" : "");
+}
+
+INSTANTIATE_TEST_SUITE_P(HeadsReconcile, ARestoredNode,
+                         testing::Values(Restored{3, 1, false}, Restored{2, 2, false}, Restored{1, 3, false}, Restored{3, 1, true}, Restored{2, 2, true},
+                                         Restored{1, 3, true}),
+                         restored_name);
+
+// A majority commit of a node put back from an older copy, its peer up and holding the later
+// numbers: answered as held only if the peer keeps it. A peer that drops the head as an ancestor
+// of its own has not held it. The restored node is kept from its peer's head until it has
+// committed, as one that commits first after its start.
+TEST(HeadsReconcile, ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt) {
+  auto options = joined();
+  options.spaces.front().majority = true;
+  Cluster cluster;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_TRUE(writes(a, "before"));
+  ASSERT_TRUE(sees(b, "before"));
+
+  a.stop();
+  dannan::test::TempDir saved;
+  std::filesystem::copy(a.state(), saved.path() / "state", std::filesystem::copy_options::recursive);
+  a.start();
+  ASSERT_TRUE(peers_up(a, b));
+  for (const std::string key : {"lost/0", "lost/1", "lost/2"}) ASSERT_TRUE(writes(a, key));
+  ASSERT_TRUE(sees(b, "lost/2"));
+  a.stop();
+  ASSERT_TRUE(cluster.dead_to(b, a.id()));
+
+  std::filesystem::remove_all(a.state());
+  std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
+  const heads::message::Numbers numbers = options.exchange.numbers;
+  b.interpose(
+      [numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (type == numbers.get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+        return std::nullopt;
+      });
+  a.start();
+  ASSERT_TRUE(peers_up(a, b));
+  ASSERT_FALSE(item_at(a, *decoded(replica_on(a).committed()), "lost/0").has_value())
+      << "the restored node has its peer's head already; the case proves nothing";
+  ASSERT_TRUE(writes(a, "since"));
+
+  EXPECT_TRUE(holds(b, "since")) << "answered as held by a majority of two, and the peer has dropped it";
+  EXPECT_TRUE(holds(b, "lost/2"));
+  b.interpose({});
+  ASSERT_TRUE(wait_until(
+      [&] {
+        (void)holds(a, "since");
+        (void)holds(b, "since");
+        return replica_on(a).committed().hash == replica_on(b).committed().hash;
+      },
+      30s));
+  for (auto* node : {&a, &b})
+    for (const std::string key : {"before", "lost/0", "lost/1", "lost/2", "since"}) EXPECT_TRUE(holds(*node, key)) << node->name() << " " << key;
+}
+
 // Macha's test_a_head_that_cannot_be_merged_is_set_aside (RPC:3806), every assertion. H10: a head
 // whose tree nobody here holds is set aside, and it is the other head, not this node's own.
 TEST(HeadsReconcile, AHeadThatCannotBeMergedIsSetAside) {
@@ -751,8 +926,9 @@ TEST(HeadsReconcile, AMergeClaimsWhatItIntroduces) {
   EXPECT_TRUE(holds(node, "films/right"));
 }
 
-// H22, mgr:1254-1270: the peers' share of a merge's claims is done before the merge is offered, and
-// its failing defers it, so the merge is published all the same.
+// H22, and not Macha's order (mgr:1254-1270, before the merge is offered): the peers' share of a
+// merge's claims is the replicator's, as a mutation's is, and its failing defers it, so the merge is
+// published all the same.
 class PeersRefuse final : public heads::ClaimBarrier {
  public:
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
@@ -788,11 +964,125 @@ TEST(HeadsReconcile, AMergesClaimsOnPeersAreDeferredIfTheyFail) {
   EXPECT_TRUE(holds(node, "left"));
   EXPECT_TRUE(holds(node, "right"));
   EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u);
+  ASSERT_TRUE(exchange_on(node).wait_replicated(10s));
   EXPECT_GT(barrier.peers.load(), peers_before);
   EXPECT_GT(barrier.control_here.load(), 0u);
 }
 
-// Nothing swallows a stop: from a merge's walk, from the claims on peers, or at the top of the fold.
+// A barrier whose peers' share a case holds, as a peer cut off in the middle of it does.
+class PeersHang final : public heads::ClaimBarrier {
+ public:
+  explicit PeersHang(dannan::test::Gate& gate) : _gate(gate) {}
+  std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
+  std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
+  bool retain_control_here(const std::vector<ObjectId>&, const heads::Dot&) override { return true; }
+  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&) override { _gate.enter_and_wait(); }
+
+ private:
+  dannan::test::Gate& _gate;
+};
+
+// A peer cut off as a merge's claims reach it holds neither the merge nor the space: the merge ran
+// them under the space's locks, up to the store's 30 s on each such peer.
+TEST(HeadsReconcile, AMergeDoesNotWaitForAPeerToTakeItsClaims) {
+  dannan::test::Gate gate;
+  PeersHang barrier(gate);
+  auto options = solo();
+  options.exchange.claims = &barrier;
+  Cluster cluster;
+  dannan::test::GateOpener open_on_exit(gate);
+  auto& node = cluster.add("node", options);
+  node.start();
+  write_key(node, "base");
+  const auto base = replica_on(node).committed();
+  (void)sibling_on(node, base, new_dot(), {{"left", make_group(1)}});
+  (void)sibling_on(node, base, new_dot(), {{"right", make_group(2)}});
+  auto merged = std::async(std::launch::async, [&] {
+    exchange_on(node).repair_once();
+    write_key(node, "after");
+  });
+  EXPECT_EQ(merged.wait_for(10s), std::future_status::ready) << "the merge, or the write after it, waited on the peers' claims";
+  gate.open();
+  merged.get();
+  EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u);
+  EXPECT_TRUE(holds(node, "left"));
+  EXPECT_TRUE(holds(node, "right"));
+}
+
+// The collector beside a fold. It runs at every point a fold pauses at, so also between the fold's
+// staging its tree nodes and its claiming them, each time in a CONTROL epoch of its own, which is the
+// worst an owner can do: an epoch alone then keeps nothing. Convergence and the collector are on two
+// threads, so nothing may rest on their taking turns.
+class CollectorBesideAFold : public testing::TestWithParam<std::chrono::milliseconds> {};
+
+TEST_P(CollectorBesideAFold, LeavesNoAcceptedHeadWithoutItsNodes) {
+  const auto grace = GetParam();
+  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  test::TestProvider owner;
+  owner.answer.complete = true;
+  auto merge = std::make_shared<NeutralMerge>();
+  auto options = solo(merge);
+  options.wall = &wall;
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  node.start();
+  (void)space_on(node).mutate_delta(stamped_mutation([&](NeutralEditing& editing) {
+    for (int i = 0; i < 60; ++i) editing.delta.upsert_keys["films/" + std::to_string(i)] = make_group(static_cast<uint64_t>(i));
+  }));
+  auto& replica = replica_on(node);
+  const auto base = replica.committed();
+  (void)sibling_on(node, base, new_dot(), {{"films/left", make_group(1)}});
+  (void)sibling_on(node, base, new_dot(), {{"films/right", make_group(2)}});
+  ASSERT_EQ(replica.accepted_heads().size(), 2u);
+
+  const auto nodes_of_accepted = [&] {
+    std::vector<ObjectId> out;
+    const auto reader = heads::ControlTreeNodeStore::for_reading(node.control(), node.store());
+    for (const auto& head : replica.accepted_heads()) neutral_tree().collect_changes(std::nullopt, *decoded(head)->root, reader, out);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+  };
+  // What the heads refer to as the fold begins, which is all a collector can know of.
+  const auto live = nodes_of_accepted();
+  ASSERT_FALSE(live.empty());
+
+  node.dagda_node().register_reachability(domain::domain_v1, owner);
+  auto* collector = node.dagda_node().collector();
+  ASSERT_NE(collector, nullptr);
+  uint64_t epoch = 0;
+  size_t removed = 0;
+  size_t passes = 0;
+  const heads::TreePause collects = [&] {
+    if (merge->calls.load() == 0) return;
+    for (int round = 0; round < 2; ++round) {
+      wall.advance(1s);
+      owner.epoch = contract::ControlEpoch{++epoch, dannan::contract::steady_time_source().now()};
+      removed += collector->control_gc_step(live, grace, 4096, nullptr, wall.unix_ms());
+      ++passes;
+    }
+  };
+  try {
+    exchange_on(node).repair_once(collects);
+  } catch (const std::exception& error) {
+    // A fold that lost what it staged fails; it is the accepted heads that may lose nothing.
+    EXPECT_EQ(grace, 0ms) << error.what();
+  }
+  EXPECT_GT(passes, 0u);
+  if (grace > 0ms) {
+    EXPECT_EQ(removed, 0u) << "a fold's staged nodes went within the grace";
+    EXPECT_EQ(replica.accepted_heads().size(), 1u);
+  } else {
+    EXPECT_GT(removed, 0u) << "the collector was never between a staging and its claim, and this case shows nothing";
+  }
+  for (const auto& id : nodes_of_accepted()) EXPECT_TRUE(node.control().has(id));
+  node.dagda_node().unregister_reachability(domain::domain_v1);
+}
+
+INSTANTIATE_TEST_SUITE_P(HeadsReconcile, CollectorBesideAFold, testing::Values(std::chrono::milliseconds(0), std::chrono::milliseconds(std::chrono::hours(1))),
+                         [](const auto& tested) { return std::string(tested.param.count() ? "AnHoursGrace" : "NoGrace"); });
+
+// Nothing swallows a stop: from a merge's walk, at the top of the fold, or from the claims on peers.
 // Nothing is set aside for it, and the two heads stand for the next run.
 TEST(HeadsReconcile, AStopInAMergeGoesThroughAndSetsNothingAside) {
   auto merge = std::make_shared<NeutralMerge>();
@@ -825,19 +1115,18 @@ TEST(HeadsReconcile, AStopInAMergeGoesThroughAndSetsNothingAside) {
   EXPECT_EQ(replica_on(node).accepted_heads().size(), 2u);
   merge->before = nullptr;
 
-  // From the claims on peers, whose other failures are deferred.
-  barrier.stopping = true;
-  EXPECT_THROW(exchange.repair_once(), MaintenanceStopping);
-  EXPECT_EQ(replica_on(node).accepted_heads().size(), 2u);
-  EXPECT_EQ(space_on(node).set_aside_count(), 0u);
-  barrier.stopping = false;
-
   // A read does not turn it into its own head's answer: it was never a failure to read.
   merge->before = [] { throw MaintenanceStopping{}; };
   EXPECT_THROW((void)space_on(node).converged(), MaintenanceStopping);
   merge->before = nullptr;
+
+  // From the claims on peers, which the replicator makes: the merge stands, and nothing is set aside.
+  const auto asked = barrier.peers.load();
+  barrier.stopping = true;
   (void)space_on(node).converged();
   EXPECT_EQ(replica_on(node).accepted_heads().size(), 1u);
+  EXPECT_TRUE(wait_until([&] { return barrier.peers.load() > asked; }));
+  EXPECT_EQ(space_on(node).set_aside_count(), 0u);
 }
 
 // C2, a merge's half (mgr:1244). A delta strictly smaller than the record: a delta frame. Equal or

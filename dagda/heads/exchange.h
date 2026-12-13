@@ -68,14 +68,15 @@ struct DAGDA_EXPORT ExchangeOptions {
   std::chrono::milliseconds call_no_progress{30000};  ///< A synchronous call that moves no byte this long ends.
   /// A founder's survey of the peers' heads before it founds a space: each peer is given this
   /// long, all at once, so a peer cut off by a split delays the first commit into a new space by
-  /// this, not by the call deadline. A joiner's survey is not bounded by it.
+  /// this, not by the call deadline. A joiner's is bounded by survey_call.
   std::chrono::milliseconds founding_survey_call{2500};
   /// Any other survey of the peers' heads (read_group: a converged read, maintenance under the
   /// space's mutation lock, a lease acquire's reads): every peer is asked at once and each is
   /// given this long, so a peer cut off by a split holds a survey this long at most. A peer
   /// that misses it is surveyed again on the next pass (the maintainer, 2026-12-02). A history
   /// push asks each entry within it, and each entry it sends ends when it moves no byte for it;
-  /// a peer that answers neither is set aside for dead_after.
+  /// a peer that answers neither is set aside for dead_after. Within one round of repair turns a
+  /// peer that did not answer is not waited for again, whichever space asked (PeersPassedOver).
   std::chrono::milliseconds survey_call{2500};
   /// A majority commit's offer to one peer (confirm): every peer is offered it at once and each
   /// offer is given this long, so a peer that takes it and never answers holds the commit this
@@ -173,6 +174,11 @@ struct DAGDA_EXPORT PublishedCommit {
   std::vector<PeerRefusal> refused;  ///< The peers that refused it, and why.
 };
 
+/// The peers that left an ask unanswered in one round of repair turns, over every space of a node:
+/// the turns after pass them over, as peers that did not answer, so a peer cut off is waited for
+/// once a round and not once a space. One round's; the next asks every peer afresh.
+using PeersPassedOver = std::set<NodeId>;
+
 /// What one turn of metadata repair did.
 struct DAGDA_EXPORT RepairTurn {
   /// Demand stands, or stands again.
@@ -196,7 +202,8 @@ struct DAGDA_EXPORT RepairTurn {
 /// the metadata half of its maintenance loop. Over an owner's Codec and Merge and with no
 /// owner's type.
 ///
-/// Thread-safe, except that repair_turn() has one owner, the node's maintenance thread.
+/// Thread-safe, except that repair_turn() and turn_due() have one owner at a time, the holder of the
+/// node's convergence lock: its convergence thread, or a pass asked for by hand.
 /// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
 /// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
 /// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
@@ -259,7 +266,7 @@ class DAGDA_EXPORT Exchange {
   void stop() DANNAN_EXCLUDES(_owed_mutex);
   /// The exchange begins to stop: every call to a peer waited on is answered at once, as stopping,
   /// and none is placed after. A node calls it before it joins the threads that call through the
-  /// exchange (maintenance), so a peer that does not answer never holds the stop (law 4).
+  /// exchange (convergence and maintenance), so a peer that does not answer never holds the stop (law 4).
   /// Idempotent; thread-safe; waits on nothing.
   void begin_stop() noexcept;
 
@@ -273,8 +280,24 @@ class DAGDA_EXPORT Exchange {
   Space& space() noexcept { return *_space; }
 
   // ---- The seams a Space runs on ------------------------------------------
-  /// What a read or a mutation with no usable head stands on: Macha's read_record_base.
-  Record read_base();
+  /// What a read or a mutation with no usable head stands on: Macha's read_record_base, by one
+  /// time point, survey_call after it begins (the ruling of 2026-12-13). Each stage, the survey,
+  /// a head's holders and each fetch of its history, is given survey_call or the time left, the
+  /// lesser; none starts once it has passed, and no merge is started then. What the read left by
+  /// it is named in the answer's short_why, and the head is the best it had, this node's own at
+  /// least. So one read holds the spaces worker survey_call at most, plus the commits it makes
+  /// (a founding, a merge started in time), each bounded as a commit.
+  ConvergedRecord read_base();
+  /// read_base(), and how many of the active nodes its head covers: a node counts when it
+  /// answered the read's survey with its heads and each is in the head's history, never by the
+  /// clocks alone. One that did not answer, has not opened this space, or holds a head that could
+  /// not be imported or was set aside does not. Every peer is asked at once; the read goes on as
+  /// soon as a majority counts and ends the calls still out, whose peers it holds nothing against.
+  /// Short of one it waits for every answer, and names each node left out. Nothing it asks waits
+  /// past `by`, on this exchange's clock: each call, the survey's and the fetches of the heads it
+  /// found, is given survey_call or the time left, the lesser, and none starts once `by` has passed.
+  /// Throws as read_base() does.
+  ComparedHead read_by_majority(dannan::contract::TimePoint by);
   /// A commit accepted here: the adverts, and a notice when the head set moved.
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
   /// A policy commit, published to the active set on the control frame (R2).
@@ -337,10 +360,12 @@ class DAGDA_EXPORT Exchange {
   void truncate_history();
   /// truncate_history at the options' thresholds, its waits checked against `work`'s (truncate_waits).
   void truncate_history(const dannan::sched::WorkContext& work);
-  /// One turn of the maintenance loop's metadata half, Macha's maintenance.cpp:344-542:
+  /// One turn of the node's convergence thread, the metadata half of Macha's loop (maintenance.cpp:344-542):
   /// events absorbed, then a run if demand stands and it is due. `forced` ignores the
-  /// settle and the backoff, as run_maintenance_once does. Throws only what a stop throws.
-  RepairTurn repair_turn(std::stop_token stop, bool forced = false);
+  /// settle and the backoff, as run_maintenance_once does. `round` is the round's own, shared by the
+  /// turns of its spaces: the peers in it are passed over, and those that leave an ask of this turn's
+  /// unanswered join it. None: this turn's alone. Throws only what a stop throws.
+  RepairTurn repair_turn(std::stop_token stop, bool forced = false, PeersPassedOver* round = nullptr);
   /// When a turn next has anything to do, with demand standing.
   std::optional<dannan::contract::TimePoint> turn_due() const;
 
@@ -357,6 +382,9 @@ class DAGDA_EXPORT Exchange {
   void note_validation(bool validated, std::string_view reason = {});
   /// What Status shows, as last refreshed.
   ExchangeStatus status() const noexcept;
+  /// How many peers this node has compared itself with since the space opened: every head such a peer
+  /// answered with was taken here, so a number of this node's that it knew would have been seen.
+  size_t peers_compared() const DANNAN_EXCLUDES(_compared_mutex);
   /// The convergence demand's counters.
   ConvergenceDemandDiagnostics demand() const noexcept { return _demand.diagnostics(); }
   /// What history transfers have done since start.
@@ -391,7 +419,7 @@ class DAGDA_EXPORT Exchange {
   NodeId self() const;
   Bytes addressed(Bytes payload) const;
   PendingCall start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
-                         dannan::net::CallWatch watch = {});
+                         dannan::net::CallWatch watch = {}, std::shared_ptr<contract::CallArrivals> arrivals = {});
   // The outcome, by the call's deadline; throws std::runtime_error while stopping.
   dannan::net::CallOutcome wait_call(PendingCall& pending);
   dannan::net::CallOutcome call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame);
@@ -401,11 +429,25 @@ class DAGDA_EXPORT Exchange {
   bool bool_of(const Peer& owner, const dannan::net::Message& reply);
   void note_refusal(const Peer& owner, const dannan::net::Message& reply) DANNAN_EXCLUDES(_refusals_mutex);
 
-  // With `bound`, each call of the walk is given that long rather than the call deadline.
+  // A read's one time point: nothing it asks is given past `by`, and nothing starts once `by` has
+  // passed. What it left by then is named in `left`, each "<host> (<stage>)": the read is short.
+  struct ReadBound {
+    dannan::contract::TimePoint by{};
+    std::vector<std::string> left;
+    // When the read began: its first survey was given `by - started`, which the time point cut short
+    // only if that is less than the survey's own call.
+    dannan::contract::TimePoint started{};
+    void leave(const std::string& host, std::string_view stage);
+    std::string why() const;  // `left`, joined; empty for a whole read.
+  };
+  // With `bound`, each call of the walk is given that long rather than the call deadline. With
+  // `read`, no call is given past its time point, and none starts once it has passed.
   bool import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause,
-                                std::optional<std::chrono::milliseconds> bound = std::nullopt);
+                                std::optional<std::chrono::milliseconds> bound = std::nullopt, ReadBound* read = nullptr);
   // Of `sources`, those that answer for `hash`'s history entry within `bound`, all asked at once.
-  std::vector<Peer> history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound);
+  // One that leaves it unanswered joins `missed`.
+  std::vector<Peer> history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound,
+                                    PeersPassedOver& missed);
   bool push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause);
   HistoryEntry commit_history_entry(const Record& record, std::span<const uint8_t> delta = {}) const;
   std::vector<Hash256> record_parents(const Record& record) const;
@@ -414,15 +456,29 @@ class DAGDA_EXPORT Exchange {
   dannan::net::Message commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) DANNAN_EXCLUDES(_stalled_mutex);
   bool store_commit_on(const Peer& owner, const HistoryEntry& compact, const Record& record, FrameType frame, const TreePause& pause);
   bool accept_commit_on(const Peer& owner, const Acceptance& acceptance, FrameType frame);
-  // Every head the `nodes` hold. With `bound`, every peer is asked at once and given that long;
-  // without, each in turn by the call deadline.
-  std::vector<std::pair<Peer, Acceptance>> discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame,
-                                                                   std::optional<std::chrono::milliseconds> bound = std::nullopt);
+  // What a survey found: every head, beside the node that answered with it.
+  using HeadSurvey = std::vector<std::pair<Peer, Acceptance>>;
+  // Every head the `nodes` hold: every peer but those in `missed` is asked at once and given
+  // `bound`, and one that leaves it unanswered joins them.
+  HeadSurvey discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound, PeersPassedOver& missed);
   bool replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause);
   // The survey, the import, the fold of what stands (mgr:1127-1315), and the one head left.
   // A head no merge can be made with is set aside, so this never waits for one. Throws
   // HeadsNotReady when no head stands, or several and this space's owner gave no merge.
-  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}) DANNAN_EXCLUDES(_unacceptable_mutex);
+  // A peer in `missed`, or that joins it here, is asked nothing more; none given: this read's alone.
+  // With `read`, its survey is given survey_call or the time left, and a peer it could not ask by
+  // then, or that did not answer in the time cut short, is left.
+  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr, ReadBound* read = nullptr);
+  // read_group() past its survey: `surveyed` is what `nodes` answered. With `read`, each fetch of a
+  // head's history is given survey_call or the time left, the lesser, and a head not had by the
+  // time point is left, as one nobody gave is, and named. A merge it publishes is a commit, bounded
+  // as one; with `read`, none is started past the time point or on a read already short, and this
+  // node's own head is the answer. A head from a short read is returned uncached: the Space
+  // installs it labelled.
+  Record settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed,
+                      ReadBound* read = nullptr) DANNAN_EXCLUDES(_unacceptable_mutex, _compared_mutex);
+  // survey_call, or the time left before `read`'s time point when that is less: zero once it has passed.
+  std::chrono::milliseconds survey_bound(const ReadBound* read) const;
   // One merge and its publish: `left` is the lower hash. Throws what sets a head aside, a
   // MergeUnavailable or a DecodeError, and anything else for what ends the read.
   void reconcile(const std::vector<Peer>& nodes, const Record& left, const Record& right, FrameType frame, const TreePause& pause, size_t remaining);
@@ -430,8 +486,15 @@ class DAGDA_EXPORT Exchange {
     bool complete = false;
     bool durable_history = false;
   };
-  RecoverySurvey recover_from_committed_checkpoints(const std::vector<Peer>& active);
-  Record discover_or_form(const TreePause& pause = {});
+  // With `read`, each call is given survey_call or the time left; one not made by then leaves the survey incomplete.
+  RecoverySurvey recover_from_committed_checkpoints(const std::vector<Peer>& active, const ReadBound* read = nullptr);
+  // With `read`, its survey and what follows run by the read's time point, and a space is not
+  // founded on a survey that time cut short.
+  Record discover_or_form(const TreePause& pause = {}, PeersPassedOver* missed = nullptr, ReadBound* read = nullptr);
+  // repair_once, passing over the peers in `missed`, which those that leave an ask unanswered join.
+  void repair_round(const TreePause& pause, PeersPassedOver& missed);
+  // Whether a commit call or a history push set `peer` aside at `since` or after.
+  bool stalled_since(const NodeId& peer, dannan::contract::TimePoint since) const DANNAN_EXCLUDES(_stalled_mutex);
   void enter(const dannan::sched::WorkContext& work, dannan::sched::Waits declared, std::string_view operation) const;
 
   void advertise_generation(uint64_t generation);
@@ -469,6 +532,10 @@ class DAGDA_EXPORT Exchange {
   std::map<Hash256, dannan::contract::TimePoint> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
   mutable dannan::contract::Mutex _refusals_mutex;
   std::map<NodeId, std::string> _refusals DANNAN_GUARDED_BY(_refusals_mutex);
+
+  // The peers whose every head was taken here since the open; nothing runs under it.
+  mutable dannan::contract::Mutex _compared_mutex;
+  std::set<NodeId> _compared DANNAN_GUARDED_BY(_compared_mutex);
 
   // Each peer's write-copies advert as last seen; nothing runs under it.
   dannan::contract::Mutex _roster_mutex;

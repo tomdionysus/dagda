@@ -8,6 +8,7 @@
 #include "dagda/heads/replica.h"
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -157,10 +158,66 @@ Replica::Replica(ReplicaOptions options)
       _pause(std::move(options.pause)),
       _costs(options.costs),
       _replace_file(file_replacer(std::move(options.replace_file))),
-      _history_reader(std::move(options.history_reader)) {
+      _history_reader(std::move(options.history_reader)),
+      _own_files({options.directory, _local_key, options.aad, std::move(options.file_identity), options.wall, _replace_file, _logger}) {
   std::filesystem::create_directories(options.directory);
+  settle_own_files(std::filesystem::is_empty(options.directory));
   open(std::move(options.recovery_seed));
   _opening = false;
+}
+
+void Replica::settle_own_files(bool fresh) {
+  Lock lock(_mutex);
+  (void)_own_files.settle(
+      fresh, [this]() DANNAN_REQUIRES(_mutex) { return recorded_author_locked(); },
+      [this](const NodeId& next) DANNAN_REQUIRES(_mutex) { follow_author_locked(next); });
+}
+
+// Who authors here, by the record alone; nobody where there is none, or where it does not open,
+// which the first mutation reports.
+std::optional<NodeId> Replica::recorded_author_locked() {
+  if (!_author_loaded) {
+    if (!std::filesystem::exists(_author_path)) return std::nullopt;
+    try {
+      load_author_locked({}, {});
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+  }
+  return _author.id;
+}
+
+void Replica::take_author_locked(const NodeId& next) {
+  _author.past.insert(_author.past.begin(), _author.id);
+  if (_author.past.size() > 64) _author.past.resize(64);
+  _author.id = next;
+  _author.reserved = 0;
+  _author.accepted = 0;
+}
+
+// The author of a restored copy: a new one, the old kept among the past ones. It answers for a
+// broken chain too, so that mark goes.
+void Replica::follow_author_locked(const NodeId& next) {
+  take_author_locked(next);
+  persist_author_locked();
+  std::error_code ignored;
+  std::filesystem::remove(_author_chain_broken_path, ignored);
+}
+
+void Replica::leave_restored_author_locked() {
+  (void)_own_files.found_by_peer(_author.id, [this](const NodeId& next) DANNAN_REQUIRES(_mutex) { follow_author_locked(next); });
+}
+
+bool Replica::has_left(const NodeId& author) const {
+  Lock lock(_mutex);
+  return _author_loaded && _author.id != author;
+}
+
+bool Replica::leave_author_of(const Dot& dot) {
+  if (!_own_files.looks()) return false;
+  Lock lock(_mutex);
+  if (_author_loaded && _author.id == dot.author) leave_restored_author_locked();
+  return true;
 }
 
 std::optional<Record> Replica::valid_seed(const std::optional<Record>& seed) const {
@@ -407,11 +464,7 @@ void Replica::persist_author_locked() {
 }
 
 void Replica::rotate_author_locked(std::string_view why) {
-  _author.past.insert(_author.past.begin(), _author.id);
-  if (_author.past.size() > 64) _author.past.resize(64);
-  _author.id = NodeId::random();
-  _author.reserved = 0;
-  _author.accepted = 0;
+  take_author_locked(NodeId::random());
   _logger.warn("metadata author chain cannot be continued (" + std::string(why) + "); authoring as a new author");
 }
 
@@ -427,6 +480,8 @@ Dot Replica::reserve_mutation_dot(const NodeId& node, const HeadClock& head_cloc
     rotate_author_locked("the head set was replaced");
   } else if (observed() < _author.accepted) {
     rotate_author_locked("the head lacks a mutation this node had accepted");
+  } else if (_own_files.looks() && observed() > _author.reserved) {
+    leave_restored_author_locked();
   }
 
   const auto floor = std::max(_author.reserved, observed());
@@ -440,6 +495,24 @@ Dot Replica::reserve_mutation_dot(const NodeId& node, const HeadClock& head_cloc
   return {_author.id, _author.reserved};
 }
 
+bool Replica::leave_node_author(const NodeId& node) {
+  Lock lock(_mutex);
+  if (_author_loaded || !std::filesystem::exists(_author_path)) return false;
+  try {
+    load_author_locked(node, {});
+  } catch (const std::exception&) {
+    // The first mutation reports it, and the heads are read meanwhile.
+    return false;
+  }
+  if (_author.id != node && !_author.past.empty()) {
+    _author_loaded = false;
+    return false;
+  }
+  rotate_author_locked("it was a node id, which the node's other spaces wrote under too");
+  persist_author_locked();
+  return true;
+}
+
 void Replica::note_author_accepted(const Dot& dot) {
   Lock lock(_mutex);
   if (_author_loaded && dot.author == _author.id) _author.accepted = std::max(_author.accepted, dot.sequence);
@@ -451,6 +524,27 @@ std::vector<NodeId> Replica::author_ids(const NodeId& node, const HeadClock& hea
   std::vector<NodeId> ids{_author.id};
   ids.insert(ids.end(), _author.past.begin(), _author.past.end());
   return ids;
+}
+
+Replica::OwnAuthors Replica::own_authors() {
+  Lock lock(_mutex);
+  OwnAuthors out;
+  if (!_author_loaded) {
+    if (!std::filesystem::exists(_author_path)) return out;
+    try {
+      load_author_locked({}, {});
+    } catch (const std::exception&) {
+      return out;
+    }
+  }
+  if (_author.past.empty()) {
+    out.node = _author.id;
+    return out;
+  }
+  out.own.push_back(_author.id);
+  out.own.insert(out.own.end(), _author.past.begin(), std::prev(_author.past.end()));
+  out.node = _author.past.back();
+  return out;
 }
 
 void Replica::load_journal() {
@@ -632,32 +726,46 @@ void Replica::append_history(const HistoryEntry& entry) {
   if (_history.contains(entry.hash)) return;
   const auto bytes = encode_history_frame(entry);
   const auto file_offset = _history_bytes;
-  write_history_frame(bytes);
+  write_history_frame(bytes, file_offset);
   _history.emplace(entry.hash, index_history_entry(entry, file_offset, bytes.size()));
   ++_history_records;
   _history_bytes += bytes.size();
 }
 
-void Replica::write_history_frame(std::span<const uint8_t> bytes) const {
-  const int fd = ::open(_history_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-  if (fd < 0) throw std::runtime_error("cannot open metadata history " + _history_path.string() + ": " + std::strerror(errno));
-  size_t offset = 0;
-  while (offset < bytes.size()) {
-    const auto count = ::write(fd, bytes.data() + offset, bytes.size() - offset);
-    if (count < 0) {
-      if (errno == EINTR) continue;
-      const auto error = errno;
-      ::close(fd);
-      throw std::runtime_error("cannot write metadata history " + _history_path.string() + ": " + std::strerror(error));
+void Replica::write_history_frame(std::span<const uint8_t> bytes, uint64_t at) const {
+  const auto failed = [this](const char* what) {
+    return std::runtime_error(std::string("cannot ") + what + " metadata history " + _history_path.string() + ": " + std::strerror(errno));
+  };
+  int fd = -1;
+  bool cut = false;
+  try {
+    fd = ::open(_history_path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd < 0) throw failed("open");
+    struct stat st{};
+    if (::fstat(fd, &st) != 0) throw failed("stat");
+    const auto size = static_cast<uint64_t>(st.st_size);
+    // Never made longer: what was written is gone, and not by this replica.
+    if (size < at)
+      throw std::runtime_error("metadata history " + _history_path.string() + " holds " + std::to_string(size) + " of the " + std::to_string(at) +
+                               " bytes written to it");
+    cut = true;
+    if (size > at && ::ftruncate(fd, static_cast<off_t>(at)) != 0) throw failed("cut back");
+    for (size_t offset = 0; offset < bytes.size();) {
+      const auto count = ::write(fd, bytes.data() + offset, bytes.size() - offset);
+      if (count < 0 && errno == EINTR) continue;
+      if (count < 0) throw failed("write");
+      offset += static_cast<size_t>(count);
     }
-    offset += static_cast<size_t>(count);
+    if (::fsync(fd) != 0) throw failed("sync");
+  } catch (const std::exception& error) {
+    if (cut && ::ftruncate(fd, static_cast<off_t>(at)) == 0) (void)::fsync(fd);
+    if (fd >= 0) ::close(fd);
+    if (!_history_failing.exchange(true)) _logger.warn("metadata history " + _history_path.string() + " takes no writes: " + error.what());
+    throw;
   }
-  if (::fsync(fd) != 0) {
-    const auto error = errno;
-    ::close(fd);
-    throw std::runtime_error("cannot sync metadata history " + _history_path.string() + ": " + std::strerror(error));
-  }
-  if (::close(fd) != 0) throw std::runtime_error("cannot close metadata history " + _history_path.string() + ": " + std::strerror(errno));
+  // The frame is durable, whatever close says of the descriptor.
+  ::close(fd);
+  if (_history_failing.exchange(false)) _logger.info("metadata history " + _history_path.string() + " takes writes again");
   if (_costs) {
     _costs->history_frames_written.fetch_add(1, std::memory_order_relaxed);
     _costs->syncs.fetch_add(1, std::memory_order_relaxed);
@@ -876,7 +984,7 @@ bool Replica::prune_accepted_heads_locked() {
     bool ancestor = false;
     for (const auto& [other, _] : _accepted_heads) {
       if (other == it->first) continue;
-      if (accepted_head_is_ancestor_locked(it->first, other)) {
+      if (accepted_head_is_ancestor_locked(it->first, other) != Behind::no) {
         ancestor = true;
         break;
       }
@@ -891,30 +999,35 @@ bool Replica::prune_accepted_heads_locked() {
   return changed;
 }
 
-bool Replica::accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const {
-  if (history_is_ancestor_locked(ancestor, descendant, false)) return true;
+Replica::Behind Replica::accepted_head_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant) const {
+  bool cut = false;
+  if (history_is_ancestor_locked(ancestor, descendant, false, &cut)) return Behind::by_history;
 
   // Genesis is subsumed by any later record even when compaction removed the edge,
   // so a pristine replica can adopt a cluster head and a joiner's late genesis
   // certificate is ignored.
   if (ancestor == _genesis.hash) {
     const auto found = materialized_locked(descendant);
-    return found && found->record.generation > _genesis.generation;
+    return found && found->record.generation > _genesis.generation ? Behind::by_history : Behind::no;
   }
 
   // History is truncated by each node on its own, so the edge between two heads may
   // be gone. The clocks still say it: a head whose clock covers another's and goes
-  // beyond it has incorporated every mutation the other holds.
+  // beyond it has incorporated every mutation the other holds. That is so only while no
+  // author numbers two commits alike, which a node put back from an older copy can do, so
+  // the clocks are asked only where the links cannot answer.
+  if (!cut) return Behind::no;
   const auto older = materialized_locked(ancestor);
   const auto newer = materialized_locked(descendant);
-  if (!older || !newer) return false;
+  if (!older || !newer) return Behind::no;
   const auto& behind = older->fields.clock;
   const auto& ahead = newer->fields.clock;
   // A head with no clock says nothing about what it holds.
-  return !behind.empty() && behind != ahead && std::all_of(behind.begin(), behind.end(), [&](const auto& item) {
+  const bool covered = !behind.empty() && behind != ahead && std::all_of(behind.begin(), behind.end(), [&](const auto& item) {
     const auto found = ahead.find(item.first);
     return found != ahead.end() && found->second >= item.second;
   });
+  return covered ? Behind::by_clock : Behind::no;
 }
 
 void Replica::adopt_committed_head_locked() {
@@ -1291,8 +1404,11 @@ ReplicaDiagnostics Replica::diagnostics() const {
   };
 }
 
-bool Replica::history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause) const {
+bool Replica::history_is_ancestor_locked(const Hash256& ancestor, const Hash256& descendant, bool may_pause, bool* cut) const {
+  if (cut) *cut = false;
   if (ancestor == descendant) return _history.contains(ancestor);
+  std::optional<uint64_t> sought;
+  if (const auto held = _history.find(ancestor); held != _history.end()) sought = held->second.generation;
   std::vector<Hash256> pending{descendant};
   std::set<Hash256> seen;
   while (!pending.empty()) {
@@ -1301,15 +1417,24 @@ bool Replica::history_is_ancestor_locked(const Hash256& ancestor, const Hash256&
     pending.pop_back();
     if (!seen.insert(current).second) continue;
     const auto found = _history.find(current);
-    if (found == _history.end()) continue;
+    if (found == _history.end()) {
+      if (cut) *cut = true;
+      continue;
+    }
     const auto& entry = found->second;
+    // Generations rise along every link, so nothing behind an entry no higher than the
+    // ancestor can lead to it, and a link missing there hides nothing.
+    const bool above = !sought || entry.generation > *sought;
     // A compacted root's direct parent hash is valid ancestry, though not
     // traversable when previous_known is false.
     if (entry.previous != Hash256{} && entry.previous == ancestor) return true;
-    if (entry.previous_known || (entry.previous != Hash256{} && _history.contains(entry.previous))) pending.push_back(entry.previous);
+    if (entry.previous_known || (entry.previous != Hash256{} && _history.contains(entry.previous)))
+      pending.push_back(entry.previous);
+    else if (cut && above && entry.previous != Hash256{})
+      *cut = true;
     for (const auto& parent : entry.merge_parents) {
       if (parent == ancestor) return true;
-      pending.push_back(parent);
+      if (above || _history.contains(parent)) pending.push_back(parent);
     }
   }
   return false;
@@ -1501,7 +1626,7 @@ bool Replica::reanchor_history(const HistoryEntry& input) {
     file_offset = _history_bytes;
   }
   const auto frame = encode_history_frame(entry);
-  write_history_frame(frame);
+  write_history_frame(frame, file_offset);
 
   Lock lock(_mutex);
   const bool superseded = _history.contains(entry.hash);
@@ -1584,7 +1709,7 @@ bool Replica::import_history(const HistoryEntry& input) {
     if (entry.body == HistoryEntry::Body::delta && !_history.contains(entry.previous)) return false;
     file_offset = _history_bytes;
   }
-  write_history_frame(frame);
+  write_history_frame(frame, file_offset);
   Lock lock(_mutex);
   _history.emplace(entry.hash, index_history_entry(entry, file_offset, frame.size()));
   ++_history_records;
@@ -1670,7 +1795,7 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
     if (entry.body == HistoryEntry::Body::delta && !_history.contains(entry.previous)) return false;
     file_offset = _history_bytes;
   }
-  write_history_frame(frame);
+  write_history_frame(frame, file_offset);
   Lock lock(_mutex);
   _history.emplace(entry.hash, index_history_entry(entry, file_offset, frame.size()));
   ++_history_records;
@@ -1679,18 +1804,25 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
   return true;
 }
 
-bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
+bool Replica::accept_commit(const Acceptance& input, bool* heads_changed, bool* behind_by_clock) {
+  return accept(input, nullptr, heads_changed, behind_by_clock) == Own::taken;
+}
+
+Replica::Own Replica::accept_own_commit(const Acceptance& input, const Dot& dot, bool* heads_changed) { return accept(input, &dot, heads_changed, nullptr); }
+
+Replica::Own Replica::accept(const Acceptance& input, const Dot* own, bool* heads_changed, bool* behind_by_clock) {
   const RevisionBump bump(_heads_revision);
   if (heads_changed) *heads_changed = false;
+  if (behind_by_clock) *behind_by_clock = false;
   Acceptance value = input;
   std::sort(value.replicas.begin(), value.replicas.end());
   value.replicas.erase(std::unique(value.replicas.begin(), value.replicas.end()), value.replicas.end());
-  if (value.generation == 0 || value.hash == Hash256{}) return false;
-  if (std::any_of(value.replicas.begin(), value.replicas.end(), [](const NodeId& replica) { return replica == NodeId{}; })) return false;
+  if (value.generation == 0 || value.hash == Hash256{}) return Own::refused;
+  if (std::any_of(value.replicas.begin(), value.replicas.end(), [](const NodeId& replica) { return replica == NodeId{}; })) return Own::refused;
   if (value.required != 0) {
-    if (value.replicas.size() < value.required) return false;
+    if (value.replicas.size() < value.required) return Own::refused;
   } else if (!value.replicas.empty()) {
-    return false;
+    return Own::refused;
   }
 
   // A head already accepted under a certificate this one adds nothing to: accepting
@@ -1699,12 +1831,12 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
     Lock lock(_mutex);
     if (const auto found = _accepted_heads.find(value.hash);
         found != _accepted_heads.end() && found->second.generation == value.generation && certificate_adds_nothing(found->second, value))
-      return true;
+      return Own::taken;
   }
 
   // Warm the cache off the lock so the locked validation below hits it.
   const auto prepared = materialized(value.hash);
-  if (!prepared || prepared->record.generation != value.generation) return false;
+  if (!prepared || prepared->record.generation != value.generation) return Own::refused;
 
   Lock durable(_durable_mutex);
   // A head change rewrites the checkpoint: it is written after releasing _mutex,
@@ -1713,19 +1845,39 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
   {
     Lock lock(_mutex);
     const auto held = materialized_locked(value.hash);
-    if (!held || held->record.generation != value.generation) return false;
-    if (!acceptance_matches_record_policy_locked(value, *held)) return false;
+    if (!held || held->record.generation != value.generation) return Own::refused;
+    if (!acceptance_matches_record_policy_locked(value, *held)) return Own::refused;
+    if (_own_files.looks()) {
+      if (const auto author = recorded_author_locked()) {
+        const auto shown = held->fields.clock.find(*author);
+        if (shown != held->fields.clock.end() && shown->second > _author.reserved) leave_restored_author_locked();
+      }
+      if (own && _author.id != own->author) return Own::author_left;
+    }
 
     bool changed = false;
     // An accepted ancestor is not a head: remove it if already present.
-    bool incoming_is_ancestor = false;
+    auto incoming = Behind::no;
+    bool numbered_elsewhere = false;
     for (const auto& [head, _] : _accepted_heads) {
-      if (head != value.hash && accepted_head_is_ancestor_locked(value.hash, head)) {
-        incoming_is_ancestor = true;
-        break;
+      if (head == value.hash) continue;
+      const auto behind = accepted_head_is_ancestor_locked(value.hash, head);
+      if (behind != Behind::no) incoming = behind;
+      if (behind == Behind::by_history) break;
+      if (!own || !_own_files.looks()) continue;
+      if (const auto other = materialized_locked(head)) {
+        const auto shown = other->fields.clock.find(own->author);
+        if (shown != other->fields.clock.end() && shown->second >= own->sequence) numbered_elsewhere = true;
       }
     }
-    if (incoming_is_ancestor) {
+    // A held head that does not descend from this commit, yet bears its number: another commit was
+    // made under it, by this author's restored past. Certain evidence; the commit is made again.
+    if (numbered_elsewhere && incoming != Behind::by_history) {
+      leave_restored_author_locked();
+      return Own::author_left;
+    }
+    if (incoming != Behind::no) {
+      if (behind_by_clock) *behind_by_clock = incoming == Behind::by_clock;
       if (_accepted_heads.erase(value.hash) != 0) {
         if (heads_changed) *heads_changed = true;
         persist_heads_locked();
@@ -1736,7 +1888,7 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
       }
     } else {
       for (auto it = _accepted_heads.begin(); it != _accepted_heads.end();) {
-        if (it->first != value.hash && accepted_head_is_ancestor_locked(it->first, value.hash)) {
+        if (it->first != value.hash && accepted_head_is_ancestor_locked(it->first, value.hash) != Behind::no) {
           it = _accepted_heads.erase(it);
           changed = true;
         } else {
@@ -1776,7 +1928,7 @@ bool Replica::accept_commit(const Acceptance& input, bool* heads_changed) {
     }
   }
   if (pending_checkpoint) persist_checkpoint(*pending_checkpoint);
-  return true;
+  return Own::taken;
 }
 
 std::vector<Acceptance> Replica::accepted_head_certificates() const {
