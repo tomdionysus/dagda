@@ -212,3 +212,19 @@ and converged_short in docs/ (heads guide) and the contract docs.
 - Sent to the coordinator: the greens, the reds with that caveat, both fixture faults, and the control-worker answer (no third fault; the store's
   control handlers at `storage_server.cpp:360-450` do local IO only, with 503 admission).
 - Next: named-assertion reds; the guard (A), (B) (claim test: survey 2.5 s and advance); the case set; the suite once; the squash; the report.
+
+## The coordinator's two asks (after the reds)
+
+1. **Longest hold of the spaces worker by one operation.** `commit_path` (`space.cpp:427-562`): the short-read refusal (:445) is outside the retry
+   `try` (:532), so a short read throws straight out with no retry, and my earlier "one survey_call per retry" was wrong. The publish phase
+   inside the try retries on HeadsNotReady (:551-559), and **the worker is held across those retries**: each attempt runs the majority offer, bounded
+   by one time point of majority_offer_call (`exchange.cpp:874`). The release: read (survey_call) + offer (majority_offer_call) + read (survey_call),
+   7.5 s at the defaults, and up to retries x majority_offer_call more on publish retries. Same family as the stall. To do, with a forced test
+   (an offer whose peers never answer, so the publish retries): **cap the whole operation by one time point taken at its start** (reads, offers
+   and retries all under it; past it, refuse with why). Preferred over releasing the worker between retries, because a host job is one call on the
+   worker and splitting it would change the job contract. Still to trace before stating the limit as a number: any call before the offer
+   (put_history_entry to peers) and its bound.
+2. **Head repair's get_history_record (`exchange.cpp:540`)**: `call()` (:296-299) gives each call `_options.call_deadline` plus a no-progress watch,
+   so a silent peer doesn't hold repair for ever. But repair walks broken heads x peers in turn, each up to call_deadline, under maintenance, with
+   no overall bound. An item in 0.8.6's order: one time point for a repair pass (or survey_call per call), with a forced test (a silent peer during
+   repair, the pass ending within its bound).
