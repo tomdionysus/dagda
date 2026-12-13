@@ -347,8 +347,16 @@ Record Space::cache_record(const Record& record, State state, std::string short_
   return record;
 }
 
+std::optional<std::chrono::milliseconds> Space::view_age() const {
+  const auto now = (_services.view_time ? _services.view_time : _time)->now();
+  Lock lock(_view_mutex);
+  if (!_view_record) return std::nullopt;
+  return std::chrono::floor<std::chrono::milliseconds>(now - _view_taken_at);
+}
+
 void Space::view_taken_locked() {
-  if (_services.view_ttl) _view_until = (_services.view_time ? _services.view_time : _time)->now() + *_services.view_ttl;
+  _view_taken_at = (_services.view_time ? _services.view_time : _time)->now();
+  if (_services.view_ttl) _view_until = _view_taken_at + *_services.view_ttl;
   if (_services.remote) {
     const auto remote = _services.remote();
     _view_remote_epoch = remote.epoch;

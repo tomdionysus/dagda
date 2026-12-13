@@ -460,6 +460,45 @@ TEST(HeadsSurvey, AClaimShortOfAMajorityIsRefusedByItsDeadlineNamingEachNode) {
   EXPECT_TRUE(wait_until([&] { return records.joins_running() == 0; }, 15s)) << "the join answered and ran on";
 }
 
+// The record held here starts an acquire but never makes its write (the keeper mend's condition,
+// 2026-12-13): a's held record says "other" is free, since a refused b's pushes of it, and the
+// majority's view says b holds it. The acquire writes nothing and answers with the majority's
+// record and its reason. A second acquire, now on a record that names b, answers held_elsewhere
+// from it, saying so, with the record's stamp and age.
+TEST(HeadsSurvey, AnAcquireOnAHeldRecordThatMissesAClaimWritesNothingAndAnswersTheMajoritysHolder) {
+  dannan::test::SteppedTime time;
+  HeldLeaseSpace space(time);
+  ASSERT_EQ(space.start(false), "");
+  auto& records = space.a.dagda_node().lease_records();
+  ASSERT_FALSE(records.read_held("test", "other")) << "a held b's claim before the test";
+  // Every peer answers: a's majority read has b's head and its history.
+  space.history.open();
+  space.heads.open();
+
+  const auto refused = space.a.api().leases().acquire("test", "other", contract_deadline);
+  EXPECT_EQ(refused.outcome, lease::Acquisition::Outcome::lost) << lease::outcome_name(refused.outcome) << ": " << refused.why;
+  EXPECT_FALSE(refused.from_held_record) << "decided on the record held, not the majority's view";
+  ASSERT_TRUE(refused.lease) << refused.why;
+  EXPECT_EQ(refused.lease->holder, space.b.id());
+  EXPECT_EQ(refused.lease->epoch, 1U) << "a wrote a claim over b's";
+  EXPECT_NE(refused.why.find("no holder"), std::string::npos) << refused.why;
+  EXPECT_NE(refused.why.find("stands for"), std::string::npos) << refused.why;
+  const auto at_b = space.b.api().leases().read("test", "other");
+  ASSERT_TRUE(at_b);
+  EXPECT_EQ(at_b->holder, space.b.id());
+  EXPECT_EQ(at_b->epoch, 1U) << "a's claim reached b";
+
+  const auto again = space.a.api().leases().acquire("test", "other", contract_deadline);
+  EXPECT_EQ(again.outcome, lease::Acquisition::Outcome::held_elsewhere) << lease::outcome_name(again.outcome) << ": " << again.why;
+  EXPECT_TRUE(again.from_held_record);
+  ASSERT_TRUE(again.lease);
+  EXPECT_EQ(again.lease->holder, space.b.id());
+  EXPECT_EQ(again.lease->epoch, 1U);
+  // a's clock has not moved since its read took the view.
+  ASSERT_TRUE(again.record_age);
+  EXPECT_EQ(*again.record_age, 0ms);
+}
+
 // One time point bounds a converged read (the ruling of 2026-12-13, found by gdb in the guard's
 // hang): each node runs every space's host jobs and the lease refreshes on one worker, and a read
 // went survey, then each head's holders, then each fetch of its history, survey_call each, so one

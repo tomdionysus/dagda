@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.8.6 (not released)
+## 0.9.0 (not released)
 
 Contract version 9. It adds calls and changes none, so a host built against an earlier version is served as it was.
 

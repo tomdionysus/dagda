@@ -549,6 +549,9 @@ class Space {
 
   /// The newest decoded view this node holds, or nothing before the first. current_waits.
   std::optional<SpaceView> current() const DANNAN_EXCLUDES(_view_mutex);
+  /// How long since current()'s view was last taken, from a read or a commit, on the node's clock;
+  /// nothing before the first. current_waits.
+  std::optional<std::chrono::milliseconds> view_age() const DANNAN_EXCLUDES(_view_mutex);
   /// current(), checked against `work`.
   std::optional<SpaceView> current(const dannan::sched::WorkContext& work) const DANNAN_EXCLUDES(_view_mutex);
   /// Moves the current view to `at`, a head held here, when the view is behind it: a caught-up
@@ -838,6 +841,7 @@ class Space {
   std::optional<SpaceView> _local_view DANNAN_GUARDED_BY(_view_mutex);
   uint64_t _local_view_revision DANNAN_GUARDED_BY(_view_mutex) = 0;
   dannan::contract::TimePoint _view_until DANNAN_GUARDED_BY(_view_mutex){};
+  dannan::contract::TimePoint _view_taken_at DANNAN_GUARDED_BY(_view_mutex){};
   uint64_t _view_remote_epoch DANNAN_GUARDED_BY(_view_mutex) = 0;
   // A view from a read cut short: what it left, and the peers' generation it was read at. It
   // stands while nothing newer is heard, so readers queued behind it take it, not a survey each.

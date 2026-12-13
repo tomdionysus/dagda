@@ -5,7 +5,7 @@ nodes carried on. A node that lost its disk and has no backup needs none of it: 
 and is filled by its peers.
 
 A restored node has forgotten what it did after the backup, while its peers have not. The numbers it
-gave its commits must not be used again. From 0.8.6 a node sees to that itself where its files show that
+gave its commits must not be used again. From 0.9.0 a node sees to that itself where its files show that
 they were copied back. Where they cannot show it, the step by hand below is done on the restored files,
 before the node first starts.
 
@@ -22,13 +22,13 @@ four answers (`dagda::RestoreAnswer`), which are not to be run together:
 | Answer | What is known |
 |---|---|
 | `restored` | The files are an older copy put back. `marks` says when it was found, how, and by which author the node writes since. |
-| `cannot_tell` | Nothing. The file system keeps no birth time, this is the files' first run on 0.8.6, or the record of restores cannot be read. |
+| `cannot_tell` | Nothing. The file system keeps no birth time, this is the files' first run on 0.9.0, or the record of restores cannot be read. |
 | `own_unchecked` | The files are the node's own by their birth times. No peer was compared since the open. |
 | `own_checked` | The same, and `peers_compared` peers' heads say nothing else. |
 
 The files tell a copy made by `cp`, `tar` or `rsync`, before the node writes or meets a peer. They do not
 tell a file system snapshot or a whole machine put back, whose birth times come back with it, nor a backup
-from before 0.8.6. Those only a peer can show, and only where it knows a number of this node's past the last
+from before 0.9.0. Those only a peer can show, and only where it knows a number of this node's past the last
 one the restored files had set aside. So `own_unchecked` can turn into `restored` later: register with
 `watch_restored` first, then ask.
 
@@ -48,9 +48,9 @@ meets its peers, against how many it had made there after the backup:
 - as many: both, in a space whose merge goes by the clock. A register space keeps both;
 - more: what it wrote after the backup and before the restore, acknowledged while the cluster was healthy.
 
-From 0.8.6 a node whose files show the copy takes a new author in each space as it opens it, before it
+From 0.9.0 a node whose files show the copy takes a new author in each space as it opens it, before it
 writes anything, and nothing is to be done by hand. Do the step by hand for a snapshot or a whole machine put
-back, for a backup from before 0.8.6, for a file system that keeps no birth time, and when not sure: it does
+back, for a backup from before 0.9.0, for a file system that keeps no birth time, and when not sure: it does
 no harm. Without it such a node goes on under its old numbers until a peer's head shows them used, and what
 it wrote before that can be lost as above. Dagda makes commits of its own, for leases and when it merges, so
 holding the host's writes back does not prevent it.

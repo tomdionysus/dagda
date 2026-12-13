@@ -130,6 +130,8 @@ void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const
     Release out;
     out.lease = current;
     out.why = "not this node's to release: " + stands.why;
+    out.from_held_record = true;
+    out.record_age = records.held_age();
     boost::asio::post(executor, [done = std::move(done), out = std::move(out)]() mutable { done(std::move(out)); });
     return;
   }
@@ -155,6 +157,8 @@ void LeaseKeeper::claim(LeaseRecords& records, const std::string& scope, const s
     Acquisition out;
     out.lease = current;
     out.why = std::move(decision.why);
+    out.from_held_record = true;
+    out.record_age = records.held_age();
     out.outcome = decision.kind == Decision::Kind::held_here ? Acquisition::Outcome::held
                   : decision.kind == Decision::Kind::waiting ? Acquisition::Outcome::waiting
                                                              : Acquisition::Outcome::held_elsewhere;

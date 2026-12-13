@@ -74,6 +74,12 @@ std::optional<Lease> HeadLeaseRecords::read(const std::string& scope, const std:
   return read_held(scope, name);
 }
 
+std::optional<std::chrono::milliseconds> HeadLeaseRecords::held_age() const {
+  auto* space = _shared->spaces.find(_shared->spaces.id_of(space_name()));
+  if (!space) return std::nullopt;
+  return space->view_age();
+}
+
 std::optional<Lease> HeadLeaseRecords::read_held(const std::string& scope, const std::string& name) const {
   if (!valid_scope(scope)) return std::nullopt;
   auto* space = _shared->spaces.find(_shared->spaces.id_of(space_name()));
