@@ -280,6 +280,14 @@ class Exchange {
   // ---- The seams a Space runs on ------------------------------------------
   /// What a read or a mutation with no usable head stands on: Macha's read_record_base.
   Record read_base();
+  /// read_base(), and how many of the active nodes its head covers: a node counts when it
+  /// answered the read's survey with its heads and each is in the head's history, never by the
+  /// clocks alone. One that did not answer, has not opened this space, or holds a head that could
+  /// not be imported or was set aside does not. Every peer is asked at once; the read goes on as
+  /// soon as a majority counts and ends the calls still out, whose peers it holds nothing against.
+  /// Short of one it waits for every answer, survey_call at most, and names each node left out.
+  /// Throws as read_base() does.
+  ComparedHead read_by_majority();
   /// A commit accepted here: the adverts, and a notice when the head set moved.
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
   /// A policy commit, published to the active set on the control frame (R2).
@@ -398,7 +406,7 @@ class Exchange {
   NodeId self() const;
   Bytes addressed(Bytes payload) const;
   PendingCall start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
-                         dannan::net::CallWatch watch = {});
+                         dannan::net::CallWatch watch = {}, std::shared_ptr<contract::CallArrivals> arrivals = {});
   // The outcome, by the call's deadline; throws std::runtime_error while stopping.
   dannan::net::CallOutcome wait_call(PendingCall& pending);
   dannan::net::CallOutcome call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame);
@@ -423,16 +431,19 @@ class Exchange {
   dannan::net::Message commit_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame) DANNAN_EXCLUDES(_stalled_mutex);
   bool store_commit_on(const Peer& owner, const HistoryEntry& compact, const Record& record, FrameType frame, const TreePause& pause);
   bool accept_commit_on(const Peer& owner, const Acceptance& acceptance, FrameType frame);
+  // What a survey found: every head, beside the node that answered with it.
+  using HeadSurvey = std::vector<std::pair<Peer, Acceptance>>;
   // Every head the `nodes` hold: every peer but those in `missed` is asked at once and given
   // `bound`, and one that leaves it unanswered joins them.
-  std::vector<std::pair<Peer, Acceptance>> discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound,
-                                                                   PeersPassedOver& missed);
+  HeadSurvey discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound, PeersPassedOver& missed);
   bool replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause);
   // The survey, the import, the fold of what stands (mgr:1127-1315), and the one head left.
   // A head no merge can be made with is set aside, so this never waits for one. Throws
   // HeadsNotReady when no head stands, or several and this space's owner gave no merge.
   // A peer in `missed`, or that joins it here, is asked nothing more; none given: this read's alone.
-  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr)
+  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr);
+  // read_group() past its survey: `surveyed` is what `nodes` answered.
+  Record settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed)
       DANNAN_EXCLUDES(_unacceptable_mutex);
   // One merge and its publish: `left` is the lower hash. Throws what sets a head aside, a
   // MergeUnavailable or a DecodeError, and anything else for what ends the read.

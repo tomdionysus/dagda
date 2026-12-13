@@ -283,5 +283,15 @@ TEST(LeaseHeads, AReleaseLetsAnotherNodeTakeAtOnceAndATakeOverMovesAPresentHolde
   EXPECT_FALSE(fence.admit("client-7", taken.lease->epoch).admitted);
 }
 
+// A node alone is its own majority: it compares its records with nobody's, and takes.
+TEST(LeaseHeads, ANodeAloneTakesALease) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  cluster.start_all();
+  const auto taken = a.api().leases().acquire("test", "work", deadline);
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  EXPECT_EQ(taken.lease->epoch, 1u);
+}
+
 }  // namespace
 }  // namespace dagda
