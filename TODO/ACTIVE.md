@@ -25,9 +25,14 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
   it from its first release.
-- **Resume here (2026-12-13, about 15:20Z).** **In hand: the bounded converged read**, its own develop commit ahead of the guard. Design, decisions taken in code and
-  live state: `TODO/2026-12-13-bounded-converged-read.md`. Code and both forced tests written in `build/wt-guard` (uncommitted); built on venus rc 0; next: the
-  two tests green, then each red without its half, docs (`short_why`, `converged_short`), then the guard (item 2 below). **Dannan 0.15.0 is signed; its copy to the apt server is
+- **Ruled (the coordinator, 2026-12-13 ~15:45Z): 0.9.0 is the first Dagda minor on Dannan 0.15.0 (pinned exactly), and it carries DurableStore v2 AND wrap/2 with
+  the storage_key_v1 bridge (`feature/wrap2`), so the dependants (Manannan 0.6, Ath, Aonbharr) repin once.** 0.8.6 stays on Dannan 0.14 as a patch of fixes.
+  The v20 prepare and the rest of the post-quantum work move to the next minor. No repin-only branch. Confirm the number to the coordinator at the squash. If wrap/2
+  cannot go in 0.9.0 without reordering the 0.8.6 mends, tell the coordinator why before deciding otherwise.
+- **Resume here (2026-12-13, about 15:50Z).** **In hand: the bounded converged read**, its own develop commit ahead of the guard. Design, decisions taken in code and
+  live state: `TODO/2026-12-13-bounded-converged-read.md` ("State at ~15:50Z"). Code and both forced tests in `build/wt-guard` (uncommitted); single-flight test
+  green on venus; the stall test reworked for two fixture faults and rerunning; next: it green, the claim test's hang read from its stacks, each red without its half, docs
+  (`short_why`, `converged_short`), then the guard (item 2 below). **Dannan 0.15.0 is signed; its copy to the apt server is
   outstanding** (the coordinator, 2026-12-13): DurableStore v2 pins exactly 0.15.0, after the stall mend, the guard and caught_up; it builds on the package, not a local build.
   1. **Item 2 done** (23c09674 on develop, pushed; COMPLETED.md). **The race fix** a325d23c pushed with it. Accepted by the coordinator; owed with the guard's report,
      the input read (done, finds nothing): the stamp's one reader is the head decoder (`register_map.cpp:178`, `in.u64()` then `in.finish()`, a short or long payload a
@@ -742,6 +747,13 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **0.9.0 = DurableStore v2 + wrap/2, on Dannan 0.15.0 exactly (the coordinator, 2026-12-13).** Reason: Manannan 0.6, Ath and Aonbharr need both and repin once;
+  0.8.6 stays on Dannan 0.14 so the fixes reach consumers without a repin. v20 prepare and the remaining PQ work go to the next minor.
+- **The bounded converged read (2026-12-13, under the coordinator's ruling).** The decisions taken in code: a short view is cached and labelled
+  (`SpaceView::short_why`), so readers queued behind take its answer (single-flight); it stays current until news past the remote generation heard at read time, or
+  view_ttl. No merge and no founding start on a short read or past the time point. A mutation refuses a short read (`HeadsNotReady`). The own-head fallback on a failed
+  read is labelled and counted too (`converged_short`). Reconcile and founding publishes are bounded as commits. Reason: the ruling's conditions 2 and 3 (nothing writes on
+  a short read; a short read says so), and one time point per read keeps the one spaces worker held at most survey_call per read.
 - **A lease claim's majority read ends at half the caller's deadline (2026-12-13, design detail of the accepted guard mend).** `HeadLeaseRecords::join` reads by
   `now + deadline/2` on the injected clock and keeps the rest for the commit. Reason: a short read then answers `failed` with each node named before the join's own deadline answers
   join_late, which would hide why; the commit keeps time to land. A release reads its own node's view (`converged()`), needing no majority.

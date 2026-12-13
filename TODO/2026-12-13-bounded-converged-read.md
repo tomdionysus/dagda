@@ -81,6 +81,24 @@ survey_call at most (2.5 s default); say whether that is too long for hosts' dea
 - Single-flight test: two converged reads of the lease space on a while c's gate holds; advance
   once; both finished, same generation/hash, both short, c's gate entered once.
 
+## State at ~15:50Z
+
+- `ReadersQueuedBehindAShortReadTakeItsAnswer` passes (venus, release build).
+- The stall test was reworked twice for fixture faults, not code faults:
+  - the cluster's c has two control workers (`dannan::net` `control_workers = 2`), and a gated ask
+    holds one until the gate opens, so a third ask is never dispatched. c now holds two asks and
+    refuses (503) past that;
+  - a's second space (founder spec) is given only to the stall test (`HeldLeaseSpace(.., second)`);
+    with it, the claim test also exhausted c.
+- The release makes two converged reads, the one before its commit and the fold after it (the new
+  generation makes the cached short view stale). Each is bounded by survey_call, as the ruling allows
+  (N reads = N x survey_call), so the test advances twice: wait for c's 2nd entry after the first.
+  Possible later saving, not done: the fold could join with `known` rather than read again.
+- Running now: the stall test and the single-flight test; then gdb on
+  `AClaimShortOfAMajorityIsRefusedByItsDeadlineNamingEachNode` (it threw "the store's completion did
+  not arrive by its deadline" at about 15.5 s; stacks in /root/guard/claim-stacks.txt on venus).
+- Then the reds, the docs, the guard.
+
 ## State at ~15:20Z
 
 Built on venus rc 0 with both tests written (`HeadsSurvey.AConvergedReadHoldsTheSpacesWorkerOneSurveyCallAtMost`,
