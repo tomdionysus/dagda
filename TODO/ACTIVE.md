@@ -14,7 +14,11 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
 - **DurableStore contract v2 accepted** (the coordinator, 2026-12-13; Mimir acknowledged: it passes its Suite, sizes `max_queued_bytes` to its nodes, sets `fresh` only from its own founding record). **Decision:**
   DurableStore releases on Dannan 0.15.0, the AEAD and KDF through `dannan::crypto::Suite` in `Parts`; it waits on 0.15.0's tag (order 87). Owed with it: the per-file salt and key, `max_frame_bytes` and the six refusals
   with their three mends (each test red first), `max_queued_bytes`, the WARN on `fresh`, the wiped-disk known limit, the open time per GiB measured once on a Pi 4 and once on a Pi 5.
-- **The nonce finding, sized and sent (2026-12-13), waiting on the coordinator to place it against 0.8.6; change nothing until then.** The busiest key is the domain storage key (every object, every member,
+- **The nonce finding, placed (the coordinator, 2026-12-13): 0.8.6 unchanged. The DurableStore release (Dannan 0.15.0) carries the reader for both envelopes, writes v19 everywhere except DurableStore (new envelope
+  from its first frame), and adds a seal counter per root key (domain and node-local) in figures and in the status hosts read. The next minor writes the new envelope once every member reads it.** Reason: no live key
+  near the limit by the figures; the envelope arrives with the Suite anyway; the counter measures the live rate instead of inferring it.
+- **Plan item, no work yet (the coordinator, 2026-12-13):** the domain key comes from a cluster key that never changes, so it has no rotation. To be designed as its own item.
+- Sizing as sent: The busiest key is the domain storage key (every object, every member,
   store/sealing.cpp:22-24; Macha's from the cluster key, never rotated), not the node-local key. 2^32 random-nonce seals per key (SP 800-38D, collision odds about n^2/2^97, 2^-33 at the limit): 136 years at 1 a
   second, 1.4 years at 100 a second. Macha's extents are decades away; small-value domains (Lir, Lugh) at 100 writes a second are not. Outline sent: every seal under KDF(root, 16-byte random salt, label) with a random nonce
   (extended nonce, 224 random bits), a versioned envelope carrying the salt, both kinds readable for ever, written in two releases (read both, then write new once every member reads it), tests red first. DurableStore uses
