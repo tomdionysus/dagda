@@ -995,3 +995,10 @@ Each still governs; reopened only by asking.
 - **Bound from Dannan's plan:** Dagda is a peer hosted system linking Dannan; heads calls the owner's merge, never
   merges itself; head spaces take `replicas: N` at `open()`; ordered execution is `Registration.ordered`; store
   figures travel as Dannan adverts.
+
+## Decision (the coordinator at the maintainer's word, 2026-12-13 ~16:20Z): versions wait for a fresh yes
+
+No tag, version bump, release, package build or staging, or version announcement without asking the coordinator and a fresh yes given when the
+work is done; this covers versions already planned or approved (0.8.6, 0.9.0). Work, gates and test runs go on. When a version seems due, say what
+it carries and why it can't fold into a later one. Before 0.8.6 is cut, say whether it stays a separate patch or folds into 0.9.0. Supersedes the
+standing "tag minors and patches on a passed gate" autonomy.
