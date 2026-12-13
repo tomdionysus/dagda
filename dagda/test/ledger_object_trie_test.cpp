@@ -47,6 +47,7 @@
 #include "dagda/store/object_id.h"
 #include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 #include "dannan/net/codec.h"
@@ -80,6 +81,17 @@ void write_file(const std::filesystem::path& path, const Bytes& bytes) {
   std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
 }
 
+// Each test's root: the file system its tries are written through.
+class LedgerObjectTrie : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+  // The real wall clock, for the heavy measurement's console only.
+  const dannan::contract::WallClock& wall() { return _ports.wall(); }
+
+ private:
+  test::TestPorts _ports;
+};
+
 std::map<ObjectId, Bytes> below(const std::map<ObjectId, Bytes>& records, const ObjectTrie::Prefix& prefix) {
   std::map<ObjectId, Bytes> out;
   for (const auto& [id, value] : records)
@@ -88,12 +100,12 @@ std::map<ObjectId, Bytes> below(const std::map<ObjectId, Bytes>& records, const 
 }
 
 // Macha: test_the_trie_holds_exactly_what_was_written.
-TEST(LedgerObjectTrie, HoldsExactlyWhatWasWritten) {
+TEST_F(LedgerObjectTrie, HoldsExactlyWhatWasWritten) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(11);
   std::map<ObjectId, Bytes> model;
   std::vector<ObjectId> known;
-  ObjectTrie trie(dir.path(), key_of(6), small_options(), quiet_logger());
+  ObjectTrie trie(dir.path(), key_of(6), small_options(), quiet_logger(), files());
   EXPECT_EQ(trie.size(), 0u);
   EXPECT_EQ(trie.root_hash(), Hash256{});
   for (int round = 0; round < 60; ++round) {
@@ -125,14 +137,14 @@ TEST(LedgerObjectTrie, HoldsExactlyWhatWasWritten) {
 }
 
 // Macha: test_the_trie_hash_depends_only_on_its_records.
-TEST(LedgerObjectTrie, TheHashDependsOnlyOnItsRecords) {
+TEST_F(LedgerObjectTrie, TheHashDependsOnlyOnItsRecords) {
   std::mt19937_64 random(12);
   std::vector<ObjectTrie::Change> records;
   for (int i = 0; i < 3000; ++i) records.push_back({id_of(random), value_of(random)});
   dannan::test::TempDir one_dir;
   dannan::test::TempDir two_dir;
-  ObjectTrie one(one_dir.path(), key_of(7), small_options(), quiet_logger());
-  ObjectTrie two(two_dir.path(), key_of(7), small_options(), quiet_logger());
+  ObjectTrie one(one_dir.path(), key_of(7), small_options(), quiet_logger(), files());
+  ObjectTrie two(two_dir.path(), key_of(7), small_options(), quiet_logger(), files());
   one.apply(records);
   // The same records in another order, by way of extra records written and
   // erased again, and in many small batches.
@@ -165,12 +177,12 @@ TEST(LedgerObjectTrie, TheHashDependsOnlyOnItsRecords) {
 // below it: one holding only those, one holding thousands more (where the
 // prefix sits deeper in interior nodes or inside a larger leaf), and the
 // same trie after a checkpoint and a reopen, read from disk.
-TEST(LedgerObjectTrie, ASubtreeReadsTheSameInEveryTrieHoldingIt) {
+TEST_F(LedgerObjectTrie, ASubtreeReadsTheSameInEveryTrieHoldingIt) {
   std::mt19937_64 random(21);
   std::map<ObjectId, Bytes> records;
   while (records.size() < 3000) records.emplace(clustered_id(random), value_of(random));
   dannan::test::TempDir whole_dir;
-  auto whole = trie_of(whole_dir.path(), records, random);
+  auto whole = trie_of(files(), whole_dir.path(), records, random);
   std::vector<ObjectTrie::Prefix> prefixes{ObjectTrie::Prefix{}};
   for (uint8_t length = 1; length <= 4; ++length)
     for (int i = 0; i < 3; ++i) {
@@ -186,7 +198,7 @@ TEST(LedgerObjectTrie, ASubtreeReadsTheSameInEveryTrieHoldingIt) {
   EXPECT_THROW((void)whole->snapshot().records(std::span(&prefixes.front(), 1), ObjectTrie::leaf_max), std::length_error);
   whole->checkpoint();
   whole.reset();
-  ObjectTrie reopened(whole_dir.path(), key_of(8), small_options(), quiet_logger());
+  ObjectTrie reopened(whole_dir.path(), key_of(8), small_options(), quiet_logger(), files());
   EXPECT_TRUE(reopened.snapshot().children(prefixes) == expected_children);
   EXPECT_TRUE(reopened.snapshot().records(prefixes) == expected_records);
 
@@ -207,7 +219,7 @@ TEST(LedgerObjectTrie, ASubtreeReadsTheSameInEveryTrieHoldingIt) {
     const std::map<ObjectId, Bytes>* const sets[] = {&mine, &crowded};
     for (const auto* set : sets) {
       dannan::test::TempDir dir;
-      const auto other = trie_of(dir.path(), *set, random);
+      const auto other = trie_of(files(), dir.path(), *set, random);
       const auto snapshot = other->snapshot();
       EXPECT_TRUE(snapshot.children(std::span(&prefix, 1)).front() == expected_children[i]);
       EXPECT_TRUE(snapshot.records(std::span(&prefix, 1)).front() == expected_records[i]);
@@ -216,13 +228,13 @@ TEST(LedgerObjectTrie, ASubtreeReadsTheSameInEveryTrieHoldingIt) {
 }
 
 // Macha: test_a_reopened_trie_is_the_one_that_was_closed.
-TEST(LedgerObjectTrie, AReopenedTrieIsTheOneThatWasClosed) {
+TEST_F(LedgerObjectTrie, AReopenedTrieIsTheOneThatWasClosed) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(13);
   std::map<ObjectId, Bytes> model;
   Hash256 hash{};
   {
-    ObjectTrie trie(dir.path(), key_of(8), small_options(), quiet_logger());
+    ObjectTrie trie(dir.path(), key_of(8), small_options(), quiet_logger(), files());
     for (int round = 0; round < 20; ++round) {
       std::vector<ObjectTrie::Change> batch;
       for (int i = 0; i < 300; ++i) {
@@ -240,7 +252,7 @@ TEST(LedgerObjectTrie, AReopenedTrieIsTheOneThatWasClosed) {
     // Some changes since the last checkpoint stay only in the journal.
     EXPECT_GT(trie.stats().journal_bytes, 0u);
   }
-  ObjectTrie reopened(dir.path(), key_of(8), small_options(), quiet_logger());
+  ObjectTrie reopened(dir.path(), key_of(8), small_options(), quiet_logger(), files());
   EXPECT_EQ(reopened.root_hash(), hash);
   check_matches(reopened, model, random);
 }
@@ -248,7 +260,7 @@ TEST(LedgerObjectTrie, AReopenedTrieIsTheOneThatWasClosed) {
 // Macha: test_a_crash_at_any_step_of_a_checkpoint_loses_nothing. A
 // checkpoint is three writes: the changed nodes, then the root, then the
 // emptied journal. A crash after any of them reopens to the same records.
-TEST(LedgerObjectTrie, ACrashAtAnyStepOfACheckpointLosesNothing) {
+TEST_F(LedgerObjectTrie, ACrashAtAnyStepOfACheckpointLosesNothing) {
   std::mt19937_64 random(14);
   for (int step = 0; step < 3; ++step) {
     dannan::test::TempDir dir;
@@ -270,7 +282,7 @@ TEST(LedgerObjectTrie, ACrashAtAnyStepOfACheckpointLosesNothing) {
       if (std::filesystem::exists(saved)) std::filesystem::rename(saved, dir.path() / name);
     };
     {
-      ObjectTrie trie(dir.path(), key_of(9), options, quiet_logger());
+      ObjectTrie trie(dir.path(), key_of(9), options, quiet_logger(), files());
       std::vector<ObjectTrie::Change> first;
       for (int i = 0; i < 400; ++i) {
         first.push_back({id_of(random), value_of(random)});
@@ -298,20 +310,20 @@ TEST(LedgerObjectTrie, ACrashAtAnyStepOfACheckpointLosesNothing) {
     } else if (step == 1) {
       restore("journal.log");
     }
-    ObjectTrie reopened(dir.path(), key_of(9), options, quiet_logger());
+    ObjectTrie reopened(dir.path(), key_of(9), options, quiet_logger(), files());
     check_matches(reopened, model, random);
   }
 }
 
 // Macha: test_a_trie_rewrites_its_node_file_and_stays_bounded.
-TEST(LedgerObjectTrie, RewritesItsNodeFileAndStaysBounded) {
+TEST_F(LedgerObjectTrie, RewritesItsNodeFileAndStaysBounded) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(15);
   std::map<ObjectId, Bytes> model;
   std::vector<ObjectId> ids;
   for (int i = 0; i < 2000; ++i) ids.push_back(id_of(random));
   ObjectTrie::Options options = small_options();
-  ObjectTrie trie(dir.path(), key_of(10), options, quiet_logger());
+  ObjectTrie trie(dir.path(), key_of(10), options, quiet_logger(), files());
   // The same ids rewritten many times: every checkpoint supersedes nodes.
   for (int round = 0; round < 40; ++round) {
     std::vector<ObjectTrie::Change> batch;
@@ -330,19 +342,19 @@ TEST(LedgerObjectTrie, RewritesItsNodeFileAndStaysBounded) {
   for (const auto& entry : std::filesystem::directory_iterator(dir.path())) node_files += entry.path().filename().string().starts_with("nodes-") ? 1 : 0;
   EXPECT_EQ(node_files, 1u);
   check_matches(trie, model, random);
-  ObjectTrie reopened(dir.path(), key_of(10), options, quiet_logger());
+  ObjectTrie reopened(dir.path(), key_of(10), options, quiet_logger(), files());
   check_matches(reopened, model, random);
 }
 
 // Macha: test_a_trie_larger_than_its_cache_reads_what_it_needs.
-TEST(LedgerObjectTrie, ATrieLargerThanItsCacheReadsWhatItNeeds) {
+TEST_F(LedgerObjectTrie, ATrieLargerThanItsCacheReadsWhatItNeeds) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(16);
   std::map<ObjectId, Bytes> model;
   ObjectTrie::Options options = small_options();
   options.cache_bytes = 16 * 1024;
   {
-    ObjectTrie trie(dir.path(), key_of(11), options, quiet_logger());
+    ObjectTrie trie(dir.path(), key_of(11), options, quiet_logger(), files());
     std::vector<ObjectTrie::Change> batch;
     for (int i = 0; i < 20000; ++i) {
       batch.push_back({id_of(random), value_of(random)});
@@ -351,7 +363,7 @@ TEST(LedgerObjectTrie, ATrieLargerThanItsCacheReadsWhatItNeeds) {
     trie.apply(batch);
     trie.checkpoint();
   }
-  ObjectTrie reopened(dir.path(), key_of(11), options, quiet_logger());
+  ObjectTrie reopened(dir.path(), key_of(11), options, quiet_logger(), files());
   check_matches(reopened, model, random);
   const auto stats = reopened.stats();
   EXPECT_GT(stats.loads, 0u);
@@ -360,14 +372,14 @@ TEST(LedgerObjectTrie, ATrieLargerThanItsCacheReadsWhatItNeeds) {
 }
 
 // Macha: test_a_trie_with_a_torn_journal_keeps_what_was_whole.
-TEST(LedgerObjectTrie, ATornJournalKeepsWhatWasWhole) {
+TEST_F(LedgerObjectTrie, ATornJournalKeepsWhatWasWhole) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(17);
   std::map<ObjectId, Bytes> whole;
   ObjectTrie::Options options = small_options();
   options.checkpoint_bytes = 1ULL << 40;
   {
-    ObjectTrie trie(dir.path(), key_of(12), options, quiet_logger());
+    ObjectTrie trie(dir.path(), key_of(12), options, quiet_logger(), files());
     std::vector<ObjectTrie::Change> first;
     for (int i = 0; i < 200; ++i) {
       first.push_back({id_of(random), value_of(random)});
@@ -381,12 +393,12 @@ TEST(LedgerObjectTrie, ATornJournalKeepsWhatWasWhole) {
   // The second batch's frame is cut short: only the first survives.
   const auto journal = dir.path() / "journal.log";
   std::filesystem::resize_file(journal, std::filesystem::file_size(journal) - 3);
-  ObjectTrie reopened(dir.path(), key_of(12), options, quiet_logger());
+  ObjectTrie reopened(dir.path(), key_of(12), options, quiet_logger(), files());
   check_matches(reopened, whole, random);
 }
 
 // A checkpoint the disk had no room for leaves nothing behind that the next one's root would point into.
-TEST(LedgerObjectTrie, ACheckpointAfterOneTheDiskCutShortReadsBackWhole) {
+TEST_F(LedgerObjectTrie, ACheckpointAfterOneTheDiskCutShortReadsBackWhole) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(18);
   std::map<ObjectId, Bytes> model;
@@ -401,7 +413,7 @@ TEST(LedgerObjectTrie, ACheckpointAfterOneTheDiskCutShortReadsBackWhole) {
     trie.apply(changes);
   };
   {
-    ObjectTrie trie(dir.path(), key_of(12), options, quiet_logger());
+    ObjectTrie trie(dir.path(), key_of(12), options, quiet_logger(), files());
     more(trie);
     trie.checkpoint();
     more(trie);
@@ -417,14 +429,14 @@ TEST(LedgerObjectTrie, ACheckpointAfterOneTheDiskCutShortReadsBackWhole) {
     ASSERT_NO_THROW(trie.checkpoint());
     check_matches(trie, model, random);
   }
-  ObjectTrie reopened(dir.path(), key_of(12), options, quiet_logger());
+  ObjectTrie reopened(dir.path(), key_of(12), options, quiet_logger(), files());
   check_matches(reopened, model, random);
 }
 
 // Macha: test_a_format_1_trie_opens_and_is_rewritten. A trie written in
 // format 1 (a u64 value a record) opens with every record, each value its
 // eight big-endian bytes, and is rewritten in the current one.
-TEST(LedgerObjectTrie, AFormat1TrieOpensAndIsRewritten) {
+TEST_F(LedgerObjectTrie, AFormat1TrieOpensAndIsRewritten) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(19);
   const auto key = key_of(20);
@@ -438,7 +450,7 @@ TEST(LedgerObjectTrie, AFormat1TrieOpensAndIsRewritten) {
   {
     // Format 1's node file: a leaf per first byte, then the interior root.
     constexpr std::array<uint8_t, 8> nodes_aad{'M', 'A', 'C', 'H', 'L', 'N', '0', '1'};
-    SealedJournal nodes(dir.path() / "nodes-0.bin", key, nodes_aad, 4U << 20, quiet_logger());
+    SealedJournal nodes(dir.path() / "nodes-0.bin", key, nodes_aad, 4U << 20, quiet_logger(), files());
     struct Slot {
       uint64_t offset = 0;
       uint32_t size = 0;
@@ -511,7 +523,7 @@ TEST(LedgerObjectTrie, AFormat1TrieOpensAndIsRewritten) {
     saved.erase(erased);
     saved[added] = 88;
     constexpr std::array<uint8_t, 8> journal_aad{'M', 'A', 'C', 'H', 'L', 'J', '0', '1'};
-    SealedJournal journal(dir.path() / "journal.log", key, journal_aad, 4U << 20, quiet_logger());
+    SealedJournal journal(dir.path() / "journal.log", key, journal_aad, 4U << 20, quiet_logger(), files());
     Writer writer;
     writer.u8(1);
     writer.u32(static_cast<uint32_t>(frame.size()));
@@ -525,24 +537,24 @@ TEST(LedgerObjectTrie, AFormat1TrieOpensAndIsRewritten) {
   std::map<ObjectId, Bytes> model;
   for (const auto& [id, value] : saved) model[id] = be64(value);
   {
-    ObjectTrie trie(dir.path(), key, small_options(), quiet_logger());
+    ObjectTrie trie(dir.path(), key, small_options(), quiet_logger(), files());
     check_matches(trie, model, random);
     EXPECT_EQ(trie.stats().journal_bytes, 0u);
   }
   const auto root = read_file(dir.path() / "root");
   ASSERT_GE(root.size(), 8u);
   EXPECT_EQ(std::string(root.begin(), root.begin() + 8), "MLTR0002");
-  ObjectTrie reopened(dir.path(), key, small_options(), quiet_logger());
+  ObjectTrie reopened(dir.path(), key, small_options(), quiet_logger(), files());
   check_matches(reopened, model, random);
 }
 
 // Macha: test_a_snapshot_is_frozen_through_writes_and_rewrites. A snapshot
 // keeps the records it was taken with, read from several threads, while the
 // trie changes, checkpoints and rewrites its node file under it.
-TEST(LedgerObjectTrie, ASnapshotIsFrozenThroughWritesAndRewrites) {
+TEST_F(LedgerObjectTrie, ASnapshotIsFrozenThroughWritesAndRewrites) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(22);
-  ObjectTrie trie(dir.path(), key_of(18), small_options(), quiet_logger());
+  ObjectTrie trie(dir.path(), key_of(18), small_options(), quiet_logger(), files());
   std::map<ObjectId, Bytes> model;
   std::vector<ObjectId> ids;
   std::vector<ObjectTrie::Change> first;
@@ -608,7 +620,7 @@ TEST(LedgerObjectTrie, ASnapshotIsFrozenThroughWritesAndRewrites) {
 // inside the 30 s bound whatever the size; the figures are logged. Heavy,
 // so disabled: run it with --gtest_also_run_disabled_tests. It measures the
 // real clock on purpose, and drives nothing by it.
-TEST(LedgerObjectTrie, DISABLED_ALargeTrieOpensWithinTheBound) {
+TEST_F(LedgerObjectTrie, DISABLED_ALargeTrieOpensWithinTheBound) {
   using Clock = std::chrono::steady_clock;
   uint64_t records = 200000;
   if (const char* text = std::getenv("DAGDA_LEDGER_MEASURE_RECORDS")) records = std::strtoull(text, nullptr, 10);
@@ -619,7 +631,7 @@ TEST(LedgerObjectTrie, DISABLED_ALargeTrieOpensWithinTheBound) {
   std::vector<ObjectId> sample;
   const auto started = Clock::now();
   {
-    ObjectTrie trie(dir.path(), key_of(13), options, quiet_logger());
+    ObjectTrie trie(dir.path(), key_of(13), options, quiet_logger(), files());
     std::vector<ObjectTrie::Change> batch;
     batch.reserve(10000);
     for (uint64_t i = 0; i < records; ++i) {
@@ -642,7 +654,7 @@ TEST(LedgerObjectTrie, DISABLED_ALargeTrieOpensWithinTheBound) {
   const auto built_ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started).count();
 
   const auto open_started = Clock::now();
-  ObjectTrie trie(dir.path(), key_of(13), options, quiet_logger());
+  ObjectTrie trie(dir.path(), key_of(13), options, quiet_logger(), files());
   const auto open_ms = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - open_started).count();
 
   const auto cold_started = Clock::now();
@@ -653,7 +665,7 @@ TEST(LedgerObjectTrie, DISABLED_ALargeTrieOpensWithinTheBound) {
   const auto warm_us = std::chrono::duration_cast<std::chrono::microseconds>(Clock::now() - warm_started).count();
   const auto stats = trie.stats();
   const auto per = static_cast<long long>(sample.size());
-  dannan::status::ScopedLogger(std::make_shared<dannan::status::ConsoleSink>(), "ledger")
+  dannan::status::ScopedLogger(std::make_shared<dannan::status::ConsoleSink>(wall()), "ledger")
       .info("ledger measure records=" + std::to_string(trie.size()) + " built_ms=" + std::to_string(built_ms) + " open_ms=" + std::to_string(open_ms) +
             " cold_lookup_us=" + std::to_string(cold_us / per) + " warm_lookup_us=" + std::to_string(warm_us / per) +
             " node_file_bytes=" + std::to_string(stats.node_file_bytes) + " live_bytes=" + std::to_string(stats.live_bytes) +
@@ -695,7 +707,7 @@ constexpr char root_file_300[] =
 // The root hash of a fixed set of ids is Macha's, and so is the published
 // root after a checkpoint: magic, generation, the root's offset, size,
 // count and hash, the live bytes, and a SHA-256 over them.
-TEST(LedgerObjectTrie, PublishesMachasRootForAFixedSet) {
+TEST_F(LedgerObjectTrie, PublishesMachasRootForAFixedSet) {
   struct Case {
     int count;
     const char* hash;
@@ -704,7 +716,7 @@ TEST(LedgerObjectTrie, PublishesMachasRootForAFixedSet) {
   };
   for (const auto& [count, hash, root, node_file_bytes] : {Case{3, root_hash_3, root_file_3, 170}, Case{300, root_hash_300, root_file_300, 28746}}) {
     dannan::test::TempDir dir;
-    ObjectTrie trie(dir.path(), test::known_answer_key(), ObjectTrie::Options{}, quiet_logger());
+    ObjectTrie trie(dir.path(), test::known_answer_key(), ObjectTrie::Options{}, quiet_logger(), files());
     auto changes = held_ids(count);
     // Written in reverse, in small batches: the order is no part of it.
     std::reverse(changes.begin(), changes.end());
@@ -723,11 +735,11 @@ TEST(LedgerObjectTrie, PublishesMachasRootForAFixedSet) {
 
 // A trie Macha saved opens here: its root file and node file, written by
 // hand from the known answers.
-TEST(LedgerObjectTrie, OpensATrieMachaSaved) {
+TEST_F(LedgerObjectTrie, OpensATrieMachaSaved) {
   dannan::test::TempDir dir;
   write_file(dir.path() / "root", unhex(root_file_3));
   write_file(dir.path() / "nodes-0.bin", unhex(nodes_file_3));
-  ObjectTrie trie(dir.path(), test::known_answer_key(), ObjectTrie::Options{}, quiet_logger());
+  ObjectTrie trie(dir.path(), test::known_answer_key(), ObjectTrie::Options{}, quiet_logger(), files());
   EXPECT_EQ(trie.size(), 3u);
   EXPECT_EQ(hex(trie.root_hash().bytes), root_hash_3);
   for (const auto& change : held_ids(3)) EXPECT_EQ(trie.get(change.id), change.value);
@@ -736,7 +748,7 @@ TEST(LedgerObjectTrie, OpensATrieMachaSaved) {
   dannan::test::TempDir other;
   write_file(other.path() / "root", unhex(root_file_3));
   write_file(other.path() / "nodes-0.bin", unhex(nodes_file_3));
-  EXPECT_THROW(ObjectTrie(other.path(), key_of(1), ObjectTrie::Options{}, quiet_logger()), std::runtime_error);
+  EXPECT_THROW(ObjectTrie(other.path(), key_of(1), ObjectTrie::Options{}, quiet_logger(), files()), std::runtime_error);
 }
 
 // The journal frame of ledger_sealed_journal_test: id 2 set to the empty
@@ -756,10 +768,10 @@ std::vector<ObjectTrie::Change> journal_changes() {
 
 // A journal Macha wrote replays here: version 2, a count, and per change the
 // id, a flag, and the value as a blob.
-TEST(LedgerObjectTrie, ReplaysAJournalMachaWrote) {
+TEST_F(LedgerObjectTrie, ReplaysAJournalMachaWrote) {
   dannan::test::TempDir dir;
   write_file(dir.path() / "journal.log", unhex(journal_frame));
-  ObjectTrie trie(dir.path(), test::known_answer_key(), ObjectTrie::Options{}, quiet_logger());
+  ObjectTrie trie(dir.path(), test::known_answer_key(), ObjectTrie::Options{}, quiet_logger(), files());
   const auto changes = journal_changes();
   EXPECT_EQ(trie.size(), 2u);
   EXPECT_EQ(trie.get(changes[0].id), changes[0].value);
@@ -769,11 +781,11 @@ TEST(LedgerObjectTrie, ReplaysAJournalMachaWrote) {
 }
 
 // What Dagda journals for those changes is that plaintext, in that frame.
-TEST(LedgerObjectTrie, JournalsMachasBytes) {
+TEST_F(LedgerObjectTrie, JournalsMachasBytes) {
   dannan::test::TempDir dir;
   const auto key = test::known_answer_key();
   {
-    ObjectTrie trie(dir.path(), key, ObjectTrie::Options{}, quiet_logger());
+    ObjectTrie trie(dir.path(), key, ObjectTrie::Options{}, quiet_logger(), files());
     trie.apply(journal_changes());
   }
   const auto written = read_file(dir.path() / "journal.log");
@@ -788,7 +800,7 @@ TEST(LedgerObjectTrie, JournalsMachasBytes) {
 // A write of values near value_max is split by bytes as well as by count: no
 // frame passes the journal's 4 MiB, every frame lands, and the journal reopens
 // to the trie that wrote it.
-TEST(LedgerObjectTrie, AWriteOfLargeValuesSplitsIntoFramesUnderTheLimit) {
+TEST_F(LedgerObjectTrie, AWriteOfLargeValuesSplitsIntoFramesUnderTheLimit) {
   dannan::test::TempDir dir;
   std::mt19937_64 random(23);
   const auto key = key_of(24);
@@ -806,7 +818,7 @@ TEST(LedgerObjectTrie, AWriteOfLargeValuesSplitsIntoFramesUnderTheLimit) {
   }
   Hash256 hash{};
   {
-    ObjectTrie trie(dir.path(), key, options, quiet_logger());
+    ObjectTrie trie(dir.path(), key, options, quiet_logger(), files());
     ASSERT_NO_THROW(trie.apply(batch));
     EXPECT_EQ(trie.size(), model.size());
     EXPECT_EQ(trie.stats().checkpoints, 0u);
@@ -818,7 +830,7 @@ TEST(LedgerObjectTrie, AWriteOfLargeValuesSplitsIntoFramesUnderTheLimit) {
   // Each frame holds at most 4 MiB of changes of about 16 KiB each.
   EXPECT_GE(walk.journal_frames, 4u);
   EXPECT_EQ(walk.records, model.size());
-  ObjectTrie reopened(dir.path(), key, options, quiet_logger());
+  ObjectTrie reopened(dir.path(), key, options, quiet_logger(), files());
   EXPECT_EQ(reopened.root_hash(), hash);
   check_matches(reopened, model, random);
 }

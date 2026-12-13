@@ -11,6 +11,7 @@
 #include <string>
 
 #include "dagda/contract/horizon.h"
+#include "dagda/export.h"
 
 // The three destructive gates (requirement L19), one per row of the gate
 // table: whether a collection pass may proceed, and why not. A gate reads
@@ -25,7 +26,7 @@
 namespace dagda::contract {
 
 // What the pass knows when it reaches the gates.
-struct PassFacts {
+struct DAGDA_EXPORT PassFacts {
   // Tombstone collection is due: no foreground work, the owner's state not
   // dirty.
   bool garbage_due = false;
@@ -43,7 +44,7 @@ struct PassFacts {
   uint64_t known_generation = 0;
 };
 
-struct GateVerdict {
+struct DAGDA_EXPORT GateVerdict {
   bool permitted = false;
   // Empty when permitted: why the gate is shut, for the log.
   std::string reason;
@@ -56,14 +57,14 @@ struct GateVerdict {
 
 // Tombstone collection: due, the inventory not rebuilt this pass, the
 // inventory complete.
-GateVerdict tombstone_gate(const PassFacts&, const InventoryHorizon*);
+DAGDA_EXPORT GateVerdict tombstone_gate(const PassFacts&, const InventoryHorizon*);
 
 // CONTROL release and GC: due, not rebuilt, a release view, the inventory
 // complete, an inventory, at or past the known generation.
-GateVerdict control_gate(const PassFacts&, const InventoryHorizon*);
+DAGDA_EXPORT GateVerdict control_gate(const PassFacts&, const InventoryHorizon*);
 
 // DATA release and sweep: the control gate's conditions; the reason is the
 // first that fails, in the pass's log order.
-GateVerdict data_gate(const PassFacts&, const InventoryHorizon*);
+DAGDA_EXPORT GateVerdict data_gate(const PassFacts&, const InventoryHorizon*);
 
 }  // namespace dagda::contract

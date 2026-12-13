@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/codec.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/space.h"
@@ -24,7 +25,7 @@ namespace dagda::lease {
 
 /// The head of a lease scope's space, as the codec decodes it: the whole table of the scope's
 /// lease records, inline, with no tree.
-struct LeaseHead {
+struct DAGDA_EXPORT LeaseHead {
   /// The space's floor: 1 for every head but genesis, which alone has zero.
   uint32_t floor = 1;
   /// Per author, the highest commit sequence this head has seen.
@@ -41,7 +42,7 @@ struct LeaseHead {
 /// What a join's attempt found: the entry as the join left it, or as it stood when the join
 /// changed nothing. Filled on every attempt; the last is what is left. Hand one to
 /// LeaseSpace::join and read it after the commit ends.
-struct LeaseJoin {
+struct DAGDA_EXPORT LeaseJoin {
   /// The entry under the joined name after the attempt: the merge of the parent's entry with the
   /// proposal. Empty until an attempt has run.
   std::optional<LeaseEntry> entry;
@@ -50,7 +51,7 @@ struct LeaseJoin {
 /// A join that would change nothing: the record already stands at or above the proposal in the
 /// lease order, so nothing is committed. Thrown from the mutation's edit, which ends the
 /// mutation; the caller catches it and reads the record as it stands.
-class JoinChangesNothing final : public std::runtime_error {
+class DAGDA_EXPORT JoinChangesNothing final : public std::runtime_error {
  public:
   /// Constructs it with the message saying which lease already stood.
   using std::runtime_error::runtime_error;
@@ -60,7 +61,7 @@ class JoinChangesNothing final : public std::runtime_error {
 /// (a tombstone, `removed_unix_ms`) stands over the claim it was made after (`removed_unix_ms >=
 /// since_unix_ms`); a claim made after the release, which is a newer epoch, reads again. Pure;
 /// thread-safe; waits on nothing.
-std::optional<Lease> standing_lease(const LeaseEntry& entry);
+DAGDA_EXPORT std::optional<Lease> standing_lease(const LeaseEntry& entry);
 
 /// A lease scope's head space owner (D5, TODO/2026-11-23-head-backed-leases.md): its own owner,
 /// not the register map's, because the lease order (the higher epoch, then the earlier claim,
@@ -74,7 +75,7 @@ std::optional<Lease> standing_lease(const LeaseEntry& entry);
 /// the head carries the whole table, and a delta carries the records that changed.
 ///
 /// Stateless, so thread-safe; every call waits on nothing.
-class LeaseSpace {
+class DAGDA_EXPORT LeaseSpace {
  public:
   /// The space's spec under `name` (the node's lease records are in "lease"): the lease codec, the
   /// lease merge, `policy` for placement (every node by default), no tree, majority commits

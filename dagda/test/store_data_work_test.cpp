@@ -43,7 +43,8 @@ TEST(StoreDataWork, ACreditWaitGivesUpWhenNothingIsMoving) {
 
   // Background concurrency 2: a third loader acquire cannot be admitted
   // while the first two are held.
-  DataResourceArbiter arbiter(capacity, reserve, 2, 200ms);
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(capacity, reserve, 2, 200ms, ports.steady());
   const DataWorkContext context(FrameType::loader, chunk);
   auto first = arbiter.acquire(context, chunk);
   auto second = arbiter.acquire(context, chunk);
@@ -73,7 +74,8 @@ TEST(StoreDataWork, ACreditWaitSurvivesGenuineContention) {
   constexpr uint64_t reserve = 1024 * 1024;
   constexpr uint64_t chunk = 1024 * 1024;
 
-  DataResourceArbiter arbiter(capacity, reserve, 2, 400ms);
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(capacity, reserve, 2, 400ms, ports.steady());
   const DataWorkContext context(FrameType::loader, chunk);
   auto first = arbiter.acquire(context, chunk);
   auto second = arbiter.acquire(context, chunk);
@@ -92,7 +94,7 @@ TEST(StoreDataWork, ACreditWaitSurvivesGenuineContention) {
 // ends the wait, with no real time passing.
 TEST(StoreDataWork, ACreditDeadlineIsOnTheInjectedTime) {
   dannan::test::SteppedTime time;
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, {}, std::nullopt, time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
   const auto held = arbiter.try_acquire(DataWorkContext(FrameType::loader, 1024), 1024);
   ASSERT_TRUE(held.has_value());
   auto waiter = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::loader, 1024, time.now() + 10s), 1024); });
@@ -103,7 +105,7 @@ TEST(StoreDataWork, ACreditDeadlineIsOnTheInjectedTime) {
   EXPECT_FALSE(waiter.get().has_value());
   EXPECT_EQ(arbiter.stats().cancelled_waits, 1u);
   // The constructor refuses a wait that could be unbounded.
-  EXPECT_THROW(DataResourceArbiter(4 * 1024 * 1024, 1024 * 1024, 1, 0ms), std::invalid_argument);
+  EXPECT_THROW(DataResourceArbiter(4 * 1024 * 1024, 1024 * 1024, 1, 0ms, time), std::invalid_argument);
 }
 
 // src/cluster/data_work.hpp at Macha 9a08846, acquire: a wait with no caller
@@ -112,7 +114,7 @@ TEST(StoreDataWork, ACreditDeadlineIsOnTheInjectedTime) {
 // is a foreground lease's, which admits nothing to the waiting loader.
 TEST(StoreDataWork, AWaitWithNoDeadlineIsReArmedByAnyRelease) {
   dannan::test::SteppedTime time;
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 120s, {}, std::nullopt, time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 120s, time);
   auto held = arbiter.try_acquire(DataWorkContext(FrameType::loader, 1024), 1024);
   ASSERT_TRUE(held.has_value());
   auto waiter = std::async(std::launch::async, [&] { return admit_data(&arbiter, nullptr, FrameType::loader, 1024, no_caller_deadline); });
@@ -142,7 +144,7 @@ TEST(StoreDataWork, AWaitWithNoDeadlineIsReArmedByAnyRelease) {
 TEST(StoreDataWork, AWaitWithNoDeadlineFailsAfterAWholeWindowWithNoRelease) {
   dannan::test::SteppedTime time;
   const auto sink = std::make_shared<test::RecordingSink>();
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 120s, {}, dannan::status::ScopedLogger(sink, "credit"), time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 120s, time, {}, dannan::status::ScopedLogger(sink, "credit"));
   auto held = arbiter.try_acquire(DataWorkContext(FrameType::loader, 1024), 1024);
   ASSERT_TRUE(held.has_value());
   auto waiter = std::async(std::launch::async, [&] { return admit_data(&arbiter, nullptr, FrameType::loader, 1024, no_caller_deadline); });
@@ -166,7 +168,7 @@ TEST(StoreDataWork, AWaitWithNoDeadlineFailsAfterAWholeWindowWithNoRelease) {
 TEST(StoreDataWork, ACallersOwnDeadlineIsNotReArmedByARelease) {
   dannan::test::SteppedTime time;
   const auto sink = std::make_shared<test::RecordingSink>();
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, {}, dannan::status::ScopedLogger(sink, "credit"), time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time, {}, dannan::status::ScopedLogger(sink, "credit"));
   const auto held = arbiter.try_acquire(DataWorkContext(FrameType::loader, 1024), 1024);
   ASSERT_TRUE(held.has_value());
   auto waiter = std::async(std::launch::async, [&] { return admit_data(&arbiter, nullptr, FrameType::loader, 1024, 10s); });
@@ -194,7 +196,7 @@ TEST(StoreDataWork, AHundredYearWindowDoesNotOverflow) {
   ASSERT_EQ(century.count(), 3153600000000);
   dannan::test::SteppedTime time;
   const auto sink = std::make_shared<test::RecordingSink>();
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, century, {}, dannan::status::ScopedLogger(sink, "credit"), time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, century, time, {}, dannan::status::ScopedLogger(sink, "credit"));
   const auto held = arbiter.try_acquire(DataWorkContext(FrameType::loader, 1024), 1024);
   ASSERT_TRUE(held.has_value());
   auto waiter = std::async(std::launch::async, [&] { return admit_data(&arbiter, nullptr, FrameType::loader, 1024, no_caller_deadline); });
@@ -216,7 +218,7 @@ TEST(StoreDataWork, AHundredYearWindowDoesNotOverflow) {
 // for its slot as long as the window: never without a bound.
 TEST(StoreDataWork, ASlotWaitWithNoDeadlineEndsAtTheWindow) {
   dannan::test::SteppedTime time;
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 0, 120s, {}, std::nullopt, time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 0, 120s, time);
   IoReserve io(IoReserveOptions{1, 0}, time);
   const auto slot = io.try_data(DataWorkContext(FrameType::loader, 1024));
   ASSERT_TRUE(slot.has_value());
@@ -233,7 +235,8 @@ TEST(StoreDataWork, ASlotWaitWithNoDeadlineEndsAtTheWindow) {
 // control work is admitted at once, up to the reserve, and DATA can never
 // take the reserved slots.
 TEST(StoreDataWork, ControlWorkIsAdmittedWhileDataSaturatesTheDevice) {
-  IoReserve io(IoReserveOptions{4, 2});
+  test::TestPorts ports;
+  IoReserve io(IoReserveOptions{4, 2}, ports.steady());
   ASSERT_EQ(io.data_share(), 2u);
   const DataWorkContext loader(FrameType::loader, 1024 * 1024);
   auto first = io.try_data(loader);
@@ -261,7 +264,8 @@ TEST(StoreDataWork, ControlWorkIsAdmittedWhileDataSaturatesTheDevice) {
 // Without the reserve, the same saturating loader holds a commit back until
 // a DATA slot frees: what the reserve prevents.
 TEST(StoreDataWork, WithoutTheReserveControlQueuesBehindData) {
-  IoReserve io(IoReserveOptions{4, 0});
+  test::TestPorts ports;
+  IoReserve io(IoReserveOptions{4, 0}, ports.steady());
   const DataWorkContext loader(FrameType::loader, 1024 * 1024);
   std::vector<IoReserve::Slot> held;
   for (int i = 0; i < 4; ++i) held.push_back(std::move(*io.try_data(loader)));
@@ -273,7 +277,8 @@ TEST(StoreDataWork, WithoutTheReserveControlQueuesBehindData) {
 // A control request waiting closes DATA admission until it is served: the
 // slot DATA frees goes to control, never to the DATA waiter beside it.
 TEST(StoreDataWork, AWaitingControlRequestIsServedBeforeData) {
-  IoReserve io(IoReserveOptions{3, 1});
+  test::TestPorts ports;
+  IoReserve io(IoReserveOptions{3, 1}, ports.steady());
   const DataWorkContext loader(FrameType::loader, 1024);
   auto data_a = io.try_data(loader);
   auto data_b = io.try_data(loader);
@@ -292,14 +297,15 @@ TEST(StoreDataWork, AWaitingControlRequestIsServedBeforeData) {
   EXPECT_TRUE(granted.has_value());
   EXPECT_FALSE(data_waiter.get().has_value());
   // A reserve that leaves DATA nothing is refused.
-  EXPECT_THROW(IoReserve(IoReserveOptions{2, 2}), std::invalid_argument);
-  EXPECT_THROW(IoReserve(IoReserveOptions{0, 0}), std::invalid_argument);
+  EXPECT_THROW(IoReserve(IoReserveOptions{2, 2}, ports.steady()), std::invalid_argument);
+  EXPECT_THROW(IoReserve(IoReserveOptions{0, 0}, ports.steady()), std::invalid_argument);
 }
 
 // Stopping wakes every waiter, and nothing is admitted after.
 TEST(StoreDataWork, StoppingRefusesEveryWaiter) {
-  IoReserve io(IoReserveOptions{1, 0});
-  DataResourceArbiter arbiter(2 * 1024 * 1024, 1024 * 1024, 1, 30s);
+  test::TestPorts ports;
+  IoReserve io(IoReserveOptions{1, 0}, ports.steady());
+  DataResourceArbiter arbiter(2 * 1024 * 1024, 1024 * 1024, 1, 30s, ports.steady());
   const DataWorkContext loader(FrameType::loader, 1024);
   auto slot = io.try_data(loader);
   auto lease = arbiter.try_acquire(loader, 1024);
@@ -331,7 +337,8 @@ TEST(StoreDataWork, TheContextIsTheDataSpecialisation) {
 // admit four loader leases; the effort ceiling admits two at a time, counts
 // speculative work with them and never counts foreground work.
 TEST(StoreDataWork, TheBackgroundCeilingCountsLoaderAndSpeculativeNotForeground) {
-  DataResourceArbiter arbiter(64, 8, 2, 1h);
+  test::TestPorts ports;
+  DataResourceArbiter arbiter(64, 8, 2, 1h, ports.steady());
   const DataWorkContext loader(FrameType::loader, 1);
   auto first = arbiter.try_acquire(loader, 1);
   auto second = arbiter.try_acquire(loader, 1);
@@ -360,7 +367,7 @@ TEST(StoreDataWork, TheBackgroundCeilingCountsLoaderAndSpeculativeNotForeground)
 // waited out.
 TEST(StoreDataWork, TheForegroundReserveHoldsAndALoaderIsServedBeforeSpeculation) {
   dannan::test::SteppedTime time;
-  DataResourceArbiter arbiter(4, 1, 0, 1h, {}, std::nullopt, time);
+  DataResourceArbiter arbiter(4, 1, 0, 1h, time);
   EXPECT_FALSE(arbiter.acquire(DataWorkContext(FrameType::loader), 4).has_value());
   EXPECT_FALSE(arbiter.acquire(DataWorkContext(FrameType::foreground), 5).has_value());
   const DataWorkContext loader(FrameType::loader, 1);

@@ -15,6 +15,7 @@
 #include <span>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/tree.h"
 
@@ -25,7 +26,7 @@ namespace dagda::heads {
 using State = std::shared_ptr<const void>;
 
 /// What Dagda reads of a state.
-struct HeadFields {
+struct DAGDA_EXPORT HeadFields {
   /// The idempotency clock. Empty says nothing about what the head holds.
   HeadClock clock;
   /// The commit's parents beyond its primary.
@@ -47,7 +48,7 @@ struct HeadFields {
 /// waits on the tree store it is given. A decode that cannot be completed throws;
 /// the replica treats a throw as a record it cannot use, except
 /// contract::MaintenanceStopping, which it passes through.
-class Codec {
+class DAGDA_EXPORT Codec {
  public:
   virtual ~Codec() = default;
 
@@ -80,7 +81,7 @@ class Codec {
 /// Counts of the work the replica's paths do, for the cost baselines (the plan's
 /// section 2.6): counts, never time. Handed in, not a global. Nodes and parent
 /// copies are the owner's to count; the replica counts the rest. Atomic; any thread.
-struct CostCounters {
+struct DAGDA_EXPORT CostCounters {
   std::atomic_uint64_t tree_nodes_read{0};         ///< Tree nodes read, by the owner's count.
   std::atomic_uint64_t tree_nodes_written{0};      ///< Tree nodes written, by the owner's count.
   std::atomic_uint64_t record_bytes_encoded{0};    ///< Record bytes encoded.

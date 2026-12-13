@@ -40,8 +40,10 @@
 #include "dagda/heads/sealed_file.h"
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
@@ -309,13 +311,13 @@ constexpr Magic heads_magic{'D', 'H', 'T', 'M', 'A', 'C', 'C', '1'};
 constexpr Magic author_magic{'D', 'H', 'T', 'M', 'A', 'U', 'T', '1'};
 constexpr Magic set_aside_magic{'D', 'H', 'T', 'M', 'S', 'A', 'S', '1'};
 
-std::shared_ptr<const domain::StorageKey> fixture_key() {
+std::shared_ptr<const domain::StorageKey> fixture_key(dannan::storage::FileSystem& files) {
   dannan::test::TempDir dir;
   {
     std::ofstream key(dir.path() / "cluster.key", std::ios::binary);
     key << "macha-fixture-cluster-key\n";
   }
-  return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(dannan::identity::load_cluster_key(dir.path() / "cluster.key")));
+  return test::shared_storage_key_v1(files, dir.path() / "cluster.key");
 }
 
 const std::filesystem::path checked_in = std::filesystem::path(DAGDA_SOURCE_DIR) / "dagda/test/data/replica-0.93.4";
@@ -389,7 +391,8 @@ void expect_wire_forms_are_real(const std::filesystem::path& state_name, const B
 }
 
 TEST(HeadsWireCheckedIn, TheFormsAreWhatRealNodesWrote) {
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   for (const auto* state : {"state-scratch", "branch", "delete"}) {
     const auto files = read_checked_in(state);
     expect_wire_forms_are_real(state, files.at("heads.meta"), files.at("checkpoint.meta"), files.at("history.log"), *key);
@@ -405,7 +408,8 @@ class HeadsWireFixture : public testing::Test {
 
 // Every state, a two-head heads.meta among them: a survey's reply is exactly that file's plaintext.
 TEST_F(HeadsWireFixture, TheFormsAreWhatRealNodesWroteInEveryState) {
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   for (const auto* state : {"state-scratch-0.93.4", "state-scratch-0.93.4-branch", "state-scratch-0.93.4-delete", "state-scratch-0.93.4-markers",
                             "state-scratch-0.93.4-truncated", "state-scratch-0.93.4-seed", "state-scratch-0.93.4-twoheads"}) {
     for (const auto* node : {"a", "b"}) {
@@ -507,7 +511,8 @@ struct CapturedRequests {
 // over Dannan is the frame's plaintext and a real certificate, byte for byte. `-truncated`'s two
 // nodes hold differing histories; each frame the receiver asked for or was pushed is that frame.
 TEST_F(HeadsWireFixture, RealHistoryCrossesTheWireAsItIs) {
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   for (const auto* state : {"state-scratch-0.93.4-truncated", "state-scratch-0.93.4"}) {
     for (const auto* node : {"a", "b"}) {
       const auto directory = macha_fixtures() / state / node / "metadata";
@@ -601,7 +606,8 @@ TEST_F(HeadsWireFixture, RealHistoryCrossesTheWireAsItIs) {
 // The survey, on the wire, for a two-head state: the reply is the file's plaintext, and each head is
 // asked for by hash. The heads stay two, as this space's owner gave no merge.
 TEST_F(HeadsWireFixture, ASurveyOfTwoRealHeadsImportsBoth) {
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   const auto directory = macha_fixtures() / "state-scratch-0.93.4-twoheads/a/metadata";
   if (!std::filesystem::exists(directory / "heads.meta")) GTEST_SKIP() << "no -twoheads fixture";
   const auto set_plain = open_file(*key, heads_magic, heads_magic, read_file(directory / "heads.meta"));
@@ -682,7 +688,8 @@ class ReplayedMerge final : public heads::Merge {
 // commit: its generation, its previous as the lower hash, so its hash, and one merge parent, the
 // higher. The merge itself is the owner's; nothing here parses it past the fields it must name.
 TEST_F(HeadsWireFixture, TheFoldMintsMachasOwnMergeFromItsTwoHeads) {
-  const auto key = fixture_key();
+  test::TestPorts ports;
+  const auto key = fixture_key(ports.files());
   size_t proved = 0;
   for (const auto* state : {"state-scratch-0.93.4-branch", "state-scratch-0.93.4-markers"}) {
     for (const auto* node : {"a", "b"}) {

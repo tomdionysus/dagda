@@ -29,6 +29,7 @@
 #include "dagda/ledger/object_trie.h"
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 #include "dannan/net/codec.h"
@@ -41,6 +42,15 @@ using test::clustered_id;
 using test::id_of;
 using test::trie_of;
 using test::value_of;
+
+// Each test's root: the file system its tries are written through.
+class LedgerTrieDiff : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+
+ private:
+  test::TestPorts _ports;
+};
 
 std::vector<TrieDifference> diff_of(ObjectTrie& left, ObjectTrie& right, TrieDiffCost* cost = nullptr) {
   SnapshotSource a(left.snapshot());
@@ -74,7 +84,7 @@ std::vector<TrieDifference> model_diff(const std::map<ObjectId, Bytes>& left, co
 // what differs, both ways round, over pairs of every size around a leaf:
 // empty, a few, one either side of a leaf's limit, thousands, one side
 // crowded below a prefix the other barely holds.
-TEST(LedgerTrieDiff, FindsExactlyWhatDiffers) {
+TEST_F(LedgerTrieDiff, FindsExactlyWhatDiffers) {
   std::mt19937_64 random(22);
   const size_t sizes[] = {0, 1, 40, ObjectTrie::leaf_max, ObjectTrie::leaf_max + 1, 700, 2500};
   for (const auto base_size : sizes)
@@ -110,8 +120,8 @@ TEST(LedgerTrieDiff, FindsExactlyWhatDiffers) {
       }
       dannan::test::TempDir one;
       dannan::test::TempDir two;
-      auto l = trie_of(one.path(), left, random);
-      auto r = trie_of(two.path(), right, random);
+      auto l = trie_of(files(), one.path(), left, random);
+      auto r = trie_of(files(), two.path(), right, random);
       const auto expected = model_diff(left, right);
       EXPECT_TRUE(diff_of(*l, *r) == expected);
       auto swapped = expected;
@@ -123,14 +133,14 @@ TEST(LedgerTrieDiff, FindsExactlyWhatDiffers) {
 // Macha: test_a_diff_costs_what_differs_not_the_size. Equal tries cost
 // nothing, and one record changed among thousands is found in a round per
 // level, reading a leaf a side.
-TEST(LedgerTrieDiff, CostsWhatDiffersNotTheSize) {
+TEST_F(LedgerTrieDiff, CostsWhatDiffersNotTheSize) {
   std::mt19937_64 random(23);
   std::map<ObjectId, Bytes> records;
   while (records.size() < 20000) records.emplace(id_of(random), value_of(random));
   dannan::test::TempDir one;
   dannan::test::TempDir two;
-  auto left = trie_of(one.path(), records, random);
-  auto right = trie_of(two.path(), records, random);
+  auto left = trie_of(files(), one.path(), records, random);
+  auto right = trie_of(files(), two.path(), records, random);
   TrieDiffCost cost;
   EXPECT_TRUE(diff_of(*left, *right, &cost).empty());
   EXPECT_EQ(cost.rounds, 0u);
@@ -203,7 +213,7 @@ class FanOutSource final : public TrieSource {
 // A record a peer answers must lie under the prefix it was asked about. One that
 // does is a difference; one that does not ends the diff, and nothing it said
 // counts as held: else a peer could claim any id this node lacks.
-TEST(LedgerTrieDiff, ARecordOutsideThePrefixAskedEndsTheDiff) {
+TEST_F(LedgerTrieDiff, ARecordOutsideThePrefixAskedEndsTheDiff) {
   std::vector<TrieDifference> seen;
   const auto visit = [&](const TrieDifference& d) { seen.push_back(d); };
   ObjectId under{};
@@ -231,7 +241,7 @@ TEST(LedgerTrieDiff, ARecordOutsideThePrefixAskedEndsTheDiff) {
 
 // A peer that fans the descent out in every slot is stopped at the diff's budget
 // of prefixes, before it is asked past it, and the failure says why.
-TEST(LedgerTrieDiff, AFanOutStopsAtTheBudget) {
+TEST_F(LedgerTrieDiff, AFanOutStopsAtTheBudget) {
   EmptySource here;
   FanOutSource peer;
   TrieDiffOptions options;
@@ -255,7 +265,7 @@ TEST(LedgerTrieDiff, AFanOutStopsAtTheBudget) {
 
 // A peer that counts more than a leaf below a whole id would take the descent
 // past the id's last byte: the diff ends there.
-TEST(LedgerTrieDiff, ADescentPastAWholeIdEndsTheDiff) {
+TEST_F(LedgerTrieDiff, ADescentPastAWholeIdEndsTheDiff) {
   class DeepSource final : public TrieSource {
    public:
     ObjectTrie::Summary root() override { return {ObjectTrie::leaf_max + 1, OneRecordSource::hash_of(1)}; }
@@ -276,7 +286,7 @@ TEST(LedgerTrieDiff, ADescentPastAWholeIdEndsTheDiff) {
 // Macha: test_records_not_held_are_what_no_held_trie_holds. What a wanted
 // trie holds that no held trie does, in order, for any number of held
 // tries, none included.
-TEST(LedgerTrieDiff, RecordsNotHeldAreWhatNoHeldTrieHolds) {
+TEST_F(LedgerTrieDiff, RecordsNotHeldAreWhatNoHeldTrieHolds) {
   std::mt19937_64 random(24);
   for (const size_t wanted_size : {size_t{0}, size_t{5}, size_t{3000}})
     for (const size_t held_count : {size_t{0}, size_t{1}, size_t{3}}) {
@@ -293,12 +303,12 @@ TEST(LedgerTrieDiff, RecordsNotHeldAreWhatNoHeldTrieHolds) {
         if (std::none_of(held.begin(), held.end(), [&](const auto& set) { return set.contains(record.first); })) expected.push_back(record);
 
       dannan::test::TempDir wanted_dir;
-      auto wanted_trie = trie_of(wanted_dir.path(), wanted, random);
+      auto wanted_trie = trie_of(files(), wanted_dir.path(), wanted, random);
       std::vector<dannan::test::TempDir> dirs(held_count);
       std::vector<std::unique_ptr<ObjectTrie>> tries;
       std::vector<ObjectTrie::Snapshot> snapshots;
       for (size_t i = 0; i < held_count; ++i) {
-        tries.push_back(trie_of(dirs[i].path(), held[i], random));
+        tries.push_back(trie_of(files(), dirs[i].path(), held[i], random));
         snapshots.push_back(tries.back()->snapshot());
       }
       std::vector<ObjectTrie::Record> found;
@@ -317,7 +327,7 @@ ObjectId numbered_id(uint32_t n) {
 // Macha (test_availability.cpp): test_trie_questions_and_answers_survive_the_wire.
 // A question and every kind of answer survive the wire, and a malformed
 // one is refused.
-TEST(LedgerTrieDiff, QuestionsAndAnswersSurviveTheWire) {
+TEST_F(LedgerTrieDiff, QuestionsAndAnswersSurviveTheWire) {
   TrieQuestion question;
   question.kind = TrieQuestionKind::children;
   question.at.bytes.fill(7);
@@ -375,7 +385,7 @@ TEST(LedgerTrieDiff, QuestionsAndAnswersSurviveTheWire) {
 // count of answers, each a u16 count of non-empty slots then (slot, u64
 // count, hash) each; records as a u32 count of answers, each a u32 count
 // then (id, u32 length, value) each.
-TEST(LedgerTrieDiff, WireFormsAreMachas) {
+TEST_F(LedgerTrieDiff, WireFormsAreMachas) {
   using dannan::encoding::hex;
   TrieQuestion question;
   question.kind = TrieQuestionKind::records;

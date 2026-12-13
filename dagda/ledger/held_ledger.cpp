@@ -24,8 +24,8 @@ const Bytes held_value{0, 0, 0, 0, 0, 0, 0, 1};
 }  // namespace
 
 HeldLedger::HeldLedger(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, ObjectTrie::Options options,
-                       dannan::status::ScopedLogger logger)
-    : _dir(std::move(dir)), _trie(std::make_unique<ObjectTrie>(_dir, std::move(key), options, std::move(logger))) {
+                       dannan::status::ScopedLogger logger, dannan::storage::FileSystem& files)
+    : _dir(std::move(dir)), _files(files), _trie(std::make_unique<ObjectTrie>(_dir, std::move(key), options, std::move(logger), _files)) {
   _seeded.store(std::filesystem::exists(_dir / "seeded"), std::memory_order_release);
   if (std::ifstream in(_dir / "verify-next"); in) {
     unsigned next = 0;
@@ -35,7 +35,7 @@ HeldLedger::HeldLedger(std::filesystem::path dir, std::shared_ptr<const domain::
 
 void HeldLedger::set_verify_next(uint16_t next) {
   if (next == _verify_next) return;
-  dannan::identity::durable_replace_file(_dir / "verify-next", std::to_string(next) + "\n");
+  dannan::identity::durable_replace_file(_dir / "verify-next", std::to_string(next) + "\n", _files);
   _verify_next = next;
 }
 
@@ -134,7 +134,7 @@ void HeldLedger::seed(const std::function<std::vector<ObjectId>()>& snapshot) {
     // that finds it seeded finds every change a returned write made.
     Lock flushing(_flush_mutex);
     install_queued();
-    dannan::identity::durable_replace_file(_dir / "seeded", "1\n");
+    dannan::identity::durable_replace_file(_dir / "seeded", "1\n", _files);
     _seeded.store(true, std::memory_order_release);
   }
 }

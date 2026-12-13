@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/ledger/object_trie.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/status/log.h"
@@ -39,13 +40,15 @@ inline constexpr std::array<uint8_t, 8> reference_counts_magic{'M', 'R', 'E', 'F
 // Single owner (the owner's census); views and totals are read from any
 // thread (the node's status timer reads the totals). Every operation but
 // totals() waits on the state device.
-class ReferenceCounts {
+class DAGDA_EXPORT ReferenceCounts {
  public:
   // Opens or creates the counts in `dir`, `cache_bytes` shared by the tries,
   // three quarters to the DATA one. A missing, damaged or dirty state leaves
   // no root, so the next count walks; so does a trie's journal cut short at
   // this open under a clean state, which is removed, durably, before the cut.
-  ReferenceCounts(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, size_t cache_bytes, dannan::status::ScopedLogger logger);
+  // `files` makes the state and the tries durable; its owner keeps it alive.
+  ReferenceCounts(std::filesystem::path dir, std::shared_ptr<const domain::StorageKey> key, size_t cache_bytes, dannan::status::ScopedLogger logger,
+                  dannan::storage::FileSystem& files);
 
   struct Totals {
     uint64_t entries = 0;
@@ -77,6 +80,7 @@ class ReferenceCounts {
 
   const std::filesystem::path _dir;
   const dannan::status::ScopedLogger _logger;
+  dannan::storage::FileSystem& _files;
   ObjectTrie _extents;
   ObjectTrie _nodes;
   std::optional<ObjectId> _root;

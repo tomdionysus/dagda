@@ -13,6 +13,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/membership/node_record.h"
 #include "dannan/placement/placement.h"
@@ -38,7 +39,7 @@ inline constexpr const char* extents_advert = "dagda/extents";
 // a roster record carries every advert through every copy, so the figures that
 // nothing places on travel together). Read with figures_of, never parsed by hand.
 inline constexpr const char* figures_advert = "dagda/figures";
-struct StoreFigures {
+struct DAGDA_EXPORT StoreFigures {
   // The DATA bytes the node holds: with its capacity, whether it has room for one
   // more extent (Macha's NodeInfo::used).
   uint64_t used = 0;
@@ -57,23 +58,24 @@ struct StoreFigures {
 };
 // A version byte, a flags byte (bit 0: has_cache), then the seven figures as
 // big-endian u64s; a reader takes the fields it knows and ignores what follows.
-std::vector<uint8_t> encode_figures(const StoreFigures& figures);
+DAGDA_EXPORT std::vector<uint8_t> encode_figures(const StoreFigures& figures);
 // A node's figures; nothing without the advert or with one it cannot read. Waits on
 // nothing.
-std::optional<StoreFigures> figures_of(const dannan::membership::NodeRecord& node);
+DAGDA_EXPORT std::optional<StoreFigures> figures_of(const dannan::membership::NodeRecord& node);
 // Its used bytes, zero when unknown (as an absent advert read before).
-uint64_t used_of(const dannan::membership::NodeRecord& node);
+DAGDA_EXPORT uint64_t used_of(const dannan::membership::NodeRecord& node);
 
 // The scheme DATA is placed under. Waits on nothing; thread-safe.
-const dannan::placement::Scheme& data_scheme();
+DAGDA_EXPORT const dannan::placement::Scheme& data_scheme();
 
 // A placement candidate: a node, or a backend of a pool named by its disk's
 // identity token, with `capacity` under capacity_advert.
-dannan::membership::NodeRecord placement_candidate(const dannan::identity::NodeId& id, uint64_t capacity, std::string failure_domain = {});
+DAGDA_EXPORT dannan::membership::NodeRecord placement_candidate(const dannan::identity::NodeId& id, uint64_t capacity, std::string failure_domain = {});
 
 // The candidates in DATA order for `key`: the first `count` the preferred
 // owners, the rest deterministic fallbacks. With count 1, as a pool ranks its
 // backends, weighted rendezvous over the key's shard.
-std::vector<dannan::identity::NodeId> data_order(std::span<const uint8_t> key, const std::vector<dannan::membership::NodeRecord>& candidates, size_t count);
+DAGDA_EXPORT std::vector<dannan::identity::NodeId> data_order(std::span<const uint8_t> key, const std::vector<dannan::membership::NodeRecord>& candidates,
+                                                              size_t count);
 
 }  // namespace dagda::store

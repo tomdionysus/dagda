@@ -57,8 +57,8 @@ void DataResourceArbiter::Lease::reset() {
 }
 
 DataResourceArbiter::DataResourceArbiter(uint64_t capacity_bytes, uint64_t foreground_reserve_bytes, uint64_t background_concurrency,
-                                         std::chrono::milliseconds no_progress_deadline, std::function<bool()> foreground_recently_active,
-                                         std::optional<dannan::status::ScopedLogger> logger, const dannan::contract::TimeSource& time)
+                                         std::chrono::milliseconds no_progress_deadline, const dannan::contract::TimeSource& time,
+                                         std::function<bool()> foreground_recently_active, std::optional<dannan::status::ScopedLogger> logger)
     : _capacity_bytes(capacity_bytes),
       _foreground_reserve_bytes(foreground_reserve_bytes),
       _background_concurrency(background_concurrency),

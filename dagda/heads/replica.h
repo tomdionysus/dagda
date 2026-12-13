@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/heads/codec.h"
 #include "dagda/heads/own_files.h"
 #include "dagda/heads/record.h"
@@ -34,7 +35,7 @@
 namespace dagda::heads {
 
 // A record with its decoded state, shared: a reader keeps it past any eviction.
-struct Materialization {
+struct DAGDA_EXPORT Materialization {
   Record record;
   State state;
   HeadFields fields;
@@ -42,7 +43,7 @@ struct Materialization {
   uint64_t resident_bytes = 0;
 };
 
-struct ReplicaDiagnostics {
+struct DAGDA_EXPORT ReplicaDiagnostics {
   uint64_t historical_requests = 0;
   uint64_t historical_reconstructions = 0;
   uint64_t historical_deltas_applied = 0;
@@ -89,7 +90,7 @@ struct ReplicaDiagnostics {
 //
 // Thread-safe. Lock order: the durable mutation mutex or the materialisation
 // mutex, then the replica's mutex. See the mutexes for what is held across what.
-struct ReplicaOptions {
+struct DAGDA_EXPORT ReplicaOptions {
   std::filesystem::path directory;
   // The domain's key, for content, and the node's own, for its standing.
   std::shared_ptr<const domain::StorageKey> content_key;
@@ -107,13 +108,16 @@ struct ReplicaOptions {
   // Makes the node store a delta's replay writes to and reads from, one per apply.
   // None: a delta that needs a tree is refused by the codec.
   std::function<std::unique_ptr<TreeNodeStore>()> tree_store;
-  const dannan::contract::TimeSource* time = &dannan::contract::steady_time_source();
+  // Required: the steady clock behind a replay's budget. Outlives the replica.
+  const dannan::contract::TimeSource* time = nullptr;
   std::optional<dannan::status::ScopedLogger> logger;
   // A long walk's stop: may throw contract::MaintenanceStopping.
   TreePause pause;
   CostCounters* costs = nullptr;
-  // Replaces a whole file durably; dannan::identity::durable_replace_file unless a
-  // test holds one. Called with no reader-visible lock held for a checkpoint.
+  // Required: the file system the replica's files are written and synced through. Outlives it.
+  dannan::storage::FileSystem* files = nullptr;
+  // Replaces a whole file durably; dannan::identity::durable_replace_file through `files`
+  // unless a test holds one. Called with no reader-visible lock held for a checkpoint.
   std::function<void(const std::filesystem::path&, std::string_view)> replace_file;
   // Opens history.log to read at open, once per stream wanted; a plain file unless a
   // test holds a disk that stops answering.
@@ -124,7 +128,7 @@ struct ReplicaOptions {
   const dannan::contract::WallClock* wall = nullptr;  // Dates a restore found; none: undated.
 };
 
-class Replica {
+class DAGDA_EXPORT Replica {
  public:
   static constexpr dannan::sched::ThreadSafety safety = dannan::sched::ThreadSafety::thread_safe;
   // Replaying a tree-backed delta writes nodes and fetches what it reads.
@@ -395,6 +399,7 @@ class Replica {
   const uint64_t _materialized_limit_bytes;
   const std::function<std::unique_ptr<TreeNodeStore>()> _tree_store;
   const dannan::contract::TimeSource& _time;
+  dannan::storage::FileSystem& _files;
   const dannan::status::ScopedLogger _logger;
   const TreePause _pause;
   CostCounters* const _costs;

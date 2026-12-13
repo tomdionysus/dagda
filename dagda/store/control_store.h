@@ -13,6 +13,7 @@
 #include <memory>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dagda/store/local_store.h"
 
 // The CONTROL class's store (requirement S11): one LocalStore of its own,
@@ -22,7 +23,7 @@
 namespace dagda::store {
 
 /// Macha's metadata_store settings (config.hpp:40-46), with its defaults.
-struct ControlStoreOptions {
+struct DAGDA_EXPORT ControlStoreOptions {
   /// Empty means `<state>/metadata-objects`.
   std::filesystem::path path{};
   /// Ceiling for content-addressed control objects (namespace nodes,
@@ -47,7 +48,7 @@ struct ControlStoreOptions {
 };
 
 // Where the control store lives under `state`.
-std::filesystem::path control_store_path(const std::filesystem::path& state, const ControlStoreOptions& options);
+DAGDA_EXPORT std::filesystem::path control_store_path(const std::filesystem::path& state, const ControlStoreOptions& options);
 
 // Opens the control store as Macha's local state does
 // (cluster/local_state.cpp:134-142): authoritative, a durability domain of
@@ -56,9 +57,10 @@ std::filesystem::path control_store_path(const std::filesystem::path& state, con
 // of cache (ledger_cache_share(total, LedgerShare::control_held) for a
 // node's one cache). Throws as LocalStore's constructor does. Waits on the
 // device.
-std::unique_ptr<LocalStore> open_control_store(const std::filesystem::path& state, const ControlStoreOptions& options,
-                                               std::shared_ptr<const domain::StorageKey> key, std::shared_ptr<const domain::StorageKey> ledger_key,
-                                               LocalStore::Services services,
-                                               uint64_t ledger_cache_bytes = ledger_cache_share(default_ledger_cache_bytes, LedgerShare::control_held));
+DAGDA_EXPORT std::unique_ptr<LocalStore> open_control_store(const std::filesystem::path& state, const ControlStoreOptions& options,
+                                                            std::shared_ptr<const domain::StorageKey> key, std::shared_ptr<const domain::StorageKey> ledger_key,
+                                                            LocalStore::Services services,
+                                                            uint64_t ledger_cache_bytes = ledger_cache_share(default_ledger_cache_bytes,
+                                                                                                             LedgerShare::control_held));
 
 }  // namespace dagda::store

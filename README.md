@@ -65,12 +65,13 @@ links them must be built against the same Boost.
 
 `cmake --install` installs the library, its headers, its CMake package, the in-process
 cluster test fixture and `dagda-migrate`. On Debian 13, `tools/build-deb.sh` builds the
-packages `libdagda<version>`, `libdagda-dev` and `dagda-tools`;
+packages `libdagda<major.minor>`, `libdagda-dev` and `dagda-tools`;
 [docs/packaging.md](docs/packaging.md) says what goes where.
 
 ## Use
 
-Link `dagda::dagda`, naming the exact version (each release is its own ABI):
+Link `dagda::dagda`, naming the release you build against (a minor's patches keep its ABI, so any later patch of
+that minor is accepted):
 
 ```cmake
 find_package(dagda 0.8.5 CONFIG REQUIRED)  # Dannan comes with it
@@ -78,18 +79,36 @@ target_link_libraries(my_system PRIVATE dagda::dagda)
 ```
 
 Open a `dagda::Node` on your Dannan node before that node starts, and use its
-`dagda::Context`:
+`dagda::Context`. Your program's root picks the algorithms: it builds Dannan's suite, gives
+it to Dannan's node, and hands Dagda's node the ports its key wrap uses from the same suite:
 
 ```cpp
 #include "dagda/context.h"
 #include "dagda/node.h"
+#include "dannan/crypto/openssl/standard.h"
+
+namespace crypto = dannan::crypto;
+// X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384, ML-DSA-65 identities.
+crypto::openssl::StandardSuite standard;
+const auto& suite = standard.suite();
+dannan::Node dannan_node(io, suite, config);
+const dagda::domain::WrapSuite wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
+
+// Domain v1's storage key: the cluster key file loaded as version 1 (SHA-256, HKDF-SHA256),
+// beside the version 2 key Dannan takes, so data sealed under it still opens.
+crypto::openssl::EvpHash sha256(crypto::algorithm::sha256);
+const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), key_path, sha256,
+                                                   std::make_shared<const crypto::openssl::EvpHkdf>(crypto::algorithm::sha256),
+                                                   dannan::identity::cluster_key_v1);
+auto storage_key = std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));
 
 dagda::NodeOptions options;
 options.state = state_path / "dagda";
-options.key = std::make_shared<const dagda::domain::StorageKey>(dagda::domain::StorageKey::derive_v1(cluster_key));
 options.pool.backends.push_back({data_path, limit_bytes, reserve_bytes});
-dagda::Node node(dannan_node.context(), options);  // registers Dagda's message types
+dagda::Node node(dannan_node.context(), wrap, storage_key, options);  // registers Dagda's message types
 dannan_node.start();
+// node.wrap_keys().fetch(peer, ...) asks a peer for the key its dagda.wrap advert names, checks it against
+// the advert's digest and keeps it; a domain key is wrapped to that key.
 
 auto& store = node.context();
 store.require_version(dagda::context_version);

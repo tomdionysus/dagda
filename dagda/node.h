@@ -29,6 +29,8 @@
 #include "dagda/domain/domain.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
+#include "dagda/domain/wrap_keys.h"
+#include "dagda/export.h"
 #include "dagda/heads/own_files.h"
 #include "dagda/heads/register_reachability.h"
 #include "dagda/heads/register_spaces.h"
@@ -68,7 +70,7 @@ class Context;
 /// reserve, its background concurrency and no-progress window) and its device
 /// I/O reserve. Given in NodeOptions::admission; with none there, the node
 /// admits everything and has neither the DATA credit arbiter nor the reserve.
-struct AdmissionOptions {
+struct DAGDA_EXPORT AdmissionOptions {
   /// DATA bytes the credit arbiter admits in flight at once, every class
   /// together: 128 MiB.
   uint64_t data_inflight_bytes = 128ULL * 1024 * 1024;
@@ -115,7 +117,7 @@ struct AdmissionOptions {
 /// second, 0.25 when busy, a pass then a day's rest. Rebalance and scrub spend
 /// byte credit: the link's rate times the fraction below, shrunk by the rest of
 /// the process's CPU, banked to five seconds of the link or an extent.
-struct MaintenanceOptions {
+struct DAGDA_EXPORT MaintenanceOptions {
   /// Whether the node runs its maintenance thread. Off, only
   /// run_maintenance_once() runs a pass: a test's deterministic passes.
   bool automatic = true;
@@ -171,7 +173,7 @@ struct MaintenanceOptions {
 
 /// What one pass of the local stages did. A `_ran` is false when its gate held
 /// it: activity, credit, the schedule or having nothing left to do.
-struct LocalStages {
+struct DAGDA_EXPORT LocalStages {
   /// Whether rebalance onto the preferred backend ran.
   bool rebalance_ran = false;
   /// What rebalance moved: its objects and bytes, and whether it yielded or completed.
@@ -207,7 +209,7 @@ struct LocalStages {
 };
 
 /// What begins a pass's local stages, for an owner running them one by one.
-struct LocalTurnOptions {
+struct DAGDA_EXPORT LocalTurnOptions {
   /// Macha's stop: a stage it reaches throws contract::MaintenanceStopping.
   std::stop_token stop;
   /// Whether a higher class is present, when the owner's pass has decided. None: the
@@ -222,7 +224,7 @@ struct LocalTurnOptions {
 /// Macha's four events. `topology` is Dannan's membership, the roster's changes less
 /// its adverts, because Macha's own topology event never moved on a peer's storage
 /// figures. Metadata and claims are the owner's to notify, under those names.
-struct MaintenanceEvents {
+struct DAGDA_EXPORT MaintenanceEvents {
   /// Dannan events of the kind "storage".
   uint64_t storage = 0;
   /// Dannan events of the kind "metadata".
@@ -237,7 +239,7 @@ struct MaintenanceEvents {
 
 /// One pass's local stages: what begin_local_stages() decided, and in `stages`
 /// what the stages run on it did. A default one (the node not running) runs nothing.
-struct LocalTurn {
+struct DAGDA_EXPORT LocalTurn {
   /// Due whatever the activity, with full credit: run_maintenance_once()'s turn.
   bool forced = false;
   /// Whether foreground or loader work was present when the turn began; the stages
@@ -264,7 +266,7 @@ inline double ledger_verify_credit(double credit, double seconds, bool busy) noe
 /// What one run_maintenance_once() did: the GC pass's report, or why none
 /// ran ("no reachability provider registered ..."; the provider's error),
 /// and the repair pass.
-struct MaintenanceReport {
+struct DAGDA_EXPORT MaintenanceReport {
   /// What metadata repair did first, a turn per space.
   std::vector<heads::RepairTurn> metadata;
   /// The GC pass's report; none when no pass ran, and gc_skipped says why.
@@ -283,19 +285,16 @@ struct MaintenanceReport {
 /// control store, the cache and the state layout and is the store's and the
 /// server's; the extent size is the store's everywhere; every ledger is under
 /// the node-local key, and the one ledger cache is divided as Macha divides it.
-struct NodeOptions {
+struct DAGDA_EXPORT NodeOptions {
   /// Dagda's state: the layout marker, the ledgers and, by default, the
   /// control store. For Macha the one state directory, Dannan's too (Macha's
   /// operator ruling, 2026-11-13: one state directory, Macha's state_path).
   /// Required: empty, the node is refused.
   std::filesystem::path state;
-  /// The domain this node's store holds and its key; until the catalogue
-  /// (step 4) a node holds one domain, v1 (Macha's), whose key is
-  /// StorageKey::derive_v1 of the cluster key. A member's key is required, and
-  /// a node of any role but member is refused until the catalogue.
+  /// The domain this node's store holds; until the catalogue (step 4) a node
+  /// holds one domain, v1 (Macha's), whose key the node's constructor takes. A
+  /// node of any role but member is refused until the catalogue.
   domain::Domain domain = domain::domain_v1_descriptor();
-  /// The domain's storage key, shared with the parts that seal under it. Required.
-  std::shared_ptr<const domain::StorageKey> key;
   /// The domain's wait (the maintainer, 2026-11-04 night: settable per domain): an
   /// unreferenced, unclaimed object goes only once this node has seen it so
   /// for this long on its own clock, and a retirement is collectable this
@@ -334,8 +333,14 @@ struct NodeOptions {
   /// How often the node's figures are published to Dannan's Status surface.
   std::chrono::milliseconds status_interval{10000};
   /// The clock dates on disk are written by; the steady clock is the node's,
-  /// from context.time().source(). It outlives the node.
-  const dannan::contract::WallClock* wall = &dannan::contract::system_wall_clock();
+  /// from context.time().source(). Required: it outlives the node.
+  const dannan::contract::WallClock* wall = nullptr;
+  /// The file system every durable write and directory sync of the node goes through. Required:
+  /// it outlives the node.
+  dannan::storage::FileSystem* files = nullptr;
+  /// The store's pack and object files are read and written through it: a store::PosixLocalStoreFiles
+  /// the composition root makes, in a running node. Required: it outlives the node.
+  store::LocalStoreFiles* store_files = nullptr;
   /// How a file is asked for its inode and birth time, by which a node opened on a state put back
   /// from a backup knows it. Nothing: it cannot tell.
   heads::FileIdentityReader file_identity = heads::host_file_identity;
@@ -380,7 +385,7 @@ struct NodeOptions {
 /// What a node takes while running: Macha's live reload (LocalState::reconfigure),
 /// its DATA backends and its cache. Everything else in NodeOptions takes a restart,
 /// as Macha's replicas and intervals do. Given to Node::reconfigure().
-struct NodeReload {
+struct DAGDA_EXPORT NodeReload {
   /// The DATA backends wanted now, in place of NodeOptions::pool's.
   std::vector<store::StorageBackendOptions> backends;
   /// The cache wanted now, in place of NodeOptions::cache; its sealing is the domain's.
@@ -390,7 +395,7 @@ struct NodeReload {
 /// Why a node did not open. Nothing it opened is left open, and nothing on a
 /// disk is changed by a refusal before the state layout is accepted. what() is
 /// the reason, in words an operator reads.
-class NodeRefused final : public std::runtime_error {
+class DAGDA_EXPORT NodeRefused final : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -428,7 +433,7 @@ class NodeRefused final : public std::runtime_error {
 /// Construction and stop() wait on the devices and must not run on one of the
 /// io context's threads; everything else is thread-safe unless it says so. The
 /// Dannan context outlives the node.
-class Node {
+class DAGDA_EXPORT Node {
  public:
   /// The storage server's front, NodeOptions::front.
   using Front = decltype(NodeOptions::front);
@@ -439,7 +444,13 @@ class Node {
   /// readiness planes (data_storage, control_storage, cache, retention, and
   /// metadata unless NodeOptions::heads is off). A refusal is also logged and
   /// marked failed on readiness, and the node is stopped before it is thrown.
-  Node(dannan::Context& context, NodeOptions options);
+  ///
+  /// `crypto` is the ports the node's key wrap uses (domain::WrapSuite), chosen by the owner's
+  /// root, the same adapters it gives Dannan; each outlives the node. `key` is the domain's
+  /// storage key, shared with the parts that seal under it; the root makes it from the cluster
+  /// key file loaded as version 1 (domain::storage_key_label_v1). Required: null, the node is
+  /// refused.
+  Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options);
 
   /// In two parts, for an owner whose node must answer peers and Status while the
   /// store recovers, as Macha's does (service.cpp:582-586): this constructor checks
@@ -451,7 +462,7 @@ class Node {
   /// refused, the node is stopped. open_store() twice throws std::logic_error.
   struct OpenLater {};
   /// Prepares the node and opens nothing, as OpenLater says.
-  Node(dannan::Context& context, NodeOptions options, OpenLater);
+  Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options, OpenLater);
   /// Opens the store, as OpenLater says. Waits on the devices; not on an io thread.
   /// A stop() from another thread meanwhile ends it refused at its next startup stage.
   void open_store();
@@ -505,8 +516,10 @@ class Node {
   /// store notes and what the owner notes through Context::activity() (an API request is
   /// a viewer present), never Dannan's inbound traffic. Valid while running().
   dannan::status::ActivityClocks& activity() noexcept { return *_activity; }
-  /// The node's wrap key, derived from its custody. Valid while running().
+  /// The node's wrap key, derived from its custody through the root's KEM. Valid while running().
   const domain::WrapKey& wrap_key() const noexcept { return *_wrap; }
+  /// Peers' wrap keys, fetched from each node and checked against its advert. Valid while running().
+  domain::WrapKeys& wrap_keys() noexcept { return *_wrap_keys; }
   /// The lease keeper, over Dannan's roster. Valid while running().
   lease::LeaseKeeper& lease_keeper() noexcept { return *_keeper; }
   /// Where leases are recorded. In the node's head spaces, so every node holding a scope
@@ -768,6 +781,7 @@ class Node {
   void persist_scrub_due() DANNAN_REQUIRES(_maintenance_mutex);
 
   dannan::Context& _context;
+  const domain::WrapSuite _crypto;
   // The DATA pool is opening: a refusal now is Macha's data storage recovery failing.
   bool _opening_data = false;
   // A plane has told its failure as it failed: the refusal does not tell it again.
@@ -778,6 +792,7 @@ class Node {
   std::mutex _open_mutex;
   std::atomic<std::thread::id> _opener{};
   std::atomic<bool> _stop_requested{false};
+  const std::shared_ptr<const domain::StorageKey> _key;
   NodeOptions _options;
   const dannan::status::ScopedLogger _logger;
   dannan::supervise::StartupProgress _progress;
@@ -798,6 +813,8 @@ class Node {
   std::set<std::filesystem::path> _wanted_roots DANNAN_GUARDED_BY(_root_locks_mutex);
   std::shared_ptr<const domain::StorageKey> _node_local;
   std::optional<domain::WrapKey> _wrap;
+  // Serves the wrap key and fetches peers'; gone before the key it serves.
+  std::unique_ptr<domain::WrapKeys> _wrap_keys;
   // Whether the state directory itself is a copy put back, with heads or without them.
   std::unique_ptr<heads::OwnFiles> _own_files;
   std::unique_ptr<store::StoragePool> _data;

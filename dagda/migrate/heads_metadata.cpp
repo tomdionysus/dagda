@@ -431,7 +431,7 @@ void HeadsPass::rewrite_frames(const FramesPlan& plan) {
     walk_frames(temporary, _domain_key, {to_aad}, [&](const FrameSpan& span, const Bytes*) { after.push_back({span.kind, span.offset, span.length}); });
     if (before != after) throw std::runtime_error(plan.path.string() + " would not read under the new layout as it read under the old: left as it was");
     std::filesystem::rename(temporary, plan.path);
-    dannan::identity::durable_sync_directory(plan.path.parent_path());
+    dannan::identity::durable_sync_directory(plan.path.parent_path(), *_options.files);
   } catch (...) {
     std::error_code ignored;
     std::filesystem::remove(temporary, ignored);
@@ -448,14 +448,14 @@ void HeadsPass::move_checkpoint() {
   const auto bytes = sealed_bytes(magic, parts);
   // Opened once more under the new form before it replaces the old.
   (void)heads::open_file(*_to->content, magic, to_aad, bytes);
-  dannan::identity::durable_replace_file(_checkpoint.path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  dannan::identity::durable_replace_file(_checkpoint.path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), *_options.files);
   _report.bytes_written += bytes.size();
 }
 
 void HeadsPass::reseal(const SealedPlan& plan) {
   const auto plaintext = heads::open_file(*_from->standing, plan.magic, _from->aad(plan.magic), read_file(plan.path));
   const auto bytes = heads::seal_file(*_to->standing, plan.magic, _to->aad(plan.magic), plaintext);
-  dannan::identity::durable_replace_file(plan.path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  dannan::identity::durable_replace_file(plan.path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), *_options.files);
   _report.bytes_written += bytes.size();
 }
 
@@ -468,7 +468,7 @@ void HeadsPass::move_set_aside() {
   } else {
     bytes = heads::seal_file(*_v19.standing, magic, _v19.aad(magic), read_file(path));
   }
-  dannan::identity::durable_replace_file(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  dannan::identity::durable_replace_file(path, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), *_options.files);
   _report.bytes_written += bytes.size();
 }
 
@@ -480,24 +480,24 @@ void HeadsPass::move_seed() {
   parts.tag = _deriver.derive(parts.tag, from_aad, to_aad, parts.ciphertext.size());
   const auto bytes = sealed_bytes(magic, parts);
   (void)heads::open_file(*_to->content, magic, to_aad, bytes);
-  dannan::identity::durable_replace_file(_to_seed, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+  dannan::identity::durable_replace_file(_to_seed, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), *_options.files);
   _report.bytes_written += bytes.size();
 }
 
 void HeadsPass::move_directory() {
   const auto parent = _to_dir.parent_path();
   std::filesystem::create_directories(parent);
-  dannan::identity::durable_sync_directory(parent.parent_path());
+  dannan::identity::durable_sync_directory(parent.parent_path(), *_options.files);
   std::filesystem::rename(_from_dir, _to_dir);
-  dannan::identity::durable_sync_directory(parent);
-  dannan::identity::durable_sync_directory(_from_dir.parent_path());
+  dannan::identity::durable_sync_directory(parent, *_options.files);
+  dannan::identity::durable_sync_directory(_from_dir.parent_path(), *_options.files);
   if (_options.reverse) {
     // Going back leaves no empty heads/ for Macha to find.
     std::error_code ec;
     const auto heads_root = _from_dir.parent_path();
     if (std::filesystem::is_directory(heads_root, ec) && std::filesystem::is_empty(heads_root, ec)) {
       std::filesystem::remove(heads_root, ec);
-      if (!ec) dannan::identity::durable_sync_directory(heads_root.parent_path());
+      if (!ec) dannan::identity::durable_sync_directory(heads_root.parent_path(), *_options.files);
     }
   }
 }
@@ -516,7 +516,7 @@ void HeadsPass::run() {
     step(_options, _report);
     if (write) {
       std::filesystem::remove(_from_seed);
-      dannan::identity::durable_sync_directory(_from_seed.parent_path());
+      dannan::identity::durable_sync_directory(_from_seed.parent_path(), *_options.files);
     }
     step(_options, _report);
   } else if (_seed_from == Form::neither) {

@@ -92,10 +92,11 @@ struct GcBed {
     pool = bed.pool(state, {{disk, 64 * mib}});
     EXPECT_TRUE(test::wait_until([&] { return pool->online_backends() == 1; }));
     control_store = store::open_control_store(state, {}, bed.key, bed.node_local, bed.services());
-    retention = std::make_unique<RetentionStore>(state, bed.key, test::quiet_logger());
+    retention = std::make_unique<RetentionStore>(state, bed.key, test::quiet_logger(), bed.ports.files());
     ledger = std::make_unique<RetentionLedger>(*retention, *pool, *control_store, bed.time);
-    data_seen = std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-data.bin", bed.node_local, test::quiet_logger());
-    control_seen = std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-control.bin", bed.node_local, test::quiet_logger());
+    data_seen = std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-data.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
+    control_seen =
+        std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-control.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
     CollectorOptions options;
     options.garbage_grace = 1h;
     options.retry_window = 1s;
@@ -132,7 +133,7 @@ TEST(LedgerCollector, ARetentionClaimIsAPhysicalGcBarrier) {
   std::filesystem::create_directories(disk);
   auto pool = bed.pool(state, {{disk, 64 * mib}});
   pool->refresh();
-  RetentionStore retention(state, bed.key, test::quiet_logger());
+  RetentionStore retention(state, bed.key, test::quiet_logger(), bed.ports.files());
 
   auto bytes = pattern(128 * 1024 + 17);
   const auto id = store::object_id(bytes);

@@ -63,9 +63,9 @@ const std::vector<std::string> opens{"open message-types", "open state-layout", 
                                      "open control-store", "open cache",        "open claims",         "open reference-counts", "open distributed-store",
                                      "open heads",         "open availability", "open repair",         "open storage-server",   "open maintenance"};
 // Step 7b: the maintenance thread stops first.
-const std::vector<std::string> stops{"stop maintenance",       "stop storage-server",   "stop repair",         "stop availability", "stop heads",
-                                     "stop distributed-store", "stop reference-counts", "stop claims",         "stop cache",        "stop control-store",
-                                     "stop admission",         "stop storage-pool",     "stop node-local-key", "stop state-layout"};
+const std::vector<std::string> stops{"stop maintenance",       "stop storage-server",   "stop repair",    "stop availability",   "stop heads",
+                                     "stop distributed-store", "stop reference-counts", "stop claims",    "stop cache",          "stop control-store",
+                                     "stop admission",         "stop storage-pool",     "stop wrap-keys", "stop node-local-key", "stop state-layout"};
 
 std::string refusal_of(ClusterNode& node) {
   try {
@@ -335,11 +335,16 @@ TEST(Node, TheStorageLockRefusesASecondNodeAndTheMigration) {
   // backend: refused at the backend's lock, before any key or write.
   const auto scratch = cluster.dir() / "migration";
   test::legacy::write_state_layout_v18(scratch / "state");
-  (void)dannan::identity::KeyCustody::create(scratch / "custody", Cluster::custody_source());
-  const auto custody = dannan::identity::KeyCustody::open(scratch / "custody", Cluster::custody_source());
+  const auto& suite = cluster.crypto().dannan();
+  auto& files = cluster.ports().files();
+  (void)dannan::identity::KeyCustody::create(files, scratch / "custody", Cluster::custody_source(), suite);
+  const auto custody = dannan::identity::KeyCustody::open(files, scratch / "custody", Cluster::custody_source(), suite);
+  const auto node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody, suite.kdf_v1));
   const auto backend_before = test::legacy::tree_digest(a.backend());
   try {
-    (void)migrate::migrate_state(scratch / "state", {a.backend()}, cluster.key(), custody);
+    migrate::MigrationOptions migration;
+    migration.files = &files;
+    (void)migrate::migrate_state(scratch / "state", {a.backend()}, test::known_answer_key(), node_local, migration);
     ADD_FAILURE() << "the migration ran under a running node";
   } catch (const migrate::MigrationRefused& refused) {
     why = refused.what();
@@ -356,7 +361,7 @@ TEST(Node, TheStorageLockRefusesASecondNodeAndTheMigration) {
   // runs), and the node is refused.
   a.stop();
   {
-    store::StorageLock held(a.backend());
+    store::StorageLock held(a.backend(), files);
     why = refusal_of(a);
     EXPECT_NE(why.find(a.backend().string() + " is in use"), std::string::npos) << why;
   }
@@ -378,7 +383,7 @@ TEST(Node, RegistersDagdasMessageTypesBeforeTheDannanNodeStarts) {
   auto& b = cluster.add("b", other);
   const auto second_store = [&] {
     try {
-      Node second(a.context(), b.node_options());
+      Node second(a.context(), cluster.crypto().suite, test::known_answer_key(), b.node_options());
       ADD_FAILURE() << "a second store opened on one Dannan node";
     } catch (const NodeRefused& refused) {
       return std::string(refused.what());
@@ -519,7 +524,7 @@ TEST(Node, ABackendThatAppearsLaterComesOnlineHeldByThisNode) {
   std::filesystem::create_directories(cluster.dir() / "later");
   a.data().refresh();
   EXPECT_FALSE(a.data().degraded());
-  EXPECT_THROW(store::StorageLock held(cluster.dir() / "later"), std::runtime_error);
+  EXPECT_THROW(store::StorageLock held(cluster.dir() / "later", cluster.ports().files()), std::runtime_error);
   a.stop();
 }
 
@@ -587,7 +592,7 @@ TEST(Node, ACacheThatCannotBeHadIsDisabledAndTheNodeRuns) {
 
   const auto held_path = cluster.dir() / "held-cache";
   std::filesystem::create_directories(held_path);
-  store::StorageLock held(held_path);
+  store::StorageLock held(held_path, cluster.ports().files());
   ClusterNodeOptions held_elsewhere;
   held_elsewhere.cache.path = held_path;
   held_elsewhere.cache.max_blocks = 64;
@@ -641,7 +646,7 @@ TEST(Node, ALateOpenCanBeRefusedOrNeverHappen) {
   b.start();
   // Another process holds the state.
   {
-    store::StorageLock held(b.state());
+    store::StorageLock held(b.state(), cluster.ports().files());
     EXPECT_THROW(b.dagda_node().open_store(), NodeRefused);
   }
   EXPECT_TRUE(b.context().readiness().failed());

@@ -5,7 +5,7 @@
 # Copyright (C) 2026 Tom Cully <mail@tomcully.com>
 # Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 #
-# Builds the Debian packages (libdagda<version>, libdagda-dev, dagda-tools and
+# Builds the Debian packages (libdagda<major.minor>, libdagda-dev, dagda-tools and
 # debug symbols) on Debian trixie from a git checkout, natively for the
 # machine's architecture, with Dannan's packages installed. The packages are
 # written to build-deb/.
@@ -17,7 +17,7 @@
 # three commits later 0.4.0+git3.gabc1234, which sorts after 0.4.0 and before
 # 0.4.1; where no tag is reachable (develop), the tree's version and the commit,
 # 0.4.0+git.gabc1234. Uncommitted changes add .dirty. DEB_BUILD_OPTIONS=nocheck skips the
-# tests. debian/control names the library's package for the CMake version.
+# tests. debian/control names the library's package for the CMake version's major.minor.
 #
 # DAGDA_RELEASE=0.5.0 builds a release's packages from its deb/0.5.0 branch,
 # where a packaging fix lands after the tag: the version is the release's, and
@@ -51,8 +51,8 @@ else
     version="$project+git.g$(echo "$describe" | sed -E 's/-dirty$/.dirty/')"
 fi
 library=$(sed -n 's/^Package: \(libdagda[0-9].*\)/\1/p' debian/control)
-if [ "$library" != "libdagda$project" ]; then
-    echo "build-deb.sh: debian/control names $library and CMakeLists.txt says $project" >&2
+if [ "$library" != "libdagda${project%.*}" ]; then
+    echo "build-deb.sh: debian/control names $library and CMakeLists.txt says $project (libdagda${project%.*})" >&2
     exit 1
 fi
 # A build of a tag is a release, and has to be the version the tree says.

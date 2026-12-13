@@ -39,7 +39,9 @@
 #include "dagda/heads/tree.h"
 #include "dagda/migrate/legacy_v18.h"
 #include "dagda/store/local_format.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/json.h"
+#include "dagda/test/fixtures/root.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/crypto.h"
@@ -428,13 +430,13 @@ TEST(HeadsTreeState, TheScratchFixturesRootIsReachedByteForByte) {
 
 // What the fixture's store holds, opened as Macha's store opened it: v18's associated
 // data, domain v1's key from the fixture's test cluster key.
-std::map<ObjectId, Bytes> open_sealed_store(const std::filesystem::path& root) {
+std::map<ObjectId, Bytes> open_sealed_store(dannan::storage::FileSystem& files, const std::filesystem::path& root) {
   dannan::test::TempDir dir;
   {
     std::ofstream key(dir.path() / "cluster.key", std::ios::binary);
     key << "macha-fixture-cluster-key\n";
   }
-  const auto storage = domain::StorageKey::derive_v1(dannan::identity::load_cluster_key(dir.path() / "cluster.key"));
+  const auto storage = test::storage_key_v1(files, dir.path() / "cluster.key");
   std::map<ObjectId, Bytes> out;
   for (const auto& entry : std::filesystem::recursive_directory_iterator(root / "packs")) {
     if (!entry.is_regular_file()) continue;
@@ -471,7 +473,8 @@ std::map<ObjectId, Bytes> open_sealed_store(const std::filesystem::path& root) {
 TEST(HeadsTreeState, EveryTreeNodeInTheSealedStoreIsMadeAgain) {
   const auto root = macha_fixtures() / "state-scratch-0.93.4/a/metadata-objects";
   if (!std::filesystem::exists(root)) GTEST_SKIP() << "Macha's state-scratch-0.93.4 fixture is not here (DAGDA_MACHA_FIXTURES)";
-  const auto objects = open_sealed_store(root);
+  test::TestPorts ports;
+  const auto objects = open_sealed_store(ports.files(), root);
   const OpaqueTree tree(opaque_values(), macha_form());
   MemoryTreeNodeStore held;
   for (const auto& [id, bytes] : objects) held.put_at(id, bytes);
@@ -509,7 +512,8 @@ TEST(HeadsTreeState, ARealRetirementBatchOpensAndIsMadeAgain) {
   if (!std::filesystem::exists(root)) GTEST_SKIP() << "Macha's state-scratch-0.93.4-delete fixture is not here (DAGDA_MACHA_FIXTURES)";
   constexpr Magic magic{'M', 'T', 'O', 'M', 'B', '0', '0', '1'};
   size_t batches = 0;
-  for (const auto& [id, bytes] : open_sealed_store(root)) {
+  test::TestPorts ports;
+  for (const auto& [id, bytes] : open_sealed_store(ports.files(), root)) {
     if (bytes.size() < magic.size() || !std::equal(magic.begin(), magic.end(), bytes.begin())) continue;
     ++batches;
     const auto content = decode_retirement_batch(magic, bytes);

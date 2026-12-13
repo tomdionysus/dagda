@@ -1017,7 +1017,7 @@ class CollectorBesideAFold : public testing::TestWithParam<std::chrono::millisec
 
 TEST_P(CollectorBesideAFold, LeavesNoAcceptedHeadWithoutItsNodes) {
   const auto grace = GetParam();
-  dannan::test::SteppedWall wall(dannan::contract::system_wall_clock().unix_ms());
+  dannan::test::SteppedWall wall;
   test::TestProvider owner;
   owner.answer.complete = true;
   auto merge = std::make_shared<NeutralMerge>();
@@ -1057,7 +1057,8 @@ TEST_P(CollectorBesideAFold, LeavesNoAcceptedHeadWithoutItsNodes) {
     if (merge->calls.load() == 0) return;
     for (int round = 0; round < 2; ++round) {
       wall.advance(1s);
-      owner.epoch = contract::ControlEpoch{++epoch, dannan::contract::steady_time_source().now()};
+      // The epoch begins on the node's own time source, the one its collector is given.
+      owner.epoch = contract::ControlEpoch{++epoch, cluster.ports().steady().now()};
       removed += collector->control_gc_step(live, grace, 4096, nullptr, wall.unix_ms());
       ++passes;
     }

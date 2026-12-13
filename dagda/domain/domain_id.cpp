@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <string_view>
 
+#include "dagda/domain/digest48.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 
@@ -33,6 +34,16 @@ DomainId node_local_domain(const dannan::identity::NodeId& node) {
   const auto hash = hasher.finish();
   DomainId out;
   std::copy_n(hash.bytes.begin(), 16, out.bytes.begin());
+  return out;
+}
+
+DomainId node_local_domain_v2(const dannan::crypto::Hash& hash, const dannan::identity::NodeId& node) {
+  constexpr std::string_view label = "dagda/node-local/2";
+  dannan::identity::Bytes input(label.begin(), label.end());
+  input.insert(input.end(), node.bytes.begin(), node.bytes.end());
+  const auto digest = digest48(hash, input);
+  DomainId out;
+  std::copy_n(digest.bytes.begin(), 16, out.bytes.begin());
   return out;
 }
 

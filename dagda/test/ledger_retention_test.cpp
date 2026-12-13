@@ -47,6 +47,7 @@
 #include "dagda/store/object_id.h"
 #include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
@@ -64,7 +65,18 @@ using test::quiet_logger;
 constexpr auto data = RetentionClass::data;
 constexpr auto control = RetentionClass::control;
 
-RetentionStore open_store(const std::filesystem::path& state) { return RetentionStore(state, known_answer_key(), quiet_logger()); }
+RetentionStore open_store(dannan::storage::FileSystem& files, const std::filesystem::path& state) {
+  return RetentionStore(state, known_answer_key(), quiet_logger(), files);
+}
+
+// Each test's root: the file system the claims are written through.
+class LedgerRetention : public ::testing::Test {
+ protected:
+  dannan::storage::FileSystem& files() { return _ports.files(); }
+
+ private:
+  test::TestPorts _ports;
+};
 
 Bytes unhex(const std::string& text) { return dannan::encoding::unhex(text).value(); }
 
@@ -86,11 +98,11 @@ ObjectId id(uint8_t n) {
 
 // A claim refused for want of room costs no later claim: one acknowledged once there is room again is there after a
 // restart. Lost, its object is the collector's to remove.
-TEST(LedgerRetention, AClaimMadeAfterTheDiskWasFullOutlivesARestart) {
+TEST_F(LedgerRetention, AClaimMadeAfterTheDiskWasFullOutlivesARestart) {
   dannan::test::TempDir t;
   const auto origin = NodeId::random();
   {
-    auto retention = open_store(t.path());
+    auto retention = open_store(files(), t.path());
     retention.retain(data, id(1), {origin, 1});
     {
       const test::FullAt full(t.path() / "retention" / "claims.log", 10);
@@ -99,13 +111,13 @@ TEST(LedgerRetention, AClaimMadeAfterTheDiskWasFullOutlivesARestart) {
     retention.retain(data, id(3), {origin, 3});
     EXPECT_TRUE(retention.retained(data, id(3)));
   }
-  auto reopened = open_store(t.path());
+  auto reopened = open_store(files(), t.path());
   EXPECT_TRUE(reopened.retained(data, id(1)));
   EXPECT_TRUE(reopened.retained(data, id(3)));
 }
 
 // Macha: test_retention_claims_are_causal_durable_and_observed_remove.
-TEST(LedgerRetention, ClaimsAreCausalDurableAndObservedRemove) {
+TEST_F(LedgerRetention, ClaimsAreCausalDurableAndObservedRemove) {
   dannan::test::TempDir t;
   const auto state = t.path() / "retention-state";
   const auto origin_a = NodeId::random();
@@ -114,7 +126,7 @@ TEST(LedgerRetention, ClaimsAreCausalDurableAndObservedRemove) {
   const auto second = store::object_id(test::pattern(8193));
 
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain(data, object, {origin_a, 1});
     EXPECT_TRUE(retention.retained(data, object));
 
@@ -146,7 +158,7 @@ TEST(LedgerRetention, ClaimsAreCausalDurableAndObservedRemove) {
 
   // Claims and remove contexts survive a restart: the later DATA and CONTROL
   // claims, and the tombstone that suppresses a delayed A:1 replay.
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   EXPECT_TRUE(reopened.retained(data, object));
   EXPECT_TRUE(reopened.retained(control, second));
   reopened.retain(data, object, {origin_a, 1});
@@ -160,14 +172,14 @@ TEST(LedgerRetention, ClaimsAreCausalDurableAndObservedRemove) {
 // other node only up to an earlier write releases the object and leaves the
 // later claim, however often it is asked and across a restart; only a clock
 // that has seen the claim's dot takes it.
-TEST(LedgerRetention, AClaimFromAnUnseenBranchSurvivesAPartition) {
+TEST_F(LedgerRetention, AClaimFromAnUnseenBranchSurvivesAPartition) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto here = NodeId::random();
   const auto away = NodeId::random();
   const auto object = id(7);
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain(data, object, {here, 1});
     retention.retain(data, object, {away, 3});
     // Across the partition the other node claimed again, at 4; this node's
@@ -183,7 +195,7 @@ TEST(LedgerRetention, AClaimFromAnUnseenBranchSurvivesAPartition) {
     retention.release_unreferenced(data, {}, RetentionClock{{here, 9}}, 16);
     EXPECT_TRUE(retention.retained(data, object));
   }
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   EXPECT_TRUE(reopened.retained(data, object));
   // A delayed replay of what was released stays released.
   reopened.retain(data, object, {away, 3});
@@ -198,7 +210,7 @@ TEST(LedgerRetention, AClaimFromAnUnseenBranchSurvivesAPartition) {
 // the clock dominates; never one from an origin it has not seen or a later
 // sequence), journals the same frame, survives a restart, and suppresses a
 // late replay of what it released.
-TEST(LedgerRetention, ARemovesReleaseTakesOnlyWhatItsClockDominatesOnTheObjectsNamed) {
+TEST_F(LedgerRetention, ARemovesReleaseTakesOnlyWhatItsClockDominatesOnTheObjectsNamed) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto here = NodeId::random();
@@ -206,7 +218,7 @@ TEST(LedgerRetention, ARemovesReleaseTakesOnlyWhatItsClockDominatesOnTheObjectsN
   const auto named = id(1);
   const auto other = id(2);
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain(data, named, {here, 2});
     retention.retain(data, named, {away, 5});
     retention.retain(data, other, {here, 1});
@@ -221,7 +233,7 @@ TEST(LedgerRetention, ARemovesReleaseTakesOnlyWhatItsClockDominatesOnTheObjectsN
     retention.retain(data, named, {here, 2});
     EXPECT_EQ(retention.claims(data, named).adds, (std::map<NodeId, uint64_t>{{away, 5}}));
   }
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   EXPECT_EQ(reopened.claims(data, named).adds, (std::map<NodeId, uint64_t>{{away, 5}}));
   EXPECT_TRUE(reopened.retained(data, other));
   EXPECT_EQ(reopened.release_observed(data, {named}, RetentionClock{{away, 5}}), 1u);
@@ -229,9 +241,9 @@ TEST(LedgerRetention, ARemovesReleaseTakesOnlyWhatItsClockDominatesOnTheObjectsN
 }
 
 // Macha: test_retention_prune_cursor_cannot_starve_later_tombstones.
-TEST(LedgerRetention, ThePruneCursorCannotStarveLaterTombstones) {
+TEST_F(LedgerRetention, ThePruneCursorCannotStarveLaterTombstones) {
   dannan::test::TempDir t;
-  auto retention = open_store(t.path() / "state");
+  auto retention = open_store(files(), t.path() / "state");
   const auto origin = NodeId::random();
 
   std::array<ObjectId, 5> objects{};
@@ -261,9 +273,9 @@ TEST(LedgerRetention, ThePruneCursorCannotStarveLaterTombstones) {
 // Macha: test_retention_prune_keeps_a_row_claimed_while_it_checks_presence.
 // The presence check runs without the store's lock, so a claim made while it
 // runs is seen, and the row it revived is kept.
-TEST(LedgerRetention, PruneKeepsARowClaimedWhileItChecksPresence) {
+TEST_F(LedgerRetention, PruneKeepsARowClaimedWhileItChecksPresence) {
   dannan::test::TempDir t;
-  auto retention = open_store(t.path() / "state");
+  auto retention = open_store(files(), t.path() / "state");
   const auto origin = NodeId::random();
 
   std::array<ObjectId, 2> objects{};
@@ -285,7 +297,7 @@ TEST(LedgerRetention, PruneKeepsARowClaimedWhileItChecksPresence) {
 }
 
 // Macha: test_retention_claims_checkpoint_into_the_ledger_and_restart.
-TEST(LedgerRetention, ClaimsCheckpointIntoTheLedgerAndRestart) {
+TEST_F(LedgerRetention, ClaimsCheckpointIntoTheLedgerAndRestart) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto origin = NodeId::random();
@@ -302,7 +314,7 @@ TEST(LedgerRetention, ClaimsCheckpointIntoTheLedgerAndRestart) {
   ObjectId later{};
   later.bytes[5] = 9;
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain_batch(data, objects, {origin, 7});
     ASSERT_TRUE(retention.compact_if_needed(1));
     EXPECT_EQ(std::filesystem::file_size(state / "retention" / "claims.log"), 0u);
@@ -311,7 +323,7 @@ TEST(LedgerRetention, ClaimsCheckpointIntoTheLedgerAndRestart) {
   }
   EXPECT_TRUE(std::filesystem::exists(state / "retention" / "ledger-data" / "root"));
   EXPECT_GT(std::filesystem::file_size(state / "retention" / "claims.log"), 0u);
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   for (const auto& object : objects) EXPECT_TRUE(reopened.retained(data, object));
   EXPECT_TRUE(reopened.retained(control, later));
   EXPECT_FALSE(reopened.retained(data, later));
@@ -322,7 +334,7 @@ TEST(LedgerRetention, ClaimsCheckpointIntoTheLedgerAndRestart) {
 // Macha: test_retention_checkpoints_after_enough_changes. Enough changed
 // objects checkpoint the tries on their own: what the tries hold unsaved
 // stays bounded whatever the batch.
-TEST(LedgerRetention, CheckpointsAfterEnoughChanges) {
+TEST_F(LedgerRetention, CheckpointsAfterEnoughChanges) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto origin = NodeId::random();
@@ -331,7 +343,7 @@ TEST(LedgerRetention, CheckpointsAfterEnoughChanges) {
     objects[i].bytes[0] = static_cast<uint8_t>(i);
     objects[i].bytes[1] = static_cast<uint8_t>(i >> 8);
   }
-  auto retention = open_store(state);
+  auto retention = open_store(files(), state);
   retention.retain_batch(data, objects, {origin, 1});
   EXPECT_EQ(std::filesystem::file_size(state / "retention" / "claims.log"), 0u);
   EXPECT_EQ(retention.claim_objects(data), objects.size());
@@ -340,7 +352,7 @@ TEST(LedgerRetention, CheckpointsAfterEnoughChanges) {
 // Macha: test_retention_start_checkpoints_a_long_journal. A start that
 // replays a long journal checkpoints it, so the next start does not replay
 // it again.
-TEST(LedgerRetention, AStartCheckpointsALongJournal) {
+TEST_F(LedgerRetention, AStartCheckpointsALongJournal) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto root = state / "retention";
@@ -353,27 +365,27 @@ TEST(LedgerRetention, AStartCheckpointsALongJournal) {
   }
   std::sort(objects.begin(), objects.end());
   {
-    auto created = open_store(state);
+    auto created = open_store(files(), state);
   }
   {
     // As a crash leaves it: frames journaled, no checkpoint.
-    SealedJournal journal(root / "claims.log", known_answer_key(), retention_format::journal_aad, 4U << 20, quiet_logger());
+    SealedJournal journal(root / "claims.log", known_answer_key(), retention_format::journal_aad, 4U << 20, quiet_logger(), files());
     for (uint64_t sequence = 1; sequence <= 3; ++sequence) journal.append(retention_format::encode_add(data, {origin, sequence}, objects));
   }
   ASSERT_GT(std::filesystem::file_size(root / "claims.log"), 4ULL * 1024 * 1024);
   {
-    auto reopened = open_store(state);
+    auto reopened = open_store(files(), state);
     EXPECT_EQ(std::filesystem::file_size(root / "claims.log"), 0u);
     EXPECT_EQ(reopened.claims(data, objects[7]).adds.at(origin), 3u);
   }
-  auto again = open_store(state);
+  auto again = open_store(files(), state);
   EXPECT_EQ(again.claim_objects(data), objects.size());
 }
 
 // Macha: test_retention_prune_survives_a_restart. A prune is journaled: the
 // erased row stays erased across a restart with no checkpoint between, so an
 // old dot is no longer suppressed.
-TEST(LedgerRetention, APruneSurvivesARestart) {
+TEST_F(LedgerRetention, APruneSurvivesARestart) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto origin = NodeId::random();
@@ -382,13 +394,13 @@ TEST(LedgerRetention, APruneSurvivesARestart) {
   ObjectId kept{};
   kept.bytes[0] = 2;
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain(data, pruned, {origin, 1});
     retention.retain(data, kept, {origin, 1});
     EXPECT_EQ(retention.release_unreferenced(data, {}, RetentionClock{{origin, 1}}, 8), 2u);
     EXPECT_EQ(retention.prune_unclaimed(data, [&](const ObjectId& object) { return object == kept; }, 8), 1u);
   }
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   EXPECT_TRUE(reopened.claims(data, pruned).removed.empty());
   EXPECT_EQ(reopened.claims(data, kept).removed.size(), 1u);
   reopened.retain(data, pruned, {origin, 1});
@@ -401,7 +413,7 @@ TEST(LedgerRetention, APruneSurvivesARestart) {
 // that this version cannot read (a newer writer's operation, or more ids than
 // its bound) refuses the open, naming why, and changes nothing: dropping it
 // would drop the claim after it, and GC could delete a claimed object.
-TEST(LedgerRetention, ALogFrameThisVersionCannotReadRefusesTheOpenAndChangesNothing) {
+TEST_F(LedgerRetention, ALogFrameThisVersionCannotReadRefusesTheOpenAndChangesNothing) {
   const auto origin = NodeId::random();
   dannan::net::Writer unknown_op;
   unknown_op.u8(9);
@@ -417,17 +429,17 @@ TEST(LedgerRetention, ALogFrameThisVersionCannotReadRefusesTheOpenAndChangesNoth
     const auto state = t.path() / "state";
     const auto log = state / "retention" / "claims.log";
     {
-      auto created = open_store(state);
+      auto created = open_store(files(), state);
     }
     {
-      SealedJournal journal(log, known_answer_key(), retention_format::journal_aad, retention_format::max_journal_frame, quiet_logger());
+      SealedJournal journal(log, known_answer_key(), retention_format::journal_aad, retention_format::max_journal_frame, quiet_logger(), files());
       journal.append(retention_format::encode_add(data, {origin, 1}, std::vector<ObjectId>{id(1)}));
       journal.append(frame);
       journal.append(retention_format::encode_add(data, {origin, 2}, std::vector<ObjectId>{id(2)}));
     }
     const auto before = read_file(log);
     try {
-      (void)open_store(state);
+      (void)open_store(files(), state);
       ADD_FAILURE() << "opened past a frame it cannot read: " << reason;
     } catch (const SealedJournal::Refused& error) {
       const std::string message = error.what();
@@ -440,7 +452,7 @@ TEST(LedgerRetention, ALogFrameThisVersionCannotReadRefusesTheOpenAndChangesNoth
 
 // New (nanny audit D7): a release or prune budget past one 4 MiB frame's ids
 // is journalled in frames, lands whole, and reopens the same.
-TEST(LedgerRetention, AReleaseAndAPruneLargerThanOneFrameLandAcrossFrames) {
+TEST_F(LedgerRetention, AReleaseAndAPruneLargerThanOneFrameLandAcrossFrames) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto origin = NodeId::random();
@@ -453,19 +465,19 @@ TEST(LedgerRetention, AReleaseAndAPruneLargerThanOneFrameLandAcrossFrames) {
   }
   ASSERT_GT(objects.size() * sizeof(ObjectId), size_t{retention_format::max_journal_frame});
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain_batch(data, objects, {origin, 1});
     EXPECT_EQ(retention.release_unreferenced(data, {}, RetentionClock{{origin, 1}}, objects.size()), objects.size());
     EXPECT_EQ(retention.claim_objects(data), 0u);
   }
   {
-    auto reopened = open_store(state);
+    auto reopened = open_store(files(), state);
     EXPECT_EQ(reopened.claim_objects(data), 0u);
     EXPECT_EQ(reopened.claims(data, objects.front()).removed.at(origin), 1u);
     EXPECT_EQ(reopened.claims(data, objects.back()).removed.at(origin), 1u);
     EXPECT_EQ(reopened.prune_unclaimed(data, [](const ObjectId&) { return false; }, objects.size()), objects.size());
   }
-  auto pruned = open_store(state);
+  auto pruned = open_store(files(), state);
   EXPECT_TRUE(pruned.claims(data, objects.front()).removed.empty());
   EXPECT_TRUE(pruned.claims(data, objects.back()).removed.empty());
   // Every row erased: the old dot is no longer suppressed.
@@ -515,7 +527,7 @@ void write_shard_checkpoint(const std::filesystem::path& root, const std::vector
 // tries: Dagda refuses it rather than open it empty, and changes nothing.
 // Once moved (the tries' marker present) the reserved files are never read,
 // and the first checkpoint removes them, as Macha's did.
-TEST(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
+TEST_F(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
   dannan::test::TempDir t;
   const auto a = NodeId::random();
   const auto b = NodeId::random();
@@ -530,7 +542,7 @@ TEST(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
   std::sort(data_ids.begin(), data_ids.end());
   const auto journal_after = [&](const std::filesystem::path& root) {
     // The journal after the checkpoint: b claims data_ids[1].
-    SealedJournal journal(root / "claims.log", known_answer_key(), retention_format::journal_aad, 4U << 20, quiet_logger());
+    SealedJournal journal(root / "claims.log", known_answer_key(), retention_format::journal_aad, 4U << 20, quiet_logger(), files());
     journal.append(retention_format::encode_add(data, {b, 6}, std::vector<ObjectId>{data_ids[1]}));
   };
 
@@ -542,7 +554,7 @@ TEST(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
     else
       write_file(root / "claims.meta", Bytes{'M', 'R', 'T', 'S', '0', '0', '0', '1'});
     journal_after(root);
-    EXPECT_THROW(open_store(state), std::runtime_error);
+    EXPECT_THROW(open_store(files(), state), std::runtime_error);
     EXPECT_FALSE(std::filesystem::exists(root / "ledger"));
     EXPECT_FALSE(std::filesystem::exists(root / "ledger-data"));
     EXPECT_TRUE(std::filesystem::exists(root / legacy));
@@ -554,7 +566,7 @@ TEST(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
   journal_after(root);
   std::ofstream(root / "ledger") << "1\n";
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     // What the tries and the journal hold, and nothing of the reserved files.
     EXPECT_EQ(retention.claims(data, data_ids[1]).adds.size(), 1u);
     EXPECT_FALSE(retention.retained(data, data_ids[2]));
@@ -564,7 +576,7 @@ TEST(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
   }
   EXPECT_FALSE(std::filesystem::exists(root / "claims.current"));
   EXPECT_FALSE(std::filesystem::exists(root / "checkpoints"));
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   EXPECT_EQ(reopened.claims(data, data_ids[1]).adds.size(), 1u);
   EXPECT_EQ(reopened.claim_objects(data), 1u);
 }
@@ -575,7 +587,7 @@ TEST(LedgerRetention, AnUnmovedLegacyCheckpointIsRefusedAndAMovedOneRemoved) {
 // claim was lost and GC could remove what someone still needed. Decided
 // (the maintainer, 2026-11-04): refuse to open and say why; nothing on disk changes,
 // and the marker restored, the claims are there.
-TEST(LedgerRetention, ClaimsWithNoMarkerAreRefusedNotRebuiltEmpty) {
+TEST_F(LedgerRetention, ClaimsWithNoMarkerAreRefusedNotRebuiltEmpty) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto root = state / "retention";
@@ -583,15 +595,15 @@ TEST(LedgerRetention, ClaimsWithNoMarkerAreRefusedNotRebuiltEmpty) {
   ObjectId id{};
   id.bytes[0] = 42;
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain(data, id, {a, 1});
     ASSERT_TRUE(retention.compact_if_needed(1));
   }
   ASSERT_TRUE(std::filesystem::remove(root / "ledger"));
-  EXPECT_THROW(open_store(state), std::runtime_error);
+  EXPECT_THROW(open_store(files(), state), std::runtime_error);
   EXPECT_FALSE(std::filesystem::exists(root / "ledger"));
   std::ofstream(root / "ledger") << "1\n";
-  auto restored = open_store(state);
+  auto restored = open_store(files(), state);
   EXPECT_TRUE(restored.retained(data, id));
   EXPECT_EQ(restored.claim_objects(data), 1u);
 }
@@ -657,7 +669,7 @@ void check_known_claims(const RetentionStore& retention) {
 }
 
 // The WAL's operations encode as Macha's, and a record as its trie value.
-TEST(LedgerRetention, TheJournalsOperationsAreMachas) {
+TEST_F(LedgerRetention, TheJournalsOperationsAreMachas) {
   const std::vector<ObjectId> one_two{id(1), id(2)};
   EXPECT_EQ(hex(retention_format::encode_add(data, {origin_a, 3}, one_two)), known_plain[0]);
   EXPECT_EQ(hex(retention_format::encode_add(data, {origin_b, 5}, std::vector<ObjectId>{id(2)})), known_plain[1]);
@@ -678,13 +690,13 @@ TEST(LedgerRetention, TheJournalsOperationsAreMachas) {
 
 // A claims.log Macha wrote replays here, and its checkpoint is Macha's: each
 // trie's published root byte for byte, its node file the size Macha's is.
-TEST(LedgerRetention, ReplaysAClaimsLogMachaWroteAndCheckpointsMachasBytes) {
+TEST_F(LedgerRetention, ReplaysAClaimsLogMachaWroteAndCheckpointsMachasBytes) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto root = state / "retention";
   write_file(root / "claims.log", unhex(known_claims_log));
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     check_known_claims(retention);
     ASSERT_TRUE(retention.compact_if_needed(1));
   }
@@ -694,21 +706,21 @@ TEST(LedgerRetention, ReplaysAClaimsLogMachaWroteAndCheckpointsMachasBytes) {
   EXPECT_EQ(hex(read_file(root / "ledger-control" / "root")), known_control_root);
   EXPECT_EQ(std::filesystem::file_size(root / "ledger-data" / "nodes-0.bin"), unhex(known_data_nodes).size());
   EXPECT_EQ(std::filesystem::file_size(root / "ledger-control" / "nodes-0.bin"), unhex(known_control_nodes).size());
-  ObjectTrie tree(root / "ledger-data", known_answer_key(), ObjectTrie::Options{}, quiet_logger());
+  ObjectTrie tree(root / "ledger-data", known_answer_key(), ObjectTrie::Options{}, quiet_logger(), files());
   EXPECT_EQ(hex(tree.root_hash().bytes), known_data_hash);
   EXPECT_EQ(tree.get(id(2)), unhex(known_data_value));
-  ObjectTrie control_tree(root / "ledger-control", known_answer_key(), ObjectTrie::Options{}, quiet_logger());
+  ObjectTrie control_tree(root / "ledger-control", known_answer_key(), ObjectTrie::Options{}, quiet_logger(), files());
   EXPECT_EQ(hex(control_tree.root_hash().bytes), known_control_hash);
   EXPECT_EQ(control_tree.get(id(9)), unhex(known_control_value));
 }
 
 // What Dagda journals is Macha's plaintext in Macha's framing: each frame
 // opens under claims.log's associated data to the known plaintext.
-TEST(LedgerRetention, JournalsMachasFrames) {
+TEST_F(LedgerRetention, JournalsMachasFrames) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     retention.retain_batch(data, {id(2), id(1)}, {origin_a, 3});
     retention.retain(data, id(2), {origin_b, 5});
     EXPECT_EQ(retention.release_unreferenced(data, {}, RetentionClock{{origin_a, 3}}, 64), 2u);
@@ -716,7 +728,7 @@ TEST(LedgerRetention, JournalsMachasFrames) {
     retention.retain(control, id(9), {origin_a, 7});
     check_known_claims(retention);
   }
-  SealedJournal journal(state / "retention" / "claims.log", known_answer_key(), retention_format::journal_aad, 4U << 20, quiet_logger());
+  SealedJournal journal(state / "retention" / "claims.log", known_answer_key(), retention_format::journal_aad, 4U << 20, quiet_logger(), files());
   std::vector<std::string> frames;
   journal.replay([&](std::span<const uint8_t> plain) { frames.push_back(hex(plain)); }, 4U << 20, "claims");
   ASSERT_EQ(frames.size(), 5u);
@@ -732,7 +744,7 @@ TEST(LedgerRetention, JournalsMachasFrames) {
 
 // A checkpoint Macha saved opens here: the tries' root and node files and
 // the marker, written by hand from the known answers.
-TEST(LedgerRetention, OpensACheckpointMachaSaved) {
+TEST_F(LedgerRetention, OpensACheckpointMachaSaved) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto root = state / "retention";
@@ -742,7 +754,7 @@ TEST(LedgerRetention, OpensACheckpointMachaSaved) {
   write_file(root / "ledger-control" / "root", unhex(known_control_root));
   write_file(root / "ledger-control" / "nodes-0.bin", unhex(known_control_nodes));
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     check_known_claims(retention);
     // The tombstone keeps suppressing A's released dot.
     retention.retain(data, id(2), {origin_a, 3});

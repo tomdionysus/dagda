@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "dagda/export.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/net/codec.h"
 
@@ -25,7 +26,7 @@ namespace dagda::lease {
 using NodeId = dannan::identity::NodeId;
 
 /// acquire(name, scope) -> {holder, epoch, since}.
-struct Lease {
+struct DAGDA_EXPORT Lease {
   /// The node that claimed it; the zero id for a release.
   NodeId holder{};
   /// From 1. A takeover, or a holder's own re-claim, is epoch + 1.
@@ -43,22 +44,22 @@ inline bool released(const Lease& lease) noexcept { return lease.holder == NodeI
 
 /// The lease order: the higher epoch; within an epoch the earlier claim; then
 /// the lower node id. A strict order on distinct leases.
-bool beats(const Lease& x, const Lease& y) noexcept;
+DAGDA_EXPORT bool beats(const Lease& x, const Lease& y) noexcept;
 
 /// The join of two replicas' records: the one that beats the other.
 /// Commutative, associative and idempotent; an absent record is the bottom.
-Lease merge(const Lease& a, const Lease& b) noexcept;
+DAGDA_EXPORT Lease merge(const Lease& a, const Lease& b) noexcept;
 /// As merge() above, where either record may be absent.
-std::optional<Lease> merge(const std::optional<Lease>& a, const std::optional<Lease>& b) noexcept;
+DAGDA_EXPORT std::optional<Lease> merge(const std::optional<Lease>& a, const std::optional<Lease>& b) noexcept;
 
 /// The record's bytes: holder (16 bytes), epoch (u64), since (u64), as Macha's
 /// claim is written; an optional one is a flag byte (0 or 1) before it.
-void encode(dannan::net::Writer& writer, const Lease& lease);
+DAGDA_EXPORT void encode(dannan::net::Writer& writer, const Lease& lease);
 /// Reads a record encode() wrote.
-Lease decode_lease(dannan::net::Reader& reader);
+DAGDA_EXPORT Lease decode_lease(dannan::net::Reader& reader);
 /// Writes an optional record: the flag byte, then the record when there is one.
-void encode(dannan::net::Writer& writer, const std::optional<Lease>& lease);
+DAGDA_EXPORT void encode(dannan::net::Writer& writer, const std::optional<Lease>& lease);
 /// Reads an optional record encode() wrote. Throws dannan::net::DecodeError for a flag other than 0 or 1.
-std::optional<Lease> decode_optional_lease(dannan::net::Reader& reader);
+DAGDA_EXPORT std::optional<Lease> decode_optional_lease(dannan::net::Reader& reader);
 
 }  // namespace dagda::lease

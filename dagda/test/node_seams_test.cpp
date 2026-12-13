@@ -61,7 +61,7 @@ TEST(NodeSeams, AStoreOpensInTheStateDirectoryItsHostShares) {
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   EXPECT_TRUE(std::filesystem::exists(shared.state / "storage-layout"));
-  EXPECT_TRUE(dannan::identity::KeyCustody::exists(shared.state));
+  EXPECT_TRUE(dannan::identity::KeyCustody::exists(cluster.ports().files(), shared.state));
   const auto bytes = test::pattern(64 * 1024, 7);
   const auto id = store::object_id(bytes);
   ASSERT_TRUE(node.store().put(id, bytes));
@@ -70,12 +70,15 @@ TEST(NodeSeams, AStoreOpensInTheStateDirectoryItsHostShares) {
   EXPECT_EQ(node.data().get(id), std::optional<store::Bytes>{bytes});
 }
 
-// Custody and no certificate, as a Macha node under its cluster key has: the
-// advert is signed by a certificate's key, so there is none to publish, and the
-// node opens without it. The cluster fixture always issues a certificate, so this
-// builds its Dannan node by hand.
-TEST(NodeSeams, ANodeWithoutACertificateOpensAndAdvertisesNoWrapKey) {
+// Custody and no certificate, as a Macha node under its cluster key has: the advert
+// names the key by its digest and needs no certificate, so the node publishes it as any
+// node does (wrap/2). The cluster fixture always issues a certificate, so this builds
+// its Dannan node by hand.
+TEST(NodeSeams, ANodeWithoutACertificateStillAdvertisesItsWrapKeyByDigest) {
   dannan::test::TempDir dir;
+  test::TestPorts ports;
+  auto& crypto = ports.crypto;
+  test::RecordingSink sink;
   test::ClusterIo io;
   std::ofstream(dir.path() / "cluster.key") << "seams test";
   const auto source = dannan::identity::KeySource::typed_passphrase(
@@ -85,46 +88,94 @@ TEST(NodeSeams, ANodeWithoutACertificateOpensAndAdvertisesNoWrapKey) {
       },
       dannan::identity::Argon2Costs{1024, 1, 1});
   const auto dannan_state = dir.path() / "node";
-  (void)dannan::identity::KeyCustody::create(dannan_state, source);
+  (void)dannan::identity::KeyCustody::create(ports.files(), dannan_state, source, crypto.dannan());
   dannan::NodeConfig config;
   config.state_path = dannan_state;
-  config.key = dannan::identity::load_cluster_key(dir.path() / "cluster.key");
+  config.key = test::load_cluster_key(ports.files(), dir.path() / "cluster.key");
   config.listen_host = "127.0.0.1";
   config.advertise_host = "127.0.0.1";
   config.port = 0;
   config.version = "dagda-test";
   config.custody = source;
-  config.log = std::make_shared<test::RecordingSink>();
-  dannan::Node host(io.context, config);
+  dannan::Node host(io.context, ports.ports({.log = &sink}), config);
   ASSERT_FALSE(host.context().identity().certificate().has_value());
 
   NodeOptions options;
+  options.wall = &ports.wall();
+  options.files = &ports.files();
+  options.store_files = &ports.store_files();
   options.state = dir.path() / "state";
-  options.key = test::known_answer_key();
   // A disk mounted there: a node never makes a backend's directory.
   std::filesystem::create_directories(dir.path() / "data");
   options.pool.backends.push_back({dir.path() / "data", 64ULL * 1024 * 1024, 0});
   options.maintenance.automatic = false;
-  Node node(host.context(), options);
+  Node node(host.context(), crypto.suite, test::known_answer_key(), options);
   EXPECT_TRUE(node.running());
   const auto self = host.context().nodes().self();
-  EXPECT_FALSE(self.advert(domain::wrap_advert).has_value());
-  EXPECT_EQ(domain::verify_wrap_advert(self, std::nullopt, 0).why, "no wrap advert");
-  // The key itself is custody's, and is still there for what wraps with it.
-  EXPECT_TRUE(std::ranges::equal(node.wrap_key().public_key(), domain::WrapKey::derive(host.context().identity())->public_key()));
+  const auto read = domain::read_wrap_advert(self, crypto.suite);
+  ASSERT_TRUE(read.advert.has_value()) << read.why;
+  EXPECT_TRUE(domain::wrap_key_matches(crypto.suite, *read.advert, node.wrap_key().public_key()));
+  // The key itself is custody's, through the root's KEM.
+  EXPECT_TRUE(std::ranges::equal(node.wrap_key().public_key(), domain::WrapKey::derive(host.context().identity(), crypto.suite)->public_key()));
   // The store's own adverts are as they are on any node.
   EXPECT_TRUE(self.advert(store::extents_advert).has_value());
   node.stop();
 }
 
-// With a certificate the node still publishes it, and it verifies.
-TEST(NodeSeams, ANodeWithACertificateStillAdvertisesItsWrapKey) {
+// The storage key is the root's to give: a node handed none is refused, saying so, and
+// never makes one up (cluster key v2: nothing here derives it from Dannan's key).
+TEST(NodeSeams, ANodeGivenNoStorageKeyIsRefused) {
+  dannan::test::TempDir dir;
+  test::TestPorts ports;
+  auto& crypto = ports.crypto;
+  test::RecordingSink sink;
+  test::ClusterIo io;
+  std::ofstream(dir.path() / "cluster.key") << "seams test";
+  dannan::NodeConfig config;
+  config.state_path = dir.path() / "node";
+  config.key = test::load_cluster_key(ports.files(), dir.path() / "cluster.key");
+  config.listen_host = "127.0.0.1";
+  config.advertise_host = "127.0.0.1";
+  config.port = 0;
+  config.version = "dagda-test";
+  dannan::Node host(io.context, ports.ports({.log = &sink}), config);
+  NodeOptions options;
+  options.wall = &ports.wall();
+  options.files = &ports.files();
+  options.store_files = &ports.store_files();
+  options.state = dir.path() / "state";
+  options.maintenance.automatic = false;
+  std::string why;
+  try {
+    Node node(host.context(), crypto.suite, nullptr, options);
+    ADD_FAILURE() << "a node opened with no storage key";
+  } catch (const NodeRefused& refused) {
+    why = refused.what();
+  }
+  EXPECT_NE(why.find("no key for domain"), std::string::npos) << why;
+}
+
+// The bridge (TODO/2026-12-06-layout-v20.md, "The store key"): a v19 store is sealed under
+// a key from the SHA-256 master, so the node says so once at startup, at WARN, and names
+// the way off it, once per store.
+TEST(NodeSeams, AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration) {
   Cluster cluster;
   auto& node = cluster.add("node");
   cluster.start_all();
-  const auto now = node.context().time().unix_ms();
-  const auto checked = domain::verify_wrap_advert(node.context().nodes().self(), cluster.ca().certificate(), now);
-  EXPECT_TRUE(checked.ok) << checked.why;
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "dagda-migrate --to-v20"), 1u) << node.log().text();
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "layout v19"), 1u) << node.log().text();
+  // Its ledgers too are on a bridge, the node-local key's (TODO/ACTIVE.md, Decisions): said in the same line.
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "node-local bridge key"), 1u) << node.log().text();
+}
+
+// With a certificate the same advert, naming the node's own key.
+TEST(NodeSeams, ANodeWithACertificateAdvertisesItsWrapKeyByDigest) {
+  Cluster cluster;
+  auto& node = cluster.add("node");
+  cluster.start_all();
+  const auto read = domain::read_wrap_advert(node.context().nodes().self(), cluster.crypto().suite);
+  ASSERT_TRUE(read.advert.has_value()) << read.why;
+  EXPECT_TRUE(domain::wrap_key_matches(cluster.crypto().suite, *read.advert, node.wrap_key().public_key()));
 }
 
 // Macha's refresh takes its pass's now, so a fixture's manual clock moves the
@@ -511,6 +562,8 @@ class WatchingSink final : public dannan::status::LogSink {
 // A node on a Dannan node built here, for what the cluster fixture does not carry.
 struct HandBuiltNode {
   dannan::test::TempDir dir;
+  test::TestPorts ports;
+  test::CryptoRoot& crypto = ports.crypto;
   test::ClusterIo io;
   std::shared_ptr<WatchingSink> sink = std::make_shared<WatchingSink>();
   std::function<void(NodeOptions&)> configure;
@@ -533,26 +586,28 @@ struct HandBuiltNode {
           return dannan::identity::Secret(std::span(reinterpret_cast<const uint8_t*>(phrase.data()), phrase.size()));
         },
         dannan::identity::Argon2Costs{1024, 1, 1});
-    if (!dannan::identity::KeyCustody::exists(dir.path() / "node")) (void)dannan::identity::KeyCustody::create(dir.path() / "node", source);
+    if (!dannan::identity::KeyCustody::exists(ports.files(), dir.path() / "node"))
+      (void)dannan::identity::KeyCustody::create(ports.files(), dir.path() / "node", source, crypto.dannan());
     dannan::NodeConfig config;
     config.state_path = dir.path() / "node";
-    config.key = dannan::identity::load_cluster_key(dir.path() / "cluster.key");
+    config.key = test::load_cluster_key(ports.files(), dir.path() / "cluster.key");
     config.listen_host = "127.0.0.1";
     config.advertise_host = "127.0.0.1";
     config.port = 0;
     config.version = "dagda-test";
     config.custody = source;
-    config.log = sink;
-    host = std::make_unique<dannan::Node>(io.context, config);
+    host = std::make_unique<dannan::Node>(io.context, ports.ports({.log = sink.get()}), config);
     NodeOptions options;
+    options.wall = &ports.wall();
+    options.files = &ports.files();
+    options.store_files = &ports.store_files();
     options.state = state();
-    options.key = test::known_answer_key();
     // A disk mounted there: a node never makes a backend's directory.
     std::filesystem::create_directories(data());
     options.pool.backends.push_back({data(), 64ULL * 1024 * 1024, 0});
     options.maintenance.automatic = false;
     if (configure) configure(options);
-    node = std::make_unique<Node>(host->context(), options);
+    node = std::make_unique<Node>(host->context(), crypto.suite, test::known_answer_key(), options);
   }
   void close() {
     if (node) node->stop();

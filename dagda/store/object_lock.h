@@ -16,6 +16,7 @@
 #include <span>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/store/object_id.h"
 #include "dannan/contract/thread_safety.h"
 
@@ -24,7 +25,7 @@ namespace dagda::store {
 // A per-object mutex a writer holds across that object's device I/O, so
 // waiting for it is waiting on that I/O: a no-I/O region may not take it.
 // Keeps the mutex alive and held for the guard's lifetime.
-class ObjectLock {
+class DAGDA_EXPORT ObjectLock {
  public:
   explicit ObjectLock(std::shared_ptr<dannan::contract::IoMutex> mutex) DANNAN_EXCLUDES(dannan::contract::no_io)
       : _mutex(std::move(mutex)), _guard(_mutex->native()) {}
@@ -39,7 +40,7 @@ class ObjectLock {
 // One store's per-object mutexes, so physical work on unrelated objects does
 // not serialise behind the store's index mutex. An entry lives while someone
 // holds its mutex and is forgotten after. Thread-safe; waits on nothing.
-class ObjectLocks {
+class DAGDA_EXPORT ObjectLocks {
  public:
   std::shared_ptr<dannan::contract::IoMutex> mutex(const ObjectId& id) const {
     dannan::contract::Lock lock(_map_mutex);
@@ -63,7 +64,7 @@ class ClaimLocks;
 
 // A delete's leave to go (Macha 0.92.4): `claimed()` when a claim stood at the
 // check, so the delete must not go; otherwise the id is marked until this goes.
-class ClaimDeletion {
+class DAGDA_EXPORT ClaimDeletion {
  public:
   ClaimDeletion() = default;
   ClaimDeletion(ClaimDeletion&& other) noexcept : _locks(other._locks), _id(other._id), _claimed(other._claimed) { other._locks = nullptr; }
@@ -88,7 +89,7 @@ class ClaimDeletion {
 // finds the mark and treats the object as not present. Striped by the id's
 // first byte; a batch takes its stripes in ascending order, so two batches never
 // deadlock. Holders wait on the state device. Thread-safe.
-class ClaimLocks {
+class DAGDA_EXPORT ClaimLocks {
  public:
   static constexpr size_t stripes = 64;
 

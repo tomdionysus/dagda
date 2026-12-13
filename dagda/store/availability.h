@@ -20,6 +20,7 @@
 
 #include "dagda/contract/in_flight.h"
 #include "dagda/contract/object_ledger.h"
+#include "dagda/export.h"
 #include "dagda/ledger/availability.h"
 #include "dannan/context.h"
 #include "dannan/contract/published.h"
@@ -29,7 +30,7 @@
 namespace dagda::store {
 
 /// What the survey runs with: Macha's figures (availability_service.hpp).
-struct AvailabilityOptions {
+struct DAGDA_EXPORT AvailabilityOptions {
   /// Each question to a peer's trie: a presence probe in Macha's port (its
   /// call_deadline.hpp, the maintainer 2026-11-11), waited on synchronously, so it ends sooner
   /// when it moves no byte for call_no_progress (control_no_progress_deadline).
@@ -60,7 +61,7 @@ struct AvailabilityOptions {
 using ledger::MaintenanceStopping;
 
 /// One survey's result: immutable once published.
-struct AvailabilitySnapshot {
+struct DAGDA_EXPORT AvailabilitySnapshot {
   /// The inventory's generation it was made against.
   uint64_t generation = 0;
   /// When it ended, on the node's wall clock.
@@ -89,7 +90,7 @@ struct AvailabilitySnapshot {
 ///
 /// refresh() has one owner (the node's maintenance); every reader is
 /// thread-safe and waits on nothing.
-class AvailabilityService {
+class DAGDA_EXPORT AvailabilityService {
  public:
   /// Object ids, sorted.
   using MissingHere = std::shared_ptr<const std::vector<ObjectId>>;

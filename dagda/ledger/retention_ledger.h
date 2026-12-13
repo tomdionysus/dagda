@@ -10,6 +10,7 @@
 #include "dagda/contract/claim_store.h"
 #include "dagda/contract/object_ledger.h"
 #include "dagda/contract/object_store.h"
+#include "dagda/export.h"
 #include "dannan/contract/published.h"
 #include "dannan/contract/time_source.h"
 
@@ -19,10 +20,10 @@ namespace dagda::ledger {
 // holdings to the class's object store, and it owns the published horizons.
 // The owner keeps all three stores, and the time source a page's budget is
 // checked against, alive for the ledger's lifetime.
-class RetentionLedger final : public contract::ObjectLedger {
+class DAGDA_EXPORT RetentionLedger final : public contract::ObjectLedger {
  public:
   RetentionLedger(contract::ClaimStore& claims, const contract::ObjectStore& data, const contract::ObjectStore& control,
-                  const dannan::contract::TimeSource& time = dannan::contract::steady_time_source()) noexcept
+                  const dannan::contract::TimeSource& time) noexcept
       : _claims(claims), _data(data), _control(control), _time(time) {}
 
   dannan::sched::Page<ObjectId, ObjectId> claimed(contract::RetentionClass, dannan::sched::Cursor<ObjectId> from, dannan::sched::Budget&) const override;

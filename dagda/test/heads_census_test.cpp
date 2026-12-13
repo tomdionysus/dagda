@@ -23,6 +23,7 @@
 #include "dagda/heads/reference_census.h"
 #include "dagda/test/fixtures/full_disk.h"
 #include "dagda/test/fixtures/ledger.h"
+#include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/tree.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -55,7 +56,9 @@ std::map<ObjectId, Bytes> contents(const ObjectTrie::Snapshot& view) {
 
 // One set of counts in its own directory, and a census over it.
 struct Bed {
-  explicit Bed(const NeutralTree& tree) : counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink)), census(counts, tree, logger_into(sink)) {}
+  explicit Bed(const NeutralTree& tree)
+      : counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink), ports.files()), census(counts, tree, logger_into(sink)) {}
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
   ReferenceCounts counts;
@@ -212,12 +215,13 @@ TEST(HeadsCensus, AnObjectStillNamedStaysWhenTheCountsJournalIsCut) {
   entries["a/shared one"] = make_item(777, 1);
   MemoryTreeNodeStore store;
   const auto first = tree.build(entries, store);
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   const auto path = dir.path() / "referenced";
   const auto journal = path / "extents" / "journal.log";
   auto before = first;
   {
-    ReferenceCounts counts(path, key_of(9), 1 << 20, test::quiet_logger());
+    ReferenceCounts counts(path, key_of(9), 1 << 20, test::quiet_logger(), ports.files());
     ReferenceCensus<NeutralItem> census(counts, tree, test::quiet_logger());
     census.count(first, store);
     entries["a/another"] = make_item(778, 1);
@@ -236,7 +240,7 @@ TEST(HeadsCensus, AnObjectStillNamedStaysWhenTheCountsJournalIsCut) {
   const auto shared = entries.at("a/shared two").refs.front().id;
   entries.erase("a/shared one");
   const auto after = tree.build(entries, store);
-  ReferenceCounts counts(path, key_of(9), 1 << 20, test::quiet_logger());
+  ReferenceCounts counts(path, key_of(9), 1 << 20, test::quiet_logger(), ports.files());
   ReferenceCensus<NeutralItem> census(counts, tree, test::quiet_logger());
   EXPECT_FALSE(counts.root());
   census.count(after, store);
@@ -270,17 +274,18 @@ TEST(HeadsCensus, ACrashMidChangeWalks) {
   const auto entries = shaped_entries(3, 4);
   MemoryTreeNodeStore store;
   const auto root = tree.build(entries, store);
+  test::TestPorts ports;
   dannan::test::TempDir dir;
   const auto sink = std::make_shared<RecordingSink>();
   {
-    ReferenceCounts counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink));
+    ReferenceCounts counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink), ports.files());
     ReferenceCensus<NeutralItem> census(counts, tree, logger_into(sink));
     census.count(root, store);
     EXPECT_EQ(counts.root(), std::optional(root));
   }
   // Across a clean restart the root stands, and nothing is read.
   {
-    ReferenceCounts counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink));
+    ReferenceCounts counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink), ports.files());
     ReferenceCensus<NeutralItem> census(counts, tree, logger_into(sink));
     EXPECT_EQ(counts.root(), std::optional(root));
     store.forget_reads();
@@ -293,7 +298,7 @@ TEST(HeadsCensus, ACrashMidChangeWalks) {
     state.seekp(8);
     state.put(0);
   }
-  ReferenceCounts counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink));
+  ReferenceCounts counts(dir.path() / "referenced", key_of(9), 1 << 20, logger_into(sink), ports.files());
   ReferenceCensus<NeutralItem> census(counts, tree, logger_into(sink));
   EXPECT_FALSE(counts.root());
   census.count(root, store);

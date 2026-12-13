@@ -17,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/net/client.h"
 #include "dannan/net/session.h"
@@ -55,7 +56,7 @@ class CallArrivals {
 
 /// One call's outcome, given once: by the call's completion, or by a stop before it. A waiter
 /// sleeps until one of them gives it, and wakes for nothing else.
-class CallWait {
+class DAGDA_EXPORT CallWait {
  public:
   CallWait() = default;
   /// `arrivals`, when given, is told once the outcome is.
@@ -102,7 +103,7 @@ class CallWait {
 /// to hear of the stop (a simulated world steps its executor only when its test does).
 ///
 /// Thread-safe; nothing here waits.
-class InFlightCalls {
+class DAGDA_EXPORT InFlightCalls {
  public:
   /// `stopping` is the failure a waiter is given when the stop ends its call.
   explicit InFlightCalls(std::string stopping) : _stopping(std::move(stopping)) {}

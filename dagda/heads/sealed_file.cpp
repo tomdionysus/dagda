@@ -13,6 +13,7 @@
 #include <stdexcept>
 #include <string>
 
+#include "dagda/domain/digest48.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 
@@ -42,6 +43,14 @@ SpaceId space_id(const domain::DomainId& domain, std::string_view name) {
   input.insert(input.end(), domain.bytes.begin(), domain.bytes.end());
   append(input, name);
   return dannan::identity::sha256(input);
+}
+
+dannan::identity::Digest48 space_id_v20(const dannan::crypto::Hash& hash, const domain::DomainId& domain, std::string_view name) {
+  Bytes input;
+  append(input, "dagda/space/2");
+  input.insert(input.end(), domain.bytes.begin(), domain.bytes.end());
+  append(input, name);
+  return domain::digest48(hash, input);
 }
 
 std::filesystem::path space_directory(const std::filesystem::path& state, const SpaceId& space) { return state / "heads" / dannan::encoding::hex(space.bytes); }

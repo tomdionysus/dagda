@@ -85,17 +85,22 @@ struct HeadsBed {
     std::filesystem::create_directories(state);
     std::filesystem::create_directories(cache);
     std::filesystem::create_directories(manifests);
-    (void)test::v18::cluster_key_from(cluster_key_file, macha::fixture_cluster_key);
-    (void)dannan::identity::KeyCustody::create(node_state, custody_source());
+    (void)test::v18::cluster_key_from(ports.files(), cluster_key_file, macha::fixture_cluster_key);
+    (void)dannan::identity::KeyCustody::create(ports.files(), node_state, custody_source(), ports.crypto.dannan());
     std::ofstream(node_state / "node-id") << dannan::identity::to_string(node) << "\n";
     if (marker == "v19") macha::write_file(state / "storage-layout", bytes_of(v19_marker()));
     if (marker == "v18") macha::write_file(state / "storage-layout", bytes_of("macha-state-layout-v18\n"));
-    domain_key = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_v1(cluster()));
-    node_local = std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody()));
+    domain_key = file_key();
+    node_local = local_key();
   }
 
-  dannan::identity::ClusterKey cluster() const { return dannan::identity::load_cluster_key(cluster_key_file); }
-  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(node_state, custody_source()); }
+  std::shared_ptr<const domain::StorageKey> file_key() const { return test::shared_storage_key_v1(ports.files(), cluster_key_file); }
+  // Derived in the process that uses it, as dagda-migrate's root does: a key lives in Dannan's secure memory, which a
+  // forked child does not inherit.
+  std::shared_ptr<const domain::StorageKey> local_key() const {
+    return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), ports.crypto.dannan().kdf_v1));
+  }
+  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(ports.files(), node_state, custody_source(), ports.crypto.dannan()); }
 
   std::filesystem::path v18_dir() const { return state / "metadata"; }
   std::filesystem::path v19_dir() const { return heads::space_directory(state, machas_space()); }
@@ -114,23 +119,25 @@ struct HeadsBed {
 
   MigrationOptions options(bool heads = true) const {
     MigrationOptions out;
+    out.files = &ports.files();
     out.cache = cache;
     out.heads = heads;
     out.node = node;
     return out;
   }
-  MigrationReport forward(MigrationOptions given) const { return migrate_state(state, backends, cluster(), custody(), given); }
+  MigrationReport forward(MigrationOptions given) const { return migrate_state(state, backends, file_key(), local_key(), given); }
   MigrationReport forward() const { return forward(options()); }
-  MigrationReport back(MigrationOptions given) const { return migrate_state_back(state, backends, cluster(), custody(), given); }
+  MigrationReport back(MigrationOptions given) const { return migrate_state_back(state, backends, file_key(), local_key(), given); }
   MigrationReport back() const { return back(options(false)); }
 
   ManifestSummary pass(const std::string& name) const {
     ManifestOptions options;
+    options.files = &ports.files();
     options.backends = backends;
     options.cache = cache;
     options.node = node;
     options.metadata = metadata_manifest_reader();
-    return write_manifest(manifests / name, state, cluster(), custody(), options);
+    return write_manifest(manifests / name, state, file_key(), local_key(), options);
   }
   ComparisonReport compare(const std::string& before, const std::string& after, uint32_t from, uint32_t to) const {
     ComparisonOptions options;
@@ -152,6 +159,9 @@ struct HeadsBed {
   std::vector<std::filesystem::path> backends;
   std::shared_ptr<const domain::StorageKey> domain_key;
   std::shared_ptr<const domain::StorageKey> node_local;
+  // The suite custody is made and opened under, and the clock and files, as dagda-migrate's root holds them. Mutable: the
+  // accessors hand out what the const passes use.
+  mutable test::TestPorts ports;
 };
 
 // Two journal frames as an older Macha wrote them (0.93.4 writes the file only
@@ -276,6 +286,8 @@ heads::ReplicaOptions macha_options(const std::filesystem::path& directory, bool
     options.aad = [](const Magic& magic) { return v18_aad(magic); };
   }
   options.codec = codec;
+  options.time = &bed.ports.steady();
+  options.files = &bed.ports.files();
   options.logger = test::quiet_logger();
   return options;
 }
@@ -451,7 +463,7 @@ struct CrashHeads {
   void expect_nobody_opens() const {
     const auto marker = read_text(bed.state / "storage-layout");
     EXPECT_NE(marker, "macha-state-layout-v18\n");
-    EXPECT_THROW(store::open_state_layout(bed.state, store::SealingScheme::v19(domain::domain_v1)), std::runtime_error) << marker;
+    EXPECT_THROW(store::open_state_layout(bed.state, store::SealingScheme::v19(domain::domain_v1), bed.ports.files()), std::runtime_error) << marker;
   }
 
   HeadsBed bed;
@@ -640,12 +652,12 @@ TEST(MigrateHeads, RefusesBeforeTheFirstWrite) {
   refused([](HeadsBed& bed) { test::flip_byte_at(bed.v18_dir() / "author.meta", 40); }, "Open it once under Macha 0.93.4");
   refused([](HeadsBed& bed) { std::filesystem::create_directories(bed.v19_dir()); }, "both");
   // Another cluster's key: nothing opens.
-  refused([](HeadsBed& bed) { (void)test::v18::cluster_key_from(bed.cluster_key_file, "another cluster\n"); }, "opens under neither");
+  refused([](HeadsBed& bed) { (void)test::v18::cluster_key_from(bed.ports.files(), bed.cluster_key_file, "another cluster\n"); }, "opens under neither");
   // A node running: its lock is held.
   {
     HeadsBed bed;
     bed.write_metadata(every_kind(*bed.domain_key));
-    store::StorageLock held(bed.state);
+    store::StorageLock held(bed.state, bed.ports.files());
     const auto digest = bed.digest();
     EXPECT_THROW((void)bed.forward(), MigrationRefused);
     EXPECT_EQ(bed.digest(), digest);
@@ -704,6 +716,8 @@ TEST(MigrateHeads, AV18StateMovesItsMetadataInTheSameRun) {
   options.magics = mm::magics();
   options.aad = [](const Magic& magic) { return v18_aad(magic); };
   options.codec = std::make_shared<test::NeutralCodec>();
+  options.time = &store.ports.steady();
+  options.files = &store.ports.files();
   options.logger = test::quiet_logger();
   heads::Hash256 head;
   {

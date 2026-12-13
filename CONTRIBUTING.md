@@ -50,18 +50,19 @@ which discipline it follows.
 ## Building and testing
 
 Dagda links an installed Dannan of the pinned minor, at least the pinned patch
-(`find_package(dannan 0.14.0 CONFIG)`; Dannan keeps its ABI across a minor's
-patches, and only within a minor). Once per checkout, build the pinned tag into
-`build/deps/`, after the stack's Boost (Dannan's `tools/ci.sh boost` installs
-`dannan-boost1.92-dev` where it is not already):
+(`find_package(dannan 0.15.0 CONFIG)`; Dannan keeps its ABI across a minor's
+patches, and only within a minor). A dependency is linked, never copied or
+built from its sources inside Dagda's tree (the maintainer, 2026-12-07). On
+Debian 13, install `libdannan-dev` from the stack's apt repository, the newest
+that `debian/control` admits; it brings the stack's Boost:
 
 ```
-git clone --branch 0.14.0 --depth 1 https://github.com/tomdionysus/dannan.git build/deps/dannan-0.14.0
-build/deps/dannan-0.14.0/tools/ci.sh boost
-cmake -S build/deps/dannan-0.14.0 -B build/deps/dannan-0.14.0-build -DCMAKE_BUILD_TYPE=Release \
-  -DDANNAN_BUILD_TOOLS=OFF -DCMAKE_INSTALL_PREFIX=$PWD/build/deps/prefix
-cmake --build build/deps/dannan-0.14.0-build -j8 && cmake --install build/deps/dannan-0.14.0-build
+sudo tools/install-dannan.sh
 ```
+
+Elsewhere, or for a Dannan not yet released, use Dannan's own install prefix
+(built in Dannan's checkout by its instructions) and name it in
+`CMAKE_PREFIX_PATH`, or in `DANNAN_PREFIX` for `tools/ci.sh`.
 
 A sanitizer build builds that Dannan with the same sanitizer, into a prefix of its own, and
 configures Dagda with it too: `-DDANNAN_SANITIZE=address` (ASan with UBSan) or `thread`
@@ -72,7 +73,7 @@ Then:
 
 ```
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDAGDA_BUILD_TESTING=ON -DDAGDA_WARNINGS_AS_ERRORS=ON \
-  -DCMAKE_PREFIX_PATH=$PWD/build/deps/prefix
+  -DCMAKE_PREFIX_PATH=<Dannan's prefix, where it is not /usr>
 cmake --build build -j8
 ./build/dagda_tests
 ```

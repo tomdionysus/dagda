@@ -60,7 +60,7 @@ struct Bed {
     legacy::write_file(v18.backend / ".macha.accounting", accounting(12345));
     legacy::write_file(v18.state / "availability" / "last-survey.bin", bytes_of("a survey"));
     {
-      ledger::HeldLedger held(v18.state / "ledger" / "control", bed.key, {}, test::quiet_logger());
+      ledger::HeldLedger held(v18.state / "ledger" / "control", bed.key, {}, test::quiet_logger(), bed.ports.files());
       EXPECT_TRUE(held.seeded());
     }
   }
@@ -77,6 +77,7 @@ struct Bed {
 
   ManifestOptions pass_options(std::shared_ptr<MetadataManifestReader> metadata = std::make_shared<FilledMetadata>()) const {
     ManifestOptions options;
+    options.files = &v18.ports.files();
     options.backends = {v18.backend};
     options.cache = v18.cache;
     options.node = v18.node;
@@ -85,7 +86,7 @@ struct Bed {
   }
 
   ManifestSummary pass(const std::string& name, ManifestOptions options) const {
-    return write_manifest(manifests / name, v18.state, v18.cluster(), v18.custody(), options);
+    return write_manifest(manifests / name, v18.state, v18.file_key(), v18.node_local(), options);
   }
   ManifestSummary pass(const std::string& name) const { return pass(name, pass_options()); }
 
@@ -347,7 +348,7 @@ TEST(MigrateCompareDamage, AHeldRecordLost) {
   Bed bed;
   bed.migrate_with_manifests();
   {
-    ledger::ObjectTrie trie(bed.v18.state / "ledger" / "control", bed.v18.node_local(), {}, test::quiet_logger());
+    ledger::ObjectTrie trie(bed.v18.state / "ledger" / "control", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
     trie.apply(std::vector<ledger::ObjectTrie::Change>{{bed.v18.control_objects[0].first, std::nullopt}});
   }
   expect_names(bed.after_damage(), "object " + store::to_string(bed.v18.control_objects[0].first) + " is no longer held");
@@ -357,7 +358,7 @@ TEST(MigrateCompareDamage, AClaimLost) {
   Bed bed;
   bed.migrate_with_manifests();
   {
-    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-data", bed.v18.node_local(), {}, test::quiet_logger());
+    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-data", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
     trie.apply(std::vector<ledger::ObjectTrie::Change>{{bed.v18.loose[1].first, std::nullopt}});
   }
   expect_names(bed.after_damage(),
@@ -370,7 +371,7 @@ TEST(MigrateCompareDamage, ADotChanged) {
   {
     ledger::retention_format::ObjectState state;
     state.adds[bed.v18.origin] = 99;
-    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-data", bed.v18.node_local(), {}, test::quiet_logger());
+    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-data", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
     trie.apply(std::vector<ledger::ObjectTrie::Change>{{bed.v18.loose[1].first, ledger::retention_format::encode_state(state)}});
   }
   const auto origin = dannan::identity::to_string(bed.v18.origin);
@@ -381,7 +382,7 @@ TEST(MigrateCompareDamage, ADotChanged) {
 TEST(MigrateCompareDamage, AClaimsJournalFrameLost) {
   Bed bed;
   bed.migrate_with_manifests();
-  dannan::identity::durable_replace_file(bed.v18.state / "retention" / "claims.log", {});
+  dannan::identity::durable_replace_file(bed.v18.state / "retention" / "claims.log", {}, bed.bed.ports.files());
   expect_names(bed.after_damage(), "frame 0 is lost: add class");
 }
 
@@ -391,7 +392,7 @@ TEST(MigrateCompareDamage, AReferenceCountChanged) {
   {
     Bytes three(8, 0);
     three[7] = 3;
-    ledger::ObjectTrie trie(bed.v18.state / "ledger" / "referenced" / "extents", bed.v18.node_local(), {}, test::quiet_logger());
+    ledger::ObjectTrie trie(bed.v18.state / "ledger" / "referenced" / "extents", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
     trie.apply(std::vector<ledger::ObjectTrie::Change>{{bed.v18.loose[1].first, three}});
   }
   expect_names(bed.after_damage(), "count of " + store::to_string(bed.v18.loose[1].first) + " changed from 2 to 3");
@@ -505,7 +506,7 @@ TEST(MigrateCompareDamage, ALedgerUnderTheWrongKeyIsNotChecked) {
   Bed bed;
   bed.migrate_with_manifests();
   {
-    ledger::ObjectTrie trie(bed.v18.state / "ledger" / "control", bed.v18.node_local(), {}, test::quiet_logger());
+    ledger::ObjectTrie trie(bed.v18.state / "ledger" / "control", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
     trie.rekey(test::key_of(0x7a));
   }
   const auto report = bed.after_damage();
@@ -560,7 +561,7 @@ TEST(MigrateCompareDamage, AnUnexpectedExtraClaim) {
   {
     ledger::retention_format::ObjectState state;
     state.adds[bed.v18.origin] = 5;
-    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-data", bed.v18.node_local(), {}, test::quiet_logger());
+    ledger::ObjectTrie trie(bed.v18.state / "retention" / "ledger-data", bed.v18.node_local(), {}, test::quiet_logger(), bed.bed.ports.files());
     trie.apply(std::vector<ledger::ObjectTrie::Change>{{bed.v18.loose[0].first, ledger::retention_format::encode_state(state)}});
   }
   expect_names(bed.after_damage(), "claim on " + store::to_string(bed.v18.loose[0].first) + " is new");
@@ -870,7 +871,7 @@ TEST(MigrateComparePass, AStoreANodeHoldsOpenIsRefused) {
   Bed bed;
   for (const auto& root : {bed.v18.state, bed.v18.backend, bed.v18.control, bed.v18.cache}) {
     SCOPED_TRACE(root);
-    store::StorageLock held(root);
+    store::StorageLock held(root, bed.bed.ports.files());
     try {
       (void)bed.pass("m");
       ADD_FAILURE() << "not refused";
@@ -882,7 +883,7 @@ TEST(MigrateComparePass, AStoreANodeHoldsOpenIsRefused) {
   }
   // Dannan's lock on the node's state, too.
   {
-    dannan::identity::StateLock held(bed.v18.node_state);
+    dannan::identity::StateLock held(bed.v18.node_state, ".dannan.lock", bed.bed.ports.files());
     auto options = bed.pass_options();
     options.node_state = bed.v18.node_state;
     EXPECT_THROW((void)bed.pass("m", options), MigrationRefused);
@@ -909,7 +910,7 @@ TEST(MigrateComparePass, AManifestInsideAStoreOrOverAnotherIsRefused) {
   const auto options = bed.pass_options();
   const auto refused = [&](const std::filesystem::path& where) {
     try {
-      (void)write_manifest(where, bed.v18.state, bed.v18.cluster(), bed.v18.custody(), options);
+      (void)write_manifest(where, bed.v18.state, bed.v18.file_key(), bed.v18.node_local(), options);
       ADD_FAILURE() << "not refused: " << where;
     } catch (const MigrationRefused& error) {
       EXPECT_NE(std::string(error.what()).find(where.string()), std::string::npos) << error.what();
@@ -933,9 +934,9 @@ TEST(MigrateComparePass, AStateNotOfEitherLayoutOrAWrongKeyIsRefused) {
   std::filesystem::remove(bed.v18.state / "storage-layout");
   EXPECT_THROW((void)bed.pass("m"), MigrationRefused);
   legacy::write_state_layout_v18(bed.v18.state);
-  const auto wrong = cluster_key_from(bed.bed.dir.path() / "wrong.key", "another cluster\n");
+  const auto wrong = cluster_key_from(bed.bed.ports.files(), bed.bed.dir.path() / "wrong.key", "another cluster\n");
   try {
-    (void)write_manifest(bed.manifests / "m", bed.v18.state, wrong, bed.v18.custody(), bed.pass_options());
+    (void)write_manifest(bed.manifests / "m", bed.v18.state, wrong, bed.v18.node_local(), bed.pass_options());
     ADD_FAILURE() << "not refused";
   } catch (const MigrationRefused& error) {
     EXPECT_NE(std::string(error.what()).find("wrong cluster key"), std::string::npos) << error.what();
@@ -963,8 +964,9 @@ TEST(MigrateCompare, ThereAndBackComparesEqualUnderLayoutV18) {
   (void)bed.pass("before");
   (void)bed.v18.migrate();
   MigrationOptions back;
+  back.files = &bed.bed.ports.files();
   back.cache = bed.v18.cache;
-  (void)migrate_state_back(bed.v18.state, {bed.v18.backend}, bed.v18.cluster(), bed.v18.custody(), back);
+  (void)migrate_state_back(bed.v18.state, {bed.v18.backend}, bed.v18.file_key(), bed.v18.node_local(), back);
   (void)bed.pass("back");
   ComparisonOptions same;
   same.after_layout = 18;
@@ -1071,7 +1073,7 @@ TEST(MigrateCompareReaders, TheReadOnlyTrieWalkAgreesWithTheTrie) {
     changes.push_back({object_id(data), Bytes(8, static_cast<uint8_t>(n))});
   }
   {
-    ledger::ObjectTrie trie(dir, key, {}, test::quiet_logger());
+    ledger::ObjectTrie trie(dir, key, {}, test::quiet_logger(), bed.ports.files());
     trie.apply(changes);
     trie.checkpoint();
     // In the journal, over the saved nodes: one erased, one changed, one new.
@@ -1086,7 +1088,7 @@ TEST(MigrateCompareReaders, TheReadOnlyTrieWalkAgreesWithTheTrie) {
   EXPECT_EQ(walk.records, 1000u);
   EXPECT_EQ(walk.journal_frames, 1u);
   EXPECT_FALSE(walk.journal_damaged);
-  ledger::ObjectTrie trie(dir, key, {}, test::quiet_logger());
+  ledger::ObjectTrie trie(dir, key, {}, test::quiet_logger(), bed.ports.files());
   EXPECT_EQ(walked, trie.next(std::nullopt, 2000));
 }
 
@@ -1099,7 +1101,7 @@ TEST(MigrateCompareReaders, TheReadOnlyTrieWalkRefusesAnotherKeyAndAMissingFile)
   EXPECT_EQ(ledger::ObjectTrie::read_only(dir, *key, visit).records, 0u);
   EXPECT_FALSE(std::filesystem::exists(dir));
   {
-    ledger::ObjectTrie trie(dir, key, {}, test::quiet_logger());
+    ledger::ObjectTrie trie(dir, key, {}, test::quiet_logger(), bed.ports.files());
     std::vector<ledger::ObjectTrie::Change> changes{{object_id(pattern(16, 1)), Bytes{1}}};
     trie.apply(changes);
     trie.checkpoint();
@@ -1119,7 +1121,7 @@ TEST(MigrateCompareReaders, TheReadOnlyJournalScanLeavesTheFileAndTellsATearFrom
   const auto key = test::key_of(0x31);
   const std::array<uint8_t, 8> aad{'T', 'E', 'S', 'T', 'A', 'A', 'D', '1'};
   {
-    ledger::SealedJournal journal(path, key, aad, 1 << 20, test::quiet_logger());
+    ledger::SealedJournal journal(path, key, aad, 1 << 20, test::quiet_logger(), bed.ports.files());
     journal.append(bytes_of("one"));
     journal.append(bytes_of("two"));
   }

@@ -165,9 +165,4 @@ std::vector<std::pair<std::filesystem::path, uint64_t>> PosixLocalStoreFiles::li
   return files;
 }
 
-LocalStoreFiles& posix_local_store_files() noexcept {
-  static PosixLocalStoreFiles files;
-  return files;
-}
-
 }  // namespace dagda::store

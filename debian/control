@@ -5,8 +5,8 @@ Maintainer: tomdionysus <tomdionysus@users.noreply.github.com>
 Build-Depends:
  debhelper-compat (= 13),
  cmake,
- libdannan-dev (>= 0.14.0),
- libdannan-dev (<< 0.15~),
+ libdannan-dev (>= 0.15.0),
+ libdannan-dev (<< 0.16~),
  dannan-boost1.92-dev (>= 1.92.0-1),
  libssl-dev,
  libgtest-dev <!nocheck>,
@@ -17,7 +17,7 @@ Vcs-Git: https://github.com/tomdionysus/dagda.git
 Vcs-Browser: https://github.com/tomdionysus/dagda
 Rules-Requires-Root: no
 
-Package: libdagda0.8.5
+Package: libdagda0.8
 Architecture: any
 Multi-Arch: same
 Depends:
@@ -29,17 +29,17 @@ Description: distributed object store for a cluster of trusted machines
  their own keys, and the heads that name what a system has written. It is a
  hosted system on Dannan, the network layer.
  .
- This package holds the shared library. Each release is its own package,
- since no release promises another's ABI yet.
+ This package holds the shared library. Each minor release is its own
+ package; its patch releases keep its ABI.
 
 Package: libdagda-dev
 Architecture: any
 Multi-Arch: same
 Section: libdevel
 Depends:
- libdagda0.8.5 (= ${binary:Version}),
- libdannan-dev (>= 0.14.0),
- libdannan-dev (<< 0.15~),
+ libdagda0.8 (= ${binary:Version}),
+ libdannan-dev (>= 0.15.0),
+ libdannan-dev (<< 0.16~),
  ${misc:Depends},
 Suggests:
  libgtest-dev,

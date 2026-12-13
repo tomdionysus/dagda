@@ -15,6 +15,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include "dagda/export.h"
 #include "dagda/ledger/object_trie.h"
 
 namespace dagda::ledger {
@@ -22,7 +23,7 @@ namespace dagda::ledger {
 // One side of a diff: a trie that answers, for a batch of prefixes, the
 // subtrees one byte below each and the records below each. A snapshot or a
 // union here; a peer's trie over the wire (step 3).
-class TrieSource {
+class DAGDA_EXPORT TrieSource {
  public:
   virtual ~TrieSource() = default;
   virtual ObjectTrie::Summary root() = 0;
@@ -31,7 +32,7 @@ class TrieSource {
 };
 
 // A snapshot as a source. Keeps its own copy of the snapshot.
-class SnapshotSource final : public TrieSource {
+class DAGDA_EXPORT SnapshotSource final : public TrieSource {
  public:
   explicit SnapshotSource(ObjectTrie::Snapshot snapshot) : _snapshot(std::move(snapshot)) {}
   ObjectTrie::Summary root() override { return {_snapshot.size(), _snapshot.root_hash()}; }
@@ -43,7 +44,7 @@ class SnapshotSource final : public TrieSource {
 };
 
 // An id whose record differs: held by one side only, or with another value.
-struct TrieDifference {
+struct DAGDA_EXPORT TrieDifference {
   ObjectId id;
   std::optional<Bytes> left;
   std::optional<Bytes> right;
@@ -51,7 +52,7 @@ struct TrieDifference {
 };
 
 // What a diff asked of each side.
-struct TrieDiffCost {
+struct DAGDA_EXPORT TrieDiffCost {
   // Batches of questions: one children() and one records() a side count as
   // one round each.
   size_t rounds = 0;
@@ -67,7 +68,7 @@ struct TrieDiffCost {
 inline constexpr size_t trie_diff_prefixes_max = size_t{1} << 24;
 
 // What one diff may ask. The caller's (AvailabilityOptions carries the survey's).
-struct TrieDiffOptions {
+struct DAGDA_EXPORT TrieDiffOptions {
   // Prefixes asked of each side, children and records together (TrieDiffCost::prefixes).
   size_t prefixes_max = trie_diff_prefixes_max;
 };
@@ -76,7 +77,7 @@ struct TrieDiffOptions {
 // record outside the prefix asked, records out of order, a count of answers
 // other than the prefixes asked), or a descent past the budget. The source
 // counts as one that could not answer, never as one that did.
-class TrieDiffFailed : public std::runtime_error {
+class DAGDA_EXPORT TrieDiffFailed : public std::runtime_error {
  public:
   using std::runtime_error::runtime_error;
 };
@@ -91,14 +92,14 @@ class TrieDiffFailed : public std::runtime_error {
 // answer outside the protocol or for more than `options.prefixes_max`
 // prefixes; nothing from the round that broke it is visited. Waits on what
 // the sources wait on; an exception from a source ends it.
-TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function<void(const TrieDifference&)>& visit, const std::function<void()>& pause = {},
-                        const TrieDiffOptions& options = {});
+DAGDA_EXPORT TrieDiffCost diff_tries(TrieSource& left, TrieSource& right, const std::function<void(const TrieDifference&)>& visit,
+                                     const std::function<void()>& pause = {}, const TrieDiffOptions& options = {});
 
 // The records of `wanted` whose ids none of `held` holds, in id order: one
 // pass over each in step, a page at a time. `pause`, if given, is called
 // between pages. Waits on the state device.
-void records_not_held(const ObjectTrie::Snapshot& wanted, std::span<const ObjectTrie::Snapshot> held,
-                      const std::function<void(const ObjectTrie::Record&)>& visit, const std::function<void()>& pause = {});
+DAGDA_EXPORT void records_not_held(const ObjectTrie::Snapshot& wanted, std::span<const ObjectTrie::Snapshot> held,
+                                   const std::function<void(const ObjectTrie::Record&)>& visit, const std::function<void()>& pause = {});
 
 // The wire form of a question to a peer's trie and its answers (requirement
 // L7, protocol 23's bytes; the rounds that carry them are step 3's). `root`
@@ -114,7 +115,7 @@ inline constexpr size_t trie_question_max = 64;
 inline constexpr size_t trie_records_max = 512;
 // The most prefixes one question of this kind carries.
 constexpr size_t trie_question_limit(TrieQuestionKind kind) noexcept { return kind == TrieQuestionKind::records ? trie_records_max : trie_question_max; }
-struct TrieQuestion {
+struct DAGDA_EXPORT TrieQuestion {
   TrieQuestionKind kind = TrieQuestionKind::root;
   TrieName trie = TrieName::held_data;
   Hash256 at{};
@@ -122,14 +123,14 @@ struct TrieQuestion {
   bool operator==(const TrieQuestion&) const = default;
 };
 // Throws std::invalid_argument for more prefixes than the kind carries.
-Bytes encode_trie_question(const TrieQuestion&);
-TrieQuestion decode_trie_question(std::span<const uint8_t>);
-Bytes encode_trie_root(const ObjectTrie::Summary&);
-ObjectTrie::Summary decode_trie_root(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode_trie_question(const TrieQuestion&);
+DAGDA_EXPORT TrieQuestion decode_trie_question(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode_trie_root(const ObjectTrie::Summary&);
+DAGDA_EXPORT ObjectTrie::Summary decode_trie_root(std::span<const uint8_t>);
 // Only the non-empty slots travel.
-Bytes encode_trie_children(std::span<const ObjectTrie::Children>);
-std::vector<ObjectTrie::Children> decode_trie_children(std::span<const uint8_t>);
-Bytes encode_trie_records(std::span<const std::vector<ObjectTrie::Record>>);
-std::vector<std::vector<ObjectTrie::Record>> decode_trie_records(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode_trie_children(std::span<const ObjectTrie::Children>);
+DAGDA_EXPORT std::vector<ObjectTrie::Children> decode_trie_children(std::span<const uint8_t>);
+DAGDA_EXPORT Bytes encode_trie_records(std::span<const std::vector<ObjectTrie::Record>>);
+DAGDA_EXPORT std::vector<std::vector<ObjectTrie::Record>> decode_trie_records(std::span<const uint8_t>);
 
 }  // namespace dagda::ledger

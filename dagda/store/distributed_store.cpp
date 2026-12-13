@@ -2658,7 +2658,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
 
 std::optional<dannan::sched::RetainedMemoryLedger::Lease> DistributedStore::read_memory(const ReadOptions& options, bool own_deadline,
                                                                                         dannan::contract::TimePoint until) {
-  // The budget waits on the steady clock and only sees a cancel when woken, so the
+  // The budget waits on the node's time and only sees a cancel when woken, so the
   // wait is taken in slices, the flag read between them, as the arbiter polls it. A
   // read with no deadline of its own waits under the no-progress bound its peer calls
   // have: no call here waits for ever.
@@ -2667,19 +2667,22 @@ std::optional<dannan::sched::RetainedMemoryLedger::Lease> DistributedStore::read
   // Rounded up, so a wait that runs out ends at or past the read's deadline, never a
   // part of a millisecond before it.
   const auto left = own_deadline ? std::chrono::ceil<std::chrono::milliseconds>(until - _time.now()) : _options.call_no_progress;
-  const auto end = dannan::contract::Clock::now() + std::max(left, std::chrono::milliseconds::zero());
+  // On the node's time, the one the budget reads a deadline on (Dannan 0.15): a deadline
+  // on the real clock is already past on a node whose time runs ahead of it, and the
+  // budget refused at once, which read as stopping.
+  const auto end = _time.now() + std::max(left, std::chrono::milliseconds::zero());
   auto& budget = _context.budget();
   // An extent no class but control could ever hold is refused at once, not waited on.
   if (const auto stats = budget.stats(); _options.extent_size > stats.capacity_bytes - stats.control_reserve_bytes) return std::nullopt;
   while (true) {
     if (options.cancelled && options.cancelled->load(std::memory_order_relaxed)) return std::nullopt;
-    const auto now = dannan::contract::Clock::now();
+    const auto now = _time.now();
     if (now >= end) return budget.reserve(work, object_payload_owner, _options.extent_size);
     const auto until_slice = std::min(end, now + slice);
     if (auto lease = budget.acquire(work, object_payload_owner, _options.extent_size, until_slice)) return lease;
     // Empty well inside its slice: the budget is stopping, which asking again does not
     // change. A timed wait may wake a little early; that is a slice, not a refusal.
-    if (dannan::contract::Clock::now() < now + slice / 2 && until_slice > now + slice / 2) return std::nullopt;
+    if (_time.now() < now + slice / 2 && until_slice > now + slice / 2) return std::nullopt;
     if (_stopping.load(std::memory_order_relaxed)) return std::nullopt;
   }
 }

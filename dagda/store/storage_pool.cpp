@@ -221,7 +221,7 @@ void StoragePool::record_durability_failure(uint64_t domain, uint64_t durable) {
   if (_state.empty()) return;
   try {
     std::filesystem::create_directories(_state);
-    dannan::identity::durable_replace_file(_state / durability_failures_name, text);
+    dannan::identity::durable_replace_file(_state / durability_failures_name, text, _services.file_system);
   } catch (const std::exception& error) {
     // Held in memory for this process still; a restart without it would trust the cache.
     _services.logger.error("cannot record the durability failure under " + _state.string() + ": " + error.what());
@@ -365,7 +365,8 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
       probe = _key && found->check == backend_blind_check;
       token = found->token;
       token_known = true;
-      if (!have_state) dannan::identity::durable_replace_file(state_id, backend_marker_text(_sealing, _node, found->token, found->check) + "\n");
+      if (!have_state)
+        dannan::identity::durable_replace_file(state_id, backend_marker_text(_sealing, _node, found->token, found->check) + "\n", _services.file_system);
     } else if (have_state) {
       deactivate(backend, existing, "known backend marker is absent", generation);
       return false;
@@ -384,8 +385,8 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
       token = NodeId::random();
       token_known = true;
       const auto check = _key ? backend_key_check(*_key, _sealing.domain, token) : std::string(backend_blind_check);
-      dannan::identity::durable_replace_file(marker, backend_marker_text(_sealing, _node, token, check) + "\n");
-      dannan::identity::durable_replace_file(state_id, backend_marker_text(_sealing, _node, token, check) + "\n");
+      dannan::identity::durable_replace_file(marker, backend_marker_text(_sealing, _node, token, check) + "\n", _services.file_system);
+      dannan::identity::durable_replace_file(state_id, backend_marker_text(_sealing, _node, token, check) + "\n", _services.file_system);
       checked = _key != nullptr;
     }
 
@@ -413,10 +414,11 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
       local.sealing = _sealing;
       local.role = _role;
       local.ledger_key = _ledger_key;
-      store = std::make_shared<LocalStore>(options.path, local, _key,
-                                           LocalStore::Services{_services.threads, _services.observations, _services.progress,
-                                                                _services.logger.child("backend"), _services.time, _services.wall, _services.buffers},
-                                           LocalStoreMode::authoritative, durability_domain);
+      store =
+          std::make_shared<LocalStore>(options.path, local, _key,
+                                       LocalStore::Services{_services.threads, _services.observations, _services.progress, _services.logger.child("backend"),
+                                                            _services.time, _services.wall, _services.file_system, _services.store_files, _services.buffers},
+                                       LocalStoreMode::authoritative, durability_domain);
     } else {
       Lock lock(backend->mutex);
       durability_domain = backend->durability_domain;
@@ -441,8 +443,8 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
         // Proven: the marker carries the check from now on, so the next open
         // is refused at the marker if the key is wrong.
         const auto text = backend_marker_text(_sealing, _node, token, backend_key_check(*_key, _sealing.domain, token)) + "\n";
-        dannan::identity::durable_replace_file(marker, text);
-        dannan::identity::durable_replace_file(state_id, text);
+        dannan::identity::durable_replace_file(marker, text, _services.file_system);
+        dannan::identity::durable_replace_file(state_id, text, _services.file_system);
       }
     }
 
