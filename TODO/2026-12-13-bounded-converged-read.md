@@ -175,3 +175,17 @@ and converged_short in docs/ (heads guide) and the contract docs.
   replica (`space.h:482`), and a mutation's network waits hold `_mutation_mutex`, never the replica's. So an inline handler waits only on local work
   (memory, the replica's disk reads). Still to read before sending: the store's control handlers (`distributed_store.cpp:142`, `:3415`), and whether
   any replica path holds its lock across an fsync.
+
+## State at ~17:05Z (supersedes 16:50Z on the stall test; read first)
+
+- The stall test is NOT settled. With the diag marks removed, one advance gave a failure ("the store's completion did not arrive by its deadline",
+  15.5 s). Waiting for b's history entry before the advance: it never came in 15 s (test line 484), so without a step the read doesn't reach b's
+  history. The passing runs had history=1 within 1 s after the step and a log line "history holder: deadline of 2500 ms passed", which means that
+  call started before the step (calls end on the stepped clock, proved). That's a race in the order of events: unexplained, and not to be papered over.
+- Next, one instrumented run: in b's and c's interposes print the stepped time since start, the type and which space (lease or a's own) for every
+  ask from a; print the release's outcome and why; then read the sequence. Only after that, fix the test (or find a code fault: a read stage
+  starting past its time point would be the guard's own fault). `exchange.cpp:1062-1079` checks the time point before history_holders and before
+  leave, so look for a stage that doesn't: import_history_from_peer at :1072 takes `_options.survey_call`, not `survey_bound(read)`. Suspect.
+- A mutation refuses a short read and retries; each retry is a fresh read costing up to survey_call (bounded by retries). Goes in the report.
+- Single-flight test: green, red pending. Reds: `space.cpp:360` (a short view is never current) and `exchange.cpp:1005` (survey_bound returns
+  survey_call); apply on the venus copy with ssh sed, run once each, restore by scp from local.
