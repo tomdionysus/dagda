@@ -30,14 +30,15 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
      the input read (done, finds nothing): the stamp's one reader is the head decoder (`register_map.cpp:178`, `in.u64()` then `in.finish()`, a short or long payload a
      DecodeError); item 2 reads only that decoded u64 (`StampWatch::judge`, :600). Every u64 is in range: the physical part is `value >> 16`, under 2^48 ms, so the signed
      difference with the wall cannot overflow; the largest stamp is about 8900 years ahead and is refused, never wrapped; zero is a head no HLC commit stamped.
-  2. **The restore guard** (`feature/restore-guard`, `build/wt-guard`, local, 952352dd plus an uncommitted mend). Venus run (952352dd, GCC release): 1450 ran, 1440 passed, 10 failed: the first
-     run's ten ("The guard's first green run", below) less `HeadsSurvey.ALeaseAcquireIsNotHeld...` (passed), plus the DistributedStore race (item 2 above). Its reds ran too early, before the
-     mends (`/root/guard/reds.txt` on venus); run them again after. **Mend 7 written, not built**: `Replica::accept`, own proposal: a held head that does not descend from it by history yet bears
-     its number in its clock -> leave the author, `Own::author_left` (replaces the by-clock-only check). Next: the test corrections listed below (each with its reason, only where the
-     accepted C says the test was wrong), explain the NodeMaintenance one; the first two are Macha's assertions with changed premises: report them to the coordinator. Then those cases and
-     their suites once, then `guard-reds-venus.py` once, then merge, and send the coordinator the D error's answer.
-- **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
-  with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). Item 2 is coded next.
+  2. **The restore guard** (`feature/restore-guard`, `build/wt-guard`, local): 502f18f1 mend 7 (`Replica::accept`: a held head not descended from the own proposal by history
+     yet bearing its number in its clock -> leave the author, `Own::author_left`); 2fb73ca0 the seven test corrections (below, each with its reason in the test); 33dac757
+     `forget_own` counts by path (the node opens a space of its own, a third own.meta). Venus, GCC release: `HeadsReplica.*:HeadsMessages.*:HeadsCommit.*:NodeHeadsRestored.*:
+     LeaseHeads.*:NodeMaintenance.*` 141 of 142, the one `forget_own`, then `NodeHeadsRestored.*` 7 passed. **Running now**: `guard-reds-venus.py` once (task bqdo584fh,
+     `/root/guard/reds.txt`; the `ownclock` rule now takes out mend 7's line), claim `main` on corvus-venus until 14:00Z. Then: release the claim; the full suite once; squash
+     onto develop; push; send the coordinator one report: the reds, the suite, the two Macha-premise corrections (TheSetAsideTime..., AnAncestorChangesNothing: history now
+     whole there, so given a parent nobody holds), the D error's answer, and item 2's input read (item 1 above).
+- **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal (done); (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
+  with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). 
   **Item 3 goes ahead without Dannan (the maintainer, through Dannan, 2026-12-13: no call to lower the clock ceiling, ever).** A node whose ceiling is ahead waits for real time or rejoins under a
   new identity; the tool reports this node's ceiling (Dannan's `read_clock_ceiling`, or names `dannan-custody ceiling` where it is sealed) and never calls the space clear while it is ahead (test 12).
   The lease space carries no HLC stamps (answered with item 2's code).
