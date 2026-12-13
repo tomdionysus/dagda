@@ -3776,6 +3776,40 @@ TEST(StoreRepair, AFailedDiffIsAskedAgainOnATimer) {
   EXPECT_EQ(b.calls_of(message::trie_diff), asked);
 }
 
+// The duty share is the node's time: a survey that took ten seconds of it holds the
+// next paced one (an inventory change alone) until share times that from its start.
+// Measured on another clock, the survey's cost and its pace would disagree.
+TEST(StoreRepair, ASurveysCostAndItsPaceAreOneClock) {
+  dannan::test::SteppedTime time;
+  Cluster cluster(std::chrono::hours(24));
+  auto surveyor = options(2, 2);
+  surveyor.time = &time;
+  auto& a = cluster.add("a", surveyor);
+  auto& b = cluster.add("b", options(2, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto held = local_objects(b, 20, 1024, 8);
+  auto provider = referring_to(held);
+  a.publish_inventory(provider);
+  std::atomic_bool slow{true};
+  b.interpose([&](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::trie_diff && slow.exchange(false)) time.advance(10s);
+    return std::nullopt;
+  });
+  const auto started = time.now();
+  ASSERT_TRUE(a.availability().refresh());
+  ASSERT_FALSE(slow.load()) << "the survey asked b nothing";
+  b.interpose({});
+
+  auto fewer = referring_to(decltype(held)(held.begin(), held.begin() + 10));
+  a.publish_inventory(fewer);
+  const auto asked = b.calls_of(message::trie_diff);
+  EXPECT_FALSE(a.availability().refresh());
+  EXPECT_EQ(b.calls_of(message::trie_diff), asked);
+  ASSERT_TRUE(a.availability().due().has_value());
+  EXPECT_EQ(*a.availability().due(), started + AvailabilityOptions{}.share * 10s);
+}
+
 // A trie question names the snapshot its root question pinned; one no longer
 // pinned is refused 410, and a records question past a leaf 413.
 TEST(StoreRepair, ATrieQuestionNamesAPinnedSnapshot) {

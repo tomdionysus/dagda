@@ -21,7 +21,6 @@
 namespace dagda::store {
 namespace {
 
-using dannan::contract::Clock;
 using dannan::contract::TimePoint;
 using dannan::identity::NodeId;
 using dannan::membership::NodeRecord;
@@ -133,7 +132,8 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     later(now + _options.seed_retry);
     return false;
   }
-  const auto refresh_started = Clock::now();
+  // The survey's cost is paced on the node's time (survey_due), so it is measured on it.
+  const auto refresh_started = _time.now();
   const bool lost = _surveyed && view.identity.removals != _joined_identity.removals;
   const bool changed = !_surveyed || inventory != _joined_inventory || view.identity.hash != _joined_identity.hash || lost;
   const bool gained_only = _surveyed && changed && !lost && inventory == _joined_inventory;
@@ -234,7 +234,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     kept(next.survey.unavailable);
     kept(next.survey.unknown);
   }
-  if (ask || changed) _surveyed_cost = Clock::now() - refresh_started;
+  if (ask || changed) _surveyed_cost = _time.now() - refresh_started;
   // Macha's line but its path table's word (table=), which stays in Macha's.
   const auto referenced = inventory->size(contract::RetentionClass::data);
   _logger.debug("availability surveyed generation=" + std::to_string(next.generation) + " referenced=" + std::to_string(referenced) +
