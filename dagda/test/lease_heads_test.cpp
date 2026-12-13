@@ -341,7 +341,11 @@ TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
     EXPECT_NE(again.why.find("compared with 1 of 2 active nodes, and a claim needs 2"), std::string::npos) << again.why;
     EXPECT_EQ(a.api().leases().read("test", "work"), let_go.lease) << "a refused claim changed the record";
 
+    // Heard again, a decides on its own record and writes, and the join finds b's claim standing: lost. Once it holds
+    // b's record, it does not write: held elsewhere.
     b.interpose({});
+    const auto joined = a.api().leases().acquire("test", "work", deadline);
+    EXPECT_EQ(joined.outcome, Acquisition::Outcome::lost) << lease::outcome_name(joined.outcome) << ": " << joined.why;
     const auto after = a.api().leases().acquire("test", "work", deadline);
     EXPECT_EQ(after.outcome, Acquisition::Outcome::held_elsewhere) << lease::outcome_name(after.outcome) << ": " << after.why;
     EXPECT_TRUE(reads(a, "test", "work", b.api().leases().read("test", "work"))) << "the two never agreed on the holder";

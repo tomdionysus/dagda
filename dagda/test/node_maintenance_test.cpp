@@ -592,12 +592,13 @@ heads::Dot commit_piece(ClusterNode& node, const heads::SpaceId& space, const st
 
 // The author record 0.5.0 wrote for a space that had none: the node's own id, nothing authored
 // yet; or `author`, an id it had before. An upgraded store keeps it until it is opened
-// (Replica::leave_node_author). Written before the space's first commit.
+// (Replica::leave_node_author). Written before the space's first commit, or with `reserved` the
+// highest number the author had given, so that no number it gives next is one a head already bears.
 void author_as_0_5_0(ClusterNode& node, const domain::StorageKey& key, const heads::SpaceId& space, const heads::Magic& magic,
-                     const std::optional<heads::NodeId>& author = std::nullopt) {
+                     const std::optional<heads::NodeId>& author = std::nullopt, uint64_t reserved = 0) {
   dannan::net::Writer plain;
   plain.fixed(author.value_or(node.id()).bytes);
-  plain.u64(0);
+  plain.u64(reserved);
   plain.u64(0);
   plain.u32(0);
   const auto aad = heads::replica_aad(domain::domain_v1, space)(magic);
@@ -942,8 +943,9 @@ ClusterNodeOptions stepped_options(const dannan::test::SteppedWall& wall, size_t
 }
 
 // Both spaces of `node` as 0.5.0 left them, under `author`: the node's own id, or one it had before.
-void both_author_as(ClusterNode& node, std::initializer_list<heads::SpaceId> spaces, const heads::NodeId& author) {
-  for (const auto& space : spaces) author_as_0_5_0(node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author);
+void both_author_as(ClusterNode& node, std::initializer_list<heads::SpaceId> spaces, const heads::NodeId& author, uint64_t reserved = 0) {
+  for (const auto& space : spaces)
+    author_as_0_5_0(node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author, reserved);
 }
 
 // What the node left behind does with the gone node's tree space: opens it only once the
@@ -1184,7 +1186,9 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
   ASSERT_TRUE(cluster.dead_to(b, old_id));
   ASSERT_TRUE(cluster.dead_to(renamed, old_id));
 
-  both_author_as(renamed, {registers}, old_id);
+  // The record as the old id left it: its numbers reach the head's (with a lower one, the guard
+  // rightly finds the files restored and takes another author).
+  both_author_as(renamed, {registers}, old_id, last.sequence);
   wall.advance(24h * 31);
   ASSERT_TRUE(forgotten_at(renamed, old_id));
   ASSERT_TRUE(forgotten_at(b, old_id)) << "never forgotten, so nothing is tested";

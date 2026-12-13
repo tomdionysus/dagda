@@ -1018,8 +1018,11 @@ TEST(HeadsReplica, TheSetAsideTimeOfAHeadNoLongerHeldIsForgotten) {
   const auto genesis = bed.genesis();
   const auto mine = record_with_clock(genesis.generation + 1, genesis.hash, {{a, 1}}, {"mine"});
   const auto theirs = record_with_clock(genesis.generation + 3, genesis.hash, {{b, 1}}, {"theirs"});
-  // Carries both.
-  const auto merged = record_with_clock(theirs.generation + 1, mine.hash, {{a, 1}, {b, 1}, {c, 1}}, {"mine", "theirs"});
+  // Carries both, on a previous nobody holds: its history is cut above both, so the clocks decide
+  // (the restore guard's C: where history is whole they may not).
+  Hash256 unheld{};
+  unheld.bytes[0] = 0x41;
+  const auto merged = record_with_clock(theirs.generation + 1, unheld, {{a, 1}, {b, 1}, {c, 1}}, {"mine", "theirs"});
   const uint64_t first = 10'000;
   const auto horizon = std::chrono::milliseconds(1000);
   const auto times = bed.path() / "set-aside.meta";
@@ -2199,9 +2202,13 @@ TEST(HeadsReplica, ThePreferredHeadIsTheHighestGenerationThenTheHigherHash) {
 TEST(HeadsReplica, AnAncestorChangesNothing) {
   ReplicaBed bed;
   const auto a = author(1);
-  const auto genesis = bed.genesis();
-  const auto old = record_with_clock(2, genesis.hash, {{a, 1}}, {"old"});
-  const auto now = record_with_clock(3, old.hash, {{a, 2}}, {"old", "now"});
+  (void)bed.genesis();
+  // `old` stands on a parent nobody holds, so the history behind `now` is cut above `covered`
+  // and the clocks may decide (the restore guard's C: where history is whole they may not).
+  Hash256 gone{};
+  gone.bytes[0] = 0x32;
+  const auto old = record_with_clock(3, gone, {{a, 1}}, {"old"});
+  const auto now = record_with_clock(4, old.hash, {{a, 2}}, {"old", "now"});
   Hash256 elsewhere{};
   elsewhere.bytes[0] = 0x31;
   const auto covered = record_with_clock(2, elsewhere, {{a, 1}}, {"covered"});
@@ -2215,7 +2222,7 @@ TEST(HeadsReplica, AnAncestorChangesNothing) {
   };
   {
     Replica replica(options);
-    ASSERT_TRUE(replica.store_commit(old));
+    ASSERT_TRUE(replica.import_history(rootless_entry(old)));
     ASSERT_TRUE(replica.accept_commit(accepted_by_two(old)));
     ASSERT_TRUE(replica.store_commit(now));
     ASSERT_TRUE(replica.accept_commit(accepted_by_two(now)));

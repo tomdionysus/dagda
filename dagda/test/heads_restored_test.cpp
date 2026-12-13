@@ -47,7 +47,10 @@ void restore(test::ClusterNode& node, const std::filesystem::path& from) {
   node.start();
 }
 
+// The space, opened if this run of the node has not opened it yet: a second open is refused.
 Space& opened(test::ClusterNode& node) {
+  const auto id = node.api().heads().id_of("test/restored");
+  if (auto* open = node.dagda_node().spaces()->find(id)) return *open;
   const auto result = node.api().heads().open(test::founded_spec("test/restored"), 10s);
   EXPECT_TRUE(result.opened) << result.why;
   auto* space = node.dagda_node().spaces()->find(result.space);
@@ -272,12 +275,16 @@ TEST(NodeHeadsRestored, ACommitUnderANumberUsedBeforeIsNotAnsweredAsHeldByAMajor
   const auto before = put(a, "before");
   ASSERT_TRUE(before.finished) << before.why;
 
-  // A backup from before own.meta, and a commit after it under the next number.
+  // A backup from before own.meta, and two commits after it: the first under the number the restored
+  // node will give again, the second so that b's history, compacted, is cut above that number (where
+  // b's history reaches it, the history answers and the clocks are not asked).
   dannan::test::TempDir saved;
   back_up(a, saved.path() / "state");
   for (const auto& entry : std::filesystem::recursive_directory_iterator(saved.path() / "state"))
     if (entry.path().filename() == "own.meta") std::filesystem::remove(entry.path());
   ASSERT_TRUE(cluster.converged());
+  const auto numbered = put(a, "numbered");
+  ASSERT_TRUE(numbered.finished) << numbered.why;
   const auto lost = put(a, "lost");
   ASSERT_TRUE(lost.finished && lost.outcome) << lost.why;
   ASSERT_EQ(replica_on(b).committed().hash, lost.outcome->record.hash);

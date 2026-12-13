@@ -1829,8 +1829,9 @@ TEST(HeadsMessages, AHeadBehindByItsClockAloneIsNotAnsweredAsHeld) {
   ASSERT_TRUE(replica_on(b).accept_commit(test::accepted_by_two(held)));
   EXPECT_TRUE(offer(before));
 
-  // The same number from the same author, for a commit b's history does not reach.
-  const auto lost = test::record_with_clock(8, hash(2), {{test::author(7), 3}}, {"lost"});
+  // The same number from the same author, for a commit b's history does not reach. It sits below the cut (generation
+  // 7; b's history is whole down to 8), so only the clocks can let it go: at 8 the history itself answers no.
+  const auto lost = test::record_with_clock(7, hash(2), {{test::author(7), 3}}, {"lost"});
   ASSERT_TRUE(replica_on(b).import_history(test::rootless_entry(lost)));
   EXPECT_FALSE(offer(lost));
 }
