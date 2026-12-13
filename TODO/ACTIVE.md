@@ -628,7 +628,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **IoC fixes** (audit with the coordinator, 12 items): after the mission, but items 2-6, 8, 9 with the lease secret.
   Item 13: Dagda's own threads and timers run on real time, so `test::run_paced` (`test/fixtures/sim_nodes.h:39-64`)
   holds simulated worlds to real time in every consumer's suite; fix with injected executor and clock ports stepped
-  by the test, which also puts Dagda's threads and disk on the SimNodes schedule. Then an IoC check test (port
+  by the test, which also puts Dagda's threads and disk on the SimNodes schedule. Item 14 (found 2026-12-13): five library
+  headers default a parameter to a process clock, a process-global default the rule forbids: `heads/space.h:392` (`SpaceServices::wall`),
+  `heads/register_map.h:260` (`steady_time_source()`), `ledger/collector.h:70`, `node.h:337`, `store/local_store.h:212`. Mend: no default,
+  the root passes the clock; the check test below must fail on each. Then an IoC check test (port
   Lugh's), the 3 permission cases onto the file-system port's fake, and `CLAUDE.md`'s "only process global" line.
 - **Nanny audit item 11** (`2026-11-29-nanny-audit.md`): `heads/replica.cpp:1549-1551` stores orphan records from a
   scoped, authenticated peer with no bound before truncation. Low risk; a bound, test first.
