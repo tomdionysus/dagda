@@ -278,16 +278,24 @@ class Exchange {
   Space& space() noexcept { return *_space; }
 
   // ---- The seams a Space runs on ------------------------------------------
-  /// What a read or a mutation with no usable head stands on: Macha's read_record_base.
-  Record read_base();
+  /// What a read or a mutation with no usable head stands on: Macha's read_record_base, by one
+  /// time point, survey_call after it begins (the ruling of 2026-12-13). Each stage, the survey,
+  /// a head's holders and each fetch of its history, is given survey_call or the time left, the
+  /// lesser; none starts once it has passed, and no merge is started then. What the read left by
+  /// it is named in the answer's short_why, and the head is the best it had, this node's own at
+  /// least. So one read holds the spaces worker survey_call at most, plus the commits it makes
+  /// (a founding, a merge started in time), each bounded as a commit.
+  ConvergedRecord read_base();
   /// read_base(), and how many of the active nodes its head covers: a node counts when it
   /// answered the read's survey with its heads and each is in the head's history, never by the
   /// clocks alone. One that did not answer, has not opened this space, or holds a head that could
   /// not be imported or was set aside does not. Every peer is asked at once; the read goes on as
   /// soon as a majority counts and ends the calls still out, whose peers it holds nothing against.
-  /// Short of one it waits for every answer, survey_call at most, and names each node left out.
+  /// Short of one it waits for every answer, and names each node left out. Nothing it asks waits
+  /// past `by`, on this exchange's clock: each call, the survey's and the fetches of the heads it
+  /// found, is given survey_call or the time left, the lesser, and none starts once `by` has passed.
   /// Throws as read_base() does.
-  ComparedHead read_by_majority();
+  ComparedHead read_by_majority(dannan::contract::TimePoint by);
   /// A commit accepted here: the adverts, and a notice when the head set moved.
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
   /// A policy commit, published to the active set on the control frame (R2).
@@ -416,9 +424,18 @@ class Exchange {
   bool bool_of(const Peer& owner, const dannan::net::Message& reply);
   void note_refusal(const Peer& owner, const dannan::net::Message& reply) DANNAN_EXCLUDES(_refusals_mutex);
 
-  // With `bound`, each call of the walk is given that long rather than the call deadline.
+  // A read's one time point: nothing it asks is given past `by`, and nothing starts once `by` has
+  // passed. What it left by then is named in `left`, each "<host> (<stage>)": the read is short.
+  struct ReadBound {
+    dannan::contract::TimePoint by{};
+    std::vector<std::string> left;
+    void leave(const std::string& host, std::string_view stage);
+    std::string why() const;  // `left`, joined; empty for a whole read.
+  };
+  // With `bound`, each call of the walk is given that long rather than the call deadline. With
+  // `read`, no call is given past its time point, and none starts once it has passed.
   bool import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause,
-                                std::optional<std::chrono::milliseconds> bound = std::nullopt);
+                                std::optional<std::chrono::milliseconds> bound = std::nullopt, ReadBound* read = nullptr);
   // Of `sources`, those that answer for `hash`'s history entry within `bound`, all asked at once.
   // One that leaves it unanswered joins `missed`.
   std::vector<Peer> history_holders(const std::vector<Peer>& sources, const Hash256& hash, FrameType frame, std::chrono::milliseconds bound,
@@ -441,10 +458,19 @@ class Exchange {
   // A head no merge can be made with is set aside, so this never waits for one. Throws
   // HeadsNotReady when no head stands, or several and this space's owner gave no merge.
   // A peer in `missed`, or that joins it here, is asked nothing more; none given: this read's alone.
-  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr);
-  // read_group() past its survey: `surveyed` is what `nodes` answered.
-  Record settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed)
-      DANNAN_EXCLUDES(_unacceptable_mutex);
+  // With `read`, its survey is given survey_call or the time left, and a peer it could not ask by
+  // then, or that did not answer in the time cut short, is left.
+  Record read_group(const std::vector<Peer>& nodes, FrameType frame, const TreePause& pause = {}, PeersPassedOver* missed = nullptr, ReadBound* read = nullptr);
+  // read_group() past its survey: `surveyed` is what `nodes` answered. With `read`, each fetch of a
+  // head's history is given survey_call or the time left, the lesser, and a head not had by the
+  // time point is left, as one nobody gave is, and named. A merge it publishes is a commit, bounded
+  // as one; with `read`, none is started past the time point or on a read already short, and this
+  // node's own head is the answer. A head from a short read is returned uncached: the Space
+  // installs it labelled.
+  Record settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed,
+                      ReadBound* read = nullptr) DANNAN_EXCLUDES(_unacceptable_mutex);
+  // survey_call, or the time left before `read`'s time point when that is less: zero once it has passed.
+  std::chrono::milliseconds survey_bound(const ReadBound* read) const;
   // One merge and its publish: `left` is the lower hash. Throws what sets a head aside, a
   // MergeUnavailable or a DecodeError, and anything else for what ends the read.
   void reconcile(const std::vector<Peer>& nodes, const Record& left, const Record& right, FrameType frame, const TreePause& pause, size_t remaining);
@@ -452,8 +478,11 @@ class Exchange {
     bool complete = false;
     bool durable_history = false;
   };
-  RecoverySurvey recover_from_committed_checkpoints(const std::vector<Peer>& active);
-  Record discover_or_form(const TreePause& pause = {}, PeersPassedOver* missed = nullptr);
+  // With `read`, each call is given survey_call or the time left; one not made by then leaves the survey incomplete.
+  RecoverySurvey recover_from_committed_checkpoints(const std::vector<Peer>& active, const ReadBound* read = nullptr);
+  // With `read`, its survey and what follows run by the read's time point, and a space is not
+  // founded on a survey that time cut short.
+  Record discover_or_form(const TreePause& pause = {}, PeersPassedOver* missed = nullptr, ReadBound* read = nullptr);
   // repair_once, passing over the peers in `missed`, which those that leave an ask unanswered join.
   void repair_round(const TreePause& pause, PeersPassedOver& missed);
   // Whether a commit call or a history push set `peer` aside at `since` or after.

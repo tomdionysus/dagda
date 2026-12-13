@@ -402,7 +402,7 @@ std::vector<Exchange::Peer> Exchange::history_holders(const std::vector<Peer>& s
 }
 
 bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause,
-                                        std::optional<std::chrono::milliseconds> bound) {
+                                        std::optional<std::chrono::milliseconds> bound, ReadBound* read) {
   auto& local = _space->replica();
   if (local.history_contains(target)) {
     // A peer's full checkpoint may lack an older part of its ancestry, so a hole below a
@@ -430,7 +430,7 @@ bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target
         if (entry->previous != Hash256{}) parents.push_back(entry->previous);
         for (const auto& parent : parents) {
           if (!local.history_contains(parent)) {
-            (void)import_history_from_peer(owner, parent, frame, pause, bound);
+            (void)import_history_from_peer(owner, parent, frame, pause, bound, read);
             if (!remains_rootless()) return true;
           }
           if (local.history_contains(parent)) pending.push_back(parent);
@@ -461,11 +461,18 @@ bool Exchange::import_history_from_peer(const Peer& owner, const Hash256& target
       continue;
     }
     if (!task.loaded) {
+      // Past the read's time point nothing more is asked: what was not had is not had.
+      std::optional<std::chrono::milliseconds> each = bound;
+      if (read) {
+        const auto left = survey_bound(read);
+        if (left == std::chrono::milliseconds::zero()) return false;
+        each = std::min(bound.value_or(left), left);
+      }
       try {
         const auto payload = addressed(message::encode_hash(task.hash));
         CallOutcome outcome;
-        if (bound) {
-          auto pending = start_call(owner, _options.numbers.get_history_entry, payload, frame, *bound);
+        if (each) {
+          auto pending = start_call(owner, _options.numbers.get_history_entry, payload, frame, *each);
           outcome = wait_call(pending);
         } else {
           outcome = call(owner, _options.numbers.get_history_entry, payload, frame);
@@ -956,18 +963,48 @@ bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, 
   return accept_commit_on(owner, acceptance, frame);
 }
 
-Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round) {
+Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, const TreePause& pause, PeersPassedOver* round, ReadBound* read) {
   if (given.empty()) throw HeadsNotReady("metadata replicas unavailable");
   PeersPassedOver own;
   auto& missed = round ? *round : own;
-  auto surveyed = discover_accepted_heads(given, frame, _options.survey_call, missed);
+  const auto bound = survey_bound(read);
+  auto asked = given;
+  if (bound == std::chrono::milliseconds::zero()) {
+    // Past the time point only this node's own heads are surveyed; every peer is left.
+    for (const auto& peer : given)
+      if (peer.id != self() && !missed.contains(peer.id)) read->leave(peer.host, "not asked for its heads by the read's time point");
+    std::erase_if(asked, [&](const Peer& peer) { return peer.id != self(); });
+  }
+  const auto before = missed;
+  auto surveyed = discover_accepted_heads(asked, frame, bound, missed);
+  // A peer that missed a survey the time point cut short is left by it; one that missed a whole
+  // survey_call is cut off, as without a time point.
+  if (read && bound < _options.survey_call)
+    for (const auto& peer : asked)
+      if (missed.contains(peer.id) && !before.contains(peer.id)) read->leave(peer.host, "no answer for its heads by the read's time point");
   // What follows asks only those that answered: a peer cut off is neither a witness nor a replica.
-  auto nodes = given;
+  auto nodes = asked;
   std::erase_if(nodes, [&](const Peer& peer) { return missed.contains(peer.id); });
-  return settle_heads(nodes, std::move(surveyed), frame, pause, missed);
+  return settle_heads(nodes, std::move(surveyed), frame, pause, missed, read);
 }
 
-Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed) {
+void Exchange::ReadBound::leave(const std::string& host, std::string_view stage) { left.push_back(host + " (" + std::string(stage) + ")"); }
+
+std::string Exchange::ReadBound::why() const {
+  std::string out;
+  for (const auto& one : left) out += (out.empty() ? "" : ", ") + one;
+  return out;
+}
+
+std::chrono::milliseconds Exchange::survey_bound(const ReadBound* read) const {
+  if (!read) return _options.survey_call;
+  const auto now = _time.now();
+  if (now >= read->by) return std::chrono::milliseconds::zero();
+  return std::min(_options.survey_call, std::chrono::ceil<std::chrono::milliseconds>(read->by - now));
+}
+
+Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveyed, FrameType frame, const TreePause& pause, PeersPassedOver& missed,
+                              ReadBound* read) {
   struct ObservedHead {
     std::vector<Acceptance> certificates;
     std::vector<Peer> owners;
@@ -984,6 +1021,11 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
   // Import each accepted head independently: the receiver stores the DAG material and the
   // certificate, and is never asked to replace its head.
   auto& local = _space->replica();
+  // A head whose history the read's time point ended the fetch of: the read is short, by its holders.
+  const auto left_by_time = [&](const ObservedHead& head) {
+    for (const auto& owner : head.owners)
+      if (owner.id != self()) read->leave(owner.host, "its head's history not had by the read's time point");
+  };
   for (const auto& [hash, head] : observed) {
     if (pause) pause();
     {
@@ -1003,13 +1045,23 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
     // A head this node lacks is asked of its holders and witnesses at once, each within
     // survey_call, and imported only from those that answered: a witness cut off holds the
     // survey (and the mutation lock maintenance holds over it) that long once, not the call
-    // deadline each (the maintainer, 2026-12-02).
-    if (!imported) history_sources = history_holders(history_sources, hash, frame, _options.survey_call, missed);
+    // deadline each (the maintainer, 2026-12-02). A read with a deadline asks nothing past it.
+    if (!imported) {
+      const auto bound = survey_bound(read);
+      if (bound == std::chrono::milliseconds::zero()) {
+        left_by_time(head);
+        continue;
+      }
+      history_sources = history_holders(history_sources, hash, frame, bound, missed);
+    }
     for (const auto& owner : history_sources) {
       if (owner.id == self()) continue;
-      imported = import_history_from_peer(owner, hash, frame, pause, _options.survey_call) || imported;
+      imported = import_history_from_peer(owner, hash, frame, pause, _options.survey_call, read) || imported;
     }
-    if (!imported) continue;
+    if (!imported) {
+      if (read && survey_bound(read) == std::chrono::milliseconds::zero()) left_by_time(head);
+      continue;
+    }
     // The owner's admission of a peer's head (D6's HLC), judged against the peer that holds it:
     // refused, it waits out the cooldown as an unacceptable head does, with its reason.
     std::optional<std::string> refused;
@@ -1038,7 +1090,7 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       // This certificate may expose a second head whose history this node lacks; revisit
       // it so the rootless healer fetches the missing records now.
       for (const auto& owner : history_sources)
-        if (owner.id != self()) (void)import_history_from_peer(owner, hash, frame, pause, _options.survey_call);
+        if (owner.id != self()) (void)import_history_from_peer(owner, hash, frame, pause, _options.survey_call, read);
     }
   }
 
@@ -1054,10 +1106,16 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       return a.generation < b.generation;
     });
 
-    if (heads.size() == 1) {
-      const auto& selected = heads.front();
+    const bool cut = read && (!read->left.empty() || survey_bound(read) == std::chrono::milliseconds::zero());
+    if (heads.size() == 1 || cut) {
+      // A read the time point cut short starts no merge, a write: this node's own head serves, and
+      // maintenance folds the rest.
+      if (heads.size() > 1 && read->left.empty()) read->leave("this node", "the heads' merge not started by the read's time point");
+      const auto selected = heads.size() == 1 ? heads.front() : _space->own_head(heads);
       const auto materialized = local.materialized(selected.hash);
       if (!materialized) throw HeadsNotReady("selected metadata head cannot be materialized");
+      // A short read's head is the Space's to install, labelled.
+      if (read && !read->left.empty()) return selected;
       return _space->cache_record(selected, materialized->state);
     }
 
@@ -1178,7 +1236,7 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   merge.published(result, reconciliation);
 }
 
-Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std::vector<Peer>& active) {
+Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std::vector<Peer>& active, const ReadBound* read) {
   RecoverySurvey survey;
   if (active.empty()) return survey;
 
@@ -1195,8 +1253,13 @@ Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std:
       durable_history = durable_history || _space->replica().committed().generation > 1;
       continue;
     }
+    const auto bound = survey_bound(read);
+    if (bound == std::chrono::milliseconds::zero()) {
+      ++failed;
+      continue;
+    }
     try {
-      pending.push_back({start_call(owner, _options.numbers.get_committed, addressed({}), FrameType::control, _options.survey_call), false});
+      pending.push_back({start_call(owner, _options.numbers.get_committed, addressed({}), FrameType::control, bound), false});
     } catch (const std::exception&) {
       ++failed;
     }
@@ -1222,7 +1285,7 @@ Exchange::RecoverySurvey Exchange::recover_from_committed_checkpoints(const std:
   return survey;
 }
 
-Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round) {
+Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round, ReadBound* read) {
   PeersPassedOver own;
   auto& missed = round ? *round : own;
   const auto active = _context.nodes().active();
@@ -1234,17 +1297,24 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   // without a slow peer's answer because every founder builds the one founding commit, so the
   // two converge (R3); a joiner needs every peer's answer, and is not ready without one, which
   // keeps it from forming a space that exists elsewhere.
-  const auto bound = _options.joiner ? _options.survey_call : _options.founding_survey_call;
+  const auto full = _options.joiner ? _options.survey_call : _options.founding_survey_call;
+  const auto bound = read ? std::min(full, survey_bound(read)) : full;
+  const auto before = missed;
   for (const auto& [owner, acceptance] : discover_accepted_heads(active, FrameType::control, bound, missed))
-    if (acceptance.generation > 1) return read_group(active, FrameType::control, pause, &missed);
+    if (acceptance.generation > 1) return read_group(active, FrameType::control, pause, &missed, read);
+  // A peer that missed a survey the time point cut short may hold the space: none is founded on it.
+  if (read && bound < full)
+    for (const auto& peer : active)
+      if (missed.contains(peer.id) && !before.contains(peer.id)) read->leave(peer.host, "no answer for its heads by the read's time point");
 
   if (_options.joiner) {
     const bool unanswered = std::any_of(active.begin(), active.end(), [&](const Peer& peer) { return missed.contains(peer.id); });
-    const auto survey = unanswered ? RecoverySurvey{} : recover_from_committed_checkpoints(active);
+    const auto survey = unanswered ? RecoverySurvey{} : recover_from_committed_checkpoints(active, read);
     if (!survey.complete) throw HeadsNotReady("metadata replica set forming: waiting for bootstrap checkpoint survey");
-    if (survey.durable_history) return read_group(active, FrameType::control, pause, &missed);
+    if (survey.durable_history) return read_group(active, FrameType::control, pause, &missed, read);
   }
 
+  if (read && !read->left.empty()) throw HeadsNotReady("not founded: the survey was cut short by the read's time point: " + read->why());
   const auto& founding = _space->spec().founding;
   if (!founding) throw HeadsNotReady("no head here yet, and this space's owner founds none here");
 
@@ -1263,14 +1333,20 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   return _space->cache_record(formed, std::move(state));
 }
 
-Record Exchange::read_base() {
-  if (_space->replica().committed().generation <= 1) return discover_or_form();
-  return read_group(_context.nodes().active(), FrameType::control);
+ConvergedRecord Exchange::read_base() {
+  ReadBound read{_time.now() + _options.survey_call, {}};
+  auto record = _space->replica().committed().generation <= 1 ? discover_or_form({}, nullptr, &read)
+                                                              : read_group(_context.nodes().active(), FrameType::control, {}, nullptr, &read);
+  return {std::move(record), read.why()};
 }
 
-ComparedHead Exchange::read_by_majority() {
+ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
+  constexpr const char* too_late = "no answer by the deadline";
   const auto& replica = _space->replica();
-  if (replica.committed().generation <= 1) (void)discover_or_form();
+  // What it left is told by node in the count below, not as a short read.
+  ReadBound read{by, {}};
+  if (replica.committed().generation <= 1) (void)discover_or_form({}, nullptr, &read);
+  read.left.clear();
   const auto active = _context.nodes().active();
   const size_t count = std::max<size_t>(active.size(), 1);
   const size_t needed = count / 2 + 1;
@@ -1308,8 +1384,16 @@ ComparedHead Exchange::read_by_majority() {
       one.heads = certificates();
       continue;
     }
+    // Every call ends by `by` on this exchange's clock, so the loop below, which wakes for each end,
+    // waits on nothing past it.
+    const auto bound = survey_bound(&read);
+    if (bound == std::chrono::milliseconds::zero()) {
+      one.ended = true;
+      one.why = too_late;
+      continue;
+    }
     try {
-      one.call = start_call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, _options.survey_call, {}, arrivals);
+      one.call = start_call(peer, _options.numbers.get_heads, addressed({}), FrameType::control, bound, {}, arrivals);
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception& error) {
@@ -1321,7 +1405,10 @@ ComparedHead Exchange::read_by_majority() {
     one.ended = true;
     const auto outcome = wait_call(one.call);
     if (!outcome.reply) {
-      one.why = "no answer: " + (outcome.failure.empty() ? std::string("no reply") : outcome.failure);
+      if (_time.now() >= by)
+        one.why = too_late;
+      else
+        one.why = "no answer: " + (outcome.failure.empty() ? std::string("no reply") : outcome.failure);
       return;
     }
     if (outcome.reply->type != _options.numbers.heads_reply) {
@@ -1353,7 +1440,7 @@ ComparedHead Exchange::read_by_majority() {
         for (const auto& head : one.heads) surveyed.emplace_back(one.peer, head);
       }
       if (nodes.empty()) throw HeadsNotReady("metadata replicas unavailable");
-      ComparedHead out{settle_heads(nodes, std::move(surveyed), FrameType::control, {}, missed), 0, count, {}};
+      ComparedHead out{settle_heads(nodes, std::move(surveyed), FrameType::control, {}, missed, &read), 0, count, {}};
       for (const auto& one : asked) {
         // This node is judged as its peers are: a head of its own that was set aside is not in the one read.
         const bool counts = one.answered && std::all_of(one.heads.begin(), one.heads.end(), [&](const Acceptance& head) {

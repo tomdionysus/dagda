@@ -1448,7 +1448,9 @@ void Node::stop_maintenance() {
 //   historical_reconstructions, historical_deltas_applied,
 //   materialization_cache_hits, _misses, _evictions, _entries, _bytes, _limit_bytes,
 //   accepted_head_persistence_writes, _bytes, _failures; head_holders,
-//   head_holders_present, heads_set_aside; reconciliations, conflicts_created,
+//   head_holders_present, heads_set_aside; converged_short, converged_short_last (reads cut
+//   short by their time point, or served this node's own head, and what the last one left);
+//   reconciliations, conflicts_created,
 //   conflicts_superseded; mutations, mutation_retention_ms_total, _max,
 //   mutation_publish_ms_total, _max; claims_owed_commits, claims_owed_bytes,
 //   claims_owed_dropped; availability, write_available, stable, replicas, replicas_online,
@@ -1520,6 +1522,8 @@ void Node::publish_status() {
       head("head_holders", u64(status.head_holders));
       head("head_holders_present", u64(status.head_present));
       head("heads_set_aside", u64(space.set_aside_count()));
+      head("converged_short", u64(space.converged_short()));
+      head("converged_short_last", space.converged_short_last());
       const auto reconciled = exchange->reconciliations();
       head("reconciliations", u64(reconciled.merges));
       head("conflicts_created", u64(reconciled.conflicts_created));
