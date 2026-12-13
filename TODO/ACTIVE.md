@@ -24,6 +24,11 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 - **Order, settled (the coordinator, 2026-12-13, from its decision of 2026-12-10):** 0.8.5, 0.8.6, then DurableStore (`feature/durable-store`) in its own release, ahead of wrap2, register-gc and the lease work. Why: Mimir's live
   nodes hold every key in memory and tomcully.com needs persistent storage now. **Owed straight after the 0.8.5 tag:** the DurableStore contract (interface and guarantees) to Mimir and the coordinator, before the rest of
   its build, so Mimir can start against it. Older mentions of "the 0.11.0 DurableStore" mean this release.
+- **TSan's fourth failure (2026-12-13), a test racing the real clock:** `StoreRepair.ADebtOutlivesAQuietPass` got 2 copies of 4. The survey after an inventory change waits 20 times its last cost
+  (availability.cpp:166-170), measured on the real clock (availability.cpp:136, 237), which the stepped passes do not move. Accepted for 0.8.5 (the coordinator): `SlowLink` surveys unpaced (`share = 0`), red with a huge
+  share and green with 0 once each on saturn, the case once under TSan; 1a07de34 on `release/0.8.5`, notes name the survey's real clock as known. **Owed in 0.8.6 (the coordinator: a clock named outside the root, against
+  the IoC rule):** the survey's cost measured through the injected time source, and a new test that drives the pacing itself with `share` at its real value (a survey of a set cost falls due at 20 times that cost on the
+  stepped clock, not before). Red first.
 - **0.8.6, in order:** restore guard (mend number 7, explain number 8, correct the eight tests only where the specification says the test was wrong, each with its reason; off shared branches until then; no cores from the
   gate), journal damage, repair of what nothing names, then the rest as below, with the two new forced cases above.
 
