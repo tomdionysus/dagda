@@ -79,6 +79,12 @@ project:
         can come to hold one name, even at the same epoch. The epoch fences out an older holder's writes, not those
         of a holder at the same epoch. docs/guide/leases.md explains both.
       - >-
+        A lease is claimed only on a record compared with a majority of the active nodes by the call's deadline, so
+        acquire and take_over can answer failed, with nothing written, when too few peers answer in time.
+      - >-
+        A converged read is bounded by one survey_call. A read cut short answers this node's own head and says why
+        (SpaceView::short_why); reads queued behind it on the space take its answer.
+      - >-
         A cluster can lease 65,536 different names in its life, because a released lease's record is never dropped.
         It is a fault, to be removed in a later release.
       - >-
@@ -89,7 +95,11 @@ project:
         Repair copies to other nodes only DATA objects that the owner's ReachabilityProvider or an open register space
         names. Without a provider, nothing else is copied again after a disk is lost, beyond the copies a write owes. A
         lost copy of a CONTROL object a host wrote is not made again unless the node reads it or is sent its claim. Both
-        are faults, to be removed in a later release.
+        are faults, to be removed in 0.9.0.
+      - >-
+        A DATA directory whose node state names it but which holds no backend marker (an emptied or replaced disk)
+        stays offline, so an unmounted disk is never taken for a new one. Until the replace-the-disk command planned
+        for 0.9.0, the operator stops the node and removes that one identity file (docs/guide/restore.md says which).
       - >-
         Every node of a cluster is given the same extent size. Repair to a node with a smaller one fails without end. It
         is a fault, to be removed in a later release.

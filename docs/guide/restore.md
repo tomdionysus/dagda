@@ -100,3 +100,24 @@ The node's view of every space is the backup's until its peers' heads arrive. Wa
 for a `Freshness::fresh` answer of `caught_up` whose `peers_compared` is the number of other nodes
 that hold it (@ref caught_up "Caught up"). With no peer up the answer is true and `peers_compared` is zero,
 so the count matters here.
+
+## Replacing a DATA disk {#replace-disk}
+
+A node records each DATA backend twice: a marker, `.macha.backend`, in the backend's root, and a copy
+of it in the node's state, `<state>/backend-identities/<id>.id`, where `<id>` is the hex SHA-256 of
+the backend's path exactly as configured, after `lexically_normal` (which drops `.` and `..` but keeps
+a trailing `/`). A backend whose copy is in the state but whose marker is gone stays offline, logging
+`storage backend offline <path>: known backend marker is absent`. That is deliberate: a disk that
+failed to mount leaves an empty directory, and adopting it would put DATA on the root filesystem.
+
+Until the replace command planned for 0.9.0, a new blank disk is adopted by hand:
+
+1. Take the node out of service and stop it.
+2. Check that the configured path is the new disk, mounted, empty, and not the root filesystem
+   (`findmnt <path>` on Linux).
+3. Remove that one file, `<state>/backend-identities/<id>.id`, and nothing else.
+4. Start the node. It writes a new marker and copy, with a new token, and the backend comes online.
+
+What the disk held comes back only as repair copies it, and repair makes again only what the
+section above lists: the DATA a peer's `ReachabilityProvider` or an open register space names. The
+old token's ledger, `<state>/ledger/data-<old token>`, is left behind; it is harmless.
