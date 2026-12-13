@@ -93,6 +93,13 @@ not.
 A node whose own clock is out of bounds against its peers issues no stamps: `now()` throws
 `ClockOutOfBounds`, and a commit is refused with that reason at once, never left waiting.
 
+A space whose head carries a stamp more than `max_ahead` past this node's wall time (written while
+a clock was set ahead) refuses every commit with `RegisterStampAhead`, whose `space()` and
+`ahead()` say where and how far, and writes nothing: every peer would refuse the head it made.
+This is not a `RegisterRefused`, which means the space was opened with other options. It clears
+when real time passes the stamp. A register map serves one space. See @ref time "The problem is
+Time".
+
 ### Lamport stamps
 
 The other stamp kind, `StampKind::lamport`, is a counter: each commit takes one more than the
