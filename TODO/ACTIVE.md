@@ -28,9 +28,13 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   Building on venus under claim `main` (2 cores, until 13:17Z): the tree is at `/root/guard/src`, `run.sh` against the installed libdannan-dev 0.14.2, results in `/root/guard/built` and `build.log`.
   (The first configure took a stale `dannan_DIR` from the old gate tree; the cache was cleared.) Next: each case red with its rule taken out, then green, once (`build/gate-085/guard-reds.py`, `redgreen.sh`);
   release the claim; merge to develop; send the coordinator the D error's answer (1).
-- **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 sent to the coordinator 2026-12-13**
-  (`TODO/2026-12-13-future-stamp.md`, the additions in `TODO/2026-12-11-upgrade-check.md`; b9a1b244). Waiting on its review, and on two open questions: who resets Dannan's persisted HLC ceiling
-  (recommended: a Dannan call that the tool invokes; needs Dannan before item 3), and whether the lease space carries HLC stamps (checked by reading, reported with the code).
+- **0.8.6, in order (ruled 2026-12-13, Decisions):** (1) the restore guard; (2) the future-stamp refusal; (3) `dagda-restamp`; (4) the upgrade check B. **Designs for 2 to 4 accepted by the coordinator 2026-12-13**
+  with three points written in (d311e7dd: the remap's room, the tool's stamp at or below the wall, refusal between rewritten and unrewritten holders, tests 9 to 11). Item 2 is coded next.
+  Item 3 waits on Dannan: an offline call to lower the persisted HLC ceiling, asked for 0.16.0. **The coordinator ruled that it must make a reissued (stamp, node) impossible, not just logged**
+  (a new incarnation in the stamp's tiebreak, or a refusal unless every hosted system reports its spaces below the target; Dannan chooses). Whether the lease space carries HLC stamps: reported with the code.
+- **2026-12-13, about 11:40Z: signing 0.8.5 is held** (the coordinator asked the maintainer). Ath on 0.8.5 (Dannan 0.14.1): `MergedNodesTest.FoundersConfiguredAlikeFoundOneVolume` aborts with
+  "malloc(): invalid size (unsorted)"; passed on 0.8.2. Suspect 7186624e (convergence thread) against a harness that drives the heads itself. Ath diagnoses on venus; the trace comes to Dagda and the coordinator.
+  Dagda sends its reading of 7186624e: what happens when a host calls the heads path while the convergence thread runs.
   Then: the author-chain test, the survey-cost clock, the writer-loss harm; journal damage (`build/wt-damage`); the head-without-its-tree test; the repetition fixes (`TODO/2026-12-13-repetition-list.md`,
   `StoreDataWork.ACreditDeadlineIsOnTheInjectedTime` first); DeleteStress's nine forced cases (`TODO/2026-12-13-delete-stress-races.md`).
 - **Docs, "The problem is Time"** (the maintainer, 2026-12-13): `docs/guide/time.md` (2c4b999e, corrected dda08872 at the coordinator's word: future stamps come only from a clock set ahead; a Pi without its
