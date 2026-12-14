@@ -3,6 +3,12 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-14: the short lease release, and the clock audit's waits
+
+- **The short release (the third fault in Aonbharr's AChangeIsMade with maintenance on).** lease/head_records.cpp marked a key unconfirmed with the proposal's holder when a commit fell short; a release's holder is nil, so the release hid itself and every later acquire on that node proposed epoch 1 beneath it and was lost, until restart. Mend e0b77757 (a short release is not hidden and clears the mark); test 1d361bdb, LeaseHeads.AReleaseNoMajorityHeldLeavesTheLeaseTakeable: red without the mend with Aonbharr's text, green with it. Present in 0.8.5.
+- **The clock audit's real-clock waits.** Ticket waits (both forms), repair_drain and Context's blocking forms bound on node time; the replica selector's fetch timing was real less node time; the commit path's and storage refresh's log figures moved. Mend 2f3a2744; tests eafd589e (DistributedStore.ATicketsWaitEndsOnTheNodesClock, Context.ABlockingFormWaitsOnTheNodesClock), red without, green with. pull_within's bound stays on the real clock on purpose.
+- Gate, jupiter, Dannan 0.15.0, once: the three forced tests 3 of 3; DistributedStore*:Context*:Lease*:Heads* 485 of 485.
+
 ## 2026-12-14: develop full suite after the heal
 
 - develop at b651530d (fault 1 2af548a4, its tests 9cc88707) on Dannan 0.15.0, run once on jupiter: 1425 of 1425 passed. Sent to the coordinator.
