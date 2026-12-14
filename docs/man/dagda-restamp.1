@@ -1,0 +1,131 @@
+.\" Dagda - The Distributed Object Store
+.\" Copyright (C) 2026 Tom Cully <mail@tomcully.com>
+.\" Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
+.TH DAGDA-RESTAMP 1 2026-12-14 Dagda "Dagda tools"
+.SH NAME
+dagda-restamp \- rewrite a register space whose stamps are ahead of time, on a stopped node
+.SH SYNOPSIS
+.B dagda-restamp
+.B \-\-state
+.I DIR
+.B \-\-node-state
+.I DIR
+.B \-\-cluster-key
+.I FILE
+.I KEY
+.B \-\-space
+.I NAME
+.RB [ \-\-control
+.IR DIR ]
+.B \-\-print
+.br
+.B dagda-restamp
+.B \-\-state
+.I DIR
+.B \-\-node-state
+.I DIR
+.B \-\-cluster-key
+.I FILE
+.I KEY
+.B \-\-space
+.I NAME
+.RB [ \-\-control
+.IR DIR ]
+.B \-\-head
+.I HEX
+.B \-\-at
+.I UNIX_MS
+.RB [ \-\-max-ahead-ms
+.IR N ]
+.br
+.B dagda-restamp \-\-version
+.SH DESCRIPTION
+When a node's clock ran ahead, the hybrid-clock stamps of an HLC register space are left ahead of
+real time, and every node that holds the space refuses to stamp below them.
+.B dagda-restamp
+writes one new commit on the space's head. Every register stamped at or below
+.B \-\-at
+keeps its stamp; every register stamped above it is moved to just above
+.BR \-\-at ,
+in the same order, at or below this machine's wall clock. Values, tombstones, expiries and which
+of two writes wins are unchanged.
+.PP
+Every node holding the space is stopped and rewritten with the same
+.B \-\-head
+and
+.BR \-\-at ;
+each then writes the same commit, byte for byte. Print the head on every node first and check
+that they agree. See the Dagda guide, "Time", section "Rewriting a space stamped ahead".
+.SH OPTIONS
+.TP
+.BI \-\-state " DIR"
+Dagda's state directory. It must exist; the tool takes its lock and refuses while a node holds it.
+.TP
+.BI \-\-node-state " DIR"
+Dannan's state directory: the node's id and its key custody.
+.TP
+.BI \-\-cluster-key " FILE"
+The cluster key file.
+.TP
+.I KEY
+The custody's key:
+.BI \-\-passphrase-env " VAR"
+(the passphrase in that environment variable) or
+.BI \-\-credential " NAME"
+.RB [ \-\-credentials-dir
+.IR DIR ],
+as
+.B dannan-node
+takes it.
+.TP
+.BI \-\-space " NAME"
+The register space's name.
+.TP
+.BI \-\-control " DIR"
+The control store, when it is not
+.IR STATE /metadata-objects.
+.TP
+.B \-\-print
+Print one line: the head's id, the generation a rewrite would write, the highest stamp, the wall,
+how far ahead, and how many registers are ahead.
+.TP
+.BI \-\-head " HEX"
+The head to rewrite, 64 hex digits, as
+.B \-\-print
+gives it.
+.TP
+.BI \-\-at " UNIX_MS"
+The time registers are moved to just above, in Unix milliseconds; at or before this machine's
+wall.
+.TP
+.BI \-\-max-ahead-ms " N"
+The node's
+.I hlc_max_ahead
+(5000 unless set), by which the clock ceiling's report is judged.
+.TP
+.B \-\-version
+Print the version and the Dannan version it was built against.
+.SH REFUSALS
+The tool writes nothing when it refuses: a node holding the state; a space this state does not
+hold; one that is not an HLC register space, is at genesis, is marked for recovery, or holds more
+than one head; a
+.B \-\-head
+that is not the stored head; an
+.B \-\-at
+ahead of the wall; registers that would not fit at or below the wall. Run again with the same
+.B \-\-head
+and
+.BR \-\-at ,
+it finds its own commit and writes nothing.
+.SH CLOCK CEILING
+After a rewrite the tool reports this node's clock ceiling. A node whose ceiling is still ahead of
+the wall by more than
+.B \-\-max-ahead-ms
+refuses its own commits until the wall passes it, or until it rejoins under a new identity. A
+ceiling sealed in key custody is read with
+.BR "dannan-custody ceiling" .
+.SH EXIT STATUS
+0 when the head was printed or rewritten, or was already the rewrite asked for; 1 when refused or
+failed, the reason on standard error; 2 for a usage error.
+.SH SEE ALSO
+.BR dagda-migrate (1)
