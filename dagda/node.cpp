@@ -509,7 +509,8 @@ void Node::open() {
   if (_node_local && store_options.owed_copies)
     _owed = std::make_unique<ledger::OwedCopies>(_options.state / "ledger" / "owed-copies.bin", _node_local, _context.logger("dagda.owed"), *_options.files);
   _store = std::make_unique<store::DistributedStore>(
-      _context, store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(), _activity.get(), _owed.get()},
+      _context,
+      store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(), _activity.get(), _owed.get(), &_currency},
       store_options);
 
   if (_options.heads) {
@@ -561,7 +562,7 @@ void Node::open() {
   server.extent_size = store_options.extent_size;
   server.domain = _options.domain;
   _server = std::make_unique<store::StorageServer>(
-      _context, store::StorageServer::Stores{*_data, *_control, *_claims, _cache.get(), _ledger.get(), _activity.get(), &_store->offers()}, server,
+      _context, store::StorageServer::Stores{*_data, *_control, *_claims, _cache.get(), _ledger.get(), _activity.get(), &_store->offers(), &_currency}, server,
       store::StorageServerAdmission{_credit.get(), _io.get()});
   if (_options.front) {
     // The server outlives its routes: its destructor unbinds them, waiting
@@ -606,6 +607,10 @@ void Node::open() {
       dannan::contract::Lock providers(_providers_mutex);
       const auto owner = _providers.find(_options.domain.id);
       if (owner != _providers.end()) _reachability->set_owner(owner->second);
+    }
+    {
+      dannan::contract::Lock currency(_currency_mutex);
+      _currency_open = true;
     }
     // The scrub's next campaign: kept across a restart, and from a date
     // Macha's maintenance left. A schedule that cannot be read starts afresh;
@@ -661,6 +666,11 @@ void Node::stop() {
     _health->node = nullptr;
     _health->data = false;
     _health->control = false;
+  }
+  {
+    // A delete asks the spaces no more: it keeps what it finds.
+    dannan::contract::Lock currency(_currency_mutex);
+    _currency_open = false;
   }
   {
     dannan::contract::Lock lock(_maintenance_mutex);
@@ -762,6 +772,28 @@ contract::ReachabilityProvider* Node::registered_provider() const {
   dannan::contract::Lock lock(_providers_mutex);
   const auto found = _providers.find(_options.domain.id);
   return found == _providers.end() ? nullptr : found->second;
+}
+
+std::optional<std::string> Node::Currency::behind(const contract::InventoryHorizon& inventory) const {
+  if (_node.registered_provider()) {
+    // Only a pass's lock may ask the owner, and one running may be publishing: refused, not
+    // waited on, and a delete kept may be asked again.
+    if (!_node._maintenance_mutex.try_lock()) return "a maintenance pass is running; the inventory may be behind the owner's state";
+    std::optional<std::string> why;
+    try {
+      if (!_node._reachability)
+        why = "the node's collector is not running";
+      else if (_node._reachability->known_generation() > inventory.generation())
+        why = "the inventory is behind the owner's state";
+    } catch (const std::exception& error) {
+      why = std::string("the owner's state could not be read: ") + error.what();
+    }
+    _node._maintenance_mutex.unlock();
+    return why;
+  }
+  dannan::contract::Lock currency(_node._currency_mutex);
+  if (!_node._currency_open) return "the node's register spaces are not open";
+  return heads::registers_behind(_node._register_spaces, _node._spaces.get(), inventory.generation());
 }
 
 bool Node::reachability_present_locked() const { return _reachability && (_reachability->has_owner() || _register_reachability->open_spaces() > 0); }

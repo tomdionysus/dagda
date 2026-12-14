@@ -20,6 +20,7 @@
 
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
+#include "dagda/heads/watch_gate.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
@@ -113,6 +114,9 @@ class DAGDA_EXPORT CaughtUpTracker {
     /// does not cover: once per head while this node's committed head stays where it is. What this
     /// node learns of a peer's head is fetched, not only reported (the heal's fault 1, 2026-12-14).
     std::function<void(const Acceptance& head)> behind;
+    /// Called inside each of the space watch's notices, on the tracker's strand, before the tracker
+    /// takes its lock. The exchange leaves it empty; a test latches it.
+    std::function<void()> noticed;
     std::chrono::milliseconds call_deadline{2500};  ///< How long one ask of a peer is given.
     std::chrono::milliseconds min_interval{100};    ///< The least time between two asks of one peer on its notices.
     std::chrono::milliseconds retry_first{1000};    ///< The first wait before a failed ask is made again.
@@ -137,14 +141,18 @@ class DAGDA_EXPORT CaughtUpTracker {
   /// Posts the report to `executor` each time `caught_up` changes, either way, from the first answer
   /// once every holder has been asked. Returns the token unwatch() takes.
   uint64_t watch(boost::asio::any_io_executor executor, Answer notice) DANNAN_EXCLUDES(_mutex);
-  /// Nothing more is posted for the token after it returns; an unknown token is nothing.
+  /// Once it returns, nothing more is delivered for the token: a notice already posted and not yet
+  /// run is dropped. Never call unwatch while holding a lock the watch's notice takes. Waits as
+  /// locks: for the token's notice running on another thread, never for one it is called from. An
+  /// unknown token is nothing to withdraw.
   void unwatch(uint64_t token) DANNAN_EXCLUDES(_mutex);
 
   /// A peer's head set moved: its notice, or its generation advert changing.
   void peer_moved(const NodeId& peer) DANNAN_EXCLUDES(_mutex);
   /// The active roster changed.
   void roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_mutex);
-  /// Ends it: calls and waits cancelled, a pending query answered as it stands. Idempotent.
+  /// Ends it: calls and waits cancelled, a pending query answered as it stands, every watch
+  /// withdrawn as unwatch() withdraws it. Waits as unwatch() does. Idempotent.
   void stop() DANNAN_EXCLUDES(_mutex);
 
   /// Asks made since construction, for tests and Status.
@@ -181,10 +189,20 @@ class DAGDA_EXPORT CaughtUpTracker {
   struct Watcher {
     boost::asio::any_io_executor executor;
     Answer notice;
+    std::shared_ptr<WatchGate> gate;
+  };
+  // Withdraws the space watches retired under _mutex once it is released: declared before an
+  // entry point's lock, so it runs after the lock's end. Its notice takes _mutex, so the space
+  // watch is never withdrawn under it.
+  struct Withdrawal {
+    CaughtUpTracker& tracker;
+    ~Withdrawal() { tracker.withdraw_retired(); }
   };
 
   void activate_locked() DANNAN_REQUIRES(_mutex);
+  // Retires the space watch, to be withdrawn by the entry point's Withdrawal.
   void deactivate_if_idle_locked() DANNAN_REQUIRES(_mutex);
+  void withdraw_retired() DANNAN_EXCLUDES(_mutex);
   void forget_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
   Peer& add_peer_locked(const dannan::membership::NodeRecord& record) DANNAN_REQUIRES(_mutex);
   // Adds each agreed member not yet here, unheard, and drops each peer neither active nor a member.
@@ -205,8 +223,10 @@ class DAGDA_EXPORT CaughtUpTracker {
   void settle_locked(std::optional<uint64_t> due = std::nullopt) DANNAN_REQUIRES(_mutex);
   bool settled_locked() const DANNAN_REQUIRES(_mutex);
   // Posts `report` to `executor` through this tracker's strand, so answers and notices keep
-  // their order; a true first moves the space's view to the head it names, off this lock.
-  void post_locked(const boost::asio::any_io_executor& executor, Answer answer, CaughtUpReport report) DANNAN_REQUIRES(_mutex);
+  // their order; a true first moves the space's view to the head it names, off this lock. A
+  // watcher's notice runs through its gate; a query's answer has none.
+  void post_locked(const boost::asio::any_io_executor& executor, Answer answer, CaughtUpReport report, std::shared_ptr<WatchGate> gate = nullptr)
+      DANNAN_REQUIRES(_mutex);
   // Points the comparison at the committed head as it stands, dropping what was compared before.
   void against_locked() DANNAN_REQUIRES(_mutex);
   bool covered_locked(const Acceptance& head) DANNAN_REQUIRES(_mutex);
@@ -233,6 +253,8 @@ class DAGDA_EXPORT CaughtUpTracker {
   uint64_t _next_watch DANNAN_GUARDED_BY(_mutex) = 1;
   std::optional<bool> _told DANNAN_GUARDED_BY(_mutex);
   std::optional<uint64_t> _space_watch DANNAN_GUARDED_BY(_mutex);
+  // Space watches retired and not yet withdrawn: none once an entry point returns.
+  std::vector<uint64_t> _retired DANNAN_GUARDED_BY(_mutex);
   // Coverage of a peer's head by the committed head named here, kept until it moves.
   Hash256 _covered_against DANNAN_GUARDED_BY(_mutex){};
   uint64_t _covered_generation DANNAN_GUARDED_BY(_mutex) = 0;

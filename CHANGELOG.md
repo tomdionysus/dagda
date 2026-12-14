@@ -114,6 +114,18 @@ signal, takes leases, or runs with maintenance off.
 
 Fixed:
 
+- **A served read or write of DATA no longer waits without a deadline** (a liveness fault present since 0.1.x). A
+  peer's `get_object`, `get_objects`, `put_object` or `remove_objects` waited for the node's DATA credit with no deadline
+  of its own, since the request carries none, and was ended only by the arbiter's no-progress window. Any release
+  anywhere restarts that window, and the arbiter serves its waiters in no order, so a request passed over while other
+  work came and went could be held for as long as the traffic lasted, its handler and memory with it, long after its
+  asker had given up. It now waits at most `StorageServerOptions::data_wait`, 120 s by default: Macha's no-progress
+  window, 180 s inside the asker's `call_no_progress` of 300 s, so the refusal reaches the asker first. Past it, the
+  request is refused `503 storage_busy` ("DATA resource admission busy past its wait; try later"); repair retries it on
+  its backoff (1 s doubling to 10 minutes) and a read asks the next holder. A node stopping still answers
+  `503 stopping`. Repair's store of an object a fetch brought has the same bound,
+  `DistributedStoreOptions::data_wait`. When Dannan's requests carry their caller's deadline, `data_wait` becomes the
+  ceiling over it.
 - **A node cut off from every holder no longer answers caught up.** It counted only the peers it still heard as holders,
   so a node alone after a split compared none and answered caught up with `peers_compared` zero. The holders are now the
   agreed members, less this node and those where the space is not open; one that is not active counts as unheard. A
@@ -143,6 +155,38 @@ Fixed:
   `max_ahead` past this node's wall time (written while a clock was set ahead) refuses every commit with
   `RegisterStampAhead`, and writes nothing, since every peer would refuse the head it made. It clears when real time passes
   the stamp. Before, the commit was made and the peers refused it at admission.
+
+- **`unwatch` fences delivery, for the head watch and for caught-up (a fault shipped in 0.8.5).** A notice already posted
+  when `unwatch` was called still ran, and caught-up could post a notice after `unwatch` returned, so a host that unwatched
+  and then freed what its notice wrote to could write to freed memory. Now nothing is delivered for a token once `unwatch`
+  returns: a queued notice is dropped, and `unwatch` waits for the token's notice running on another thread, never for one
+  it is called from. Stopping a node, or destroying a space, withdraws every watch the same way. The caught-up tracker no
+  longer withdraws its own space watch while holding the lock that watch's notice takes. Never call `unwatch` while
+  holding a lock your notice takes (`docs/guide/registers.md`, `docs/guide/caught-up.md`).
+- **`remove` keeps objects while the inventory is behind.** A node's half of `Objects::remove` now checks that the
+  inventory it reads still describes the state, once before deciding and again before any copy goes. One that is behind
+  keeps every copy as `kept_referenced`, and the node's `why` says so. With no owner registered, the register spaces are
+  checked directly and nothing waits. With an owner registered, a `remove` that arrives while a maintenance pass is
+  running keeps its copies and names the pass; it is not waited on, and the same `remove` goes through once the pass
+  ends. The contract is unchanged.
+
+Tests:
+
+- **The repair memory case no longer depends on the machine's speed.** A fetch refused while the holder was busy put its
+  pull off for a retry due on the node's real clock, and the case's 50 steps did not wait for it, so the case failed on a
+  loaded or slow machine (the arm64 package build, twice). The joiner now runs on a stepped clock, one fetch is refused on
+  purpose, and the case steps the clock to each retry the store reports. The case's cluster keeps a peer alive however far
+  the clock is stepped (its test default declares a peer dead after 1.5 s), since the case is about memory, not liveness.
+  No library code changed.
+- **A caught-up case's notices no longer outlive their sink.** Four cases declared the sink their notices are written
+  to after the test cluster, so a notice still queued when the case ended wrote into freed memory (a heap corruption on
+  the x86-64 CI run). Every sink is now declared before its cluster.
+- **The release tree passes its own format and docs checks.** An undocumented counter
+  (`Exchange::catch_up_failures`) gained its line, a guide reference to a page this release does not
+  carry became plain text, and two files were formatted. No behaviour changed.
+
+The 0.8.6 tag first stood on 942ad182, before the unwatch fence, the caught-up sinks, the repair memory case and the checks above, and was moved here on both servers together before any
+package was published (the maintainer, 2026-12-14).
 
 Known faults, not fixed here (the rest of 0.8.5's list stands):
 

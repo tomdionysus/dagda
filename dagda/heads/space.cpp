@@ -741,14 +741,37 @@ uint64_t Space::watch(boost::asio::any_io_executor executor, std::function<void(
   // The first watch takes the head as it stands: what it is told of is a move from here.
   if (_watches.empty()) _told = _replica->committed_identity();
   const auto token = _next_watch++;
-  _watches.emplace(token, Watch{std::move(executor), std::move(notice)});
+  _watches.emplace(token, Watch{std::move(executor), std::move(notice), std::make_shared<WatchGate>()});
   return token;
 }
 
 void Space::unwatch(uint64_t token) {
+  std::shared_ptr<WatchGate> gate;
+  {
+    Lock lock(_watch_mutex);
+    const auto found = _watches.find(token);
+    if (found == _watches.end()) return;
+    gate = std::move(found->second.gate);
+    _watches.erase(found);
+    if (_watches.empty()) _told.reset();
+  }
+  // Closed with no lock of ours held: it may wait for the notice running on another thread.
+  gate->close();
+}
+
+size_t Space::watches() const {
   Lock lock(_watch_mutex);
-  _watches.erase(token);
-  if (_watches.empty()) _told.reset();
+  return _watches.size();
+}
+
+Space::~Space() {
+  std::vector<std::shared_ptr<WatchGate>> gates;
+  {
+    Lock lock(_watch_mutex);
+    for (auto& [_, watch] : _watches) gates.push_back(std::move(watch.gate));
+    _watches.clear();
+  }
+  for (auto& gate : gates) gate->close();
 }
 
 void Space::notice_if_moved() {
@@ -767,7 +790,8 @@ void Space::notice_if_moved() {
     for (const auto& [_, watch] : _watches) told.push_back(watch);
   }
   // The executor rule: posted, never called here.
-  for (auto& watch : told) boost::asio::post(watch.executor, [notice = std::move(watch.notice), move] { notice(move); });
+  for (auto& watch : told)
+    boost::asio::post(watch.executor, [gate = std::move(watch.gate), notice = std::move(watch.notice), move] { gate->run([&] { notice(move); }); });
 }
 
 Space::Upkeep Space::upkeep_node_local(const std::function<void(const std::set<ObjectId>&)>& collect) {
