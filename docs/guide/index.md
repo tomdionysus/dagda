@@ -33,6 +33,10 @@ has an asynchronous form, whose completion is posted to the executor the caller 
 run inline, even when the answer is already known), and a synchronous form that waits for it.
 No call waits without a deadline.
 
+The executor must outlive stop(): calls in flight at stop are answered on it. Stopping a node
+answers every call still running, each on the executor it was given, so a hosted system stops
+the node (or its store) before it destroys any executor it handed to a call, never after.
+
 A call that finds nothing succeeds with an empty value. Failure means the operation could not
 happen, and says why. Anything that happened on more than one node is reported as evidence of
 what happened, never as a bare yes or no.
