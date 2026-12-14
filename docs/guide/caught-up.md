@@ -13,18 +13,26 @@ the space. A peer's head is covered when it is the committed head, an ancestor o
 held here whose clock the committed head's clock covers: every mutation it holds is in the
 committed head too.
 
-Which peers count:
+Which peers count. From 0.8.6 the holders are the cluster's agreed members, less this node and
+those that answer that the space is not open there. A member that is not active (cut off, or past
+Dannan's `dead_after`) is still a holder, and is counted as unheard. Before 0.8.6 only the active
+members counted, so a node cut off from every holder compared none and answered caught up.
 
-- **Only holders.** A peer that has not opened the space answers that it is not open there. It is
-  not compared and holds nothing back.
 - **A majority space** (`SpaceSpec::majority`) is caught up when this node and the holders it
-  covers are a majority of the active holders, this node counted. A holder cut off by a split
-  counts against, so the majority side answers as soon as its peers do, and a minority side
-  answers false.
-- **Any other space** is caught up only when it covers every active holder. A holder that does not
-  answer holds the answer back until it answers or leaves the active set (Dannan's `dead_after`).
-- **No holder at all**: caught up, with `peers_compared` zero. There is no separate "alone"
-  value: a host acts on `caught_up` only, and the count is there for Status and audit.
+  covers are more than half of the holders, this node counted. A holder cut off by a split counts
+  against, so the majority side answers as soon as its peers do, and a minority side answers
+  false.
+- **Any other space** is caught up when every active holder has answered, more than half of the
+  holders have, this node counted, and none of them is ahead. A holder that does not answer holds the answer back
+  until it answers or leaves the active set.
+- **No holder at all** (no other agreed member holds the space): caught up, with `peers_compared`
+  zero. There is no separate "alone" value: a host acts on `caught_up` only, and the count is there
+  for Status and audit.
+
+A peer head this node does not cover is fetched. With maintenance on, the convergence loop's next
+run does it. With maintenance off, from 0.8.6, one catch-up read at a time runs for it, bounded by
+`survey_call` and tried again on a doubling backoff while it fails; before 0.8.6 nothing fetched it,
+and the node stayed behind however often it asked.
 
 A node-local space has no peers and is always caught up.
 
