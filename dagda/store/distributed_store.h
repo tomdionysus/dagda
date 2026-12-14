@@ -273,11 +273,17 @@ struct DAGDA_EXPORT RetainOutcome {
 };
 
 /// What a CONTROL offer did: `held_by` counts the nodes that hold every object
-/// afterwards, the offering node included.
+/// afterwards, the offering node included. Every node known that does not is named,
+/// in `given_up` or `absent`, and is still owed (contract version 8).
 struct DAGDA_EXPORT ControlOffer {
   size_t held_by = 0;       ///< Nodes holding every object afterwards, the offering node included.
   size_t objects_sent = 0;  ///< Objects sent to peers.
   uint64_t bytes_sent = 0;  ///< Bytes sent to peers.
+  /// Present nodes asked that had not taken every object by the deadline, sorted
+  /// (contract version 9).
+  std::vector<dannan::identity::NodeId> given_up;
+  /// Nodes known but not present, so not asked, sorted (contract version 9).
+  std::vector<dannan::identity::NodeId> absent;
 };
 
 /// Macha's figures (config.hpp:602-640), with its defaults, and Dagda's.
@@ -806,7 +812,16 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, RemoveDone done);
   /// Offers CONTROL objects this node holds to every other node present: each
-  /// is asked what it lacks and sent only that, at speculative priority.
+  /// is asked what it lacks and sent only that, at speculative priority. Every
+  /// peer is asked at once and the whole offer ends by `deadline`; a peer that
+  /// had not taken every object by then is named in ControlOffer::given_up and
+  /// owed. On the caller's thread.
+  ControlOffer offer_control(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline);
+  /// The same, on the store's workers, its result posted to `executor`, never inline.
+  void offer_control(std::vector<ObjectId> ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                     std::function<void(ControlOffer)> done);
+  /// The same, bounded by control_call and metadata_call together: what one peer
+  /// could take before contract version 9, now for every peer at once.
   ControlOffer offer_control(const std::vector<ObjectId>& ids);
   /// Makes a CONTROL object local, fetching it from a peer that holds it.
   bool ensure_control_local(const ObjectId& id) override;

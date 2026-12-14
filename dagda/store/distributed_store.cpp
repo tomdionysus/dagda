@@ -3352,7 +3352,20 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
   return ok;
 }
 
-ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input) {
+ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& ids) { return offer_control(ids, _options.control_call + _options.metadata_call); }
+
+void DistributedStore::offer_control(std::vector<ObjectId> ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                     std::function<void(ControlOffer)> done) {
+  auto shared = std::make_shared<std::function<void(ControlOffer)>>(std::move(done));
+  auto input = std::make_shared<std::vector<ObjectId>>(std::move(ids));
+  const bool queued = submit([this, input, deadline, executor, shared] {
+    auto offered = offer_control(*input, deadline);
+    boost::asio::post(executor, [shared, offered = std::move(offered)]() mutable { (*shared)(std::move(offered)); });
+  });
+  if (!queued) boost::asio::post(executor, [shared]() mutable { (*shared)(ControlOffer{}); });
+}
+
+ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds /*deadline*/) {
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());

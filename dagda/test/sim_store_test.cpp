@@ -1383,6 +1383,49 @@ TEST(SimStore, AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyRetur
   EXPECT_EQ(stores.api(1).control().get(id), data);
 }
 
+// Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,
+// a presence probe and then the graph, so under a one-way cut a caller was held the two call
+// bounds per peer, one peer after another (about 340 s each at the defaults). With the caller's
+// deadline every peer is asked at once, the offer answers by that deadline, and the peers it gave
+// up on are named and owed (contract version 9).
+TEST(SimStore, AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn) {
+  World world(34);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A one-way cut leaves the peers listed as present: nothing marks them dead during the case.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.store.control_call = std::chrono::seconds(10);
+    node.store.metadata_call = std::chrono::seconds(10);
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto data = bytes("a node of a tree, offered under a one-way cut");
+  const auto id = store::object_id(data);
+  ASSERT_TRUE(stores.api(0).control().put(id, data));
+
+  // Node 0's messages reach its peers; nothing of theirs reaches node 0.
+  nodes.network().block(1, 0);
+  nodes.network().block(2, 0);
+  const std::chrono::milliseconds bound{2000};
+  const auto began = world.now_ms();
+  const auto offered = call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(0).control().offer({id}, bound, executor, done); });
+  const auto took = world.now_ms() - began;
+  nodes.network().heal();
+  ASSERT_TRUE(offered) << "the offer never answered";
+  // The deadline and the margin that covers only the executor; serially it took 40 s here.
+  EXPECT_LT(took, static_cast<uint64_t>(bound.count()) + 1000u) << "the offer outlasted its caller's deadline";
+  EXPECT_EQ(offered->held_by, 1u);
+  std::vector<dannan::identity::NodeId> peers{nodes.id(1), nodes.id(2)};
+  std::sort(peers.begin(), peers.end());
+  EXPECT_EQ(offered->given_up, peers) << "the offer must name both peers it gave up on";
+  EXPECT_TRUE(offered->absent.empty());
+  EXPECT_GT(stores.node(0).store().control_owed_count(), 0u) << "what it gave up on is owed";
+}
+
 // The debt is durable: the writer restarts before its peers come back, and still pays it.
 TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
   World world(32);

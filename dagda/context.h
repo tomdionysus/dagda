@@ -76,7 +76,9 @@ class Node;
 /// an absence window per acquire. 7: Objects::copies, the copy count. 8: CONTROL owed
 /// copies (a CONTROL offer or claim short of its scope owes the rest, paid as nodes return)
 /// and Control::copies, the CONTROL copy count. 9: whether this node's files were restored from a
-/// backup (Heads::restored and its watch, state_restored).
+/// backup (Heads::restored and its watch, state_restored), and Control::offer bounded by the
+/// caller's deadline, every node asked at once, with its asynchronous form; ControlOffer names
+/// the nodes given up on and those absent.
 inline constexpr uint32_t context_version = 9;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
@@ -990,6 +992,16 @@ class DAGDA_EXPORT Context {
     /// durably, and pays it as they return; so does Claims::retain(control) that
     /// claims on fewer nodes than its scope seeks, under the same dot.
     store::ControlOffer offer(const std::vector<ObjectId>& ids);
+    /// An offer's completion.
+    using OfferDone = std::function<void(store::ControlOffer)>;
+    /// The offer bounded by the caller (contract version 9): every node present asked
+    /// at once, the whole offer ended by `deadline`. The result names each node known
+    /// that does not hold every object afterwards, the present ones given up on in
+    /// `given_up`, the rest in `absent`; all of them are owed. Completes on `executor`,
+    /// never inline. Throws std::invalid_argument for a deadline that is not positive.
+    void offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, OfferDone done);
+    /// The same, waited for on this thread.
+    store::ControlOffer offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline);
 
     /// A CONTROL copy count's completion.
     using CopiesDone = std::function<void(store::DistributedStore::CopyCount)>;
