@@ -39,6 +39,21 @@ Fixed:
   `RegisterStampAhead`, and writes nothing, since every peer would refuse the head it made. It clears when real time passes
   the stamp. Before, the commit was made and the peers refused it at admission.
 
+Tests:
+
+- **The repair memory case no longer depends on the machine's speed.** A fetch refused while the holder was busy put its
+  pull off for a retry due on the node's real clock, and the case's 50 steps did not wait for it, so the case failed on a
+  loaded or slow machine (the arm64 package build, twice). The joiner now runs on a stepped clock, one fetch is refused on
+  purpose, and the case steps the clock to each retry the store reports. The case's cluster keeps a peer alive however far
+  the clock is stepped (its test default declares a peer dead after 1.5 s), since the case is about memory, not liveness.
+  No library code changed.
+- **The release tree passes its own format and docs checks.** An undocumented counter
+  (`Exchange::catch_up_failures`) gained its line, a guide reference to a page this release does not
+  carry became plain text, and two files were formatted. No behaviour changed.
+
+The 0.8.6 tag first stood on 942ad182, before these two, and was moved here on both servers together before any
+package was published (the maintainer, 2026-12-14).
+
 Known faults, not fixed here (the rest of 0.8.5's list stands):
 
 - **A node restored from an older copy of its own state can lose writes it has acknowledged.** 0.8.5 planned the fix
