@@ -157,6 +157,11 @@ Bytes encode_head(const RegisterHead& head) {
   if (head.root) out.fixed(head.root->bytes);
   write_form(out, head.form);
   out.u64(head.lamport);
+  // A trailing record, written only when present, so every other head is unchanged.
+  if (head.restamp) {
+    out.fixed(head.restamp->rewrote.bytes);
+    out.u64(head.restamp->at_ms);
+  }
   return out.take();
 }
 
@@ -176,6 +181,12 @@ RegisterHead decode_head(std::span<const uint8_t> payload) {
   if (in.u8() != 0) head.root = ObjectId{in.fixed<32>()};
   head.form = read_form(in);
   head.lamport = in.u64();
+  if (in.remaining() > 0) {
+    RegisterRestamp restamp;
+    restamp.rewrote.bytes = in.fixed<32>();
+    restamp.at_ms = in.u64();
+    head.restamp = restamp;
+  }
   in.finish();
   return head;
 }
@@ -225,9 +236,9 @@ RegisterDelta decode_delta_bytes(std::span<const uint8_t> bytes, size_t key_max)
 }
 
 // The delta from `before` to `after`, the tree aside; nothing if a clock goes back or a
-// floor or a form changes.
+// floor, a form or the restamp record changes.
 std::optional<RegisterDelta> head_delta(const RegisterHead& before, const RegisterHead& after) {
-  if (before.floor != after.floor || !(before.form == after.form)) return std::nullopt;
+  if (before.floor != after.floor || !(before.form == after.form) || before.restamp != after.restamp) return std::nullopt;
   RegisterDelta delta;
   for (const auto& [author, sequence] : before.clock) {
     const auto found = after.clock.find(author);
@@ -500,6 +511,7 @@ class RegisterMerge final : public Merge {
     merged->merge_parents = {heads.secondary.hash};
     merged->form = primary.floor ? primary.form : secondary.form;
     merged->lamport = std::max(primary.lamport, secondary.lamport);
+    merged->restamp = primary.restamp ? primary.restamp : secondary.restamp;
 
     Tree<Register>::Changes changes;
     if (primary.root && secondary.root) {
