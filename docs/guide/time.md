@@ -39,8 +39,8 @@ Everything else about time does depend on them:
   line when it ends, and Status shows `dagda.heads.<space>.stamp_ahead_ms` and
   `dagda.heads.<space>.stamp_ahead_refusals`. A few seconds ahead clears by itself as real time
   passes the stamps. Correcting the clock does not take the stamps back. Reads are not affected.
-  Further ahead, rewrite the space with `dagda-restamp`: see @ref restamp "Rewriting a space
-  stamped ahead".
+  Further ahead, rewrite the space with `dagda-restamp`: see
+  @ref restamp "Rewriting a space stamped ahead".
 
 The bounds are deliberately tight. A bound of minutes would let one bad clock decide every
 conflict for minutes. Keep every node's offset well under a second; a working time daemon keeps it
