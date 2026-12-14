@@ -3,6 +3,10 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-14: develop full suite after the heal
+
+- develop at b651530d (fault 1 2af548a4, its tests 9cc88707) on Dannan 0.15.0, run once on jupiter: 1425 of 1425 passed. Sent to the coordinator.
+
 ## H9, the loose object's stamp, clock audit item 1 (2026-12-13/14)
 
 - 13627cb9: `Mutation::delta()` documents that an empty supplied delta commits the whole record; HeadsCommit.AnEmptySuppliedDeltaCommitsTheWholeRecord
