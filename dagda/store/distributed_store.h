@@ -822,6 +822,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
                      std::function<void(ControlOffer)> done);
   /// The same, bounded by control_call and metadata_call together: what one peer
   /// could take before contract version 9, now for every peer at once.
+  /// @deprecated Use offer_control(ids, deadline) or its asynchronous form.
   ControlOffer offer_control(const std::vector<ObjectId>& ids);
   /// Makes a CONTROL object local, fetching it from a peer that holds it.
   bool ensure_control_local(const ObjectId& id) override;
