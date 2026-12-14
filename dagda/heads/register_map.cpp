@@ -15,6 +15,8 @@
 #include <tuple>
 #include <utility>
 
+#include "dannan/encoding/base.h"
+
 namespace dagda::heads {
 
 using dannan::net::Reader;
@@ -593,15 +595,39 @@ class StampWatch {
   }
 
   // A head become the one reads are at.
-  void observe(uint64_t highest) {
-    _highest.store(highest);
-    (void)judge(highest);
+  void observe(const RegisterHead& head) {
+    {
+      dannan::contract::Lock lock(_mutex);
+      _restamp = head.restamp;
+    }
+    _highest.store(head.lamport);
+    (void)judge(head.lamport);
+  }
+
+  // The restamp the head reads are at carries, if any.
+  std::optional<RegisterRestamp> restamp() const {
+    dannan::contract::Lock lock(_mutex);
+    return _restamp;
+  }
+
+  // A peer's head refused because one side of a restamp meets the other: counted, and logged
+  // when the reason changes, so a peer offering the same head every survey logs once.
+  void peer_refused(const std::string& reason) {
+    _peer_refusals.fetch_add(1);
+    {
+      dannan::contract::Lock lock(_mutex);
+      if (_last_peer_refusal == reason) return;
+      _last_peer_refusal = reason;
+    }
+    if (_logger) _logger->error(reason);
   }
 
   // Judged against the wall as it is now, so it clears without a commit.
   std::vector<std::pair<std::string, uint64_t>> status() {
     (void)judge(_highest.load());
-    return {{"stamp_ahead_ms", static_cast<uint64_t>(std::max<int64_t>(_ahead_ms.load(), 0))}, {"stamp_ahead_refusals", _refusals.load()}};
+    return {{"stamp_ahead_ms", static_cast<uint64_t>(std::max<int64_t>(_ahead_ms.load(), 0))},
+            {"stamp_ahead_refusals", _refusals.load()},
+            {"stamp_ahead_peer", _peer_refusals.load()}};
   }
 
  private:
@@ -632,6 +658,9 @@ class StampWatch {
   const std::optional<dannan::status::ScopedLogger> _logger;
   mutable dannan::contract::Mutex _mutex;
   std::string _space DANNAN_GUARDED_BY(_mutex);
+  std::optional<RegisterRestamp> _restamp DANNAN_GUARDED_BY(_mutex);
+  std::string _last_peer_refusal DANNAN_GUARDED_BY(_mutex);  // the last one only: bounded
+  std::atomic<uint64_t> _peer_refusals{0};
   std::atomic<uint64_t> _highest{0};
   std::atomic<int64_t> _ahead_ms{0};
   std::atomic<uint64_t> _refusals{0};
@@ -866,13 +895,36 @@ SpaceSpec RegisterMap::spec(std::string name) const {
     head->root = tree->build(entries, nodes);
     return head;
   };
-  // A peer's head is admitted by its highest stamp where it is offered, never in the merge.
-  if (_options.form.stamp == StampKind::hlc)
-    spec.admit = [hlc = _options.hlc](const State& offered, const NodeId& peer) { return admit_head(*hlc, offered, peer); };
+  // A peer's head is admitted by its highest stamp where it is offered, never in the merge. Where
+  // a restamp meets a holder that was not rewritten, each side refuses the other and says how to
+  // end it: merging the two would keep the higher stamp per register and put the space back ahead.
+  if (_options.form.stamp == StampKind::hlc) {
+    spec.admit = [hlc = _options.hlc, watch = _watch, space = spec.name](const State& offered, const NodeId& peer) -> std::optional<std::string> {
+      auto refused = admit_head(*hlc, offered, peer);
+      if (!refused) return refused;
+      if (const auto restamp = watch->restamp()) {
+        refused = "peer " + to_string(peer) + " holds space " + space + " at a head stamped ahead, rewritten here by restamp of " +
+                  dannan::encoding::hex(restamp->rewrote.bytes) + "; stop it and run dagda-restamp there with --head " +
+                  dannan::encoding::hex(restamp->rewrote.bytes) + " --at " + std::to_string(restamp->at_ms) + " (" + *refused + ")";
+        watch->peer_refused(*refused);
+      }
+      return refused;
+    };
+    spec.admit_rewrite = [watch = _watch, space = spec.name](const State& offered, const NodeId& peer,
+                                                             const SpaceSpec::HeldHead& held) -> std::optional<std::string> {
+      const auto& restamp = head_cast(offered).restamp;
+      if (!restamp || !held(restamp->rewrote)) return std::nullopt;
+      std::string refused = "peer " + to_string(peer) + " offers space " + space + " restamped from head " + dannan::encoding::hex(restamp->rewrote.bytes) +
+                            ", which this node still holds: merging it would put the space back ahead; stop this node and run dagda-restamp here with --head " +
+                            dannan::encoding::hex(restamp->rewrote.bytes) + " --at " + std::to_string(restamp->at_ms);
+      watch->peer_refused(refused);
+      return refused;
+    };
+  }
   // How far the head is past the wall, said once when it goes past and once when it no longer is.
   if (_watch) {
     _watch->serve(spec.name);
-    spec.on_head = [watch = _watch](const State& head) { watch->observe(head_cast(head).lamport); };
+    spec.on_head = [watch = _watch](const State& head) { watch->observe(head_cast(head)); };
     spec.status = [watch = _watch] { return watch->status(); };
   }
   return spec;
