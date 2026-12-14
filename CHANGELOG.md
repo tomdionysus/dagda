@@ -61,6 +61,14 @@ no such head.
 
 Downgrade: 0.8.5 opens the store 0.8.6 used, as it is. Going back brings the faults above back.
 
+Known issue:
+
+- **A `Context` call after or during `Node::stop()` is unsafe.** Stopping a node destroys its `Context` and the parts
+  behind it, so a call made through a `Context&` held across the stop, or racing it, can crash (Ilmarinen's stop test:
+  a lease released after stop). Stop the host's own callers first, then the node. 0.8.5 has the same fault. Fixed in
+  0.9.0, where the `Context` lives as long as the node and a call on a stopped or stopping node is refused with
+  "the node is stopping".
+
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 
 On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.5`. No hosted system changes
