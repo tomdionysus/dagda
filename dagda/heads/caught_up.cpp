@@ -265,7 +265,10 @@ void CaughtUpTracker::activate_locked() {
   for (const auto& record : _services.context.nodes().active())
     if (record.id != self) schedule_locked(add_peer_locked(record), true);
   members_locked();
-  _space_watch = _services.space.watch(_executor, [hold = _hold](HeadMoved) { through(hold, [](CaughtUpTracker& tracker) { tracker.local_moved(); }); });
+  _space_watch = _services.space.watch(_executor, [hold = _hold, noticed = _services.noticed](HeadMoved) {
+    if (noticed) noticed();
+    through(hold, [](CaughtUpTracker& tracker) { tracker.local_moved(); });
+  });
 }
 
 void CaughtUpTracker::deactivate_if_idle_locked() {

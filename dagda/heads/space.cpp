@@ -699,6 +699,11 @@ void Space::unwatch(uint64_t token) {
   if (_watches.empty()) _told.reset();
 }
 
+size_t Space::watches() const {
+  Lock lock(_watch_mutex);
+  return _watches.size();
+}
+
 void Space::notice_if_moved() {
   std::vector<Watch> told;
   HeadMoved move;
