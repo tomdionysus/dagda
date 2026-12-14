@@ -45,8 +45,9 @@ a node may be away or cut off. A node counts what a head names from the moment i
 whether or not the claims have arrived: a sweep already running sees the change before its next delete
 and stops there. What it cannot count is a head that has not reached it. So an object that nothing has
 named for longer than the grace may be gone from some nodes, or from all, by the time a new head that
-names it arrives. Name an object you have just written, or one that a current head still names; to use
-an older one again, write it again first.
+names it arrives. Name an object you have just written, one you have retained with `claims().retain`
+and got back as held, or one that a current head still names. An object retained and returned in
+`unheld` must be written again before it is named.
 
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:
