@@ -3467,10 +3467,11 @@ void malloc_info_to_env_file(const std::string& label) {
 // Repair holds no memory once its window drains: every round moves new extents, and neither
 // what is in use nor what the allocator holds grows with the rounds (live-a, 2026-11-22: on
 // 0.3.3, with the estimate right, its resident memory grew with what repair moved, in glibc's
-// arenas and the main heap, past anything Macha counts). The joiner's clock is stepped and
-// a fetch is refused on purpose, so a pull put off until a retry is due is waited out by the
-// case and not by the machine's load (the 0.8.6 arm64 package build, 2026-12-14: one pull
-// refused beside another build, its retry never due within the round's 50 steps).
+// arenas and the main heap, past anything Macha counts). The joiner's clock is stepped, so a
+// pull put off until a retry is due is waited out by the case and not by the machine's load
+// (the 0.8.6 arm64 package build, 2026-12-14: one pull refused beside another build, its retry
+// never due within the round's 50 steps). A refusal cannot be forced here: a served fetch, and
+// the store of what it brings, wait for credit rather than refuse.
 TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
   // Declared before the cluster, so the clock outlives the nodes that read it.
   dannan::test::SteppedTime time;
@@ -3484,11 +3485,9 @@ TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
     out.store.extent_size = size;
     return out;
   };
-  auto refuses = big();
-  refuses.admission_wait = 1ms;
   auto stepped = big();
   stepped.time = &time;
-  auto& holder = cluster.add("holder", refuses);
+  auto& holder = cluster.add("holder", big());
   auto& joiner = cluster.add("joiner", stepped);
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
@@ -3516,18 +3515,6 @@ TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
   for (size_t round = 0; round < rounds; ++round) {
     const auto& live = written[round];
     const RepairLists lists{inventory_of(live), list_of(live), lacks_of({{holder.id(), {}}}), {}, holds_of({{holder.id(), live}})};
-    if (round == 0) {
-      // The holder's credit all taken: its answer to the first fetch is busy, and the
-      // joiner puts the pulls off until a retry is due on its clock.
-      auto& credit = *holder.credit();
-      auto full = credit.try_acquire(DataWorkContext(FrameType::foreground, 0), credit.stats().capacity_bytes);
-      ASSERT_TRUE(full.has_value());
-      (void)joiner.store().repair_step(lists, 1ULL << 30, wide);
-      const auto refused = joiner.store().repair_drain(30s);
-      full.reset();
-      ASSERT_TRUE(refused.retry_in.has_value());
-      ASSERT_FALSE(std::all_of(live.begin(), live.end(), [&](const auto& id) { return joiner.data().has(id); }));
-    }
     for (int step = 0; step < 50; ++step) {
       if (std::all_of(live.begin(), live.end(), [&](const auto& id) { return joiner.data().has(id); })) break;
       const auto started = joiner.store().repair_step(lists, 1ULL << 30, wide);
