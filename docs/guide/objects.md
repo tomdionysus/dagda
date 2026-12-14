@@ -73,6 +73,12 @@ thread pays it as nodes come back: the object offered to every node known, and t
 the same dot and writer until as many nodes hold it as the scope sought. A debt whose object this
 node no longer holds and cannot fetch is forgotten. A claim of scope `here` owes nothing.
 
+An offer is bounded by its caller (contract version 9): `offer(ids, deadline)`, or its asynchronous
+form with an executor, asks every node present at once and ends by the deadline. The result names
+who still lacks the objects: `given_up`, the present nodes that had not taken every one by then, and
+`absent`, the nodes known but not present. Both are owed, and paid as above. `offer(ids)` without a
+deadline is bounded by the store's `control_call` and `metadata_call` together.
+
 `Context::Control::copies` counts a CONTROL object as `Objects::copies` counts a DATA one, with
 `wanted` every node known, since an offer reaches each:
 
