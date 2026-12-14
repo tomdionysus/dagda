@@ -421,9 +421,9 @@ class CommitNotReplicated final : public std::runtime_error {
 
 /// The head a read stood on, and how many of the active nodes it covers.
 struct ComparedHead {
-  Record record;        ///< The head.
-  size_t compared = 1;  ///< The nodes whose every head it holds in its history, this one included.
-  size_t active = 1;    ///< The active nodes, this one included.
+  Record record;                               ///< The head.
+  size_t compared = 1;                         ///< The nodes whose every head it holds in its history, this one included.
+  size_t active = 1;                           ///< The active nodes, this one included.
   std::vector<NodeNotCompared> left_out = {};  ///< As ComparedView::left_out.
 };
 
