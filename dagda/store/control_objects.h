@@ -70,7 +70,11 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   /// copy that checks is kept and the other calls cancelled. Waits `bound` at most, whatever the
   /// peers do, so a message handler may call it: no bounded work hides an unbounded wait
   /// (docs/principles-and-laws.md, the end-to-end invariant).
-  bool pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
+  bool pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe) {
+    return fetch_within(id, bound, frame, observe).held;
+  }
+  /// pull_within(), saying which peers it asked and which it gave up on (ControlLocal).
+  ControlLocal fetch_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
   /// The owner begins to stop: pull()'s call in flight ends at once, and neither form asks a peer
   /// after, so a peer that does not answer never holds the stop (law 4). A pull_within() under way
   /// ends at its bound. Idempotent; thread-safe; waits on nothing.

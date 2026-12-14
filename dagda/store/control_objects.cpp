@@ -7,6 +7,7 @@
 
 #include "dagda/store/control_objects.h"
 
+#include <algorithm>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -77,14 +78,22 @@ struct Gathered {
   std::optional<Bytes> object;
   std::chrono::steady_clock::duration elapsed{};
   size_t ended = 0;
+  std::vector<bool> answered;  ///< By call: it ended, with a copy or a failure.
   std::string last_failure = "no answer within the bound";
 };
 
 }  // namespace
 
-bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe) {
-  if (_control.valid(id)) return true;
-  if (_calls.stopped()) return false;
+ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe) {
+  ControlLocal out;
+  if (_control.valid(id)) {
+    out.held = true;
+    return out;
+  }
+  if (_calls.stopped()) {
+    out.why = "the store is stopping";
+    return out;
+  }
   const auto payload = message::encode_id(id);
   const auto self = _context.identity().id();
   const auto started = std::chrono::steady_clock::now();
@@ -93,11 +102,16 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
   const auto* clock = &_context.time().source();
   const auto sampled_from = clock->now();
   auto gathered = std::make_shared<Gathered>();
+  std::vector<dannan::identity::NodeId> targets;
+  for (const auto& target : _context.nodes().active())
+    if (target.id != self) targets.push_back(target.id);
+  gathered->answered.assign(targets.size(), false);
   std::vector<std::shared_ptr<dannan::net::CallHandle>> calls;
   for (const auto& target : _context.nodes().active()) {
     if (target.id == self) continue;
+    const size_t index = calls.size();
     calls.push_back(_context.routes().call(target, message::get_control_object, payload, frame, bound, _context.time().executor(),
-                                           [gathered, id, host = target.host, clock, sampled_from](dannan::net::CallOutcome outcome) {
+                                           [gathered, index, id, host = target.host, clock, sampled_from](dannan::net::CallOutcome outcome) {
                                              std::string failure;
                                              std::optional<Bytes> object;
                                              if (!outcome.reply) {
@@ -118,6 +132,7 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
                                              {
                                                std::lock_guard lock(gathered->mutex);
                                                ++gathered->ended;
+                                               if (index < gathered->answered.size()) gathered->answered[index] = true;
                                                if (object && !gathered->object) {
                                                  gathered->object = std::move(object);
                                                  gathered->elapsed = clock->now() - sampled_from;
@@ -130,11 +145,13 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
   }
   if (calls.empty()) {
     _logger.debug("control object unavailable id=" + to_string(id) + ": no active peer");
-    return false;
+    out.why = "no active peer";
+    return out;
   }
   std::optional<Bytes> object;
   std::chrono::steady_clock::duration elapsed{};
   std::string last_failure;
+  std::vector<bool> answered;
   {
     // Each call's own deadline ends it, but its completion is posted to an executor that may not
     // run while this thread waits (a simulated world's delivery thread is this one), so the wait
@@ -144,16 +161,27 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
     object = gathered->object;
     elapsed = gathered->elapsed;
     last_failure = gathered->last_failure;
+    answered = gathered->answered;
   }
   for (const auto& call : calls) call->cancel();
+  out.asked = targets;
+  std::sort(out.asked.begin(), out.asked.end());
   if (object) {
     if (observe) observe(object->size(), elapsed);
-    if (_control.put(id, *object)) return true;
+    if (_control.put(id, *object)) {
+      out.held = true;
+      return out;
+    }
     last_failure = "local control store put failed";
   }
+  // Not held: whoever had not answered when the wait ended was given up on.
+  for (size_t index = 0; index < targets.size(); ++index)
+    if (!answered[index]) out.given_up.push_back(targets[index]);
+  std::sort(out.given_up.begin(), out.given_up.end());
+  out.why = last_failure;
   _logger.warn("control object unavailable id=" + to_string(id) + " peers_asked=" + std::to_string(calls.size()) +
                " bound_ms=" + std::to_string(bound.count()) + " last_failure=" + last_failure);
-  return false;
+  return out;
 }
 
 }  // namespace dagda::store

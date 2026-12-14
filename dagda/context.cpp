@@ -1024,7 +1024,8 @@ std::optional<store::Bytes> Context::Control::get(const ObjectId& id) const { re
 
 bool Context::Control::put(const ObjectId& id, std::span<const uint8_t> data) { return _node.control().put(id, data); }
 
-bool Context::Control::ensure_local(const ObjectId& id) { return _node.store().ensure_control_local(id); }
+// Deprecated: bounded now as one peer's metadata call was, for every peer at once.
+bool Context::Control::ensure_local(const ObjectId& id) { return _node.store().ensure_control_local(id, _node.store().fetch_bound()).held; }
 
 void Context::Control::ensure_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done) {
   check_deadline(deadline);
