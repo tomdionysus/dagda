@@ -56,7 +56,8 @@ Fixed:
   finding). `offer(ids, deadline)` and its asynchronous form `offer(ids, deadline, executor, done)` ask every node present
   at once and end by the deadline; `ControlOffer::given_up` names the present nodes that had not taken every object by
   then and `absent` the nodes known but not present, all of them owed as before. `offer(ids)` stays, now bounded by
-  `control_call` and `metadata_call` together for all peers at once; move to the deadline form
+  `control_call` and `metadata_call` together for all peers at once, and is **deprecated**: new code takes the
+  deadline form, and existing callers move to it
   (`SimStore.AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn`).
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
