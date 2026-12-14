@@ -79,7 +79,9 @@ Fixed:
   lives as long as it; until the open and from the start of `stop()` every call that reaches the store answers through
   its own outcome ("the node is stopping", posted to the caller's executor for the asynchronous forms; empty, false or
   zero where the outcome has no reason), and a watch token from before the stop withdraws nothing. A call already inside
-  the store when `stop()` begins finishes first. This mends the 0.8.6 known issue.
+  the store when `stop()` begins finishes first; no call ever waits to enter, so calls may nest. A DATA admission from
+  `Context::devices().admit_data` may be held past the stop and dropped after it; it must go before the node is
+  destroyed. This mends the 0.8.6 known issue.
 
 New:
 
