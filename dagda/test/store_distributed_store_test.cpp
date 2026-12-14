@@ -243,6 +243,38 @@ TEST(DistributedStore, WritesAndReadsTeachTheNetworkEstimate) {
   EXPECT_GT(reader.store().estimated_network_bps(), 0.0);
 }
 
+// The estimate is spent per second of the node's time (repair's credit, the node's pacing),
+// so it is learned per second of the same time: a transfer timed on the real clock while the
+// node's clock stands still would be credited bytes the node never had the time for (the
+// clock audit, 2026-12-13, item 2). On a clock that never moves no sample has any time in it,
+// and the estimate stays unlearned.
+TEST(DistributedStore, TheNetworkEstimateIsLearnedOnTheNodesClock) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto small_extents = [&] {
+    auto out = options(2, 2);
+    out.store.extent_size = 64 * 1024;
+    out.time = &time;
+    return out;
+  };
+  auto& writer = cluster.add("writer", small_extents());
+  cluster.add("peer", small_extents());
+  auto& reader = cluster.add("reader", [&] {
+    auto out = small_extents();
+    out.hosts_extents = false;
+    return out;
+  }());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto data = pattern(64 * 1024, 22);
+  WriteOptions write;
+  write.ack_level = Durability::replicated;
+  ASSERT_TRUE(writer.store().write(object_id(data), data, write).met);
+  EXPECT_EQ(writer.store().estimated_network_bps(), 0.0);
+  ASSERT_TRUE(reader.store().get(object_id(data), ReadOptions{}));
+  EXPECT_EQ(reader.store().estimated_network_bps(), 0.0);
+}
+
 // Macha's put: a cancel seen while the write still waits on a copy fails the write,
 // whatever already landed (distributed_store.cpp:147-151, 378-383 at f0597a4): the
 // id-taking form answers false and the content-addressed form throws "object

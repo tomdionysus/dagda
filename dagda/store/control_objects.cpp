@@ -33,7 +33,8 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
     if (target.id == self) continue;
     if (_calls.stopped()) return false;
     ++asked;
-    const auto started = std::chrono::steady_clock::now();
+    // Timed on the node's clock, as the estimate it teaches is spent.
+    const auto started = _context.time().now();
     const auto outcome =
         call_and_wait(_context, _calls, target, message::get_control_object, payload, dannan::sched::FrameType::speculative, _per_peer, _watch);
     if (!outcome.reply) {
@@ -55,7 +56,7 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
         last_failure = target.host + ": integrity failure";
         continue;
       }
-      if (observe) observe(object.data.size(), std::chrono::steady_clock::now() - started);
+      if (observe) observe(object.data.size(), _context.time().now() - started);
       if (_control.put(id, object.data)) return true;
       last_failure = "local control store put failed";
     } catch (const std::exception& error) {
@@ -87,12 +88,16 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
   const auto payload = message::encode_id(id);
   const auto self = _context.identity().id();
   const auto started = std::chrono::steady_clock::now();
+  // The sample is timed on the node's clock, as the estimate it teaches is spent; the wait's own
+  // backstop below stays on the real clock.
+  const auto* clock = &_context.time().source();
+  const auto sampled_from = clock->now();
   auto gathered = std::make_shared<Gathered>();
   std::vector<std::shared_ptr<dannan::net::CallHandle>> calls;
   for (const auto& target : _context.nodes().active()) {
     if (target.id == self) continue;
     calls.push_back(_context.routes().call(target, message::get_control_object, payload, frame, bound, _context.time().executor(),
-                                           [gathered, id, host = target.host, started](dannan::net::CallOutcome outcome) {
+                                           [gathered, id, host = target.host, clock, sampled_from](dannan::net::CallOutcome outcome) {
                                              std::string failure;
                                              std::optional<Bytes> object;
                                              if (!outcome.reply) {
@@ -115,7 +120,7 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
                                                ++gathered->ended;
                                                if (object && !gathered->object) {
                                                  gathered->object = std::move(object);
-                                                 gathered->elapsed = std::chrono::steady_clock::now() - started;
+                                                 gathered->elapsed = clock->now() - sampled_from;
                                                } else if (!failure.empty()) {
                                                  gathered->last_failure = failure;
                                                }

@@ -405,8 +405,9 @@ struct DistributedStore::WriteRun {
     std::string why;
     std::optional<DurabilityTicket> durability;
     // When it was placed, and how long it took to answer (Macha's local and
-    // remote times on the write's quorum line).
-    std::chrono::steady_clock::time_point started{};
+    // remote times on the write's quorum line), on the node's clock: the network
+    // estimate learns from them and is spent on the same clock.
+    dannan::contract::TimePoint started{};
     std::chrono::milliseconds took{0};
   };
 
@@ -415,6 +416,8 @@ struct DistributedStore::WriteRun {
   std::deque<Call> calls DANNAN_GUARDED_BY(mutex);
   std::shared_ptr<TicketRecord> ticket DANNAN_GUARDED_BY(mutex);
   bool deferred = false;
+  // The node's clock, which outlives every run (the store waits its calls out).
+  const dannan::contract::TimeSource* time = nullptr;
 
   // A peer's answer, from the executor. Waits on nothing.
   void complete(size_t index, CallOutcome outcome) {
@@ -443,7 +446,7 @@ struct DistributedStore::WriteRun {
       call.refused = definitive;
       call.why = why;
       call.durability = durability;
-      call.took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - call.started);
+      call.took = std::chrono::duration_cast<std::chrono::milliseconds>(time->now() - call.started);
       landed = ticket;
       node = call.node.id;
     }
@@ -633,7 +636,7 @@ struct DistributedStore::RepairState {
   // leaving empty to its draining and is never cut short by a sample: a transfer still in
   // flight at a sample travelled before it, so a sample of only what landed after it would
   // be an extent over microseconds (live-a, 2026-11-21: 20 GiB/s taught on a 10 MiB/s link).
-  std::chrono::steady_clock::time_point span_start DANNAN_GUARDED_BY(window_mutex){};
+  dannan::contract::TimePoint span_start DANNAN_GUARDED_BY(window_mutex){};
   uint64_t span_bytes DANNAN_GUARDED_BY(window_mutex) = 0;
   // span_bytes at the last sample: the next is a window's worth on.
   uint64_t sampled_bytes DANNAN_GUARDED_BY(window_mutex) = 0;
@@ -641,6 +644,8 @@ struct DistributedStore::RepairState {
   // lowers in_flight, so whoever sees the window drained sees the sample taught. It must
   // take no lock (the store's note_network touches one atomic). Set once, before repair.
   std::function<void(uint64_t, std::chrono::steady_clock::duration)> teach;
+  // The node's clock, which times the span (set with teach, before repair).
+  const dannan::contract::TimeSource* time = nullptr;
   // The owner's: transfers started, objects with one in flight (not started again
   // until it lands), and copies that did not arrive (sent again first; the pass is not
   // complete while there is one).
@@ -656,7 +661,7 @@ struct DistributedStore::RepairState {
   void enter(uint64_t amount) {
     Lock lock(window_mutex);
     if (!in_flight) {
-      span_start = std::chrono::steady_clock::now();
+      span_start = time->now();
       span_bytes = 0;
       sampled_bytes = 0;
     }
@@ -685,7 +690,7 @@ struct DistributedStore::RepairState {
       if (span_bytes > sampled_bytes && (span_bytes - sampled_bytes >= std::max(window, extent) || !in_flight)) {
         // Everything landed since the window left empty, over the time since: never only
         // what landed after the last sample.
-        if (teach) teach(span_bytes, std::chrono::steady_clock::now() - span_start);
+        if (teach) teach(span_bytes, time->now() - span_start);
         sampled_bytes = span_bytes;
       }
     }
@@ -770,6 +775,7 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
   if (!_options.retain_batch || _options.retain_batch > message::max_retain_batch)
     throw std::invalid_argument("retain_batch " + std::to_string(_options.retain_batch) + " must be non-zero and at most the wire's max_retain_batch of " +
                                 std::to_string(message::max_retain_batch) + " (store/messages.h)");
+  _repair->time = &_time;
   _repair->teach = [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); };
   {
     WriteLock lock(_shared->alive);
@@ -1138,6 +1144,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
 
   auto run = std::make_shared<WriteRun>();
   run->deferred = deferred;
+  run->time = &_time;
   const auto writer = writer_of(options.principal, options.prefix);
   // Encoded at the first peer call, on this thread (every launch is): a write whose
   // only copy is this node's never copies its bytes into a message.
@@ -1154,7 +1161,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
       Lock lock(run->mutex);
       run->calls.push_back({});
       run->calls.back().node = node;
-      run->calls.back().started = std::chrono::steady_clock::now();
+      run->calls.back().started = _time.now();
       index = run->calls.size() - 1;
     }
     if (node.id == _self) {
@@ -1202,7 +1209,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
         call.refused = !ok && !busy;
         call.why = why;
         call.durability = durability;
-        call.took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - call.started);
+        call.took = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - call.started);
       }
       return;
     }
@@ -1571,12 +1578,12 @@ bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std:
   }
   // No lease here across the peer's admission: two nodes replicating to each
   // other would each wait on the other's slot.
-  const auto started = Clock::now();
+  const auto started = _time.now();
   const auto outcome = call_and_wait(target, message::put_object,
                                      message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead)), frame,
                                      _options.object_transfer_call, peer_call_watch());
   const bool ok = outcome.reply && outcome.reply->type == dannan::net::message::ok;
-  if (ok) note_network(data.size(), Clock::now() - started);
+  if (ok) note_network(data.size(), _time.now() - started);
   // Foreground bytes moved, as Macha's put_on notes them (ds:1345-1346 at f0597a4).
   if (frame == FrameType::foreground) _activity.note(frame, data.size());
   return ok;
@@ -2853,7 +2860,7 @@ void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
     finish_fetch(fetch, {}, not_found ? FetchAnswer::not_found : FetchAnswer::try_later, std::nullopt);
     return;
   }
-  const auto started = Clock::now();
+  const auto started = _time.now();
   auto handle = _context.routes().call(
       target, message::get_object, message::encode_id(fetch->id), frame, _options.object_transfer_call, _executor,
       [weak = std::weak_ptr<Shared>(_shared), fetch, target, work, started](CallOutcome outcome) {
@@ -2890,7 +2897,7 @@ void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const 
         Lock lock(fetch->mutex);
         sample = fetch->sample_link;
       }
-      if (data && sample) note_network(data->bytes.size(), Clock::now() - started);
+      if (data && sample) note_network(data->bytes.size(), _time.now() - started);
     } catch (const std::exception& error) {
       _logger.debug("object read: " + std::string(error.what()));
     }
@@ -3322,7 +3329,7 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
     sizes.push_back(bytes->size());
     requests.push_back({target, message::put_control_object, message::encode_object(id, *bytes), frame});
   }
-  const auto put_started = Clock::now();
+  const auto put_started = _time.now();
   const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), window, _options.metadata_call, {}, &_calls);
   bool ok = true;
   uint64_t bytes_sent = 0;
@@ -3337,7 +3344,7 @@ bool DistributedStore::offer_control_on(const NodeRecord& target, const std::vec
   }
   out.bytes_sent += bytes_sent;
   // One sample for the offer: its sends shared the link (Macha's ds:2197-2200).
-  if (bytes_sent) note_network(bytes_sent, Clock::now() - put_started);
+  if (bytes_sent) note_network(bytes_sent, _time.now() - put_started);
   return ok;
 }
 
