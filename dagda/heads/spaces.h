@@ -136,6 +136,9 @@ class Spaces {
     std::function<void()> wake;                           ///< Told that a repair turn may be due.
     dannan::status::NodeEvents::Kind metadata_event = 0;  ///< The node event a metadata change raises.
     dannan::status::NodeEvents::Kind claims_event = 0;    ///< The node event a commit's claims raise.
+    /// The node's maintenance is off, so no convergence loop runs: each exchange fetches what its
+    /// caught-up signal learns by a catch-up read on the spaces' thread (Exchange::note_behind).
+    bool catch_up = false;
   };
 
   /// Starts the spaces' thread and binds the routes; no space is open yet.

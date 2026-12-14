@@ -35,6 +35,7 @@
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
+#include "dannan/contract/time_wait.h"
 #include "dannan/membership/node_record.h"
 #include "dannan/net/session.h"
 #include "dannan/sched/retry.h"
@@ -246,6 +247,10 @@ class Exchange {
     std::function<void()> wake;
     /// The node's check on what a caller's work may wait on.
     dannan::sched::WaitGuard* guard = nullptr;
+    /// With the node's maintenance off, where a catch-up read runs (the spaces' thread); false when
+    /// it is refused, as stopping. None: the convergence loop fetches what the caught-up signal
+    /// learns, as one of its runs.
+    std::function<bool(std::function<void()>)> catch_up_on;
   };
 
   /// An exchange over `services`, idle until attach().
@@ -315,6 +320,14 @@ class Exchange {
   /// `peer`'s notice of a head set moved: an equal generation may carry a sibling, and only one
   /// made stale by a strictly newer generation is ignored.
   void note_notice(const NodeId& peer, uint64_t generation);
+  /// A head a holder has that this node does not cover, as the caught-up signal learned it. It is
+  /// demand: the convergence loop's next run fetches it, or with no loop (`catch_up_on`) one
+  /// catch-up read at a time does, bounded by survey_call, again while it fails on the node's
+  /// clock, from convergence_settle doubling to retry_backoff.
+  void note_behind(const Acceptance& head);
+  /// How many catch-up reads ran, and how many of them failed.
+  uint64_t catch_ups() const noexcept { return _catch_ups.load(std::memory_order_relaxed); }
+  uint64_t catch_up_failures() const noexcept { return _catch_up_failures.load(std::memory_order_relaxed); }
 
   // ---- The caught-up signal ------------------------------------------------
   /// This space's, once attached; nothing before.
@@ -495,6 +508,8 @@ class Exchange {
   void advertise_generation(uint64_t generation);
   void announce(uint64_t generation);
   void raise_remote(uint64_t generation) noexcept;
+  void submit_catch_up();
+  void catch_up();
   void notify_metadata();
   void observe_roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_roster_mutex);
   void replication_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
@@ -540,6 +555,15 @@ class Exchange {
     Exchange* exchange DANNAN_GUARDED_BY(mutex) = nullptr;
   };
   std::shared_ptr<RosterHold> _roster_hold;
+
+  // With no convergence loop, the one catch-up read: set while it is queued, running or waiting
+  // out its backoff, so it never runs twice at once. The backoff is the flight's own.
+  std::atomic_bool _catching_up{false};
+  std::atomic_uint64_t _catch_ups{0};
+  std::atomic_uint64_t _catch_up_failures{0};
+  std::chrono::milliseconds _catch_up_backoff{0};
+  dannan::contract::Mutex _catch_up_mutex;
+  std::shared_ptr<dannan::contract::TimeWait> _catch_up_wait DANNAN_GUARDED_BY(_catch_up_mutex);
 
   // Guards no state: serialises merge and publish, so readers who all see one divergence do
   // not each mint a commit. Held across the merge's tree reads, claims and publish, and taken
