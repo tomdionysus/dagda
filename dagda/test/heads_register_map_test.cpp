@@ -27,6 +27,7 @@
 #include "dagda/heads/space.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dannan/encoding/base.h"
 
 namespace dagda::heads {
 namespace {
@@ -1154,6 +1155,54 @@ TEST(HeadsRegisterMap, ARestampsOwnStampIsAtOrBelowTheWall) {
   out = bench.map.restamp(state, hash, restamp_start, restamp_start, bench.store);
   EXPECT_EQ(RegisterMap::head_of(out.state).lamport, stamp_at(restamp_start, 7));
   EXPECT_LE(RegisterMap::head_of(out.state).lamport, stamp_at(restamp_start, 0xFFFF));
+}
+
+// 36. (Design test 11.) A rewritten node and an unrewritten holder refuse each other, each
+// saying how to end it: the holder refuses the restamp of a head it still holds, and keeps its
+// head; the rewritten node refuses the old head, naming its restamp. Both count it in
+// stamp_ahead_peer. Restamped alike, the holder holds the rewrite and admits it.
+TEST(HeadsRegisterMap, ARestampAndAnUnrewrittenHolderRefuseEachOther) {
+  NodeClock clock(restamp_start);
+  MapBed node(hlc_options(clock.clock));
+  const auto nodes = node.bed.store.factory()();
+  // The head as every holder had it: stamped a year ahead by a clock since put right.
+  Register value;
+  value.value = text("v");
+  value.stamp = stamp_at(restamp_start + year_ms, 0);
+  value.node = author(1);
+  auto ahead = std::make_shared<RegisterHead>(RegisterMap::head_of(node.view().state));
+  Tree<Register>::Entries entries;
+  entries["k"] = value;
+  ahead->root = node.map.tree().build(entries, *nodes);
+  ahead->lamport = value.stamp;
+  ++ahead->clock[author(1)];
+  const auto old_head = test::record_after(node.space->replica().committed(), node.map.codec()->encode_full(ahead));
+  test::commit_record(node.space->replica(), old_head);
+  const auto head_hex = dannan::encoding::hex(old_head.hash.bytes);
+
+  // Another holder's rewrite of it, offered to this one, which was not rewritten.
+  const auto out = node.map.restamp(ahead, old_head.hash, restamp_start, restamp_start, *nodes);
+  const auto rewrite = test::record_after(old_head, node.map.codec()->encode_full(out.state));
+  ASSERT_TRUE(node.space->replica().store_commit(rewrite, {}));
+  auto refused = node.space->admit(rewrite.hash, author(2));
+  ASSERT_TRUE(refused);
+  EXPECT_NE(refused->find("still holds"), std::string::npos) << *refused;
+  EXPECT_NE(refused->find("--head " + head_hex + " --at " + std::to_string(restamp_start)), std::string::npos) << *refused;
+  EXPECT_EQ(node.space->replica().committed().hash, old_head.hash) << "the holder's head is unchanged";
+  EXPECT_EQ(status_of(node.bed.spec, "stamp_ahead_peer"), 1u);
+
+  // Restamped here alike: the rewrite is this node's head, and it is admitted.
+  ASSERT_TRUE(node.space->replica().accept_commit({rewrite.generation, rewrite.hash, 1, {author(1)}}));
+  ASSERT_EQ(node.view().hash, rewrite.hash);
+  EXPECT_FALSE(node.space->admit(rewrite.hash, author(2)));
+
+  // Now the rewritten side: a holder still offering the old head is refused, naming the restamp.
+  refused = node.bed.spec.admit(ahead, author(3));
+  ASSERT_TRUE(refused);
+  EXPECT_NE(refused->find("rewritten here by restamp of " + head_hex), std::string::npos) << *refused;
+  EXPECT_NE(refused->find("run dagda-restamp there with --head " + head_hex), std::string::npos) << *refused;
+  EXPECT_EQ(status_of(node.bed.spec, "stamp_ahead_peer"), 2u);
+  EXPECT_EQ(node.view().hash, rewrite.hash) << "neither head goes back ahead";
 }
 
 }  // namespace

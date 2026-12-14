@@ -391,6 +391,13 @@ struct DAGDA_EXPORT SpaceSpec {
   /// never in the merge and never for this node's own commits; a refused head stays out of
   /// the head set and is offered again later. None: every head is admitted.
   std::function<std::optional<std::string>(const State& offered, const NodeId& peer)> admit;
+  /// True when this node holds `head`: a usable head, or an ancestor of one.
+  using HeldHead = std::function<bool(const Hash256& head)>;
+  /// Judges a peer's head that rewrites history (a restamp) against what this node holds:
+  /// nothing to admit it, or why not. Called beside `admit`, where it is, only for a head this
+  /// node does not hold already; `held` answers from this node's head set. None: nothing is
+  /// judged so.
+  std::function<std::optional<std::string>(const State& offered, const NodeId& peer, const HeldHead& held)> admit_rewrite;
   /// Generation 2 from nothing, on the deterministic founder: the state the owner was
   /// configured with, its tree written through `nodes`. A function of that alone, so
   /// founders configured alike build one commit. None: this node forms no space.
