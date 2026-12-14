@@ -914,6 +914,9 @@ SpaceSpec RegisterMap::spec(std::string name) const {
                                                              const SpaceSpec::HeldHead& held) -> std::optional<std::string> {
       const auto& restamp = head_cast(offered).restamp;
       if (!restamp || !held(restamp->rewrote)) return std::nullopt;
+      // A holder restamped alike still holds the head it rewrote; its own head carries the same
+      // record, so the peer's is a descendant of the same rewrite, not the space put back ahead.
+      if (watch->restamp() == restamp) return std::nullopt;
       std::string refused = "peer " + to_string(peer) + " offers space " + space + " restamped from head " + dannan::encoding::hex(restamp->rewrote.bytes) +
                             ", which this node still holds: merging it would put the space back ahead; stop this node and run dagda-restamp here with --head " +
                             dannan::encoding::hex(restamp->rewrote.bytes) + " --at " + std::to_string(restamp->at_ms);

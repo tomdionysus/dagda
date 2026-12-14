@@ -1057,7 +1057,10 @@ TEST(HeadsRegisterMap, ARestampKeepsRegisterOrderAndTheKeptStamps) {
   auto a = bench.node(1);
   (void)bench.commit(a, {RegisterOp::put("kept-1", text("1"))});
   (void)bench.commit(a, {RegisterOp::put("kept-2", text("2"))});
+  // The map judges a parent's stamp by its own wall, so both walls move: the stamps are ahead only
+  // of the --at and wall given to the rewrite.
   clock.wall.advance(std::chrono::milliseconds(year_ms));
+  bench.wall.advance(std::chrono::milliseconds(year_ms));
   (void)bench.commit(a, {RegisterOp::put("ahead-1", text("3"))});
   (void)bench.commit(a, {RegisterOp::put("ahead-2", text("4")), RegisterOp::put("ahead-3", text("5"))});
   (void)bench.commit(a, {RegisterOp::remove("ahead-4")});
