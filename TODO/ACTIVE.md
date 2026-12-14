@@ -717,6 +717,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **There is no Dagda 0.11.0 (the maintainer, 2026-12-14: "0.11.0 is a ghost ... tell anyone waiting on it that its 0.9.0").** Everything once named 0.11.0 is 0.9.0, carried to completion; the coordinator relayed it (Manannan, Tir ML, Anghammarad; the stopped sessions on resume). The one thing that cannot be 0.9.0 is the v20 cut (`dagda-migrate --to-v20`, the re-key): it must ship in the release after the prepare, so it is the next minor after 0.9.0, unscheduled under plan-one-minor-ahead (told the coordinator for Manannan, 2026-12-14).
+
 - **History on the maintainer's address (the maintainer, 2026-12-14: "Yes but the addresses - do it"; tags moved too, his choice).** Every commit and tag is Tom Cully <mail@tomcully.com>; rewritten with filter-repo, trees checked identical, force-pushed with lease to both remotes. Reason: git credits are not anonymised. Map and bundle in build/.
 - **A Context outlives stop (the coordinator, 2026-12-14, 0.9.0 early; 0.8.6 ships it as a known issue).** The Context is made in Node's constructor and never reset; an alive guard held while an entry touches parts, taken exclusively by stop; a stopped node answers node_stopping in each outcome; watch tokens from a counter never reset. Reason: hosts hold a Context& and crashed (Ilmarinen).
 - **0.8.6 arm64 debs rebuilt once (the maintainer, 2026-12-14 15:10Z).** The failing case is the test's real-time loop, not the code; the gate passed it on the same tree. The mend is 0.9.0's (Resume here (j)), red first.
