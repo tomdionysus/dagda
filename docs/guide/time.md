@@ -39,6 +39,8 @@ Everything else about time does depend on them:
   line when it ends, and Status shows `dagda.heads.<space>.stamp_ahead_ms` and
   `dagda.heads.<space>.stamp_ahead_refusals`. A few seconds ahead clears by itself as real time
   passes the stamps. Correcting the clock does not take the stamps back. Reads are not affected.
+  Further ahead, rewrite the space with `dagda-restamp`: see @ref restamp "Rewriting a space
+  stamped ahead".
 
 The bounds are deliberately tight. A bound of minutes would let one bad clock decide every
 conflict for minutes. Keep every node's offset well under a second; a working time daemon keeps it
@@ -216,3 +218,64 @@ For systemd-timesyncd, `timedatectl timesync-status`; for NTPsec, `ntpq -p`.
 Dannan measures every peer's clock offset itself. If a node logs that its clock is more than
 2000 ms off more than half of the roster, its time daemon is not working: fix the daemon, and
 the node starts writing again by itself.
+
+## Rewriting a space stamped ahead {#restamp}
+
+When a space's stamps are too far ahead to wait for (`dagda.heads.<space>.stamp_ahead_ms` in hours
+or years), `dagda-restamp` rewrites them. It writes one new commit on the space's head: every
+register stamped at or below a time you give, `--at`, keeps its stamp, and every register stamped
+above it is moved to just above `--at`, in the same order. Values, tombstones and expiries are
+untouched, and so is which of two writes to one register wins. The commit records that it is a
+restamp, of which head, at which time.
+
+Every node holding the space must be rewritten, in step. A node still holding the old head would
+merge the new one with it, keep the higher stamp of each register, and put the space back ahead.
+So the tool's output depends on its inputs alone: the same head and the same `--at` give the same
+commit, byte for byte, on every node.
+
+1. **Stop every node holding the space.** The tool takes the state's and the control store's
+   locks, as a node does, and refuses while a node has them.
+2. **On each node, print the head.**
+
+   ```bash
+   dagda-restamp --state <dir> --node-state <dir> --cluster-key <file> --passphrase-env <var> \
+                 --space <name> --print
+   ```
+
+   The options that open the node's state are `dagda-migrate`'s: `--state` is Dagda's state
+   directory, `--node-state` Dannan's (the node's id and key custody), `--cluster-key` the cluster
+   key file, and the custody's key `--passphrase-env VAR` or `--credential NAME
+   [--credentials-dir DIR]`, as `dannan-node` takes it; `--control` names the control store when it
+   is not `<state>/metadata-objects`.
+
+   It prints one line: the head's id, the generation the rewrite will write, the highest stamp
+   beside this machine's wall clock, and how many registers are ahead. **Check that every node
+   prints the same head id.** If they differ, the nodes had not converged when they stopped:
+   start them on a correct clock long enough to converge, then stop them and start again here.
+3. **On each node, rewrite it,** with the same head and the same `--at` everywhere:
+
+   ```bash
+   dagda-restamp --state <dir> --node-state <dir> --cluster-key <file> --passphrase-env <var> \
+                 --space <name> --head <id> --at <unix ms>
+   ```
+
+   Pick `--at` at or before now on every node's clock. The tool refuses an `--at` ahead of this
+   machine's clock (that only moves the problem), a `--head` that is not the stored head, a space
+   that is not an HLC register space, and registers ahead that would not fit at or below this
+   machine's clock when moved; it then says how many need room and how many fit, and you pick an
+   earlier `--at` or wait. A refusal writes nothing.
+4. **Read the report.** After the rewrite the tool prints this node's clock ceiling beside its
+   wall. Dannan never stamps below a node's persisted ceiling, so a node whose ceiling is still
+   ahead goes on refusing its own commits after the rewrite. The report says so, and gives the two
+   ways out: wait until real time passes the ceiling, or rejoin the node under a new identity, as
+   a fresh node that takes the space from its peers. Where the ceiling is sealed by key custody,
+   the tool cannot read it and says so; read it with `dannan-custody ceiling`. Give
+   `--max-ahead-ms` when the node's `hlc_max_ahead` is not the default 5000. Run again with the
+   same `--head` and `--at`, the tool finds its own commit and writes nothing; exit codes are 0
+   done, 1 refused or failed (the reason on standard error), 2 a usage error.
+5. **Start the nodes.**
+
+If a node is started before it was rewritten, it and the rewritten nodes refuse each other's heads
+rather than merge them, so the space is not put back ahead. Each logs one error line saying which
+node to stop and the exact `dagda-restamp` line to run there, and counts the refusals in
+`dagda.heads.<space>.stamp_ahead_peer`. Stop that node and rewrite it as in step 3.
