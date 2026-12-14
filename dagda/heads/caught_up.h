@@ -65,16 +65,24 @@ struct CaughtUpReport {
 ///
 /// Nothing runs and nothing is kept while nobody watches or asks. While somebody does, the table is
 /// refreshed only by events that already arrive: a peer's notice or generation advert marks that
-/// peer stale, a peer that joins is asked, one that leaves is dropped, and this node's committed head
-/// moving is compared locally. A stale peer is asked for its heads with one asynchronous call, at
+/// peer stale, a peer that joins is asked, one that leaves goes unheard (dropped only once it is out
+/// of the agreed roster), and this node's committed head moving is compared locally. A stale peer is asked for its heads with one asynchronous call, at
 /// most one in flight per peer and at most once per `min_interval`; notices during a call cause one
 /// more. No thread blocks and nothing polls. A failed ask is retried on a doubling backoff while the
 /// peer stays active. A peer that answers that the space is not open here holds nothing back.
 ///
+/// The holders are the members of Dannan's agreed roster (Context::Nodes::members(), which absence
+/// never shrinks), less this node and those that answered that the space is not open there. A holder not active in the roster cannot be asked: it is unheard.
+///
 /// The rule: a holder is covered when each head it reported is this node's committed head, an
 /// ancestor of it, or held here with a clock the committed head's clock covers. A majority space
-/// (SpaceSpec::majority) is caught up when this node and the holders it covers are a majority of the
-/// active holders, this node counted; any other only when it covers every active holder.
+/// (SpaceSpec::majority) is caught up when this node and the holders it covers are more than half of
+/// the holders, this node counted. Any other is caught up when this node heard every active holder,
+/// heard more than half of the holders, this node counted, and covers every holder it heard: a node
+/// cut off from most of the cluster is never caught up, and a member down past dead_after does not
+/// hold the rest back. Every holder not heard is named, so a caller that needs all checks that none
+/// is. A head only an unheard holder has is as lost as that holder (RegisterOptions::majority, in
+/// 0.9.0, closes that gap for a write).
 ///
 /// A true answer or notice moves the space's current view to the head it names (`at`) before it
 /// is posted, so a read at none right after sees what it covered (the maintainer, 2026-12-02).
@@ -142,6 +150,7 @@ class CaughtUpTracker {
     std::optional<uint64_t> advertised;            // its generation advert as last seen
     std::optional<std::vector<Acceptance>> heads;  // none: never answered, or its last ask failed
     bool holds = true;                             // false once it answered that the space is not open
+    bool active = true;                            // in Dannan's active roster: only an active peer is asked
     bool asked_once = false;                       // an ask has ended, answered or not
     bool stale = true;
     bool asking = false;
@@ -172,6 +181,11 @@ class CaughtUpTracker {
   void deactivate_if_idle_locked() DANNAN_REQUIRES(_mutex);
   void forget_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
   Peer& add_peer_locked(const dannan::membership::NodeRecord& record) DANNAN_REQUIRES(_mutex);
+  // Adds each agreed member not yet here, unheard, and drops each peer neither active nor a member.
+  void members_locked() DANNAN_REQUIRES(_mutex);
+  // Whether `id` counts as a holder: it holds, or may, and has not departed.
+  bool holder_locked(const NodeId& id, const Peer& peer, const std::set<NodeId>& departed) const DANNAN_REQUIRES(_mutex);
+  std::set<NodeId> departed_locked() const DANNAN_REQUIRES(_mutex);
   // Starts the ask `peer` is owed, now or at its floor; `force` passes the floor.
   void schedule_locked(Peer& peer, bool force) DANNAN_REQUIRES(_mutex);
   void ask_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
@@ -193,7 +207,8 @@ class CaughtUpTracker {
   void compare_locked(const NodeId& peer, const std::vector<Acceptance>& heads, CaughtUpReport& report, size_t& covered) DANNAN_REQUIRES(_mutex);
   CaughtUpReport table_report_locked() DANNAN_REQUIRES(_mutex);
   CaughtUpReport fresh_report_locked(const Pending& pending) DANNAN_REQUIRES(_mutex);
-  bool decide(size_t holders, size_t covered, bool all_covered) const noexcept;
+  // `holders` and `heard` count the holders, this node not counted; `active_unheard` the active ones not heard.
+  bool decide(size_t holders, size_t heard, size_t covered, bool active_unheard, bool behind) const noexcept;
 
   Services _services;
   const dannan::status::ScopedLogger _logger;

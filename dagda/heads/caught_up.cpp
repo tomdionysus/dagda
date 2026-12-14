@@ -59,12 +59,18 @@ void CaughtUpTracker::query(Freshness freshness, std::chrono::milliseconds deadl
   // The round first: asks an activation starts begin after the call and serve a fresh one.
   const auto round = ++_round;
   activate_locked();
+  members_locked();
   const auto id = _next_pending++;
   Pending pending;
   pending.freshness = freshness;
   pending.executor = std::move(executor);
   pending.done = std::move(done);
   for (auto& [peer_id, peer] : _peers) {
+    if (!peer.active) {
+      // Not to be asked: a fresh answer names it unheard while it holds, or may.
+      if (freshness == Freshness::fresh && peer.holds) pending.holders.insert(peer_id);
+      continue;
+    }
     if (freshness == Freshness::fresh) {
       // Only an ask begun after the call will do: one in flight began before it.
       pending.holders.insert(peer_id);
@@ -91,6 +97,7 @@ uint64_t CaughtUpTracker::watch(boost::asio::any_io_executor executor, Answer no
   const auto token = _next_watch++;
   if (_stopped) return token;
   activate_locked();
+  members_locked();
   // A watcher joining a settled table is told where it stands; the rest are told only of a change.
   if (settled_locked()) {
     auto report = table_report_locked();
@@ -113,7 +120,7 @@ void CaughtUpTracker::peer_moved(const NodeId& id) {
   Lock lock(_mutex);
   if (!_active) return;
   const auto found = _peers.find(id);
-  if (found == _peers.end()) return;
+  if (found == _peers.end() || !found->second.active) return;
   found->second.stale = true;
   found->second.holds = true;
   schedule_locked(found->second, false);
@@ -125,13 +132,23 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
   const auto found = _peers.find(change.node.id);
   if (change.kind == dannan::RosterChange::Kind::left) {
     if (found == _peers.end()) return;
-    forget_locked(found->second);
-    for (auto& [_, pending] : _pending) {
-      pending.awaiting.erase(change.node.id);
-      pending.holders.erase(change.node.id);
-      pending.fresh.erase(change.node.id);
+    auto& peer = found->second;
+    forget_locked(peer);
+    for (auto& [_, pending] : _pending) pending.awaiting.erase(change.node.id);
+    if (_services.context.nodes().members().contains(change.node.id)) {
+      // Still a member: a holder this node cannot hear, not one that has gone (absence is no leave).
+      peer.active = false;
+      peer.heads.reset();
+      peer.stale = true;
+      peer.again = false;
+      peer.backoff = std::chrono::milliseconds(0);
+    } else {
+      for (auto& [_, pending] : _pending) {
+        pending.holders.erase(change.node.id);
+        pending.fresh.erase(change.node.id);
+      }
+      _peers.erase(found);
     }
-    _peers.erase(found);
     settle_locked();
     return;
   }
@@ -141,6 +158,22 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
     return;
   }
   auto& peer = found->second;
+  if (!peer.active) {
+    // An unheard member is back: asked now, and owed to every fresh query standing.
+    peer.record = change.node;
+    peer.advertised = change.node.advert_u64(_services.generation_advert);
+    peer.active = true;
+    peer.stale = true;
+    peer.holds = true;
+    schedule_locked(peer, true);
+    for (auto& [_, pending] : _pending) {
+      if (pending.freshness != Freshness::fresh) continue;
+      pending.holders.insert(change.node.id);
+      pending.awaiting[change.node.id] = peer.asked_round;
+    }
+    settle_locked();
+    return;
+  }
   peer.record = change.node;
   // A dropped notice is caught here: the peer's generation advert moved.
   const auto advertised = change.node.advert_u64(_services.generation_advert);
@@ -163,7 +196,7 @@ void CaughtUpTracker::floor_reached(const NodeId& id) {
   const auto found = _peers.find(id);
   if (found == _peers.end()) return;
   auto& peer = found->second;
-  if (!peer.asking && (peer.stale || peer.again)) ask_locked(peer);
+  if (peer.active && !peer.asking && (peer.stale || peer.again)) ask_locked(peer);
 }
 
 void CaughtUpTracker::answered(const NodeId& id, uint64_t round, dannan::net::CallOutcome outcome) {
@@ -231,6 +264,7 @@ void CaughtUpTracker::activate_locked() {
   const auto self = _services.context.identity().id();
   for (const auto& record : _services.context.nodes().active())
     if (record.id != self) schedule_locked(add_peer_locked(record), true);
+  members_locked();
   _space_watch = _services.space.watch(_executor, [hold = _hold](HeadMoved) { through(hold, [](CaughtUpTracker& tracker) { tracker.local_moved(); }); });
 }
 
@@ -258,10 +292,42 @@ CaughtUpTracker::Peer& CaughtUpTracker::add_peer_locked(const dannan::membership
   auto& peer = _peers[record.id];
   peer.record = record;
   peer.advertised = record.advert_u64(_services.generation_advert);
+  peer.active = true;
   return peer;
 }
 
+void CaughtUpTracker::members_locked() {
+  const auto self = _services.context.identity().id();
+  const auto members = _services.context.nodes().members();
+  for (const auto& id : members) {
+    if (id == self || _peers.contains(id)) continue;
+    auto& peer = _peers[id];
+    peer.record.id = id;
+    peer.active = false;
+  }
+  // Retired: out of the agreed roster, so no longer a holder.
+  for (auto at = _peers.begin(); at != _peers.end();) {
+    if (at->second.active || members.contains(at->first)) {
+      ++at;
+      continue;
+    }
+    forget_locked(at->second);
+    for (auto& [_, pending] : _pending) {
+      pending.awaiting.erase(at->first);
+      pending.holders.erase(at->first);
+      pending.fresh.erase(at->first);
+    }
+    at = _peers.erase(at);
+  }
+}
+
+// Dannan 0.14.2 has no stand-down, so no member has departed; 0.9.0 reads partition().departed.
+std::set<NodeId> CaughtUpTracker::departed_locked() const { return {}; }
+
+bool CaughtUpTracker::holder_locked(const NodeId& id, const Peer& peer, const std::set<NodeId>& departed) const { return peer.holds && !departed.contains(id); }
+
 void CaughtUpTracker::schedule_locked(Peer& peer, bool force) {
+  if (!peer.active) return;
   if (peer.asking) {
     peer.again = true;
     return;
@@ -330,10 +396,10 @@ void CaughtUpTracker::ended_locked(Peer& peer, uint64_t round, bool answered) {
 
 // ---- The answer -------------------------------------------------------------
 
-bool CaughtUpTracker::decide(size_t holders, size_t covered, bool all_covered) const noexcept {
-  // This node is counted among the holders and is covered by itself.
+bool CaughtUpTracker::decide(size_t holders, size_t heard, size_t covered, bool active_unheard, bool behind) const noexcept {
+  // This node is counted among the holders, heard and covered by itself.
   if (_majority) return 2 * (covered + 1) > holders + 1;
-  return all_covered;
+  return !active_unheard && 2 * (heard + 1) > holders + 1 && !behind;
 }
 
 bool CaughtUpTracker::covered_locked(const Acceptance& head) {
@@ -381,17 +447,23 @@ CaughtUpReport CaughtUpTracker::table_report_locked() {
   against_locked();
   CaughtUpReport out;
   out.at = {_covered_generation, _covered_against};
+  const auto departed = departed_locked();
   size_t holders = 0;
+  size_t heard = 0;
   size_t covered = 0;
+  bool active_unheard = false;
   for (const auto& [id, peer] : _peers) {
-    if (!peer.holds) continue;
+    if (!holder_locked(id, peer, departed)) continue;
     ++holders;
-    if (peer.heads)
+    if (peer.heads) {
+      ++heard;
       compare_locked(id, *peer.heads, out, covered);
-    else
+    } else {
       out.unheard.push_back(id);
+      active_unheard = active_unheard || peer.active;
+    }
   }
-  out.caught_up = decide(holders, covered, out.behind.empty() && out.unheard.empty());
+  out.caught_up = decide(holders, heard, covered, active_unheard, !out.behind.empty());
   return out;
 }
 
@@ -399,19 +471,29 @@ CaughtUpReport CaughtUpTracker::fresh_report_locked(const Pending& pending) {
   against_locked();
   CaughtUpReport out;
   out.at = {_covered_generation, _covered_against};
+  const auto departed = departed_locked();
+  size_t holders = 0;
+  size_t heard = 0;
   size_t covered = 0;
+  bool active_unheard = false;
   for (const auto& id : pending.holders) {
-    if (const auto found = pending.fresh.find(id); found != pending.fresh.end())
+    const auto peer = _peers.find(id);
+    if (peer == _peers.end() || !holder_locked(id, peer->second, departed)) continue;
+    ++holders;
+    if (const auto found = pending.fresh.find(id); found != pending.fresh.end()) {
+      ++heard;
       compare_locked(id, found->second, out, covered);
-    else
+    } else {
       out.unheard.push_back(id);
+      active_unheard = active_unheard || peer->second.active;
+    }
   }
-  out.caught_up = decide(pending.holders.size(), covered, out.behind.empty() && out.unheard.empty());
+  out.caught_up = decide(holders, heard, covered, active_unheard, !out.behind.empty());
   return out;
 }
 
 bool CaughtUpTracker::settled_locked() const {
-  return std::all_of(_peers.begin(), _peers.end(), [](const auto& entry) { return entry.second.asked_once; });
+  return std::all_of(_peers.begin(), _peers.end(), [](const auto& entry) { return !entry.second.active || entry.second.asked_once; });
 }
 
 void CaughtUpTracker::against_locked() {
