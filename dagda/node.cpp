@@ -484,7 +484,8 @@ void Node::open() {
       };
     _spaces = std::make_unique<heads::Spaces>(heads::Spaces::Services{_context, *_control, *_store, *_cache, _options.key, _node_local, _options.domain.id,
                                                                       _options.state, _options.wall, std::move(exchange), _options.garbage_grace, &pass_time(),
-                                                                      std::move(front), [this] { wake_maintenance(); }, _metadata_event, _claims_event, !_options.maintenance.automatic});
+                                                                      std::move(front), [this] { wake_maintenance(); }, _metadata_event, _claims_event,
+                                                                      !_options.maintenance.automatic});
     for (auto spec : _options.spaces) {
       const auto name = spec.name;
       try {

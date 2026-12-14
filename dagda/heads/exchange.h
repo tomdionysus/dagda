@@ -325,8 +325,9 @@ class Exchange {
   /// catch-up read at a time does, bounded by survey_call, again while it fails on the node's
   /// clock, from convergence_settle doubling to retry_backoff.
   void note_behind(const Acceptance& head);
-  /// How many catch-up reads ran, and how many of them failed.
+  /// How many catch-up reads ran.
   uint64_t catch_ups() const noexcept { return _catch_ups.load(std::memory_order_relaxed); }
+  /// How many of those catch-up reads failed.
   uint64_t catch_up_failures() const noexcept { return _catch_up_failures.load(std::memory_order_relaxed); }
 
   // ---- The caught-up signal ------------------------------------------------
