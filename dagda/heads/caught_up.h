@@ -107,6 +107,10 @@ class CaughtUpTracker {
     std::function<bool(const dannan::net::Message& reply)> not_open;
     /// The advert a peer's generation for this space is under.
     std::string generation_advert;
+    /// Told, posted to the tracker's executor with nothing held, of a head a holder has that this node
+    /// does not cover: once per head while this node's committed head stays where it is. What this
+    /// node learns of a peer's head is fetched, not only reported (the heal's fault 1, 2026-12-14).
+    std::function<void(const Acceptance& head)> behind;
     std::chrono::milliseconds call_deadline{2500};  ///< How long one ask of a peer is given.
     std::chrono::milliseconds min_interval{100};    ///< The least time between two asks of one peer on its notices.
     std::chrono::milliseconds retry_first{1000};    ///< The first wait before a failed ask is made again.
