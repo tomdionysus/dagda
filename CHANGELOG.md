@@ -50,6 +50,10 @@ Changed:
 
 Fixed:
 
+- **The instant delete's documentation names the inventory it reads.** `Objects::remove` keeps an object the node's
+  last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
+  object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
+  inventory", which read as the head as it stands. No behaviour changed.
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
   copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in

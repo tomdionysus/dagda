@@ -24,8 +24,10 @@
 // observed the claims on some DATA objects asks every node that may hold them to release those
 // claims and drop its copy at once. Safe across a partition because a replica releases only the
 // claims the caller's observed clock dominates (the claims' observed-remove rule,
-// ClaimStore::release_observed) and keeps its copy while any other claim on it remains or its
-// current inventory refers to it. What is kept is named, node by node.
+// ClaimStore::release_observed) and keeps its copy while any other claim on it remains or the
+// inventory it last published refers to it. That inventory is published at the start of each
+// collector pass (Node::publish_inventory), never at a commit, so an object a commit has just
+// stopped naming is kept until the next pass. What is kept is named, node by node.
 namespace dagda::store {
 
 /// What one node did with one object in an instant delete.
@@ -37,8 +39,9 @@ enum class RemoveState : uint8_t {
   /// A claim the caller's clock does not dominate remains (RemovedObject::claims names each): the
   /// copy stays until the collector releases it against the owner's head.
   kept_by_claim = 2,
-  /// The node's current inventory refers to it, is incomplete, or has not been published: the copy
-  /// stays and the collector decides.
+  /// The inventory the node last published refers to it, is incomplete, or none has been published:
+  /// the copy stays and the collector decides. A commit does not republish it; the next collector
+  /// pass does.
   kept_referenced = 3,
   /// The node refused the caller's scope and changed nothing.
   refused = 4,
