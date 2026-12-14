@@ -823,6 +823,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The bound a claim given no deadline runs within: what one peer's claim could take
   /// before contract version 9 (two control calls and a metadata call).
   std::chrono::milliseconds claim_bound() const { return 2 * _options.control_call + _options.metadata_call; }
+  /// The bound a CONTROL fetch given no deadline runs within: one peer's metadata call, for
+  /// every peer at once.
+  std::chrono::milliseconds fetch_bound() const { return _options.metadata_call; }
   /// Either claim, run on the store's workers and its outcome posted to
   /// `executor`, never inline. `scope` is read for CONTROL only. The CONTROL
   /// claim ends by `deadline`, as retain_control's form with one.

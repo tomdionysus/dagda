@@ -67,6 +67,13 @@ Fixed:
   `DistributedStore`, `retain_control(ids, dot, scope, writer, deadline)` returns a `ControlClaim` and `retain` takes the
   deadline; the forms without one are bounded by `claim_bound()` and **deprecated**
   (`SimStore.AControlClaimUnderAOneWayCutEndsItsWorkByItsDeadlineNamingThePeersGivenUpOn`).
+- **Making a CONTROL object local ends by the caller's deadline (contract version 9).** `Context::Control::ensure_local`
+  took no deadline and asked each peer in turn, each call given the whole per-peer bound, so a one-way cut held the
+  caller, and a store worker, that bound once per peer. `ensure_local(id, deadline)` and its asynchronous form ask every
+  peer present at once, keep the first copy that checks, and end by the deadline; `store::ControlLocal` names the peers
+  asked and, when it is not held, those given up on. `ensure_local(id)` stays, now bounded by `fetch_bound()` (one
+  `metadata_call`) for every peer at once, and is **deprecated**
+  (`SimStore.AControlFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`).
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
   copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
