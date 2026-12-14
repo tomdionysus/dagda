@@ -147,8 +147,14 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
         (void)space.confirm_majority();
       }
     } catch (const heads::CommitNotReplicated& error) {
+      // A claim no majority holds is not read as this node's. A release is not hidden: it gives up
+      // only this node's claim, and hidden it left the record looking empty here, so every later
+      // claim proposed epoch 1 beneath it and lost to it (2026-12-14).
       Lock lock(shared.mutex);
-      shared.unconfirmed[key] = proposed.holder;
+      if (released(proposed))
+        shared.unconfirmed.erase(key);
+      else
+        shared.unconfirmed[key] = proposed.holder;
       out.failure = error.what();
       return out;
     }
