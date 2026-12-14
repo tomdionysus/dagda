@@ -350,6 +350,43 @@ TEST(StoreRemove, AStateThatMovesBetweenTheDecisionAndTheUnlinkKeepsTheCopy) {
   EXPECT_FALSE(a.data().has(id));
 }
 
+// The window after the second ask: a commit naming the object lands after the state was last
+// asked and before the unlink. Every commit retains what it names first (a space's retention
+// barrier, an owner's claims().retain), under the stripe the delete marked under, and a
+// marked object is not present to a claim: the retain comes back unheld, so the commit is
+// refused or the writer puts the object again; no claim ever stands on a copy that goes.
+TEST(StoreRemove, ACommitAfterTheLastAskFindsTheCopyGoneNotClaimed) {
+  Owners owners;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  owners.publish(a);
+  const auto id = write_everywhere(a, 11, 1);
+  claim(a, id, {a.id(), 1});
+
+  std::vector<ObjectId> unheld;
+  const ScriptedCurrency commits_after([&](int asked) -> std::optional<std::string> {
+    if (asked == 2) {
+      const auto evidence = a.api().claims().retain(RetentionClass::data, {id}, {a.id(), 2}, {}, deadline);
+      unheld = evidence.unheld;
+    }
+    return std::nullopt;
+  });
+  const auto removed = remove_here({a.data(), a.claims(), &a.ledger(), &a.cache(), &commits_after}, {id}, {{a.id(), 1}});
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed.front().state, RemoveState::removed);
+  EXPECT_EQ(commits_after.asked, 2);
+  EXPECT_EQ(unheld, std::vector<ObjectId>{id}) << "the late claim found the marked copy not present";
+  EXPECT_FALSE(a.data().has(id));
+  EXPECT_FALSE(a.claims().retained(RetentionClass::data, id)) << "no claim stands on the copy that went";
+
+  // The writer puts it again and its claim holds.
+  EXPECT_EQ(write_everywhere(a, 11, 1), id);
+  claim(a, id, {a.id(), 3});
+  EXPECT_TRUE(a.data().has(id));
+}
+
 // With an owner registered, only a pass's lock may ask its state: a delete during a pass is
 // refused, its copy kept and the pass named, never waited on; after the pass, the same delete
 // goes through.
