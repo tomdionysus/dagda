@@ -167,7 +167,11 @@ class StorageServer {
   // payload, when the request is the handler's to spend; empty, from a copy.
   dannan::net::Handled handle_put(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request,
                                   std::span<uint8_t> writable);
+  // DATA admission, tried once or waited for up to data_wait.
   std::optional<DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, bool wait);
+  // A waited admission refused: storage_busy, try later, once data_wait has passed
+  // since `asked`; stopping before it.
+  dannan::net::Handled refused_after_wait(dannan::contract::TimePoint asked) const;
   std::optional<IoReserve::Slot> admit_control();
   // The refusal of a writer this node will not store for; nothing when it
   // may write.

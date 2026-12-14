@@ -34,6 +34,9 @@ Handled busy() { return Handled::failed(503, "storage_busy", "DATA resource admi
 // A request that waited with no deadline and still has no admission: the node is
 // stopping, or its arbiter stalled for a whole no-progress window. Macha's words for both.
 Handled gave_up() { return Handled::failed(503, "stopping", "DATA resource admission stopping"); }
+// A request that waited its whole data_wait and still has no admission: busy, to be
+// asked again later.
+Handled waited_out() { return Handled::failed(503, "storage_busy", "DATA resource admission busy past its wait; try later"); }
 
 }  // namespace
 
@@ -140,7 +143,11 @@ void StorageServer::refresh_loop(std::stop_token stop) {
 }
 
 std::optional<DataAdmission> StorageServer::admit_data(FrameType frame, uint64_t bytes, bool wait) {
-  return store::admit_data(_admission.credit, _admission.io, frame, bytes, wait ? no_caller_deadline : std::optional(std::chrono::milliseconds::zero()));
+  return store::admit_data(_admission.credit, _admission.io, frame, bytes, wait ? _options.data_wait : std::chrono::milliseconds::zero());
+}
+
+Handled StorageServer::refused_after_wait(dannan::contract::TimePoint asked) const {
+  return _context.time().source().now() - asked >= _options.data_wait ? waited_out() : gave_up();
 }
 
 std::optional<IoReserve::Slot> StorageServer::admit_control() { return store::admit_control(_admission.io, _options.admission_wait); }
@@ -281,8 +288,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         if (_options.serve_timing) _options.serve_timing("get_object " + std::string(stage) + " peer=" + peer.host + " bytes=" + std::to_string(bytes));
       };
       timing("arrived", 0);
+      const auto asked = _context.time().source().now();
       auto admitted = admit_data(frame, extent, true);
-      if (!admitted) return gave_up();
+      if (!admitted) return refused_after_wait(asked);
       timing("admitted", 0);
       // Not found is final only when no offline backend could hold it.
       const bool every_backend = _data.every_backend_online();
@@ -317,8 +325,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
                                 " bytes=" + std::to_string(bytes));
       };
       timing("arrived", 0);
+      const auto asked = _context.time().source().now();
       auto admitted = admit_data(frame, extent, true);
-      if (!admitted) return gave_up();
+      if (!admitted) return refused_after_wait(asked);
       timing("admitted", 0);
       // Each object read and opened in the reply itself, which holds an extent at most
       // (a put refuses more): no buffer of an object's size besides.
@@ -461,8 +470,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         return reply(message::remove_objects_reply, message::encode_removal(answer));
       }
       // The claims' journal and the unlinks: DATA device work.
+      const auto asked = _context.time().source().now();
       const auto admitted = admit_data(frame, extent, true);
-      if (!admitted) return gave_up();
+      if (!admitted) return refused_after_wait(asked);
       answer.objects = remove_here({_data, _claims, _ledger, _cache, _currency}, std::move(remove.ids), remove.observed, &answer.why);
       advertise();
       return reply(message::remove_objects_reply, message::encode_removal(answer));
@@ -486,8 +496,9 @@ Handled StorageServer::handle_put(const dannan::membership::NodeRecord& peer, Fr
     // Checked before the device is asked for anything: a refused writer
     // costs no admission.
     if (auto refused = scope_refusal(peer, object.principal)) return std::move(*refused);
+    const auto asked = _context.time().source().now();
     const auto admitted = admit_data(frame, object.data.size(), true);
-    if (!admitted) return gave_up();
+    if (!admitted) return refused_after_wait(asked);
     _activity.note(frame, object.data.size());
     if (!_data.has(object.id)) _context.events().notify(_storage_event);
     if (type == message::put_object_deferred) {
