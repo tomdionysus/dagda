@@ -4479,3 +4479,9 @@ ASan and TSan runs only for releases: "We're spending 50% of our time heating si
 now." The profile of the follower's lag (Next, 1) is one bench run, not a rerun.
 
 
+
+## 2026-12-14: clock audit item 2, and the candidate 0.8.6
+
+- The network estimate is learned on the node's clock, as repair and the node spend it (distributed_store.cpp write calls, put_on, object fetch, control offers, the repair window; control_objects.cpp pull and pull_within, whose wait backstop stays on the real clock). Gate: DistributedStore.TheNetworkEstimateIsLearnedOnTheNodesClock red on develop (7281777 and 8926147 B/s learned with the clock frozen), green with the mend; the network, repair and control filter 114 passed (jupiter, Release, Dannan 0.15.0, once).
+- Ask 1: ClusterNodeOptions::agreement_genesis and Cluster::found_agreement() (6751acbd); DagdaNode.AnAgreementSpaceIsFoundedOnlyOnAClusterWithAGenesis passed once. The heal's witness-read forced test green on develop.
+- Candidate 0.8.6: candidate/0.8.6 788fb8d0 = 0.8.5 + 23c09674, 50457d4e, 44ec8231, 843787dc; its head, lease and heal suites 81 passed on Dannan 0.14.2 (jupiter, once). Aonbharr runs its four intake cases on 0.8.5 and the candidate, like for like.
