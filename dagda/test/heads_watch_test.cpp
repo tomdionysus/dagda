@@ -13,20 +13,25 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <boost/asio/io_context.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <future>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "dagda/heads/space.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dagda/test/fixtures/store.h"
 #include "dagda/test/fixtures/tree.h"
+#include "dannan/test/fixtures/gate.h"
 
 namespace dagda::heads {
 namespace {
@@ -153,6 +158,87 @@ TEST(HeadsWatch, AWithdrawnWatchIsToldNothingMore) {
   io.run();
   EXPECT_TRUE(gone.taken().empty());
   EXPECT_EQ(kept.taken().size(), 1U);
+}
+
+// ---- unwatch fences delivery (0.8.6) -------------------------------------------
+// Once unwatch returns nothing more is delivered for the token: a consumer that unwatches and
+// then frees what its notice writes to must never be written to after.
+
+// A notice posted and not yet run is dropped by unwatch.
+TEST(HeadsWatch, ANoticeHeldWhenTheWatchIsWithdrawnIsNotDelivered) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  boost::asio::io_context io;
+  Told told;
+  const auto token = space->watch(io.get_executor(), [&](HeadMoved move) { told.add(move); });
+  space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["b"] = make_group(2); }));
+  space->unwatch(token);
+  io.run();
+  EXPECT_TRUE(told.taken().empty());
+}
+
+// unwatch from inside the watch's own notice returns at once, and the notice runs once though a
+// second was already posted.
+TEST(HeadsWatch, UnwatchFromInsideTheNoticeReturnsAndTheNoticeRunsOnce) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  boost::asio::io_context io;
+  Told told;
+  uint64_t token = 0;
+  token = space->watch(io.get_executor(), [&](HeadMoved move) {
+    told.add(move);
+    space->unwatch(token);
+  });
+  for (int i = 0; i < 2; ++i)
+    space->mutate_delta(neutral_mutation([i](NeutralEditing& editing) { editing.delta.upsert_keys["k" + std::to_string(i)] = make_group(i); }));
+  io.run();
+  EXPECT_EQ(told.taken().size(), 1U);
+  EXPECT_EQ(space->watches(), 0U);
+}
+
+// unwatch on one thread while the notice runs on another returns only once the notice has: the
+// notice is latched until unwatch has withdrawn the token and is closing its gate.
+TEST(HeadsWatch, UnwatchWaitsForTheNoticeRunningOnAnotherThread) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  boost::asio::io_context io;
+  dannan::test::Gate latch;
+  dannan::test::GateOpener opener(latch);
+  std::atomic<bool> finished{false};
+  const auto token = space->watch(io.get_executor(), [&](HeadMoved) {
+    latch.enter_and_wait();
+    finished = true;
+  });
+  space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["b"] = make_group(2); }));
+  std::thread runner([&] { io.run(); });
+  ASSERT_TRUE(latch.wait_for_entries(1));
+  auto unwatched = std::async(std::launch::async, [&] {
+    space->unwatch(token);
+    return finished.load();
+  });
+  // Withdrawn from the map, then the gate: unwatch is past the one and at the other.
+  ASSERT_TRUE(test::wait_until([&] { return space->watches() == 0; }, 10s));
+  latch.open();
+  ASSERT_EQ(unwatched.wait_for(10s), std::future_status::ready);
+  EXPECT_TRUE(unwatched.get()) << "unwatch returned while the notice still ran";
+  runner.join();
+}
+
+// The space ended with notices queued: nothing is delivered.
+TEST(HeadsWatch, ASpaceDestroyedWithNoticesQueuedDeliversNothing) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  boost::asio::io_context io;
+  Told told;
+  space->watch(io.get_executor(), [&](HeadMoved move) { told.add(move); });
+  space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["b"] = make_group(2); }));
+  space.reset();
+  io.run();
+  EXPECT_TRUE(told.taken().empty());
 }
 
 // changed(): exactly the keys whose entries differ: one changed, one erased, one added;

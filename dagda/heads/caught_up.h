@@ -111,6 +111,9 @@ class CaughtUpTracker {
     /// does not cover: once per head while this node's committed head stays where it is. What this
     /// node learns of a peer's head is fetched, not only reported (the heal's fault 1, 2026-12-14).
     std::function<void(const Acceptance& head)> behind;
+    /// Called inside each of the space watch's notices, on the tracker's strand, before the tracker
+    /// takes its lock. The exchange leaves it empty; a test latches it.
+    std::function<void()> noticed;
     std::chrono::milliseconds call_deadline{2500};  ///< How long one ask of a peer is given.
     std::chrono::milliseconds min_interval{100};    ///< The least time between two asks of one peer on its notices.
     std::chrono::milliseconds retry_first{1000};    ///< The first wait before a failed ask is made again.

@@ -10,18 +10,24 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
+#include <boost/asio/execution.hpp>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/post.hpp>
+#include <boost/asio/require.hpp>
 #include <chrono>
+#include <condition_variable>
 #include <future>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/heads/caught_up.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
@@ -652,6 +658,222 @@ TEST(HeadsCaughtUp, AnAnswerIsPostedNeverCalledInline) {
   EXPECT_FALSE(answered);
   (void)io.run_one_for(10s);
   EXPECT_TRUE(answered);
+}
+
+// ---- unwatch fences delivery (0.8.6) -------------------------------------------
+// Once unwatch returns nothing more is delivered for the token. The tracker's own space watch
+// is withdrawn with none of its locks held, since that watch's notice takes them.
+
+// An executor that runs what it is given on its io context, as any would, and counts the posts:
+// a notice is known to be queued, not yet run.
+struct Posts {
+  std::mutex mutex;
+  std::condition_variable changed;
+  int count = 0;
+  bool reached(int n) {
+    std::unique_lock lock(mutex);
+    return changed.wait_for(lock, 10s, [&] { return count >= n; });
+  }
+};
+
+struct CountingExecutor {
+  boost::asio::io_context::executor_type inner;
+  Posts* posts;
+
+  boost::asio::execution_context& query(boost::asio::execution::context_t) const noexcept { return inner.context(); }
+  CountingExecutor require(boost::asio::execution::blocking_t::never_t) const { return *this; }
+  template <typename Function>
+  void execute(Function function) const {
+    boost::asio::require(inner, boost::asio::execution::blocking.never).execute(std::move(function));
+    {
+      std::lock_guard lock(posts->mutex);
+      ++posts->count;
+    }
+    posts->changed.notify_all();
+  }
+  friend bool operator==(const CountingExecutor& a, const CountingExecutor& b) noexcept { return a.inner == b.inner && a.posts == b.posts; }
+};
+
+// A tracker of its own over `node`'s space, as the exchange builds one; this node alone asks no peer.
+heads::CaughtUpTracker::Services services_of(ClusterNode& node, std::function<void()> noticed = {}) {
+  return heads::CaughtUpTracker::Services{.context = node.context(),
+                                          .space = space_on(node),
+                                          .time = node.context().time(),
+                                          .ask = [](const dannan::membership::NodeRecord&, std::chrono::milliseconds, boost::asio::any_io_executor,
+                                                    std::function<void(dannan::net::CallOutcome)>) -> std::shared_ptr<dannan::net::CallHandle> {
+                                            throw std::runtime_error("this case has no peer to ask");
+                                          },
+                                          .heads_of = [](const dannan::net::Message&) { return std::vector<heads::Acceptance>{}; },
+                                          .not_open = [](const dannan::net::Message&) { return false; },
+                                          .generation_advert = "test/caught-up/generation",
+                                          .behind = [](const heads::Acceptance&) {},
+                                          .noticed = std::move(noticed)};
+}
+
+TEST(HeadsCaughtUp, ANoticeHeldWhenTheWatchIsWithdrawnIsNotDelivered) {
+  Notices notices;
+  boost::asio::io_context held;
+  Posts posts;
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  heads::CaughtUpTracker tracker(services_of(a));
+  const auto token = tracker.watch(CountingExecutor{held.get_executor(), &posts}, [&](heads::CaughtUpReport) { notices.sink()(CaughtUp{}); });
+  ASSERT_TRUE(posts.reached(1));
+  tracker.unwatch(token);
+  held.run();
+  EXPECT_EQ(notices.size(), 0u);
+}
+
+TEST(HeadsCaughtUp, UnwatchFromInsideTheNoticeReturnsAndTheNoticeRunsOnce) {
+  Notices notices;
+  boost::asio::io_context held;
+  Posts posts;
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  uint64_t token = 0;
+  const auto sink = notices.sink();
+  const auto watch = b.api().heads().watch_caught_up(space_of(b), CountingExecutor{held.get_executor(), &posts}, [&](CaughtUp caught_up) {
+    sink(std::move(caught_up));
+    b.api().heads().unwatch_caught_up(space_of(b), token);
+  });
+  ASSERT_TRUE(watch.watching) << watch.why;
+  token = watch.token;
+  ASSERT_TRUE(posts.reached(1));
+  // A second notice queued behind the first: b falls behind.
+  hold_back(b);
+  write_key(a, "ahead");
+  ASSERT_TRUE(posts.reached(2));
+  held.run();
+  EXPECT_EQ(notices.size(), 1u);
+}
+
+TEST(HeadsCaughtUp, UnwatchWaitsForTheNoticeRunningOnAnotherThread) {
+  dannan::test::Gate latch;
+  dannan::test::GateOpener opener(latch);
+  boost::asio::io_context io;
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  auto& space = space_on(a);
+  const auto base = space.watches();
+  std::atomic<bool> finished{false};
+  heads::CaughtUpTracker tracker(services_of(a));
+  const auto token = tracker.watch(io.get_executor(), [&](heads::CaughtUpReport) {
+    latch.enter_and_wait();
+    finished = true;
+  });
+  std::thread runner([&] { io.run(); });
+  ASSERT_TRUE(latch.wait_for_entries(1));
+  auto unwatched = std::async(std::launch::async, [&] {
+    tracker.unwatch(token);
+    return finished.load();
+  });
+  // The tracker went idle and withdrew its space watch: unwatch is closing the watch's gate now.
+  ASSERT_TRUE(wait_until([&] { return space.watches() == base; }, 10s));
+  latch.open();
+  ASSERT_EQ(unwatched.wait_for(10s), std::future_status::ready);
+  EXPECT_TRUE(unwatched.get()) << "unwatch returned while the notice still ran";
+  runner.join();
+}
+
+TEST(HeadsCaughtUp, ATrackerStoppedWithNoticesQueuedDeliversNothing) {
+  Notices notices;
+  boost::asio::io_context held;
+  Posts posts;
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  heads::CaughtUpTracker tracker(services_of(a));
+  tracker.watch(CountingExecutor{held.get_executor(), &posts}, [&](heads::CaughtUpReport) { notices.sink()(CaughtUp{}); });
+  ASSERT_TRUE(posts.reached(1));
+  tracker.stop();
+  held.run();
+  EXPECT_EQ(notices.size(), 0u);
+}
+
+// The tracker goes idle while its own space watch's notice runs on its strand. Its space watch is
+// withdrawn with the tracker's lock released, so the notice, which takes that lock, finishes and
+// unwatch returns. Before, unwatch held the lock while it waited for the notice. The tracker is
+// made active again while the old notice is still latched: a new space watch, and the old notice
+// then runs as a local move, which settles again and changes nothing.
+TEST(HeadsCaughtUp, ATrackerGoingIdleWhileItsSpaceNoticeRunsFinishes) {
+  Notices first;
+  Notices second;
+  dannan::test::Gate latch;
+  dannan::test::GateOpener opener(latch);
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  auto& space = space_on(a);
+  const auto base = space.watches();
+  std::atomic<bool> latching{false};
+  heads::CaughtUpTracker tracker(services_of(a, [&] {
+    if (latching.exchange(false)) latch.enter_and_wait();
+  }));
+  const auto executor = a.context().time().executor();
+  const auto token = tracker.watch(executor, [&](heads::CaughtUpReport report) { first.sink()(CaughtUp{.caught_up = report.caught_up}); });
+  ASSERT_EQ(space.watches(), base + 1);
+  latching = true;
+  write_key(a, "moved");
+  ASSERT_TRUE(latch.wait_for_entries(1));
+
+  auto unwatched = std::async(std::launch::async, [&] { tracker.unwatch(token); });
+  ASSERT_TRUE(wait_until([&] { return space.watches() == base; }, 10s));
+  // Active again before the old notice is let go.
+  auto rewatched = std::async(std::launch::async, [&] {
+    return tracker.watch(executor, [&](heads::CaughtUpReport report) { second.sink()(CaughtUp{.caught_up = report.caught_up}); });
+  });
+  ASSERT_EQ(rewatched.wait_for(10s), std::future_status::ready) << "the tracker's lock was held while its space notice ran";
+  EXPECT_EQ(space.watches(), base + 1);
+  latch.open();
+  ASSERT_EQ(unwatched.wait_for(10s), std::future_status::ready) << "unwatch deadlocked against the tracker's space notice";
+  EXPECT_EQ(space.watches(), base + 1);
+  EXPECT_TRUE(second.last_is(true));
+  tracker.unwatch(rewatched.get());
+  EXPECT_EQ(space.watches(), base);
+}
+
+// Driven idle, active and idle again, by watches and by queries, the tracker leaves exactly the
+// space watches it should: one while active, none once idle, before each call returns.
+TEST(HeadsCaughtUp, ATrackerIdleAndActiveAgainLeavesNoSpaceWatchBehind) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  auto& space = space_on(a);
+  const auto base = space.watches();
+  heads::CaughtUpTracker tracker(services_of(a));
+  const auto executor = a.context().time().executor();
+  for (int round = 0; round < 3; ++round) {
+    const auto token = tracker.watch(executor, [](heads::CaughtUpReport) {});
+    EXPECT_EQ(space.watches(), base + 1);
+    const auto other = tracker.watch(executor, [](heads::CaughtUpReport) {});
+    EXPECT_EQ(space.watches(), base + 1);
+    tracker.unwatch(token);
+    EXPECT_EQ(space.watches(), base + 1);
+    tracker.unwatch(other);
+    EXPECT_EQ(space.watches(), base);
+    // A query this node answers at once goes idle again before it returns.
+    auto answer = std::make_shared<std::promise<heads::CaughtUpReport>>();
+    auto future = answer->get_future();
+    tracker.query(Freshness::table, 5s, executor, [answer](heads::CaughtUpReport report) { answer->set_value(std::move(report)); });
+    EXPECT_EQ(space.watches(), base);
+    ASSERT_EQ(future.wait_for(10s), std::future_status::ready);
+    write_key(a, "round" + std::to_string(round));
+    EXPECT_EQ(space.watches(), base);
+  }
+  tracker.stop();
+  EXPECT_EQ(space.watches(), base);
 }
 
 }  // namespace

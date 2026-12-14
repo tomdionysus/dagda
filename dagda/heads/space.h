@@ -710,6 +710,8 @@ class Space {
   /// After it returns nothing more is posted for the token; a notice already posted still
   /// runs. An unknown token is nothing to withdraw.
   void unwatch(uint64_t token) DANNAN_EXCLUDES(_watch_mutex);
+  /// How many watches stand, for tests and Status. Waits on nothing.
+  size_t watches() const DANNAN_EXCLUDES(_watch_mutex);
   /// What one upkeep_node_local() pass did.
   struct Upkeep {
     bool truncated = false;  ///< History was re-rooted, holding fewer records than before.
