@@ -88,3 +88,17 @@ A node older than 0.8.0 refuses an owed-copies journal that holds a frame of a C
 From 0.8.5 on, those frames go once the last is paid, so let the node owe nothing, DATA or CONTROL,
 before going back to such a version. Versions 0.8.0 to 0.8.4 left them in the journal for good: from
 those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed.
+
+## Waiting for room on a busy node
+
+A node admits DATA work against its credit and its device slots. A peer's read or write of DATA
+(`get_object`, `get_objects`, `put_object`, `remove_objects`) waits for them at most
+`StorageServerOptions::data_wait`, 120 s by default, and is then refused `503 storage_busy`, try
+later; a node stopping answers `503 stopping`. The request carries no deadline of its own, so this
+is the server's, set inside the asker's `call_no_progress` (300 s) so the refusal reaches the asker
+before it gives up the call. The credit is not handed out in order: a request that needs more than is
+free can be passed over while smaller work comes and goes, and `data_wait` is what ends its wait.
+Repair retries a refused fetch on its backoff and a read asks the next holder. Repair's store of an
+object it fetched waits at most `DistributedStoreOptions::data_wait`, and the object is tried again
+when it passes. Work of the node's own with no caller deadline (prompt copies, a read or write
+with none) still waits under the arbiter's no-progress window, which any release restarts.

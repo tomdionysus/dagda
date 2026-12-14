@@ -3962,7 +3962,7 @@ void DistributedStore::fetch_many_from(NodeRecord peer, std::vector<ObjectId> id
               }
               item.again = true;
             } else if (i < objects.size() && objects[i].as == message::Fetched::sent && object_id(objects[i].data) == ids[i]) {
-              if (const auto admitted = store->admit_data(FrameType::speculative, objects[i].data.size(), no_caller_deadline)) {
+              if (const auto admitted = store->admit_data(FrameType::speculative, objects[i].data.size(), store->_options.data_wait)) {
                 const auto at = static_cast<size_t>(objects[i].data.data() - reply->payload.data());
                 if (store->_data.put_in_place(ids[i], std::span<uint8_t>(reply->payload).subspan(at, objects[i].data.size()))) {
                   item.ok = true;

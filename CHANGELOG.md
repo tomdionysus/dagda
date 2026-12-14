@@ -9,6 +9,18 @@ signal, takes leases, or runs with maintenance off.
 
 Fixed:
 
+- **A served read or write of DATA no longer waits without a deadline** (a liveness fault present since 0.1.x). A
+  peer's `get_object`, `get_objects`, `put_object` or `remove_objects` waited for the node's DATA credit with no deadline
+  of its own, since the request carries none, and was ended only by the arbiter's no-progress window. Any release
+  anywhere restarts that window, and the arbiter serves its waiters in no order, so a request passed over while other
+  work came and went could be held for as long as the traffic lasted, its handler and memory with it, long after its
+  asker had given up. It now waits at most `StorageServerOptions::data_wait`, 120 s by default: Macha's no-progress
+  window, 180 s inside the asker's `call_no_progress` of 300 s, so the refusal reaches the asker first. Past it, the
+  request is refused `503 storage_busy` ("DATA resource admission busy past its wait; try later"); repair retries it on
+  its backoff (1 s doubling to 10 minutes) and a read asks the next holder. A node stopping still answers
+  `503 stopping`. Repair's store of an object a fetch brought has the same bound,
+  `DistributedStoreOptions::data_wait`. When Dannan's requests carry their caller's deadline, `data_wait` becomes the
+  ceiling over it.
 - **A node cut off from every holder no longer answers caught up.** It counted only the peers it still heard as holders,
   so a node alone after a split compared none and answered caught up with `peers_compared` zero. The holders are now the
   agreed members, less this node and those where the space is not open; one that is not active counts as unheard. A
