@@ -269,6 +269,34 @@ TEST(HeadsCaughtUp, ADroppedNoticeIsCaughtByThePeersGenerationAdvert) {
   EXPECT_TRUE(notices.last_is(false, 20s));
 }
 
+// A case's sink outlives the nodes that post to it: a notice posted after its last check, the
+// watch still standing, lands in a sink the case still holds. Forced: the sink's scope closes as
+// a case's locals do, and b then catches up, so the true edge is posted to it. The witness is
+// posted the same edge after it, so once the witness has it the sink has been posted it too.
+TEST(HeadsCaughtUp, ANoticePostedAfterTheLastCheckLandsInALiveSink) {
+  Notices witness;
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  {
+    Notices notices;
+    (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
+    (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), witness.sink());
+    ASSERT_TRUE(notices.last_is(true));
+    hold_back(b);
+    write_key(a, "ahead");
+    ASSERT_TRUE(notices.last_is(false));
+    ASSERT_TRUE(witness.last_is(false));
+  }
+  b.interpose({});
+  ASSERT_TRUE(catches_up(b, a));
+  EXPECT_TRUE(witness.last_is(true));
+}
+
 // ---- Fresh: read after write across nodes --------------------------------------
 
 // Ilmarinen's case: a commit the writer holds, its notices and the commit itself kept from x, pushed
