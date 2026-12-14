@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-14 07:45Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
-Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
+Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
@@ -99,7 +99,7 @@ is released by the coordinator's "Push to the forge and GitHub"; both servers le
   17:51 still readable (if yes, a false alarm: a merged clock short an entry; if not, a lost acknowledged write). Either way a false rotation adds a clock entry for good (only 64 past authors kept): ours to fix.
   0.9.0 part 1: forced test (a newcomer commits from an older view, then a merge at the old node), beside the restore guard, which changes this check.
 - **Order, settled (the coordinator, 2026-12-13, from its decision of 2026-12-10):** 0.8.5, 0.9.0 part 1, then DurableStore (`feature/durable-store`) in its own release, ahead of wrap2, register-gc and the lease work. Why: Mimir's live
-  nodes hold every key in memory and tomcully.com needs persistent storage now. The contract was sent 2026-12-13. Older mentions of "the 0.11.0 DurableStore" mean this release.
+  nodes hold every key in memory and tomcully.com needs persistent storage now. The contract was sent 2026-12-13. There is no Dagda 0.11.0 (the maintainer, 2026-12-14: "a ghost"); every older mention of it means 0.9.0.
 - **TSan's fourth failure (2026-12-13), a test racing the real clock:** `StoreRepair.ADebtOutlivesAQuietPass` got 2 copies of 4. The survey after an inventory change waits 20 times its last cost
   (availability.cpp:166-170), measured on the real clock (availability.cpp:136, 237), which the stepped passes do not move. Accepted for 0.8.5 (the coordinator): `SlowLink` surveys unpaced (`share = 0`), red with a huge
   share and green with 0 once each on saturn, the case once under TSan; 1a07de34 on `release/0.8.5`, notes name the survey's real clock as known. **Owed in 0.9.0 part 1 (the coordinator: a clock named outside the root, against
@@ -567,14 +567,14 @@ permission cases passed as nobody. Manannan pins the pair (its root changes were
    (Lugh's P8.5, slice 2's first step; `COMPLETED.md` "The follower's lag"): claims batched per round, a history push
    told what the peer holds, accept as soon as the peer's history lands; after the prepare code, before the gate;
    Lugh's bench runs once, at the 0.9.0 gate (the coordinator, 2026-12-07).
-**Paused by the maintainer's order of 2026-12-07** (nothing below starts until the 0.11.0 line is done):
+**Paused by the maintainer's order of 2026-12-07** (nothing below starts until the 0.9.0 line is done):
 5. Node retirement (`2026-12-07-retire-and-edge.md`, the maintainer's answers 1 to 6): first the contract shape to
    the maintainer (the report's types, the `check_retire` route, the step's API, the contract version); it can go
    while 4 waits on Dannan. Built on his approval: the survey-fed signal, the remote check, the whole-node report
    (extents, heads' quorum without the node, registers, claims, leases), demotion into the cache, the collector's
    priority hint, the retire step.
 6. The lease-bound secret for Manannan (`2026-12-01-lease-secret.md`); it takes IoC items 2-6, 8 and 9.
-7. Aonbharr's asks (after 0.11.0, the coordinator 2026-12-07; the release set when cut, then Tir ML, Ath and
+7. Aonbharr's asks (after 0.9.0, once called 0.11.0, the coordinator 2026-12-07; the release set when cut, then Tir ML, Ath and
    Aonbharr told; `../aonbharr/TODO/2026-12-06-requests.md`, "Dagda"): G6 (merge concurrent remote reads of one id,
    `distributed_store.cpp:934-941`); G1+G2 (large objects as extent manifests, streamed writer, ranged reads; Tir ML's needs fit inside Aonbharr's: whole
    writes, reads whole or by tensor range, no resumable uploads; design to the maintainer first; Ilmarinen's two requirements: refusal after the last byte, nothing claimed on refusal or
@@ -920,8 +920,8 @@ Each still governs; reopened only by asking.
   sets; 0.15.0 grows and lands later, so 0.9.0's gate (after 0.15.0's tag) waits longer. Nothing of Dagda's depends
   on it: repair already follows placement, a joining node is caught up by repair, and retirement (item 5) drains
   through Dagda's own repair and demotion.
-- **Mimir holds values whole in DurableStore (its own release after 0.9.0 part 1; once called 0.11.0), at most 256 MiB** (the maintainer, 2026-12-08, relayed by
-  Mimir). Why: one store shape; Mimir caps its values to fit. The value-less form (2026-11-20) drops from 0.11.0's
+- **Mimir holds values whole in DurableStore (in 0.9.0; there is no 0.11.0), at most 256 MiB** (the maintainer, 2026-12-08, relayed by
+  Mimir). Why: one store shape; Mimir caps its values to fit. The value-less form (2026-11-20) drops from 0.9.0's
   design.
 - **0.8.3 is the post-heal convergence fix alone, ahead of wrap2 and 0.9.0** (the coordinator, 2026-12-08). Why: Lir's
   client-id handover fails on it; a lone fix lets every consumer take it as a patch.

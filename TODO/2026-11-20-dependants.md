@@ -44,10 +44,10 @@ C. Constraints:
 ## Mimir (2026-11-20; ruling 43: Mimir's persistence is Dagda's)
 
 **Superseded in part (the maintainer's ruling of 2026-12-08, relayed by Mimir):** Mimir caps values at 256 MiB (its
-proto-max-bulk-len, a documented difference from Valkey's 512 MB) and uses the 0.11.0 DurableStore holding values
-whole. The value-less form below (values = none, a `ValueSource`) is no longer needed by Mimir and drops from 0.11.0's
+proto-max-bulk-len, a documented difference from Valkey's 512 MB) and uses the 0.9.0 DurableStore holding values
+whole. The value-less form below (values = none, a `ValueSource`) is no longer needed by Mimir and drops from 0.9.0's
 design. Admitting a node is Dannan's, a thin policy over `Agreement::transfer()`; Dagda has no part. Mimir's stage 5
-waits on DurableStore 0.11.0 (now its own release after 0.8.6, the coordinator 2026-12-13).
+waits on DurableStore in 0.9.0 (there is no Dagda 0.11.0, the maintainer 2026-12-14).
 
 A. **Nothing yet.** Stage 5 starts on Dagda's release current then.
 
