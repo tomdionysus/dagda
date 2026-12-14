@@ -10,15 +10,29 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "dagda/contract/in_flight.h"
 #include "dagda/export.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/object_id.h"
 #include "dannan/context.h"
+#include "dannan/identity/node_id.h"
 #include "dannan/sched/work.h"
 
 namespace dagda::store {
+
+/// What making a CONTROL object local came to (contract version 9): `held`, it is in this
+/// node's control store on return; `asked`, the present peers asked, sorted; `given_up`,
+/// those asked that had neither sent a copy nor answered by the deadline, sorted, empty when
+/// it is held; `why`, the last failure when it is not.
+struct DAGDA_EXPORT ControlLocal {
+  bool held = false;                               ///< In this node's control store on return.
+  std::vector<dannan::identity::NodeId> asked;     ///< Present peers asked, sorted.
+  std::vector<dannan::identity::NodeId> given_up;  ///< Asked, and silent by the deadline, sorted.
+  std::string why;                                 ///< The last failure, when not held.
+};
 
 /// Brings a CONTROL object this node lacks into its control store.
 class DAGDA_EXPORT ControlObjectSource {

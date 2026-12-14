@@ -3306,6 +3306,26 @@ bool DistributedStore::ensure_control_local(const ObjectId& id) {
   return _control_fetch.pull(id, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
 }
 
+ControlLocal DistributedStore::ensure_control_local(const ObjectId& id, std::chrono::milliseconds) {
+  ControlLocal out;
+  out.held = ensure_control_local(id);
+  return out;
+}
+
+void DistributedStore::ensure_control_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                            std::function<void(ControlLocal)> done) {
+  auto shared = std::make_shared<std::function<void(ControlLocal)>>(std::move(done));
+  const bool queued = submit([this, id, deadline, executor, shared] {
+    auto local = ensure_control_local(id, deadline);
+    boost::asio::post(executor, [shared, local = std::move(local)]() mutable { (*shared)(std::move(local)); });
+  });
+  if (!queued) {
+    ControlLocal stopping;
+    stopping.why = "the store is stopping";
+    boost::asio::post(executor, [shared, stopping = std::move(stopping)]() mutable { (*shared)(std::move(stopping)); });
+  }
+}
+
 bool DistributedStore::ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame) {
   return _control_fetch.pull_within(id, bound, frame, [this](uint64_t bytes, std::chrono::steady_clock::duration elapsed) { note_network(bytes, elapsed); });
 }
