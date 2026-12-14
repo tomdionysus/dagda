@@ -37,9 +37,17 @@ template <class T, class Start>
 T await(Node& node, std::chrono::milliseconds deadline, Start start) {
   auto promise = std::make_shared<std::promise<T>>();
   auto future = promise->get_future();
-  start(node.dannan().time().executor(), [promise](T value) { promise->set_value(std::move(value)); });
-  if (future.wait_for(deadline + completion_margin) != std::future_status::ready)
-    throw std::runtime_error("the store's completion did not arrive by its deadline");
+  const auto& time = node.dannan().time();
+  // The deadline is the node's, as the asynchronous form's is: its clock is looked at each
+  // second at least, so a stepped clock that stands still keeps the caller waiting.
+  const auto until = time.now() + deadline + completion_margin;
+  start(time.executor(), [promise](T value) { promise->set_value(std::move(value)); });
+  while (future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+    const auto now = time.now();
+    if (now >= until) throw std::runtime_error("the store's completion did not arrive by its deadline");
+    (void)future.wait_for(
+        std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(until - now), std::chrono::milliseconds(1), std::chrono::milliseconds(1000)));
+  }
   return future.get();
 }
 
