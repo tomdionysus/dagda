@@ -209,6 +209,7 @@ void Exchange::attach(Space& space) {
             return refusal && refusal->code == "space_not_open";
           },
       .generation_advert = _services.generation_advert,
+      .behind = [this](const Acceptance& head) { note_behind(head); },
       .call_deadline = _options.caught_up_call,
       .min_interval = _options.caught_up_min_interval,
       .retry_first = std::chrono::milliseconds(1000),
@@ -237,6 +238,11 @@ void Exchange::begin_stop() noexcept {
 void Exchange::stop() {
   _stopping.store(true, std::memory_order_release);
   if (_caught_up) _caught_up->stop();
+  {
+    Lock lock(_catch_up_mutex);
+    if (_catch_up_wait) _catch_up_wait->cancel();
+    _catch_up_wait.reset();
+  }
   // Every call waited on is answered at once, as stopping: its waiter wakes on that.
   _calls.stop();
   if (_roster_hold) {
@@ -1548,6 +1554,51 @@ void Exchange::note_notice(const NodeId& peer, uint64_t generation) {
     _remote_epoch.fetch_add(1, std::memory_order_acq_rel);
     notify_metadata();
   }
+}
+
+void Exchange::note_behind(const Acceptance& head) {
+  // As a notice of it would: the loop's demand, one run fetching for every reason it has.
+  raise_remote(head.generation);
+  _remote_epoch.fetch_add(1, std::memory_order_acq_rel);
+  notify_metadata();
+  if (_services.catch_up_on && !_catching_up.exchange(true, std::memory_order_acq_rel)) submit_catch_up();
+}
+
+void Exchange::submit_catch_up() {
+  if (_stopping.load(std::memory_order_acquire) || !_services.catch_up_on([this] { catch_up(); })) _catching_up.store(false, std::memory_order_release);
+}
+
+void Exchange::catch_up() {
+  // Stopping: the flight stays taken, so nothing starts another.
+  if (_stopping.load(std::memory_order_acquire)) return;
+  _catch_ups.fetch_add(1, std::memory_order_relaxed);
+  const auto before = _space->replica().committed().hash;
+  std::string why;
+  try {
+    // The epoch moved, so this is a read of the peers, not the cached view.
+    const auto view = _space->converged();
+    // A short read that moved nothing has not fetched; one that moved the head has, and the
+    // caught-up signal tells again of whatever is still not covered.
+    if (!view.short_why.empty() && _space->replica().committed().hash == before) why = view.short_why;
+  } catch (const std::exception& error) {
+    why = error.what();
+  }
+  if (why.empty()) {
+    _catch_up_backoff = std::chrono::milliseconds(0);
+    _catching_up.store(false, std::memory_order_release);
+    return;
+  }
+  const auto failures = _catch_up_failures.fetch_add(1, std::memory_order_relaxed) + 1;
+  _catch_up_backoff = _catch_up_backoff.count() == 0 ? _options.convergence_settle : std::min(_catch_up_backoff * 2, _options.retry_backoff);
+  _logger.debug("catch-up read failed (" + std::to_string(failures) + " of " + std::to_string(_catch_ups.load(std::memory_order_relaxed)) + "), again in " +
+                std::to_string(_catch_up_backoff.count()) + " ms: " + why);
+  Lock lock(_catch_up_mutex);
+  if (_stopping.load(std::memory_order_acquire)) return;
+  _catch_up_wait =
+      dannan::contract::TimeWait::start(boost::asio::make_strand(_context.time().executor()), _time, _time.now() + _catch_up_backoff, [hold = _roster_hold] {
+        Lock held(hold->mutex);
+        if (hold->exchange) hold->exchange->submit_catch_up();
+      });
 }
 
 uint64_t Exchange::remote_generation() const noexcept {

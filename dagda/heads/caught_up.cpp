@@ -431,6 +431,8 @@ bool CaughtUpTracker::covered_locked(const Acceptance& head) {
     covered = false;
   }
   _covered.emplace(head.hash, covered);
+  if (!covered && _services.behind)
+    boost::asio::post(_executor, [hold = _hold, head] { through(hold, [&head](CaughtUpTracker& tracker) { tracker._services.behind(head); }); });
   return covered;
 }
 

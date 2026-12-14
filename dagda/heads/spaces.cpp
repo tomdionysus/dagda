@@ -223,9 +223,11 @@ Space& Spaces::open(SpaceSpec spec) {
   if (spec.unaddressed && _unaddressed)
     throw std::invalid_argument("head space " + spec.name + " and " + _unaddressed->name() + " both take unaddressed messages");
 
+  std::function<bool(std::function<void()>)> catch_up;
+  if (_services.catch_up) catch_up = [this](std::function<void()> job) { return submit(std::move(job)); };
   auto exchange = std::make_unique<Exchange>(Exchange::Services{_services.context, _services.exchange, id, spec.name, spec.unaddressed, spec.generation_advert,
                                                                 spec.write_copies_advert, barrier, _services.wall, _services.garbage_grace, _services.time,
-                                                                _services.metadata_event, _services.wake, &_guard});
+                                                                _services.metadata_event, _services.wake, &_guard, catch_up});
   auto* exchanging = exchange.get();
   services.converge = [exchanging] { return exchanging->read_base(); };
   services.accepted = [exchanging](const Acceptance& acceptance, bool heads_changed, const Record& committed) {
