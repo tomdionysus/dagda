@@ -3472,7 +3472,10 @@ void malloc_info_to_env_file(const std::string& label) {
 // case and not by the machine's load (the 0.8.6 arm64 package build, 2026-12-14: one pull
 // refused beside another build, its retry never due within the round's 50 steps).
 TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
-  Cluster cluster;
+  // A peer stays alive however far the case steps the joiner's clock. The case is about
+  // memory draining, not liveness: with the default 1.5 s dead_after, the case's own steps
+  // would rightly have the joiner drop the holder, and every retry would ask nobody.
+  Cluster cluster(1h);
   dannan::test::SteppedTime time;
   constexpr size_t size = 16 * 1024 * 1024;
   const auto big = [] {
