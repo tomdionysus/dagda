@@ -4480,6 +4480,12 @@ now." The profile of the follower's lag (Next, 1) is one bench run, not a rerun.
 
 
 
+## 2026-12-14: the heal's two faults mended (handoff)
+
+- **Fault 2, vacuous caught up (production, the need for 0.8.6).** Holders come from Dannan's agreed members() less self, not-open answers and the departed. A majority space needs this node plus the holders it covers to be more than half. Any other needs every active holder heard, more than half heard, and none ahead. develop e3dbc3ed (mend) and 40451d18 (tests): HeadsCaughtUp 18 of 18 and the coordinator's four tests green. candidate/0.8.6 at 80ecf737 (7a81c994, no departed exclusion on Dannan 0.14.2): 24 of 24, red without. Accepted by the coordinator. Aonbharr's maintenance-on pair (0.8.5 against 80ecf737) is the outstanding evidence.
+- **Fault 1, never fetched (develop, 0.9.0).** The tracker's uncovered heads go to Exchange::note_behind: convergence-loop demand with maintenance on, one catch-up read per space with it off. jupiter, once: heal SimStore set 42 of 42, Heads/Exchange/Space 374 of 374. Two HeadsCaughtUp tests gained `starve` to stay behind.
+- Mistake owned: I told Aonbharr fault 1 did not touch its pair; its SimStore fixture runs maintenance off. The coordinator caught it, and the pair now runs maintenance on.
+
 ## 2026-12-14: clock audit item 2, and the candidate 0.8.6
 
 - The network estimate is learned on the node's clock, as repair and the node spend it (distributed_store.cpp write calls, put_on, object fetch, control offers, the repair window; control_objects.cpp pull and pull_within, whose wait backstop stays on the real clock). Gate: DistributedStore.TheNetworkEstimateIsLearnedOnTheNodesClock red on develop (7281777 and 8926147 B/s learned with the clock frozen), green with the mend; the network, repair and control filter 114 passed (jupiter, Release, Dannan 0.15.0, once).
