@@ -240,6 +240,46 @@ TEST(LeaseHeads, AClaimNoMajorityHoldsIsNotTakenUntilOneDoes) {
   EXPECT_TRUE(reads(b, "test", "work", taken.lease)) << "b never held the confirmed claim";
 }
 
+// A release no majority holds still stands on the node that made it: it gives up only that node's
+// claim, so nothing is hidden. Hidden, as an unconfirmed claim is, the node read no record, proposed
+// epoch 1 below the release's own epoch, and lost every acquire to the release for as long as it
+// ran (Aonbharr's change intake with maintenance on, 2026-12-14: 278 tries, each "lost: no holder;
+// stands for 0000 at epoch 2", the heads converged). Once b accepts again, a takes it afresh.
+TEST(LeaseHeads, AReleaseNoMajorityHeldLeavesTheLeaseTakeable) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  const auto held = a.api().leases().acquire("test", "work", deadline);
+  ASSERT_EQ(held.outcome, Acquisition::Outcome::taken) << held.why;
+  ASSERT_TRUE(reads(b, "test", "work", held.lease));
+
+  std::atomic<bool> refusing{true};
+  const auto accept_commit = a.options().exchange.numbers.accept_commit;
+  b.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == accept_commit && refusing.load()) return dannan::net::Handled::failed(503, "refused", "this case refuses every head offered");
+    return std::nullopt;
+  });
+  const auto short_of = a.api().leases().release("test", "work", *held.lease, deadline);
+  EXPECT_FALSE(short_of.released) << short_of.why;
+  EXPECT_NE(short_of.why.find("not written"), std::string::npos) << short_of.why;
+  refusing = false;
+
+  Acquisition taken;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        taken = a.api().leases().acquire("test", "work", deadline);
+        return taken.outcome == Acquisition::Outcome::taken;
+      },
+      settle))
+      << lease::outcome_name(taken.outcome) << ": " << taken.why;
+  ASSERT_TRUE(taken.lease);
+  EXPECT_EQ(taken.lease->holder, a.id());
+  EXPECT_EQ(taken.lease->epoch, held.lease->epoch + 2) << "taken past the release's epoch";
+}
+
 // Contract version 6 through the lease space: a holder's release lets another node take the
 // lease at once, its holder still present, and a take-over moves a present holder's lease and
 // fences it. Each a majority commit, as acquire's.
