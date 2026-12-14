@@ -6,11 +6,18 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
 ## Resume here
 
-**State at ~06:00Z 2026-12-14 (read first after compaction).** In hand, in order:
+**State at ~06:30Z 2026-12-14 (read first after compaction).** In hand, in order:
 (a) **The heal: both faults DONE** (record: COMPLETED.md, 2026-12-14). Fault 2 on develop (e3dbc3ed, 40451d18) and candidate/0.8.6 at 80ecf737; fault 1 on develop only (2af548a4 mend, 9cc88707 tests), for 0.9.0, accepted by the coordinator.
-  - Running: develop's full suite once on jupiter (/root/dagda-w015, `full.log`; the coordinator asked for the whole count since 42 and 374 are subsets). Send the count, release the claim.
-  - Waiting on Aonbharr: its maintenance-on pair on jupiter (0.8.5 red, 80ecf737 four of four, plus a maintenance-off run of 80ecf737 if room). Relay the counts to the coordinator: that is 0.8.6's evidence; no tag without its yes.
-  - Then (coordinator's order): H9 (tree-backed merge; capabilities doc :254 names its tests as present, so first check whether anything is owed), then part 1.
+  - Running: develop's full suite once on jupiter (/root/dagda-w015/full.log, pid 1387042; background task b7m0xibp3 wakes me). Then send the coordinator the count and release the jupiter claim (dagda-ee, 2 cores).
+  - Waiting on Aonbharr: its maintenance-on pair on jupiter (0.8.5 red, 80ecf737 four of four, plus a maintenance-off run of 80ecf737 if room). Relay the counts to the coordinator as 0.8.6's evidence; no tag without its yes.
+  - "H9" (the coordinator's next): both meanings are done (the requirement's tree-backed merge has its tests, capabilities :254; Ath's H9 is 13627cb9). Ask the coordinator which it means, with the suite count.
+(b) **IN PROGRESS, uncommitted in wt-develop: the clock audit's real-clock waits onto the node's time.**
+  - distributed_store.cpp: the async ticket wait's timer is a dannan TimeWait on `_time` (Waiter::timer; tell() cancels it; arm_wait lists the waiter only if not told yet). wait_here and repair_drain wait in slices (at most 1 s) against `_time`, as owed_loop does. The steady_timer and strand includes are gone.
+  - context.cpp `await`: bounded at node time + deadline + completion_margin, real-clock slices of at most 1 s.
+  - Kept on the real clock, on purpose: control_objects.cpp pull_within's bound (a simulated world's delivery thread may be the waiting thread; the stated backstop).
+  - Test written: DistributedStore.ATicketsWaitEndsOnTheNodesClock (store_distributed_store_test.cpp, before "0.91.5: nothing can take the write"). Owed: a forced test for `await` in context_test.cpp (hold the spaces' thread, a blocking form with a short deadline on a frozen SteppedTime, not thrown after 6 s real, answers once released). Then build, see both red without the mend (git stash of the src files only, by a WIP commit), green with it, commit the mend and the tests separately, push, tell the coordinator.
+  - Then the breaches: replica_selector.cpp:101, storage_server.cpp:134, local_store.cpp:1991 (documented), heads/space.cpp:546/577, heads/exchange.cpp:1665 (tests only).
+(c) Part 1: items 1 and 2 are done (the restore guard landed in the squash, COMPLETED 2026-12-13; the future-stamp refusal 23c09674). Next is item 3, `dagda-restamp`, design `TODO/2026-12-13-future-stamp.md` (accepted, tests 1 to 12); then upgrade check B; head repair's pass bounded; the rest as listed below.
 (b) the clock audit's real-clock waits; then part 1. Standing order: work continuously; queue with `claim-board wait` in the background; never compile on the Mac; jupiter trees /root/dagda-w015 (develop, src/ by scp) and /root/dagda-heal085 (the candidate on Dannan 0.14.2; sim_store_test.orig.cpp is its own test file, restore it after copying develop's in).
 - Found (clock audit, 2026-12-13, wt-wrap2; for part 1's "the clock behind a port", report before fixing): node time and the real clock mixed in three places, each wrong only when a node's injected time differs from the real clock (tests; never production today):
   2. **Mended (04:45Z):** the network estimate is learned on the node's clock (writes, reads, offers, control fetches, the repair window), as it is spent; DistributedStore.TheNetworkEstimateIsLearnedOnTheNodesClock red without (7.3 and 8.9 MB/s learned on a frozen clock), green with, 114 passed (jupiter, once). The waits below remain.
