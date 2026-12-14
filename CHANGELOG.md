@@ -58,6 +58,9 @@ Fixed:
   the new author, so `MutationContext::dot` can differ between two attempts of one mutation.
 - **A peer that lets a commit go on its clock alone no longer counts among its holders.** The commit then has no
   majority and is answered so.
+- **Also in 0.8.6:** the lease's majority read, the converged read bounded by one time point and the commit refused on a
+  head stamped past `max_ahead` (the next three entries) shipped first in 0.8.6, whose notes below describe them; the
+  entries here add what 0.9.0 has beyond that.
 - **A lease is claimed only on a record compared with a majority of the active nodes.** `acquire` and `take_over` can
   now answer `failed`, with nothing written, where they claimed before. `docs/guide/leases.md` says when and what to do.
 - **A converged read holds its space for one `survey_call` at most.** A peer that never answers could hold a converged
@@ -98,6 +101,74 @@ New:
   and `domain::node_local_domain_v2`, SHA-384 through the Hash port the root chose, as Dannan's
   `identity::Digest48`; a hash of any other size is refused (`LayoutV20Ids.*`, known answers from the design). The
   prepare phase maps v19 ids to them before the cut.
+## 0.8.6: a node cut off is not caught up, a heal fetches what it learns, and a short lease release no longer hides
+
+On Dannan 0.14.x. Contract version 8, unchanged; what it adds is new fields and counters. The library's package is
+`libdagda0.8.6`. No hosted system changes anything. 0.8.6 writes nothing on the wire or on disk that 0.8.5 does not,
+so nodes can be moved one at a time; see "Mixing 0.8.5 and 0.8.6" below. Take 0.8.6 where a host reads the caught-up
+signal, takes leases, or runs with maintenance off.
+
+Fixed:
+
+- **A node cut off from every holder no longer answers caught up.** It counted only the peers it still heard as holders,
+  so a node alone after a split compared none and answered caught up with `peers_compared` zero. The holders are now the
+  agreed members, less this node and those where the space is not open; one that is not active counts as unheard. A
+  majority space is caught up when this node and the holders it covers are more than half of them; any other space when
+  every active holder has answered, more than half have, and none is ahead (`docs/guide/caught-up.md`).
+- **A node behind after a heal fetches the head it learns a peer has.** The caught-up signal found a peer's head this
+  node did not cover and handed it to nothing: with maintenance off nothing fetched it, and the node stayed behind however
+  often it asked. Now each uncovered head is told to the exchange once while the committed head stays put. With
+  maintenance on, the convergence loop's next run fetches it; with maintenance off, one catch-up read at a time runs,
+  bounded by `survey_call` and tried again on a doubling backoff while it fails.
+- **A lease release no majority held no longer hides itself.** A claim no majority holds is marked on its node so the node
+  does not read it as its own. A release was marked the same way, so it hid too: the node read no record, proposed epoch
+  1 beneath the release, and was answered `lost` by every later `acquire` until it restarted. A short release now stands
+  on its node as written, and the next `acquire` claims at the epoch after it. The record written is the same as in
+  0.8.5 (no holder, the old epoch plus one); only how its own node reads it has changed.
+- **A lease claim reads the record from a majority first.** A claim was proposed on this node's own view, which can lag
+  the record, and cannot answer for an epoch given out elsewhere once the node has been put back from an older copy. A
+  claim now reads the record from a majority of the active nodes, the majority its commit needs, within half the call's
+  deadline. Short of that it is `failed`, `why` names each node left out and why, and nothing is written. A node alone is
+  its own majority. A release reads no majority: it gives up only this node's claim (`docs/guide/leases.md`).
+- **A converged read is bounded by one time point.** Each stage of the read (the survey, a head's holders, each fetch of
+  its history) had a deadline of its own, so a silent peer at each could hold the read far past `survey_call`. The read
+  now asks nothing past `survey_call` from its start. A read cut short serves the best head it had, names what it left in
+  `SpaceView::short_why`, and is counted by `Space::converged_short()` and `converged_short_last()`. Readers queued behind
+  it take its answer rather than survey again (`docs/guide/registers.md`).
+- **A commit on a head stamped past `max_ahead` is refused.** A space whose head carries a stamp more than the clock's
+  `max_ahead` past this node's wall time (written while a clock was set ahead) refuses every commit with
+  `RegisterStampAhead`, and writes nothing, since every peer would refuse the head it made. It clears when real time passes
+  the stamp. Before, the commit was made and the peers refused it at admission.
+
+Known faults, not fixed here (the rest of 0.8.5's list stands):
+
+- **A node restored from an older copy of its own state can lose writes it has acknowledged.** 0.8.5 planned the fix
+  for 0.8.6; it is in 0.9.0. Until then, follow 0.8.5's step: an empty `author-chain-broken` file in each directory
+  under `heads/` before the node first starts (`docs/guide/restore.md`). From 0.8.6 such a node's lease claims are made
+  on a view compared with a majority, so it no longer proposes an epoch already given out.
+- **A release or a claim of a lease that missed its majority can still end a lease another node holds**, as in 0.8.5: it
+  is offered again when the cluster heals, and where another node claimed at the same epoch meanwhile, the earlier time
+  wins. Check `standing()` before each action. Only the second half of 0.8.5's entry, the node answered `lost` though the
+  lease was free, is fixed.
+
+Mixing 0.8.5 and 0.8.6. Read from the code, not tested: no test runs the two versions side by side. 0.8.6 changes no
+message, no field and no record on disk; its majority read and its catch-up use requests 0.8.5 already answers, so a
+0.8.5 node counts toward a 0.8.6 node's majority. A release short of its majority is the same record in both, and the
+mark that hid it in 0.8.5 is kept in that node's memory only, so a 0.8.5 node reads a 0.8.6 node's release normally and
+hides only its own. Mixing adds no way for two nodes to hold one lease at one epoch. Until every node runs 0.8.6, each
+0.8.5 node keeps its faults: restart one that is answered `lost` for a free lease, and finish the move promptly. A
+0.8.6 node refuses its own commits on a head stamped past `max_ahead`; with clocks within that bound a 0.8.5 node makes
+no such head.
+
+Downgrade: 0.8.5 opens the store 0.8.6 used, as it is. Going back brings the faults above back.
+
+Known issue:
+
+- **A `Context` call after or during `Node::stop()` is unsafe.** Stopping a node destroys its `Context` and the parts
+  behind it, so a call made through a `Context&` held across the stop, or racing it, can crash (Ilmarinen's stop test:
+  a lease released after stop). Stop the host's own callers first, then the node. 0.8.5 has the same fault. Fixed in
+  0.9.0, where the `Context` lives as long as the node and a call on a stopped or stopping node is refused with
+  "the node is stopping".
 
 ## 0.8.5: repair does not stall, and the collector keeps what a new head names
 

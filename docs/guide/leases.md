@@ -139,8 +139,9 @@ A known fault makes a holder lose a lease it was rightly granted. A release is w
 does not reach a majority, it stays on the node that made it and is offered again when the cluster
 heals. Where another node has claimed the lease at that same epoch meanwhile, the earlier of the two
 times wins, so the old release can end the new claim, and a third node may then take the lease. Check
-`standing()` before each action, also when the epoch has not changed. After such a release, the node that made it can
-also be answered `lost` by `acquire`, though the lease is free, until another node has held it or the node restarts.
+`standing()` before each action, also when the epoch has not changed. Up to 0.8.5, the node that made such a release was also
+answered `lost` by `acquire`, though the lease was free, until another node had held it or the node restarted; from 0.8.6
+the release stands on that node as written and its next `acquire` claims at the epoch after it.
 
 The example takes a lease on one node of an in-process cluster, is refused it on the other while
 the holder is present, and checks the holder's standing:
@@ -219,6 +220,12 @@ still hears. So the majority refuses a minority side at the start of a split, an
 node cut off alone is then a majority of one, and may take a lease whose holder has been absent for
 the window. Until the heal, both sides can hold one name, which is the case the epoch and its fence
 are for.
+
+From 0.8.6 a claim first reads the lease's record from a majority of the active nodes, the same
+majority its commit needs, so an epoch already given out elsewhere is seen before this node proposes
+one. The read asks every active peer at once and goes on as soon as a majority has answered with
+heads this node's view covers, within half the call's deadline. Short of that the claim is `failed`,
+`why` names each node left out and the reason, and nothing is written. A node alone is its own majority.
 
 State both sides of a split must be able to write goes in a register instead, and the heal merges it
 by (stamp, node id) (see @ref registers "Registers").
