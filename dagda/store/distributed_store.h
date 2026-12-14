@@ -995,8 +995,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // True when every id is claimed on `target`. A peer is sent retain_batch ids a
   // message; `claimed`, when given, gathers the ids of every batch it acknowledged.
   bool retain_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids,
-                 const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr);
-  bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out);
+                 const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr,
+                 const std::function<std::chrono::milliseconds()>& remaining = {});
+  // `remaining`, when given, bounds every call it places, and none is placed once it is zero.
+  bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out,
+                        const std::function<std::chrono::milliseconds()>& remaining = {});
   std::map<ObjectId, std::vector<dannan::membership::NodeRecord>> select_present_batched(
       const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor);
   std::map<dannan::identity::NodeId, std::map<ObjectId, bool>> batched_have_objects(
