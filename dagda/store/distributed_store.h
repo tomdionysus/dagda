@@ -873,6 +873,14 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The same, every peer asked at once at `frame` and the whole wait `bound` at most, for a caller
   /// that must not wait on the network longer (a peer's history push applied in its handler).
   bool ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame);
+  /// Made local by `deadline` (contract version 9): every present peer asked at once, the
+  /// first copy that checks kept, the work ended by the deadline. The result names the peers
+  /// asked and those given up on.
+  ControlLocal ensure_control_local(const ObjectId& id, std::chrono::milliseconds deadline);
+  /// The same, on the store's workers, its result posted to `executor`, never inline.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
+  void ensure_control_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                            std::function<void(ControlLocal)> done);
 
   /// What prompt replication has done since start.
   PromptReplicationStats prompt_replication_stats() const;

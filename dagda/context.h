@@ -1022,7 +1022,20 @@ class DAGDA_EXPORT Context {
     bool put(const ObjectId& id, std::span<const uint8_t> data);
     /// Made local from a peer that holds it, verified by its id; true at once when
     /// held here, false when no peer could supply it.
+    /// @deprecated Since contract version 9: use ensure_local(id, deadline) or its
+    /// asynchronous form, which end by the caller's deadline and name the peers given up on.
     bool ensure_local(const ObjectId& id);
+    /// A fetch's completion.
+    using LocalDone = std::function<void(store::ControlLocal)>;
+    /// Made local by `deadline` (contract version 9): every present peer asked at once, the
+    /// first copy that checks against its id kept, the work ended by the deadline. Held
+    /// here already, it answers held with no peer asked. The result names the peers asked
+    /// and those given up on. Completes on `executor`, never inline. Throws
+    /// std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
+    void ensure_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done);
+    /// The same, waited for on this thread.
+    store::ControlLocal ensure_local(const ObjectId& id, std::chrono::milliseconds deadline);
     /// Offered to every active node that lacks them, writing no claim: only when
     /// every one is held here. The result says what the offer came to. From contract
     /// version 8, an offer that reaches fewer than every node known owes the rest,

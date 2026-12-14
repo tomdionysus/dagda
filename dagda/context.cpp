@@ -1026,6 +1026,17 @@ bool Context::Control::put(const ObjectId& id, std::span<const uint8_t> data) { 
 
 bool Context::Control::ensure_local(const ObjectId& id) { return _node.store().ensure_control_local(id); }
 
+void Context::Control::ensure_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done) {
+  check_deadline(deadline);
+  _node.store().ensure_control_local(id, deadline, std::move(executor), std::move(done));
+}
+
+store::ControlLocal Context::Control::ensure_local(const ObjectId& id, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::ControlLocal>(
+      _node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done) { ensure_local(id, deadline, std::move(executor), std::move(done)); });
+}
+
 store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids) { return _node.store().offer_control(ids); }
 
 void Context::Control::offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, OfferDone done) {
