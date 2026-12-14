@@ -97,8 +97,8 @@ A space whose head carries a stamp more than `max_ahead` past this node's wall t
 a clock was set ahead) refuses every commit with `RegisterStampAhead`, whose `space()` and
 `ahead()` say where and how far, and writes nothing: every peer would refuse the head it made.
 This is not a `RegisterRefused`, which means the space was opened with other options. It clears
-when real time passes the stamp. A register map serves one space. See @ref time "The problem is
-Time".
+when real time passes the stamp. A register map serves one space. See
+@ref time "The problem is Time".
 
 ### Lamport stamps
 

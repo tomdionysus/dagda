@@ -363,13 +363,18 @@ class SimStore {
             key(of.identity.generate()),
             cert(of.certificates.make_ca(of.identity, key, "dagda sim cluster", {1'790'000'000'000ull - 3'600'000ull, dannan::identity::default_ca_validity})) {
       }
+      /// The authority's own certificate, the one every node trusts.
       const dannan::identity::Certificate& certificate() const { return cert; }
-      dannan::identity::Certificate issue(const dannan::identity::NodeId& node, std::span<const uint8_t> public_key, uint64_t serial,
+      /// A certificate for `node`'s `public_key`, numbered `number`, valid from `now_unix_ms`.
+      dannan::identity::Certificate issue(const dannan::identity::NodeId& node, std::span<const uint8_t> public_key, uint64_t number,
                                           uint64_t now_unix_ms) const {
-        return suite.certificates.issue_node(suite.identity, key, cert, node, public_key, serial, {now_unix_ms, dannan::identity::default_node_validity});
+        return suite.certificates.issue_node(suite.identity, key, cert, node, public_key, number, {now_unix_ms, dannan::identity::default_node_validity});
       }
+      /// The Suite the key and certificates are made under.
       const dannan::crypto::Suite& suite;
+      /// The authority's signing key.
       dannan::crypto::Secret key;
+      /// The authority's certificate, self-signed.
       dannan::identity::Certificate cert;
     };
     // A passphrase with light costs, as the in-process cluster's.
