@@ -89,9 +89,9 @@ StorageServer::~StorageServer() {
 }
 
 void StorageServer::refresh() {
-  const auto started = std::chrono::steady_clock::now();
+  const auto started = _context.time().now();
   _data.refresh();
-  const auto refresh_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
+  const auto refresh_ms = std::chrono::duration_cast<std::chrono::milliseconds>(_context.time().now() - started).count();
   if (refresh_ms >= 100) _logger.trace("DIAG node-stage stage=storage-refresh elapsed_ms=" + std::to_string(refresh_ms));
   advertise();
   // A disk come back changes what this node holds, with nothing written.

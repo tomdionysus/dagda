@@ -30,8 +30,9 @@ bool newer_than(uint64_t generation, const Hash256& hash, const Record& than) {
   return generation > than.generation || (generation == than.generation && hash > than.hash);
 }
 
-uint64_t ms_since(std::chrono::steady_clock::time_point since) {
-  return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - since).count());
+// Timed on the node's clock, as everything the node measures is.
+uint64_t ms_since(const dannan::contract::TimeSource& time, dannan::contract::TimePoint since) {
+  return static_cast<uint64_t>(std::max<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(time.now() - since).count(), 0));
 }
 
 void raise_to(std::atomic_uint64_t& slot, uint64_t value) {
@@ -543,17 +544,17 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
 
     // This node's own claims, then the commit, both on this node alone. The caller is
     // answered from here; the peers' share is owed.
-    const auto retention_started = std::chrono::steady_clock::now();
+    const auto retention_started = _time->now();
     auto claims = claim(*dot, parent_fields, _spec.codec->head_fields(next), mutation->introduced(context), *reader, pause);
-    const auto retention_ms = ms_since(retention_started);
+    const auto retention_ms = ms_since(*_time, retention_started);
 
     try {
       CommitOutcome out;
-      const auto publish_started = std::chrono::steady_clock::now();
+      const auto publish_started = _time->now();
       // Once one of this number's proposals stands, a head that covers the number may be that one's.
       if (!accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands)) continue;
       _replica->note_author_accepted(*dot);
-      const auto publish_ms = ms_since(publish_started);
+      const auto publish_ms = ms_since(*_time, publish_started);
       _mutations.fetch_add(1, std::memory_order_relaxed);
       _retention_ms_total.fetch_add(retention_ms, std::memory_order_relaxed);
       _publish_ms_total.fetch_add(publish_ms, std::memory_order_relaxed);
@@ -595,11 +596,11 @@ CommitClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFi
   if (!_services.claims) return claims;
 
   // Measured for its log line alone. A slow or refused barrier names its phase.
-  const auto started = std::chrono::steady_clock::now();
+  const auto started = _time->now();
   uint64_t data_ms = 0;
   uint64_t control_ms = 0;
   const auto report = [&](std::string_view outcome) {
-    const auto total = ms_since(started);
+    const auto total = ms_since(*_time, started);
     if (total < 250 && outcome == "ok") return;
     _logger.debug("metadata retention barrier dot=" + dannan::identity::to_string(dot.author).substr(0, 6) + ":" + std::to_string(dot.sequence) +
                   " total_ms=" + std::to_string(total) + " data_ms=" + std::to_string(data_ms) + " control_ms=" + std::to_string(control_ms) +
@@ -609,21 +610,21 @@ CommitClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFi
 
   // Only an object this commit brings in that is not held here is looked for on the
   // nodes present. Objects the parent already named are not: their holder may be away.
-  const auto data_started = std::chrono::steady_clock::now();
+  const auto data_started = _time->now();
   const auto elsewhere = _services.claims->retain_data_here(claims.data, dot);
   const std::set<ObjectId> carried(introduced.carried.begin(), introduced.carried.end());
   std::vector<ObjectId> sought;
   for (const auto& id : introduced.brought)
     if (!carried.contains(id) && std::binary_search(elsewhere.begin(), elsewhere.end(), id)) sought.push_back(id);
   if (!sought.empty() && !_services.claims->retain_data(sought, dot).empty()) {
-    data_ms = ms_since(data_started);
+    data_ms = ms_since(*_time, data_started);
     report("data-unheld");
     throw HeadsNotReady(std::string(data_unheld_refusal));
   }
-  data_ms = ms_since(data_started);
-  const auto control_started = std::chrono::steady_clock::now();
+  data_ms = ms_since(*_time, data_started);
+  const auto control_started = _time->now();
   const bool control_held = claims.control.empty() || _services.claims->retain_control_here(claims.control, dot);
-  control_ms = ms_since(control_started);
+  control_ms = ms_since(*_time, control_started);
   if (!control_held) {
     report("control-claim-failed");
     throw std::runtime_error(std::string(control_unclaimed_refusal));

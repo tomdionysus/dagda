@@ -9,8 +9,6 @@
 
 #include <algorithm>
 #include <boost/asio/post.hpp>
-#include <boost/asio/steady_timer.hpp>
-#include <boost/asio/strand.hpp>
 #include <cstring>
 #include <future>
 #include <limits>
@@ -20,6 +18,7 @@
 #include "dagda/store/messages.h"
 #include "dagda/store/peer_call.h"
 #include "dagda/store/placement.h"
+#include "dannan/contract/time_wait.h"
 #include "dannan/net/outbound.h"
 #include "dannan/placement/placement.h"
 
@@ -261,7 +260,8 @@ struct Waiter {
   DistributedStore::WriteDone done;
   // Told when no member is pending at all, not when the ticket settles.
   bool complete = false;
-  std::shared_ptr<boost::asio::steady_timer> timer;
+  // The deadline, on the node's time.
+  std::shared_ptr<dannan::contract::TimeWait> timer;
   std::atomic<bool> fired{false};
   // A synchronous wait's, in place of the executor and the timer: its slot.
   std::shared_ptr<SyncWait> sync;
@@ -281,7 +281,7 @@ void tell(const std::shared_ptr<Waiter>& waiter, const WriteEvidence& evidence) 
     waiter->sync->filled.notify_all();
     return;
   }
-  if (waiter->timer) boost::asio::post(waiter->timer->get_executor(), [timer = waiter->timer] { timer->cancel(); });
+  if (waiter->timer) waiter->timer->cancel();
   boost::asio::post(waiter->executor, [done = waiter->done, evidence] { done(evidence); });
 }
 
@@ -1655,7 +1655,7 @@ std::vector<WriteEvidence> DistributedStore::wait_here(const std::vector<Ticket>
   // On the caller's thread, which waits anyway, as Macha's durability_barrier ran
   // (distributed_store.cpp:681 at f0597a4): no timer, worker job or post a ticket,
   // so a publication's barrier crosses no more threads than the barrier's own.
-  const auto until = std::chrono::steady_clock::now() + deadline;
+  const auto until = _time.now() + deadline;
   auto sync = std::make_shared<SyncWait>();
   {
     Lock lock(sync->mutex);
@@ -1701,7 +1701,13 @@ std::vector<WriteEvidence> DistributedStore::wait_here(const std::vector<Ticket>
   if (!due.empty()) run_barriers(due, deadline);
   {
     Lock lock(sync->mutex);
-    (void)sync->filled.wait_until(lock.native(), until, [&]() DANNAN_REQUIRES(sync->mutex) { return sync->left == 0; });
+    // The deadline is the node's: its clock is looked at each second at least, as the owed
+    // loop's is, so a clock that stands still keeps the caller waiting for the answers.
+    while (sync->left != 0 && _time.now() < until) {
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - _time.now());
+      (void)sync->filled.wait_for(lock.native(), std::clamp(left, std::chrono::milliseconds(1), std::chrono::milliseconds(1000)),
+                                  [&]() DANNAN_REQUIRES(sync->mutex) { return sync->left == 0; });
+    }
   }
   // At the deadline, each still waiting is told the evidence as it stands, as the
   // asynchronous wait's timer tells it.
@@ -1742,9 +1748,17 @@ std::shared_ptr<DistributedStore::TicketRecord> DistributedStore::arm_wait(Ticke
   waiter->executor = executor;
   waiter->done = std::move(done);
   waiter->complete = complete;
-  // The timer is armed and cancelled only on its own strand.
-  const auto strand = boost::asio::make_strand(_executor);
-  waiter->timer = std::make_shared<boost::asio::steady_timer>(strand, deadline);
+  // The deadline is on the node's time; armed before the waiter is shared, so tell() reads it
+  // safely. One that fires before the waiter is listed tells the evidence as it stands.
+  waiter->timer = dannan::contract::TimeWait::start(_executor, _time, _time.now() + deadline, [waiter, record] {
+    WriteEvidence evidence;
+    {
+      Lock lock(record->mutex);
+      std::erase(record->waiters, waiter);
+      evidence = record->evidence_locked();
+    }
+    tell(waiter, evidence);
+  });
   bool barriers = false;
   {
     Lock lock(record->mutex);
@@ -1757,19 +1771,9 @@ std::shared_ptr<DistributedStore::TicketRecord> DistributedStore::arm_wait(Ticke
       tell(waiter, evidence);
       return nullptr;
     }
-    record->waiters.push_back(waiter);
+    // Told already (its deadline passed while it was armed): nothing is left to tell it.
+    if (!waiter->fired.load()) record->waiters.push_back(waiter);
   }
-  boost::asio::post(strand, [waiter, record] {
-    waiter->timer->async_wait([waiter, record](const boost::system::error_code&) {
-      WriteEvidence evidence;
-      {
-        Lock lock(record->mutex);
-        std::erase(record->waiters, waiter);
-        evidence = record->evidence_locked();
-      }
-      tell(waiter, evidence);
-    });
-  });
   return barriers ? record : nullptr;
 }
 
@@ -2907,7 +2911,7 @@ void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const 
   }
   {
     Lock lock(fetch->mutex);
-    _selector.finished(target.id, fetch->active_class, data ? data->bytes.size() : 0, Clock::now() - started, static_cast<bool>(data));
+    _selector.finished(target.id, fetch->active_class, data ? data->bytes.size() : 0, _time.now() - started, static_cast<bool>(data));
     fetch->active_peer.reset();
     fetch->handle.reset();
     if (!data) {
@@ -3807,7 +3811,13 @@ RepairResult DistributedStore::repair_drain(std::chrono::milliseconds deadline) 
   auto& state = *_repair;
   {
     Lock lock(state.window_mutex);
-    state.window_changed.wait_for(lock.native(), deadline, [&]() DANNAN_REQUIRES(state.window_mutex) { return state.in_flight == 0; });
+    // On the node's time, looked at each second at least, as the ticket waits are.
+    const auto until = _time.now() + deadline;
+    while (state.in_flight != 0 && _time.now() < until) {
+      const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - _time.now());
+      (void)state.window_changed.wait_for(lock.native(), std::clamp(left, std::chrono::milliseconds(1), std::chrono::milliseconds(1000)),
+                                          [&]() DANNAN_REQUIRES(state.window_mutex) { return state.in_flight == 0; });
+    }
   }
   settle_repair(result);
   finish_repair_pass(result);
