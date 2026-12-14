@@ -914,6 +914,73 @@ void RegisterMap::check(const SpaceView& view) const {
 const RegisterHead& RegisterMap::head_of(const SpaceView& view) { return head_cast(view.state); }
 const RegisterHead& RegisterMap::head_of(const State& state) { return head_cast(state); }
 
+NodeId RegisterMap::restamp_author() noexcept {
+  // Fixed, so two copies of one head restamped alike give the same bytes; no node has it.
+  static constexpr std::string_view label = "dagda-restamp";
+  NodeId author{};
+  std::copy_n(label.begin(), std::min(label.size(), author.bytes.size()), author.bytes.begin());
+  return author;
+}
+
+RegisterRestampOutcome RegisterMap::restamp(const State& state, const Hash256& hash, uint64_t at_ms, uint64_t wall_ms, TreeNodeStore& nodes) const {
+  const auto& head = head_cast(state);
+  if (head.floor == 0 || !head.root) throw RegisterRestampRefused("the head is genesis: there is nothing to restamp");
+  if (head.form.stamp != StampKind::hlc) throw RegisterRestampRefused("not an hlc register space: its stamps are counts, never ahead of time");
+  if (at_ms > wall_ms)
+    throw RegisterRestampRefused("--at " + std::to_string(at_ms) + " is ahead of this machine's wall " + std::to_string(wall_ms) +
+                                 ": that only moves the problem");
+  constexpr uint64_t logical = 0xFFFF;
+  const uint64_t threshold = (at_ms << 16) | logical;
+
+  RegisterRestampOutcome out;
+  out.highest_before = head.lamport;
+  std::map<std::string, Register> ahead;
+  std::set<uint64_t> stamps;
+  std::optional<uint64_t> highest_in_ms;
+  uint64_t highest_kept = 0;
+  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string& key, const Register& value) {
+    out.highest_before = std::max(out.highest_before, value.stamp);
+    if (value.stamp > threshold) {
+      ahead.emplace(key, value);
+      stamps.insert(value.stamp);
+      return;
+    }
+    ++out.kept;
+    highest_kept = std::max(highest_kept, value.stamp);
+    if ((value.stamp >> 16) == at_ms) highest_in_ms = std::max(highest_in_ms.value_or(0), value.stamp);
+  });
+  out.restamped = ahead.size();
+  out.distinct = stamps.size();
+
+  // Consecutive from just above what is kept in --at's millisecond, spilling into later ones,
+  // never past the wall's.
+  const uint64_t start = highest_in_ms ? *highest_in_ms + 1 : at_ms << 16;
+  const uint64_t limit = (wall_ms << 16) | logical;
+  const uint64_t room = limit >= start ? limit - start + 1 : 0;
+  if (out.distinct > room)
+    throw RegisterRestampRefused(std::to_string(out.distinct) + " distinct stamps are ahead of --at and need room, and " + std::to_string(room) +
+                                 " fit between --at and this machine's wall: pick an earlier --at, or wait");
+  std::map<uint64_t, uint64_t> mapped;
+  uint64_t next = start;
+  for (const auto stamp : stamps) mapped[stamp] = next++;
+
+  Tree<Register>::Changes changes;
+  for (auto& [key, value] : ahead) {
+    value.stamp = mapped.at(value.stamp);
+    changes[key] = value;
+  }
+  auto rewritten = std::make_shared<RegisterHead>(head);
+  rewritten->root = _tree->update(*head.root, nodes, changes);
+  // Above every kept stamp too, which may sit in --at's millisecond past its logical 0.
+  rewritten->lamport = out.distinct ? next - 1 : std::max(highest_kept, at_ms << 16);
+  rewritten->merge_parents.clear();
+  ++rewritten->clock[restamp_author()];
+  rewritten->restamp = RegisterRestamp{hash, at_ms};
+  out.highest_after = rewritten->lamport;
+  out.state = std::move(rewritten);
+  return out;
+}
+
 int64_t RegisterMap::now() const noexcept { return static_cast<int64_t>(_wall.unix_ms()) * 1000000; }
 
 std::optional<Register> RegisterMap::held(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const {

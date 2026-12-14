@@ -243,6 +243,24 @@ class RegisterStampAhead final : public std::runtime_error {
   std::chrono::milliseconds _ahead;
 };
 
+/// dagda-restamp refused a head: it is not an hlc space's, `--at` is ahead of the wall, or the
+/// registers ahead need more stamps than fit between `--at` and the wall. Says the counts.
+class DAGDA_EXPORT RegisterRestampRefused final : public std::runtime_error {
+ public:
+  /// Takes the reason as std::runtime_error does.
+  using std::runtime_error::runtime_error;
+};
+
+/// What RegisterMap::restamp made of a head (TODO/2026-12-13-future-stamp.md, item 3).
+struct DAGDA_EXPORT RegisterRestampOutcome {
+  State state;                  ///< The rewritten head, to commit on the old one as its only parent.
+  uint64_t kept = 0;            ///< Registers stamped at or below `--at`, left as they were.
+  uint64_t restamped = 0;       ///< Registers stamped above it, each given a new stamp.
+  uint64_t distinct = 0;        ///< The distinct stamps among them, each mapped to one new stamp.
+  uint64_t highest_before = 0;  ///< The head's highest stamp before.
+  uint64_t highest_after = 0;   ///< Its highest stamp after: the head's new lamport.
+};
+
 class StampWatch;
 
 /// What each key a commit wrote now holds, for the next conditional write. Filled on
@@ -368,6 +386,20 @@ class DAGDA_EXPORT RegisterMap {
   /// `view` has no merge parent, its clock raises that one author's entry and no other, and it
   /// has taken a stamp above any `parent` carried. None when any of this does not hold.
   std::optional<NodeId> sole_author(const SpaceView& parent, const SpaceView& view) const;
+
+  /// dagda-restamp's rewrite of an hlc space's head `state`, whose record hash is `hash`.
+  /// Every register stamped at or below `at_ms` keeps its stamp; the distinct stamps above it,
+  /// in ascending order, map to consecutive stamps from just above the highest kept stamp in
+  /// `at_ms`'s millisecond (logical 0 when none is kept there), so register order is kept. The
+  /// new head's lamport is the highest mapped stamp, or when nothing was ahead `at_ms` or the highest
+  /// kept stamp if above it; its clock
+  /// raises restamp_author()'s entry by one; it has no merge parent and records the restamp.
+  /// Throws RegisterRestampRefused for a Lamport space or genesis, an `at_ms` past `wall_ms`, or
+  /// a last mapped stamp past `wall_ms`'s millisecond, with the counts. Deterministic in its
+  /// inputs. Writes the new tree's nodes to `nodes`; reads the whole tree.
+  RegisterRestampOutcome restamp(const State& state, const Hash256& hash, uint64_t at_ms, uint64_t wall_ms, TreeNodeStore& nodes) const;
+  /// The fixed author of every restamp commit.
+  static NodeId restamp_author() noexcept;
 
   /// The expiry clock, in wall nanoseconds: what an owner computes time left against.
   int64_t now() const noexcept;
