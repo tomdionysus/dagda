@@ -1735,6 +1735,55 @@ TEST(DistributedStore, DurableWaitsForASilentLiveMemberToTheDeadline) {
   EXPECT_EQ(writer.store().status(evidence.ticket)->acknowledged(), 3u);
 }
 
+// A ticket's wait is bounded on the node's time, as every deadline the node keeps (the clock
+// audit, 2026-12-13): while a stepped clock stands still, neither form answers however much real
+// time passes, and each answers, still pending, once the clock passes its deadline.
+TEST(DistributedStore, ATicketsWaitEndsOnTheNodesClock) {
+  dannan::test::Gate held;
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = [&] {
+    auto out = options(3);
+    out.time = &time;
+    return out;
+  };
+  auto& writer = cluster.add("writer", stepped());
+  cluster.add("one", stepped());
+  auto& silent = cluster.add("silent", stepped());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::test::GateOpener opener(held);
+  silent.interpose(hold(message::put_object, held));
+
+  // A durable write the silent node never answers ends at its deadline, on the stepped clock,
+  // with its ticket still pending.
+  const auto data = pattern(32 * 1024, 47);
+  WriteOptions write;
+  write.ack_level = Durability::durable;
+  write.deadline = 400ms;
+  auto writing = std::async(std::launch::async, [&] { return writer.store().write(object_id(data), data, write); });
+  ASSERT_TRUE(held.wait_for_entries(1));
+  while (writing.wait_for(10ms) != std::future_status::ready) time.advance(100ms);
+  const auto written = writing.get();
+  ASSERT_FALSE(written.settled);
+
+  auto told = std::make_shared<std::promise<WriteEvidence>>();
+  auto async = told->get_future();
+  writer.store().wait(written.ticket, 100ms, writer.context().time().executor(), [told](WriteEvidence evidence) { told->set_value(std::move(evidence)); });
+  auto sync = std::async(std::launch::async, [&] { return writer.store().wait(written.ticket, 100ms); });
+  EXPECT_EQ(async.wait_for(400ms), std::future_status::timeout) << "the asynchronous wait ended on the real clock";
+  EXPECT_EQ(sync.wait_for(10ms), std::future_status::timeout) << "the blocking wait ended on the real clock";
+
+  time.advance(200ms);
+  ASSERT_EQ(async.wait_for(10s), std::future_status::ready);
+  EXPECT_FALSE(async.get().settled);
+  ASSERT_EQ(sync.wait_for(10s), std::future_status::ready);
+  const auto blocked = sync.get();
+  ASSERT_TRUE(blocked);
+  EXPECT_FALSE(blocked->settled);
+  held.open();
+}
+
 // 0.91.5: nothing can take the write. The id-returning forms throw
 // StorageUnavailable; the bool form says false; the evidence says lost.
 TEST(DistributedStore, NothingCanTakeTheWrite) {

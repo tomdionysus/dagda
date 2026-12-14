@@ -488,6 +488,34 @@ TEST(Context, RegistersOpenCommitReadAndConflictOnATwoNodeCluster) {
   EXPECT_FALSE(none.finished);
   EXPECT_FALSE(none.why.empty());
 }
+// The blocking forms wait for the asynchronous one's answer by the node's time, as its deadline is
+// (the clock audit, 2026-12-13): with the spaces' thread busy and a stepped clock standing still,
+// a blocking read with a short deadline is not given up when the real clock passes it and the
+// completion margin, and it answers once the thread is free.
+TEST(Context, ABlockingFormWaitsOnTheNodesClock) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  ClusterNodeOptions stepped;
+  stepped.time = &time;
+  auto& a = cluster.add("a", stepped);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+
+  std::promise<void> release;
+  auto released = release.get_future().share();
+  std::promise<void> holding;
+  ASSERT_TRUE(a.dagda_node().spaces()->submit([released, &holding] {
+    holding.set_value();
+    released.wait();
+  }));
+  holding.get_future().wait();
+  auto read = std::async(std::launch::async, [&] { return a.api().heads().read(heads::SpaceId{}, HeadRead::converged, std::chrono::milliseconds(10)); });
+  EXPECT_EQ(read.wait_for(std::chrono::seconds(6)), std::future_status::timeout) << "the blocking form gave up on the real clock";
+  release.set_value();
+  ASSERT_EQ(read.wait_for(std::chrono::seconds(10)), std::future_status::ready);
+  const auto answer = read.get();
+  EXPECT_FALSE(answer.finished);
+}
 
 // A hosted owner reads its own tree-shaped space through the contract (Ilmarinen, 2026-11-30, the
 // maintainer: 0.5.1): one key, and a page under a prefix, through the space's own node store, on
