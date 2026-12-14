@@ -213,6 +213,7 @@ TEST(HeadsCaughtUp, ASpaceNotOpenHereHasNoAnswer) {
 // ---- Behind, and back ---------------------------------------------------------
 
 TEST(HeadsCaughtUp, ANodeBehindItsPeerNamesItsHeadAndTheWatchPostsBothEdges) {
+  Notices notices;
   Cluster cluster;
   auto& a = cluster.add("a", founder());
   auto& b = cluster.add("b", joiner());
@@ -221,7 +222,6 @@ TEST(HeadsCaughtUp, ANodeBehindItsPeerNamesItsHeadAndTheWatchPostsBothEdges) {
   (void)space_on(a).converged();
   ASSERT_TRUE(catches_up(b, a));
 
-  Notices notices;
   const auto watch = b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
   ASSERT_TRUE(watch.watching) << watch.why;
   ASSERT_TRUE(notices.last_is(true));
@@ -253,6 +253,7 @@ TEST(HeadsCaughtUp, ANodeBehindItsPeerNamesItsHeadAndTheWatchPostsBothEdges) {
 
 // A notice can be dropped: the peer's generation advert moving still marks it stale.
 TEST(HeadsCaughtUp, ADroppedNoticeIsCaughtByThePeersGenerationAdvert) {
+  Notices notices;
   Cluster cluster;
   auto& a = cluster.add("a", founder());
   auto& b = cluster.add("b", joiner());
@@ -260,7 +261,6 @@ TEST(HeadsCaughtUp, ADroppedNoticeIsCaughtByThePeersGenerationAdvert) {
   ASSERT_TRUE(cluster.converged());
   (void)space_on(a).converged();
   ASSERT_TRUE(catches_up(b, a));
-  Notices notices;
   (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
   ASSERT_TRUE(notices.last_is(true));
 
@@ -270,11 +270,13 @@ TEST(HeadsCaughtUp, ADroppedNoticeIsCaughtByThePeersGenerationAdvert) {
 }
 
 // A case's sink outlives the nodes that post to it: a notice posted after its last check, the
-// watch still standing, lands in a sink the case still holds. Forced: the sink's scope closes as
-// a case's locals do, and b then catches up, so the true edge is posted to it. The witness is
-// posted the same edge after it, so once the witness has it the sink has been posted it too.
+// watch still standing, lands in a sink the case still holds. Forced: the inner scope closes as
+// a case's locals do, and b then catches up, so the true edge is posted to the sink. Every case
+// declares its sink before its cluster, as this one does. The witness is posted the same edge
+// after it, so once the witness has it the sink has been posted it too.
 TEST(HeadsCaughtUp, ANoticePostedAfterTheLastCheckLandsInALiveSink) {
   Notices witness;
+  Notices notices;
   Cluster cluster;
   auto& a = cluster.add("a", founder());
   auto& b = cluster.add("b", joiner());
@@ -283,7 +285,6 @@ TEST(HeadsCaughtUp, ANoticePostedAfterTheLastCheckLandsInALiveSink) {
   (void)space_on(a).converged();
   ASSERT_TRUE(catches_up(b, a));
   {
-    Notices notices;
     (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
     (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), witness.sink());
     ASSERT_TRUE(notices.last_is(true));
@@ -499,6 +500,7 @@ TEST(HeadsCaughtUp, AMajorityCommitIsOfferedToAPeerSetAsideForAStall) {
 }
 
 TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
+  Notices notices;
   Cluster cluster;
   auto& a = cluster.add("a", founder());
   auto& b = cluster.add("b", joiner());
@@ -516,7 +518,6 @@ TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
   ASSERT_EQ(answer.unheard.size(), 1u);
   EXPECT_EQ(answer.unheard.front(), b.id());
 
-  Notices notices;
   (void)c.api().heads().watch_caught_up(space_of(c), c.context().time().executor(), notices.sink());
   ASSERT_TRUE(notices.last_is(false));
   b.stop();
@@ -541,6 +542,7 @@ TEST(HeadsCaughtUp, NobodyAskingOrWatchingAsksNoPeer) {
 }
 
 TEST(HeadsCaughtUp, ABurstOfNoticesAsksAPeerAtMostTwice) {
+  Notices notices;
   Cluster cluster;
   auto& a = cluster.add("a", founder());
   auto options = joiner();
@@ -551,7 +553,6 @@ TEST(HeadsCaughtUp, ABurstOfNoticesAsksAPeerAtMostTwice) {
   ASSERT_TRUE(cluster.converged());
   (void)space_on(a).converged();
   ASSERT_TRUE(catches_up(b, a));
-  Notices notices;
   (void)b.api().heads().watch_caught_up(space_of(b), b.context().time().executor(), notices.sink());
   ASSERT_TRUE(notices.last_is(true));
   for (int i = 0; i < 20; ++i) write_key(a, "burst" + std::to_string(i));
