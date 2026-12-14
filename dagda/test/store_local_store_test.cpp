@@ -24,6 +24,7 @@
 #include "dagda/test/fixtures/store.h"
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
@@ -363,6 +364,32 @@ TEST(StoreLocalStore, AdmissionRespectsTheLimit) {
   EXPECT_FALSE(store->put(object_id(second), second));
   EXPECT_FALSE(store->has(object_id(second)));
   EXPECT_LE(store->used(), 256u * 1024);
+}
+
+// Open reads a whole pack that needs no cut without opening it for writing, so
+// the upgrade check's open over an overlay copies no pack up
+// (TODO/2026-12-11-upgrade-check.md). Read-only packs stand for the lower layer.
+TEST(StoreLocalStore, OpeningAStoreWhosePacksNeedNoCutOpensThemOnlyForReading) {
+  if (::geteuid() == 0) GTEST_SKIP() << "running as root, which writes a file whatever its permissions";
+  StoreBed bed;
+  const auto options = packed_options(32ULL * 1024 * 1024, 1024 * 1024);
+  const auto root = bed.dir.path() / "store";
+  const auto first = pattern(96 * 1024, 21);
+  const auto second = pattern(96 * 1024, 22);
+  {
+    auto store = bed.open(root, options);
+    ASSERT_TRUE(store->put(object_id(first), first));
+    ASSERT_TRUE(store->put(object_id(second), second));
+  }
+  const auto pack = only_pack(root);
+  const auto size = std::filesystem::file_size(pack);
+  std::filesystem::permissions(pack, std::filesystem::perms::owner_read);
+
+  auto reopened = bed.open(root, options);
+  EXPECT_EQ(reopened->get(object_id(first)), std::optional<Bytes>{first});
+  EXPECT_EQ(reopened->get(object_id(second)), std::optional<Bytes>{second});
+  EXPECT_EQ(std::filesystem::file_size(pack), size);
+  std::filesystem::permissions(pack, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
 }
 
 // Macha: test_pack_recovery_settles_each_kind_of_damage. Damage a power loss
