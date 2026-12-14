@@ -79,6 +79,12 @@ who still lacks the objects: `given_up`, the present nodes that had not taken ev
 `absent`, the nodes known but not present. Both are owed, and paid as above. `offer(ids)` without a
 deadline is bounded by the store's `control_call` and `metadata_call` together.
 
+A claim's deadline bounds the claim's work, not only its answer (contract version 9). When
+`Claims::retain` of CONTROL objects is given a deadline, the store makes this node's claim first,
+then asks the peers it needs side by side within what is left, and places no call once the deadline
+has passed. `ClaimEvidence::given_up` names the present nodes that had not taken the claim by then,
+and `owed` says the rest is owed under the same dot, paid as above.
+
 `Context::Control::copies` counts a CONTROL object as `Objects::copies` counts a DATA one, with
 `wanted` every node known, since an offer reaches each:
 

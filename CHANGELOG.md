@@ -59,6 +59,14 @@ Fixed:
   `control_call` and `metadata_call` together for all peers at once, and is **deprecated**: new code takes the
   deadline form, and existing callers move to it
   (`SimStore.AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn`).
+- **A CONTROL claim's deadline bounds its work, not only its answer (contract version 9).** `Context::Claims::retain`
+  answered the caller at its deadline while the store went on claiming, each peer in turn within its own call bounds, on
+  one of the store's workers. The deadline now reaches the store: the peers the claim needs are asked side by side, every
+  call within what is left, none once it has passed, and the worker is freed. `ClaimEvidence::given_up` names the present
+  nodes asked that had not taken the claim by then, and `owed` says the rest is owed under the same dot. In
+  `DistributedStore`, `retain_control(ids, dot, scope, writer, deadline)` returns a `ControlClaim` and `retain` takes the
+  deadline; the forms without one are bounded by `claim_bound()` and **deprecated**
+  (`SimStore.AControlClaimUnderAOneWayCutEndsItsWorkByItsDeadlineNamingThePeersGivenUpOn`).
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
   copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
