@@ -960,5 +960,66 @@ TEST(HeadsRegisterMap, ALamportSpaceIsNeverRefusedForItsStamps) {
   EXPECT_FALSE(bench.map.spec("test/registers").status) << "a Lamport space has no stamp status";
 }
 
+// ---- The restamp record (dagda-restamp, TODO/2026-12-13-future-stamp.md) ------------
+
+RegisterRestamp restamp_of(uint8_t seed, uint64_t at_ms) {
+  RegisterRestamp restamp;
+  restamp.rewrote.bytes.fill(seed);
+  restamp.at_ms = at_ms;
+  return restamp;
+}
+
+// A head carrying a restamp, as the tool leaves it.
+void mark_restamped(BenchNode& node, const RegisterRestamp& restamp) {
+  auto head = std::make_shared<RegisterHead>(RegisterMap::head_of(node.state));
+  head->restamp = restamp;
+  node.state = head;
+}
+
+// 29. A head the tool never touched encodes as it did before the record existed; one it rewrote
+// carries the record after it, and decodes back to it.
+TEST(HeadsRegisterMap, ARestampRecordTrailsTheHeadAndAnUnmarkedHeadIsUnchanged) {
+  Bench bench;
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
+  const auto plain = bench.map.codec()->encode_full(a.state);
+  EXPECT_FALSE(RegisterMap::head_of(bench.map.codec()->decode_full(plain)).restamp);
+  mark_restamped(a, restamp_of(7, 1'700'000'000'000));
+  const auto marked = bench.map.codec()->encode_full(a.state);
+  ASSERT_EQ(marked.size(), plain.size() + 40);
+  EXPECT_TRUE(std::equal(plain.begin(), plain.end(), marked.begin())) << "the record only trails the head";
+  EXPECT_EQ(RegisterMap::head_of(bench.map.codec()->decode_full(marked)).restamp, restamp_of(7, 1'700'000'000'000));
+  auto torn = marked;
+  torn.pop_back();
+  EXPECT_THROW((void)bench.map.codec()->decode_full(torn), std::exception) << "a torn record is refused, not read as none";
+}
+
+// 30. Every later commit keeps the record, and a peer replaying the commit's delta keeps it too
+// (Bench::commit checks the replay is the same head).
+TEST(HeadsRegisterMap, ACommitAfterARestampKeepsTheRecord) {
+  Bench bench;
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
+  mark_restamped(a, restamp_of(3, 42));
+  (void)bench.commit(a, {RegisterOp::put("k", text("w"))});
+  (void)bench.commit(a, {RegisterOp::remove("k")});
+  EXPECT_EQ(RegisterMap::head_of(a.state).restamp, restamp_of(3, 42));
+}
+
+// 31. A fold keeps the record whichever side carries it, so a peer still holding the rewritten
+// head can recognise any descendant of the restamp.
+TEST(HeadsRegisterMap, AFoldKeepsTheRestampRecordOfEitherSide) {
+  for (const bool on_a : {true, false}) {
+    Bench bench;
+    auto a = bench.node(1);
+    auto b = bench.node(2);
+    (void)bench.commit(a, {RegisterOp::put("k", text("from a"))});
+    (void)bench.commit(b, {RegisterOp::put("j", text("from b"))});
+    mark_restamped(on_a ? a : b, restamp_of(9, 5));
+    bench.fold(a, b);
+    EXPECT_EQ(RegisterMap::head_of(a.state).restamp, restamp_of(9, 5)) << (on_a ? "on a" : "on b");
+  }
+}
+
 }  // namespace
 }  // namespace dagda::heads

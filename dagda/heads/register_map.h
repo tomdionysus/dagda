@@ -129,6 +129,16 @@ struct DAGDA_EXPORT RegisterOptions {
   std::optional<dannan::status::ScopedLogger> logger;
 };
 
+/// What dagda-restamp records in the head it writes: the head it rewrote and the `--at` it was
+/// given. Kept by every later commit and merge, so a peer still holding the rewritten head
+/// refuses it rather than merging the stamps back ahead.
+struct DAGDA_EXPORT RegisterRestamp {
+  Hash256 rewrote{};   ///< The head the tool rewrote.
+  uint64_t at_ms = 0;  ///< Registers stamped at or below this millisecond kept their stamps.
+  /// Equal when every field is.
+  bool operator==(const RegisterRestamp&) const = default;
+};
+
 /// The head as the codec decodes it.
 struct DAGDA_EXPORT RegisterHead {
   /// Zero only on genesis, which records no form.
@@ -140,6 +150,9 @@ struct DAGDA_EXPORT RegisterHead {
   /// The highest stamp any register in the map has carried, of either kind: Lamport's next is
   /// one more, an HLC stamp is kept above it, and a peer's head is admitted by it.
   uint64_t lamport = 0;
+  /// Set by dagda-restamp and kept after it; none on every head the tool never touched, whose
+  /// bytes are then those of a head before it existed.
+  std::optional<RegisterRestamp> restamp;
   /// Equal when every field is.
   bool operator==(const RegisterHead&) const = default;
 };
