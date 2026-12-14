@@ -1,6 +1,6 @@
 # The durable acceptor store: design
 
-Status: agreed for 0.11.0 (the coordinator, 2026-12-07); Kvasir's answers folded in 2026-12-07 (below), the shape revised to them;
+Status: agreed for 0.9.0 (the coordinator, 2026-12-07, then named 0.11.0; there is no 0.11.0); Kvasir's answers folded in 2026-12-07 (below), the shape revised to them;
 tests first. Users: Kvasir, Ath, Lugh (P8.6). The maintainer's constraint
 of 2026-12-01 holds here too: very efficient, no busy waits.
 
