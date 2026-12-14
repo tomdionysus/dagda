@@ -215,6 +215,11 @@ arrive before the current view has moved, and such a read then answers the older
 
 @snippet registers.cpp watch
 
+`unwatch` fences delivery: once it returns nothing more is delivered for the token, and a
+notice already posted and not yet run is dropped. It waits for that watch's notice running on
+another thread, never for one it is called from, so a notice may unwatch itself. Never call
+`unwatch` while holding a lock the watch's notice takes.
+
 `changed(space, before, after, prefix, from, operations)` answers the keys under `prefix`
 whose registers differ between two heads this node holds, with both sides as held (a
 tombstone is a register here; a side with nothing is none). It reads only where the two

@@ -59,6 +59,11 @@ catches up.
 
 @snippet caught_up.cpp watch
 
+`unwatch_caught_up` fences delivery: once it returns nothing more is delivered for the token, and a
+notice already posted and not yet run is dropped. It waits for that watch's notice running on
+another thread, never for one it is called from, so a notice may unwatch itself. Never call
+`unwatch_caught_up` while holding a lock the watch's notice takes.
+
 ## Asking
 
 `Context::Heads::caught_up` answers once, by a deadline, in one of two ways.
