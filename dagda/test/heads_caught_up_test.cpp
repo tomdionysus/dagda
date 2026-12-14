@@ -694,11 +694,18 @@ struct CountingExecutor {
   friend bool operator==(const CountingExecutor& a, const CountingExecutor& b) noexcept { return a.inner == b.inner && a.posts == b.posts; }
 };
 
+// What a tracker's report says, as the public notice gives it.
+CaughtUp caught_up_of(const heads::CaughtUpReport& report) {
+  CaughtUp out;
+  out.caught_up = report.caught_up;
+  return out;
+}
+
 // A tracker of its own over `node`'s space, as the exchange builds one; this node alone asks no peer.
 heads::CaughtUpTracker::Services services_of(ClusterNode& node, std::function<void()> noticed = {}) {
   return heads::CaughtUpTracker::Services{.context = node.context(),
                                           .space = space_on(node),
-                                          .time = node.context().time(),
+                                          .time = node.context().time().source(),
                                           .ask = [](const dannan::membership::NodeRecord&, std::chrono::milliseconds, boost::asio::any_io_executor,
                                                     std::function<void(dannan::net::CallOutcome)>) -> std::shared_ptr<dannan::net::CallHandle> {
                                             throw std::runtime_error("this case has no peer to ask");
@@ -821,7 +828,7 @@ TEST(HeadsCaughtUp, ATrackerGoingIdleWhileItsSpaceNoticeRunsFinishes) {
     if (latching.exchange(false)) latch.enter_and_wait();
   }));
   const auto executor = a.context().time().executor();
-  const auto token = tracker.watch(executor, [&](heads::CaughtUpReport report) { first.sink()(CaughtUp{.caught_up = report.caught_up}); });
+  const auto token = tracker.watch(executor, [&](heads::CaughtUpReport report) { first.sink()(caught_up_of(report)); });
   ASSERT_EQ(space.watches(), base + 1);
   latching = true;
   write_key(a, "moved");
@@ -830,9 +837,8 @@ TEST(HeadsCaughtUp, ATrackerGoingIdleWhileItsSpaceNoticeRunsFinishes) {
   auto unwatched = std::async(std::launch::async, [&] { tracker.unwatch(token); });
   ASSERT_TRUE(wait_until([&] { return space.watches() == base; }, 10s));
   // Active again before the old notice is let go.
-  auto rewatched = std::async(std::launch::async, [&] {
-    return tracker.watch(executor, [&](heads::CaughtUpReport report) { second.sink()(CaughtUp{.caught_up = report.caught_up}); });
-  });
+  auto rewatched =
+      std::async(std::launch::async, [&] { return tracker.watch(executor, [&](heads::CaughtUpReport report) { second.sink()(caught_up_of(report)); }); });
   ASSERT_EQ(rewatched.wait_for(10s), std::future_status::ready) << "the tracker's lock was held while its space notice ran";
   EXPECT_EQ(space.watches(), base + 1);
   latch.open();
