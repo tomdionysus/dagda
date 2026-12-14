@@ -25,6 +25,8 @@
 #include <vector>
 
 #include "dagda/context.h"
+#include "dagda/heads/exchange.h"
+#include "dagda/heads/spaces.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/sim_nodes.h"
 
@@ -713,6 +715,13 @@ void a_node_behind_a_peer_it_lost_fetches_its_head(bool maintenance) {
   EXPECT_TRUE(last->finished) << last->why;
   EXPECT_TRUE(last->caught_up) << "after " << asks << " asks over 30 s, at generation " << last->at.generation << ", behind" << behind << ", unheard "
                                << last->unheard.size();
+  // One fetch path, never two: with maintenance on the convergence loop fetched, and no catch-up read ran.
+  const auto* exchange = stores.node(1).spaces()->exchange(space);
+  ASSERT_NE(exchange, nullptr);
+  if (maintenance)
+    EXPECT_EQ(exchange->catch_ups(), 0u) << "a catch-up read ran beside the convergence loop";
+  else
+    EXPECT_GE(exchange->catch_ups(), 1u) << "caught up without the catch-up read it is the only path to";
 }
 
 TEST(SimStore, ANodeBehindAPeerItLostFromItsRosterFetchesThePeersHeadAfterTheHeal) { a_node_behind_a_peer_it_lost_fetches_its_head(false); }

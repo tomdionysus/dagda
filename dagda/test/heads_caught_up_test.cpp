@@ -127,6 +127,18 @@ void hold_back(ClusterNode& node, bool deaf = false) {
       });
 }
 
+// Refuses, on `source`, every read that would hand `node` a head: `node` still hears that it is
+// behind, and cannot fetch what it learns (Exchange::note_behind), so it stays behind.
+void starve(ClusterNode& source, ClusterNode& node) {
+  source.interpose([id = node.id()](dannan::net::MessageType type, const dannan::membership::NodeRecord& peer,
+                                    const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    const auto& n = numbers();
+    if (peer.id == id && (type == n.get_history_entry || type == n.get_history_record || type == n.get_committed || type == n.get_current))
+      return dannan::net::Handled::failed(503, "starved", "starved by the test");
+    return std::nullopt;
+  });
+}
+
 // Refuses `node`'s answers to a peer asking for its heads: a holder that cannot be heard.
 void silence(ClusterNode& node) {
   node.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
@@ -259,8 +271,8 @@ TEST(HeadsCaughtUp, ADroppedNoticeIsCaughtByThePeersGenerationAdvert) {
 
 // ---- Fresh: read after write across nodes --------------------------------------
 
-// Ilmarinen's case: a commit the writer holds, its notices and the commit itself kept from x. A
-// fresh answer on x is false until x holds it, then true.
+// Ilmarinen's case: a commit the writer holds, its notices and the commit itself kept from x, pushed
+// or fetched. A fresh answer on x is false until x holds it, then true.
 TEST(HeadsCaughtUp, AFreshAnswerCoversWhatAPeerAcceptedBeforeTheCall) {
   Cluster cluster;
   auto& a = cluster.add("a", founder());
@@ -271,6 +283,7 @@ TEST(HeadsCaughtUp, AFreshAnswerCoversWhatAPeerAcceptedBeforeTheCall) {
   ASSERT_TRUE(catches_up(x, a));
 
   hold_back(x, true);
+  starve(a, x);
   write_key(a, "pushed");
   const auto before = ask(x, Freshness::fresh, 1s);
   EXPECT_TRUE(before.finished) << before.why;
@@ -279,6 +292,7 @@ TEST(HeadsCaughtUp, AFreshAnswerCoversWhatAPeerAcceptedBeforeTheCall) {
   EXPECT_EQ(before.behind.front().head.hash, space_on(a).replica().committed().hash);
 
   x.interpose({});
+  a.interpose({});
   ASSERT_TRUE(catches_up(x, a));
   const auto after = ask(x, Freshness::fresh);
   EXPECT_TRUE(after.caught_up);
@@ -323,6 +337,7 @@ TEST(HeadsCaughtUp, AFreshAnswerWaitsForThisNodeToCatchUp) {
   ASSERT_TRUE(catches_up(x, a));
 
   hold_back(x, true);
+  starve(a, x);
   write_key(a, "pushed");
   auto answer = std::make_shared<std::promise<CaughtUp>>();
   auto future = answer->get_future();
@@ -330,6 +345,7 @@ TEST(HeadsCaughtUp, AFreshAnswerWaitsForThisNodeToCatchUp) {
                             [answer](CaughtUp caught_up) { answer->set_value(std::move(caught_up)); });
   EXPECT_EQ(future.wait_for(300ms), std::future_status::timeout);
   x.interpose({});
+  a.interpose({});
   ASSERT_TRUE(catches_up(x, a));
   ASSERT_EQ(future.wait_for(10s), std::future_status::ready);
   EXPECT_TRUE(future.get().caught_up);
