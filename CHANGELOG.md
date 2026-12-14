@@ -50,6 +50,14 @@ Changed:
 
 Fixed:
 
+- **A CONTROL offer ends by its caller's deadline (contract version 9).** `Context::Control::offer` took no deadline and
+  asked each peer in turn, a presence probe (`control_call`) and then the graph (`metadata_call`), so under a one-way cut a
+  caller was held both bounds per unreachable peer, one peer after another: about 340 s each at the defaults (Ilmarinen's
+  finding). `offer(ids, deadline)` and its asynchronous form `offer(ids, deadline, executor, done)` ask every node present
+  at once and end by the deadline; `ControlOffer::given_up` names the present nodes that had not taken every object by
+  then and `absent` the nodes known but not present, all of them owed as before. `offer(ids)` stays, now bounded by
+  `control_call` and `metadata_call` together for all peers at once; move to the deadline form
+  (`SimStore.AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn`).
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
   copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in

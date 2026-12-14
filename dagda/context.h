@@ -990,7 +990,9 @@ class DAGDA_EXPORT Context {
     /// every one is held here. The result says what the offer came to. From contract
     /// version 8, an offer that reaches fewer than every node known owes the rest,
     /// durably, and pays it as they return; so does Claims::retain(control) that
-    /// claims on fewer nodes than its scope seeks, under the same dot.
+    /// claims on fewer nodes than its scope seeks, under the same dot. Bounded by the
+    /// store's control_call and metadata_call together, every node asked at once; the
+    /// forms with a deadline below are the ones to use.
     store::ControlOffer offer(const std::vector<ObjectId>& ids);
     /// An offer's completion.
     using OfferDone = std::function<void(store::ControlOffer)>;

@@ -135,6 +135,8 @@ std::shared_ptr<ObjectBuffer> read_local(const StoragePool& data, const std::sha
 
 // Calls `requests` concurrently, at most `window` at once, each within
 // `deadline` and under `watch`; the outcomes in order. Waits on the peers.
+// With `remaining`, each call is placed within what it says is left of the
+// caller's deadline, and none is placed once nothing is.
 struct Request {
   NodeRecord peer;
   dannan::net::MessageType type{};
@@ -145,25 +147,34 @@ struct Request {
 constexpr const char* store_stopping = "the store is stopping; the call to the peer was cancelled";
 
 std::vector<CallOutcome> call_all(dannan::Routes& routes, const boost::asio::any_io_executor& executor, std::vector<Request> requests, size_t window,
-                                  std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {}, contract::InFlightCalls* calls = nullptr) {
+                                  std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {}, contract::InFlightCalls* calls = nullptr,
+                                  const std::function<std::chrono::milliseconds()>& remaining = {}) {
   std::vector<CallOutcome> out(requests.size());
   std::vector<std::shared_ptr<contract::CallWait>> in_flight;
   std::vector<std::shared_ptr<dannan::net::CallHandle>> handles;
+  std::vector<std::chrono::milliseconds> bounds;
   size_t first = 0;
   const auto drain = [&](size_t until) {
-    for (; first < until; ++first) out[first] = await_outcome(in_flight[first], handles[first], deadline, calls);
+    for (; first < until; ++first) out[first] = await_outcome(in_flight[first], handles[first], bounds[first], calls);
   };
   for (size_t i = 0; i < requests.size(); ++i) {
     if (i >= first + std::max<size_t>(1, window)) drain(i + 1 - std::max<size_t>(1, window));
     auto wait = std::make_shared<contract::CallWait>();
     in_flight.push_back(wait);
+    const auto bound = remaining ? std::min(deadline, remaining()) : deadline;
+    bounds.push_back(std::max(bound, std::chrono::milliseconds(0)));
     if (calls && calls->stopped()) {
       wait->give(CallOutcome{std::nullopt, store_stopping, {}});
       handles.push_back(nullptr);
       continue;
     }
+    if (bound.count() <= 0) {
+      wait->give(CallOutcome{std::nullopt, "the caller's deadline passed before the call was placed", {}});
+      handles.push_back(nullptr);
+      continue;
+    }
     handles.push_back(routes.call(
-        requests[i].peer, requests[i].type, std::move(requests[i].payload), requests[i].frame, deadline, executor,
+        requests[i].peer, requests[i].type, std::move(requests[i].payload), requests[i].frame, bound, executor,
         [wait](CallOutcome outcome) { wait->give(std::move(outcome)); }, watch));
     if (calls) calls->add(handles.back(), wait);
   }
@@ -3365,27 +3376,128 @@ void DistributedStore::offer_control(std::vector<ObjectId> ids, std::chrono::mil
   if (!queued) boost::asio::post(executor, [shared]() mutable { (*shared)(ControlOffer{}); });
 }
 
-ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds /*deadline*/) {
+ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds deadline) {
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
   ControlOffer out;
   // What this node does not hold is not offered.
   if (std::any_of(ids.begin(), ids.end(), [&](const ObjectId& id) { return !_control.has(id); })) return out;
-  for (const auto& target : _context.nodes().active()) {
-    if (target.id == _self) {
+  // Every call is placed within what is left of the caller's deadline (Ilmarinen's finding,
+  // 2026-12-14: asked in turn, a one-way cut held the caller both call bounds per peer).
+  const auto ends = _time.now() + deadline;
+  const std::function<std::chrono::milliseconds()> remaining = [&] {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+  };
+  const auto roster = _context.nodes().roster();
+  std::vector<NodeRecord> peers;
+  std::set<NodeId> present;
+  for (const auto& node : _context.nodes().active()) {
+    if (!present.insert(node.id).second) continue;
+    if (node.id == _self)
       ++out.held_by;
-      continue;
-    }
-    try {
-      if (ids.empty() || offer_control_on(target, ids, FrameType::speculative, out)) ++out.held_by;
-    } catch (const std::exception& error) {
-      _logger.debug("CONTROL offer peer=" + target.host + " error=" + error.what());
-    }
+    else
+      peers.push_back(node);
   }
+  for (const auto& member : roster)
+    if (!present.contains(member.id)) out.absent.push_back(member.id);
+  std::sort(out.absent.begin(), out.absent.end());
+  if (ids.empty()) {
+    out.held_by += peers.size();
+    return out;
+  }
+
+  std::vector<bool> failed(peers.size(), false);
+  try {
+    // Every peer asked at once what it lacks, so the cost scales with what changed, not with
+    // the graph. A peer that cannot answer is sent everything, while time is left.
+    std::vector<std::vector<ObjectId>> missing(peers.size());
+    {
+      constexpr size_t probe_batch = 4096;
+      std::vector<Request> requests;
+      std::vector<std::pair<size_t, size_t>> asked;
+      for (size_t p = 0; p < peers.size(); ++p)
+        for (size_t offset = 0; offset < ids.size(); offset += probe_batch) {
+          const auto end = std::min(ids.size(), offset + probe_batch);
+          requests.push_back(
+              {peers[p], message::have_control_objects, message::encode_ids(std::span<const ObjectId>(ids.data() + offset, end - offset)), FrameType::control});
+          asked.emplace_back(p, offset);
+        }
+      const auto outcomes =
+          call_all(_context.routes(), _executor, std::move(requests), std::max<size_t>(1, asked.size()), _options.control_call, {}, &_calls, remaining);
+      std::vector<bool> probed(peers.size(), true);
+      for (size_t i = 0; i < outcomes.size(); ++i) {
+        const auto [p, offset] = asked[i];
+        if (!probed[p]) continue;
+        const auto size = std::min(ids.size(), offset + probe_batch) - offset;
+        try {
+          if (!outcomes[i].reply || outcomes[i].reply->type != message::have_control_objects_reply) throw std::runtime_error(outcome_text(outcomes[i]));
+          const auto held = message::decode_presence(outcomes[i].reply->payload, size);
+          for (size_t k = 0; k < size; ++k)
+            if (!held[k]) missing[p].push_back(ids[offset + k]);
+        } catch (const std::exception& error) {
+          _logger.debug("CONTROL presence probe peer=" + peers[p].host + " error=" + error.what() + "; sending the whole graph");
+          probed[p] = false;
+        }
+      }
+      for (size_t p = 0; p < peers.size(); ++p) {
+        if (!probed[p]) missing[p] = ids;
+        if (missing[p].size() != ids.size())
+          _logger.debug("CONTROL graph peer=" + peers[p].host + " referenced=" + std::to_string(ids.size()) + " missing=" + std::to_string(missing[p].size()));
+      }
+    }
+
+    // Puts to each peer are pipelined within a quarter of what one connection holds, since the
+    // graph shares the lane with health and commits; the peers' puts interleaved, side by side.
+    const size_t window = std::max<size_t>(1, std::min(dannan::net::max_pending_replies, dannan::net::max_outbound_messages) / 4);
+    std::vector<Request> requests;
+    std::vector<size_t> owner;
+    std::vector<size_t> sizes;
+    size_t longest = 0;
+    for (const auto& lacking : missing) longest = std::max(longest, lacking.size());
+    for (size_t k = 0; k < longest; ++k)
+      for (size_t p = 0; p < peers.size(); ++p) {
+        if (k >= missing[p].size() || failed[p]) continue;
+        // Bytes are read only for what is sent.
+        const auto bytes = _control.get(missing[p][k]);
+        if (!bytes) {
+          failed[p] = true;
+          continue;
+        }
+        sizes.push_back(bytes->size());
+        owner.push_back(p);
+        requests.push_back({peers[p], message::put_control_object, message::encode_object(missing[p][k], *bytes), FrameType::speculative});
+      }
+    const auto put_started = _time.now();
+    const auto outcomes =
+        call_all(_context.routes(), _executor, std::move(requests), window * std::max<size_t>(1, peers.size()), _options.metadata_call, {}, &_calls, remaining);
+    uint64_t bytes_sent = 0;
+    for (size_t i = 0; i < outcomes.size(); ++i) {
+      if (outcomes[i].reply && outcomes[i].reply->type == dannan::net::message::ok) {
+        bytes_sent += sizes[i];
+        ++out.objects_sent;
+      } else {
+        _logger.debug("CONTROL object store peer=" + peers[owner[i]].host + " error=" + outcome_text(outcomes[i]));
+        failed[owner[i]] = true;
+      }
+    }
+    out.bytes_sent += bytes_sent;
+    // One sample for the offer: its sends shared the link (Macha's ds:2197-2200).
+    if (bytes_sent) note_network(bytes_sent, _time.now() - put_started);
+  } catch (const std::exception& error) {
+    _logger.debug(std::string("CONTROL offer error=") + error.what());
+    std::fill(failed.begin(), failed.end(), true);
+  }
+  for (size_t p = 0; p < peers.size(); ++p) {
+    if (failed[p])
+      out.given_up.push_back(peers[p].id);
+    else
+      ++out.held_by;
+  }
+  std::sort(out.given_up.begin(), out.given_up.end());
   // Short of every node known (away, cut off, or failing its puts): the rest is owed, and paid
   // as they return (contract 8).
-  if (!ids.empty() && out.held_by < _context.nodes().roster().size()) {
+  if (out.held_by < roster.size()) {
     std::vector<ledger::ControlDebt> debts;
     for (const auto& id : ids) {
       ledger::ControlDebt debt;
