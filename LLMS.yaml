@@ -16,7 +16,7 @@ $schema: https://tomdionysus.github.io/LLMS.yaml/schema/v1.yaml
 
 project:
   name: Dagda
-  version: 0.8.5
+  version: 0.8.6
   description: >-
     A distributed object store for a cluster of trusted machines, as a C++20
     library. It keeps objects, claims, shared state and leases across a set of
@@ -30,7 +30,7 @@ project:
   license: GPL-3.0-only
   repository: https://github.com/tomdionysus/dagda
   manifest: https://raw.githubusercontent.com/tomdionysus/dagda/HEAD/LLMS.yaml
-  checked_against: "0.8.5"
+  checked_against: "0.8.6"
   intent:
     goals:
       - A write is acknowledged only once the durability the caller asked for holds, with the nodes that hold it named.
