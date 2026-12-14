@@ -65,6 +65,9 @@
 namespace dagda {
 
 class Context;
+namespace detail {
+class NodeAlive;
+}  // namespace detail
 
 /// The node's DATA admission (Macha's data_inflight_bytes and its foreground
 /// reserve, its background concurrency and no-progress window) and its device
@@ -480,7 +483,10 @@ class DAGDA_EXPORT Node {
   /// Whether the store is open: from the end of the open until stop().
   bool running() const noexcept { return _server != nullptr; }
 
-  /// The API a hosted system holds. Valid while running().
+  /// The API a hosted system holds, made with the node and valid for as long as it lives.
+  /// Before the store opens and from the start of stop(), every call that reaches the
+  /// store is refused through its own outcome, "the node is stopping", and never crashes;
+  /// a call already inside the store when stop() begins finishes first.
   Context& context() noexcept { return *_api; }
   /// The Dannan node's context the node was made on.
   dannan::Context& dannan() noexcept { return _context; }
@@ -792,6 +798,16 @@ class DAGDA_EXPORT Node {
   std::mutex _open_mutex;
   std::atomic<std::thread::id> _opener{};
   std::atomic<bool> _stop_requested{false};
+  // Whether the Context may reach the parts: true from the end of a successful open until
+  // stop(). A Context call holds the shared side while it touches the parts (an asynchronous
+  // one while it submits, a blocking one that is not built on its asynchronous form for its
+  // whole wait); open() and stop() take the exclusive side only to set the flag. Lock order:
+  // first of all, before _open_mutex, _reload_mutex, _maintenance_mutex and every part's
+  // lock; stop() takes it holding none. Never taken twice on one thread: a hosted system's
+  // code run under a node lock or inside a Context call must not call the Context.
+  friend class detail::NodeAlive;
+  mutable dannan::contract::IoSharedMutex _alive_mutex;
+  bool _alive DANNAN_GUARDED_BY(_alive_mutex) = false;
   const std::shared_ptr<const domain::StorageKey> _key;
   NodeOptions _options;
   const dannan::status::ScopedLogger _logger;
@@ -842,6 +858,7 @@ class DAGDA_EXPORT Node {
   // The register spaces opened through the API, each with its map: what a register call
   // reads its space through and what the collector asks of them. Outlives _api.
   heads::RegisterSpaces _register_spaces;
+  // Made in the constructor and never reset: a host's reference stays good across stop().
   std::unique_ptr<Context> _api;
 
   // The status timer's hold on the node: cleared, under its lock, at stop.
