@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-13 21:20Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-14 07:45Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 
@@ -15,9 +15,7 @@ Dagda; nothing outside the 0.8.1-to-0.11.0 line starts (2026-12-07).
 (b) **The clock audit's real-clock waits: DONE** (2f3a2744 mend, eafd589e tests; COMPLETED). Remaining breaches, minor: local_store.cpp:1991 (documented), heads/exchange.cpp:1665 (tests only), the log-only steady_clock timings in distributed_store.cpp and control_objects.cpp; pull_within's bound stays real on purpose.
 (c) Part 1: items 1 and 2 are done (the restore guard landed in the squash, COMPLETED 2026-12-13; the future-stamp refusal 23c09674). Next is item 3, `dagda-restamp`, design `TODO/2026-12-13-future-stamp.md` (accepted, tests 1 to 12); then upgrade check B; head repair's pass bounded; the rest as listed below. The restamp map (where it touches the code) is in build/restamp-map.md.
 Standing order: work continuously; queue with `claim-board wait` in the background; never compile on the Mac; jupiter trees /root/dagda-w015 (develop, src/ by scp) and /root/dagda-heal085 (the candidate on Dannan 0.14.2; sim_store_test.orig.cpp is its own test file, restore it after copying develop's in).
-- Found (clock audit, 2026-12-13, wt-wrap2; for part 1's "the clock behind a port", report before fixing): node time and the real clock mixed in three places, each wrong only when a node's injected time differs from the real clock (tests; never production today):
-  2. **Mended (04:45Z):** the network estimate is learned on the node's clock (writes, reads, offers, control fetches, the repair window), as it is spent; DistributedStore.TheNetworkEstimateIsLearnedOnTheNodesClock red without (7.3 and 8.9 MB/s learned on a frozen clock), green with, 114 passed (jupiter, once). The waits below remain.
-  Waits bounding node-time work on the real clock: context.cpp:41 (`await`), distributed_store.cpp:1651/1697/1740 (ticket waits, steady_timer), control_objects.cpp:89/138 (`pull_within`, a stated backstop), distributed_store.cpp:3803 (`repair_drain`); mend with node-time slices. Behaviour on the real clock (breaches): replica_selector.cpp:101 (fed by :2903), storage_server.cpp:134, local_store.cpp:1991 (documented), heads/space.cpp:577 (and :546), heads/exchange.cpp:1665 (tests only). About 46 log-only reads are fine.
+- The clock audit (2026-12-13) is closed: the estimate (04:45Z), the waits and the timings (2f3a2744); record in COMPLETED.md, 2026-12-14; the minor remainder is (b) above.
 - **Asks from the coordinator (2026-12-14 ~00:00Z; 2b accepted; Ilmarinen has the go for the fresh caught_up retry and per-notice log, its rehearsal decides the heal; 0.8.6 comes with that evidence; the maintainer ruled Ilmarinen keeps one-node push acknowledgement and documents it):**
   1. Manannan: ClusterNodeOptions has no agreement genesis, so a test cluster's Agreement refuses every change. Add the option (develop now; 0.9.0).
   2. **Answered (~03:55Z, to Manannan):** no cluster-wide condition in 0.9.0, recommended never: it needs a ballot, i.e. Dannan's Agreement copied into Dagda (rule 3). Keys needing compare-and-set go in Dannan's Agreement (a CASPaxos change refusing unless the value read is current); RegisterOptions::majority is durability only; register commits carry no lease epoch (EpochFence is a receiver-side check).
