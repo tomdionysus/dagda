@@ -638,6 +638,78 @@ TEST(SimStore, ANodeThatOpensASpaceJustAfterAHealIsCaughtUpWithUnderAWitnessesRe
   EXPECT_TRUE(reads(world, stores, 1, space, "acme", bytes("acme"))) << seen;
 }
 
+// As above, and the cut-off node reads the space, which it has never opened, during the cut, as
+// Aonbharr's ATenantIsNotAddedWhileItsNodeIsCutOff does (:496 at 5fccb34) before its witness and
+// intake open it after the heal. On 0.8.5 and the candidate 0.8.6 that case never sees node 1
+// caught up again (the pair, 2026-12-14).
+TEST(SimStore, ANodeThatReadsASpaceItHasNotOpenedWhileCutOffIsCaughtUpWithAfterTheHeal) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.leases.absence = std::chrono::seconds(60);
+    node.leases.rank_step = std::chrono::seconds(10);
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const std::string name = "aonbharr.tenants";
+  const auto space = open_registers(world, stores, 1, name);
+
+  std::string seen;
+  nodes.network().partition({{0}, {1}});
+  // Aonbharr's case reads the space on the cut-off node, which has never opened it (names_tenant_intake_test.cpp:496
+  // at 5fccb34): a converged read and a get, each of 10 s, during the cut.
+  {
+    const auto head =
+        call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(0).heads().read(space, HeadRead::converged, deadline, executor, done); });
+    seen += std::string("\ncut read on node 0: ") + (head ? (head->finished ? (head->view ? "a view" : "no view") : "failed: " + head->why) : "never");
+    const auto got = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "acme", deadline, executor, done); });
+    seen += got ? (got->finished ? (got->value ? ", a value" : ", no value") : ", get failed: " + got->why) : ", get never";
+  }
+  const auto split_at = world.now_ms();
+  while (world.now_ms() - split_at < 5000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  constexpr std::chrono::milliseconds step{2500};
+  const auto witness = [&](size_t i, const char* when) {
+    const auto with =
+        call<CaughtUp>(world, [&](auto executor, auto done) { stores.api(i).heads().caught_up(space, heads::Freshness::fresh, step, executor, done); });
+    seen += std::string("\n") + when + " node " + std::to_string(i) + ": caught_up " + (with ? (with->caught_up ? "true" : "false: " + with->why) : "never");
+    if (!with || !with->caught_up) return;
+    const auto head =
+        call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(i).heads().read(space, HeadRead::converged, step, executor, done); });
+    seen += head ? (head->finished ? (head->view ? ", a view" : ", no view") : ", read failed: " + head->why) : ", read never";
+    if (!head || !head->view) return;
+    const auto got = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(i).registers().get(space, "acme", step, executor, done); });
+    seen += got ? (got->finished ? ", get" : ", get failed: " + got->why) : ", get never";
+  };
+
+  ASSERT_EQ(open_registers(world, stores, 0, name), space);
+  const auto taken =
+      call<lease::Acquisition>(world, [&](auto executor, auto done) { stores.api(0).leases().acquire(name, "change", deadline, executor, done); });
+  ASSERT_TRUE(taken);
+  ASSERT_EQ(taken->outcome, lease::Acquisition::Outcome::taken) << taken->why;
+  witness(0, "before");
+  witness(1, "before");
+  const auto written = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("acme", bytes("acme"), {}, {}, heads::RegisterExpect::absent())}, deadline, executor, done);
+  });
+  ASSERT_TRUE(written && written->mutation.finished) << (written ? written->mutation.why : "never answered");
+  witness(0, "after");
+  witness(1, "after");
+
+  const auto answer =
+      call<CaughtUp>(world, [&](auto executor, auto done) { stores.api(1).heads().caught_up(space, heads::Freshness::fresh, deadline, executor, done); });
+  ASSERT_TRUE(answer) << "never answered" << seen;
+  EXPECT_TRUE(answer->finished) << answer->why << seen;
+  EXPECT_TRUE(answer->caught_up) << "at generation " << answer->at.generation << seen;
+  EXPECT_TRUE(reads(world, stores, 1, space, "acme", bytes("acme"))) << seen;
+}
+
 // A node that commits while its history pushes to one peer fail, then restarts and opens the
 // space before its connections are back, still gets its first caught-up notice, and a converged
 // read it makes then posts by its deadline. Ilmarinen's rehearsal on 0.8.5: after such a restart
