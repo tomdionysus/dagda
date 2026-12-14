@@ -314,7 +314,7 @@ heads::Record peer_commit(ClusterNode& node, const heads::SpaceId& space, const 
 // A head that comes to stand beside this node's own, at the same generation, names objects the
 // inventory taken before it does not: the stamp moves, so that inventory is used for nothing more,
 // and the next one names what both heads do. A later head of the same generation and either hash
-// order must do it, so it is tried until one of each has stood.
+// order must do it, so one of each comes.
 TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
   Cluster cluster;
   auto& a = cluster.add("a");
@@ -329,21 +329,25 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
   ASSERT_TRUE(parent);
   const auto held = opened->replica().accepted_heads();
   ASSERT_EQ(held.size(), 1u);
-  (void)commit_refs(a, space, "mine", {mine});
-  const auto own = opened->replica().accepted_heads();
-  ASSERT_EQ(own.size(), 1u);
 
-  std::vector<store::ObjectId> expected{mine};
-  bool before = false;
-  bool after = false;
-  for (uint64_t n = 61; n < 93 && !(before && after); ++n) {
-    const auto theirs = orphan(a, n);
-    const auto record = peer_commit(a, space, *parent, held.front(), "theirs", {theirs});
-    ASSERT_EQ(record.generation, own.front().generation);
-    auto& seen = record.hash < own.front().hash ? before : after;
-    if (seen) continue;
-    seen = true;
+  // Three heads on one parent, each naming its own object. The middle one by hash stands first,
+  // and the other two come beside it, one ordered before it and one after, whatever the hashes
+  // drawn: hashes are random, so a fixed head and peers tried until one fell on each side
+  // missed a side in about one run in sixteen.
+  std::vector<std::pair<heads::Record, store::ObjectId>> drawn;
+  const std::vector<store::ObjectId> names{mine, orphan(a, 61), orphan(a, 62)};
+  for (size_t i = 0; i < names.size(); ++i) drawn.emplace_back(peer_commit(a, space, *parent, held.front(), "key" + std::to_string(i), {names[i]}), names[i]);
+  std::sort(drawn.begin(), drawn.end(), [](const auto& x, const auto& y) { return x.first.hash < y.first.hash; });
+  ASSERT_LT(drawn[0].first.hash, drawn[1].first.hash);
+  ASSERT_LT(drawn[1].first.hash, drawn[2].first.hash);
+  const auto& own = drawn[1].first;
+  ASSERT_TRUE(opened->replica().store_commit(own));
+  ASSERT_TRUE(opened->accept(heads::Acceptance{own.generation, own.hash, 1, {a.id()}}));
+  ASSERT_EQ(opened->replica().accepted_heads().size(), 1u);
 
+  std::vector<store::ObjectId> expected{drawn[1].second};
+  for (const auto& [record, theirs] : {drawn[0], drawn[2]}) {
+    ASSERT_EQ(record.generation, own.generation);
     const auto inventory = provider.inventory({});
     ASSERT_TRUE(inventory.complete);
     ASSERT_EQ(provider.known_generation(), inventory.generation);
@@ -359,7 +363,6 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
     EXPECT_EQ(sorted_ids(next.data), sorted_ids(expected));
     EXPECT_EQ(provider.known_generation(), next.generation);
   }
-  EXPECT_TRUE(before && after);
   a.stop();
 }
 
