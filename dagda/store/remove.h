@@ -8,6 +8,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -94,6 +95,16 @@ struct ReplicaRemoval {
   std::vector<RemovedObject> objects;  ///< One entry per object, when not refused.
 };
 
+/// Whether a published inventory still describes the owner's state: one behind it is never used
+/// destructively (contract/reachability.h). Thread-safe; waits on nothing.
+class InventoryCurrency {
+ public:
+  virtual ~InventoryCurrency() = default;
+  /// Nothing when `inventory` describes the owner's state as it is now; otherwise why it may not
+  /// be used to delete.
+  virtual std::optional<std::string> behind(const contract::InventoryHorizon& inventory) const = 0;
+};
+
 /// What a replica works on: this node's DATA pool, its claims, the ledger whose published inventory
 /// says what the owner's state refers to (none, or none published: every copy is kept), and the
 /// cache, whose copy goes with the pool's.
@@ -102,6 +113,8 @@ struct RemoveReplica {
   contract::ClaimStore& claims;                    ///< Its claims.
   const contract::ObjectLedger* ledger = nullptr;  ///< Its published inventory; none keeps every copy.
   PersistentBlockCache* cache = nullptr;           ///< The cache whose copy goes with the pool's; none for no cache.
+  /// Whether the published inventory is current; none takes it as current.
+  const InventoryCurrency* currency = nullptr;
 };
 
 /// What remove_here() waits on: the state device (the claims' journal) and the DATA device.
@@ -109,8 +122,11 @@ inline constexpr dannan::sched::Waits remove_here_waits = dannan::sched::Waits::
 /// The replica's half, after its scope check: under each object's claim guard
 /// (StoragePool::claim_locks), releases the DATA claims `observed` dominates, then removes the local
 /// copy of each object no claim remains on and a complete published inventory does not refer to;
-/// one entry per distinct id, in id order. Idempotent. Waits as remove_here_waits says; the caller
-/// holds the device's admission. Thread-safe.
-std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed);
+/// one entry per distinct id, in id order. An inventory `currency` says is behind the owner's state
+/// keeps every copy, asked once before deciding and again, with the deletions marked, before any
+/// goes; `why`, when given, says so. Idempotent. Waits as remove_here_waits says; the caller holds
+/// the device's admission. Thread-safe.
+std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed,
+                                       std::string* why = nullptr);
 
 }  // namespace dagda::store

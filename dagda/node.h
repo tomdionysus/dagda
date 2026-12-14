@@ -800,6 +800,23 @@ class Node {
   std::unique_ptr<ledger::ReferenceCounts> _references;
   // Before the store, which drains it: it outlives the store.
   std::unique_ptr<ledger::OwedCopies> _owed;
+  // Whether the inventory an instant delete reads is still the owner's state (store/remove.h).
+  // With an owner registered it asks the union, which only a pass's lock may: a pass running
+  // refuses the delete rather than wait on it. With none, the register spaces are asked
+  // directly, which waits on no pass. Outlives the store and the server, which ask it.
+  class Currency final : public store::InventoryCurrency {
+   public:
+    explicit Currency(Node& node) : _node(node) {}
+    std::optional<std::string> behind(const contract::InventoryHorizon& inventory) const override;
+
+   private:
+    Node& _node;
+  };
+  Currency _currency{*this};
+  // While the spaces the currency reads are open: from the maintenance's open until the stop
+  // begins to close them. Taken with no other lock held; the spaces' locks nest inside it.
+  mutable dannan::contract::Mutex _currency_mutex;
+  bool _currency_open DANNAN_GUARDED_BY(_currency_mutex) = false;
   std::unique_ptr<store::DistributedStore> _store;
   std::unique_ptr<heads::Spaces> _spaces;
   std::unique_ptr<store::AvailabilityService> _availability;

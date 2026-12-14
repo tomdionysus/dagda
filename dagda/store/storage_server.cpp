@@ -55,6 +55,7 @@ StorageServer::StorageServer(dannan::Context& context, Stores stores, StorageSer
       _claims(stores.claims),
       _cache(stores.cache),
       _ledger(stores.ledger),
+      _currency(stores.currency),
       _offers(stores.offers),
       _options(options),
       _admission(admission),
@@ -462,7 +463,7 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       // The claims' journal and the unlinks: DATA device work.
       const auto admitted = admit_data(frame, extent, true);
       if (!admitted) return gave_up();
-      answer.objects = remove_here({_data, _claims, _ledger, _cache}, std::move(remove.ids), remove.observed);
+      answer.objects = remove_here({_data, _claims, _ledger, _cache, _currency}, std::move(remove.ids), remove.observed, &answer.why);
       advertise();
       return reply(message::remove_objects_reply, message::encode_removal(answer));
     }

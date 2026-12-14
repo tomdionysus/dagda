@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <string>
 #include <vector>
 
 #include "dagda/contract/reachability.h"
@@ -126,5 +127,12 @@ class RegisterReachability final : public contract::ReachabilityProvider {
   std::vector<Release> _releases;
   std::optional<uint64_t> _last_stamp;
 };
+
+/// Why an inventory of the register spaces `registers` names, stamped `generation` by a
+/// RegisterReachability over the same `spaces`, no longer describes them: an exchange knows of a
+/// newer generation than its space holds, or the stamp has moved since. Nothing while it still
+/// does. Unlike the provider it is thread-safe, for a delete that must not wait on a pass; it
+/// waits on the spaces' locks alone.
+std::optional<std::string> registers_behind(const RegisterSpaces& registers, const Spaces* spaces, uint64_t generation);
 
 }  // namespace dagda::heads
