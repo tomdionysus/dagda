@@ -3,6 +3,15 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## H9, the loose object's stamp, clock audit item 1 (2026-12-13/14)
+
+- 13627cb9: `Mutation::delta()` documents that an empty supplied delta commits the whole record; HeadsCommit.AnEmptySuppliedDeltaCommitsTheWholeRecord
+  (Ath's H9; Ath relies on it from its M.22, pins at 0.9.0). HeadsCommit/HeadsSpace 41 passed once (jupiter).
+- e7302032: a fresh loose object is stamped from the node's wall (local_store.cpp:846). StoreLocalStore.AFreshLooseObjectIsYoungOnAWallAheadOfTheRealClock
+  red without it (the object collected at once), green with it; StoreLocalStore 24 passed once.
+- a100c3ab: the availability survey's cost on the node's time, as it is paced. StoreRepair.ASurveysCostAndItsPaceAreOneClock red without it
+  (b asked again at once), green with it; with AFailedDiff, NodeSeams, LedgerAvailability: 27 passed, 2 skipped (as before), 0 failed.
+
 ## Step 2b: Dannan 0.15.0 and the root's ports (2026-12-13)
 
 - On develop as merge 021e87b3 (feature/wrap2): 60056d69 (the wall clock, durable files and store files come from the
