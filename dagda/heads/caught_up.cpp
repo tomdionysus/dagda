@@ -49,6 +49,7 @@ uint64_t CaughtUpTracker::asks() const {
 // ---- Asking -----------------------------------------------------------------
 
 void CaughtUpTracker::query(Freshness freshness, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Answer done) {
+  Withdrawal withdrawal{*this};
   Lock lock(_mutex);
   if (_stopped) {
     CaughtUpReport out;
@@ -98,25 +99,36 @@ uint64_t CaughtUpTracker::watch(boost::asio::any_io_executor executor, Answer no
   if (_stopped) return token;
   activate_locked();
   members_locked();
+  auto gate = std::make_shared<WatchGate>();
   // A watcher joining a settled table is told where it stands; the rest are told only of a change.
   if (settled_locked()) {
     auto report = table_report_locked();
     _told = report.caught_up;
-    post_locked(executor, notice, std::move(report));
+    post_locked(executor, notice, std::move(report), gate);
   }
-  _watchers.emplace(token, Watcher{std::move(executor), std::move(notice)});
+  _watchers.emplace(token, Watcher{std::move(executor), std::move(notice), std::move(gate)});
   return token;
 }
 
 void CaughtUpTracker::unwatch(uint64_t token) {
-  Lock lock(_mutex);
-  _watchers.erase(token);
-  deactivate_if_idle_locked();
+  std::shared_ptr<WatchGate> gate;
+  {
+    Withdrawal withdrawal{*this};
+    Lock lock(_mutex);
+    const auto found = _watchers.find(token);
+    if (found == _watchers.end()) return;
+    gate = std::move(found->second.gate);
+    _watchers.erase(found);
+    deactivate_if_idle_locked();
+  }
+  // Closed with no lock of ours held: it may wait for the notice running on another thread.
+  gate->close();
 }
 
 // ---- Events -----------------------------------------------------------------
 
 void CaughtUpTracker::peer_moved(const NodeId& id) {
+  Withdrawal withdrawal{*this};
   Lock lock(_mutex);
   if (!_active) return;
   const auto found = _peers.find(id);
@@ -127,6 +139,7 @@ void CaughtUpTracker::peer_moved(const NodeId& id) {
 }
 
 void CaughtUpTracker::roster(const dannan::RosterChange& change) {
+  Withdrawal withdrawal{*this};
   Lock lock(_mutex);
   if (!_active || change.node.id == _services.context.identity().id()) return;
   const auto found = _peers.find(change.node.id);
@@ -186,11 +199,13 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
 }
 
 void CaughtUpTracker::local_moved() {
+  Withdrawal withdrawal{*this};
   Lock lock(_mutex);
   if (_active) settle_locked();
 }
 
 void CaughtUpTracker::floor_reached(const NodeId& id) {
+  Withdrawal withdrawal{*this};
   Lock lock(_mutex);
   if (!_active) return;
   const auto found = _peers.find(id);
@@ -200,6 +215,7 @@ void CaughtUpTracker::floor_reached(const NodeId& id) {
 }
 
 void CaughtUpTracker::answered(const NodeId& id, uint64_t round, dannan::net::CallOutcome outcome) {
+  Withdrawal withdrawal{*this};
   Lock lock(_mutex);
   if (!_active) return;
   const auto found = _peers.find(id);
@@ -231,6 +247,7 @@ void CaughtUpTracker::answered(const NodeId& id, uint64_t round, dannan::net::Ca
 }
 
 void CaughtUpTracker::deadline_reached(uint64_t id) {
+  Withdrawal withdrawal{*this};
   Lock lock(_mutex);
   settle_locked(id);
 }
@@ -240,18 +257,25 @@ void CaughtUpTracker::stop() {
     Lock lock(_hold->mutex);
     _hold->tracker = nullptr;
   }
-  Lock lock(_mutex);
-  if (_stopped) return;
-  _stopped = true;
-  for (auto& [_, pending] : _pending) {
-    if (pending.deadline) pending.deadline->cancel();
-    CaughtUpReport out;
-    out.why = "the node is stopping";
-    boost::asio::post(pending.executor, [done = std::move(pending.done), out = std::move(out)] { done(out); });
+  std::vector<std::shared_ptr<WatchGate>> gates;
+  {
+    Withdrawal withdrawal{*this};
+    Lock lock(_mutex);
+    if (_stopped) return;
+    _stopped = true;
+    for (auto& [_, pending] : _pending) {
+      if (pending.deadline) pending.deadline->cancel();
+      CaughtUpReport out;
+      out.why = "the node is stopping";
+      boost::asio::post(pending.executor, [done = std::move(pending.done), out = std::move(out)] { done(out); });
+    }
+    _pending.clear();
+    for (auto& [_, watcher] : _watchers) gates.push_back(std::move(watcher.gate));
+    _watchers.clear();
+    deactivate_if_idle_locked();
   }
-  _pending.clear();
-  _watchers.clear();
-  deactivate_if_idle_locked();
+  // As unwatch(): a notice still queued is dropped, one running on another thread finishes first.
+  for (auto& gate : gates) gate->close();
 }
 
 // ---- The table --------------------------------------------------------------
@@ -276,11 +300,24 @@ void CaughtUpTracker::deactivate_if_idle_locked() {
   // Nobody wants the answer: nothing is kept or asked until somebody does.
   for (auto& [_, peer] : _peers) forget_locked(peer);
   _peers.clear();
-  if (_space_watch) _services.space.unwatch(*_space_watch);
+  // Withdrawn once _mutex is released: the space watch's notice takes it. A notice of it running
+  // before then is a local_moved() at worst, which settles again and finds nothing new.
+  if (_space_watch) _retired.push_back(*_space_watch);
   _space_watch.reset();
   _told.reset();
   _covered.clear();
   _active = false;
+}
+
+void CaughtUpTracker::withdraw_retired() {
+  std::vector<uint64_t> retired;
+  {
+    Lock lock(_mutex);
+    retired.swap(_retired);
+  }
+  // Called also from this tracker's strand, under its hold: the space watch's notices run only on
+  // that strand, so none runs on another thread and nothing here waits.
+  for (const auto token : retired) _services.space.unwatch(token);
 }
 
 void CaughtUpTracker::forget_locked(Peer& peer) {
@@ -535,14 +572,14 @@ void CaughtUpTracker::settle_locked(std::optional<uint64_t> due) {
     auto report = table_report_locked();
     if (!_told || *_told != report.caught_up) {
       _told = report.caught_up;
-      for (const auto& [_, watcher] : _watchers) post_locked(watcher.executor, watcher.notice, report);
+      for (const auto& [_, watcher] : _watchers) post_locked(watcher.executor, watcher.notice, report, watcher.gate);
     }
   }
   deactivate_if_idle_locked();
 }
 
-void CaughtUpTracker::post_locked(const boost::asio::any_io_executor& executor, Answer answer, CaughtUpReport report) {
-  boost::asio::post(_executor, [hold = _hold, executor, answer = std::move(answer), report = std::move(report)] {
+void CaughtUpTracker::post_locked(const boost::asio::any_io_executor& executor, Answer answer, CaughtUpReport report, std::shared_ptr<WatchGate> gate) {
+  boost::asio::post(_executor, [hold = _hold, executor, answer = std::move(answer), report = std::move(report), gate = std::move(gate)] {
     if (report.caught_up)
       through(hold, [&report](CaughtUpTracker& tracker) {
         try {
@@ -551,7 +588,13 @@ void CaughtUpTracker::post_locked(const boost::asio::any_io_executor& executor, 
           tracker._logger.debug(std::string("caught-up view did not follow: ") + error.what());
         }
       });
-    boost::asio::post(executor, [answer, report] { answer(report); });
+    // Off the strand and every lock: the gate is taken by the delivery alone.
+    boost::asio::post(executor, [answer, report, gate] {
+      if (gate)
+        gate->run([&] { answer(report); });
+      else
+        answer(report);
+    });
   });
 }
 

@@ -617,8 +617,10 @@ class Context {
     /// moves, a peer's commit arriving included. The executor must outlive the watch.
     /// Waits on nothing.
     HeadWatch watch(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(heads::HeadMoved)> notice);
-    /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is
-    /// posted for the token after it returns. Waits on nothing.
+    /// Withdraws the watch `token` names; nothing for a space not open here. Once it returns,
+    /// nothing more is delivered for the token: a notice already posted and not yet run is
+    /// dropped. Never call unwatch while holding a lock the watch's notice takes. Waits as
+    /// locks: for the token's notice running on another thread, never for one it is called from.
     void unwatch(const heads::SpaceId& space, uint64_t token);
     /// The keys whose entries differ between two heads this node holds, a page at a time
     /// in key order, with the owner's tree: heads::Space::changed. Reads only where the
@@ -724,8 +726,10 @@ class Context {
     /// kept, refreshed by their notices and adverts, so a table query answers at once. The executor
     /// must outlive the watch. Waits on nothing.
     CaughtUpWatch watch_caught_up(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(CaughtUp)> notice);
-    /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is posted for
-    /// the token after it returns. Waits on nothing.
+    /// Withdraws the watch `token` names; nothing for a space not open here. Once it returns,
+    /// nothing more is delivered for the token: a notice already posted and not yet run is
+    /// dropped. Never call unwatch while holding a lock the watch's notice takes. Waits as
+    /// locks: for the token's notice running on another thread, never for one it is called from.
     void unwatch_caught_up(const heads::SpaceId& space, uint64_t token);
 
    private:
