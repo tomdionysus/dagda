@@ -15,6 +15,8 @@
 #include <tuple>
 #include <utility>
 
+#include "dannan/encoding/base.h"
+
 namespace dagda::heads {
 
 using dannan::net::Reader;
@@ -157,6 +159,11 @@ Bytes encode_head(const RegisterHead& head) {
   if (head.root) out.fixed(head.root->bytes);
   write_form(out, head.form);
   out.u64(head.lamport);
+  // A trailing record, written only when present, so every other head is unchanged.
+  if (head.restamp) {
+    out.fixed(head.restamp->rewrote.bytes);
+    out.u64(head.restamp->at_ms);
+  }
   return out.take();
 }
 
@@ -176,6 +183,12 @@ RegisterHead decode_head(std::span<const uint8_t> payload) {
   if (in.u8() != 0) head.root = ObjectId{in.fixed<32>()};
   head.form = read_form(in);
   head.lamport = in.u64();
+  if (in.remaining() > 0) {
+    RegisterRestamp restamp;
+    restamp.rewrote.bytes = in.fixed<32>();
+    restamp.at_ms = in.u64();
+    head.restamp = restamp;
+  }
   in.finish();
   return head;
 }
@@ -225,9 +238,9 @@ RegisterDelta decode_delta_bytes(std::span<const uint8_t> bytes, size_t key_max)
 }
 
 // The delta from `before` to `after`, the tree aside; nothing if a clock goes back or a
-// floor or a form changes.
+// floor, a form or the restamp record changes.
 std::optional<RegisterDelta> head_delta(const RegisterHead& before, const RegisterHead& after) {
-  if (before.floor != after.floor || !(before.form == after.form)) return std::nullopt;
+  if (before.floor != after.floor || !(before.form == after.form) || before.restamp != after.restamp) return std::nullopt;
   RegisterDelta delta;
   for (const auto& [author, sequence] : before.clock) {
     const auto found = after.clock.find(author);
@@ -500,6 +513,7 @@ class RegisterMerge final : public Merge {
     merged->merge_parents = {heads.secondary.hash};
     merged->form = primary.floor ? primary.form : secondary.form;
     merged->lamport = std::max(primary.lamport, secondary.lamport);
+    merged->restamp = primary.restamp ? primary.restamp : secondary.restamp;
 
     Tree<Register>::Changes changes;
     if (primary.root && secondary.root) {
@@ -581,15 +595,39 @@ class StampWatch {
   }
 
   // A head become the one reads are at.
-  void observe(uint64_t highest) {
-    _highest.store(highest);
-    (void)judge(highest);
+  void observe(const RegisterHead& head) {
+    {
+      dannan::contract::Lock lock(_mutex);
+      _restamp = head.restamp;
+    }
+    _highest.store(head.lamport);
+    (void)judge(head.lamport);
+  }
+
+  // The restamp the head reads are at carries, if any.
+  std::optional<RegisterRestamp> restamp() const {
+    dannan::contract::Lock lock(_mutex);
+    return _restamp;
+  }
+
+  // A peer's head refused because one side of a restamp meets the other: counted, and logged
+  // when the reason changes, so a peer offering the same head every survey logs once.
+  void peer_refused(const std::string& reason) {
+    _peer_refusals.fetch_add(1);
+    {
+      dannan::contract::Lock lock(_mutex);
+      if (_last_peer_refusal == reason) return;
+      _last_peer_refusal = reason;
+    }
+    if (_logger) _logger->error(reason);
   }
 
   // Judged against the wall as it is now, so it clears without a commit.
   std::vector<std::pair<std::string, uint64_t>> status() {
     (void)judge(_highest.load());
-    return {{"stamp_ahead_ms", static_cast<uint64_t>(std::max<int64_t>(_ahead_ms.load(), 0))}, {"stamp_ahead_refusals", _refusals.load()}};
+    return {{"stamp_ahead_ms", static_cast<uint64_t>(std::max<int64_t>(_ahead_ms.load(), 0))},
+            {"stamp_ahead_refusals", _refusals.load()},
+            {"stamp_ahead_peer", _peer_refusals.load()}};
   }
 
  private:
@@ -620,6 +658,9 @@ class StampWatch {
   const std::optional<dannan::status::ScopedLogger> _logger;
   mutable dannan::contract::Mutex _mutex;
   std::string _space DANNAN_GUARDED_BY(_mutex);
+  std::optional<RegisterRestamp> _restamp DANNAN_GUARDED_BY(_mutex);
+  std::string _last_peer_refusal DANNAN_GUARDED_BY(_mutex);  // the last one only: bounded
+  std::atomic<uint64_t> _peer_refusals{0};
   std::atomic<uint64_t> _highest{0};
   std::atomic<int64_t> _ahead_ms{0};
   std::atomic<uint64_t> _refusals{0};
@@ -854,13 +895,39 @@ SpaceSpec RegisterMap::spec(std::string name) const {
     head->root = tree->build(entries, nodes);
     return head;
   };
-  // A peer's head is admitted by its highest stamp where it is offered, never in the merge.
-  if (_options.form.stamp == StampKind::hlc)
-    spec.admit = [hlc = _options.hlc](const State& offered, const NodeId& peer) { return admit_head(*hlc, offered, peer); };
+  // A peer's head is admitted by its highest stamp where it is offered, never in the merge. Where
+  // a restamp meets a holder that was not rewritten, each side refuses the other and says how to
+  // end it: merging the two would keep the higher stamp per register and put the space back ahead.
+  if (_options.form.stamp == StampKind::hlc) {
+    spec.admit = [hlc = _options.hlc, watch = _watch, space = spec.name](const State& offered, const NodeId& peer) -> std::optional<std::string> {
+      auto refused = admit_head(*hlc, offered, peer);
+      if (!refused) return refused;
+      if (const auto restamp = watch->restamp()) {
+        refused = "peer " + to_string(peer) + " holds space " + space + " at a head stamped ahead, rewritten here by restamp of " +
+                  dannan::encoding::hex(restamp->rewrote.bytes) + "; stop it and run dagda-restamp there with --head " +
+                  dannan::encoding::hex(restamp->rewrote.bytes) + " --at " + std::to_string(restamp->at_ms) + " (" + *refused + ")";
+        watch->peer_refused(*refused);
+      }
+      return refused;
+    };
+    spec.admit_rewrite = [watch = _watch, space = spec.name](const State& offered, const NodeId& peer,
+                                                             const SpaceSpec::HeldHead& held) -> std::optional<std::string> {
+      const auto& restamp = head_cast(offered).restamp;
+      if (!restamp || !held(restamp->rewrote)) return std::nullopt;
+      // A holder restamped alike still holds the head it rewrote; its own head carries the same
+      // record, so the peer's is a descendant of the same rewrite, not the space put back ahead.
+      if (watch->restamp() == restamp) return std::nullopt;
+      std::string refused = "peer " + to_string(peer) + " offers space " + space + " restamped from head " + dannan::encoding::hex(restamp->rewrote.bytes) +
+                            ", which this node still holds: merging it would put the space back ahead; stop this node and run dagda-restamp here with --head " +
+                            dannan::encoding::hex(restamp->rewrote.bytes) + " --at " + std::to_string(restamp->at_ms);
+      watch->peer_refused(refused);
+      return refused;
+    };
+  }
   // How far the head is past the wall, said once when it goes past and once when it no longer is.
   if (_watch) {
     _watch->serve(spec.name);
-    spec.on_head = [watch = _watch](const State& head) { watch->observe(head_cast(head).lamport); };
+    spec.on_head = [watch = _watch](const State& head) { watch->observe(head_cast(head)); };
     spec.status = [watch = _watch] { return watch->status(); };
   }
   return spec;
@@ -901,6 +968,86 @@ void RegisterMap::check(const SpaceView& view) const {
 
 const RegisterHead& RegisterMap::head_of(const SpaceView& view) { return head_cast(view.state); }
 const RegisterHead& RegisterMap::head_of(const State& state) { return head_cast(state); }
+
+NodeId RegisterMap::restamp_author() noexcept {
+  // Fixed, so two copies of one head restamped alike give the same bytes; no node has it.
+  static constexpr std::string_view label = "dagda-restamp";
+  NodeId author{};
+  std::copy_n(label.begin(), std::min(label.size(), author.bytes.size()), author.bytes.begin());
+  return author;
+}
+
+RegisterRestampOutcome RegisterMap::restamp(const State& state, const Hash256& hash, uint64_t at_ms, uint64_t wall_ms, TreeNodeStore& nodes) const {
+  const auto& head = head_cast(state);
+  if (head.floor == 0 || !head.root) throw RegisterRestampRefused("the head is genesis: there is nothing to restamp");
+  if (head.form.stamp != StampKind::hlc) throw RegisterRestampRefused("not an hlc register space: its stamps are counts, never ahead of time");
+  if (at_ms > wall_ms)
+    throw RegisterRestampRefused("--at " + std::to_string(at_ms) + " is ahead of this machine's wall " + std::to_string(wall_ms) +
+                                 ": that only moves the problem");
+  constexpr uint64_t logical = 0xFFFF;
+  const uint64_t threshold = (at_ms << 16) | logical;
+
+  RegisterRestampOutcome out;
+  out.highest_before = head.lamport;
+  std::map<std::string, Register> ahead;
+  std::set<uint64_t> stamps;
+  std::optional<uint64_t> highest_in_ms;
+  uint64_t highest_kept = 0;
+  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string& key, const Register& value) {
+    out.highest_before = std::max(out.highest_before, value.stamp);
+    if (value.stamp > threshold) {
+      ahead.emplace(key, value);
+      stamps.insert(value.stamp);
+      return;
+    }
+    ++out.kept;
+    highest_kept = std::max(highest_kept, value.stamp);
+    if ((value.stamp >> 16) == at_ms) highest_in_ms = std::max(highest_in_ms.value_or(0), value.stamp);
+  });
+  out.restamped = ahead.size();
+  out.distinct = stamps.size();
+
+  // Consecutive from just above what is kept in --at's millisecond, spilling into later ones,
+  // never past the wall's.
+  const uint64_t start = highest_in_ms ? *highest_in_ms + 1 : at_ms << 16;
+  const uint64_t limit = (wall_ms << 16) | logical;
+  const uint64_t room = limit >= start ? limit - start + 1 : 0;
+  if (out.distinct > room)
+    throw RegisterRestampRefused(std::to_string(out.distinct) + " distinct stamps are ahead of --at and need room, and " + std::to_string(room) +
+                                 " fit between --at and this machine's wall: pick an earlier --at, or wait");
+  std::map<uint64_t, uint64_t> mapped;
+  uint64_t next = start;
+  for (const auto stamp : stamps) mapped[stamp] = next++;
+
+  Tree<Register>::Changes changes;
+  for (auto& [key, value] : ahead) {
+    value.stamp = mapped.at(value.stamp);
+    changes[key] = value;
+  }
+  auto rewritten = std::make_shared<RegisterHead>(head);
+  rewritten->root = _tree->update(*head.root, nodes, changes);
+  // Above every kept stamp too, which may sit in --at's millisecond past its logical 0.
+  rewritten->lamport = out.distinct ? next - 1 : std::max(highest_kept, at_ms << 16);
+  rewritten->merge_parents.clear();
+  ++rewritten->clock[restamp_author()];
+  rewritten->restamp = RegisterRestamp{hash, at_ms};
+  out.highest_after = rewritten->lamport;
+  out.state = std::move(rewritten);
+  return out;
+}
+
+RegisterMap::StampsPast RegisterMap::stamps_past(const State& state, uint64_t wall_ms, TreeNodeStore& nodes) const {
+  const auto& head = head_cast(state);
+  StampsPast out;
+  out.highest = head.lamport;
+  if (!head.root) return out;
+  const uint64_t limit = (wall_ms << 16) | 0xFFFF;
+  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string&, const Register& value) {
+    out.highest = std::max(out.highest, value.stamp);
+    if (value.stamp > limit) ++out.registers;
+  });
+  return out;
+}
 
 int64_t RegisterMap::now() const noexcept { return static_cast<int64_t>(_wall.unix_ms()) * 1000000; }
 

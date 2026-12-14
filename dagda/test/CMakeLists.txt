@@ -42,6 +42,7 @@ add_executable(dagda_tests
   heads_own_files_test.cpp
   heads_restored_test.cpp
   heads_node_test.cpp
+  heads_offline_restamp_test.cpp
   heads_space_test.cpp
   heads_seed_test.cpp
   heads_survey_test.cpp
@@ -133,7 +134,7 @@ endif()
 # runs the tool, which is built beside the tests, and checks the version it prints.
 target_compile_definitions(dagda_tests PRIVATE DAGDA_SOURCE_DIR="${PROJECT_SOURCE_DIR}" DAGDA_BINARY_DIR="${PROJECT_BINARY_DIR}"
                                                DAGDA_PROJECT_VERSION="${PROJECT_VERSION}")
-add_dependencies(dagda_tests dagda-migrate)
+add_dependencies(dagda_tests dagda-migrate dagda-restamp)
 # Dannan's ChildProcess fixture opens a pseudo-terminal through libutil on
 # Linux.
 if(NOT APPLE)

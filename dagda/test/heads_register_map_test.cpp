@@ -27,6 +27,7 @@
 #include "dagda/heads/space.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_space.h"
+#include "dannan/encoding/base.h"
 
 namespace dagda::heads {
 namespace {
@@ -958,6 +959,253 @@ TEST(HeadsRegisterMap, ALamportSpaceIsNeverRefusedForItsStamps) {
   a.state = head;
   EXPECT_NO_THROW((void)bench.commit(a, {RegisterOp::put("k", text("w"))}));
   EXPECT_FALSE(bench.map.spec("test/registers").status) << "a Lamport space has no stamp status";
+}
+
+// ---- The restamp record (dagda-restamp, TODO/2026-12-13-future-stamp.md) ------------
+
+RegisterRestamp restamp_of(uint8_t seed, uint64_t at_ms) {
+  RegisterRestamp restamp;
+  restamp.rewrote.bytes.fill(seed);
+  restamp.at_ms = at_ms;
+  return restamp;
+}
+
+// A head carrying a restamp, as the tool leaves it.
+void mark_restamped(BenchNode& node, const RegisterRestamp& restamp) {
+  auto head = std::make_shared<RegisterHead>(RegisterMap::head_of(node.state));
+  head->restamp = restamp;
+  node.state = head;
+}
+
+// 29. A head the tool never touched encodes as it did before the record existed; one it rewrote
+// carries the record after it, and decodes back to it.
+TEST(HeadsRegisterMap, ARestampRecordTrailsTheHeadAndAnUnmarkedHeadIsUnchanged) {
+  Bench bench;
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
+  const auto plain = bench.map.codec()->encode_full(a.state);
+  EXPECT_FALSE(RegisterMap::head_of(bench.map.codec()->decode_full(plain)).restamp);
+  mark_restamped(a, restamp_of(7, 1'700'000'000'000));
+  const auto marked = bench.map.codec()->encode_full(a.state);
+  ASSERT_EQ(marked.size(), plain.size() + 40);
+  EXPECT_TRUE(std::equal(plain.begin(), plain.end(), marked.begin())) << "the record only trails the head";
+  EXPECT_EQ(RegisterMap::head_of(bench.map.codec()->decode_full(marked)).restamp, restamp_of(7, 1'700'000'000'000));
+  auto torn = marked;
+  torn.pop_back();
+  EXPECT_THROW((void)bench.map.codec()->decode_full(torn), std::exception) << "a torn record is refused, not read as none";
+}
+
+// 30. Every later commit keeps the record, and a peer replaying the commit's delta keeps it too
+// (Bench::commit checks the replay is the same head).
+TEST(HeadsRegisterMap, ACommitAfterARestampKeepsTheRecord) {
+  Bench bench;
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
+  mark_restamped(a, restamp_of(3, 42));
+  (void)bench.commit(a, {RegisterOp::put("k", text("w"))});
+  (void)bench.commit(a, {RegisterOp::remove("k")});
+  EXPECT_EQ(RegisterMap::head_of(a.state).restamp, restamp_of(3, 42));
+}
+
+// 31. A fold keeps the record whichever side carries it, so a peer still holding the rewritten
+// head can recognise any descendant of the restamp.
+TEST(HeadsRegisterMap, AFoldKeepsTheRestampRecordOfEitherSide) {
+  for (const bool on_a : {true, false}) {
+    Bench bench;
+    auto a = bench.node(1);
+    auto b = bench.node(2);
+    (void)bench.commit(a, {RegisterOp::put("k", text("from a"))});
+    (void)bench.commit(b, {RegisterOp::put("j", text("from b"))});
+    mark_restamped(on_a ? a : b, restamp_of(9, 5));
+    bench.fold(a, b);
+    EXPECT_EQ(RegisterMap::head_of(a.state).restamp, restamp_of(9, 5)) << (on_a ? "on a" : "on b");
+  }
+}
+
+// A head of the given registers, built by hand so each stamp is exact.
+State head_of_registers(const Bench& bench, const std::map<std::string, uint64_t>& stamps, uint8_t writer = 1) {
+  Tree<Register>::Entries entries;
+  for (const auto& [key, stamp] : stamps) {
+    Register value;
+    value.value = text(key);
+    value.stamp = stamp;
+    value.node = author(writer);
+    entries[key] = value;
+  }
+  auto head = std::make_shared<RegisterHead>(RegisterMap::head_of(bench.founded_state));
+  head->root = bench.map.tree().build(entries, bench.store);
+  for (const auto& [key, stamp] : stamps) head->lamport = std::max(head->lamport, stamp);
+  return head;
+}
+
+std::map<std::string, Register> registers_of(const Bench& bench, const State& state) {
+  std::map<std::string, Register> out;
+  bench.map.tree().for_each_with_prefix(*RegisterMap::head_of(state).root, bench.store, "",
+                                        [&](const std::string& key, const Register& value) { out[key] = value; });
+  return out;
+}
+
+constexpr uint64_t restamp_start = 1793700000000ull;
+uint64_t stamp_at(uint64_t ms, uint64_t logical) { return (ms << 16) | logical; }
+
+// 32. (Design test 3.) Register order is kept across the rewrite: three registers ahead at
+// distinct stamps and two at or below --at keep their pairwise order, the kept ones their
+// stamps, and the mapped ones start just above the highest kept stamp in --at's millisecond.
+TEST(HeadsRegisterMap, ARestampKeepsRegisterOrderAndTheKeptStamps) {
+  NodeClock clock(restamp_start);
+  Bench bench(hlc_options(clock.clock));
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("kept-1", text("1"))});
+  (void)bench.commit(a, {RegisterOp::put("kept-2", text("2"))});
+  // The map judges a parent's stamp by its own wall, so both walls move: the stamps are ahead only
+  // of the --at and wall given to the rewrite.
+  clock.wall.advance(std::chrono::milliseconds(year_ms));
+  bench.wall.advance(std::chrono::milliseconds(year_ms));
+  (void)bench.commit(a, {RegisterOp::put("ahead-1", text("3"))});
+  (void)bench.commit(a, {RegisterOp::put("ahead-2", text("4")), RegisterOp::put("ahead-3", text("5"))});
+  (void)bench.commit(a, {RegisterOp::remove("ahead-4")});
+  const auto before = registers_of(bench, a.state);
+  ASSERT_EQ(before.size(), 6u);
+
+  const auto out = bench.map.restamp(a.state, a.record.hash, restamp_start, restamp_start + 1000, bench.store);
+  EXPECT_EQ(out.kept, 2u);
+  EXPECT_EQ(out.restamped, 4u);
+  EXPECT_EQ(out.distinct, 3u) << "one commit's two registers share a stamp";
+  const auto after = registers_of(bench, out.state);
+  ASSERT_EQ(after.size(), before.size());
+  for (const auto& [key, value] : before) {
+    const auto& now = after.at(key);
+    EXPECT_EQ(now.value, value.value) << key;
+    EXPECT_EQ(now.node, value.node) << key;
+    EXPECT_EQ(now.tombstone, value.tombstone) << key;
+    if (key.starts_with("kept")) EXPECT_EQ(now.stamp, value.stamp) << key;
+    EXPECT_LE(now.stamp, stamp_at(restamp_start + 1000, 0xFFFF)) << key;
+    for (const auto& [other, other_value] : before) {
+      const auto& other_now = after.at(other);
+      EXPECT_EQ(value.stamp < other_value.stamp, now.stamp < other_now.stamp) << key << " against " << other;
+      EXPECT_EQ(register_before(value, other_value, false), register_before(now, other_now, false)) << key << " against " << other;
+    }
+  }
+  const uint64_t highest_kept = std::max(before.at("kept-1").stamp, before.at("kept-2").stamp);
+  EXPECT_EQ(after.at("ahead-1").stamp, highest_kept + 1) << "mapped from just above the kept stamp in --at's millisecond";
+  const auto& head = RegisterMap::head_of(out.state);
+  EXPECT_EQ(head.lamport, highest_kept + 3);
+  EXPECT_EQ(out.highest_after, head.lamport);
+  ASSERT_TRUE(head.restamp);
+  EXPECT_EQ(head.restamp->rewrote, a.record.hash);
+  EXPECT_EQ(head.restamp->at_ms, restamp_start);
+  EXPECT_EQ(head.clock.at(RegisterMap::restamp_author()), 1u);
+  EXPECT_TRUE(head.merge_parents.empty());
+  EXPECT_EQ(RegisterMap::head_of(bench.map.codec()->decode_full(bench.map.codec()->encode_full(out.state))), head);
+}
+
+// 33. (Design test 5.) The same head and --at give byte-identical heads.
+TEST(HeadsRegisterMap, ARestampIsDeterministic) {
+  NodeClock clock(restamp_start);
+  Bench bench(hlc_options(clock.clock));
+  const auto state =
+      head_of_registers(bench, {{"a", stamp_at(restamp_start, 4)}, {"b", stamp_at(restamp_start + year_ms, 0)}, {"c", stamp_at(restamp_start + year_ms, 9)}});
+  Hash256 hash{};
+  hash.bytes.fill(5);
+  const auto first = bench.map.restamp(state, hash, restamp_start, restamp_start, bench.store);
+  const auto second = bench.map.restamp(state, hash, restamp_start, restamp_start, bench.store);
+  EXPECT_EQ(bench.map.codec()->encode_full(first.state), bench.map.codec()->encode_full(second.state));
+}
+
+// 34. (Design test 9.) The remap's room: stamps ahead spill past --at's millisecond while they
+// stay at or below the wall's, in order, above a kept stamp in --at's millisecond; past the
+// wall the rewrite is refused with the counts.
+TEST(HeadsRegisterMap, ARestampSpillsUpToTheWallAndIsRefusedPastIt) {
+  NodeClock clock(restamp_start);
+  Bench bench(hlc_options(clock.clock));
+  const uint64_t far = restamp_start + year_ms;
+  const auto state =
+      head_of_registers(bench, {{"kept", stamp_at(restamp_start, 0xFFFE)}, {"x", stamp_at(far, 1)}, {"y", stamp_at(far, 2)}, {"z", stamp_at(far + 1, 0)}});
+  Hash256 hash{};
+  const auto spilled = registers_of(bench, bench.map.restamp(state, hash, restamp_start, restamp_start + 1, bench.store).state);
+  EXPECT_EQ(spilled.at("kept").stamp, stamp_at(restamp_start, 0xFFFE));
+  EXPECT_EQ(spilled.at("x").stamp, stamp_at(restamp_start, 0xFFFF));
+  EXPECT_EQ(spilled.at("y").stamp, stamp_at(restamp_start + 1, 0));
+  EXPECT_EQ(spilled.at("z").stamp, stamp_at(restamp_start + 1, 1));
+  try {
+    (void)bench.map.restamp(state, hash, restamp_start, restamp_start, bench.store);
+    ADD_FAILURE() << "three stamps need room and one fits below the wall";
+  } catch (const RegisterRestampRefused& refused) {
+    const std::string why = refused.what();
+    EXPECT_NE(why.find("3 distinct stamps"), std::string::npos) << why;
+    EXPECT_NE(why.find("and 1 fit"), std::string::npos) << why;
+  }
+  EXPECT_THROW((void)bench.map.restamp(state, hash, restamp_start + 1, restamp_start, bench.store), RegisterRestampRefused) << "--at ahead of the wall";
+  Bench lamport;
+  EXPECT_THROW((void)lamport.map.restamp(head_of_registers(lamport, {{"k", 1}}), hash, restamp_start, restamp_start, lamport.store), RegisterRestampRefused)
+      << "a Lamport space has nothing to restamp";
+}
+
+// 35. (Design test 10.) The restamp commit's stamp is at or below the wall, and when nothing is
+// ahead it is --at, or the highest kept stamp above it.
+TEST(HeadsRegisterMap, ARestampsOwnStampIsAtOrBelowTheWall) {
+  NodeClock clock(restamp_start);
+  Bench bench(hlc_options(clock.clock));
+  Hash256 hash{};
+  auto state = head_of_registers(bench, {{"a", stamp_at(restamp_start - 10, 3)}});
+  auto head = std::make_shared<RegisterHead>(RegisterMap::head_of(state));
+  head->lamport = stamp_at(restamp_start + year_ms, 0);  // a stamp once carried by a register since removed
+  auto out = bench.map.restamp(head, hash, restamp_start, restamp_start, bench.store);
+  EXPECT_EQ(out.distinct, 0u);
+  EXPECT_EQ(RegisterMap::head_of(out.state).lamport, stamp_at(restamp_start, 0));
+  EXPECT_EQ(out.highest_before, stamp_at(restamp_start + year_ms, 0));
+  state = head_of_registers(bench, {{"a", stamp_at(restamp_start, 7)}});
+  out = bench.map.restamp(state, hash, restamp_start, restamp_start, bench.store);
+  EXPECT_EQ(RegisterMap::head_of(out.state).lamport, stamp_at(restamp_start, 7));
+  EXPECT_LE(RegisterMap::head_of(out.state).lamport, stamp_at(restamp_start, 0xFFFF));
+}
+
+// 36. (Design test 11.) A rewritten node and an unrewritten holder refuse each other, each
+// saying how to end it: the holder refuses the restamp of a head it still holds, and keeps its
+// head; the rewritten node refuses the old head, naming its restamp. Both count it in
+// stamp_ahead_peer. Restamped alike, the holder holds the rewrite and admits it.
+TEST(HeadsRegisterMap, ARestampAndAnUnrewrittenHolderRefuseEachOther) {
+  NodeClock clock(restamp_start);
+  MapBed node(hlc_options(clock.clock));
+  const auto nodes = node.bed.store.factory()();
+  // The head as every holder had it: stamped a year ahead by a clock since put right.
+  Register value;
+  value.value = text("v");
+  value.stamp = stamp_at(restamp_start + year_ms, 0);
+  value.node = author(1);
+  auto ahead = std::make_shared<RegisterHead>(RegisterMap::head_of(node.view().state));
+  Tree<Register>::Entries entries;
+  entries["k"] = value;
+  ahead->root = node.map.tree().build(entries, *nodes);
+  ahead->lamport = value.stamp;
+  ++ahead->clock[author(1)];
+  const auto old_head = test::record_after(node.space->replica().committed(), node.map.codec()->encode_full(ahead));
+  test::commit_record(node.space->replica(), old_head);
+  const auto head_hex = dannan::encoding::hex(old_head.hash.bytes);
+
+  // Another holder's rewrite of it, offered to this one, which was not rewritten.
+  const auto out = node.map.restamp(ahead, old_head.hash, restamp_start, restamp_start, *nodes);
+  const auto rewrite = test::record_after(old_head, node.map.codec()->encode_full(out.state));
+  ASSERT_TRUE(node.space->replica().store_commit(rewrite, {}));
+  auto refused = node.space->admit(rewrite.hash, author(2));
+  ASSERT_TRUE(refused);
+  EXPECT_NE(refused->find("still holds"), std::string::npos) << *refused;
+  EXPECT_NE(refused->find("--head " + head_hex + " --at " + std::to_string(restamp_start)), std::string::npos) << *refused;
+  EXPECT_EQ(node.space->replica().committed().hash, old_head.hash) << "the holder's head is unchanged";
+  EXPECT_EQ(status_of(node.bed.spec, "stamp_ahead_peer"), 1u);
+
+  // Restamped here alike: the rewrite is this node's head, and it is admitted.
+  ASSERT_TRUE(node.space->replica().accept_commit({rewrite.generation, rewrite.hash, 1, {author(1)}}));
+  ASSERT_EQ(node.view().hash, rewrite.hash);
+  EXPECT_FALSE(node.space->admit(rewrite.hash, author(2)));
+
+  // Now the rewritten side: a holder still offering the old head is refused, naming the restamp.
+  refused = node.bed.spec.admit(ahead, author(3));
+  ASSERT_TRUE(refused);
+  EXPECT_NE(refused->find("rewritten here by restamp of " + head_hex), std::string::npos) << *refused;
+  EXPECT_NE(refused->find("run dagda-restamp there with --head " + head_hex), std::string::npos) << *refused;
+  EXPECT_EQ(status_of(node.bed.spec, "stamp_ahead_peer"), 2u);
+  EXPECT_EQ(node.view().hash, rewrite.hash) << "neither head goes back ahead";
 }
 
 }  // namespace

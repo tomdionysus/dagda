@@ -676,13 +676,24 @@ bool Space::accept_locally(const Record& record, std::span<const uint8_t> delta,
 }
 
 std::optional<std::string> Space::admit(const Hash256& hash, const NodeId& peer) const {
-  if (!_spec.admit) return std::nullopt;
+  if (!_spec.admit && !_spec.admit_rewrite) return std::nullopt;
   std::optional<State> state;
   try {
     if (const auto held = _replica->materialized(hash)) state = held->state;
   } catch (const std::exception&) {
   }
   if (!state) return std::nullopt;
+  if (_spec.admit_rewrite) {
+    const auto heads = _replica->usable_head_identities();
+    const SpaceSpec::HeldHead held = [&](const Hash256& head) {
+      for (const auto& own : heads)
+        if (own.hash == head || _replica->history_is_ancestor(head, own.hash)) return true;
+      return false;
+    };
+    if (!held(hash))
+      if (auto refused = _spec.admit_rewrite(*state, peer, held)) return refused;
+  }
+  if (!_spec.admit) return std::nullopt;
   return _spec.admit(*state, peer);
 }
 
