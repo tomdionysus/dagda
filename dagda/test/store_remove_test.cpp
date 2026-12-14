@@ -242,6 +242,48 @@ TEST(StoreRemove, AnObjectTheInventoryRefersToIsKept) {
   EXPECT_TRUE(b.data().has(id));
 }
 
+// An inventory behind the owner's state is never used destructively
+// (contract/reachability.h): with the state moved on since the last pass, the
+// delete keeps the copy; after a pass it follows the inventory then published.
+TEST(StoreRemove, AnInventoryBehindTheOwnersStateKeepsTheCopy) {
+  test::TestProvider provider;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  provider.answer.complete = true;
+  a.dagda_node().register_reachability(domain::domain_v1, provider);
+  const auto first = a.run_maintenance_once();
+  ASSERT_TRUE(first.gc) << first.gc_skipped;
+  ASSERT_NE(a.ledger().inventory(), nullptr);
+  ASSERT_EQ(a.ledger().inventory()->generation(), 1u);
+
+  const auto id = write_everywhere(a, 9, 1);
+  claim(a, id, {a.id(), 1});
+  // The state moves on to generation 2, with no pass since.
+  provider.current_generation = 2;
+  provider.known = 2;
+  provider.answer.data = {id};
+
+  const auto stale = a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline);
+  EXPECT_TRUE(stale.finished) << stale.why;
+  EXPECT_EQ(stale.state(a.id(), id), RemoveState::kept_referenced);
+  EXPECT_TRUE(a.data().has(id));
+
+  (void)a.run_maintenance_once();
+  ASSERT_EQ(a.ledger().inventory()->generation(), 2u);
+  EXPECT_EQ(a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline).state(a.id(), id), RemoveState::kept_referenced);
+  EXPECT_TRUE(a.data().has(id));
+
+  provider.current_generation = 3;
+  provider.known = 3;
+  provider.answer.data = {};
+  (void)a.run_maintenance_once();
+  EXPECT_EQ(a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline).state(a.id(), id), RemoveState::removed);
+  EXPECT_FALSE(a.data().has(id));
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+}
+
 // A node with no inventory published keeps its copy, as one whose inventory is
 // incomplete does: it cannot say its owner's state does not refer to the object
 // (the maintainer, 2026-11-16; gc-and-deletion gap 9). The claims the clock dominates are
