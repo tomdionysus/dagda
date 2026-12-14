@@ -365,6 +365,11 @@ struct DistributedStoreOptions {
   /// no deadline (background work, repair, opportunistic copies, a read or a
   /// write with none) waits under the arbiter's no-progress window instead.
   std::chrono::milliseconds admission_wait{30000};
+  /// How long repair's store of an object a fetch brought waits for credit and a device
+  /// slot before it is left for repair's next try (StorageServerOptions::data_wait, the
+  /// serving side's bound, and its figures). Present since 0.1.x as an unbounded wait;
+  /// bounded from 0.8.6.
+  std::chrono::milliseconds data_wait{120000};
   /// Repair's decision trace (each copy pushed, pull and local drop, in
   /// decision order), for tests: kind "repair" and the decision.
   std::function<void(std::string_view kind, std::string_view detail)> repair_trace;

@@ -47,9 +47,20 @@ struct StorageServerOptions {
   // How often the pool is refreshed and its figures advertised.
   std::chrono::milliseconds refresh_interval{10000};
   // How long a served request waits for a control slot before it is refused
-  // 503 storage_busy. A DATA request names no deadline: it waits under the
-  // arbiter's no-progress window, as Macha's does.
+  // 503 storage_busy. A DATA request waits under data_wait instead.
   std::chrono::milliseconds admission_wait{30000};
+  // How long a served read or write of DATA (get_object, get_objects, put_object,
+  // remove_objects) waits for credit and a device slot before it is refused 503
+  // storage_busy, to be asked again later. The request carries no deadline of its own
+  // (Dannan's Message names none), so this is the server's: 120 s, Macha's no-progress
+  // window, which is 180 s inside the asker's bound on a call that moves no byte
+  // (DistributedStoreOptions::call_no_progress, 300 s), so the refusal reaches the asker
+  // before it gives the call up. The arbiter serves its waiters in no order: without this
+  // a waiter could be passed over for as long as others progress (each release restarts
+  // the no-progress window). With it, the wait ends in a refusal by this deadline, and the
+  // no-progress window no longer applies to it. Present since 0.1.x as an unbounded wait;
+  // bounded from 0.8.6.
+  std::chrono::milliseconds data_wait{120000};
   // The domain served: its name is the prefix a write or a claim is checked
   // under when the request names none (the maintainer, 2026-11-04 evening).
   domain::Domain domain = domain::domain_v1_descriptor();
@@ -91,9 +102,9 @@ struct StorageServerAdmission {
 // store or the claims (put_control_object, get_control_object,
 // have_control_objects, retain_objects) holds a control slot and never DATA
 // credit (law 1). A trie question reads the state device only and takes
-// neither. A read or write of DATA (get_object, put_object, remove_objects)
-// waits under the arbiter's no-progress window and fails 503 stopping, as
-// Macha's does; a probe that must not wait (have_object, have_objects,
+// neither. A read or write of DATA (get_object, get_objects,
+// put_object, remove_objects) waits up to data_wait and is then refused 503
+// storage_busy, try later (503 stopping when the node stops first); a probe that must not wait (have_object, have_objects,
 // have_valid_objects, delete_object) and repair's offer (offer_objects)
 // try once and fail 503 storage_busy.
 //

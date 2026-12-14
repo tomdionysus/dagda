@@ -144,6 +144,9 @@ struct ClusterNodeOptions {
   // something else on a machine whose device runs slow (a sanitizer's).
   store::DiskServiceThresholds device_pressure{};
   std::chrono::milliseconds admission_wait{std::chrono::seconds(10)};
+  // How long a served DATA request, and repair's store of what a fetch brought, wait for
+  // admission (StorageServerOptions::data_wait).
+  std::chrono::milliseconds data_wait{std::chrono::seconds(120)};
   // The cadences, quick so a case converges fast; the harness sets a deployment's.
   std::chrono::milliseconds heartbeat{100};
   std::chrono::milliseconds telemetry_interval{200};
@@ -516,9 +519,11 @@ inline dagda::NodeOptions ClusterNode::node_options() {
   out.server.hosts_extents = _options.hosts_extents;
   out.server.refresh_interval = _options.refresh_interval;
   out.server.admission_wait = _options.admission_wait;
+  out.server.data_wait = _options.data_wait;
   out.server.serve_timing = _options.serve_timing;
   out.store = _options.store;
   out.store.admission_wait = _options.admission_wait;
+  out.store.data_wait = _options.data_wait;
   out.availability = _options.availability;
   out.repair = _options.repair;
   out.maintenance = _options.maintenance;
