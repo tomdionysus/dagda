@@ -705,9 +705,21 @@ void LocalStore::rebuild_pack_index(bool truncate_incomplete_tail) {
   if (error) throw std::runtime_error("cannot enumerate packs: " + error.message());
   std::sort(files.begin(), files.end());
 
+  // Each pack is read through a descriptor opened for reading, and opened for writing
+  // only to cut a torn tail, so an open that cuts nothing writes no pack: the upgrade
+  // check's open over an overlay copies none up (TODO/2026-12-11-upgrade-check.md).
+  const auto cut = [](const std::filesystem::path& file, uint64_t offset) {
+    const int writable = ::open(file.c_str(), O_WRONLY | O_CLOEXEC);
+    if (writable < 0) return false;
+    const bool done = ::ftruncate(writable, static_cast<off_t>(offset)) == 0;
+    const auto saved = errno;
+    ::close(writable);
+    errno = saved;
+    return done;
+  };
   for (const auto& [sequence, file] : files) {
     _next_pack_sequence = std::max(_next_pack_sequence, sequence + 1);
-    const int fd = ::open(file.c_str(), (truncate_incomplete_tail ? O_RDWR : O_RDONLY) | O_CLOEXEC);
+    const int fd = ::open(file.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) throw std::runtime_error("cannot open pack during recovery: " + std::string(std::strerror(errno)));
     struct stat st{};
     if (::fstat(fd, &st) != 0 || st.st_size < 0) {
@@ -719,7 +731,7 @@ void LocalStore::rebuild_pack_index(bool truncate_incomplete_tail) {
     uint64_t offset = 0;
     while (offset < file_size) {
       if (file_size - offset < pack_header_size) {
-        if (truncate_incomplete_tail && ::ftruncate(fd, static_cast<off_t>(offset)) == 0) _logger.warn("truncated incomplete pack tail path=" + file.string());
+        if (truncate_incomplete_tail && cut(file, offset)) _logger.warn("truncated incomplete pack tail path=" + file.string());
         break;
       }
       const auto bytes = read_all_at(fd, pack_header_size, offset);
@@ -739,7 +751,7 @@ void LocalStore::rebuild_pack_index(bool truncate_incomplete_tail) {
         if (!next) {
           const auto discarded = file_size - offset;
           if (truncate_incomplete_tail) {
-            if (::ftruncate(fd, static_cast<off_t>(offset)) != 0) {
+            if (!cut(file, offset)) {
               const auto saved = errno;
               ::close(fd);
               throw std::runtime_error("cannot truncate torn pack tail at " + file.string() + " offset=" + std::to_string(offset) + ": " +
@@ -762,8 +774,7 @@ void LocalStore::rebuild_pack_index(bool truncate_incomplete_tail) {
       }
       const uint64_t total = pack_header_size + header->payload_size;
       if (total > file_size - offset) {
-        if (truncate_incomplete_tail && ::ftruncate(fd, static_cast<off_t>(offset)) == 0)
-          _logger.warn("truncated incomplete packed object path=" + file.string());
+        if (truncate_incomplete_tail && cut(file, offset)) _logger.warn("truncated incomplete packed object path=" + file.string());
         break;
       }
       if (header->type == pack_put) {
