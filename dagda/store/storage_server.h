@@ -28,6 +28,7 @@
 #include "dagda/store/messages.h"
 #include "dagda/store/offer_book.h"
 #include "dagda/store/persistent_cache.h"
+#include "dagda/store/remove.h"
 #include "dagda/store/storage_pool.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
@@ -124,6 +125,9 @@ class StorageServer {
     // answered from it, and a put that lands ends its promise. None: an offer
     // of an object not held is always wanted.
     OfferBook* offers = nullptr;
+    // As DistributedStore::Stores: whether the inventory is still the owner's
+    // state. None: it is taken as current.
+    const InventoryCurrency* currency = nullptr;
   };
 
   StorageServer(dannan::Context& context, Stores stores, StorageServerOptions options = {}, StorageServerAdmission admission = {});
@@ -166,6 +170,7 @@ class StorageServer {
   contract::ClaimStore& _claims;
   PersistentBlockCache* const _cache;
   const contract::ObjectLedger* const _ledger;
+  const InventoryCurrency* const _currency;
   OfferBook* const _offers;
   const StorageServerOptions _options;
   const StorageServerAdmission _admission;

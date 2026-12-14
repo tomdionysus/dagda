@@ -46,6 +46,12 @@ Fixed:
   it is called from. Stopping a node, or destroying a space, withdraws every watch the same way. The caught-up tracker no
   longer withdraws its own space watch while holding the lock that watch's notice takes. Never call `unwatch` while
   holding a lock your notice takes (`docs/guide/registers.md`, `docs/guide/caught-up.md`).
+- **`remove` keeps objects while the inventory is behind.** A node's half of `Objects::remove` now checks that the
+  inventory it reads still describes the state, once before deciding and again before any copy goes. One that is behind
+  keeps every copy as `kept_referenced`, and the node's `why` says so. With no owner registered, the register spaces are
+  checked directly and nothing waits. With an owner registered, a `remove` that arrives while a maintenance pass is
+  running keeps its copies and names the pass; it is not waited on, and the same `remove` goes through once the pass
+  ends. The contract is unchanged.
 
 Tests:
 

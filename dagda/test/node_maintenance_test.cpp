@@ -496,6 +496,46 @@ TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
   a.stop();
 }
 
+// With no owner the inventory is the register spaces': a commit after it was published names
+// what it does not, so a delete keeps the object the commit names, though the caller's clock
+// covers the commit's claim, and says why; once a pass has published the commit, the object is
+// kept as referenced, and once no register names it, it goes.
+TEST(NodeMaintenance, ADeleteAfterACommitTheInventoryHasNotSeenKeepsWhatTheCommitNames) {
+  Cluster cluster;
+  auto& a = cluster.add("a", ClusterNodeOptions{});
+  a.start();
+  const auto x = orphan(a, 50);
+  const auto y = orphan(a, 51);
+  const auto space = open_registers(a, "test/remove-behind");
+  ASSERT_TRUE(commit_refs(a, space, "k", {x}));
+  const auto built = a.run_maintenance_once();
+  ASSERT_TRUE(built.gc) << built.gc_skipped;
+  ASSERT_NE(a.ledger().inventory(), nullptr);
+
+  const auto named = commit_refs(a, space, "j", {y});
+  ASSERT_TRUE(named);
+  ASSERT_TRUE(a.claims().retained(contract::RetentionClass::data, y));
+  const contract::RetentionClock observed{{named.author, named.sequence}};
+  const auto behind = a.api().objects().remove({y}, observed, {}, register_deadline);
+  EXPECT_TRUE(behind.finished) << behind.why;
+  EXPECT_EQ(behind.state(a.id(), y), store::RemoveState::kept_referenced);
+  ASSERT_NE(behind.on(a.id()), nullptr);
+  EXPECT_FALSE(behind.on(a.id())->why.empty());
+  EXPECT_TRUE(a.data().has(y)) << "a committed register's object deleted";
+
+  (void)a.run_maintenance_once();
+  EXPECT_EQ(a.api().objects().remove({y}, observed, {}, register_deadline).state(a.id(), y), store::RemoveState::kept_referenced);
+  EXPECT_TRUE(a.data().has(y));
+
+  const auto dropped = a.api().registers().commit(space, {heads::RegisterOp::remove("j")}, register_deadline);
+  ASSERT_TRUE(dropped.mutation.finished) << dropped.mutation.why;
+  ASSERT_TRUE(a.api().heads().read(space, HeadRead::converged, register_deadline).finished);
+  (void)a.run_maintenance_once();
+  EXPECT_EQ(a.api().objects().remove({y}, observed, {}, register_deadline).state(a.id(), y), store::RemoveState::removed);
+  EXPECT_FALSE(a.data().has(y));
+  a.stop();
+}
+
 // A tree space beside the register spaces, as a host keeps its own state.
 heads::SpaceId open_tree(ClusterNode& node, const std::string& name) {
   const auto opened = node.api().heads().open(test::founded_spec(name), register_deadline);
