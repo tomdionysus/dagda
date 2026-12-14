@@ -210,6 +210,10 @@ struct ClusterNodeOptions {
   std::string host;
   uint16_t port = 0;
   std::vector<dannan::net::Endpoint> seeds;
+  // Dannan's agreement genesis (NodeConfig::agreement_genesis): the members that serve a slot no
+  // acceptor has recorded. None, as Dannan's default: the node's Agreement founds and changes
+  // nothing. Cluster::found_agreement() sets it to every node's id before the start.
+  std::vector<dannan::identity::NodeId> agreement_genesis;
 };
 
 // Answers a request in the server's place when it returns a value; nothing
@@ -252,6 +256,8 @@ class ClusterNode {
   dagda::Node& dagda_node() { return *_dagda; }
   dagda::Context& api() { return _dagda->context(); }
   dannan::identity::NodeId id() const { return _id; }
+  // The id this node starts with, made now if it has none yet: the same id start() takes.
+  dannan::identity::NodeId founding_id();
   uint16_t port() const { return _port; }
   // The address it listens on and advertises.
   std::string host() const { return _options.host.empty() ? "127.0.0.1" : _options.host; }
@@ -360,6 +366,13 @@ class Cluster {
   void start_all() {
     for (auto& node : _nodes)
       if (!node->running()) node->start();
+  }
+  // Every node added so far takes them all as its agreement genesis, so a hosted system's
+  // Agreement can found its spaces; called before they start.
+  void found_agreement() {
+    std::vector<dannan::identity::NodeId> genesis;
+    for (auto& node : _nodes) genesis.push_back(node->founding_id());
+    for (auto& node : _nodes) node->options().agreement_genesis = genesis;
   }
   std::vector<std::unique_ptr<ClusterNode>>& nodes() { return _nodes; }
   // The crypto ports every node of the cluster is given, from the tests' root.
@@ -595,6 +608,7 @@ inline void ClusterNode::open() {
   config.telemetry_interval = _options.telemetry_interval;
   config.connect_timeout = std::chrono::milliseconds(1000);
   config.version = "dagda-test";
+  config.agreement_genesis = _options.agreement_genesis;
   // The root's ports, with the node's own sink and any clock the case steps.
   if (_options.time) _coarse = std::make_unique<CoarseTime>(*_options.time, std::chrono::milliseconds(250));
   const auto ports = _cluster.ports().ports({.time = _coarse.get(), .wall = _options.network_wall, .log = _sink.get()});
@@ -623,6 +637,11 @@ inline void ClusterNode::open() {
     _node.reset();
     throw;
   }
+}
+
+inline dannan::identity::NodeId ClusterNode::founding_id() {
+  if (_node) return _id;
+  return dannan::identity::load_or_create_node_id(_dir / "node", _cluster.ports().files(), _cluster.crypto().entropy);
 }
 
 inline void ClusterNode::stop() {

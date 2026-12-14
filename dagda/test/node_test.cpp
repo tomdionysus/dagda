@@ -21,7 +21,9 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -31,6 +33,8 @@
 #include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/legacy_v18.h"
+#include "dannan/agree/agreement.h"
+#include "dannan/agree/memory_store.h"
 #include "dannan/supervise/startup.h"
 #include "dannan/test/fixtures/gate.h"
 #include "dannan/test/fixtures/stepped_time.h"
@@ -845,6 +849,47 @@ TEST(DagdaNode, ANodeTakesThePortItIsGiven) {
   EXPECT_EQ(node.port(), fixed.port);
   node.start();
   EXPECT_EQ(node.context().identity().id(), node.id());
+}
+
+// A hosted system's Agreement on the fixture's nodes (Manannan's ask, 2026-12-14): with no genesis,
+// as Dannan's default, no slot has members and the space cannot be founded; with
+// Cluster::found_agreement() every node is genesis, the ids made before the start being the ones
+// the nodes start with, and the space is founded across the cluster.
+std::optional<dannan::agree::Outcome> found_space(Cluster& cluster, ClusterNode& by) {
+  const std::string space = "fixture";
+  for (auto& node : cluster.nodes()) {
+    node->context().agreement().serve(space, space, std::make_shared<dannan::agree::MemoryStore>(cluster.io().context.get_executor(), true));
+    node->context().nodes().advertise(space, {});
+  }
+  if (!cluster.converged()) return std::nullopt;
+  const auto founded = std::make_shared<std::promise<dannan::agree::Outcome>>();
+  auto future = founded->get_future();
+  by.context().agreement().found(space, 5000ms, cluster.io().context.get_executor(),
+                                 [founded](dannan::agree::Outcome outcome) { founded->set_value(outcome); });
+  if (future.wait_for(10s) != std::future_status::ready) return std::nullopt;
+  return future.get();
+}
+
+TEST(DagdaNode, AnAgreementSpaceIsFoundedOnlyOnAClusterWithAGenesis) {
+  Cluster without;
+  without.add("a");
+  auto& b = without.add("b");
+  without.start_all();
+  const auto refused = found_space(without, b);
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_FALSE(refused->committed);
+
+  Cluster with;
+  auto& c = with.add("c");
+  auto& d = with.add("d");
+  const auto made = c.founding_id();
+  with.found_agreement();
+  EXPECT_EQ(d.options().agreement_genesis, (std::vector{made, d.founding_id()}));
+  with.start_all();
+  EXPECT_EQ(c.id(), made);
+  const auto founded = found_space(with, d);
+  ASSERT_TRUE(founded.has_value());
+  EXPECT_TRUE(founded->committed) << founded->why;
 }
 
 }  // namespace
