@@ -56,7 +56,10 @@ project:
       - Debian 13 on arm64 and amd64, which the packages are published for.
     assumptions:
       - The nodes of a cluster trust one another. The store does not defend against a member that lies.
-      - The nodes' clocks agree within a bound. A register write is refused on a node whose clock is outside it.
+      - >-
+        The nodes' clocks agree within a bound. A register write is refused on a node whose clock is outside it, and
+        from 0.8.6 a commit on a head stamped further ahead than the bound is refused too (RegisterStampAhead) until real time
+        passes it. docs/guide/registers.md explains it.
     constraints:
       - >-
         An object is one extent: at most 16 MiB as configured by default, and never above 128 MiB on the wire. A
