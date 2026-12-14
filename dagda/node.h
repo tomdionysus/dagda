@@ -799,15 +799,18 @@ class DAGDA_EXPORT Node {
   std::atomic<std::thread::id> _opener{};
   std::atomic<bool> _stop_requested{false};
   // Whether the Context may reach the parts: true from the end of a successful open until
-  // stop(). A Context call holds the shared side while it touches the parts (an asynchronous
-  // one while it submits, a blocking one that is not built on its asynchronous form for its
-  // whole wait); open() and stop() take the exclusive side only to set the flag. Lock order:
-  // first of all, before _open_mutex, _reload_mutex, _maintenance_mutex and every part's
-  // lock; stop() takes it holding none. Never taken twice on one thread: a hosted system's
-  // code run under a node lock or inside a Context call must not call the Context.
+  // stop(). A Context call counts itself in `_calls`, then reads `_alive`, and touches the parts
+  // only if it is set (an asynchronous call while it submits, a blocking one that is not built on
+  // its asynchronous form for its whole wait). stop() clears `_alive`, then waits for `_calls` to
+  // reach zero before it tears anything down. No call ever waits to enter, so a call nested in
+  // another, or one made while stop() waits, is answered at once (refused once the node stops).
+  // stop() must not be called from inside a Context call: it would wait for itself.
   friend class detail::NodeAlive;
-  mutable dannan::contract::IoSharedMutex _alive_mutex;
-  bool _alive DANNAN_GUARDED_BY(_alive_mutex) = false;
+  std::atomic<bool> _alive{false};
+  std::atomic<uint64_t> _calls{0};
+  // Only for stop()'s wait for `_calls`; the last call out notifies under it. Taken holding nothing.
+  dannan::contract::IoMutex _calls_mutex;
+  std::condition_variable _calls_done;
   const std::shared_ptr<const domain::StorageKey> _key;
   NodeOptions _options;
   const dannan::status::ScopedLogger _logger;

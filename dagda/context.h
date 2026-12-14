@@ -1026,7 +1026,9 @@ class DAGDA_EXPORT Context {
     /// answer. `wait`: none runs under the arbiter's no-progress window; zero tries
     /// once. Nothing when refused, cancelled or stopping. `cancelled`, when given, is
     /// co-owned for the whole wait. Blocks the caller's own thread. Throws
-    /// std::invalid_argument for the control frame (law 1).
+    /// std::invalid_argument for the control frame (law 1). An admission may be held
+    /// past Node::stop(), which refuses any still waiting; it must be dropped before the
+    /// node is destroyed.
     std::optional<store::DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,
                                                    std::shared_ptr<std::atomic_bool> cancelled = {});
     /// One completed DATA read or write of the owner's on these devices: feeds

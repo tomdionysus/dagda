@@ -368,6 +368,23 @@ TEST(ContextAfterStop, TheSameContextServesFromTheOpenAndRefusesAfterTheStop) {
   EXPECT_EQ(api.registers().get(opened.space, "k", deadline).why, stopping);
 }
 
+// A host may still hold a DATA admission when the node stops: the credit and the slot it names
+// stay until the node is destroyed, so dropping it after the stop gives them back into live parts
+// (ASan names the freed arbiter otherwise). One still waiting is refused by the stop, not its wait.
+TEST(ContextAfterStop, AnAdmissionHeldAcrossTheStopIsDroppedSafely) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  ASSERT_TRUE(a.dagda_node().running());
+  auto& devices = a.api().devices();
+  auto held = devices.admit_data(dannan::sched::FrameType::loader, 4096, std::chrono::milliseconds(1000));
+  ASSERT_TRUE(held);
+  ASSERT_TRUE(held->credit);
+  a.dagda_node().stop();
+  EXPECT_FALSE(devices.admit_data(dannan::sched::FrameType::loader, 4096, std::chrono::milliseconds(0)));
+  held.reset();
+}
+
 // One thread calls through the Context while another stops the node: every call answers, each
 // asynchronous one on the executor it named, and none crashes. Calls land before the stop, while
 // it runs and after it returns.
