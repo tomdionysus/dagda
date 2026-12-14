@@ -3528,8 +3528,6 @@ TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
       if (std::all_of(live.begin(), live.end(), [&](const auto& id) { return joiner.data().has(id); })) break;
       const auto started = joiner.store().repair_step(lists, 1ULL << 30, wide);
       const auto drained = joiner.store().repair_drain(30s);
-      // A pass that left a pull on a retry says when it is due: the case's clock goes there.
-      if (const auto due = drained.retry_in ? drained.retry_in : started.retry_in) time.advance(*due);
     }
     for (const auto& id : live) ASSERT_TRUE(joiner.data().has(id)) << "round " << round;
     after.push_back(heap_beyond_pools());
