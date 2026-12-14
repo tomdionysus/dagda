@@ -352,11 +352,12 @@ class SimStore {
   struct Shared {
     Shared(dannan::test::sim::SimNodes& sim, Options given) : nodes(sim), options(std::move(given)) {}
 
-    // The cluster's authority as dannan-ca keeps it: a key from the Suite's Signer, certificates
-    // through the Suite's Certificates, so a node key made under that Suite (ML-DSA-65) is one it
-    // can certify. Valid from before the world's first wall time (NodeClock's epoch, less any
-    // skew a test gives), so its certificates are already valid in simulated time.
+    /// The cluster's authority as dannan-ca keeps it: a key from the Suite's Signer, certificates
+    /// through the Suite's Certificates, so a node key made under that Suite (ML-DSA-65) is one it
+    /// can certify. Valid from before the world's first wall time (NodeClock's epoch, less any
+    /// skew a test gives), so its certificates are already valid in simulated time.
     struct Authority {
+      /// A new authority under `of`.
       explicit Authority(const dannan::crypto::Suite& of)
           : suite(of),
             key(of.identity.generate()),
