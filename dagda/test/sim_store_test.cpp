@@ -629,6 +629,69 @@ TEST(SimStore, ANodeWhoseCutOffPeerTriedTheSpacesLeaseCatchesUpAfterTheHeal) {
                                << behind << ", unheard " << last->unheard.size();
 }
 
+// As above, with Aonbharr's retry loop (names_tenant_intake_test.cpp retries() at 5fccb34, its probe of
+// 2026-12-14): after the heal node 0 takes the space's lease and gives it back every 100 ms of the
+// world, a round each, while node 1 asks a fresh caught_up of 2.5 s throughout. One of node 1's
+// answers within 30 s of the world must be true.
+TEST(SimStore, ANodeIsCaughtUpWithWhileItsPeerTakesAndGivesBackTheSpacesLeaseEveryRound) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.leases.absence = std::chrono::seconds(60);
+    node.leases.rank_step = std::chrono::seconds(10);
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const std::string name = "aonbharr.tenants";
+  const auto space = open_registers(world, stores, 1, name);
+
+  nodes.network().partition({{0}, {1}});
+  ASSERT_EQ(open_registers(world, stores, 0, name), space);
+  for (int i = 0; i < 4; ++i) {
+    (void)call<lease::Acquisition>(world, [&](auto executor, auto done) { stores.api(0).leases().acquire(name, "change", deadline, executor, done); });
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
+  }
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  auto answers = std::make_shared<std::vector<CaughtUp>>();
+  auto asking = std::make_shared<bool>(false);
+  size_t rounds = 0;
+  size_t released = 0;
+  const auto healed_at = world.now_ms();
+  auto caught = [&] { return std::any_of(answers->begin(), answers->end(), [](const CaughtUp& one) { return one.caught_up; }); };
+  while (world.now_ms() - healed_at < 30000 && !caught()) {
+    if (!*asking) {
+      *asking = true;
+      stores.api(1).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(2500), world.io.get_executor(),
+                                      [answers, asking](CaughtUp one) {
+                                        answers->push_back(std::move(one));
+                                        *asking = false;
+                                      });
+    }
+    ++rounds;
+    const auto taken =
+        call<lease::Acquisition>(world, [&](auto executor, auto done) { stores.api(0).leases().acquire(name, "change", deadline, executor, done); });
+    if (taken && taken->lease && taken->outcome == lease::Acquisition::Outcome::taken) {
+      const auto gone = call<lease::Release>(
+          world, [&](auto executor, auto done) { stores.api(0).leases().release(name, "change", *taken->lease, deadline, executor, done); });
+      if (gone && gone->released) ++released;
+    }
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+  }
+  std::string seen;
+  for (const auto& one : *answers) {
+    seen += "\n  " + std::string(one.caught_up ? "caught up" : "behind") + " at " + std::to_string(one.at.generation);
+    for (const auto& b : one.behind) seen += " behind " + std::to_string(b.head.generation);
+    if (!one.unheard.empty()) seen += " unheard " + std::to_string(one.unheard.size());
+  }
+  EXPECT_TRUE(caught()) << rounds << " rounds, " << released << " released, " << answers->size() << " answers:" << seen;
+}
+
 // Aonbharr's order as its fixture has it (names_tenant_intake_test.cpp, 0.8.5): node 1 opens the
 // space while both are up; a cut and a heal pass with node 0 making no store call; once the nodes
 // see each other again node 0 opens the space for the first time, takes a lease and commits at once.
