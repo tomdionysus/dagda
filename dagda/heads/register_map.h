@@ -400,6 +400,14 @@ class DAGDA_EXPORT RegisterMap {
   RegisterRestampOutcome restamp(const State& state, const Hash256& hash, uint64_t at_ms, uint64_t wall_ms, TreeNodeStore& nodes) const;
   /// The fixed author of every restamp commit.
   static NodeId restamp_author() noexcept;
+  /// What dagda-restamp --print shows of a head: how many registers are stamped past `wall_ms`'s
+  /// millisecond, and the highest stamp the head or any register carries.
+  struct StampsPast {
+    uint64_t registers = 0;  ///< Registers stamped past the wall.
+    uint64_t highest = 0;    ///< The highest stamp, the head's lamport included.
+  };
+  /// StampsPast of `state`, reading its whole tree from `nodes`; none past on genesis.
+  StampsPast stamps_past(const State& state, uint64_t wall_ms, TreeNodeStore& nodes) const;
 
   /// The expiry clock, in wall nanoseconds: what an owner computes time left against.
   int64_t now() const noexcept;

@@ -29,6 +29,7 @@ add_library(dagda SHARED
   heads/register_spaces.cpp
   heads/replica.cpp
   heads/node_pack.cpp
+  heads/offline_restamp.cpp
   heads/own_files.cpp
   heads/retirement.cpp
   heads/sealed_file.cpp

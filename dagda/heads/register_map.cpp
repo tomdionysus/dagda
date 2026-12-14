@@ -1033,6 +1033,19 @@ RegisterRestampOutcome RegisterMap::restamp(const State& state, const Hash256& h
   return out;
 }
 
+RegisterMap::StampsPast RegisterMap::stamps_past(const State& state, uint64_t wall_ms, TreeNodeStore& nodes) const {
+  const auto& head = head_cast(state);
+  StampsPast out;
+  out.highest = head.lamport;
+  if (!head.root) return out;
+  const uint64_t limit = (wall_ms << 16) | 0xFFFF;
+  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string&, const Register& value) {
+    out.highest = std::max(out.highest, value.stamp);
+    if (value.stamp > limit) ++out.registers;
+  });
+  return out;
+}
+
 int64_t RegisterMap::now() const noexcept { return static_cast<int64_t>(_wall.unix_ms()) * 1000000; }
 
 std::optional<Register> RegisterMap::held(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const {
