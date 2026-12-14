@@ -91,7 +91,7 @@ instrumented() { # a sanitizer's symbol prefix: both libraries the suite loads m
 # The cases that fault a directory through its permissions, which root ignores, so they skip as
 # root: run again as nobody (the coordinator, 2026-12-06), until they fault through the file-system
 # port's fake instead (the IoC queue).
-permission_cases="NodeSeams.AStopInsideTheClaimsCompactionWaitsForItsEndThenComesThrough:NodeSeams.AStopBetweenBackendsComesThroughAndTheNextRunFinishes:StoreRepair.ARootQuestionWhileHoldingsSeedIsRefused"
+permission_cases="NodeSeams.AStopInsideTheClaimsCompactionWaitsForItsEndThenComesThrough:NodeSeams.AStopBetweenBackendsComesThroughAndTheNextRunFinishes:StoreRepair.ARootQuestionWhileHoldingsSeedIsRefused:StoreLocalStore.OpeningAStoreWhosePacksNeedNoCutOpensThemOnlyForReading"
 
 # Runs its arguments (an env prefix and the command) in the build tree. With Macha's fixtures
 # (DAGDA_MACHA_FIXTURES, the Pi gate of record) a skip is a failure, but for the permission cases
