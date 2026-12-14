@@ -3510,11 +3510,20 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input,
   return out;
 }
 
-bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const contract::RetentionDot& dot, ClaimScope scope, const WriteScope& by) {
+bool DistributedStore::retain_control(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, ClaimScope scope, const WriteScope& by) {
+  return retain_control(ids, dot, scope, by, claim_bound()).held_here;
+}
+
+ControlClaim DistributedStore::retain_control(const std::vector<ObjectId>& input, const contract::RetentionDot& dot, ClaimScope scope, const WriteScope& by,
+                                              std::chrono::milliseconds) {
+  ControlClaim out;
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-  if (ids.empty()) return true;
+  if (ids.empty()) {
+    out.held_here = true;
+    return out;
+  }
   const auto writer = writer_of(by.principal, by.prefix);
   const size_t sought = scope == ClaimScope::here         ? 1
                         : scope == ClaimScope::every_node ? std::numeric_limits<size_t>::max()
@@ -3529,7 +3538,10 @@ bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const 
   // it. An object that cannot be made local now is not claimed here; its
   // holder's own head protects it.
   std::erase_if(ids, [&](const ObjectId& id) { return !ensure_control_local(id); });
-  if (ids.empty()) return true;
+  if (ids.empty()) {
+    out.held_here = true;
+    return out;
+  }
 
   const auto put_graph_on = [&](const NodeRecord& target) {
     if (target.id == _self) {
@@ -3583,18 +3595,28 @@ bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const 
   if (const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(); total >= 250)
     _logger.debug("CONTROL retention claim objects=" + std::to_string(ids.size()) + " sought=" + std::to_string(sought) + " tried=" + std::to_string(tried) +
                   " retained=" + std::to_string(retained) + " total_ms=" + std::to_string(total));
-  return local_retained;
+  out.held_here = local_retained;
+  out.held_by = retained;
+  return out;
 }
 
 void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
                               boost::asio::any_io_executor executor, RetainDone done) {
-  auto job = [this, type, ids, dot, writer = std::move(writer), scope, executor, done]() {
+  retain(type, std::move(ids), dot, std::move(writer), scope, claim_bound(), std::move(executor), std::move(done));
+}
+
+void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
+                              std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, RetainDone done) {
+  auto job = [this, type, ids, dot, writer = std::move(writer), scope, deadline, executor, done]() {
     RetainOutcome outcome;
     try {
       if (type == contract::RetentionClass::data) {
         outcome.unheld = retain_data(ids, dot, writer);
       } else {
-        outcome.held_here = retain_control(ids, dot, scope, writer);
+        auto claim = retain_control(ids, dot, scope, writer, deadline);
+        outcome.held_here = claim.held_here;
+        outcome.given_up = std::move(claim.given_up);
+        outcome.owed = claim.owed;
       }
       outcome.ran = true;
     } catch (const std::exception& error) {

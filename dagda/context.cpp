@@ -310,7 +310,10 @@ void Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId
     evidence.why = "the deadline passed with the claim still running; it may yet land, and claiming again is harmless";
     boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
   });
-  _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, std::move(executor),
+  // The store's work ends by the deadline too, less a reserve for its answer to be posted
+  // before the deadline's own (contract version 9).
+  const auto work = deadline - std::min(deadline / 10, std::chrono::milliseconds(500));
+  _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, work, std::move(executor),
                        [deadline_of, shared_done, base](store::RetainOutcome outcome) {
                          if (!deadline_of->answer()) return;
                          auto evidence = base;
@@ -318,6 +321,8 @@ void Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId
                          evidence.unheld = std::move(outcome.unheld);
                          evidence.held_here = outcome.held_here;
                          evidence.why = std::move(outcome.why);
+                         evidence.given_up = std::move(outcome.given_up);
+                         evidence.owed = outcome.owed;
                          (*shared_done)(std::move(evidence));
                        });
 }

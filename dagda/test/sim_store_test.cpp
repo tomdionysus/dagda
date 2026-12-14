@@ -1426,6 +1426,53 @@ TEST(SimStore, AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGiv
   EXPECT_GT(stores.node(0).store().control_owed_count(), 0u) << "what it gave up on is owed";
 }
 
+// The same finding in the claim a commit makes: Claims::retain took a deadline that only answered
+// the caller, while the store's work went on asking each peer in turn on one of the store's
+// workers. The deadline now bounds the work: the peers are asked side by side, it answers by the
+// deadline as finished, and names the peers it gave up on, which are owed (contract version 9).
+TEST(SimStore, AControlClaimUnderAOneWayCutEndsItsWorkByItsDeadlineNamingThePeersGivenUpOn) {
+  World world(35);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A one-way cut leaves the peers listed as present: nothing marks them dead during the case.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.store.control_call = std::chrono::seconds(10);
+    node.store.metadata_call = std::chrono::seconds(10);
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto data = bytes("a node of a tree, claimed under a one-way cut");
+  const auto id = store::object_id(data);
+  ASSERT_TRUE(stores.api(0).control().put(id, data));
+
+  // Node 0's messages reach its peers; nothing of theirs reaches node 0.
+  nodes.network().block(1, 0);
+  nodes.network().block(2, 0);
+  const std::chrono::milliseconds bound{2000};
+  const contract::RetentionDot dot{nodes.id(0), 1};
+  const auto began = world.now_ms();
+  const auto claimed = call<ClaimEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).claims().retain(contract::RetentionClass::control, {id}, dot, WriteScope{}, bound, executor, done, Context::Claims::Scope::every_node);
+  });
+  const auto took = world.now_ms() - began;
+  nodes.network().heal();
+  ASSERT_TRUE(claimed) << "the claim never answered";
+  EXPECT_LT(took, static_cast<uint64_t>(bound.count()) + 1000u) << "the claim outlasted its caller's deadline";
+  // Finished: the store's own work ended by the deadline, not only the answer to the caller.
+  EXPECT_TRUE(claimed->finished) << claimed->why;
+  EXPECT_TRUE(claimed->held_here);
+  std::vector<dannan::identity::NodeId> peers{nodes.id(1), nodes.id(2)};
+  std::sort(peers.begin(), peers.end());
+  EXPECT_EQ(claimed->given_up, peers) << "the claim must name both peers it gave up on";
+  EXPECT_TRUE(claimed->owed);
+  EXPECT_TRUE(stores.api(0).claims().retained(contract::RetentionClass::control, id));
+  EXPECT_GT(stores.node(0).store().control_owed_count(), 0u) << "what it gave up on is owed";
+}
+
 // The debt is durable: the writer restarts before its peers come back, and still pays it.
 TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
   World world(32);

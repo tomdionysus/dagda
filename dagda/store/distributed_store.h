@@ -270,6 +270,26 @@ struct DAGDA_EXPORT RetainOutcome {
   std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
   bool held_here = false;        ///< CONTROL: the local claim held.
   std::string why;               ///< What stopped it.
+  /// CONTROL: present nodes asked that had not taken the claim by the deadline, sorted
+  /// (contract version 9).
+  std::vector<dannan::identity::NodeId> given_up;
+  /// CONTROL: the claim fell short of its scope, and the rest is owed under the same dot
+  /// (contract version 9).
+  bool owed = false;
+};
+
+/// What a CONTROL claim came to: `held_here`, this node's own claim held; `held_by`, the
+/// nodes it holds on, this one included. `given_up` names, sorted, the present nodes asked
+/// that had not taken it by the deadline; `not_local` the objects, sorted, that could not
+/// be made local in time and so were not claimed (their holder's head protects them);
+/// `owed`, the claim fell short of its scope and the rest is owed under the same dot
+/// (contract version 9).
+struct DAGDA_EXPORT ControlClaim {
+  bool held_here = false;                          ///< This node's own claim held.
+  size_t held_by = 0;                              ///< Nodes holding the claim, this one included.
+  std::vector<dannan::identity::NodeId> given_up;  ///< Present nodes asked that had not taken it by the deadline, sorted.
+  std::vector<ObjectId> not_local;                 ///< Objects not made local in time, so not claimed, sorted.
+  bool owed = false;                               ///< Short of its scope: the rest is owed.
 };
 
 /// What a CONTROL offer did: `held_by` counts the nodes that hold every object
@@ -784,12 +804,25 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// node checks `writer` as it checks a write (WriteScope); a node that
   /// refuses it claims nothing.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, const WriteScope& writer = {});
-  /// The CONTROL claim, as above.
+  /// The CONTROL claim, as above, ending by `deadline`: the peers it needs are asked side
+  /// by side, every call placed within what is left, and when the deadline passes no
+  /// further call is placed. What it fell short of is named and owed (ControlClaim).
+  ControlClaim retain_control(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, ClaimScope scope, const WriteScope& writer,
+                              std::chrono::milliseconds deadline);
+  /// The CONTROL claim, bounded by claim_bound().
+  /// @deprecated Use the form with a deadline, which names what it gave up on.
   bool retain_control(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, ClaimScope scope = ClaimScope::everywhere,
                       const WriteScope& writer = {});
+  /// The bound a claim given no deadline runs within: what one peer's claim could take
+  /// before contract version 9 (two control calls and a metadata call).
+  std::chrono::milliseconds claim_bound() const { return 2 * _options.control_call + _options.metadata_call; }
   /// Either claim, run on the store's workers and its outcome posted to
-  /// `executor`, never inline. `scope` is read for CONTROL only. Waits on
-  /// what the blocking form waits on, each peer within control_call.
+  /// `executor`, never inline. `scope` is read for CONTROL only. The CONTROL
+  /// claim ends by `deadline`, as retain_control's form with one.
+  void retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
+              std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, RetainDone done);
+  /// The same, bounded by claim_bound().
+  /// @deprecated Use the form with a deadline.
   void retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
               boost::asio::any_io_executor executor, RetainDone done);
 

@@ -125,6 +125,12 @@ struct DAGDA_EXPORT ClaimEvidence {
   std::vector<ObjectId> unheld;                                    ///< DATA: the objects, sorted, no node present holds.
   bool held_here = false;                                          ///< CONTROL: this node's own claim held.
   std::string why;                                                 ///< What stopped it, or that the deadline passed.
+  /// CONTROL: present nodes asked that had not taken the claim by the deadline, sorted
+  /// (contract version 9).
+  std::vector<dannan::identity::NodeId> given_up;
+  /// CONTROL: the claim fell short of its scope; the rest is owed under the same dot
+  /// (contract version 9).
+  bool owed = false;
 };
 
 /// What opening a head space came to. `opened`: it replayed and stands at
