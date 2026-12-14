@@ -444,6 +444,128 @@ INSTANTIATE_TEST_SUITE_P(SimStore, AHealConverges,
                                   "ms";
                          });
 
+// Aonbharr's NamesTenantWitness.ANodeCutOffNamesThePeersItDidNotHear (develop 021e87b3, 2026-12-14):
+// three nodes hold the space; node 2 is cut off from the other two until its roster has dropped them.
+// Its fresh caught_up must not be caught up: both are holders it did not hear (context.h, CaughtUp).
+TEST(SimStore, ANodeCutOffFromEveryHolderIsNotCaughtUpAndNamesThemUnheard) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 0);
+  ASSERT_EQ(open_registers(world, stores, 1), space);
+  ASSERT_EQ(open_registers(world, stores, 2), space);
+  ASSERT_TRUE(put_key(world, stores, 0, space, "before"));
+
+  nodes.network().partition({{0, 1}, {2}});
+  ASSERT_TRUE(test::run_paced(
+      world, [&] { return nodes.node(2).context().nodes().active().size() == 1; }, std::chrono::seconds(120)))
+      << "node 2's roster never dropped its peers";
+  const auto answer = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(2).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(2500), executor, done);
+  });
+  ASSERT_TRUE(answer) << "never answered";
+  EXPECT_TRUE(answer->finished) << answer->why;
+  EXPECT_FALSE(answer->caught_up) << "peers compared " << answer->peers_compared << ", unheard " << answer->unheard.size();
+  EXPECT_EQ(answer->unheard.size(), 2u);
+}
+
+// The caught-up rule with a member down (the coordinator, 2026-12-14): three nodes hold the space and
+// node 2 is cut off until node 0's roster drops it. Node 0 has heard every active holder and two of the
+// three, itself counted: caught up, naming node 2 unheard.
+TEST(SimStore, ANodeWithOneMemberOfThreeDownForGoodIsCaughtUpAndNamesItUnheard) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 0);
+  ASSERT_EQ(open_registers(world, stores, 1), space);
+  ASSERT_EQ(open_registers(world, stores, 2), space);
+  ASSERT_TRUE(put_key(world, stores, 0, space, "before"));
+
+  nodes.network().partition({{0, 1}, {2}});
+  ASSERT_TRUE(test::run_paced(
+      world, [&] { return nodes.node(0).context().nodes().active().size() == 2; }, std::chrono::seconds(120)))
+      << "node 0's roster never dropped node 2";
+  const auto answer = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(2500), executor, done);
+  });
+  ASSERT_TRUE(answer) << "never answered";
+  EXPECT_TRUE(answer->finished) << answer->why;
+  EXPECT_TRUE(answer->caught_up) << "peers compared " << answer->peers_compared << ", unheard " << answer->unheard.size();
+  EXPECT_EQ(answer->unheard, std::vector<heads::NodeId>{nodes.node(2).context().identity().id()});
+}
+
+// A member retired (Dannan's retire(), an operator's word that it has gone for good) is no longer a
+// holder: node 0, with node 2 cut off and then retired, is caught up with nobody unheard.
+TEST(SimStore, ARetiredMemberNoLongerCountsAsAHolder) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 0);
+  ASSERT_EQ(open_registers(world, stores, 1), space);
+  ASSERT_EQ(open_registers(world, stores, 2), space);
+  ASSERT_TRUE(put_key(world, stores, 0, space, "before"));
+
+  nodes.network().partition({{0, 1}, {2}});
+  ASSERT_TRUE(test::run_paced(
+      world, [&] { return nodes.node(0).context().nodes().active().size() == 2; }, std::chrono::seconds(120)))
+      << "node 0's roster never dropped node 2";
+  ASSERT_TRUE(nodes.node(0).context().nodes().retire(nodes.node(2).context().identity().id()));
+  const auto answer = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(2500), executor, done);
+  });
+  ASSERT_TRUE(answer) << "never answered";
+  EXPECT_TRUE(answer->finished) << answer->why;
+  EXPECT_TRUE(answer->caught_up) << "peers compared " << answer->peers_compared << ", unheard " << answer->unheard.size();
+  EXPECT_TRUE(answer->unheard.empty());
+}
+
+// No loosening among live nodes: all three are active, and node 2 cannot answer within the call
+// (cut off for less than dead_after). Node 0 has heard a majority but not every active holder: not
+// caught up, naming node 2, until node 2 answers.
+TEST(SimStore, ANodeIsNotCaughtUpWhileAnActiveHolderHasNotAnswered) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 0);
+  ASSERT_EQ(open_registers(world, stores, 1), space);
+  ASSERT_EQ(open_registers(world, stores, 2), space);
+  ASSERT_TRUE(put_key(world, stores, 0, space, "before"));
+
+  nodes.network().partition({{0, 1}, {2}});
+  const auto silent = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(500), executor, done);
+  });
+  ASSERT_EQ(nodes.node(0).context().nodes().active().size(), 3u) << "node 2 left the roster within the call: the case needs it active";
+  ASSERT_TRUE(silent) << "never answered";
+  EXPECT_TRUE(silent->finished) << silent->why;
+  EXPECT_FALSE(silent->caught_up) << "caught up with an active holder unheard";
+  EXPECT_EQ(silent->unheard, std::vector<heads::NodeId>{nodes.node(2).context().identity().id()});
+
+  nodes.network().heal();
+  const auto answered = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(2500), executor, done);
+  });
+  ASSERT_TRUE(answered) << "never answered";
+  EXPECT_TRUE(answered->caught_up) << "peers compared " << answered->peers_compared << ", unheard " << answered->unheard.size();
+  EXPECT_TRUE(answered->unheard.empty());
+}
+
 // One peer cut off in the middle of its exchanges holds back neither the peers that answer nor the
 // other spaces: nodes 0 and 1 meet again at the moment node 2 goes, and agree on every space within
 // the same bound while it stays away. Eight spaces, so that a wait each space pays in turn shows.
