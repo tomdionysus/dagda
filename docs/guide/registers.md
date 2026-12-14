@@ -97,8 +97,8 @@ A space whose head carries a stamp more than `max_ahead` past this node's wall t
 a clock was set ahead) refuses every commit with `RegisterStampAhead`, whose `space()` and
 `ahead()` say where and how far, and writes nothing: every peer would refuse the head it made.
 This is not a `RegisterRefused`, which means the space was opened with other options. It clears
-when real time passes the stamp. A register map serves one space. See
-@ref time "The problem is Time".
+when real time passes the stamp, so every node's clock must be kept synchronised. A register map
+serves one space. See @ref time "The problem is Time".
 
 ### Lamport stamps
 
@@ -214,6 +214,11 @@ Read at the head the notice names, its `after`, with `get_at`, `get_register_at`
 arrive before the current view has moved, and such a read then answers the older head.
 
 @snippet registers.cpp watch
+
+`unwatch` fences delivery: once it returns nothing more is delivered for the token, and a
+notice already posted and not yet run is dropped. It waits for that watch's notice running on
+another thread, never for one it is called from, so a notice may unwatch itself. Never call
+`unwatch` while holding a lock the watch's notice takes.
 
 `changed(space, before, after, prefix, from, operations)` answers the keys under `prefix`
 whose registers differ between two heads this node holds, with both sides as held (a

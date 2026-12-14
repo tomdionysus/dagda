@@ -754,6 +754,7 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _cache(stores.cache),
       _claims(stores.claims),
       _ledger(stores.ledger),
+      _currency(stores.currency),
       _owed(stores.owed),
       _options(options),
       _time(context.time().source()),
@@ -3522,7 +3523,7 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
     local.why = "storage_busy: DATA admission busy or stopping";
     every(local, RemoveState::unreachable);
   } else {
-    local.objects = remove_here({_data, _claims, _ledger, &_cache}, ids, observed);
+    local.objects = remove_here({_data, _claims, _ledger, &_cache, _currency}, ids, observed, &local.why);
   }
   evidence.nodes.push_back(std::move(local));
 
@@ -3981,7 +3982,7 @@ void DistributedStore::fetch_many_from(NodeRecord peer, std::vector<ObjectId> id
               }
               item.again = true;
             } else if (i < objects.size() && objects[i].as == message::Fetched::sent && object_id(objects[i].data) == ids[i]) {
-              if (const auto admitted = store->admit_data(FrameType::speculative, objects[i].data.size(), no_caller_deadline)) {
+              if (const auto admitted = store->admit_data(FrameType::speculative, objects[i].data.size(), store->_options.data_wait)) {
                 const auto at = static_cast<size_t>(objects[i].data.data() - reply->payload.data());
                 if (store->_data.put_in_place(ids[i], std::span<uint8_t>(reply->payload).subspan(at, objects[i].data.size()))) {
                   item.ok = true;

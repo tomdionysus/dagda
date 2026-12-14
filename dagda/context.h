@@ -445,10 +445,12 @@ class DAGDA_EXPORT Context {
     /// checks `writer` as it checks a write, releases on each object only the
     /// claims `observed` dominates (a claim written where the caller has not
     /// seen survives, partition or not), and deletes its copy at once where no
-    /// claim remains and the inventory it last published, complete, does not
-    /// refer to it; it keeps it otherwise. A node publishes its inventory at
-    /// the start of each collector pass, not at a commit: an object a commit
-    /// just stopped naming is kept until the next pass has published. The evidence names, node by node and object by object,
+    /// claim remains and its current inventory, published and complete, does
+    /// not refer to it; it keeps it otherwise. A node publishes its inventory at
+    /// the start of each collector pass, not at a commit. An inventory behind the
+    /// state it describes keeps every copy, and that node's `why` says so: with
+    /// an owner registered, so does a maintenance pass running, which is not
+    /// waited on. The evidence names, node by node and object by object,
     /// what was removed, which claim kept a copy, what the inventory kept,
     /// which node refused the scope and why, and which could not be reached
     /// (a member of the replication set not present among them). Idempotent:
@@ -655,8 +657,10 @@ class DAGDA_EXPORT Context {
     /// moves, a peer's commit arriving included. The executor must outlive the watch.
     /// Waits on nothing.
     HeadWatch watch(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(heads::HeadMoved)> notice);
-    /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is
-    /// posted for the token after it returns. Waits on nothing.
+    /// Withdraws the watch `token` names; nothing for a space not open here. Once it returns,
+    /// nothing more is delivered for the token: a notice already posted and not yet run is
+    /// dropped. Never call unwatch while holding a lock the watch's notice takes. Waits as
+    /// locks: for the token's notice running on another thread, never for one it is called from.
     void unwatch(const heads::SpaceId& space, uint64_t token);
     /// The keys whose entries differ between two heads this node holds, a page at a time
     /// in key order, with the owner's tree: heads::Space::changed. Reads only where the
@@ -762,8 +766,10 @@ class DAGDA_EXPORT Context {
     /// kept, refreshed by their notices and adverts, so a table query answers at once. The executor
     /// must outlive the watch. Waits on nothing.
     CaughtUpWatch watch_caught_up(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(CaughtUp)> notice);
-    /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is posted for
-    /// the token after it returns. Waits on nothing.
+    /// Withdraws the watch `token` names; nothing for a space not open here. Once it returns,
+    /// nothing more is delivered for the token: a notice already posted and not yet run is
+    /// dropped. Never call unwatch while holding a lock the watch's notice takes. Waits as
+    /// locks: for the token's notice running on another thread, never for one it is called from.
     void unwatch_caught_up(const heads::SpaceId& space, uint64_t token);
 
     /// Whether the space's files on this node are an older copy put back (contract version 9). After

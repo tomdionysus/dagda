@@ -365,6 +365,11 @@ struct DAGDA_EXPORT DistributedStoreOptions {
   /// no deadline (background work, repair, opportunistic copies, a read or a
   /// write with none) waits under the arbiter's no-progress window instead.
   std::chrono::milliseconds admission_wait{30000};
+  /// How long repair's store of an object a fetch brought waits for credit and a device
+  /// slot before it is left for repair's next try (StorageServerOptions::data_wait, the
+  /// serving side's bound, and its figures). Present since 0.1.x as an unbounded wait;
+  /// bounded from 0.8.6.
+  std::chrono::milliseconds data_wait{120000};
   /// Repair's decision trace (each copy pushed, pull and local drop, in
   /// decision order), for tests: kind "repair" and the decision.
   std::function<void(std::string_view kind, std::string_view detail)> repair_trace;
@@ -544,6 +549,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
     /// members come back. None: nothing is recorded, and only prompt replication and repair
     /// follow a short write.
     ledger::OwedCopies* owed = nullptr;
+    /// Whether the ledger's inventory is still the owner's state, asked before an instant
+    /// delete uses it. None: it is taken as current.
+    const InventoryCurrency* currency = nullptr;
   };
 
   /// How many copies of an object the nodes present hold (the copy count, Ilmarinen's ask; the
@@ -962,6 +970,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   PersistentBlockCache& _cache;
   contract::ClaimStore& _claims;
   const contract::ObjectLedger* const _ledger;
+  const InventoryCurrency* const _currency;
   ledger::OwedCopies* const _owed;
   const DistributedStoreOptions _options;
   const dannan::contract::TimeSource& _time;

@@ -72,7 +72,33 @@ RegisterWriters refer(const Space& space, const RegisterMap& map, const SpaceVie
   return writers;
 }
 
+// The open spaces' stamp, as generation() answers it.
+uint64_t stamp(const RegisterSpaces& registers, const Spaces* spaces) {
+  if (!spaces) return 0;
+  bool any = false;
+  Sha256Hasher hash;
+  hash_text(hash, "dagda.register-reachability.generation");
+  for (const auto& [id, map] : registers.snapshot()) {
+    const auto* space = map ? spaces->find(id) : nullptr;
+    if (!space) continue;
+    any = true;
+    stamp_space(hash, id, space->current_generation(), space->current_revision(), space->usable_head_identities());
+  }
+  return any ? as_generation(hash.finish()) : 0;
+}
+
 }  // namespace
+
+std::optional<std::string> registers_behind(const RegisterSpaces& registers, const Spaces* spaces, uint64_t generation) {
+  if (spaces)
+    for (const auto& [id, map] : registers.snapshot()) {
+      const auto* space = map ? spaces->find(id) : nullptr;
+      const auto* exchange = space ? spaces->exchange(id) : nullptr;
+      if (exchange && exchange->known_generation() > space->current_generation()) return "a register space has a newer generation than its view";
+    }
+  if (stamp(registers, spaces) != generation) return "a register space has moved since the inventory was published";
+  return std::nullopt;
+}
 
 RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes)
     : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)) {
@@ -118,29 +144,11 @@ void RegisterReachability::prove(const Space& space, const RegisterMap& map, con
   if (author && !writers.newest.contains(*author)) _proven.insert(*author);
 }
 
-uint64_t RegisterReachability::generation() {
-  const auto spaces = open();
-  if (spaces.empty()) return 0;
-  Sha256Hasher hash;
-  hash_text(hash, "dagda.register-reachability.generation");
-  for (const auto& entry : spaces) {
-    const auto* space = _spaces->find(entry.id);
-    if (space)
-      stamp_space(hash, entry.id, space->current_generation(), space->current_revision(), space->usable_head_identities());
-    else
-      stamp_space(hash, entry.id, 0, 0, {});
-  }
-  return as_generation(hash.finish());
-}
+uint64_t RegisterReachability::generation() { return stamp(_registers, _spaces); }
 
 uint64_t RegisterReachability::known_generation() {
   constexpr auto behind = std::numeric_limits<uint64_t>::max();
-  for (const auto& entry : open()) {
-    const auto* space = _spaces->find(entry.id);
-    const auto* exchange = _spaces->exchange(entry.id);
-    if (space && exchange && exchange->known_generation() > space->current_generation()) return behind;
-  }
-  if (!_last_stamp || generation() != *_last_stamp) return behind;
+  if (!_last_stamp || registers_behind(_registers, _spaces, *_last_stamp)) return behind;
   return *_last_stamp;
 }
 
