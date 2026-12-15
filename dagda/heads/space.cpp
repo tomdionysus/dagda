@@ -427,7 +427,13 @@ CommitOutcome Space::mutate(const dannan::sched::WorkContext& work, const Mutati
 // SpaceSpec::majority: the commit is acknowledged only once a majority hold it. Outside the
 // mutation lock, so the offers to the peers hold no commit up.
 CommitOutcome Space::confirmed(CommitOutcome outcome) {
-  if (_spec.majority && !_spec.policy.is_node_local()) (void)confirm_majority(outcome.record);
+  if (!_spec.majority || _spec.policy.is_node_local()) return outcome;
+  try {
+    (void)confirm_majority(outcome.record);
+  } catch (CommitNotReplicated& error) {
+    error._outcome = std::move(outcome);
+    throw;
+  }
   return outcome;
 }
 
@@ -437,7 +443,8 @@ size_t Space::confirm_majority(const Record& record) {
   const auto needed = active / 2 + 1;
   if (held < needed)
     throw CommitNotReplicated("commit generation " + std::to_string(record.generation) + " is held by " + std::to_string(held) + " of the " +
-                              std::to_string(needed) + " nodes a majority of " + std::to_string(active) + " needs");
+                                  std::to_string(needed) + " nodes a majority of " + std::to_string(active) + " needs",
+                              held, needed);
   return held;
 }
 

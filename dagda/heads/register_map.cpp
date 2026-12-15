@@ -878,6 +878,7 @@ SpaceSpec RegisterMap::spec(std::string name) const {
   spec.codec = _codec;
   spec.merge = _merge;
   spec.policy = _options.policy;
+  spec.majority = _options.majority;
   spec.magics = register_magics();
   spec.seed_magic = register_seed_magic;
   spec.tree = _tree;

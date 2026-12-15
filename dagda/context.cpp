@@ -472,6 +472,19 @@ HeadReadEvidence Context::Heads::read(const heads::SpaceId& space, HeadRead how,
       _node, deadline, [&](boost::asio::any_io_executor executor, Read done) { read(space, how, deadline, std::move(executor), std::move(done), work); });
 }
 
+namespace {
+
+// A commit that stands here and no majority was seen to hold: not finished, and not refused.
+void say_short(MutationEvidence& out, const heads::CommitNotReplicated& short_of) {
+  out.short_of_majority = true;
+  out.held = short_of.held();
+  out.needed = short_of.needed();
+  out.outcome = short_of.outcome();
+  out.why = short_of.what();
+}
+
+}  // namespace
+
 void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                             boost::asio::any_io_executor executor, Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries,
                             dannan::sched::WorkContext work, bool supplied) {
@@ -492,6 +505,8 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
                                       out.outcome =
                                           supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity);
                                       out.finished = true;
+                                    } catch (const heads::CommitNotReplicated& short_of) {
+                                      say_short(out, short_of);
                                     } catch (const contract::MaintenanceStopping& stopping) {
                                       out.stopped = true;
                                       out.why = stopping.what();
@@ -617,11 +632,14 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
                                       out.mutation.why = space_not_open;
                                       return out;
                                     }
+                                    const auto written = std::make_shared<heads::RegisterWritten>();
                                     try {
-                                      auto committed = map->commit(*found, std::move(ops));
-                                      out.mutation.outcome = std::move(committed.outcome);
+                                      out.mutation.outcome = found->mutate_delta(map->mutation(std::move(ops), written));
                                       out.mutation.finished = true;
-                                      out.written = std::move(committed.written);
+                                      out.written = written->versions;
+                                    } catch (const heads::CommitNotReplicated& short_of) {
+                                      say_short(out.mutation, short_of);
+                                      out.written = written->versions;
                                     } catch (const heads::RegisterConflict& conflict) {
                                       out.conflict = conflict.key();
                                       out.found = conflict.found();

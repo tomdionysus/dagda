@@ -95,6 +95,12 @@ New:
 - **Documentation: "The problem is Time"** (`docs/guide/time.md`, linked from the README and the guide's first
   page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
   roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.
+- **A register commit that outlives its node** (`heads::RegisterOptions::majority`). A commit in a space opened with it
+  finishes only once a majority of the active nodes hold it. One that fewer took is unfinished, with
+  `MutationEvidence::short_of_majority`, `held` and `needed`, and the commit that stands on this node in `outcome` (a
+  register commit's versions in `written`); a head space's mutation with `SpaceSpec::majority` says the same, where it
+  gave only a reason before. Guide: Registers, "A commit that outlives its node". Test:
+  `SimStore.AMajorityRegisterCommitOutlivesItsNodeAndOneCutOffSaysItStandsHereAlone`.
 - **A peer's wrap key, fetched from the node** (`domain::WrapKeys`, `Node::wrap_keys()`). `fetch(peer, deadline,
   executor, done)` asks the node for the key its advert names, over the session Dannan's handshake authenticated,
   checks it against the advertised digest, and keeps it by digest; it gives the key with the certificate Dannan's
