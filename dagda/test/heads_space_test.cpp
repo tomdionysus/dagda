@@ -1148,6 +1148,69 @@ TEST(HeadsSpace, RecoveryEndsWhenACommitOrAReadStandsOnWhatCameBack) {
   }
 }
 
+// A peer's notice stales the view until a read that began after it. One heard while a read is
+// out may name a head that peer gave its answer without.
+TEST(HeadsSpace, ANoticeHeardWhileAReadIsOutIsReadByTheNext) {
+  SpaceBed bed;
+  heads::RemoteKnown known;
+  const auto notice = [&] {
+    ++known.epoch;
+    ++known.heard;
+  };
+  Space* reading = nullptr;
+  size_t reads = 0;
+  bool during = true;
+  bed.remote = [&] { return known; };
+  bed.converge = [&]() -> Record {
+    ++reads;
+    if (std::exchange(during, false)) notice();
+    return reading->replica().committed();
+  };
+  auto space = bed.open();
+  reading = space.get();
+  bed.found(*space);
+  (void)space->converged();
+  EXPECT_EQ(reads, 1U);
+  (void)space->converged();
+  EXPECT_EQ(reads, 2U) << "the notice heard during the first read was taken as read";
+  (void)space->converged();
+  EXPECT_EQ(reads, 2U) << "nothing was heard since the second read began";
+}
+
+// A commit and local() ask no peer, so neither answers for what a peer said before it.
+TEST(HeadsSpace, ANoticeStandsUnreadThroughACommitAndALocalRead) {
+  for (const bool by_commit : {true, false}) {
+    SpaceBed bed;
+    heads::RemoteKnown known;
+    Space* reading = nullptr;
+    size_t reads = 0;
+    bed.remote = [&] { return known; };
+    bed.converge = [&]() -> Record {
+      ++reads;
+      return reading->replica().committed();
+    };
+    auto space = bed.open();
+    reading = space.get();
+    bed.found(*space);
+    (void)space->converged();
+    ASSERT_EQ(reads, 1U);
+    ++known.epoch;
+    ++known.heard;
+    if (by_commit)
+      (void)space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["b"] = make_group(2); }));
+    else
+      (void)space->local();
+    EXPECT_EQ(reads, 1U);
+    (void)space->converged();
+    EXPECT_EQ(reads, 2U) << (by_commit ? "commit" : "local");
+    // This node's own moves alone make no read.
+    ++known.epoch;
+    (void)space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["c"] = make_group(3); }));
+    (void)space->converged();
+    EXPECT_EQ(reads, 2U);
+  }
+}
+
 // H19: replay of what a commit wrote: a reopened space materialises the delta through
 // the node store, byte for byte, and its next commit extends it.
 TEST(HeadsSpace, WhatACommitWroteReplaysAndTheNextExtendsIt) {

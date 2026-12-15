@@ -537,6 +537,7 @@ class DAGDA_EXPORT Exchange {
 
   std::atomic_uint64_t _remote_generation{0};
   std::atomic_uint64_t _remote_epoch{0};
+  std::atomic_uint64_t _heard{0};
   std::atomic_uint64_t _announcements{0};
   std::atomic_uint64_t _advertised{0};
 

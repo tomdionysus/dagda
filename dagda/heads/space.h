@@ -280,8 +280,9 @@ struct DAGDA_EXPORT MutationTiming {
 
 /// What the exchange knows of the peers' heads beyond this node's own.
 struct DAGDA_EXPORT RemoteKnown {
-  uint64_t epoch = 0;       ///< Moves with every notice.
+  uint64_t epoch = 0;       ///< Moves with every notice, and with every move of this node's own heads.
   uint64_t generation = 0;  ///< The highest generation heard of that is news.
+  uint64_t heard = 0;       ///< Moves with every word of a peer's heads, and with nothing this node does.
 };
 
 /// What a space's reads are at: a head, its state, and the witness that moves when the
