@@ -377,14 +377,12 @@ TEST(ContextAfterStop, AnAdmissionHeldAcrossTheStopIsDroppedSafely) {
   a.start();
   ASSERT_TRUE(a.dagda_node().running());
   auto& devices = a.api().devices();
-  // On the heap: GCC 14 takes the end of a local one, emptied already, for a read of what is not set.
-  using Admitted = decltype(devices.admit_data(dannan::sched::FrameType::loader, 4096, std::chrono::milliseconds(0)));
-  const std::unique_ptr<Admitted> held(new Admitted(devices.admit_data(dannan::sched::FrameType::loader, 4096, std::chrono::milliseconds(1000))));
-  ASSERT_TRUE(*held);
-  ASSERT_TRUE((*held)->credit);
+  // Dropped at the end of the case: after the stop, before the cluster and its node.
+  const auto held = devices.admit_data(dannan::sched::FrameType::loader, 4096, std::chrono::milliseconds(1000));
+  ASSERT_TRUE(held);
+  ASSERT_TRUE(held->credit);
   a.dagda_node().stop();
   EXPECT_FALSE(devices.admit_data(dannan::sched::FrameType::loader, 4096, std::chrono::milliseconds(0)));
-  held->reset();
 }
 
 // One thread calls through the Context while another stops the node: every call answers, each
