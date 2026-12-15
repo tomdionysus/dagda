@@ -267,6 +267,12 @@ struct IoReserveStats {
 // One per node, over the devices its stores share (the state path, the
 // control store and the DATA backends), as Macha's monitor is one per pool.
 // Every wait has a deadline. Thread-safe.
+//
+// Its waits are Dannan's ClassWaits, with no order among a class's waiters: a known
+// limit in 0.8.6. Every take is one slot, so no waiter is larger than another and
+// none holds others back; a newcomer can take a slot just freed only before the
+// waiter it woke runs. Dannan 0.16.0's ClassWaits wakes only the head and refuses a
+// newcomer while one waits, which closes that window; the slots take it at the repin.
 class IoReserve {
  public:
   class Slot {
