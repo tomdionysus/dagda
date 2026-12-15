@@ -12,7 +12,6 @@
 #include <unistd.h>
 
 #include <cerrno>
-#include <chrono>
 #include <cstring>
 #include <stdexcept>
 #include <string>
@@ -40,13 +39,17 @@ void write_all(int fd, std::span<const uint8_t> bytes) {
 void PosixLocalStoreFiles::install(const std::filesystem::path& path, std::span<const uint8_t> head, std::span<const uint8_t> body) {
   std::filesystem::create_directories(path.parent_path());
   // Layout v18's temporary name: the store's start-up deletes whatever it
-  // finds named ".tmp". Only a name, so the real clock, not the store's.
-  const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
-  const std::string temp = path.string() + ".tmp." + std::to_string(::getpid()) + "." + std::to_string(now_ms);
+  // finds named ".tmp". The first number free: one may be another write's, or
+  // left by a process that had this pid.
+  const std::string stem = path.string() + ".tmp." + std::to_string(::getpid()) + ".";
+  std::string temp;
   int fd = -1;
-  try {
+  for (uint64_t number = 0; fd < 0; ++number) {
+    temp = stem + std::to_string(number);
     fd = ::open(temp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-    if (fd < 0) throw std::runtime_error(std::strerror(errno));
+    if (fd < 0 && errno != EEXIST) throw std::runtime_error(std::strerror(errno));
+  }
+  try {
     write_all(fd, head);
     write_all(fd, body);
     // Durability is the domain's barrier, never an fsync here; nothing written

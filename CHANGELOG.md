@@ -32,7 +32,8 @@ Changed:
   runs `dannan-custody upgrade` before `dagda-migrate` on a node whose custody is still v1
   (`DomainStorageKey.TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge`).
 - **Every clock, file system and store device is the root's (Dannan 0.15's ports).** Nothing in the library makes a
-  clock or names the POSIX file system; the program's root makes them once and hands them on, and they outlive what
+  clock or names the POSIX file system (what still reads a process clock, maintenance stage times among it, is listed
+  by file in `contract_ioc_check_test.cpp`, which fails on any other); the program's root makes them once and hands them on, and they outlive what
   they are handed to. **`NodeOptions::wall`, `files` and `store_files` are required** (null until set, and a node
   given none refuses to open, naming it); so are `LocalStore::Services::store_files`, `ReplicaOptions::files`, `MigrationOptions::files` and
   `ManifestOptions::files`.

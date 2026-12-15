@@ -19,6 +19,7 @@ add_executable(dagda_tests
   context_after_stop_test.cpp
   contract_gates_test.cpp
   contract_include_direction_test.cpp
+  contract_ioc_check_test.cpp
   delete_stress_test.cpp
   domain_cluster_keys_test.cpp
   domain_domain_id_test.cpp
