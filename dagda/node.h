@@ -67,6 +67,17 @@ namespace dagda {
 class Context;
 namespace detail {
 class NodeAlive;
+
+// Whether the Context may reach a node's parts, and how many of its calls are inside them. Owned by
+// the node and by each call while it is inside: the last call out wakes a stop that may already have
+// seen the count at zero and gone, and the node with it.
+struct ContextCalls {
+  std::atomic<bool> alive{false};
+  std::atomic<uint64_t> inside{0};
+  // Only for stop()'s wait for `inside`; the last call out notifies under it. Taken holding nothing.
+  dannan::contract::IoMutex mutex;
+  std::condition_variable none_inside;
+};
 }  // namespace detail
 
 /// The node's DATA admission (Macha's data_inflight_bytes and its foreground
@@ -799,18 +810,14 @@ class DAGDA_EXPORT Node {
   std::atomic<std::thread::id> _opener{};
   std::atomic<bool> _stop_requested{false};
   // Whether the Context may reach the parts: true from the end of a successful open until
-  // stop(). A Context call counts itself in `_calls`, then reads `_alive`, and touches the parts
+  // stop(). A Context call counts itself `inside`, then reads `alive`, and touches the parts
   // only if it is set (an asynchronous call while it submits, a blocking one that is not built on
-  // its asynchronous form for its whole wait). stop() clears `_alive`, then waits for `_calls` to
+  // its asynchronous form for its whole wait). stop() clears `alive`, then waits for `inside` to
   // reach zero before it tears anything down. No call ever waits to enter, so a call nested in
   // another, or one made while stop() waits, is answered at once (refused once the node stops).
   // stop() must not be called from inside a Context call: it would wait for itself.
   friend class detail::NodeAlive;
-  std::atomic<bool> _alive{false};
-  std::atomic<uint64_t> _calls{0};
-  // Only for stop()'s wait for `_calls`; the last call out notifies under it. Taken holding nothing.
-  dannan::contract::IoMutex _calls_mutex;
-  std::condition_variable _calls_done;
+  const std::shared_ptr<detail::ContextCalls> _calls = std::make_shared<detail::ContextCalls>();
   const std::shared_ptr<const domain::StorageKey> _key;
   NodeOptions _options;
   const dannan::status::ScopedLogger _logger;

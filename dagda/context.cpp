@@ -22,7 +22,7 @@ namespace dagda {
 
 namespace detail {
 
-// The Context's hold on the node's parts (node.h, _alive and _calls): a call touches them only
+// The Context's hold on the node's parts (node.h, ContextCalls): a call touches them only
 // inside run() or answer(), counted, and only while the node is open, so stop() waits for it and
 // nothing it reaches is torn down under it. Entering never waits, so calls may nest.
 class NodeAlive {
@@ -30,32 +30,33 @@ class NodeAlive {
   // Runs `body` if the node is open; false, with nothing run, if not.
   template <class Body>
   static bool run(Node& node, Body&& body) {
-    const Entry entry(node);
-    if (!node._alive.load()) return false;
+    const Entry entry(node._calls);
+    if (!entry.calls->alive.load()) return false;
     std::forward<Body>(body)();
     return true;
   }
   // What `body` returns if the node is open; `refused` if not.
   template <class T, class Body>
   static T answer(Node& node, T refused, Body&& body) {
-    const Entry entry(node);
-    if (!node._alive.load()) return refused;
+    const Entry entry(node._calls);
+    if (!entry.calls->alive.load()) return refused;
     return std::forward<Body>(body)();
   }
 
  private:
-  // Counted before `_alive` is read, so a stop that cleared it and then saw no call waits for none
-  // that could still reach the parts (both sequentially consistent).
+  // Counted before `alive` is read, so a stop that cleared it and then saw no call waits for none
+  // that could still reach the parts (both sequentially consistent). Once the count is down the node
+  // may be gone, so leaving touches only what this call shares with it.
   struct Entry {
-    explicit Entry(Node& node) : node(node) { node._calls.fetch_add(1); }
+    explicit Entry(std::shared_ptr<ContextCalls> shared) : calls(std::move(shared)) { calls->inside.fetch_add(1); }
     ~Entry() {
-      if (node._calls.fetch_sub(1) != 1 || node._alive.load()) return;
-      dannan::contract::Lock calls(node._calls_mutex);
-      node._calls_done.notify_all();
+      if (calls->inside.fetch_sub(1) != 1 || calls->alive.load()) return;
+      dannan::contract::Lock lock(calls->mutex);
+      calls->none_inside.notify_all();
     }
     Entry(const Entry&) = delete;
     Entry& operator=(const Entry&) = delete;
-    Node& node;
+    const std::shared_ptr<ContextCalls> calls;
   };
 };
 
