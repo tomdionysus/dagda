@@ -964,6 +964,7 @@ class AuthorAlone {
     _cluster.start_all();
     ASSERT_TRUE(wait_until([&] { return _a->context().nodes().active().size() >= 2 && _b->context().nodes().active().size() >= 2; }));
     const auto id = _a->api().heads().id_of("test/neutral");
+    _id = id;
     _space_a = _a->dagda_node().spaces()->find(id);
     _space_b = _b->dagda_node().spaces()->find(id);
     ASSERT_TRUE(wait_until([&] { return writes(a(), "k1000x"); }, 10s)) << refused;
@@ -989,12 +990,13 @@ class AuthorAlone {
       if (!whole) return std::nullopt;
       return dannan::net::Handled::processed(dannan::net::Message{numbers.history_entry_reply, encode_history_entry(*whole), {}});
     });
-    _b->interpose(
-        [numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-          if (type == store::message::put_control_object || type == numbers.put_history_entry || type == numbers.put_commit || type == numbers.accept_commit)
-            return dannan::net::Handled::failed(503, "refused", "the test's reader takes no push");
-          return std::nullopt;
-        });
+    _b->interpose([this, numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                  const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type == numbers.accept_commit && _takes_offers.load()) return std::nullopt;
+      if (type == store::message::put_control_object || type == numbers.put_history_entry || type == numbers.put_commit || type == numbers.accept_commit)
+        return dannan::net::Handled::failed(503, "refused", "the test's reader takes no push");
+      return std::nullopt;
+    });
   }
 
   Space& a() { return *_space_a; }
@@ -1037,6 +1039,27 @@ class AuthorAlone {
     return heard;
   }
 
+  // Offers b a head a holds, as a's publishing does once b has its record. b's answer, or nothing
+  // where it gave none.
+  std::optional<bool> offer(const Hash256& head) {
+    _takes_offers.store(true);
+    auto& exchange = *_a->dagda_node().spaces()->exchange(_id);
+    const auto held = exchange.certificates();
+    const auto found = std::find_if(held.begin(), held.end(), [&](const Acceptance& one) { return one.hash == head; });
+    if (found == held.end()) return std::nullopt;
+    for (const auto& peer : _a->context().nodes().active()) {
+      if (peer.id != _b->id()) continue;
+      auto answered = std::make_shared<std::promise<dannan::net::CallOutcome>>();
+      (void)_a->context().routes().call(peer, ExchangeOptions{}.numbers.accept_commit, message::with_space(encode_acceptance(*found), _id), FrameType::control,
+                                        10s, _a->context().time().executor(),
+                                        [answered](dannan::net::CallOutcome outcome) { answered->set_value(std::move(outcome)); });
+      const auto outcome = answered->get_future().get();
+      if (!outcome.reply) return std::nullopt;
+      return store::message::decode_bool(outcome.reply->payload);
+    }
+    return std::nullopt;
+  }
+
   // The tree of a head a holds.
   ObjectId root(const Hash256& head) { return *a().codec()->head_fields(a().replica().materialized(head)->state).root; }
 
@@ -1045,6 +1068,8 @@ class AuthorAlone {
  private:
   std::mutex _mutex;
   Refuses _refuses;
+  std::atomic_bool _takes_offers{false};
+  SpaceId _id;
   Space* _space_a = nullptr;
   Space* _space_b = nullptr;
   Cluster _cluster;
@@ -1126,6 +1151,9 @@ TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeLacksANodeOfACommitItMissed) 
 
   ASSERT_TRUE(nodes.read_until_heard(last.hash));
   EXPECT_TRUE(nodes.b().hold_introduced(last.hash)) << "the last commit's own nodes are not all here, so this case shows no more than the one before";
+  EXPECT_EQ(nodes.b().replica().committed().hash, before.hash);
+  // Nor does b say yes to it when a offers it, which would count b among its holders.
+  EXPECT_EQ(nodes.offer(last.hash), std::optional<bool>(false));
   EXPECT_EQ(nodes.b().replica().committed().hash, before.hash);
 
   nodes.author().stop();
