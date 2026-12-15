@@ -79,6 +79,11 @@ Fixed:
   writes. Both paths now fetch every node the head has beyond this node's own head. A read that cannot have them by its
   time point answers this node's own head and says so (`SpaceView::short_why`); what it fetched stays, and the next one
   goes on from there. A node with no head yet takes one as before, since it has nothing to keep.
+- **A converged read no longer misses a notice heard while the read before it was out.** The view counted as read all
+  that had been heard by the time it was stored, so a head announced during a read, or before a commit or a `local()`,
+  stayed unread until `view_ttl` ended or the background merge brought it. Now only a read that began after a notice
+  answers it; the read after a commit asks the peers when one has spoken since the last read. Tests:
+  `HeadsSpace.ANoticeHeardWhileAReadIsOutIsReadByTheNext`, `HeadsSpace.ANoticeStandsUnreadThroughACommitAndALocalRead`.
 - **A commit no peer would take is refused.** In an HLC register space whose head carries a stamp more than
   `max_ahead` past this node's wall time (written while a clock was set ahead), every commit throws the new
   `RegisterStampAhead`, naming the space and how far ahead, and nothing is written. Until now such a commit was
