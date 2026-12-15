@@ -646,9 +646,11 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
   by field, so it reserves the u64 beside `promised` now, writes 0, and refuses a value that is not 0, naming the file (a step back to
   0.9.0 must not drop a floor silently); a test for each. Agreed by Dannan, with one rule more: a lost floor is lost
   state, as a lost promise is, so a store that dropped one answers neither yes nor ready() over the old record; a wiped store starts not ready(). The first Dagda on Dannan 0.16.0 keeps the real value and answers yes.
-  **Proposed by Dannan, not ruled (19:35Z 2026-12-15): a second field, a Ballot, the slot's "forget floor"**, as durable as a promise. Our format is
+  **Ruled by the coordinator (2026-12-15, through Dannan): a second field, a Ballot, the slot's "forget floor"**, as durable as a promise. Our format is
   not frozen (v1 only on feature/durable-store, untagged; v2 not written). v2 reserves a Ballot beside the u64 as well: zero, refused when not zero.
-  Nothing is built on its meaning before Dannan confirms. It would be `agree::Ballot`, zero for none, under the same lost-state rule, and in 0.16.0
+  A purge raises it to the erased name's `changed_at`; clearing a transaction's record does not; it only rises. Names and who raises it: Dannan sends them once on its
+  develop, and nothing is built on it before. Asked of Dannan: the raise and the erase in one store call and one durable record, so no crash falls between them.
+  Also ruled: an intent records the `changed_at` it was laid over; Dannan says if a store must do anything for it. It is `agree::Ballot`, zero for none, under the same lost-state rule, and in 0.16.0
   with the stamp floor, so one `keeps_stamp_floor()` answers for both.
 - DurableStore, from Dannan (2026-12-10, its 0.15.0, 975ce49, not tagged): names that hold only a promise are listed and loaded
   too; `recover()` waits 11 s and refuses a deadline within that; a store that forgot an answer must recover, from a majority of
