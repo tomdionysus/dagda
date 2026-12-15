@@ -975,11 +975,25 @@ TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
   const auto before = space_a.replica().committed();
   ASSERT_EQ(space_b.replica().committed().hash, before.hash);
 
-  // From here a gives its heads and their history, and no tree node.
-  a.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+  // From here a gives its heads and their history, and no tree node. The history goes out as whole
+  // records, as a merge's does: from a delta b would rebuild the nodes, and taking the head would be
+  // right. A's pushes do not reach b, which learns of the head by its own reads.
+  const auto numbers = ExchangeOptions{}.numbers;
+  a.interpose([&, numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                           const dannan::net::Message& ask) -> std::optional<dannan::net::Handled> {
     if (type == store::message::get_control_object) return dannan::net::Handled::failed(503, "refused", "the test's author gives no tree node");
-    return std::nullopt;
+    if (type != numbers.get_history_entry) return std::nullopt;
+    const auto asked = message::addressed(ask.payload, [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); });
+    const auto whole = space_a.replica().full_history_record(asked.form);
+    if (!whole) return std::nullopt;
+    return dannan::net::Handled::processed(dannan::net::Message{numbers.history_entry_reply, encode_history_entry(*whole), {}});
   });
+  b.interpose(
+      [numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (type == store::message::put_control_object || type == numbers.put_history_entry || type == numbers.put_commit || type == numbers.accept_commit)
+          return dannan::net::Handled::failed(503, "refused", "the test's reader takes no push");
+        return std::nullopt;
+      });
   ASSERT_TRUE(writes(space_a, "k2999x")) << refused;
   const auto head = space_a.replica().committed();
   ASSERT_NE(head.hash, before.hash);
@@ -1000,7 +1014,6 @@ TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
       10s))
       << "no read learned of the head, so this case shows nothing";
   reads();
-  // Were b able to rebuild the nodes from the commit's delta, taking the head would be right.
   EXPECT_FALSE(space_b.hold_introduced(head.hash)) << "b has the head's tree without its author, so this case shows nothing";
   EXPECT_EQ(space_b.replica().committed().hash, before.hash);
 
