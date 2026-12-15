@@ -16,6 +16,7 @@
 #include <cerrno>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <set>
@@ -73,14 +74,17 @@ void truncate_durable(const std::filesystem::path& path, uint64_t size) {
   if (::close(fd) != 0) throw std::runtime_error("cannot close truncated metadata journal " + path.string() + ": " + std::strerror(errno));
 }
 
-// A name, not a decision: the real clock, nanoseconds as Macha stamps them, so two
-// quarantines of a file do not collide.
-std::string corrupt_stamp() {
-  return ".corrupt." + std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+// The first number none of `paths` has a quarantine under, so none replaces an earlier one
+// and files set aside together share it.
+std::string corrupt_suffix(std::initializer_list<const std::filesystem::path*> paths) {
+  for (uint64_t number = 1;; ++number) {
+    auto suffix = ".corrupt." + std::to_string(number);
+    if (std::none_of(paths.begin(), paths.end(), [&](const auto* path) { return std::filesystem::exists(path->string() + suffix); })) return suffix;
+  }
 }
 
 std::filesystem::path quarantine_tail(const std::filesystem::path& path, std::span<const uint8_t> tail, dannan::storage::FileSystem& files) {
-  std::filesystem::path quarantine = path.string() + corrupt_stamp();
+  std::filesystem::path quarantine = path.string() + corrupt_suffix({&path});
   dannan::identity::durable_replace_file(quarantine, as_text(tail), files);
   return quarantine;
 }
@@ -307,14 +311,14 @@ void Replica::open(std::optional<Record> seed) {
 }
 
 void Replica::recover_from_seed(const Record& seed, const std::string& reason) {
-  const auto stamp = corrupt_stamp();
+  const auto suffix = corrupt_suffix({&_checkpoint_path, &_journal_path, &_history_path, &_heads_path});
   replace_file(_recovery_path, {reinterpret_cast<const uint8_t*>(reason.data()), reason.size()});
   // The seed may predate this node's own commits.
   replace_file(_author_chain_broken_path, {reinterpret_cast<const uint8_t*>(reason.data()), reason.size()});
 
   std::vector<std::filesystem::path> quarantined;
   for (const auto* path : {&_checkpoint_path, &_journal_path, &_history_path, &_heads_path}) {
-    if (auto moved = quarantine_file(*path, stamp, _files)) quarantined.push_back(*moved);
+    if (auto moved = quarantine_file(*path, suffix, _files)) quarantined.push_back(*moved);
   }
 
   _current = seed;

@@ -2495,10 +2495,14 @@ TEST(HeadsReplica, OpeningSkipsAFrameThatCannotReplayAndKeepsTheTail) {
     const std::array<char, 6> torn{0, 0, 1, 0, 9, 9};
     tail.write(torn.data(), torn.size());
   }
+  // One set aside before it is kept.
+  const auto earlier = std::filesystem::path(history.string() + ".corrupt.1");
+  std::ofstream(earlier, std::ios::binary) << "an earlier one";
   {
     auto replica = bed.open();
     EXPECT_EQ(std::filesystem::file_size(history), whole);
-    EXPECT_TRUE(any_file_starts_with(bed.path(), "history.log.corrupt."));
+    EXPECT_EQ(std::filesystem::file_size(earlier), 14U);
+    EXPECT_EQ(std::filesystem::file_size(history.string() + ".corrupt.2"), 6U);
     EXPECT_EQ(replica->committed().hash, after.hash);
   }
 

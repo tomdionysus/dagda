@@ -20,6 +20,7 @@
 // migrated and then opened.
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 #include <fstream>
 #include <string>
@@ -245,6 +246,23 @@ TEST(StoreLocalFormat, WritesTheLooseFileMachaWrites) {
   EXPECT_EQ(hex(std::span<const uint8_t>(bytes).first(16)), std::string(loose_file_hex).substr(0, 32));
   const auto loose = decode_loose(bytes);
   EXPECT_EQ(open_object(*bed.key, store->sealing(), the_id(), loose.nonce, loose.tag, loose.ciphertext, loose.plain_size), plain);
+}
+
+// A process that died between a write and its rename leaves its temporary file, and the next may
+// have its pid: the write takes another name and leaves that one for the start-up to delete.
+TEST(StoreLocalFormat, AnInstallPassesOverATemporaryNameTaken) {
+  const dannan::test::TempDir temp;
+  const auto path = temp.path() / "objects" / "one";
+  std::filesystem::create_directories(path.parent_path());
+  const auto left = path.string() + ".tmp." + std::to_string(::getpid()) + ".0";
+  std::ofstream(left, std::ios::binary) << "half";
+
+  PosixLocalStoreFiles files;
+  const Bytes head{1, 2}, body{3};
+  files.install(path, head, body);
+  EXPECT_EQ(files.read(path), (Bytes{1, 2, 3}));
+  EXPECT_EQ(std::filesystem::file_size(left), 4U);
+  EXPECT_EQ(files.list(path.parent_path()).size(), 2U);
 }
 
 }  // namespace

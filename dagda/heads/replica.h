@@ -70,7 +70,7 @@ struct DAGDA_EXPORT ReplicaDiagnostics {
 // domain's content, under its key; heads.meta, author.meta and set-aside.meta are
 // this node's standing, under its node-local key; recovery.required and
 // author-chain-broken are text markers, whose authority is their existence. A
-// quarantine is `<name>.corrupt.<stamp>`.
+// quarantine is `<name>.corrupt.<n>`, the first n free.
 //
 // History holds ancestry and frame offsets in memory and payloads on disk. Heads
 // are a set, kept to what nothing else in the set descends from; the preferred
