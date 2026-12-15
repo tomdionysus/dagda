@@ -65,6 +65,20 @@
 namespace dagda {
 
 class Context;
+namespace detail {
+class NodeAlive;
+
+// Whether the Context may reach a node's parts, and how many of its calls are inside them. Owned by
+// the node and by each call while it is inside: the last call out wakes a stop that may already have
+// seen the count at zero and gone, and the node with it.
+struct ContextCalls {
+  std::atomic<bool> alive{false};
+  std::atomic<uint64_t> inside{0};
+  // Only for stop()'s wait for `inside`; the last call out notifies under it. Taken holding nothing.
+  dannan::contract::IoMutex mutex;
+  std::condition_variable none_inside;
+};
+}  // namespace detail
 
 /// The node's DATA admission (Macha's data_inflight_bytes and its foreground
 /// reserve, its background concurrency and no-progress window) and its device
@@ -480,7 +494,10 @@ class DAGDA_EXPORT Node {
   /// Whether the store is open: from the end of the open until stop().
   bool running() const noexcept { return _server != nullptr; }
 
-  /// The API a hosted system holds. Valid while running().
+  /// The API a hosted system holds, made with the node and valid for as long as it lives.
+  /// Before the store opens and from the start of stop(), every call that reaches the
+  /// store is refused through its own outcome, "the node is stopping", and never crashes;
+  /// a call already inside the store when stop() begins finishes first.
   Context& context() noexcept { return *_api; }
   /// The Dannan node's context the node was made on.
   dannan::Context& dannan() noexcept { return _context; }
@@ -792,6 +809,15 @@ class DAGDA_EXPORT Node {
   std::mutex _open_mutex;
   std::atomic<std::thread::id> _opener{};
   std::atomic<bool> _stop_requested{false};
+  // Whether the Context may reach the parts: true from the end of a successful open until
+  // stop(). A Context call counts itself `inside`, then reads `alive`, and touches the parts
+  // only if it is set (an asynchronous call while it submits, a blocking one that is not built on
+  // its asynchronous form for its whole wait). stop() clears `alive`, then waits for `inside` to
+  // reach zero before it tears anything down. No call ever waits to enter, so a call nested in
+  // another, or one made while stop() waits, is answered at once (refused once the node stops).
+  // stop() must not be called from inside a Context call: it would wait for itself.
+  friend class detail::NodeAlive;
+  const std::shared_ptr<detail::ContextCalls> _calls = std::make_shared<detail::ContextCalls>();
   const std::shared_ptr<const domain::StorageKey> _key;
   NodeOptions _options;
   const dannan::status::ScopedLogger _logger;
@@ -859,6 +885,7 @@ class DAGDA_EXPORT Node {
   // The register spaces opened through the API, each with its map: what a register call
   // reads its space through and what the collector asks of them. Outlives _api.
   heads::RegisterSpaces _register_spaces;
+  // Made in the constructor and never reset: a host's reference stays good across stop().
   std::unique_ptr<Context> _api;
 
   // The status timer's hold on the node: cleared, under its lock, at stop.

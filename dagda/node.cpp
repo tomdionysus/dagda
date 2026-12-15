@@ -117,6 +117,8 @@ NodeOptions required_ports(NodeOptions options) {
 
 Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options, OpenLater)
     : _context(context), _crypto(crypto), _key(std::move(key)), _options(required_ports(std::move(options))), _logger(context.logger("dagda.node")) {
+  // First, so a host may hold it from here: it refuses until the open ends.
+  _api = std::make_unique<Context>(*this, _register_spaces);
   refusing([this] { prepare(); });
 }
 
@@ -579,7 +581,6 @@ void Node::open() {
   _membership = std::make_unique<lease::RosterMembership>(_context.nodes(), _context.time().source());
   _keeper = std::make_unique<lease::LeaseKeeper>(*_membership, _context.time().source(), *_options.wall, _options.leases);
   if (_spaces) _head_lease_records = std::make_unique<lease::HeadLeaseRecords>(*_spaces, _context.time());
-  _api = std::make_unique<Context>(*this, _register_spaces);
 
   _status = std::make_shared<StatusTimer>();
   {
@@ -644,14 +645,28 @@ void Node::open() {
   }
   _logger.debug("node open: domain " + _options.domain.name + " (" + domain::to_string(_options.domain.id) + "), " + std::to_string(_data->online_backends()) +
                 " backends online, used " + std::to_string(_data->used()) + " of " + std::to_string(_data->limit()));
+  // The Context serves from here, unless a stop has begun: it ends this open refused.
+  if (!_stop_requested.load()) _calls->alive.store(true);
 }
 
 void Node::stop() {
   // An open in progress on another thread ends first, refused at its next stage, so
   // nothing is torn down under it; on its own thread, the open's refusal is this stop.
   _stop_requested.store(true, std::memory_order_release);
+  // The Context refuses from here.
+  _calls->alive.store(false);
   std::unique_lock opening(_open_mutex, std::defer_lock);
   if (_opener.load(std::memory_order_acquire) != std::this_thread::get_id()) opening.lock();
+  // An open that read no stop before it ended may have set it again; it has ended now. Then the
+  // calls already inside the parts finish, each by its own deadline; an admission waiting for
+  // credit or a slot is refused now rather than at its deadline (stopping twice is harmless).
+  _calls->alive.store(false);
+  if (_credit) _credit->stop();
+  if (_io) _io->stop();
+  {
+    dannan::contract::Lock calls(_calls->mutex);
+    _calls->none_inside.wait(calls.native(), [this] { return _calls->inside.load() == 0; });
+  }
   // The convergence and maintenance threads first: nothing they reach has gone yet. Their calls to
   // peers, through the head exchanges, the store and the survey, are answered as stopping before
   // they are joined, so a peer that does not answer holds neither them nor the stop (law 4). The
@@ -703,7 +718,6 @@ void Node::stop() {
   };
   // A reload in progress finishes before what it changes goes, and none starts after.
   dannan::contract::Lock reloading(_reload_mutex);
-  _api.reset();
   _keeper.reset();
   _head_lease_records.reset();
   _membership.reset();
@@ -718,8 +732,8 @@ void Node::stop() {
   close("claims", _claims);
   close("cache", _cache);
   close("control-store", _control);
-  _io.reset();
-  close("admission", _credit);
+  // The admission parts stay, stopped above, until the node is destroyed: a DataAdmission the
+  // host still holds from Context::devices().admit_data names them, and gives back into them.
   close("storage-pool", _data);
   _own_files.reset();
   _node_local.reset();

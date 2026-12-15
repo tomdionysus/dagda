@@ -681,14 +681,14 @@ class DAGDA_EXPORT Context {
     HeadChanges changed(const heads::Tree<Value>& tree, const heads::SpaceId& space, const heads::HeadIdentity& before, const heads::HeadIdentity& after,
                         dannan::sched::Cursor<std::string> from, dannan::sched::Budget& budget) const {
       HeadChanges out;
-      auto* found = find(space, out.why);
-      if (!found) return out;
-      try {
-        out.page = found->changed(tree, before, after, from, budget);
-        out.finished = true;
-      } catch (const std::exception& error) {
-        out.why = error.what();
-      }
+      (void)with_space(space, out.why, [&](heads::Space& found) {
+        try {
+          out.page = found.changed(tree, before, after, from, budget);
+          out.finished = true;
+        } catch (const std::exception& error) {
+          out.why = error.what();
+        }
+      });
       return out;
     }
 
@@ -832,8 +832,11 @@ class DAGDA_EXPORT Context {
       out.at = read.at;
       return out;
     }
-    // This node's open space, or none with `why` saying so.
+    // This node's open space, or none with `why` saying so. Only under the node's alive guard.
     heads::Space* find(const heads::SpaceId& space, std::string& why) const;
+    // Runs `use` on this node's open space under the alive guard (node.h): false, with `why`
+    // saying so, for a node not open or a space not open here.
+    bool with_space(const heads::SpaceId& space, std::string& why, const std::function<void(heads::Space&)>& use) const;
     void commit(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Committed done, std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work, bool supplied);
     Node& _node;
@@ -1041,7 +1044,9 @@ class DAGDA_EXPORT Context {
     /// answer. `wait`: none runs under the arbiter's no-progress window; zero tries
     /// once. Nothing when refused, cancelled or stopping. `cancelled`, when given, is
     /// co-owned for the whole wait. Blocks the caller's own thread. Throws
-    /// std::invalid_argument for the control frame (law 1).
+    /// std::invalid_argument for the control frame (law 1). An admission may be held
+    /// past Node::stop(), which refuses any still waiting; it must be dropped before the
+    /// node is destroyed.
     std::optional<store::DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,
                                                    std::shared_ptr<std::atomic_bool> cancelled = {});
     /// One completed DATA read or write of the owner's on these devices: feeds

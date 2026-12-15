@@ -20,7 +20,51 @@
 
 namespace dagda {
 
+namespace detail {
+
+// The Context's hold on the node's parts (node.h, ContextCalls): a call touches them only
+// inside run() or answer(), counted, and only while the node is open, so stop() waits for it and
+// nothing it reaches is torn down under it. Entering never waits, so calls may nest.
+class NodeAlive {
+ public:
+  // Runs `body` if the node is open; false, with nothing run, if not.
+  template <class Body>
+  static bool run(Node& node, Body&& body) {
+    const Entry entry(node._calls);
+    if (!entry.calls->alive.load()) return false;
+    std::forward<Body>(body)();
+    return true;
+  }
+  // What `body` returns if the node is open; `refused` if not.
+  template <class T, class Body>
+  static T answer(Node& node, T refused, Body&& body) {
+    const Entry entry(node._calls);
+    if (!entry.calls->alive.load()) return refused;
+    return std::forward<Body>(body)();
+  }
+
+ private:
+  // Counted before `alive` is read, so a stop that cleared it and then saw no call waits for none
+  // that could still reach the parts (both sequentially consistent). Once the count is down the node
+  // may be gone, so leaving touches only what this call shares with it.
+  struct Entry {
+    explicit Entry(std::shared_ptr<ContextCalls> shared) : calls(std::move(shared)) { calls->inside.fetch_add(1); }
+    ~Entry() {
+      if (calls->inside.fetch_sub(1) != 1 || calls->alive.load()) return;
+      dannan::contract::Lock lock(calls->mutex);
+      calls->none_inside.notify_all();
+    }
+    Entry(const Entry&) = delete;
+    Entry& operator=(const Entry&) = delete;
+    const std::shared_ptr<ContextCalls> calls;
+  };
+};
+
+}  // namespace detail
+
 namespace {
+
+using detail::NodeAlive;
 
 // A blocking form waits this much past its deadline before it calls the
 // completion lost: the completion is due by the deadline, so the margin only
@@ -54,6 +98,31 @@ T await(Node& node, std::chrono::milliseconds deadline, Start start) {
 constexpr const char* heads_off = "this node runs with NodeOptions::heads off, so it opens no head space";
 constexpr const char* space_not_open = "no such head space is open here";
 constexpr const char* node_stopping = "the node is stopping";
+
+// An outcome that says why not: the node is not open, or is stopping.
+template <class T>
+T stopping_answer() {
+  T out;
+  out.why = node_stopping;
+  return out;
+}
+
+// A refusal, posted to the caller's executor and never called inline.
+template <class T, class Done>
+void refuse(const boost::asio::any_io_executor& executor, Done done, T refused) {
+  boost::asio::post(executor, [done = std::move(done), refused = std::move(refused)] { done(refused); });
+}
+
+// A write a node that is not open refuses: settled, and landed nowhere.
+WriteEvidence lost_write(const ObjectId& id, store::Durability ack_level, bool deferred) {
+  WriteEvidence out;
+  out.id = id;
+  out.ack_level = ack_level;
+  out.deferred = deferred;
+  out.settled = true;
+  out.lost = true;
+  return out;
+}
 
 // Runs `job` on the spaces' thread and answers `done` with its result on `executor`,
 // never inline, or at `deadline` with `late`, whichever is first. Nothing starts for a
@@ -144,39 +213,52 @@ Restored restored_of(const heads::OwnFiles& files, size_t peers_compared) {
 
 }  // namespace
 
-Restored Context::state_restored() const { return restored_of(_node.own_files(), 0); }
+Restored Context::state_restored() const {
+  return NodeAlive::answer(_node, stopping_answer<Restored>(), [&] { return restored_of(_node.own_files(), 0); });
+}
 
-bool Context::clear_state_restored(const std::array<uint8_t, 16>& id) { return _node.own_files().clear(id); }
+bool Context::clear_state_restored(const std::array<uint8_t, 16>& id) {
+  return NodeAlive::answer(_node, false, [&] { return _node.own_files().clear(id); });
+}
 
 Restored Context::Heads::restored(const heads::SpaceId& space) const {
-  Restored out;
-  auto* found = find(space, out.why);
-  if (!found) return out;
-  // The peers first: a mark one of them brings meanwhile is then in the answer.
-  const auto* exchange = _node.spaces()->exchange(space);
-  const auto compared = exchange ? exchange->peers_compared() : 0;
-  return restored_of(found->replica().own_files(), compared);
+  return NodeAlive::answer(_node, stopping_answer<Restored>(), [&] {
+    Restored out;
+    auto* found = find(space, out.why);
+    if (!found) return out;
+    // The peers first: a mark one of them brings meanwhile is then in the answer.
+    const auto* exchange = _node.spaces()->exchange(space);
+    const auto compared = exchange ? exchange->peers_compared() : 0;
+    return restored_of(found->replica().own_files(), compared);
+  });
 }
 
 RestoredWatch Context::Heads::watch_restored(const heads::SpaceId& space, boost::asio::any_io_executor executor,
                                              std::function<void(heads::RestoreMark)> notice) {
-  RestoredWatch out;
-  auto* found = find(space, out.why);
-  if (!found) return out;
-  out.token = found->replica().own_files().watch(std::move(executor), std::move(notice));
-  out.watching = true;
-  return out;
+  return NodeAlive::answer(_node, stopping_answer<RestoredWatch>(), [&] {
+    RestoredWatch out;
+    auto* found = find(space, out.why);
+    if (!found) return out;
+    out.token = found->replica().own_files().watch(std::move(executor), std::move(notice));
+    out.watching = true;
+    return out;
+  });
 }
 
 void Context::Heads::unwatch_restored(const heads::SpaceId& space, uint64_t token) {
-  std::string why;
-  if (auto* found = find(space, why)) found->replica().own_files().unwatch(token);
+  // A token from before the stop names nothing now: nothing to withdraw.
+  NodeAlive::run(_node, [&] {
+    std::string why;
+    if (auto* found = find(space, why)) found->replica().own_files().unwatch(token);
+  });
 }
 
 bool Context::Heads::clear_restored(const heads::SpaceId& space, const std::array<uint8_t, 16>& id) {
-  std::string why;
-  auto* found = find(space, why);
-  return found && found->replica().own_files().clear(id);
+  return NodeAlive::answer(_node, false, [&] {
+    std::string why;
+    auto* found = find(space, why);
+    return found && found->replica().own_files().clear(id);
+  });
 }
 
 // ---- Domains ----------------------------------------------------------------
@@ -195,7 +277,10 @@ void Context::Objects::write(store::Bytes data, WriteOptions options, std::chron
   check_deadline(deadline);
   options.deadline = deadline;
   const auto id = store::object_id(data);
-  _node.store().write(id, std::move(data), std::move(options), std::move(executor), std::move(done));
+  const auto ack_level = options.ack_level;
+  const bool deferred = options.deferred;
+  if (!NodeAlive::run(_node, [&] { _node.store().write(id, std::move(data), std::move(options), executor, std::move(done)); }))
+    refuse(executor, std::move(done), lost_write(id, ack_level, deferred));
 }
 
 WriteEvidence Context::Objects::write(std::span<const uint8_t> data, WriteOptions options, std::chrono::milliseconds deadline) {
@@ -208,7 +293,7 @@ WriteEvidence Context::Objects::write(std::span<const uint8_t> data, WriteOption
 void Context::Objects::read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ReadDone done) {
   check_deadline(deadline);
   options.deadline = deadline;
-  _node.store().read(id, std::move(options), std::move(executor), std::move(done));
+  if (!NodeAlive::run(_node, [&] { _node.store().read(id, std::move(options), executor, std::move(done)); })) refuse(executor, std::move(done), ReadResult{});
 }
 
 ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline) {
@@ -218,42 +303,67 @@ ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options, std::
 }
 
 void Context::Objects::write(const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done) {
-  _node.store().write(id, std::move(data), std::move(options), std::move(executor), std::move(done));
+  const auto ack_level = options.ack_level;
+  const bool deferred = options.deferred;
+  if (!NodeAlive::run(_node, [&] { _node.store().write(id, std::move(data), std::move(options), executor, std::move(done)); }))
+    refuse(executor, std::move(done), lost_write(id, ack_level, deferred));
 }
 
 WriteEvidence Context::Objects::write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options) {
-  return _node.store().write(id, data, std::move(options));
+  return NodeAlive::answer(_node, lost_write(id, options.ack_level, options.deferred), [&] { return _node.store().write(id, data, std::move(options)); });
 }
 
-ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options) { return _node.store().read(id, std::move(options)); }
+ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options) {
+  return NodeAlive::answer(_node, ReadResult{}, [&] { return _node.store().read(id, std::move(options)); });
+}
 
 bool Context::Objects::put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame) {
-  return _node.store().put_here(id, data, frame);
+  return NodeAlive::answer(_node, false, [&] { return _node.store().put_here(id, data, frame); });
 }
 
 WriteEvidence Context::Objects::put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame) {
-  return _node.store().put_deferred_here(id, data, frame);
+  return NodeAlive::answer(_node, lost_write(id, store::Durability::replicated, true), [&] { return _node.store().put_deferred_here(id, data, frame); });
 }
 
-bool Context::Objects::locally_available(const ObjectId& id) const { return _node.store().locally_available(id); }
+bool Context::Objects::locally_available(const ObjectId& id) const {
+  return NodeAlive::answer(_node, false, [&] { return _node.store().locally_available(id); });
+}
 
-bool Context::Objects::cache_local(const ObjectId& id, std::span<const uint8_t> data) { return _node.store().cache_local(id, data); }
+bool Context::Objects::cache_local(const ObjectId& id, std::span<const uint8_t> data) {
+  return NodeAlive::answer(_node, false, [&] { return _node.store().cache_local(id, data); });
+}
 
-bool Context::Objects::hydration_available() const { return _node.store().hydration_available(); }
+bool Context::Objects::hydration_available() const {
+  return NodeAlive::answer(_node, false, [&] { return _node.store().hydration_available(); });
+}
 
-bool Context::Objects::hydrate(const ObjectId& id, ReadOptions options) { return _node.store().hydrate(id, std::move(options)); }
+bool Context::Objects::hydrate(const ObjectId& id, ReadOptions options) {
+  return NodeAlive::answer(_node, false, [&] { return _node.store().hydrate(id, std::move(options)); });
+}
 
-bool Context::Objects::ensure_local(const ObjectId& id, bool foreground) { return _node.store().ensure_local(id, foreground); }
+bool Context::Objects::ensure_local(const ObjectId& id, bool foreground) {
+  return NodeAlive::answer(_node, false, [&] { return _node.store().ensure_local(id, foreground); });
+}
 
-uint64_t Context::Objects::reachability_epoch() const { return _node.store().reachability_epoch(); }
+uint64_t Context::Objects::reachability_epoch() const {
+  return NodeAlive::answer(_node, uint64_t{0}, [&] { return _node.store().reachability_epoch(); });
+}
 
-bool Context::Objects::has(const ObjectId& id) const { return _node.store().has(id); }
+bool Context::Objects::has(const ObjectId& id) const {
+  return NodeAlive::answer(_node, false, [&] { return _node.store().has(id); });
+}
 
-store::DistributedStore::LogicalCapacity Context::Objects::logical_capacity() const { return _node.store().logical_capacity(); }
+store::DistributedStore::LogicalCapacity Context::Objects::logical_capacity() const {
+  return NodeAlive::answer(_node, store::DistributedStore::LogicalCapacity{}, [&] { return _node.store().logical_capacity(); });
+}
 
 void Context::Objects::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done) {
   check_deadline(deadline);
-  _node.store().copies(id, deadline, std::move(executor), std::move(done));
+  if (!NodeAlive::run(_node, [&] { _node.store().copies(id, deadline, executor, std::move(done)); })) {
+    store::DistributedStore::CopyCount none;
+    none.id = id;
+    refuse(executor, std::move(done), std::move(none));
+  }
 }
 
 store::DistributedStore::CopyCount Context::Objects::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
@@ -269,20 +379,25 @@ void Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionCloc
   base.sought = ids;
   std::sort(base.sought.begin(), base.sought.end());
   base.sought.erase(std::unique(base.sought.begin(), base.sought.end()), base.sought.end());
-  // Whichever comes first, the delete's end or the deadline, answers; the
-  // other is dropped.
-  auto deadline_of = detail::Deadline::make();
-  auto shared_done = std::make_shared<RemoveDone>(std::move(done));
-  deadline_of->arm(_node.dannan().time(), deadline, [shared_done, base, executor] {
-    auto evidence = base;
-    evidence.why = "the deadline passed with the delete still running; it may yet land on some nodes, and deleting again is harmless";
-    boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
+  const bool ran = NodeAlive::run(_node, [&] {
+    // Whichever comes first, the delete's end or the deadline, answers; the
+    // other is dropped.
+    auto deadline_of = detail::Deadline::make();
+    auto shared_done = std::make_shared<RemoveDone>(std::move(done));
+    deadline_of->arm(_node.dannan().time(), deadline, [shared_done, base, executor] {
+      auto evidence = base;
+      evidence.why = "the deadline passed with the delete still running; it may yet land on some nodes, and deleting again is harmless";
+      boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
+    });
+    _node.store().remove(std::move(ids), std::move(observed), std::move(writer), deadline, executor, [deadline_of, shared_done](RemoveEvidence evidence) {
+      if (!deadline_of->answer()) return;
+      (*shared_done)(std::move(evidence));
+    });
   });
-  _node.store().remove(std::move(ids), std::move(observed), std::move(writer), deadline, std::move(executor),
-                       [deadline_of, shared_done](RemoveEvidence evidence) {
-                         if (!deadline_of->answer()) return;
-                         (*shared_done)(std::move(evidence));
-                       });
+  if (!ran) {
+    base.why = node_stopping;
+    refuse(executor, std::move(done), std::move(base));
+  }
 }
 
 RemoveEvidence Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline) {
@@ -301,25 +416,30 @@ void Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId
   ClaimEvidence base;
   base.type = type;
   base.sought = ids.size();
-  // Whichever comes first, the claim's end or the deadline, answers; the
-  // other is dropped.
-  auto deadline_of = detail::Deadline::make();
-  auto shared_done = std::make_shared<Done>(std::move(done));
-  deadline_of->arm(_node.dannan().time(), deadline, [shared_done, base, executor] {
-    auto evidence = base;
-    evidence.why = "the deadline passed with the claim still running; it may yet land, and claiming again is harmless";
-    boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
+  const bool ran = NodeAlive::run(_node, [&] {
+    // Whichever comes first, the claim's end or the deadline, answers; the
+    // other is dropped.
+    auto deadline_of = detail::Deadline::make();
+    auto shared_done = std::make_shared<Done>(std::move(done));
+    deadline_of->arm(_node.dannan().time(), deadline, [shared_done, base, executor] {
+      auto evidence = base;
+      evidence.why = "the deadline passed with the claim still running; it may yet land, and claiming again is harmless";
+      boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
+    });
+    _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, executor, [deadline_of, shared_done, base](store::RetainOutcome outcome) {
+      if (!deadline_of->answer()) return;
+      auto evidence = base;
+      evidence.finished = outcome.ran;
+      evidence.unheld = std::move(outcome.unheld);
+      evidence.held_here = outcome.held_here;
+      evidence.why = std::move(outcome.why);
+      (*shared_done)(std::move(evidence));
+    });
   });
-  _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, std::move(executor),
-                       [deadline_of, shared_done, base](store::RetainOutcome outcome) {
-                         if (!deadline_of->answer()) return;
-                         auto evidence = base;
-                         evidence.finished = outcome.ran;
-                         evidence.unheld = std::move(outcome.unheld);
-                         evidence.held_here = outcome.held_here;
-                         evidence.why = std::move(outcome.why);
-                         (*shared_done)(std::move(evidence));
-                       });
+  if (!ran) {
+    base.why = node_stopping;
+    refuse(executor, std::move(done), std::move(base));
+  }
 }
 
 ClaimEvidence Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer,
@@ -330,10 +450,16 @@ ClaimEvidence Context::Claims::retain(contract::RetentionClass type, std::vector
   });
 }
 
-bool Context::Claims::retained(contract::RetentionClass type, const ObjectId& id) const { return _node.claims().retained(type, id); }
+bool Context::Claims::retained(contract::RetentionClass type, const ObjectId& id) const {
+  return NodeAlive::answer(_node, false, [&] { return _node.claims().retained(type, id); });
+}
 
 std::vector<ObjectId> Context::Claims::retain_data_here(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot) {
-  return _node.store().retain_data_here(ids, dot);
+  // Refused, none is held: every id, once each, in order.
+  std::vector<ObjectId> unheld(ids);
+  std::sort(unheld.begin(), unheld.end());
+  unheld.erase(std::unique(unheld.begin(), unheld.end()), unheld.end());
+  return NodeAlive::answer(_node, std::move(unheld), [&] { return _node.store().retain_data_here(ids, dot); });
 }
 
 // ---- Leases -----------------------------------------------------------------
@@ -341,7 +467,8 @@ std::vector<ObjectId> Context::Claims::retain_data_here(const std::vector<Object
 void Context::Leases::acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                               Done done, size_t rank, std::optional<std::chrono::milliseconds> absence) {
   check_deadline(deadline);
-  _node.lease_keeper().acquire(_node.lease_records(), scope, name, deadline, std::move(executor), std::move(done), rank, absence);
+  if (!NodeAlive::run(_node, [&] { _node.lease_keeper().acquire(_node.lease_records(), scope, name, deadline, executor, std::move(done), rank, absence); }))
+    refuse(executor, std::move(done), stopping_answer<lease::Acquisition>());
 }
 
 lease::Acquisition Context::Leases::acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, size_t rank,
@@ -355,7 +482,8 @@ lease::Acquisition Context::Leases::acquire(const std::string& scope, const std:
 void Context::Leases::take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                                 Done done) {
   check_deadline(deadline);
-  _node.lease_keeper().take_over(_node.lease_records(), scope, name, deadline, std::move(executor), std::move(done));
+  if (!NodeAlive::run(_node, [&] { _node.lease_keeper().take_over(_node.lease_records(), scope, name, deadline, executor, std::move(done)); }))
+    refuse(executor, std::move(done), stopping_answer<lease::Acquisition>());
 }
 
 lease::Acquisition Context::Leases::take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline) {
@@ -367,7 +495,8 @@ lease::Acquisition Context::Leases::take_over(const std::string& scope, const st
 void Context::Leases::release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline,
                               boost::asio::any_io_executor executor, Released done) {
   check_deadline(deadline);
-  _node.lease_keeper().release(_node.lease_records(), scope, name, mine, deadline, std::move(executor), std::move(done));
+  if (!NodeAlive::run(_node, [&] { _node.lease_keeper().release(_node.lease_records(), scope, name, mine, deadline, executor, std::move(done)); }))
+    refuse(executor, std::move(done), stopping_answer<lease::Release>());
 }
 
 lease::Release Context::Leases::release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline) {
@@ -377,10 +506,13 @@ lease::Release Context::Leases::release(const std::string& scope, const std::str
   });
 }
 
-std::optional<lease::Lease> Context::Leases::read(const std::string& scope, const std::string& name) const { return _node.lease_records().read(scope, name); }
+std::optional<lease::Lease> Context::Leases::read(const std::string& scope, const std::string& name) const {
+  return NodeAlive::answer(_node, std::optional<lease::Lease>{}, [&] { return _node.lease_records().read(scope, name); });
+}
 
 lease::Standing Context::Leases::standing(const std::string& scope, const std::string& name, const lease::Lease& mine) const {
-  return _node.lease_keeper().standing(mine, _node.lease_records().read(scope, name));
+  return NodeAlive::answer(_node, stopping_answer<lease::Standing>(),
+                           [&] { return _node.lease_keeper().standing(mine, _node.lease_records().read(scope, name)); });
 }
 
 // ---- Heads ------------------------------------------------------------------
@@ -394,19 +526,24 @@ void Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadl
   auto late = base;
   late.why = "the deadline passed with the open still running; it may yet land, and opening again says so";
   auto refused = base;
-  refused.why = _node.spaces() ? node_stopping : heads_off;
-  auto shared_spec = std::make_shared<heads::SpaceSpec>(std::move(spec));
-  run_on_spaces<SpaceOpened>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused), [node = &_node, base, shared_spec] {
-    auto out = base;
-    try {
-      auto& space = node->spaces()->open(std::move(*shared_spec));
-      out.generation = space.replica().generation();
-      out.opened = true;
-    } catch (const std::exception& error) {
-      out.why = error.what();
-    }
-    return out;
+  refused.why = node_stopping;
+  const bool ran = NodeAlive::run(_node, [&] {
+    auto open_refused = base;
+    open_refused.why = _node.spaces() ? node_stopping : heads_off;
+    auto shared_spec = std::make_shared<heads::SpaceSpec>(std::move(spec));
+    run_on_spaces<SpaceOpened>(_node, deadline, executor, std::move(done), std::move(late), std::move(open_refused), [node = &_node, base, shared_spec] {
+      auto out = base;
+      try {
+        auto& space = node->spaces()->open(std::move(*shared_spec));
+        out.generation = space.replica().generation();
+        out.opened = true;
+      } catch (const std::exception& error) {
+        out.why = error.what();
+      }
+      return out;
+    });
   });
+  if (!ran) refuse(executor, std::move(done), std::move(refused));
 }
 
 SpaceOpened Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadline) {
@@ -416,16 +553,14 @@ SpaceOpened Context::Heads::open(heads::SpaceSpec spec, std::chrono::millisecond
 }
 
 HeadReadEvidence Context::Heads::current(const heads::SpaceId& space) const {
-  HeadReadEvidence out;
-  auto* spaces = _node.spaces();
-  auto* found = spaces ? spaces->find(space) : nullptr;
-  if (!found) {
-    out.why = spaces ? space_not_open : heads_off;
+  return NodeAlive::answer(_node, stopping_answer<HeadReadEvidence>(), [&] {
+    HeadReadEvidence out;
+    auto* found = find(space, out.why);
+    if (!found) return out;
+    out.finished = true;
+    out.view = found->current();
     return out;
-  }
-  out.finished = true;
-  out.view = found->current();
-  return out;
+  });
 }
 
 void Context::Heads::read(const heads::SpaceId& space, HeadRead how, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Read done,
@@ -433,37 +568,39 @@ void Context::Heads::read(const heads::SpaceId& space, HeadRead how, std::chrono
   check_deadline(deadline);
   HeadReadEvidence late;
   late.why = "the deadline passed with the read still running";
-  HeadReadEvidence refused;
-  refused.why = _node.spaces() ? node_stopping : heads_off;
-  run_on_spaces<HeadReadEvidence>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
-                                  [node = &_node, space, how, work] {
-                                    HeadReadEvidence out;
-                                    auto* found = node->spaces()->find(space);
-                                    if (!found) {
-                                      out.why = space_not_open;
-                                      return out;
-                                    }
-                                    try {
-                                      switch (how) {
-                                        case HeadRead::current:
-                                          out.view = found->current(work);
-                                          break;
-                                        case HeadRead::local:
-                                          out.view = found->local(work);
-                                          break;
-                                        case HeadRead::converged:
-                                          out.view = found->converged(work);
-                                          break;
-                                      }
-                                      out.finished = true;
-                                    } catch (const contract::MaintenanceStopping& stopping) {
-                                      out.stopped = true;
-                                      out.why = stopping.what();
-                                    } catch (const std::exception& error) {
-                                      out.why = error.what();
-                                    }
-                                    return out;
-                                  });
+  if (!NodeAlive::run(_node, [&] {
+        HeadReadEvidence refused;
+        refused.why = _node.spaces() ? node_stopping : heads_off;
+        run_on_spaces<HeadReadEvidence>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &_node, space, how, work] {
+          HeadReadEvidence out;
+          auto* found = node->spaces()->find(space);
+          if (!found) {
+            out.why = space_not_open;
+            return out;
+          }
+          try {
+            switch (how) {
+              case HeadRead::current:
+                out.view = found->current(work);
+                break;
+              case HeadRead::local:
+                out.view = found->local(work);
+                break;
+              case HeadRead::converged:
+                out.view = found->converged(work);
+                break;
+            }
+            out.finished = true;
+          } catch (const contract::MaintenanceStopping& stopping) {
+            out.stopped = true;
+            out.why = stopping.what();
+          } catch (const std::exception& error) {
+            out.why = error.what();
+          }
+          return out;
+        });
+      }))
+    refuse(executor, std::move(done), stopping_answer<HeadReadEvidence>());
 }
 
 HeadReadEvidence Context::Heads::read(const heads::SpaceId& space, HeadRead how, std::chrono::milliseconds deadline, dannan::sched::WorkContext work) {
@@ -491,30 +628,34 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
   check_deadline(deadline);
   MutationEvidence late;
   late.why = "the deadline passed with the mutation still running; it may yet land, and its identity, if it has one, will tell";
-  MutationEvidence refused;
-  refused.why = _node.spaces() ? node_stopping : heads_off;
-  run_on_spaces<MutationEvidence>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
-                                  [node = &_node, space, mutation = std::move(mutation), identity, retries, work, supplied] {
-                                    MutationEvidence out;
-                                    auto* found = node->spaces()->find(space);
-                                    if (!found) {
-                                      out.why = space_not_open;
-                                      return out;
-                                    }
-                                    try {
-                                      out.outcome =
-                                          supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity);
-                                      out.finished = true;
-                                    } catch (const heads::CommitNotReplicated& short_of) {
-                                      say_short(out, short_of);
-                                    } catch (const contract::MaintenanceStopping& stopping) {
-                                      out.stopped = true;
-                                      out.why = stopping.what();
-                                    } catch (const std::exception& error) {
-                                      out.why = error.what();
-                                    }
-                                    return out;
-                                  });
+  // The guard is taken here, once, for mutate() and mutate_delta().
+  if (!NodeAlive::run(_node, [&] {
+        MutationEvidence refused;
+        refused.why = _node.spaces() ? node_stopping : heads_off;
+        run_on_spaces<MutationEvidence>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused),
+                                        [node = &_node, space, mutation = std::move(mutation), identity, retries, work, supplied] {
+                                          MutationEvidence out;
+                                          auto* found = node->spaces()->find(space);
+                                          if (!found) {
+                                            out.why = space_not_open;
+                                            return out;
+                                          }
+                                          try {
+                                            out.outcome = supplied ? found->mutate_delta(work, mutation, retries, identity)
+                                                                   : found->mutate(work, mutation, retries, identity);
+                                            out.finished = true;
+                                          } catch (const heads::CommitNotReplicated& short_of) {
+                                            say_short(out, short_of);
+                                          } catch (const contract::MaintenanceStopping& stopping) {
+                                            out.stopped = true;
+                                            out.why = stopping.what();
+                                          } catch (const std::exception& error) {
+                                            out.why = error.what();
+                                          }
+                                          return out;
+                                        });
+      }))
+    refuse(executor, std::move(done), stopping_answer<MutationEvidence>());
 }
 
 void Context::Heads::mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
@@ -579,27 +720,32 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   }
   const auto id = heads::space_id(_node.options().domain.id, name);
   auto spec = map->spec(std::move(name));
-  // Kept before the open lands, so a commit racing the completion finds its map; a second open
-  // of the same space with other options is refused by the head, never by this table.
-  (void)_spaces.try_add(id, map);
   SpaceOpened base;
   base.space = id;
   auto late = base;
   late.why = "the deadline passed with the open still running; it may yet land, and opening again says so";
-  auto refused = base;
-  refused.why = _node.spaces() ? node_stopping : heads_off;
-  auto shared_spec = std::make_shared<heads::SpaceSpec>(std::move(spec));
-  run_on_spaces<SpaceOpened>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused), [node = &_node, base, shared_spec] {
-    auto out = base;
-    try {
-      auto& space = node->spaces()->open(std::move(*shared_spec));
-      out.generation = space.replica().generation();
-      out.opened = true;
-    } catch (const std::exception& error) {
-      out.why = error.what();
-    }
-    return out;
-  });
+  auto stopped = base;
+  stopped.why = node_stopping;
+  if (!NodeAlive::run(_node, [&] {
+        // Kept before the open lands, so a commit racing the completion finds its map; a second open
+        // of the same space with other options is refused by the head, never by this table.
+        (void)_spaces.try_add(id, map);
+        auto refused = base;
+        refused.why = _node.spaces() ? node_stopping : heads_off;
+        auto shared_spec = std::make_shared<heads::SpaceSpec>(std::move(spec));
+        run_on_spaces<SpaceOpened>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &_node, base, shared_spec] {
+          auto out = base;
+          try {
+            auto& space = node->spaces()->open(std::move(*shared_spec));
+            out.generation = space.replica().generation();
+            out.opened = true;
+          } catch (const std::exception& error) {
+            out.why = error.what();
+          }
+          return out;
+        });
+      }))
+    refuse(executor, std::move(done), std::move(stopped));
 }
 
 SpaceOpened Context::Registers::open(std::string name, heads::RegisterOptions options, std::chrono::milliseconds deadline) {
@@ -614,44 +760,51 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
   check_deadline(deadline);
   RegisterEvidence late;
   late.mutation.why = "the deadline passed with the commit still running; it may yet land";
-  RegisterEvidence refused;
-  refused.mutation.why = _node.spaces() ? node_stopping : heads_off;
-  std::string why;
-  auto map = map_of(space, why);
-  if (!map) {
-    RegisterEvidence unknown;
-    unknown.mutation.why = why;
-    boost::asio::post(executor, [done = std::move(done), unknown] { done(unknown); });
-    return;
-  }
-  run_on_spaces<RegisterEvidence>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
-                                  [node = &_node, space, map, ops = std::move(ops)]() mutable {
-                                    RegisterEvidence out;
-                                    auto* found = node->spaces()->find(space);
-                                    if (!found) {
-                                      out.mutation.why = space_not_open;
+  const bool ran = NodeAlive::run(_node, [&] {
+    RegisterEvidence refused;
+    refused.mutation.why = _node.spaces() ? node_stopping : heads_off;
+    std::string why;
+    auto map = map_of(space, why);
+    if (!map) {
+      RegisterEvidence unknown;
+      unknown.mutation.why = why;
+      refuse(executor, std::move(done), std::move(unknown));
+      return;
+    }
+    run_on_spaces<RegisterEvidence>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused),
+                                    [node = &_node, space, map, ops = std::move(ops)]() mutable {
+                                      RegisterEvidence out;
+                                      auto* found = node->spaces()->find(space);
+                                      if (!found) {
+                                        out.mutation.why = space_not_open;
+                                        return out;
+                                      }
+                                      const auto written = std::make_shared<heads::RegisterWritten>();
+                                      try {
+                                        out.mutation.outcome = found->mutate_delta(map->mutation(std::move(ops), written));
+                                        out.mutation.finished = true;
+                                        out.written = written->versions;
+                                      } catch (const heads::CommitNotReplicated& short_of) {
+                                        say_short(out.mutation, short_of);
+                                        out.written = written->versions;
+                                      } catch (const heads::RegisterConflict& conflict) {
+                                        out.conflict = conflict.key();
+                                        out.found = conflict.found();
+                                        out.mutation.why = conflict.what();
+                                      } catch (const contract::MaintenanceStopping& stopping) {
+                                        out.mutation.stopped = true;
+                                        out.mutation.why = stopping.what();
+                                      } catch (const std::exception& error) {
+                                        out.mutation.why = error.what();
+                                      }
                                       return out;
-                                    }
-                                    const auto written = std::make_shared<heads::RegisterWritten>();
-                                    try {
-                                      out.mutation.outcome = found->mutate_delta(map->mutation(std::move(ops), written));
-                                      out.mutation.finished = true;
-                                      out.written = written->versions;
-                                    } catch (const heads::CommitNotReplicated& short_of) {
-                                      say_short(out.mutation, short_of);
-                                      out.written = written->versions;
-                                    } catch (const heads::RegisterConflict& conflict) {
-                                      out.conflict = conflict.key();
-                                      out.found = conflict.found();
-                                      out.mutation.why = conflict.what();
-                                    } catch (const contract::MaintenanceStopping& stopping) {
-                                      out.mutation.stopped = true;
-                                      out.mutation.why = stopping.what();
-                                    } catch (const std::exception& error) {
-                                      out.mutation.why = error.what();
-                                    }
-                                    return out;
-                                  });
+                                    });
+  });
+  if (!ran) {
+    RegisterEvidence stopped;
+    stopped.mutation.why = node_stopping;
+    refuse(executor, std::move(done), std::move(stopped));
+  }
 }
 
 RegisterEvidence Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline) {
@@ -670,39 +823,42 @@ template <class T>
 void register_read(Node& node, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::shared_ptr<const heads::RegisterMap> map,
                    std::string why_unknown, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(T)> done,
                    std::function<void(T&, const heads::RegisterMap&, const heads::SpaceView&, const heads::Space&, const heads::TreeNodeStore&)> read) {
-  if (!map) {
-    T unknown;
-    unknown.why = std::move(why_unknown);
-    boost::asio::post(executor, [done = std::move(done), unknown] { done(unknown); });
-    return;
-  }
-  T late;
-  late.why = "the deadline passed with the read still running";
-  T refused;
-  refused.why = node.spaces() ? node_stopping : heads_off;
-  run_on_spaces<T>(node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
-                   [node = &node, space, at, map, read = std::move(read)] {
-                     T out;
-                     auto* found = node->spaces()->find(space);
-                     if (!found) {
-                       out.why = space_not_open;
-                       return out;
-                     }
-                     try {
-                       const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
-                       if (!view) {
-                         out.why = "no head of this space is decoded here yet";
-                         return out;
-                       }
-                       if constexpr (requires { out.at; }) out.at = heads::HeadIdentity{view->generation, view->hash};
-                       const auto reader = found->reader();
-                       read(out, *map, *view, *found, *reader);
-                       out.finished = true;
-                     } catch (const std::exception& error) {
-                       out.why = error.what();
-                     }
-                     return out;
-                   });
+  // The node first: a stopped node says so whatever the register table holds.
+  const bool ran = NodeAlive::run(node, [&] {
+    if (!map) {
+      T unknown;
+      unknown.why = std::move(why_unknown);
+      refuse(executor, std::move(done), std::move(unknown));
+      return;
+    }
+    T late;
+    late.why = "the deadline passed with the read still running";
+    T refused;
+    refused.why = node.spaces() ? node_stopping : heads_off;
+    run_on_spaces<T>(node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &node, space, at, map, read = std::move(read)] {
+      T out;
+      auto* found = node->spaces()->find(space);
+      if (!found) {
+        out.why = space_not_open;
+        return out;
+      }
+      try {
+        const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
+        if (!view) {
+          out.why = "no head of this space is decoded here yet";
+          return out;
+        }
+        if constexpr (requires { out.at; }) out.at = heads::HeadIdentity{view->generation, view->hash};
+        const auto reader = found->reader();
+        read(out, *map, *view, *found, *reader);
+        out.finished = true;
+      } catch (const std::exception& error) {
+        out.why = error.what();
+      }
+      return out;
+    });
+  });
+  if (!ran) refuse(executor, std::move(done), stopping_answer<T>());
 }
 
 // The reads at the current view or a named head, one body each.
@@ -853,31 +1009,35 @@ void Context::Heads::read_tree(const heads::SpaceId& space, std::optional<heads:
   check_deadline(deadline);
   TreeRead late;
   late.why = "the deadline passed with the read still running";
-  TreeRead refused;
-  refused.why = _node.spaces() ? node_stopping : heads_off;
-  run_on_spaces<TreeRead>(_node, deadline, std::move(executor), std::move(done), std::move(late), std::move(refused),
-                          [node = &_node, space, at, read = std::move(read)] {
-                            TreeRead out;
-                            auto* found = node->spaces()->find(space);
-                            if (!found) {
-                              out.why = space_not_open;
-                              return out;
-                            }
-                            try {
-                              const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
-                              if (!view) {
-                                out.why = "no head of this space is decoded here yet";
-                                return out;
-                              }
-                              const auto reader = found->reader();
-                              read(*found, *view, *reader);
-                              out.at = heads::HeadIdentity{view->generation, view->hash};
-                              out.finished = true;
-                            } catch (const std::exception& error) {
-                              out.why = error.what();
-                            }
-                            return out;
-                          });
+  // The guard is taken here, once, for lookup() and list().
+  if (!NodeAlive::run(_node, [&] {
+        TreeRead refused;
+        refused.why = _node.spaces() ? node_stopping : heads_off;
+        run_on_spaces<TreeRead>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused),
+                                [node = &_node, space, at, read = std::move(read)] {
+                                  TreeRead out;
+                                  auto* found = node->spaces()->find(space);
+                                  if (!found) {
+                                    out.why = space_not_open;
+                                    return out;
+                                  }
+                                  try {
+                                    const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
+                                    if (!view) {
+                                      out.why = "no head of this space is decoded here yet";
+                                      return out;
+                                    }
+                                    const auto reader = found->reader();
+                                    read(*found, *view, *reader);
+                                    out.at = heads::HeadIdentity{view->generation, view->hash};
+                                    out.finished = true;
+                                  } catch (const std::exception& error) {
+                                    out.why = error.what();
+                                  }
+                                  return out;
+                                });
+      }))
+    refuse(executor, std::move(done), stopping_answer<TreeRead>());
 }
 
 std::optional<ObjectId> Context::Heads::tree_root(const heads::Space& space, const heads::SpaceView& view) { return space.fields(view).root; }
@@ -891,18 +1051,35 @@ heads::Space* Context::Heads::find(const heads::SpaceId& space, std::string& why
   return found;
 }
 
+bool Context::Heads::with_space(const heads::SpaceId& space, std::string& why, const std::function<void(heads::Space&)>& use) const {
+  bool used = false;
+  const bool open = NodeAlive::run(_node, [&] {
+    auto* found = find(space, why);
+    if (!found) return;
+    use(*found);
+    used = true;
+  });
+  if (!open) why = node_stopping;
+  return used;
+}
+
 HeadWatch Context::Heads::watch(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(heads::HeadMoved)> notice) {
-  HeadWatch out;
-  auto* found = find(space, out.why);
-  if (!found) return out;
-  out.token = found->watch(std::move(executor), std::move(notice));
-  out.watching = true;
-  return out;
+  return NodeAlive::answer(_node, stopping_answer<HeadWatch>(), [&] {
+    HeadWatch out;
+    auto* found = find(space, out.why);
+    if (!found) return out;
+    out.token = found->watch(std::move(executor), std::move(notice));
+    out.watching = true;
+    return out;
+  });
 }
 
 void Context::Heads::unwatch(const heads::SpaceId& space, uint64_t token) {
-  std::string why;
-  if (auto* found = find(space, why)) found->unwatch(token);
+  // A token from before the stop names nothing now: nothing to withdraw.
+  NodeAlive::run(_node, [&] {
+    std::string why;
+    if (auto* found = find(space, why)) found->unwatch(token);
+  });
 }
 
 namespace {
@@ -925,71 +1102,99 @@ void Context::Heads::caught_up(const heads::SpaceId& space, heads::Freshness fre
                                boost::asio::any_io_executor executor, std::function<void(CaughtUp)> done) {
   check_deadline(deadline);
   CaughtUp out;
-  auto* found = find(space, out.why);
-  auto* exchange = found ? _node.spaces()->exchange(space) : nullptr;
-  if (exchange && exchange->caught_up()) {
-    exchange->caught_up()->query(freshness, deadline, std::move(executor),
-                                 [done = std::move(done)](heads::CaughtUpReport report) { done(caught_up_of(std::move(report))); });
-    return;
-  }
-  if (found) {
-    // A node-local space has no peers to be behind.
-    out.finished = true;
-    out.caught_up = true;
-    out.at = found->replica().committed_identity();
-  }
-  boost::asio::post(executor, [done = std::move(done), out = std::move(out)] { done(out); });
+  out.why = node_stopping;
+  NodeAlive::run(_node, [&] {
+    out.why.clear();
+    auto* found = find(space, out.why);
+    auto* exchange = found ? _node.spaces()->exchange(space) : nullptr;
+    if (exchange && exchange->caught_up()) {
+      exchange->caught_up()->query(freshness, deadline, executor,
+                                   [done = std::move(done)](heads::CaughtUpReport report) { done(caught_up_of(std::move(report))); });
+      done = nullptr;
+      return;
+    }
+    if (found) {
+      // A node-local space has no peers to be behind.
+      out.finished = true;
+      out.caught_up = true;
+      out.at = found->replica().committed_identity();
+    }
+  });
+  // Unless the exchange took it: refused, not open here, or a node-local space.
+  if (done) boost::asio::post(executor, [done = std::move(done), out = std::move(out)] { done(out); });
 }
 
 CaughtUpWatch Context::Heads::watch_caught_up(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(CaughtUp)> notice) {
-  CaughtUpWatch out;
-  auto* found = find(space, out.why);
-  if (!found) return out;
-  out.watching = true;
-  if (auto* exchange = _node.spaces()->exchange(space); exchange && exchange->caught_up()) {
-    out.token = exchange->caught_up()->watch(std::move(executor),
-                                             [notice = std::move(notice)](heads::CaughtUpReport report) { notice(caught_up_of(std::move(report))); });
+  return NodeAlive::answer(_node, stopping_answer<CaughtUpWatch>(), [&] {
+    CaughtUpWatch out;
+    auto* found = find(space, out.why);
+    if (!found) return out;
+    out.watching = true;
+    if (auto* exchange = _node.spaces()->exchange(space); exchange && exchange->caught_up()) {
+      out.token = exchange->caught_up()->watch(std::move(executor),
+                                               [notice = std::move(notice)](heads::CaughtUpReport report) { notice(caught_up_of(std::move(report))); });
+      return out;
+    }
+    CaughtUp alone;
+    alone.finished = true;
+    alone.caught_up = true;
+    alone.at = found->replica().committed_identity();
+    boost::asio::post(executor, [notice = std::move(notice), alone = std::move(alone)] { notice(alone); });
     return out;
-  }
-  CaughtUp alone;
-  alone.finished = true;
-  alone.caught_up = true;
-  alone.at = found->replica().committed_identity();
-  boost::asio::post(executor, [notice = std::move(notice), alone = std::move(alone)] { notice(alone); });
-  return out;
+  });
 }
 
 void Context::Heads::unwatch_caught_up(const heads::SpaceId& space, uint64_t token) {
-  auto* spaces = _node.spaces();
-  if (!spaces) return;
-  if (auto* exchange = spaces->exchange(space); exchange && exchange->caught_up()) exchange->caught_up()->unwatch(token);
+  // A token from before the stop names nothing now: nothing to withdraw.
+  NodeAlive::run(_node, [&] {
+    auto* spaces = _node.spaces();
+    if (!spaces) return;
+    if (auto* exchange = spaces->exchange(space); exchange && exchange->caught_up()) exchange->caught_up()->unwatch(token);
+  });
 }
 
 HeadsEvidence Context::Heads::heads(const heads::SpaceId& space) const {
-  HeadsEvidence out;
-  auto* spaces = _node.spaces();
-  auto* found = spaces ? spaces->find(space) : nullptr;
-  if (!found) {
-    out.why = spaces ? space_not_open : heads_off;
+  return NodeAlive::answer(_node, stopping_answer<HeadsEvidence>(), [&] {
+    HeadsEvidence out;
+    auto* found = find(space, out.why);
+    if (!found) return out;
+    out.known = true;
+    out.report = found->heads();
+    out.owed = found->owed_backlog();
+    if (auto* exchange = _node.spaces()->exchange(space)) {
+      out.status = exchange->status();
+      out.convergence = exchange->demand();
+    }
     return out;
-  }
-  out.known = true;
-  out.report = found->heads();
-  out.owed = found->owed_backlog();
-  if (auto* exchange = spaces->exchange(space)) {
-    out.status = exchange->status();
-    out.convergence = exchange->demand();
-  }
-  return out;
+  });
 }
 
 // ---- Tickets ----------------------------------------------------------------
 
-std::optional<WriteEvidence> Context::Tickets::status(Ticket ticket) const { return _node.store().status(ticket); }
+namespace {
+
+// The tickets a node that is not open no longer knows: each settled, with nothing to report.
+std::vector<WriteEvidence> unknown_tickets(const std::vector<Ticket>& tickets) {
+  std::vector<WriteEvidence> out(tickets.size());
+  for (size_t i = 0; i < tickets.size(); ++i) {
+    out[i].ticket = tickets[i];
+    out[i].settled = true;
+  }
+  return out;
+}
+
+}  // namespace
+
+std::optional<WriteEvidence> Context::Tickets::status(Ticket ticket) const {
+  return NodeAlive::answer(_node, std::optional<WriteEvidence>{}, [&] { return _node.store().status(ticket); });
+}
 
 void Context::Tickets::wait(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done) {
   check_deadline(deadline);
-  _node.store().wait(ticket, deadline, std::move(executor), [done = std::move(done)](WriteEvidence evidence) { done(known(std::move(evidence))); });
+  if (!NodeAlive::run(_node, [&] {
+        _node.store().wait(ticket, deadline, executor, [done = std::move(done)](WriteEvidence evidence) { done(known(std::move(evidence))); });
+      }))
+    refuse(executor, std::move(done), std::optional<WriteEvidence>{});
 }
 
 std::optional<WriteEvidence> Context::Tickets::wait(Ticket ticket, std::chrono::milliseconds deadline) {
@@ -1000,7 +1205,10 @@ std::optional<WriteEvidence> Context::Tickets::wait(Ticket ticket, std::chrono::
 
 void Context::Tickets::wait_complete(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done) {
   check_deadline(deadline);
-  _node.store().wait_complete(ticket, deadline, std::move(executor), [done = std::move(done)](WriteEvidence evidence) { done(known(std::move(evidence))); });
+  if (!NodeAlive::run(_node, [&] {
+        _node.store().wait_complete(ticket, deadline, executor, [done = std::move(done)](WriteEvidence evidence) { done(known(std::move(evidence))); });
+      }))
+    refuse(executor, std::move(done), std::optional<WriteEvidence>{});
 }
 
 std::optional<WriteEvidence> Context::Tickets::wait_complete(Ticket ticket, std::chrono::milliseconds deadline) {
@@ -1011,39 +1219,63 @@ std::optional<WriteEvidence> Context::Tickets::wait_complete(Ticket ticket, std:
 
 void Context::Tickets::wait(std::vector<Ticket> tickets, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ManyDone done) {
   check_deadline(deadline);
-  _node.store().wait(std::move(tickets), deadline, std::move(executor), std::move(done));
+  auto unknown = unknown_tickets(tickets);
+  if (!NodeAlive::run(_node, [&] { _node.store().wait(std::move(tickets), deadline, executor, std::move(done)); }))
+    refuse(executor, std::move(done), std::move(unknown));
 }
 
 std::vector<WriteEvidence> Context::Tickets::wait(const std::vector<Ticket>& tickets, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return _node.store().wait(tickets, deadline);
+  return NodeAlive::answer(_node, unknown_tickets(tickets), [&] { return _node.store().wait(tickets, deadline); });
 }
 
 // ---- Activity ---------------------------------------------------------------
 
-void Context::Activity::note(dannan::sched::WorkClass work) { _node.activity().note(work); }
+void Context::Activity::note(dannan::sched::WorkClass work) {
+  NodeAlive::run(_node, [&] { _node.activity().note(work); });
+}
 
-void Context::Activity::note(dannan::sched::FrameType frame, uint64_t bytes) { _node.activity().note(frame, bytes); }
+void Context::Activity::note(dannan::sched::FrameType frame, uint64_t bytes) {
+  NodeAlive::run(_node, [&] { _node.activity().note(frame, bytes); });
+}
 
-std::chrono::milliseconds Context::Activity::idle_for(dannan::sched::WorkClass work) const { return _node.activity().idle_for(work); }
+std::chrono::milliseconds Context::Activity::idle_for(dannan::sched::WorkClass work) const {
+  return NodeAlive::answer(_node, std::chrono::milliseconds(0), [&] { return _node.activity().idle_for(work); });
+}
 
-uint64_t Context::Activity::take_bytes(dannan::sched::FrameType frame) { return _node.activity().take_bytes(frame); }
+uint64_t Context::Activity::take_bytes(dannan::sched::FrameType frame) {
+  return NodeAlive::answer(_node, uint64_t{0}, [&] { return _node.activity().take_bytes(frame); });
+}
 
 // ---- Control ----------------------------------------------------------------
 
-bool Context::Control::has(const ObjectId& id) const { return _node.control().has(id); }
+bool Context::Control::has(const ObjectId& id) const {
+  return NodeAlive::answer(_node, false, [&] { return _node.control().has(id); });
+}
 
-std::optional<store::Bytes> Context::Control::get(const ObjectId& id) const { return _node.control().get(id); }
+std::optional<store::Bytes> Context::Control::get(const ObjectId& id) const {
+  return NodeAlive::answer(_node, std::optional<store::Bytes>{}, [&] { return _node.control().get(id); });
+}
 
-bool Context::Control::put(const ObjectId& id, std::span<const uint8_t> data) { return _node.control().put(id, data); }
+bool Context::Control::put(const ObjectId& id, std::span<const uint8_t> data) {
+  return NodeAlive::answer(_node, false, [&] { return _node.control().put(id, data); });
+}
 
-bool Context::Control::ensure_local(const ObjectId& id) { return _node.store().ensure_control_local(id); }
+bool Context::Control::ensure_local(const ObjectId& id) {
+  return NodeAlive::answer(_node, false, [&] { return _node.store().ensure_control_local(id); });
+}
 
-store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids) { return _node.store().offer_control(ids); }
+store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids) {
+  return NodeAlive::answer(_node, store::ControlOffer{}, [&] { return _node.store().offer_control(ids); });
+}
 
 void Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done) {
   check_deadline(deadline);
-  _node.store().control_copies(id, deadline, std::move(executor), std::move(done));
+  if (!NodeAlive::run(_node, [&] { _node.store().control_copies(id, deadline, executor, std::move(done)); })) {
+    store::DistributedStore::CopyCount none;
+    none.id = id;
+    refuse(executor, std::move(done), std::move(none));
+  }
 }
 
 store::DistributedStore::CopyCount Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
@@ -1056,14 +1288,23 @@ store::DistributedStore::CopyCount Context::Control::copies(const ObjectId& id, 
 
 std::optional<store::DataAdmission> Context::Devices::admit_data(dannan::sched::FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,
                                                                  std::shared_ptr<std::atomic_bool> cancelled) {
+  // Law 1 first: a control frame is refused by the throw whether or not the node is open.
+  (void)store::DataWorkContext(frame, bytes);
   // Held here for the whole wait, so the flag outlives it whatever the caller does.
-  return store::admit_data(_node.credit(), _node.io(), frame, bytes, wait, cancelled.get());
+  return NodeAlive::answer(_node, std::optional<store::DataAdmission>{},
+                           [&] { return store::admit_data(_node.credit(), _node.io(), frame, bytes, wait, cancelled.get()); });
 }
 
-void Context::Devices::note_io(std::chrono::nanoseconds elapsed, uint64_t bytes) noexcept { _node.data().service_monitor().note(elapsed, bytes); }
+void Context::Devices::note_io(std::chrono::nanoseconds elapsed, uint64_t bytes) noexcept {
+  NodeAlive::run(_node, [&] { _node.data().service_monitor().note(elapsed, bytes); });
+}
 
-bool Context::Devices::pressured() const noexcept { return _node.data().service_monitor().pressured(); }
+bool Context::Devices::pressured() const noexcept {
+  return NodeAlive::answer(_node, false, [&] { return _node.data().service_monitor().pressured(); });
+}
 
-store::DiskServiceSample Context::Devices::sample() const noexcept { return _node.data().service_monitor().sample(); }
+store::DiskServiceSample Context::Devices::sample() const noexcept {
+  return NodeAlive::answer(_node, store::DiskServiceSample{}, [&] { return _node.data().service_monitor().sample(); });
+}
 
 }  // namespace dagda
