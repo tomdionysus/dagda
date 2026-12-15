@@ -158,7 +158,7 @@ std::optional<DataResourceArbiter::Lease> DataResourceArbiter::acquire(const Dat
   {
     Lock lock(_mutex);
     bool refused_for_pressure = false;
-    dannan::sched::ClassWaits::Bounds bounds;
+    OrderedWaits::Bounds bounds;
     bounds.deadline = work.deadline();
     bounds.cancelled = work.cancellation();
     bounds.no_progress = _no_progress_deadline;
@@ -188,8 +188,8 @@ std::optional<DataResourceArbiter::Lease> DataResourceArbiter::acquire(const Dat
           if (refused_for_pressure) ++_pressure_refusals;
         },
         nothing_to_ask);
-    if (outcome == dannan::sched::ClassWaits::Outcome::admitted) return admit_locked(frame, bytes);
-    if (outcome == dannan::sched::ClassWaits::Outcome::gave_up) return std::nullopt;
+    if (outcome == OrderedWaits::Outcome::admitted) return admit_locked(frame, bytes);
+    if (outcome == OrderedWaits::Outcome::gave_up) return std::nullopt;
     // Macha's line word for word, its field names too: what an operator's search finds.
     abandoned = "DATA credit wait abandoned after " + std::to_string(_no_progress_deadline.count()) +
                 " ms with no release anywhere: class=" + dannan::sched::frame_type_name(frame) + " bytes=" + std::to_string(bytes) +
@@ -209,7 +209,7 @@ std::optional<DataResourceArbiter::Lease> DataResourceArbiter::try_acquire(const
   if (bytes > class_capacity || work.cancelled() || work.expired(_time.now())) return std::nullopt;
   Lock lock(_mutex);
   bool refused_for_pressure = false;
-  if (_stopping || !available_locked(frame, bytes, &refused_for_pressure)) {
+  if (_stopping || _waits.waiting(dannan::sched::work_class(frame)) || !available_locked(frame, bytes, &refused_for_pressure)) {
     if (refused_for_pressure) ++_pressure_refusals;
     return std::nullopt;
   }
@@ -271,6 +271,7 @@ DataResourceStats DataResourceArbiter::stats() const {
   out.device_pressure_onsets = _monitor ? _monitor->pressure_onsets() : 0;
   out.pressure_refusals = _pressure_refusals;
   out.no_progress_failures = _waits.no_progress();
+  out.head_expiries = _waits.head_expiries();
   return out;
 }
 

@@ -96,8 +96,11 @@ A node admits DATA work against its credit and its device slots. A peer's read o
 `StorageServerOptions::data_wait`, 120 s by default, and is then refused `503 storage_busy`, try
 later; a node stopping answers `503 stopping`. The request carries no deadline of its own, so this
 is the server's, set inside the asker's `call_no_progress` (300 s) so the refusal reaches the asker
-before it gives up the call. The credit is not handed out in order: a request that needs more than is
-free can be passed over while smaller work comes and goes, and `data_wait` is what ends its wait.
+before it gives up the call. Credit goes to each class's waiters in the order they came, a higher class
+first: a request that needs more than is free holds back later, smaller work of its class (a
+try-once included) until it fits, so it is served when room is made rather than passed over while
+smaller work comes and goes. A waiter at the head of the queue that reaches its `data_wait` leaves
+it, and the next is served at once; `DataResourceStats::head_expiries` counts those.
 Repair retries a refused fetch on its backoff and a read asks the next holder. Repair's store of an
 object it fetched waits at most `DistributedStoreOptions::data_wait`, and the object is tried again
 when it passes. Work of the node's own with no caller deadline (prompt copies, a read or write
