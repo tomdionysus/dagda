@@ -84,14 +84,21 @@ class DAGDA_EXPORT NodeLocalClaimBarrier final : public ClaimBarrier {
 /// import, commit or read, saying which node; the next pass, or the caller, asks again.
 class DAGDA_EXPORT BoundedTreeNodeSource final : public store::ControlObjectSource {
  public:
-  /// Fetches through `store`, each fetch `bound` at most.
-  BoundedTreeNodeSource(store::DistributedStore& store, std::chrono::milliseconds bound) : _store(store), _bound(bound) {}
+  /// Fetches through `store`, each fetch `bound` at most, and what is `left` when that is less: with
+  /// none left no peer is asked.
+  BoundedTreeNodeSource(store::DistributedStore& store, std::chrono::milliseconds bound, std::function<std::chrono::milliseconds()> left = {})
+      : _store(store), _bound(bound), _left(std::move(left)) {}
   /// True when the node is local on return.
-  bool ensure_control_local(const ObjectId& id) override { return _store.ensure_control_local_within(id, _bound, dannan::sched::FrameType::control); }
+  bool ensure_control_local(const ObjectId& id) override {
+    const auto bound = _left ? std::min(_bound, _left()) : _bound;
+    if (bound <= std::chrono::milliseconds::zero()) return false;
+    return _store.ensure_control_local_within(id, bound, dannan::sched::FrameType::control);
+  }
 
  private:
   store::DistributedStore& _store;
   const std::chrono::milliseconds _bound;
+  const std::function<std::chrono::milliseconds()> _left;
 };
 
 /// The node's head spaces, at `state/heads/<space id in hex>/` under the node's state directory, and the one thread the Context's

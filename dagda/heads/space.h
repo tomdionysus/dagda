@@ -447,6 +447,9 @@ struct DAGDA_EXPORT SpaceServices {
   std::function<std::unique_ptr<TreeNodeStore>()> commit_nodes;
   /// Makes the node store a read reads through, asking a peer for a node not held here.
   std::function<std::unique_ptr<TreeNodeStore>()> read_nodes;
+  /// As read_nodes, where what is `left` is asked before each fetch and ends it: no node is asked
+  /// for once it is zero. None: read_nodes serves, for a space whose nodes come from no peer.
+  std::function<std::unique_ptr<TreeNodeStore>(std::function<std::chrono::milliseconds()> left)> read_nodes_within;
   ClaimBarrier* claims = nullptr;  ///< A commit's claims; none claims nothing.
   /// Required: the wall clock a commit is stamped by; outlives the space.
   const dannan::contract::WallClock* wall = nullptr;
@@ -625,6 +628,15 @@ class DAGDA_EXPORT Space {
   /// that majority (finding 1d, 2026-12-03). True when held, and for a space with no tree; false
   /// when the head is not held here or a node could not be had. Waits as entries_waits.
   bool hold_introduced(const Hash256& hash) const;
+  /// Brings here every tree node the head `hash` has and this node's own head has not, whatever
+  /// commits lie between them, each asked of a peer within what is `left` when not held: a node
+  /// takes a head for its own only holding its tree, since the commit's author may be the one node
+  /// that has it, and gone for good it would leave a space no write can be made in. True when held,
+  /// for a head this node's heads already carry, for a space with no tree, and for a node with no
+  /// head past genesis, which has nothing to keep and would fetch the whole tree before its first
+  /// read. False when a node could not be had; those that were stay, so a later call goes on from
+  /// them. Calls `pause` between steps; what it throws goes through. Waits as entries_waits.
+  bool hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause = {}) const;
   /// Whether `view` holds the commit `dot` names (CommitOutcome::dot). The shared view moves
   /// forward by generation, not by cause: with several heads, current() and converged() can
   /// stand on a head that lacks a commit this node has already made, until a fold carries

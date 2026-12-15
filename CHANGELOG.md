@@ -72,6 +72,13 @@ Fixed:
   read; a read cut short answers this node's own head and says so (`SpaceView::short_why`), and readers queued behind
   it take its answer instead of surveying again. Status keys `dagda.heads.<space>.converged_short` and
   `.converged_short_last` (`docs/guide/registers.md`).
+- **A node takes a head for its own only once it holds the head's tree** (a fault since the first release). A commit's
+  new tree nodes are on its author alone until a peer asks for them. A head a peer offered was checked, for the nodes of
+  its own commit; one learned by a read or by maintenance was not. Where the head came as a whole record (a merge's
+  does) and its author was then lost for good, the node was left on a tree it could not read, and the space refused
+  writes. Both paths now fetch every node the head has beyond this node's own head. A read that cannot have them by its
+  time point answers this node's own head and says so (`SpaceView::short_why`); what it fetched stays, and the next one
+  goes on from there. A node with no head yet takes one as before, since it has nothing to keep.
 - **A commit no peer would take is refused.** In an HLC register space whose head carries a stamp more than
   `max_ahead` past this node's wall time (written while a clock was set ahead), every commit throws the new
   `RegisterStampAhead`, naming the space and how far ahead, and nothing is written. Until now such a commit was

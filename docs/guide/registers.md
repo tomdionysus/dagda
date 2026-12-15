@@ -298,6 +298,13 @@ short read take its answer rather than asking the same silent peer again, until 
 heard. `Space::converged_short()` counts the reads cut short since start, and
 `Space::converged_short_last()` gives the last one's why.
 
+A read takes another node's head for this node's own only once every node of that head's tree is
+here, since the head's author may be the only one that has them. Those not had by the time point
+make the read short; what was fetched stays, and the next read, or maintenance, goes on from there.
+So a node that was away while much changed may refuse writes with `HeadsNotReady` for a few reads
+after it returns: retry them. A node with no head yet takes one at once and fetches its tree as it
+is read.
+
 The merged head moves each node's committed head, so a host's watch posts it and `changed()`
 from the head the host loaded at shows the winner. Maintenance must run for any of this: a test
 fixture with it off (`SimStoreOptions::maintenance`, off by default) sees only its own writes
