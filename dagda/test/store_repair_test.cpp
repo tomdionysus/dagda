@@ -1559,11 +1559,12 @@ TEST(StoreRepair, AServedReadWithCreditFullIsRefusedByItsDataWait) {
   EXPECT_EQ(credit.stats().cancelled_waits, 1u);
 }
 
-// The arbiter serves its waiters in no order: a served read that needs more than is
-// free is passed over while smaller work comes and goes, and each release restarts the
-// no-progress window, so that window alone would hold it for as long as the traffic
-// lasts. Its data_wait refuses it, by its deadline, not held.
-TEST(StoreRepair, AServedReadPassedOverWhileOthersProgressIsRefusedByItsDataWait) {
+// A class's waiters are served in the order they came (the maintainer's ruling,
+// 2026-12-15): a served read that needs more than is free holds back the smaller work
+// that comes after it, so when room is made the read has it. Served in no order, the
+// small work would take each piece as it was freed, every release would restart the
+// no-progress window, and only the read's data_wait would end its wait, refused.
+TEST(StoreRepair, AServedReadWaitingForRoomIsServedBeforeLaterSmallerWork) {
   dannan::test::SteppedTime time;
   Cluster cluster;
   auto busy_node = waits_on_credit();
@@ -1579,31 +1580,31 @@ TEST(StoreRepair, AServedReadPassedOverWhileOthersProgressIsRefusedByItsDataWait
   const auto id = object_id(bytes);
   ASSERT_TRUE(b.data().put(id, bytes));
 
-  // Less free than a served read's extent, more than the small work needs.
+  // A served read takes an extent's credit. One small piece of work is under way, and
+  // all but one more small piece's worth of an extent is taken: the read needs the
+  // piece under way.
+  constexpr uint64_t small = 64 * 1024;
+  const auto foreground = DataWorkContext(FrameType::foreground, 0);
   auto& credit = *b.credit();
-  const auto most = credit.try_acquire(DataWorkContext(FrameType::foreground, 0), credit.stats().capacity_bytes - 512 * 1024);
+  auto under_way = credit.try_acquire(foreground, small);
+  ASSERT_TRUE(under_way.has_value());
+  const auto most = credit.try_acquire(foreground, credit.stats().capacity_bytes - extent);
   ASSERT_TRUE(most.has_value());
   auto read = std::async(std::launch::async,
                          [&] { return a.context().routes().call_and_wait(peer, message::get_object, message::encode_id(id), FrameType::foreground, 30s); });
   ASSERT_TRUE(wait_until([&] { return credit.stats().foreground_waits == 1; }));
-  // Work comes and goes every 50 s, inside the 60 s window: progress all along.
-  for (int beat = 0; beat < 3; ++beat) {
-    {
-      const auto small = credit.try_acquire(DataWorkContext(FrameType::foreground, 0), 64 * 1024);
-      ASSERT_TRUE(small.has_value());
-    }
-    EXPECT_EQ(read.wait_for(50ms), std::future_status::timeout) << "beat " << beat;
-    time.advance(50s);
-    credit.time_advanced();
-  }
+  // The next small piece comes before the one under way ends: it waits behind the read.
+  auto next = credit.try_acquire(foreground, small);
+  EXPECT_FALSE(next.has_value()) << "later, smaller work passed the waiting read";
+  under_way.reset();
+  ASSERT_EQ(read.wait_for(10s), std::future_status::ready) << "the read was not served when room was made";
   const auto outcome = read.get();
   ASSERT_TRUE(outcome.reply);
-  const auto refused = dannan::net::refusal_of(*outcome.reply);
-  ASSERT_TRUE(refused.has_value());
-  EXPECT_EQ(refused->status, 503);
-  EXPECT_EQ(refused->code, "storage_busy");
+  EXPECT_FALSE(dannan::net::refusal_of(*outcome.reply).has_value());
+  EXPECT_EQ(outcome.reply->type, message::object_reply);
   EXPECT_EQ(credit.stats().no_progress_failures, 0u);
-  EXPECT_EQ(credit.stats().cancelled_waits, 1u);
+  EXPECT_EQ(credit.stats().cancelled_waits, 0u);
+  EXPECT_EQ(credit.stats().head_expiries, 0u);
 }
 
 // The store's own paths with no caller deadline (src/cluster/distributed_store.cpp
