@@ -106,6 +106,10 @@ project:
       - >-
         Every node of a cluster is given the same extent size. Repair to a node with a smaller one fails without end. It
         is a fault, to be removed in a later release.
+      - >-
+        A node asked by a peer for a DATA object, or to keep one, waits for room in its DATA budget at most
+        StorageServerOptions::data_wait (120 s unless set), then refuses with 503 storage_busy, to be asked again later.
+        Those waiting for room are served in the order they came, a higher class first. docs/guide/objects.md explains it.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 
 stack:
@@ -430,7 +434,7 @@ verification:
     kind: tests
     description: >-
       Time is injected and stepped. Clusters run in one process, on loopback connections and on a simulated network. The
-      cases that need recorded Macha data (68 in 0.8.2's build) are proved on arm64 alone.
+      cases that need recorded Macha data are proved on arm64 alone.
   - title: Fuzz targets for what a peer or a disk supplies
     path: dagda/fuzz/
     kind: tests
