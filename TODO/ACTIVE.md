@@ -638,10 +638,11 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
 
 ## Open items
 
-- DurableStore, from Dannan (2026-12-15): Dannan 0.16.0 needs each acceptor to keep one more durable number per slot, a stamp
-  floor: a u64 that only rises and survives a restart as a promise does. The form is not settled: a new call on the store
-  interface, or a reserved name in the slot that DurableStore keeps like any other (no change here; Dannan looks at it first).
-  Dannan tells us the form before 0.16.0 is tagged. Nothing waits on it; 0.9.0 is on Dannan 0.15.0.
+- DurableStore, from Dannan (2026-12-15): Dannan 0.16.0 adds a u64 stamp floor to `agree::SlotState`, beside `promised`: it only rises
+  and survives a restart as a promise does. A record from before reads as 0, and a store says by a new `AcceptorStore` call (default no)
+  that it keeps the field. Names to come when it is on Dannan's develop. **For 0.9.0, not written:** DurableStore writes the record field
+  by field, so it reserves the u64 beside `promised` now, writes 0, and refuses a value that is not 0, naming the file (a step back to
+  0.9.0 must not drop a floor silently); a test for each. The first Dagda on Dannan 0.16.0 keeps the real value and answers yes.
 - DurableStore, from Dannan (2026-12-10, its 0.15.0, 975ce49, not tagged): names that hold only a promise are listed and loaded
   too; `recover()` waits 11 s and refuses a deadline within that; a store that forgot an answer must recover, from a majority of
   ready peers; the `agree.names` answer has a new field. Our promise-only test
