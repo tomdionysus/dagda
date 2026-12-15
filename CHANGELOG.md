@@ -28,6 +28,9 @@ Fixed:
   does not fit holds back later, smaller work of its class, `try_acquire` included, until it fits or its own deadline
   ends its wait, when the next is served at once. `DataResourceStats::head_expiries` counts heads that left the queue
   so. Dannan 0.16.0 orders its `ClassWaits` the same way, and Dagda's own ordered wait goes when it moves to it.
+  Known limit: the device slots (`IoReserve`) keep Dannan's unordered waits in 0.8.6. Every take is one slot, so no
+  waiter is larger than another; a newcomer can take a slot just freed only before the waiter it woke runs. They
+  become ordered when Dagda moves to Dannan 0.16.0.
 - **A node cut off from every holder no longer answers caught up.** It counted only the peers it still heard as holders,
   so a node alone after a split compared none and answered caught up with `peers_compared` zero. The holders are now the
   agreed members, less this node and those where the space is not open; one that is not active counts as unheard. A
