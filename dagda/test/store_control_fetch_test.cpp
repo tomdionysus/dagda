@@ -243,6 +243,13 @@ TEST(StoreControlFetch, ABoundedPullTakesTheHoldersCopyWhileAnotherPeerNeverAnsw
   ASSERT_TRUE(holder.control().put(id, bytes));
   dannan::test::GateOpener opener(gate);
   never_answers(silent, gate);
+  // The holder answers once the silent peer holds its ask. The pull withdraws what is still
+  // outstanding when it ends, so on a slow build the holder's answer could otherwise come before
+  // the silent ask left, and the silent peer would never be asked (coverage, 2026-12-15).
+  holder.interpose([&gate](MessageType type, const dannan::membership::NodeRecord&, const Message&) -> std::optional<Handled> {
+    if (type == message::get_control_object) gate.wait_for_entries(1, 2000ms);
+    return std::nullopt;
+  });
 
   ControlObjectFetch fetch(asker.context(), asker.control());
   std::vector<uint64_t> observed;

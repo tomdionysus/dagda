@@ -1037,6 +1037,7 @@ TEST_P(ANodeForgotten, KeepsWhatItsOtherSpaceClaimedHere) {
   ASSERT_GE(last.sequence, made.dot.sequence) << "the register space's clock does not reach the claim, so nothing is tested";
   ASSERT_TRUE(claimed_at(b, made)) << "the peer's claims never reached this node";
   ASSERT_TRUE(lists(b, registers, made.dot)) << "the register space's head here never listed the peer";
+  ASSERT_TRUE(holds_tree_of(b, registers, last)) << "the register space's tree never came here whole";
 
   // It goes for good, and Dannan forgets it.
   const auto gone = a.id();
