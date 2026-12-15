@@ -938,30 +938,75 @@ TEST(HeadsExchange, ACommitWhoseReplayNeedsANodeFromTheSamePeerCompletes) {
   EXPECT_EQ(a_held.entered(), 1u);
 }
 
-// A commit's new tree nodes are on its author alone until a peer asks for them. A read that learns of
-// such a head must not take it for this node's own until it holds them: the author may go for good, and
-// the space would then refuse every write whose path runs through a node nobody has.
-TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
-  Cluster cluster;
-  ClusterNodeOptions options;
-  // Past one leaf, so the commit's path has nodes of its own.
-  test::NeutralEntries entries;
-  for (int i = 0; i < 2000; ++i) entries["k" + std::to_string(1000 + i)] = test::make_group(1);
-  auto spec = test::founded_spec("test/neutral");
-  spec.founding = test::neutral_founding(std::move(entries));
-  options.spaces = {spec};
-  options.exchange.joiner = true;
-  options.exchange.write_copies = 1;
-  auto& a = cluster.add("a", options);
-  auto& b = cluster.add("b", options);
-  cluster.start_all();
-  ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
-  const auto id = a.api().heads().id_of("test/neutral");
-  auto& space_a = *a.dagda_node().spaces()->find(id);
-  auto& space_b = *b.dagda_node().spaces()->find(id);
-  auto& exchange_a = *a.dagda_node().spaces()->exchange(id);
-  std::string refused;
-  const auto writes = [&](Space& space, const std::string& key) {
+// Two nodes of one space, b a joiner, where b learns of a's commits by its own reads alone: it takes
+// no push, and a gives its history as whole records, as a merge's is. From a delta b would rebuild the
+// tree's new nodes, and taking the head would be right. Which tree nodes a gives is the case's.
+class AuthorAlone {
+ public:
+  using Refuses = std::function<bool(const ObjectId&)>;
+
+  AuthorAlone() {
+    ClusterNodeOptions options;
+    // Past one leaf, so a commit's path has nodes of its own.
+    test::NeutralEntries entries;
+    for (int i = 0; i < 2000; ++i) entries["k" + std::to_string(1000 + i)] = test::make_group(1);
+    auto spec = test::founded_spec("test/neutral");
+    spec.founding = test::neutral_founding(std::move(entries));
+    options.spaces = {spec};
+    options.exchange.joiner = true;
+    options.exchange.write_copies = 1;
+    _a = &_cluster.add("a", options);
+    _b = &_cluster.add("b", options);
+  }
+
+  // Both up, holding one head past the founding; then b is cut off from a's pushes.
+  void start() {
+    _cluster.start_all();
+    ASSERT_TRUE(wait_until([&] { return _a->context().nodes().active().size() >= 2 && _b->context().nodes().active().size() >= 2; }));
+    const auto id = _a->api().heads().id_of("test/neutral");
+    _space_a = _a->dagda_node().spaces()->find(id);
+    _space_b = _b->dagda_node().spaces()->find(id);
+    ASSERT_TRUE(wait_until([&] { return writes(a(), "k1000x"); }, 10s)) << refused;
+    ASSERT_TRUE(_a->dagda_node().spaces()->exchange(id)->wait_replicated(10s));
+    const auto held = a().replica().committed().hash;
+    ASSERT_EQ(b().replica().committed().hash, held);
+    // A joiner fetches its first tree as it reads it: all of it here, so that what b lacks later is
+    // only what a's next commits made.
+    std::vector<ObjectId> tree;
+    ASSERT_NO_THROW(b().spec().tree->collect_nodes(root(held), *b().reader(), tree));
+
+    const auto numbers = ExchangeOptions{}.numbers;
+    _a->interpose([this, numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                  const dannan::net::Message& ask) -> std::optional<dannan::net::Handled> {
+      if (type == store::message::get_control_object) {
+        std::lock_guard lock(_mutex);
+        if (!_refuses || !_refuses(store::message::decode_id(ask.payload))) return std::nullopt;
+        return dannan::net::Handled::failed(503, "refused", "the test's author does not give this tree node");
+      }
+      if (type != numbers.get_history_entry) return std::nullopt;
+      const auto asked = message::addressed(ask.payload, [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); });
+      const auto whole = a().replica().full_history_record(asked.form);
+      if (!whole) return std::nullopt;
+      return dannan::net::Handled::processed(dannan::net::Message{numbers.history_entry_reply, encode_history_entry(*whole), {}});
+    });
+    _b->interpose(
+        [numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+          if (type == store::message::put_control_object || type == numbers.put_history_entry || type == numbers.put_commit || type == numbers.accept_commit)
+            return dannan::net::Handled::failed(503, "refused", "the test's reader takes no push");
+          return std::nullopt;
+        });
+  }
+
+  Space& a() { return *_space_a; }
+  Space& b() { return *_space_b; }
+  ClusterNode& author() { return *_a; }
+
+  void refuse(Refuses refuses) {
+    std::lock_guard lock(_mutex);
+    _refuses = std::move(refuses);
+  }
+
+  bool writes(Space& space, const std::string& key) {
     try {
       (void)space.mutate_delta(test::neutral_mutation([&](test::NeutralEditing& editing) { editing.delta.upsert_keys[key] = test::make_group(1); }));
       return true;
@@ -969,56 +1014,122 @@ TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
       refused = error.what();
       return false;
     }
-  };
-  ASSERT_TRUE(wait_until([&] { return writes(space_a, "k1000x"); }, 10s)) << refused;
-  ASSERT_TRUE(exchange_a.wait_replicated(10s));
-  const auto before = space_a.replica().committed();
-  ASSERT_EQ(space_b.replica().committed().hash, before.hash);
+  }
 
-  // From here a gives its heads and their history, and no tree node. The history goes out as whole
-  // records, as a merge's does: from a delta b would rebuild the nodes, and taking the head would be
-  // right. A's pushes do not reach b, which learns of the head by its own reads.
-  const auto numbers = ExchangeOptions{}.numbers;
-  a.interpose([&, numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
-                           const dannan::net::Message& ask) -> std::optional<dannan::net::Handled> {
-    if (type == store::message::get_control_object) return dannan::net::Handled::failed(503, "refused", "the test's author gives no tree node");
-    if (type != numbers.get_history_entry) return std::nullopt;
-    const auto asked = message::addressed(ask.payload, [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); });
-    const auto whole = space_a.replica().full_history_record(asked.form);
-    if (!whole) return std::nullopt;
-    return dannan::net::Handled::processed(dannan::net::Message{numbers.history_entry_reply, encode_history_entry(*whole), {}});
-  });
-  b.interpose(
-      [numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-        if (type == store::message::put_control_object || type == numbers.put_history_entry || type == numbers.put_commit || type == numbers.accept_commit)
-          return dannan::net::Handled::failed(503, "refused", "the test's reader takes no push");
-        return std::nullopt;
-      });
-  ASSERT_TRUE(writes(space_a, "k2999x")) << refused;
-  const auto head = space_a.replica().committed();
-  ASSERT_NE(head.hash, before.hash);
-
-  // A read may be short or refused; what it may not do is take the head. One answered from the view
-  // b had before the commit says nothing, so reads go on until b has heard of the head, and once more.
-  const auto reads = [&] {
+  // A read on b, which may be short or refused.
+  void read() {
     try {
-      (void)space_b.converged();
+      (void)b().converged();
     } catch (const HeadsNotReady&) {
     }
-  };
-  ASSERT_TRUE(wait_until(
-      [&] {
-        reads();
-        return space_b.replica().history_contains(head.hash);
-      },
-      10s))
-      << "no read learned of the head, so this case shows nothing";
-  reads();
-  EXPECT_FALSE(space_b.hold_introduced(head.hash)) << "b has the head's tree without its author, so this case shows nothing";
-  EXPECT_EQ(space_b.replica().committed().hash, before.hash);
+  }
 
-  a.stop();
-  EXPECT_TRUE(wait_until([&] { return writes(space_b, "k2999y"); }, 15s)) << refused;
+  // One answered from the view b had before the commit says nothing: reads until b has heard of
+  // the head, and once more.
+  bool read_until_heard(const Hash256& head) {
+    const bool heard = wait_until(
+        [&] {
+          read();
+          return b().replica().history_contains(head);
+        },
+        10s);
+    read();
+    return heard;
+  }
+
+  // The tree of a head a holds.
+  ObjectId root(const Hash256& head) { return *a().codec()->head_fields(a().replica().materialized(head)->state).root; }
+
+  std::string refused;
+
+ private:
+  std::mutex _mutex;
+  Refuses _refuses;
+  Space* _space_a = nullptr;
+  Space* _space_b = nullptr;
+  Cluster _cluster;
+  ClusterNode* _a = nullptr;
+  ClusterNode* _b = nullptr;
+};
+
+// A commit's new tree nodes are on its author alone until a peer asks for them. A read that learns of
+// such a head must not take it for this node's own until it holds them: the author may go for good, and
+// the space would then refuse every write whose path runs through a node nobody has.
+TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
+  AuthorAlone nodes;
+  ASSERT_NO_FATAL_FAILURE(nodes.start());
+  const auto before = nodes.b().replica().committed();
+  nodes.refuse([](const ObjectId&) { return true; });
+  ASSERT_TRUE(nodes.writes(nodes.a(), "k2999x")) << nodes.refused;
+  const auto head = nodes.a().replica().committed();
+  ASSERT_NE(head.hash, before.hash);
+
+  ASSERT_TRUE(nodes.read_until_heard(head.hash)) << "no read learned of the head, so this case shows nothing";
+  EXPECT_FALSE(nodes.b().hold_introduced(head.hash)) << "b has the head's tree without its author, so this case shows nothing";
+  EXPECT_EQ(nodes.b().replica().committed().hash, before.hash);
+
+  nodes.author().stop();
+  EXPECT_TRUE(wait_until([&] { return nodes.writes(nodes.b(), "k2999y"); }, 15s)) << nodes.refused;
+}
+
+// The head left is not set aside: once its nodes can be had, a read takes it.
+TEST(HeadsExchange, AHeadLeftForItsTreeIsTakenOnceTheTreeCanBeHad) {
+  AuthorAlone nodes;
+  ASSERT_NO_FATAL_FAILURE(nodes.start());
+  const auto before = nodes.b().replica().committed();
+  nodes.refuse([](const ObjectId&) { return true; });
+  ASSERT_TRUE(nodes.writes(nodes.a(), "k2999x")) << nodes.refused;
+  const auto head = nodes.a().replica().committed();
+  ASSERT_TRUE(nodes.read_until_heard(head.hash));
+  ASSERT_EQ(nodes.b().replica().committed().hash, before.hash);
+
+  nodes.refuse({});
+  EXPECT_TRUE(wait_until(
+      [&] {
+        nodes.read();
+        return nodes.b().replica().committed().hash == head.hash;
+      },
+      10s));
+  EXPECT_TRUE(nodes.b().hold_introduced(head.hash));
+}
+
+// Two commits missed, and the node not to be had is of the first: the last one's own nodes are all
+// here, and the tree still is not.
+TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeLacksANodeOfACommitItMissed) {
+  AuthorAlone nodes;
+  ASSERT_NO_FATAL_FAILURE(nodes.start());
+  const auto before = nodes.b().replica().committed();
+  auto& a = nodes.a();
+  const auto introduced = [&](const Hash256& from, const Hash256& to) {
+    std::vector<ObjectId> out;
+    a.spec().tree->collect_changes(nodes.root(from), nodes.root(to), *a.reader(), out);
+    return std::set<ObjectId>(out.begin(), out.end());
+  };
+  // b hears of the first while nothing is given, and leaves it.
+  nodes.refuse([](const ObjectId&) { return true; });
+  ASSERT_TRUE(nodes.writes(a, "k2999x")) << nodes.refused;
+  const auto first = a.replica().committed();
+  ASSERT_TRUE(nodes.read_until_heard(first.hash));
+  ASSERT_EQ(nodes.b().replica().committed().hash, before.hash);
+  ASSERT_TRUE(nodes.writes(a, "k1000y")) << nodes.refused;
+  const auto last = a.replica().committed();
+  ASSERT_EQ(last.previous, first.hash);
+  const auto of_first = introduced(before.hash, first.hash);
+  const auto of_last = introduced(first.hash, last.hash);
+  std::vector<ObjectId> tree;
+  a.spec().tree->collect_nodes(nodes.root(last.hash), *a.reader(), tree);
+  std::set<ObjectId> kept_back;
+  for (const auto& id : tree)
+    if (of_first.contains(id) && !of_last.contains(id)) kept_back.insert(id);
+  ASSERT_FALSE(kept_back.empty()) << "the last tree has no node of the first commit's alone, so this case shows nothing";
+  nodes.refuse([kept_back](const ObjectId& id) { return kept_back.contains(id); });
+
+  ASSERT_TRUE(nodes.read_until_heard(last.hash));
+  EXPECT_TRUE(nodes.b().hold_introduced(last.hash)) << "the last commit's own nodes are not all here, so this case shows no more than the one before";
+  EXPECT_EQ(nodes.b().replica().committed().hash, before.hash);
+
+  nodes.author().stop();
+  EXPECT_TRUE(wait_until([&] { return nodes.writes(nodes.b(), "k2999y"); }, 15s)) << nodes.refused;
 }
 
 }  // namespace
