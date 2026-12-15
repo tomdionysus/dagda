@@ -237,6 +237,28 @@ its stamps and takes it. The other node then reads the same register with the sa
 
 @snippet registers.cpp peer
 
+### Before a node goes for good
+
+A commit returns once the node that made it holds the new head and the tree under it. The peers
+fetch the tree's new nodes from it afterwards, and a peer can know the head before it holds them,
+so a `converged` read that shows the commit does not mean its tree is there too. No option of a
+register commit waits for that before 0.9.0, and `Durability` is for objects only. If the node
+goes for good first, the commit is lost with it, and the nodes left refuse what needs the missing
+part of the tree, commits included, with "tree node unavailable". A node that stops and comes back
+loses nothing.
+
+So before a node is drained, forgotten or wiped, with it still running:
+
+1. Stop its writers.
+2. On a node that stays, for each register space: make a `converged` read, and check that
+   `SpaceView::short_why` is empty and that the last keys written on the leaving node read there at
+   the versions its commits returned in `written`.
+3. On the same node, page `Registers::list` over the whole space (an empty prefix) to its end. The
+   walk fetches every tree node not held there and keeps it; a page that does not finish means one
+   could not be had, so do it again before going on.
+
+Do this on as many of the nodes that stay as should hold the space.
+
 ### How soon the nodes converge
 
 A commit offered as it is made reaches the peers that answer then. A peer that missed it, one

@@ -89,6 +89,9 @@ Tests:
 - **The release tree passes its own format and docs checks.** An undocumented counter
   (`Exchange::catch_up_failures`) gained its line, a guide reference to a page this release does not
   carry became plain text, and two files were formatted. No behaviour changed.
+- **Four cases no longer depend on the order two threads run in.** A bounded pull's case holds the holder's answer until
+  the silent peer has its ask; the two survey-bound cases step their clock to the bound rather than moving it once; and
+  a collector case waits for the space's whole tree before it stops the node that wrote it. No library code changed.
 
 The 0.8.6 tag first stood on 942ad182, before the bounded and ordered DATA waits, the unwatch fence, the caught-up sinks, the repair memory case and the
 checks above, and was moved here on both servers together before any package was published (the maintainer, 2026-12-14
@@ -96,6 +99,16 @@ and 2026-12-15).
 
 Known faults, not fixed here (the rest of 0.8.5's list stands):
 
+- **A register commit can be lost, and its space left refusing commits, when the node that made it goes for good soon
+  after** (every release so far; the fix is in 0.9.0). A commit writes the new nodes of the space's tree on its own node
+  and returns; the peers fetch them from it afterwards. A peer offered the head refuses it until it holds the nodes the
+  commit added, but a peer that learns of the head by a read takes it without them. If the only node holding them never
+  comes back, reads that need them and every commit that does are refused there with "tree node unavailable". A
+  `converged` read says the peer knows the head, not that it holds the tree. `Durability` does not cover this: it is for
+  objects, and a register commit takes none. `heads::RegisterOptions` has no majority option before 0.9.0. A head space
+  opened with `SpaceSpec::majority` is acknowledged only once a majority hold the nodes the commit added. A node that
+  stops and comes back loses nothing. Before removing a node for good, follow "Before a node goes for good" in
+  `docs/guide/registers.md`.
 - **A node restored from an older copy of its own state can lose writes it has acknowledged.** 0.8.5 planned the fix
   for 0.8.6; it is in 0.9.0. Until then, follow 0.8.5's step: an empty `author-chain-broken` file in each directory
   under `heads/` before the node first starts (`docs/guide/restore.md`). From 0.8.6 such a node's lease claims are made
