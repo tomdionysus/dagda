@@ -938,5 +938,63 @@ TEST(HeadsExchange, ACommitWhoseReplayNeedsANodeFromTheSamePeerCompletes) {
   EXPECT_EQ(a_held.entered(), 1u);
 }
 
+// A commit's new tree nodes are on its author alone until a peer asks for them. A read that learns of
+// such a head must not take it for this node's own until it holds them: the author may go for good, and
+// the space would then refuse every write whose path runs through a node nobody has.
+TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
+  Cluster cluster;
+  ClusterNodeOptions options;
+  // Past one leaf, so the commit's path has nodes of its own.
+  test::NeutralEntries entries;
+  for (int i = 0; i < 2000; ++i) entries["k" + std::to_string(1000 + i)] = test::make_group(1);
+  auto spec = test::founded_spec("test/neutral");
+  spec.founding = test::neutral_founding(std::move(entries));
+  options.spaces = {spec};
+  options.exchange.joiner = true;
+  options.exchange.write_copies = 1;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
+  const auto id = a.api().heads().id_of("test/neutral");
+  auto& space_a = *a.dagda_node().spaces()->find(id);
+  auto& space_b = *b.dagda_node().spaces()->find(id);
+  auto& exchange_a = *a.dagda_node().spaces()->exchange(id);
+  std::string refused;
+  const auto writes = [&](Space& space, const std::string& key) {
+    try {
+      (void)space.mutate_delta(test::neutral_mutation([&](test::NeutralEditing& editing) { editing.delta.upsert_keys[key] = test::make_group(1); }));
+      return true;
+    } catch (const std::exception& error) {
+      refused = error.what();
+      return false;
+    }
+  };
+  ASSERT_TRUE(wait_until([&] { return writes(space_a, "k1000x"); }, 10s)) << refused;
+  ASSERT_TRUE(exchange_a.wait_replicated(10s));
+  const auto before = space_a.replica().committed();
+  ASSERT_EQ(space_b.replica().committed().hash, before.hash);
+
+  // From here a gives its heads and their history, and no tree node.
+  a.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == store::message::get_control_object) return dannan::net::Handled::failed(503, "refused", "the test's author gives no tree node");
+    return std::nullopt;
+  });
+  ASSERT_TRUE(writes(space_a, "k2999x")) << refused;
+  const auto head = space_a.replica().committed();
+  ASSERT_NE(head.hash, before.hash);
+
+  // The read may be short or refused; what it may not do is take the head.
+  try {
+    (void)space_b.converged();
+  } catch (const HeadsNotReady&) {
+  }
+  ASSERT_TRUE(space_b.replica().history_contains(head.hash)) << "the read never learned of the head, so this case shows nothing";
+  EXPECT_EQ(space_b.replica().committed().hash, before.hash);
+
+  a.stop();
+  EXPECT_TRUE(wait_until([&] { return writes(space_b, "k2999y"); }, 15s)) << refused;
+}
+
 }  // namespace
 }  // namespace dagda::heads
