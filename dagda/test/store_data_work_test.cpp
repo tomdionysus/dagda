@@ -341,6 +341,7 @@ TEST(StoreDataWork, AClassWaitersAreServedInTheOrderTheyCame) {
   EXPECT_TRUE(first_lease.has_value());
   EXPECT_TRUE(second_lease.has_value());
   EXPECT_EQ(arbiter.stats().cancelled_waits, 0u);
+  EXPECT_EQ(arbiter.stats().head_expiries, 0u);
 }
 
 // The head of a class's queue that reaches its deadline leaves it, and the next is served
@@ -361,6 +362,7 @@ TEST(StoreDataWork, AHeadThatExpiresPassesTheQueueToTheNext) {
   ASSERT_EQ(next.wait_for(5s), std::future_status::ready);
   EXPECT_TRUE(next.get().has_value());
   EXPECT_EQ(arbiter.stats().cancelled_waits, 1u);
+  EXPECT_EQ(arbiter.stats().head_expiries, 1u);
 }
 
 // Stopping wakes every waiter in a queue, the head and those behind it, and each is refused.

@@ -1604,6 +1604,7 @@ TEST(StoreRepair, AServedReadWaitingForRoomIsServedBeforeLaterSmallerWork) {
   EXPECT_EQ(outcome.reply->type, message::object_reply);
   EXPECT_EQ(credit.stats().no_progress_failures, 0u);
   EXPECT_EQ(credit.stats().cancelled_waits, 0u);
+  EXPECT_EQ(credit.stats().head_expiries, 0u);
 }
 
 // The store's own paths with no caller deadline (src/cluster/distributed_store.cpp
