@@ -39,8 +39,9 @@ class OrderedWaits {
   using Outcome = dannan::sched::ClassWaits::Outcome;
   using Bounds = dannan::sched::ClassWaits::Bounds;
 
-  /// @param time the source the bounds' deadlines are on; must outlive this.
-  explicit OrderedWaits(const dannan::contract::TimeSource* time = &dannan::contract::steady_time_source()) : _time(time) {}
+  /// @param time the source the bounds' deadlines are on; must outlive this. No default:
+  /// the owner injects it.
+  explicit OrderedWaits(const dannan::contract::TimeSource* time) : _time(time) {}
 
   /// @brief Waits until this waiter heads its class's queue and `available()`.
   ///
