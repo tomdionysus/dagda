@@ -614,8 +614,8 @@ struct DistributedStore::RepairState {
   std::atomic<bool> push_phase_complete{false};
   mutable dannan::contract::Mutex sample_mutex;
   std::deque<ObjectId> unsourceable_sample DANNAN_GUARDED_BY(sample_mutex);
-  std::chrono::steady_clock::time_point unsourceable_logged DANNAN_GUARDED_BY(sample_mutex){};
-  std::chrono::steady_clock::time_point unreadable_logged DANNAN_GUARDED_BY(sample_mutex){};
+  std::optional<dannan::contract::TimePoint> unsourceable_logged DANNAN_GUARDED_BY(sample_mutex);
+  std::optional<dannan::contract::TimePoint> unreadable_logged DANNAN_GUARDED_BY(sample_mutex);
   std::atomic<uint64_t> offer_bytes{0};
 
   // ---- The window (the repair redesign, stage 4): the bytes started and not landed,
@@ -1091,7 +1091,7 @@ std::shared_ptr<DistributedStore::TicketRecord> DistributedStore::new_ticket(con
 
 WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const uint8_t> data, const WriteOptions& options, std::shared_ptr<TicketRecord> into) {
   _activity.note(options.frame, data.size());
-  const auto write_started = std::chrono::steady_clock::now();
+  const auto write_started = _time.now();
   // A deadline of the caller's runs from here. With none, no clock runs on the
   // write at all, as Macha's (replicate): its local copy waits under the arbiter's
   // window and each peer's put under call_no_progress, and it ends when each has
@@ -1415,7 +1415,7 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   if (owes && success > 0) note_owed(id);
   // Macha's slow-write line (distributed_store.cpp:279-289 at 98b816d): a write of
   // half a second or more says where its time went.
-  const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - write_started);
+  const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - write_started);
   if (total >= std::chrono::milliseconds(500) && _logger.enabled(dannan::status::LogLevel::debug)) {
     std::chrono::milliseconds local{0};
     std::chrono::milliseconds remote_max{0};
@@ -1508,7 +1508,7 @@ void DistributedStore::write(const ObjectId& id, Bytes data, WriteOptions option
 }
 
 ObjectId DistributedStore::put(std::span<const uint8_t> data, WriteOptions options) {
-  const auto started = std::chrono::steady_clock::now();
+  const auto started = _time.now();
   const auto id = object_id(data);
   const auto evidence = write(id, data, options);
   // Macha's: a cancel seen while the write waited fails it, whatever landed.
@@ -1516,7 +1516,7 @@ ObjectId DistributedStore::put(std::span<const uint8_t> data, WriteOptions optio
   if (!evidence.holders() && options.ack_level != Durability::ephemeral) throw StorageUnavailable("object replication quorum unavailable");
   if (_logger.enabled(dannan::status::LogLevel::all))
     _logger.trace("DIAG object-put id=" + to_string(id) + " bytes=" + std::to_string(data.size()) +
-                  " ms=" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()));
+                  " ms=" + std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started).count()));
   return id;
 }
 
@@ -2592,9 +2592,9 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   if (foreground) _activity.note(options.frame, 0);
   // Macha's read lines (distributed_store.cpp:1731-1811 at 98b816d): a slow
   // foreground read by source, and every read at trace.
-  const auto started = std::chrono::steady_clock::now();
+  const auto started = _time.now();
   const auto said = [&](std::string_view source, size_t bytes, bool ok) {
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started);
     if (foreground && elapsed >= std::chrono::milliseconds(250))
       _logger.debug("playback object read source=" + std::string(source) + " stripe=" + std::to_string(options.stripe) + " id=" + to_string(id) +
                     " result=" + std::to_string(ok ? 1 : 0) + " bytes=" + std::to_string(bytes) + " elapsed_ms=" + std::to_string(elapsed.count()));
@@ -3183,8 +3183,8 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
   // Claims sought per object. A holder that is away is not claimed on: its
   // own head and the deletion grace protect its copy until it returns.
   const size_t floor = std::max<size_t>(1, _options.write_copies);
-  const auto started = std::chrono::steady_clock::now();
-  const auto since_ms = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(); };
+  const auto started = _time.now();
+  const auto since_ms = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started).count(); };
   std::map<ObjectId, std::vector<NodeRecord>> candidates_by_object;
   for (const auto& id : ids) candidates_by_object.emplace(id, ranked(id));
   auto selected_by_object = select_present_batched(candidates_by_object, floor);
@@ -3278,8 +3278,7 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
   }
   // Macha's figures for every barrier (ds:881-887 at f0597a4).
   auto& observations = _context.observations();
-  observations.record("claim.data_barrier_us",
-                      static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count()));
+  observations.record("claim.data_barrier_us", static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(_time.now() - started).count()));
   observations.add("claim.data_barrier.ids", ids.size());
   observations.add("claim.data_barrier.under_claimed", under_claimed);
   if (const auto total = since_ms(); total >= 250)
@@ -3395,7 +3394,7 @@ bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const 
   const size_t sought = scope == ClaimScope::here         ? 1
                         : scope == ClaimScope::every_node ? std::numeric_limits<size_t>::max()
                                                           : std::max<size_t>(1, _options.metadata_write_copies);
-  const auto started = std::chrono::steady_clock::now();
+  const auto started = _time.now();
   auto active = _context.nodes().active();
   if (scope == ClaimScope::here) std::erase_if(active, [&](const NodeRecord& node) { return node.id != _self; });
   // Local first, then the nearest measured peer: this runs inside a writer's
@@ -3456,7 +3455,7 @@ bool DistributedStore::retain_control(const std::vector<ObjectId>& input, const 
       note_control_owed(debts);
     }
   }
-  if (const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count(); total >= 250)
+  if (const auto total = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started).count(); total >= 250)
     _logger.debug("CONTROL retention claim objects=" + std::to_string(ids.size()) + " sought=" + std::to_string(sought) + " tried=" + std::to_string(tried) +
                   " retained=" + std::to_string(retained) + " total_ms=" + std::to_string(total));
   return local_retained;
@@ -3758,8 +3757,8 @@ void DistributedStore::note_unsourceable(const ObjectId& id) {
     }
     // At most one warning a minute: a lost node can leave many objects
     // missing at once. The counter is the measure.
-    const auto now = std::chrono::steady_clock::now();
-    if (_repair->unsourceable_logged == std::chrono::steady_clock::time_point{} || now - _repair->unsourceable_logged >= std::chrono::minutes(1)) {
+    const auto now = _time.now();
+    if (!_repair->unsourceable_logged || now - *_repair->unsourceable_logged >= std::chrono::minutes(1)) {
       _repair->unsourceable_logged = now;
       warn = true;
     }
@@ -3775,8 +3774,8 @@ void DistributedStore::note_local_unreadable(const ObjectId& id) {
   {
     Lock lock(_repair->sample_mutex);
     // At most one warning a minute, as for an object no peer would supply.
-    const auto now = std::chrono::steady_clock::now();
-    if (_repair->unreadable_logged == std::chrono::steady_clock::time_point{} || now - _repair->unreadable_logged >= std::chrono::minutes(1)) {
+    const auto now = _time.now();
+    if (!_repair->unreadable_logged || now - *_repair->unreadable_logged >= std::chrono::minutes(1)) {
       _repair->unreadable_logged = now;
       warn = true;
     }

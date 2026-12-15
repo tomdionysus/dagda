@@ -32,9 +32,9 @@ using ledger::TrieQuestionKind;
 // snapshot its root question pinned there.
 class RemoteTrie final : public ledger::TrieSource {
  public:
-  RemoteTrie(dannan::Context& context, contract::InFlightCalls& calls, NodeRecord peer, std::chrono::milliseconds deadline,
-             std::chrono::milliseconds no_progress)
-      : _context(context), _calls(calls), _peer(std::move(peer)), _deadline(deadline), _watch{no_progress, std::nullopt} {}
+  RemoteTrie(dannan::Context& context, const dannan::contract::TimeSource& time, contract::InFlightCalls& calls, NodeRecord peer,
+             std::chrono::milliseconds deadline, std::chrono::milliseconds no_progress)
+      : _context(context), _time(time), _calls(calls), _peer(std::move(peer)), _deadline(deadline), _watch{no_progress, std::nullopt} {}
 
   ObjectTrie::Summary root() override {
     const auto summary = ledger::decode_trie_root(ask(question(TrieQuestionKind::root, {})));
@@ -74,10 +74,10 @@ class RemoteTrie final : public ledger::TrieSource {
     return out;
   }
   Bytes ask(const TrieQuestion& question) {
-    const auto started = std::chrono::steady_clock::now();
+    const auto started = _time.now();
     auto outcome = call_and_wait(_context, _calls, _peer, message::trie_diff, ledger::encode_trie_question(question), dannan::sched::FrameType::speculative,
                                  _deadline, _watch);
-    _waited += std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started);
+    _waited += std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started);
     ++_questions;
     if (!outcome.reply) throw std::runtime_error("peer did not answer trie_diff: " + (outcome.failure.empty() ? std::string("no reply") : outcome.failure));
     if (outcome.reply->type != message::trie_diff_reply) {
@@ -90,6 +90,7 @@ class RemoteTrie final : public ledger::TrieSource {
   }
 
   dannan::Context& _context;
+  const dannan::contract::TimeSource& _time;
   contract::InFlightCalls& _calls;
   const NodeRecord _peer;
   const std::chrono::milliseconds _deadline;
@@ -192,7 +193,7 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     std::vector<RemoteTrie> tries;
     tries.reserve(hosts.size());
     std::vector<ledger::TrieSource*> sources;
-    for (const auto& host : hosts) sources.push_back(&tries.emplace_back(_context, _calls, host, _options.call, _options.call_no_progress));
+    for (const auto& host : hosts) sources.push_back(&tries.emplace_back(_context, _time, _calls, host, _options.call, _options.call_no_progress));
     std::vector<ledger::PeerDiff> diffs;
     next.survey = ledger::survey_by_diff(view.trie, *missing_here, inventory->lookup(contract::RetentionClass::data), sources, diffs, pause, _options.diff);
     ledger::PeerLacks lacks;
