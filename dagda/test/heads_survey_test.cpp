@@ -377,7 +377,9 @@ struct HeldLeaseSpace {
       if (!work) return false;
     }
     step = "b's acquire";
-    refuses(a, {numbers().put_history_entry, numbers().put_commit, numbers().accept_commit});
+    // B and c each send a notice of b's commit, and one that comes late makes a's view stale in the
+    // middle of a case. A takes neither off the wire: it is told once, here, before any read.
+    refuses(a, {numbers().put_history_entry, numbers().put_commit, numbers().accept_commit, numbers().notice});
     const auto from_a = a.id();
     b.interpose([this, from_a](dannan::net::MessageType type, const dannan::membership::NodeRecord& from,
                                const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
@@ -395,7 +397,15 @@ struct HeldLeaseSpace {
       heads.enter_and_wait();
       return std::nullopt;
     });
+    hear_of_b();
     return true;
+  }
+
+  // A hears that b's heads moved, as by the notice b sends.
+  void hear_of_b() {
+    const auto lease_space = a.api().heads().id_of("lease");
+    const auto generation = b.dagda_node().spaces()->find(b.api().heads().id_of("lease"))->replica().committed_generation();
+    a.dagda_node().spaces()->exchange(lease_space)->note_notice(b.id(), generation);
   }
 
   // Outlive the cluster: a held ask may still be leaving a gate after it opens.
@@ -495,6 +505,37 @@ TEST(HeadsSurvey, ReadersQueuedBehindAShortReadTakeItsAnswer) {
   EXPECT_NE(one.view->short_why.find("its head's history not had by the read's time point"), std::string::npos) << one.view->short_why;
   EXPECT_EQ(two.view->short_why, one.view->short_why);
   EXPECT_GE(space.a.dagda_node().spaces()->find(lease_space)->converged_short(), 1U);
+}
+
+// What ends a short view's standing: a notice, even of the generation it was read at, for that may be a
+// sibling. The next reader asks again, and is held to its own time point.
+TEST(HeadsSurvey, AShortViewStandsOnlyUntilSomethingIsHeard) {
+  dannan::test::SteppedTime time;
+  constexpr auto survey = 2500ms;
+  HeldLeaseSpace space(time, survey);
+  ASSERT_EQ(space.start(false), "");
+  const auto lease_space = space.a.api().heads().id_of("lease");
+
+  dannan::test::GateOpener open_history(space.history);
+  dannan::test::GateOpener open_heads(space.heads);
+  auto first = space.read(lease_space);
+  ASSERT_TRUE(space.heads.wait_for_entries(1, 15s)) << "c was never asked";
+  time.advance(survey + 1ms);
+  ASSERT_EQ(first.wait_for(10s), std::future_status::ready) << "the first read ran past its time point";
+  const auto one = first.get();
+  ASSERT_TRUE(one.finished && one.view) << one.why;
+  ASSERT_FALSE(one.view->short_why.empty());
+
+  const auto asked = space.asks.load();
+  const auto fetched = space.history.entered();
+  space.hear_of_b();
+  auto second = space.read(lease_space);
+  ASSERT_TRUE(space.history.wait_for_entries(fetched + 1, 15s)) << "the second read took a view older than what was heard";
+  EXPECT_EQ(space.asks.load(), asked + 1);
+  time.advance(survey + 1ms);
+  ASSERT_EQ(second.wait_for(10s), std::future_status::ready) << "the second read ran past its time point";
+  const auto two = second.get();
+  EXPECT_TRUE(two.finished) << two.why;
 }
 
 // The lease space is busy: between b's answer and a's fetch of its head, b takes another lease. A's acquire
