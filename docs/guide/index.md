@@ -18,8 +18,8 @@ What it keeps:
 
 **Before deploying: every node's clock must be synchronised, and the store must not start until
 it is.** Two nodes more than a few seconds apart stop taking each other's register writes, and a
-node that writes with its clock far ahead leaves stamps in the future. See @ref time "The problem
-is Time" for why, and for what to install on each platform.
+node that writes with its clock far ahead leaves stamps in the future. See
+@ref time "The problem is Time" for why, and for what to install on each platform.
 
 For a hosted system's tests there are two installed fixtures: an in-process cluster of real
 nodes on loopback, and a store on each of Dannan's simulated nodes. See

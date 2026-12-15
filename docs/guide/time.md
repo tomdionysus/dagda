@@ -39,8 +39,8 @@ Everything else about time does depend on them:
   line when it ends, and Status shows `dagda.heads.<space>.stamp_ahead_ms` and
   `dagda.heads.<space>.stamp_ahead_refusals`. A few seconds ahead clears by itself as real time
   passes the stamps. Correcting the clock does not take the stamps back. Reads are not affected.
-  Further ahead, rewrite the space with `dagda-restamp`: see @ref restamp "Rewriting a space
-  stamped ahead".
+  Further ahead, rewrite the space with `dagda-restamp`: see
+  @ref restamp "Rewriting a space stamped ahead".
 
 The bounds are deliberately tight. A bound of minutes would let one bad clock decide every
 conflict for minutes. Keep every node's offset well under a second; a working time daemon keeps it
@@ -172,8 +172,8 @@ local stratum 10
 allow 10.0.0.0/8
 ```
 
-with the `allow` range set to the cluster's network, and on every other node `server <address>
-iburst`. Better still, give the server a real source: a GPS receiver with a pulse-per-second
+with the `allow` range set to the cluster's network, and on every other node `server <address> iburst`.
+Better still, give the server a real source: a GPS receiver with a pulse-per-second
 output, or a battery-backed clock. With no source at all the nodes agree with each other but
 drift from real time together. Dagda copes with that; anything comparing their times with the
 outside world does not.
@@ -244,8 +244,8 @@ commit, byte for byte, on every node.
 
    The options that open the node's state are `dagda-migrate`'s: `--state` is Dagda's state
    directory, `--node-state` Dannan's (the node's id and key custody), `--cluster-key` the cluster
-   key file, and the custody's key `--passphrase-env VAR` or `--credential NAME
-   [--credentials-dir DIR]`, as `dannan-node` takes it; `--control` names the control store when it
+   key file, and the custody's key `--passphrase-env VAR` or `--credential NAME [--credentials-dir DIR]`,
+   as `dannan-node` takes it; `--control` names the control store when it
    is not `<state>/metadata-objects`.
 
    It prints one line: the head's id, the generation the rewrite will write, the highest stamp

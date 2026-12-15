@@ -29,6 +29,7 @@
 #include "dagda/store/messages.h"
 #include "dagda/store/offer_book.h"
 #include "dagda/store/persistent_cache.h"
+#include "dagda/store/remove.h"
 #include "dagda/store/storage_pool.h"
 #include "dannan/context.h"
 #include "dannan/contract/thread_safety.h"
@@ -47,9 +48,20 @@ struct DAGDA_EXPORT StorageServerOptions {
   // How often the pool is refreshed and its figures advertised.
   std::chrono::milliseconds refresh_interval{10000};
   // How long a served request waits for a control slot before it is refused
-  // 503 storage_busy. A DATA request names no deadline: it waits under the
-  // arbiter's no-progress window, as Macha's does.
+  // 503 storage_busy. A DATA request waits under data_wait instead.
   std::chrono::milliseconds admission_wait{30000};
+  // How long a served read or write of DATA (get_object, get_objects, put_object,
+  // remove_objects) waits for credit and a device slot before it is refused 503
+  // storage_busy, to be asked again later. The request carries no deadline of its own
+  // (Dannan's Message names none), so this is the server's: 120 s, Macha's no-progress
+  // window, which is 180 s inside the asker's bound on a call that moves no byte
+  // (DistributedStoreOptions::call_no_progress, 300 s), so the refusal reaches the asker
+  // before it gives the call up. Without it the wait had only the no-progress window,
+  // which each release anywhere restarts; with it, the wait ends in a refusal by this
+  // deadline. The arbiter serves a class's waiters in the order they came, so a request
+  // waits behind those of its class that came first and is not passed over by later,
+  // smaller work. Present since 0.1.x as an unbounded wait; bounded from 0.8.6.
+  std::chrono::milliseconds data_wait{120000};
   // The domain served: its name is the prefix a write or a claim is checked
   // under when the request names none (the maintainer, 2026-11-04 evening).
   domain::Domain domain = domain::domain_v1_descriptor();
@@ -91,9 +103,9 @@ struct DAGDA_EXPORT StorageServerAdmission {
 // store or the claims (put_control_object, get_control_object,
 // have_control_objects, retain_objects) holds a control slot and never DATA
 // credit (law 1). A trie question reads the state device only and takes
-// neither. A read or write of DATA (get_object, put_object, remove_objects)
-// waits under the arbiter's no-progress window and fails 503 stopping, as
-// Macha's does; a probe that must not wait (have_object, have_objects,
+// neither. A read or write of DATA (get_object, get_objects,
+// put_object, remove_objects) waits up to data_wait and is then refused 503
+// storage_busy, try later (503 stopping when the node stops first); a probe that must not wait (have_object, have_objects,
 // have_valid_objects, delete_object) and repair's offer (offer_objects)
 // try once and fail 503 storage_busy.
 //
@@ -125,6 +137,9 @@ class DAGDA_EXPORT StorageServer {
     // answered from it, and a put that lands ends its promise. None: an offer
     // of an object not held is always wanted.
     OfferBook* offers = nullptr;
+    // As DistributedStore::Stores: whether the inventory is still the owner's
+    // state. None: it is taken as current.
+    const InventoryCurrency* currency = nullptr;
   };
 
   StorageServer(dannan::Context& context, Stores stores, StorageServerOptions options = {}, StorageServerAdmission admission = {});
@@ -153,7 +168,11 @@ class DAGDA_EXPORT StorageServer {
   // payload, when the request is the handler's to spend; empty, from a copy.
   dannan::net::Handled handle_put(const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame, const dannan::net::Message& request,
                                   std::span<uint8_t> writable);
+  // DATA admission, tried once or waited for up to data_wait.
   std::optional<DataAdmission> admit_data(dannan::sched::FrameType frame, uint64_t bytes, bool wait);
+  // A waited admission refused: storage_busy, try later, once data_wait has passed
+  // since `asked`; stopping before it.
+  dannan::net::Handled refused_after_wait(dannan::contract::TimePoint asked) const;
   std::optional<IoReserve::Slot> admit_control();
   // The refusal of a writer this node will not store for; nothing when it
   // may write.
@@ -167,6 +186,7 @@ class DAGDA_EXPORT StorageServer {
   contract::ClaimStore& _claims;
   PersistentBlockCache* const _cache;
   const contract::ObjectLedger* const _ledger;
+  const InventoryCurrency* const _currency;
   OfferBook* const _offers;
   const StorageServerOptions _options;
   const StorageServerAdmission _admission;

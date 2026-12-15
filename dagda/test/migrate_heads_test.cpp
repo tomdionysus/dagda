@@ -100,7 +100,9 @@ struct HeadsBed {
   std::shared_ptr<const domain::StorageKey> local_key() const {
     return std::make_shared<const domain::StorageKey>(domain::StorageKey::derive_node_local(custody(), ports.crypto.dannan().kdf_v1));
   }
-  dannan::identity::KeyCustody custody() const { return dannan::identity::KeyCustody::open(ports.files(), node_state, custody_source(), ports.crypto.dannan()); }
+  dannan::identity::KeyCustody custody() const {
+    return dannan::identity::KeyCustody::open(ports.files(), node_state, custody_source(), ports.crypto.dannan());
+  }
 
   std::filesystem::path v18_dir() const { return state / "metadata"; }
   std::filesystem::path v19_dir() const { return heads::space_directory(state, machas_space()); }

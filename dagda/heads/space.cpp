@@ -720,6 +720,34 @@ bool Space::hold_introduced(const Hash256& hash) const {
   }
 }
 
+bool Space::hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause) const {
+  if (!_spec.tree) return true;
+  const auto own = _replica->committed_identity();
+  if (own.generation <= 1) return true;
+  for (const auto& head : _replica->usable_head_identities())
+    if (head.hash == hash || _replica->history_is_ancestor(hash, head.hash)) return true;
+  try {
+    const auto held = _replica->materialized(hash);
+    if (!held) return false;
+    const auto root = _spec.codec->head_fields(held->state).root;
+    if (!root) return true;
+    std::optional<ObjectId> before;
+    if (const auto mine = _replica->materialized(own.hash)) before = _spec.codec->head_fields(mine->state).root;
+    const auto reader = _services.read_nodes_within ? _services.read_nodes_within(left) : _services.read_nodes();
+    std::vector<ObjectId> beyond;
+    _spec.tree->collect_changes(before, *root, *reader, beyond, pause);
+    return std::all_of(beyond.begin(), beyond.end(), [&](const ObjectId& id) {
+      if (pause) pause();
+      return reader->get(id).has_value();
+    });
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception& error) {
+    _logger.debug("metadata head's tree not held: " + std::string(error.what()));
+    return false;
+  }
+}
+
 bool Space::accept(const Acceptance& acceptance, bool* behind_by_clock) {
   const auto before = _replica->committed_identity();
   bool heads_changed = false;
@@ -741,14 +769,37 @@ uint64_t Space::watch(boost::asio::any_io_executor executor, std::function<void(
   // The first watch takes the head as it stands: what it is told of is a move from here.
   if (_watches.empty()) _told = _replica->committed_identity();
   const auto token = _next_watch++;
-  _watches.emplace(token, Watch{std::move(executor), std::move(notice)});
+  _watches.emplace(token, Watch{std::move(executor), std::move(notice), std::make_shared<WatchGate>()});
   return token;
 }
 
 void Space::unwatch(uint64_t token) {
+  std::shared_ptr<WatchGate> gate;
+  {
+    Lock lock(_watch_mutex);
+    const auto found = _watches.find(token);
+    if (found == _watches.end()) return;
+    gate = std::move(found->second.gate);
+    _watches.erase(found);
+    if (_watches.empty()) _told.reset();
+  }
+  // Closed with no lock of ours held: it may wait for the notice running on another thread.
+  gate->close();
+}
+
+size_t Space::watches() const {
   Lock lock(_watch_mutex);
-  _watches.erase(token);
-  if (_watches.empty()) _told.reset();
+  return _watches.size();
+}
+
+Space::~Space() {
+  std::vector<std::shared_ptr<WatchGate>> gates;
+  {
+    Lock lock(_watch_mutex);
+    for (auto& [_, watch] : _watches) gates.push_back(std::move(watch.gate));
+    _watches.clear();
+  }
+  for (auto& gate : gates) gate->close();
 }
 
 void Space::notice_if_moved() {
@@ -767,7 +818,8 @@ void Space::notice_if_moved() {
     for (const auto& [_, watch] : _watches) told.push_back(watch);
   }
   // The executor rule: posted, never called here.
-  for (auto& watch : told) boost::asio::post(watch.executor, [notice = std::move(watch.notice), move] { notice(move); });
+  for (auto& watch : told)
+    boost::asio::post(watch.executor, [gate = std::move(watch.gate), notice = std::move(watch.notice), move] { gate->run([&] { notice(move); }); });
 }
 
 Space::Upkeep Space::upkeep_node_local(const std::function<void(const std::set<ObjectId>&)>& collect) {

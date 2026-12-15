@@ -1460,6 +1460,7 @@ ClusterNodeOptions waits_on_credit() {
   out.device_reserve = false;
   out.no_progress = 1h;
   out.admission_wait = 1ms;
+  out.data_wait = 1h;
   return out;
 }
 
@@ -1505,17 +1506,20 @@ TEST(StoreRepair, AServedRequestWaitsForCreditPastAnyLimit) {
   EXPECT_EQ(credit.stats().no_progress_failures, 0u);
 }
 
-// The same handlers (:197-198, :239-240): after a stall a waited request answers
-// 503 stopping, and the probe that tries once (have_object :88-89) still answers
-// 503 storage_busy. Both are logged and counted as Macha's are.
-TEST(StoreRepair, AServedRequestAfterAStallAnswersStopping) {
+// The same handlers (:197-198, :239-240) waited under the no-progress window alone, as
+// long as anything anywhere released: a request carries no deadline, so a served read
+// held its handler for as long as the node stayed full (a liveness fault since 0.1.x).
+// From 0.8.6 a waited request is refused 503 storage_busy, try later, at data_wait,
+// whether or not anything moved; the probe that tries once (have_object :88-89) still
+// answers 503 storage_busy at once.
+TEST(StoreRepair, AServedReadWithCreditFullIsRefusedByItsDataWait) {
   dannan::test::SteppedTime time;
   Cluster cluster;
-  auto stalls = waits_on_credit();
-  stalls.no_progress = 120s;
-  stalls.time = &time;
+  auto full_node = waits_on_credit();
+  full_node.data_wait = 120s;
+  full_node.time = &time;
   auto& a = cluster.add("a", waits_on_credit());
-  auto& b = cluster.add("b", stalls);
+  auto& b = cluster.add("b", full_node);
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const auto peer = record_of(a, b.id());
@@ -1540,15 +1544,67 @@ TEST(StoreRepair, AServedRequestAfterAStallAnswersStopping) {
   auto read = std::async(std::launch::async,
                          [&] { return a.context().routes().call_and_wait(peer, message::get_object, message::encode_id(id), FrameType::foreground, 30s); });
   ASSERT_TRUE(wait_until([&] { return credit.stats().foreground_waits == 1; }));
-  time.advance(121s);
+  // Inside its wait, it waits.
+  time.advance(119s);
   credit.time_advanced();
-  const auto stopped = answer(read.get());
-  ASSERT_TRUE(stopped.has_value());
-  EXPECT_EQ(stopped->status, 503);
-  EXPECT_EQ(stopped->code, "stopping");
-  EXPECT_EQ(stopped->message, "DATA resource admission stopping");
-  EXPECT_EQ(credit.stats().no_progress_failures, 1u);
+  EXPECT_EQ(read.wait_for(50ms), std::future_status::timeout);
+  time.advance(2s);
+  credit.time_advanced();
+  const auto refused = answer(read.get());
+  ASSERT_TRUE(refused.has_value());
+  EXPECT_EQ(refused->status, 503);
+  EXPECT_EQ(refused->code, "storage_busy");
+  EXPECT_EQ(refused->message, "DATA resource admission busy past its wait; try later");
+  EXPECT_EQ(credit.stats().no_progress_failures, 0u);
+  EXPECT_EQ(credit.stats().cancelled_waits, 1u);
+}
+
+// A class's waiters are served in the order they came (the maintainer's ruling,
+// 2026-12-15): a served read that needs more than is free holds back the smaller work
+// that comes after it, so when room is made the read has it. Served in no order, the
+// small work would take each piece as it was freed, every release would restart the
+// no-progress window, and only the read's data_wait would end its wait, refused.
+TEST(StoreRepair, AServedReadWaitingForRoomIsServedBeforeLaterSmallerWork) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto busy_node = waits_on_credit();
+  busy_node.no_progress = 60s;
+  busy_node.data_wait = 120s;
+  busy_node.time = &time;
+  auto& a = cluster.add("a", waits_on_credit());
+  auto& b = cluster.add("b", busy_node);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto peer = record_of(a, b.id());
+  const auto bytes = pattern(64 * 1024, 45);
+  const auto id = object_id(bytes);
+  ASSERT_TRUE(b.data().put(id, bytes));
+
+  // A served read takes an extent's credit. One small piece of work is under way, and
+  // all but one more small piece's worth of an extent is taken: the read needs the
+  // piece under way.
+  constexpr uint64_t small = 64 * 1024;
+  const auto foreground = DataWorkContext(FrameType::foreground, 0);
+  auto& credit = *b.credit();
+  auto under_way = credit.try_acquire(foreground, small);
+  ASSERT_TRUE(under_way.has_value());
+  const auto most = credit.try_acquire(foreground, credit.stats().capacity_bytes - extent);
+  ASSERT_TRUE(most.has_value());
+  auto read = std::async(std::launch::async,
+                         [&] { return a.context().routes().call_and_wait(peer, message::get_object, message::encode_id(id), FrameType::foreground, 30s); });
+  ASSERT_TRUE(wait_until([&] { return credit.stats().foreground_waits == 1; }));
+  // The next small piece comes before the one under way ends: it waits behind the read.
+  auto next = credit.try_acquire(foreground, small);
+  EXPECT_FALSE(next.has_value()) << "later, smaller work passed the waiting read";
+  under_way.reset();
+  ASSERT_EQ(read.wait_for(10s), std::future_status::ready) << "the read was not served when room was made";
+  const auto outcome = read.get();
+  ASSERT_TRUE(outcome.reply);
+  EXPECT_FALSE(dannan::net::refusal_of(*outcome.reply).has_value());
+  EXPECT_EQ(outcome.reply->type, message::object_reply);
+  EXPECT_EQ(credit.stats().no_progress_failures, 0u);
   EXPECT_EQ(credit.stats().cancelled_waits, 0u);
+  EXPECT_EQ(credit.stats().head_expiries, 0u);
 }
 
 // The store's own paths with no caller deadline (src/cluster/distributed_store.cpp
@@ -3467,17 +3523,30 @@ void malloc_info_to_env_file(const std::string& label) {
 // Repair holds no memory once its window drains: every round moves new extents, and neither
 // what is in use nor what the allocator holds grows with the rounds (live-a, 2026-11-22: on
 // 0.3.3, with the estimate right, its resident memory grew with what repair moved, in glibc's
-// arenas and the main heap, past anything Macha counts).
+// arenas and the main heap, past anything Macha counts). The joiner's clock is stepped, so a
+// pull put off until a retry is due is waited out by the case and not by the machine's load
+// (the 0.8.6 arm64 package build, 2026-12-14: one pull refused beside another build, its retry
+// never due within the round's 50 steps). A refusal is forced: the holder's credit is all taken
+// for round 0's first pass, and its fetches are refused by the holder's data_wait.
 TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
-  Cluster cluster;
+  // Declared before the cluster, so the clock outlives the nodes that read it.
+  dannan::test::SteppedTime time;
+  // A peer stays alive however far the case steps the joiner's clock. The case is about
+  // memory draining, not liveness: with the default 1.5 s dead_after, the case's own steps
+  // would rightly have the joiner drop the holder, and every retry would ask nobody.
+  Cluster cluster(1h);
   constexpr size_t size = 16 * 1024 * 1024;
   const auto big = [] {
     auto out = options(2, 1, 8ULL * 1024 * 1024 * 1024);
     out.store.extent_size = size;
     return out;
   };
-  auto& holder = cluster.add("holder", big());
-  auto& joiner = cluster.add("joiner", big());
+  auto refuses = big();
+  refuses.data_wait = 1s;
+  auto stepped = big();
+  stepped.time = &time;
+  auto& holder = cluster.add("holder", refuses);
+  auto& joiner = cluster.add("joiner", stepped);
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
@@ -3504,10 +3573,24 @@ TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
   for (size_t round = 0; round < rounds; ++round) {
     const auto& live = written[round];
     const RepairLists lists{inventory_of(live), list_of(live), lacks_of({{holder.id(), {}}}), {}, holds_of({{holder.id(), live}})};
+    if (round == 0) {
+      // The holder's credit all taken: every fetch of the first pass is refused, and the
+      // pass says when its retry is due.
+      auto& credit = *holder.credit();
+      auto full = credit.try_acquire(DataWorkContext(FrameType::foreground, 0), credit.stats().capacity_bytes);
+      ASSERT_TRUE(full.has_value());
+      (void)joiner.store().repair_step(lists, 1ULL << 30, wide);
+      const auto refused = joiner.store().repair_drain(30s);
+      full.reset();
+      ASSERT_TRUE(refused.retry_in.has_value());
+      ASSERT_FALSE(std::all_of(live.begin(), live.end(), [&](const auto& id) { return joiner.data().has(id); }));
+    }
     for (int step = 0; step < 50; ++step) {
       if (std::all_of(live.begin(), live.end(), [&](const auto& id) { return joiner.data().has(id); })) break;
-      (void)joiner.store().repair_step(lists, 1ULL << 30, wide);
-      (void)joiner.store().repair_drain(30s);
+      const auto started = joiner.store().repair_step(lists, 1ULL << 30, wide);
+      const auto drained = joiner.store().repair_drain(30s);
+      // A pass that left a pull on a retry says when it is due: the case's clock goes there.
+      if (const auto due = drained.retry_in ? drained.retry_in : started.retry_in) time.advance(*due);
     }
     for (const auto& id : live) ASSERT_TRUE(joiner.data().has(id)) << "round " << round;
     after.push_back(heap_beyond_pools());

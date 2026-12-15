@@ -29,6 +29,7 @@
 #include "dagda/heads/record.h"
 #include "dagda/heads/replica.h"
 #include "dagda/heads/tree.h"
+#include "dagda/heads/watch_gate.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/sched/work.h"
@@ -446,6 +447,9 @@ struct DAGDA_EXPORT SpaceServices {
   std::function<std::unique_ptr<TreeNodeStore>()> commit_nodes;
   /// Makes the node store a read reads through, asking a peer for a node not held here.
   std::function<std::unique_ptr<TreeNodeStore>()> read_nodes;
+  /// As read_nodes, where what is `left` is asked before each fetch and ends it: no node is asked
+  /// for once it is zero. None: read_nodes serves, for a space whose nodes come from no peer.
+  std::function<std::unique_ptr<TreeNodeStore>(std::function<std::chrono::milliseconds()> left)> read_nodes_within;
   ClaimBarrier* claims = nullptr;  ///< A commit's claims; none claims nothing.
   /// Required: the wall clock a commit is stamped by; outlives the space.
   const dannan::contract::WallClock* wall = nullptr;
@@ -541,6 +545,8 @@ class DAGDA_EXPORT Space {
   Space(const Space&) = delete;
   /// Not copyable.
   Space& operator=(const Space&) = delete;
+  /// Closes every watch: a notice still queued is dropped. Waits as unwatch() does.
+  ~Space();
 
   /// The space's name. Waits on nothing.
   const std::string& name() const noexcept { return _spec.name; }
@@ -622,6 +628,15 @@ class DAGDA_EXPORT Space {
   /// that majority (finding 1d, 2026-12-03). True when held, and for a space with no tree; false
   /// when the head is not held here or a node could not be had. Waits as entries_waits.
   bool hold_introduced(const Hash256& hash) const;
+  /// Brings here every tree node the head `hash` has and this node's own head has not, whatever
+  /// commits lie between them, each asked of a peer within what is `left` when not held: a node
+  /// takes a head for its own only holding its tree, since the commit's author may be the one node
+  /// that has it, and gone for good it would leave a space no write can be made in. True when held,
+  /// for a head this node's heads already carry, for a space with no tree, and for a node with no
+  /// head past genesis, which has nothing to keep and would fetch the whole tree before its first
+  /// read. False when a node could not be had; those that were stay, so a later call goes on from
+  /// them. Calls `pause` between steps; what it throws goes through. Waits as entries_waits.
+  bool hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause = {}) const;
   /// Whether `view` holds the commit `dot` names (CommitOutcome::dot). The shared view moves
   /// forward by generation, not by cause: with several heads, current() and converged() can
   /// stand on a head that lacks a commit this node has already made, until a fold carries
@@ -723,9 +738,13 @@ class DAGDA_EXPORT Space {
   /// `after`; a watcher on an executor of several threads orders them by generation. The
   /// executor must outlive the watch. Waits on nothing. Returns the token unwatch() takes.
   uint64_t watch(boost::asio::any_io_executor executor, std::function<void(HeadMoved)> notice) DANNAN_EXCLUDES(_watch_mutex);
-  /// After it returns nothing more is posted for the token; a notice already posted still
-  /// runs. An unknown token is nothing to withdraw.
+  /// Once it returns, nothing more is delivered for the token: a notice already posted and
+  /// not yet run is dropped. Never call unwatch while holding a lock the watch's notice
+  /// takes. Waits as locks: for the token's notice running on another thread, never for one
+  /// it is called from. An unknown token is nothing to withdraw.
   void unwatch(uint64_t token) DANNAN_EXCLUDES(_watch_mutex);
+  /// How many watches stand, for tests and Status. Waits on nothing.
+  size_t watches() const DANNAN_EXCLUDES(_watch_mutex);
   /// What one upkeep_node_local() pass did.
   struct Upkeep {
     bool truncated = false;  ///< History was re-rooted, holding fewer records than before.
@@ -789,6 +808,8 @@ class DAGDA_EXPORT Space {
   struct Watch {
     boost::asio::any_io_executor executor;
     std::function<void(HeadMoved)> notice;
+    // Fences delivery against unwatch(): every posted notice runs through it.
+    std::shared_ptr<WatchGate> gate;
   };
   // A held head's tree root; none for a head with no tree. Throws HeadsNotReady for a
   // head this node does not hold.
@@ -867,7 +888,8 @@ class DAGDA_EXPORT Space {
   std::atomic_uint64_t _available_revision{0};
 
   // The watches (D4) and the head they were last told of, none while nobody watches.
-  // Taken before the replica's own locks, and never held while anything is posted.
+  // Taken before the replica's own locks, and never held while anything is posted, nor
+  // while a watch's gate is taken.
   mutable dannan::contract::Mutex _watch_mutex;
   std::map<uint64_t, Watch> _watches DANNAN_GUARDED_BY(_watch_mutex);
   uint64_t _next_watch DANNAN_GUARDED_BY(_watch_mutex) = 1;

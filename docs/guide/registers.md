@@ -97,8 +97,8 @@ A space whose head carries a stamp more than `max_ahead` past this node's wall t
 a clock was set ahead) refuses every commit with `RegisterStampAhead`, whose `space()` and
 `ahead()` say where and how far, and writes nothing: every peer would refuse the head it made.
 This is not a `RegisterRefused`, which means the space was opened with other options. It clears
-when real time passes the stamp. A register map serves one space. See @ref time "The problem is
-Time".
+when real time passes the stamp, so every node's clock must be kept synchronised. A register map
+serves one space. See @ref time "The problem is Time".
 
 ### Lamport stamps
 
@@ -215,6 +215,11 @@ arrive before the current view has moved, and such a read then answers the older
 
 @snippet registers.cpp watch
 
+`unwatch` fences delivery: once it returns nothing more is delivered for the token, and a
+notice already posted and not yet run is dropped. It waits for that watch's notice running on
+another thread, never for one it is called from, so a notice may unwatch itself. Never call
+`unwatch` while holding a lock the watch's notice takes.
+
 `changed(space, before, after, prefix, from, operations)` answers the keys under `prefix`
 whose registers differ between two heads this node holds, with both sides as held (a
 tombstone is a register here; a side with nothing is none). It reads only where the two
@@ -231,6 +236,28 @@ A commit is accepted on the node that made it and offered to the peers, each of 
 its stamps and takes it. The other node then reads the same register with the same version:
 
 @snippet registers.cpp peer
+
+### Before a node goes for good
+
+A commit returns once the node that made it holds the new head and the tree under it. The peers
+fetch the tree's new nodes from it afterwards, and a peer can know the head before it holds them,
+so a `converged` read that shows the commit does not mean its tree is there too. No option of a
+register commit waits for that before 0.9.0, and `Durability` is for objects only. If the node
+goes for good first, the commit is lost with it, and the nodes left refuse what needs the missing
+part of the tree, commits included, with "tree node unavailable". A node that stops and comes back
+loses nothing.
+
+So before a node is drained, forgotten or wiped, with it still running:
+
+1. Stop its writers.
+2. On a node that stays, for each register space: make a `converged` read, and check that
+   `SpaceView::short_why` is empty and that the last keys written on the leaving node read there at
+   the versions its commits returned in `written`.
+3. On the same node, page `Registers::list` over the whole space (an empty prefix) to its end. The
+   walk fetches every tree node not held there and keeps it; a page that does not finish means one
+   could not be had, so do it again before going on.
+
+Do this on as many of the nodes that stay as should hold the space.
 
 ### How soon the nodes converge
 
@@ -270,6 +297,13 @@ naming why, and a lease claim reads by majority instead. Readers of the space qu
 short read take its answer rather than asking the same silent peer again, until newer news is
 heard. `Space::converged_short()` counts the reads cut short since start, and
 `Space::converged_short_last()` gives the last one's why.
+
+A read takes another node's head for this node's own only once every node of that head's tree is
+here, since the head's author may be the only one that has them. Those not had by the time point
+make the read short; what was fetched stays, and the next read, or maintenance, goes on from there.
+So a node that was away while much changed may refuse writes with `HeadsNotReady` for a few reads
+after it returns: retry them. A node with no head yet takes one at once and fetches its tree as it
+is read.
 
 The merged head moves each node's committed head, so a host's watch posts it and `changed()`
 from the head the host loaded at shows the winner. Maintenance must run for any of this: a test

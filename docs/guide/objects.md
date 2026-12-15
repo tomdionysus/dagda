@@ -45,8 +45,9 @@ a node may be away or cut off. A node counts what a head names from the moment i
 whether or not the claims have arrived: a sweep already running sees the change before its next delete
 and stops there. What it cannot count is a head that has not reached it. So an object that nothing has
 named for longer than the grace may be gone from some nodes, or from all, by the time a new head that
-names it arrives. Name an object you have just written, or one that a current head still names; to use
-an older one again, write it again first.
+names it arrives. Name an object you have just written, one you have retained with `claims().retain`
+and got back as held, or one that a current head still names. An object retained and returned in
+`unheld` must be written again before it is named.
 
 `Context::Objects::copies` says how far an object has got. It asks every hosting node present at
 once, within the caller's deadline, and answers:
@@ -87,3 +88,20 @@ A node older than 0.8.0 refuses an owed-copies journal that holds a frame of a C
 From 0.8.5 on, those frames go once the last is paid, so let the node owe nothing, DATA or CONTROL,
 before going back to such a version. Versions 0.8.0 to 0.8.4 left them in the journal for good: from
 those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed.
+
+## Waiting for room on a busy node
+
+A node admits DATA work against its credit and its device slots. A peer's read or write of DATA
+(`get_object`, `get_objects`, `put_object`, `remove_objects`) waits for them at most
+`StorageServerOptions::data_wait`, 120 s by default, and is then refused `503 storage_busy`, try
+later; a node stopping answers `503 stopping`. The request carries no deadline of its own, so this
+is the server's, set inside the asker's `call_no_progress` (300 s) so the refusal reaches the asker
+before it gives up the call. Credit goes to each class's waiters in the order they came, a higher class
+first: a request that needs more than is free holds back later, smaller work of its class (a
+try-once included) until it fits, so it is served when room is made rather than passed over while
+smaller work comes and goes. A waiter at the head of the queue that reaches its `data_wait` leaves
+it, and the next is served at once; `DataResourceStats::head_expiries` counts those.
+Repair retries a refused fetch on its backoff and a read asks the next holder. Repair's store of an
+object it fetched waits at most `DistributedStoreOptions::data_wait`, and the object is tried again
+when it passes. Work of the node's own with no caller deadline (prompt copies, a read or write
+with none) still waits under the arbiter's no-progress window, which any release restarts.
