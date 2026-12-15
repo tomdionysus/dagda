@@ -852,7 +852,9 @@ class DAGDA_EXPORT Space {
   State state_of(const Record& record) const;
   // Reads move forward only: the view never goes back to an older record. `short_why` labels a
   // view from a read cut short, set with it so no reader sees it unlabelled.
-  Record cache_record(const Record& record, State state, std::string short_why = {}) DANNAN_EXCLUDES(_view_mutex);
+  // `heard` is RemoteKnown::heard from before the peers were asked; none from what asked none,
+  // which leaves unread whatever they have said.
+  Record cache_record(const Record& record, State state, std::string short_why = {}, std::optional<uint64_t> heard = std::nullopt) DANNAN_EXCLUDES(_view_mutex);
   std::optional<ConvergedRecord> cached_record() const DANNAN_EXCLUDES(_view_mutex);
   // Counts a read that served less than a whole one, and keeps what it left.
   void noted_short(const std::string& why) DANNAN_EXCLUDES(_view_mutex);
@@ -892,6 +894,8 @@ class DAGDA_EXPORT Space {
   dannan::contract::TimePoint _view_until DANNAN_GUARDED_BY(_view_mutex){};
   dannan::contract::TimePoint _view_taken_at DANNAN_GUARDED_BY(_view_mutex){};
   uint64_t _view_remote_epoch DANNAN_GUARDED_BY(_view_mutex) = 0;
+  // What the peers had said when the last read of them began.
+  uint64_t _view_heard DANNAN_GUARDED_BY(_view_mutex) = 0;
   // A view from a read cut short: what it left, and the peers' generation it was read at. It
   // stands while nothing newer is heard, so readers queued behind it take it, not a survey each.
   std::string _view_short DANNAN_GUARDED_BY(_view_mutex);

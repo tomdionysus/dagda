@@ -182,9 +182,11 @@ ComparedView Space::converged_by_majority(dannan::contract::TimePoint by) {
 
 ConvergedRecord Space::read_record() {
   if (auto cached = cached_record()) return *cached;
+  // Before any peer is asked: one that speaks while the read is out may have answered it already.
+  const auto heard = _services.remote ? std::optional(_services.remote().heard) : std::nullopt;
   // The view as installed: a newer one than this read's stands, with its own label.
   const auto installed = [&](const Record& record, State state, std::string short_why) -> ConvergedRecord {
-    auto kept = cache_record(record, std::move(state), short_why);
+    auto kept = cache_record(record, std::move(state), short_why, heard);
     if (kept.hash == record.hash) return {std::move(kept), std::move(short_why)};
     Lock lock(_view_mutex);
     return {std::move(kept), _view_short};
@@ -334,7 +336,7 @@ State Space::state_of(const Record& record) const {
   return _spec.codec->decode_full(record.payload);
 }
 
-Record Space::cache_record(const Record& record, State state, std::string short_why) {
+Record Space::cache_record(const Record& record, State state, std::string short_why, std::optional<uint64_t> heard) {
   if (_spec.on_head) _spec.on_head(state);
   Lock lock(_view_mutex);
   // Reads can complete out of order; never back to an older record.
@@ -342,6 +344,7 @@ Record Space::cache_record(const Record& record, State state, std::string short_
   _view_record = record;
   _view_short = std::move(short_why);
   view_taken_locked();
+  if (heard) _view_heard = std::max(_view_heard, *heard);
   if (!_view_state || _view_generation != record.generation || _view_hash != record.hash) {
     const bool moved = !_view_state || [&]() DANNAN_REQUIRES(_view_mutex) {
       const auto before = _spec.codec->head_fields(_view_state).root;
@@ -380,7 +383,7 @@ bool Space::view_current_locked(uint64_t generation) const {
   if (_replica->committed_generation() > generation) return false;
   if (_services.remote) {
     const auto remote = _services.remote();
-    if (remote.epoch != _view_remote_epoch) return false;
+    if (remote.epoch != _view_remote_epoch || remote.heard != _view_heard) return false;
     // A view cut short is behind what was heard when it was read; only news past that stales it.
     if (remote.generation > (_view_short.empty() ? generation : std::max(generation, _view_remote_generation))) return false;
   }
