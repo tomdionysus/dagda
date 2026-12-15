@@ -328,7 +328,7 @@ TEST(StoreDataWork, StoppingRefusesEveryWaiter) {
 // over for as long as it keeps coming.
 TEST(StoreDataWork, AClassWaitersAreServedInTheOrderTheyCame) {
   dannan::test::SteppedTime time;
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, {}, std::nullopt, time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
   const auto foreground = [&](uint64_t bytes) { return DataWorkContext(FrameType::foreground, bytes, time.now() + 1h); };
   auto held = arbiter.try_acquire(foreground(3 * 1024 * 1024), 3 * 1024 * 1024);
   ASSERT_TRUE(held.has_value());
@@ -354,7 +354,7 @@ TEST(StoreDataWork, AClassWaitersAreServedInTheOrderTheyCame) {
 // at once from what is free, with nothing released.
 TEST(StoreDataWork, AHeadThatExpiresPassesTheQueueToTheNext) {
   dannan::test::SteppedTime time;
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, {}, std::nullopt, time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
   const auto held = arbiter.try_acquire(DataWorkContext(FrameType::foreground, 0), 3 * 1024 * 1024);
   ASSERT_TRUE(held.has_value());
   auto head = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::foreground, 0, time.now() + 10s), 2 * 1024 * 1024); });
@@ -374,7 +374,7 @@ TEST(StoreDataWork, AHeadThatExpiresPassesTheQueueToTheNext) {
 // Stopping wakes every waiter in a queue, the head and those behind it, and each is refused.
 TEST(StoreDataWork, StoppingWakesEveryQueuedWaiter) {
   dannan::test::SteppedTime time;
-  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, {}, std::nullopt, time);
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
   const auto held = arbiter.try_acquire(DataWorkContext(FrameType::foreground, 0), 3 * 1024 * 1024);
   ASSERT_TRUE(held.has_value());
   auto head = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::foreground, 0, time.now() + 1h), 2 * 1024 * 1024); });
