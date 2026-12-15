@@ -210,6 +210,7 @@ void Exchange::attach(Space& space) {
           },
       .generation_advert = _services.generation_advert,
       .behind = [this](const Acceptance& head) { note_behind(head); },
+      .noticed = {},
       .call_deadline = _options.caught_up_call,
       .min_interval = _options.caught_up_min_interval,
       .retry_first = std::chrono::milliseconds(1000),
