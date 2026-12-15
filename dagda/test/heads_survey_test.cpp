@@ -459,15 +459,33 @@ TEST(HeadsSurvey, ReadersQueuedBehindAShortReadTakeItsAnswer) {
 
   dannan::test::GateOpener open_history(space.history);
   dannan::test::GateOpener open_heads(space.heads);
+  // What a short view is kept by: should the second read ask again, the failure says what moved.
+  std::string moved;
+  const auto note = [&](const std::string& when) {
+    const auto* exchange = space.a.dagda_node().spaces()->exchange(lease_space);
+    auto* held = space.a.dagda_node().spaces()->find(lease_space);
+    const auto view = held->current();
+    moved += "\n  " + when + ": heard epoch " + std::to_string(exchange->remote_epoch()) + " generation " + std::to_string(exchange->remote_generation()) +
+             ", committed " + std::to_string(held->replica().committed_generation()) + ", view " +
+             (view ? std::to_string(view->generation) + " short \"" + view->short_why + "\"" : std::string("none")) + ", c asked " +
+             std::to_string(space.asks.load());
+  };
+  note("before the first read");
   auto first = space.read(lease_space);
   ASSERT_TRUE(space.heads.wait_for_entries(1, 15s)) << "c was never asked";
+  note("c holds an ask");
   auto second = space.read(lease_space);
   // c holds its first ask and refuses the rest, so every ask is counted in `asks`, held or refused.
   const auto asked = space.asks.load();
   time.advance(survey + 1ms);
   // Each wait is shorter than the store's own deadline, so a read held is named here, not by its throw.
   ASSERT_EQ(first.wait_for(10s), std::future_status::ready) << "the first read ran past its time point";
-  ASSERT_EQ(second.wait_for(10s), std::future_status::ready) << "the second read surveyed again; c asked " << space.asks.load() - asked << " more";
+  note("the first read answered");
+  const auto second_answered = second.wait_for(10s);
+  note("the second read waited for");
+  ASSERT_EQ(second_answered, std::future_status::ready)
+      << "the second read surveyed again; c asked " << space.asks.load() - asked << " more" << moved << "\na's log:\n"
+      << space.a.log().text();
   EXPECT_EQ(space.asks.load(), asked) << "c was asked again";
   const auto one = first.get();
   const auto two = second.get();
