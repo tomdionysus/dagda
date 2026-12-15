@@ -984,12 +984,22 @@ TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
   const auto head = space_a.replica().committed();
   ASSERT_NE(head.hash, before.hash);
 
-  // The read may be short or refused; what it may not do is take the head.
-  try {
-    (void)space_b.converged();
-  } catch (const HeadsNotReady&) {
-  }
-  ASSERT_TRUE(space_b.replica().history_contains(head.hash)) << "the read never learned of the head, so this case shows nothing";
+  // A read may be short or refused; what it may not do is take the head. One answered from the view
+  // b had before the commit says nothing, so reads go on until b has heard of the head, and once more.
+  const auto reads = [&] {
+    try {
+      (void)space_b.converged();
+    } catch (const HeadsNotReady&) {
+    }
+  };
+  ASSERT_TRUE(wait_until(
+      [&] {
+        reads();
+        return space_b.replica().history_contains(head.hash);
+      },
+      10s))
+      << "no read learned of the head, so this case shows nothing";
+  reads();
   EXPECT_EQ(space_b.replica().committed().hash, before.hash);
 
   a.stop();
