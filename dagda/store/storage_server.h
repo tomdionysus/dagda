@@ -55,11 +55,11 @@ struct StorageServerOptions {
   // (Dannan's Message names none), so this is the server's: 120 s, Macha's no-progress
   // window, which is 180 s inside the asker's bound on a call that moves no byte
   // (DistributedStoreOptions::call_no_progress, 300 s), so the refusal reaches the asker
-  // before it gives the call up. The arbiter serves its waiters in no order: without this
-  // a waiter could be passed over for as long as others progress (each release restarts
-  // the no-progress window). With it, the wait ends in a refusal by this deadline, and the
-  // no-progress window no longer applies to it. Present since 0.1.x as an unbounded wait;
-  // bounded from 0.8.6.
+  // before it gives the call up. Without it the wait had only the no-progress window,
+  // which each release anywhere restarts; with it, the wait ends in a refusal by this
+  // deadline. The arbiter serves a class's waiters in the order they came, so a request
+  // waits behind those of its class that came first and is not passed over by later,
+  // smaller work. Present since 0.1.x as an unbounded wait; bounded from 0.8.6.
   std::chrono::milliseconds data_wait{120000};
   // The domain served: its name is the prefix a write or a claim is checked
   // under when the request names none (the maintainer, 2026-11-04 evening).
