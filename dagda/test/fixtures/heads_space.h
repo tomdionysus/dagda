@@ -331,6 +331,7 @@ struct SpaceBed {
   std::function<void(const Acceptance&, bool, const Record&)> accepted;
   std::function<uint64_t()> membership;
   std::function<Record()> converge;
+  std::function<heads::RemoteKnown()> remote;
   // How the replica asks about its own files; none: it looks for no restore.
   heads::FileIdentityReader file_identity;
 
@@ -352,6 +353,7 @@ struct SpaceBed {
     services.membership_stamp = membership;
     services.accepted = accepted;
     services.converge = converge;
+    services.remote = remote;
     auto named = spec;
     named.codec = bed.codec;
     return std::make_unique<Space>(std::move(named), std::move(replica), std::move(services));

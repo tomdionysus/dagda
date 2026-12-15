@@ -1562,6 +1562,7 @@ void Exchange::note_notice(const NodeId& peer, uint64_t generation) {
   // A notice is sent only when a peer's head set changes, so an equal generation can still
   // carry a sibling. Only one made stale by a strictly newer generation is ignored.
   if (current <= generation) {
+    _heard.fetch_add(1, std::memory_order_acq_rel);
     _remote_epoch.fetch_add(1, std::memory_order_acq_rel);
     notify_metadata();
   }
@@ -1570,6 +1571,7 @@ void Exchange::note_notice(const NodeId& peer, uint64_t generation) {
 void Exchange::note_behind(const Acceptance& head) {
   // As a notice of it would: the loop's demand, one run fetching for every reason it has.
   raise_remote(head.generation);
+  _heard.fetch_add(1, std::memory_order_acq_rel);
   _remote_epoch.fetch_add(1, std::memory_order_acq_rel);
   notify_metadata();
   if (_services.catch_up_on && !_catching_up.exchange(true, std::memory_order_acq_rel)) submit_catch_up();
@@ -1620,7 +1622,7 @@ uint64_t Exchange::remote_generation() const noexcept {
 
 uint64_t Exchange::known_generation() const { return std::max(_space->replica().generation(), remote_generation()); }
 
-RemoteKnown Exchange::remote_known() const noexcept { return {remote_epoch(), remote_generation()}; }
+RemoteKnown Exchange::remote_known() const noexcept { return {remote_epoch(), remote_generation(), _heard.load(std::memory_order_acquire)}; }
 
 std::optional<std::string> Exchange::scope_refusal(const NodeId& writer) const {
   const dannan::contract::Principal principal{dannan::contract::Principal::Kind::node, dannan::identity::to_string(writer)};
