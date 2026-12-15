@@ -120,6 +120,11 @@ struct DAGDA_EXPORT RegisterOptions {
   /// The founding entries' values, written with stamp zero and no node.
   std::map<std::string, Bytes> founding;
   Policy policy;  ///< Where the space's heads are kept.
+  /// A commit this node makes here returns only once a majority of the active nodes hold it, and
+  /// otherwise throws CommitNotReplicated with the write standing here (SpaceSpec::majority).
+  /// Not recorded in the head: it binds the commits of the node that opens with it, so every
+  /// node that writes the space sets it alike. Off: a commit returns once this node holds it.
+  bool majority = false;
   /// The node's hybrid clock (Context::hlc), which an hlc space stamps by and admits a peer's
   /// head through; it outlives the map. Required for StampKind::hlc, unused for Lamport.
   /// Context::Registers::open fills it with the node's clock when it is none.

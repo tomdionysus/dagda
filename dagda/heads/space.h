@@ -429,7 +429,20 @@ struct DAGDA_EXPORT SpaceSpec {
 class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
  public:
   /// Says how many held it of how many were needed.
-  using std::runtime_error::runtime_error;
+  CommitNotReplicated(const std::string& why, size_t held, size_t needed) : std::runtime_error(why), _held(held), _needed(needed) {}
+  /// The nodes that held it, this one included.
+  size_t held() const noexcept { return _held; }
+  /// The nodes a majority needed.
+  size_t needed() const noexcept { return _needed; }
+  /// The commit that stands here, for a mutation's; none when confirm_majority() was asked
+  /// outright.
+  const std::optional<CommitOutcome>& outcome() const noexcept { return _outcome; }
+
+ private:
+  friend class Space;
+  size_t _held;
+  size_t _needed;
+  std::optional<CommitOutcome> _outcome;
 };
 
 /// The head a read stood on, and how many of the active nodes it covers.

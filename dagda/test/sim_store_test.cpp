@@ -108,6 +108,64 @@ TEST(SimStore, ARegisterWrittenOnOneNodeIsReadOnTheOthers) {
   for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "k", bytes("v"))) << "node " << i << " never read it";
 }
 
+// RegisterOptions::majority: a commit that finished outlives the node that made it, cut off at once;
+// one that only its own node took is not finished, and says it stands there and at what version, so
+// the host can write over it. After the heal the next commit finishes and the peers read it.
+TEST(SimStore, AMajorityRegisterCommitOutlivesItsNodeAndOneCutOffSaysItStandsHereAlone) {
+  World world(37);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  auto options = Context::Registers::defaults();
+  options.majority = true;
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened = call<SpaceOpened>(
+        world, [&](auto executor, auto done) { stores.api(i).registers().open("test/majority-registers", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto put = [&](const char* value, heads::RegisterExpect expect = {}) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes(value), {}, {}, expect)}, deadline, executor, done);
+    });
+  };
+
+  const auto first = put("first");
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(first && first->mutation.finished) << (first ? first->mutation.why : "never answered");
+  EXPECT_FALSE(first->mutation.short_of_majority);
+  EXPECT_TRUE(reads(world, stores, 1, space, "k", bytes("first")) || reads(world, stores, 2, space, "k", bytes("first")))
+      << "a finished majority commit was lost with its node";
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(reads(world, stores, i, space, "k", bytes("first")));
+
+  // At once after the cut, so node 0 still counts all three as active.
+  nodes.network().partition({{0}, {1, 2}});
+  const auto alone = put("alone");
+  ASSERT_TRUE(alone) << "never answered";
+  EXPECT_FALSE(alone->mutation.finished);
+  ASSERT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.needed, 2u);
+  EXPECT_TRUE(alone->mutation.outcome);
+  ASSERT_TRUE(alone->written.contains("k"));
+  const auto here = read(world, stores, 0, space, "k");
+  ASSERT_TRUE(here);
+  EXPECT_EQ(here->value, bytes("alone"));
+  EXPECT_EQ(here->version(), alone->written.at("k"));
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto over = put("over", heads::RegisterExpect::at(alone->written.at("k")));
+  ASSERT_TRUE(over && over->mutation.finished) << (over ? over->mutation.why : "never answered");
+  for (size_t i = 1; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "k", bytes("over"))) << "node " << i << " never read it";
+}
+
 TEST(SimStore, ANodeWhoseRestartLostItsStoreComesBackEmptyAndCatchesUp) {
   World world(12);
   NetworkFaults faults;

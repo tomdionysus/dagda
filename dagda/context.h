@@ -156,11 +156,20 @@ struct DAGDA_EXPORT HeadReadEvidence {
 /// `outcome` says what it did. Otherwise `why` says what refused it or that the deadline
 /// passed, in which case it may yet land, and the caller's identity will tell;
 /// `stopped` that a long walk was told to stop.
+///
+/// In a space whose commits need a majority (heads::SpaceSpec::majority,
+/// heads::RegisterOptions::majority), a commit fewer nodes took by then is unfinished with
+/// `short_of_majority`, and `outcome` is the commit that stands on this node: it is owed to the
+/// peers and may reach them all the same, but may not yet outlive this node. The next commit
+/// here that a majority holds confirms it too.
 struct DAGDA_EXPORT MutationEvidence {
   bool finished = false;                        ///< The mutation ran to its end before the deadline.
   bool stopped = false;                         ///< A long walk was told to stop (contract::MaintenanceStopping).
-  std::optional<heads::CommitOutcome> outcome;  ///< What it did, when finished.
+  std::optional<heads::CommitOutcome> outcome;  ///< What it did, when finished or short of its majority.
   std::string why;                              ///< What refused it, or that the deadline passed.
+  bool short_of_majority = false;               ///< It stands on this node, and no majority was seen to hold it.
+  size_t held = 0;                              ///< With `short_of_majority`, the nodes that held it, this one included.
+  size_t needed = 0;                            ///< With `short_of_majority`, the nodes a majority needed.
 };
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and
@@ -280,7 +289,8 @@ struct RestoredWatch {
 /// What a register commit came to (D6): the mutation's evidence, and each key's new version
 /// for the next conditional write. A conditional write refused on this node's view commits
 /// nothing: `conflict` names the key, `found` the register its parent held (none when
-/// absent), and `mutation.why` the reason.
+/// absent), and `mutation.why` the reason. `written` is filled for a commit short of its
+/// majority too (MutationEvidence::short_of_majority): the write stands here at that version.
 struct DAGDA_EXPORT RegisterEvidence {
   MutationEvidence mutation;                              ///< The commit's evidence, as a head mutation's.
   std::map<std::string, heads::RegisterVersion> written;  ///< Each key written, with its new version.

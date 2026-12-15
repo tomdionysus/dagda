@@ -241,8 +241,9 @@ its stamps and takes it. The other node then reads the same register with the sa
 
 A commit returns once the node that made it holds the new head and the tree under it. The peers
 fetch the tree's new nodes from it afterwards, and a peer can know the head before it holds them,
-so a `converged` read that shows the commit does not mean its tree is there too. No option of a
-register commit waits for that before 0.9.0, and `Durability` is for objects only. If the node
+so a `converged` read that shows the commit does not mean its tree is there too. Only a space opened
+with `RegisterOptions::majority` waits for that (below, from 0.9.0), and `Durability` is for objects
+only. In any other space, if the node
 goes for good first, the commit is lost with it, and the nodes left refuse what needs the missing
 part of the tree, commits included, with "tree node unavailable". A node that stops and comes back
 loses nothing.
@@ -258,6 +259,25 @@ So before a node is drained, forgotten or wiped, with it still running:
    could not be had, so do it again before going on.
 
 Do this on as many of the nodes that stay as should hold the space.
+
+### A commit that outlives its node
+
+Since 0.9.0, `RegisterOptions::majority = true` makes a commit finish only once a majority of the
+active nodes hold it, with the tree nodes it added. Use it for a record that must survive the loss
+of the node that wrote it. It costs a round trip to the peers for each commit. A node alone is its
+own majority, and two nodes need both. The option is not recorded in the head: it binds only the
+commits of the node that opens with it, so every node that writes the space sets it alike.
+
+When too few nodes take the commit, `finished` is false and `mutation.short_of_majority` is true.
+The write is not undone. It stands on this node, may still reach the peers, and is in
+`mutation.outcome`, with each key's version in `written`; `held` and `needed` count the nodes.
+Write again to confirm it: the next commit here that finishes carries the earlier one with it. A
+conditional write must expect the version in `written`, not the one before.
+
+When the deadline passes first, neither flag is set and the commit may or may not have landed, as
+in any space: read the key before writing again.
+
+This is not a lock or a vote. Two nodes can still both write the same key, and a condition is still checked against this node's view alone.
 
 ### How soon the nodes converge
 
