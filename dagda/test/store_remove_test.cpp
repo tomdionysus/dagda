@@ -18,9 +18,14 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <functional>
+#include <future>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
+#include <vector>
 
 #include "dagda/context.h"
 #include "dagda/store/remove.h"
@@ -95,25 +100,37 @@ void refer_to_nothing(test::TestProvider& provider, contract::RetentionClock clo
   provider.heads[head] = release;
 }
 
-// The inventory a node publishes when its owner's state refers to nothing.
-// A node with none published keeps every copy (the case below), so a case
-// that expects a copy to go publishes this first.
-void publish_nothing_referenced(ClusterNode& node) {
-  test::TestProvider provider;
-  provider.answer.complete = true;
-  node.publish_inventory(provider);
-}
+// Owners registered for a case's length, each with its inventory published, as an
+// owner's node runs: a node with none published keeps every copy (the case below), and so
+// does one whose owner has gone, as nothing then says its state has not moved on. So a case
+// that expects a copy to go keeps an owner whose state refers to nothing. Declared before
+// the cluster, so they outlive its nodes.
+class Owners {
+ public:
+  test::TestProvider& publish(ClusterNode& node, std::vector<ObjectId> referenced = {}) {
+    auto& provider = *_providers.emplace_back(std::make_unique<test::TestProvider>());
+    provider.answer.complete = true;
+    provider.answer.data = std::move(referenced);
+    node.dagda_node().register_reachability(domain::domain_v1, provider);
+    EXPECT_TRUE(node.dagda_node().publish_inventory());
+    return provider;
+  }
+
+ private:
+  std::vector<std::unique_ptr<test::TestProvider>> _providers;
+};
 
 // On three nodes, a delete whose clock covers every claim on the object
 // releases them all and removes every copy at once, in this call.
 TEST(StoreRemove, ADeleteCoveringEveryClaimRemovesEveryCopyAtOnce) {
+  Owners owners;
   Cluster cluster;
   auto& a = cluster.add("a", options(3));
   auto& b = cluster.add("b", options(3));
   auto& c = cluster.add("c", options(3));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  for (auto* node : {&a, &b, &c}) publish_nothing_referenced(*node);
+  for (auto* node : {&a, &b, &c}) owners.publish(*node);
   const auto id = write_everywhere(a, 1, 3);
   const RetentionDot by_a{a.id(), 1}, by_b{b.id(), 1};
   claim(a, id, by_a);
@@ -141,12 +158,13 @@ TEST(StoreRemove, ADeleteCoveringEveryClaimRemovesEveryCopyAtOnce) {
 // copy, and keeps b's, naming the claim that kept it; the released claim,
 // arriving late on b, is refused (observed-remove).
 TEST(StoreRemove, AClaimTheCallersClockHasNotSeenKeepsThatNodesCopyAndIsNamed) {
+  Owners owners;
   Cluster cluster;
   auto& a = cluster.add("a", options(2));
   auto& b = cluster.add("b", options(2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  for (auto* node : {&a, &b}) publish_nothing_referenced(*node);
+  for (auto* node : {&a, &b}) owners.publish(*node);
   const auto id = write_everywhere(a, 2, 2);
   claim(a, id, {a.id(), 1});
   // Written on b while a could not see it.
@@ -223,17 +241,15 @@ TEST(StoreRemove, TheCollectorFreesWhatTheDeleteLeftOnceItsClaimsGo) {
 // An object the node's current inventory refers to is kept there, and said
 // to be; a node whose inventory refers to nothing removes its copy.
 TEST(StoreRemove, AnObjectTheInventoryRefersToIsKept) {
+  Owners owners;
   Cluster cluster;
   auto& a = cluster.add("a", options(2));
   auto& b = cluster.add("b", options(2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  publish_nothing_referenced(a);
+  owners.publish(a);
   const auto id = write_everywhere(a, 4, 2);
-  test::TestProvider provider;
-  provider.answer.data = {id};
-  provider.answer.complete = true;
-  b.publish_inventory(provider);
+  owners.publish(b, {id});
 
   const auto evidence = a.api().objects().remove({id}, {}, {}, deadline);
   EXPECT_TRUE(evidence.finished) << evidence.why;
@@ -243,18 +259,194 @@ TEST(StoreRemove, AnObjectTheInventoryRefersToIsKept) {
   EXPECT_TRUE(b.data().has(id));
 }
 
+// An inventory behind the owner's state is never used destructively
+// (contract/reachability.h): with the state moved on since the last pass, the
+// delete keeps the copy; after a pass it follows the inventory then published.
+TEST(StoreRemove, AnInventoryBehindTheOwnersStateKeepsTheCopy) {
+  test::TestProvider provider;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  provider.answer.complete = true;
+  a.dagda_node().register_reachability(domain::domain_v1, provider);
+  const auto first = a.run_maintenance_once();
+  ASSERT_TRUE(first.gc) << first.gc_skipped;
+  ASSERT_NE(a.ledger().inventory(), nullptr);
+  ASSERT_EQ(a.ledger().inventory()->generation(), 1u);
+
+  const auto id = write_everywhere(a, 9, 1);
+  claim(a, id, {a.id(), 1});
+  // The state moves on to generation 2, with no pass since.
+  provider.current_generation = 2;
+  provider.known = 2;
+  provider.answer.data = {id};
+
+  const auto stale = a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline);
+  EXPECT_TRUE(stale.finished) << stale.why;
+  EXPECT_EQ(stale.state(a.id(), id), RemoveState::kept_referenced);
+  EXPECT_TRUE(a.data().has(id));
+
+  (void)a.run_maintenance_once();
+  ASSERT_EQ(a.ledger().inventory()->generation(), 2u);
+  EXPECT_EQ(a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline).state(a.id(), id), RemoveState::kept_referenced);
+  EXPECT_TRUE(a.data().has(id));
+
+  provider.current_generation = 3;
+  provider.known = 3;
+  provider.answer.data = {};
+  (void)a.run_maintenance_once();
+  EXPECT_EQ(a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline).state(a.id(), id), RemoveState::removed);
+  EXPECT_FALSE(a.data().has(id));
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+}
+
+// A currency answering by the number of times it is asked.
+class ScriptedCurrency final : public InventoryCurrency {
+ public:
+  explicit ScriptedCurrency(std::function<std::optional<std::string>(int)> answer) : _answer(std::move(answer)) {}
+  std::optional<std::string> behind(const contract::InventoryHorizon&) const override { return _answer(++asked); }
+  mutable int asked = 0;
+
+ private:
+  const std::function<std::optional<std::string>(int)> _answer;
+};
+
+// The forced interleaving: the owner's state moves after the delete has decided and before the
+// copy goes. Asked again with the deletion marked and the copy still there, the currency says
+// so, and the copy is kept; a state that stays put lets it go.
+TEST(StoreRemove, AStateThatMovesBetweenTheDecisionAndTheUnlinkKeepsTheCopy) {
+  Owners owners;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  owners.publish(a);
+  const auto id = write_everywhere(a, 10, 1);
+  claim(a, id, {a.id(), 1});
+
+  bool there_when_asked_again = false;
+  const ScriptedCurrency moves([&](int asked) -> std::optional<std::string> {
+    if (asked == 1) return std::nullopt;
+    there_when_asked_again = a.data().has(id);
+    return "moved";
+  });
+  std::string why;
+  const auto kept = remove_here({a.data(), a.claims(), &a.ledger(), &a.cache(), &moves}, {id}, {{a.id(), 1}}, &why);
+  ASSERT_EQ(kept.size(), 1u);
+  EXPECT_EQ(kept.front().state, RemoveState::kept_referenced);
+  EXPECT_EQ(moves.asked, 2);
+  EXPECT_TRUE(there_when_asked_again) << "asked before the unlink";
+  EXPECT_EQ(why, "moved");
+  EXPECT_TRUE(a.data().has(id));
+  EXPECT_FALSE(a.claims().retained(RetentionClass::data, id)) << "the observed claim is released all the same";
+
+  const ScriptedCurrency still([](int) { return std::nullopt; });
+  why.clear();
+  const auto removed = remove_here({a.data(), a.claims(), &a.ledger(), &a.cache(), &still}, {id}, {{a.id(), 1}}, &why);
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed.front().state, RemoveState::removed);
+  EXPECT_EQ(still.asked, 2);
+  EXPECT_TRUE(why.empty());
+  EXPECT_FALSE(a.data().has(id));
+}
+
+// The window after the second ask: a commit naming the object lands after the state was last
+// asked and before the unlink. Every commit retains what it names first (a space's retention
+// barrier, an owner's claims().retain), under the stripe the delete marked under, and a
+// marked object is not present to a claim: the retain comes back unheld, so the commit is
+// refused or the writer puts the object again; no claim ever stands on a copy that goes.
+TEST(StoreRemove, ACommitAfterTheLastAskFindsTheCopyGoneNotClaimed) {
+  Owners owners;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  owners.publish(a);
+  const auto id = write_everywhere(a, 11, 1);
+  claim(a, id, {a.id(), 1});
+
+  std::vector<ObjectId> unheld;
+  const ScriptedCurrency commits_after([&](int asked) -> std::optional<std::string> {
+    if (asked == 2) {
+      const auto evidence = a.api().claims().retain(RetentionClass::data, {id}, {a.id(), 2}, {}, deadline);
+      unheld = evidence.unheld;
+    }
+    return std::nullopt;
+  });
+  const auto removed = remove_here({a.data(), a.claims(), &a.ledger(), &a.cache(), &commits_after}, {id}, {{a.id(), 1}});
+  ASSERT_EQ(removed.size(), 1u);
+  EXPECT_EQ(removed.front().state, RemoveState::removed);
+  EXPECT_EQ(commits_after.asked, 2);
+  EXPECT_EQ(unheld, std::vector<ObjectId>{id}) << "the late claim found the marked copy not present";
+  EXPECT_FALSE(a.data().has(id));
+  EXPECT_FALSE(a.claims().retained(RetentionClass::data, id)) << "no claim stands on the copy that went";
+
+  // The writer puts it again and its claim holds.
+  EXPECT_EQ(write_everywhere(a, 11, 1), id);
+  claim(a, id, {a.id(), 3});
+  EXPECT_TRUE(a.data().has(id));
+}
+
+// With an owner registered, only a pass's lock may ask its state: a delete during a pass is
+// refused, its copy kept and the pass named, never waited on; after the pass, the same delete
+// goes through.
+TEST(StoreRemove, ADeleteDuringAPassIsRefusedAndGoesThroughAfterIt) {
+  test::TestProvider provider;
+  Cluster cluster;
+  auto& a = cluster.add("a", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  provider.answer.complete = true;
+  a.dagda_node().register_reachability(domain::domain_v1, provider);
+  ASSERT_TRUE(a.dagda_node().publish_inventory());
+  const auto id = write_everywhere(a, 11, 1);
+  claim(a, id, {a.id(), 1});
+
+  // The state moves, so the next pass walks it, and the walk holds until the case lets it end.
+  provider.current_generation = 2;
+  provider.known = 2;
+  std::promise<void> walking;
+  auto walked = walking.get_future();
+  std::promise<void> finish;
+  const auto finished = finish.get_future().share();
+  provider.walk = [&](const std::function<void()>&) {
+    walking.set_value();
+    (void)finished.wait_for(deadline);
+  };
+  std::thread pass([&] { (void)a.run_maintenance_once(); });
+  const bool held = walked.wait_for(deadline) == std::future_status::ready;
+  const auto during = held ? a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline) : RemoveEvidence{};
+  finish.set_value();
+  pass.join();
+  provider.walk = nullptr;
+  ASSERT_TRUE(held) << "the pass never reached the owner's walk";
+  EXPECT_TRUE(during.finished) << during.why;
+  EXPECT_EQ(during.state(a.id(), id), RemoveState::kept_referenced);
+  ASSERT_NE(during.on(a.id()), nullptr);
+  EXPECT_NE(during.on(a.id())->why.find("maintenance pass is running"), std::string::npos) << during.on(a.id())->why;
+  EXPECT_TRUE(a.data().has(id));
+
+  ASSERT_EQ(a.ledger().inventory()->generation(), 2u);
+  const auto after = a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline);
+  EXPECT_EQ(after.state(a.id(), id), RemoveState::removed) << after.on(a.id())->why;
+  EXPECT_FALSE(a.data().has(id));
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+}
+
 // A node with no inventory published keeps its copy, as one whose inventory is
 // incomplete does: it cannot say its owner's state does not refer to the object
 // (the maintainer, 2026-11-16; gc-and-deletion gap 9). The claims the clock dominates are
 // still released there. Once it publishes an inventory referring to nothing,
 // the same delete removes the copy.
 TEST(StoreRemove, ANodeWithNoInventoryPublishedKeepsItsCopy) {
+  Owners owners;
   Cluster cluster;
   auto& a = cluster.add("a", options(2));
   auto& b = cluster.add("b", options(2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  publish_nothing_referenced(b);
+  owners.publish(b);
   ASSERT_EQ(a.ledger().inventory(), nullptr);
   const auto id = write_everywhere(a, 8, 2);
   claim(a, id, {a.id(), 1});
@@ -268,7 +460,7 @@ TEST(StoreRemove, ANodeWithNoInventoryPublishedKeepsItsCopy) {
   EXPECT_FALSE(b.data().has(id));
   EXPECT_FALSE(a.claims().retained(RetentionClass::data, id));
 
-  publish_nothing_referenced(a);
+  owners.publish(a);
   const auto again = a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline);
   EXPECT_EQ(again.state(a.id(), id), RemoveState::removed);
   EXPECT_EQ(again.state(b.id(), id), RemoveState::absent);
@@ -278,12 +470,13 @@ TEST(StoreRemove, ANodeWithNoInventoryPublishedKeepsItsCopy) {
 // A scope refused on every replica removes nothing anywhere and releases no
 // claim; each node says why, at the generation of the scope data it read.
 TEST(StoreRemove, ARefusedScopeRemovesNothing) {
+  Owners owners;
   Cluster cluster;
   auto& a = cluster.add("a", options(2));
   auto& b = cluster.add("b", options(2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  for (auto* node : {&a, &b}) publish_nothing_referenced(*node);
+  for (auto* node : {&a, &b}) owners.publish(*node);
   const auto id = write_everywhere(a, 5, 2);
   claim(a, id, {a.id(), 1});
   for (auto* node : {&a, &b}) node->context().identity().install_scope_source(std::make_shared<OnePrefixRefused>("private/"));
@@ -312,12 +505,13 @@ TEST(StoreRemove, ARefusedScopeRemovesNothing) {
 // Asked again, a delete changes nothing more: every node answers that it
 // holds nothing, and nothing fails.
 TEST(StoreRemove, TheDeleteIsIdempotent) {
+  Owners owners;
   Cluster cluster;
   auto& a = cluster.add("a", options(2));
   auto& b = cluster.add("b", options(2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  for (auto* node : {&a, &b}) publish_nothing_referenced(*node);
+  for (auto* node : {&a, &b}) owners.publish(*node);
   const auto id = write_everywhere(a, 6, 2);
   const auto never = object_id(test::numbered(600));
   claim(a, id, {a.id(), 3});
@@ -339,13 +533,14 @@ TEST(StoreRemove, TheDeleteIsIdempotent) {
 // A member of the replication set that is not present is named unreachable;
 // the members present remove their copies.
 TEST(StoreRemove, AMemberAwayIsNamedUnreachable) {
+  Owners owners;
   Cluster cluster;
   auto& a = cluster.add("a", options(3));
   auto& b = cluster.add("b", options(3));
   auto& c = cluster.add("c", options(3));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  for (auto* node : {&a, &b, &c}) publish_nothing_referenced(*node);
+  for (auto* node : {&a, &b, &c}) owners.publish(*node);
   const auto id = write_everywhere(a, 7, 3);
   const auto away = c.id();
   c.stop();

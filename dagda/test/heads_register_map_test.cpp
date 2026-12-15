@@ -1078,7 +1078,9 @@ TEST(HeadsRegisterMap, ARestampKeepsRegisterOrderAndTheKeptStamps) {
     EXPECT_EQ(now.value, value.value) << key;
     EXPECT_EQ(now.node, value.node) << key;
     EXPECT_EQ(now.tombstone, value.tombstone) << key;
-    if (key.starts_with("kept")) EXPECT_EQ(now.stamp, value.stamp) << key;
+    if (key.starts_with("kept")) {
+      EXPECT_EQ(now.stamp, value.stamp) << key;
+    }
     EXPECT_LE(now.stamp, stamp_at(restamp_start + 1000, 0xFFFF)) << key;
     for (const auto& [other, other_value] : before) {
       const auto& other_now = after.at(other);

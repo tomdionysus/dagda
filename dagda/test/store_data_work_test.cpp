@@ -17,6 +17,7 @@
 
 #include <chrono>
 #include <future>
+#include <optional>
 #include <thread>
 #include <vector>
 
@@ -319,6 +320,76 @@ TEST(StoreDataWork, StoppingRefusesEveryWaiter) {
   ASSERT_EQ(credit_waiter.wait_for(5s), std::future_status::ready);
   EXPECT_FALSE(slot_waiter.get().has_value());
   EXPECT_FALSE(credit_waiter.get().has_value());
+}
+
+// The order of a class's waiters (the maintainer's ruling, 2026-12-15): credit goes to a
+// class's waiters in the order they came. One that does not fit holds back later, smaller
+// ones of its class, a try-once included, so smaller work coming and going cannot pass it
+// over for as long as it keeps coming.
+TEST(StoreDataWork, AClassWaitersAreServedInTheOrderTheyCame) {
+  dannan::test::SteppedTime time;
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
+  const auto foreground = [&](uint64_t bytes) { return DataWorkContext(FrameType::foreground, bytes, time.now() + 1h); };
+  auto held = arbiter.try_acquire(foreground(3 * 1024 * 1024), 3 * 1024 * 1024);
+  ASSERT_TRUE(held.has_value());
+  // One megabyte free: the first does not fit, the second would.
+  auto first = std::async(std::launch::async, [&] { return arbiter.acquire(foreground(2 * 1024 * 1024), 2 * 1024 * 1024); });
+  ASSERT_TRUE(wait_until([&] { return arbiter.stats().foreground_waits == 1; }));
+  auto second = std::async(std::launch::async, [&] { return arbiter.acquire(foreground(512 * 1024), 512 * 1024); });
+  EXPECT_EQ(second.wait_for(50ms), std::future_status::timeout) << "a later, smaller waiter passed the first";
+  EXPECT_FALSE(arbiter.try_acquire(foreground(64 * 1024), 64 * 1024).has_value()) << "a try-once passed the waiters";
+  // Room for both: the first, then the second.
+  held.reset();
+  ASSERT_EQ(first.wait_for(5s), std::future_status::ready);
+  ASSERT_EQ(second.wait_for(5s), std::future_status::ready);
+  const auto first_lease = first.get();
+  const auto second_lease = second.get();
+  EXPECT_TRUE(first_lease.has_value());
+  EXPECT_TRUE(second_lease.has_value());
+  EXPECT_EQ(arbiter.stats().cancelled_waits, 0u);
+  EXPECT_EQ(arbiter.stats().head_expiries, 0u);
+}
+
+// The head of a class's queue that reaches its deadline leaves it, and the next is served
+// at once from what is free, with nothing released.
+TEST(StoreDataWork, AHeadThatExpiresPassesTheQueueToTheNext) {
+  dannan::test::SteppedTime time;
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
+  const auto held = arbiter.try_acquire(DataWorkContext(FrameType::foreground, 0), 3 * 1024 * 1024);
+  ASSERT_TRUE(held.has_value());
+  auto head = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::foreground, 0, time.now() + 10s), 2 * 1024 * 1024); });
+  ASSERT_TRUE(wait_until([&] { return arbiter.stats().foreground_waits == 1; }));
+  auto next = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::foreground, 0, time.now() + 1h), 512 * 1024); });
+  EXPECT_EQ(next.wait_for(50ms), std::future_status::timeout) << "the next was served before the head";
+  time.advance(11s);
+  arbiter.time_advanced();
+  ASSERT_EQ(head.wait_for(5s), std::future_status::ready);
+  EXPECT_FALSE(head.get().has_value());
+  ASSERT_EQ(next.wait_for(5s), std::future_status::ready);
+  EXPECT_TRUE(next.get().has_value());
+  EXPECT_EQ(arbiter.stats().cancelled_waits, 1u);
+  EXPECT_EQ(arbiter.stats().head_expiries, 1u);
+}
+
+// Stopping wakes every waiter in a queue, the head and those behind it, and each is refused.
+TEST(StoreDataWork, StoppingWakesEveryQueuedWaiter) {
+  dannan::test::SteppedTime time;
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
+  const auto held = arbiter.try_acquire(DataWorkContext(FrameType::foreground, 0), 3 * 1024 * 1024);
+  ASSERT_TRUE(held.has_value());
+  auto head = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::foreground, 0, time.now() + 1h), 2 * 1024 * 1024); });
+  ASSERT_TRUE(wait_until([&] { return arbiter.stats().foreground_waits == 1; }));
+  std::vector<std::future<std::optional<DataResourceArbiter::Lease>>> behind;
+  for (int i = 0; i < 3; ++i)
+    behind.push_back(std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::foreground, 0, time.now() + 1h), 256 * 1024); }));
+  for (auto& waiter : behind) EXPECT_EQ(waiter.wait_for(50ms), std::future_status::timeout) << "a waiter behind the head was served";
+  arbiter.stop();
+  ASSERT_EQ(head.wait_for(5s), std::future_status::ready);
+  EXPECT_FALSE(head.get().has_value());
+  for (auto& waiter : behind) {
+    ASSERT_EQ(waiter.wait_for(5s), std::future_status::ready);
+    EXPECT_FALSE(waiter.get().has_value());
+  }
 }
 
 // Macha (tests/test_contract.cpp): test_data_work_context_is_the_data_

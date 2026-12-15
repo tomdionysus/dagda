@@ -461,6 +461,44 @@ TEST(NodeHeads, ACommitIsPublishedOnlyOnceItsObjectsAreClaimed) {
   EXPECT_TRUE(test::saw(a.log(), "outcome=data-unheld"));
 }
 
+// A commit whose barrier finds the only copy marked for deletion, still on disk, is refused
+// as though nobody held it, and never lands naming an object about to go. Once the copy has
+// gone and been written again, the same commit stands.
+TEST(NodeHeads, ACommitNamingTheOnlyCopyMarkedForDeletionIsRefused) {
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.spaces = {neutral_spec()};
+  auto& a = cluster.add("a", options);
+  a.start();
+  auto& space = space_on(a);
+  found(a, space);
+  const auto id = write_object(a, 43);
+  const auto head = space.replica().committed();
+  const auto commit = [&] {
+    return space.mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys["marked"] = item_naming({id}, false); }));
+  };
+
+  std::string refusal;
+  {
+    const auto deletion = a.data().claim_locks().begin_deleting(id);
+    ASSERT_TRUE(a.data().has(id)) << "the copy is still there while marked";
+    try {
+      (void)commit();
+    } catch (const heads::HeadsNotReady& error) {
+      refusal = error.what();
+    }
+    ASSERT_TRUE(a.data().remove(id));
+  }
+  EXPECT_EQ(refusal, "DATA object is held by no node present before metadata publication");
+  EXPECT_EQ(space.replica().committed().hash, head.hash);
+  EXPECT_FALSE(a.claims().retained(contract::RetentionClass::data, id));
+
+  EXPECT_EQ(write_object(a, 43), id);
+  ASSERT_EQ(commit().kind, CommitOutcome::Kind::committed);
+  EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, id));
+  EXPECT_TRUE(a.data().has(id));
+}
+
 // H22: DATA "on a node present": a peer holds the object, so the commit stands, and
 // its claim lands there.
 TEST(NodeHeads, AnObjectHeldByANodePresentIsClaimedThere) {

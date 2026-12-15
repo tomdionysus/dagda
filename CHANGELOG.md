@@ -50,6 +50,10 @@ Changed:
 
 Fixed:
 
+- **The instant delete's documentation names the inventory it reads.** `Objects::remove` keeps an object the node's
+  last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
+  object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
+  inventory", which read as the head as it stands. No behaviour changed.
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
   copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
@@ -68,6 +72,13 @@ Fixed:
   read; a read cut short answers this node's own head and says so (`SpaceView::short_why`), and readers queued behind
   it take its answer instead of surveying again. Status keys `dagda.heads.<space>.converged_short` and
   `.converged_short_last` (`docs/guide/registers.md`).
+- **A node takes a head for its own only once it holds the head's tree** (a fault since the first release). A commit's
+  new tree nodes are on its author alone until a peer asks for them. A head a peer offered was checked, for the nodes of
+  its own commit; one learned by a read or by maintenance was not. Where the head came as a whole record (a merge's
+  does) and its author was then lost for good, the node was left on a tree it could not read, and the space refused
+  writes. Both paths now fetch every node the head has beyond this node's own head. A read that cannot have them by its
+  time point answers this node's own head and says so (`SpaceView::short_why`); what it fetched stays, and the next one
+  goes on from there. A node with no head yet takes one as before, since it has nothing to keep.
 - **A commit no peer would take is refused.** In an HLC register space whose head carries a stamp more than
   `max_ahead` past this node's wall time (written while a clock was set ahead), every commit throws the new
   `RegisterStampAhead`, naming the space and how far ahead, and nothing is written. Until now such a commit was
@@ -117,6 +128,28 @@ signal, takes leases, or runs with maintenance off.
 
 Fixed:
 
+- **A served read or write of DATA no longer waits without a deadline** (a liveness fault present since 0.1.x). A
+  peer's `get_object`, `get_objects`, `put_object` or `remove_objects` waited for the node's DATA credit with no deadline
+  of its own, since the request carries none, and was ended only by the arbiter's no-progress window. Any release
+  anywhere restarts that window, and the arbiter serves its waiters in no order, so a request passed over while other
+  work came and went could be held for as long as the traffic lasted, its handler and memory with it, long after its
+  asker had given up. It now waits at most `StorageServerOptions::data_wait`, 120 s by default: Macha's no-progress
+  window, 180 s inside the asker's `call_no_progress` of 300 s, so the refusal reaches the asker first. Past it, the
+  request is refused `503 storage_busy` ("DATA resource admission busy past its wait; try later"); repair retries it on
+  its backoff (1 s doubling to 10 minutes) and a read asks the next holder. A node stopping still answers
+  `503 stopping`. Repair's store of an object a fetch brought has the same bound,
+  `DistributedStoreOptions::data_wait`. When Dannan's requests carry their caller's deadline, `data_wait` becomes the
+  ceiling over it.
+- **DATA credit is handed to each class's waiters in the order they came** (a fairness fault present since 0.1.x). The
+  arbiter woke its waiters with no order among them, so a request needing more than was free could be passed over for
+  as long as smaller work of its class kept taking each piece as it was freed. Waiters now queue by arrival within
+  their class, classes keeping their priority (a waiting foreground request still closes the lower classes): one that
+  does not fit holds back later, smaller work of its class, `try_acquire` included, until it fits or its own deadline
+  ends its wait, when the next is served at once. `DataResourceStats::head_expiries` counts heads that left the queue
+  so. Dannan 0.16.0 orders its `ClassWaits` the same way, and Dagda's own ordered wait goes when it moves to it.
+  Known limit: the device slots (`IoReserve`) keep Dannan's unordered waits in 0.8.6. Every take is one slot, so no
+  waiter is larger than another; a newcomer can take a slot just freed only before the waiter it woke runs. They
+  become ordered when Dagda moves to Dannan 0.16.0.
 - **A node cut off from every holder no longer answers caught up.** It counted only the peers it still heard as holders,
   so a node alone after a split compared none and answered caught up with `peers_compared` zero. The holders are now the
   agreed members, less this node and those where the space is not open; one that is not active counts as unheard. A
@@ -147,8 +180,54 @@ Fixed:
   `RegisterStampAhead`, and writes nothing, since every peer would refuse the head it made. It clears when real time passes
   the stamp. Before, the commit was made and the peers refused it at admission.
 
+- **`unwatch` fences delivery, for the head watch and for caught-up (a fault shipped in 0.8.5).** A notice already posted
+  when `unwatch` was called still ran, and caught-up could post a notice after `unwatch` returned, so a host that unwatched
+  and then freed what its notice wrote to could write to freed memory. Now nothing is delivered for a token once `unwatch`
+  returns: a queued notice is dropped, and `unwatch` waits for the token's notice running on another thread, never for one
+  it is called from. Stopping a node, or destroying a space, withdraws every watch the same way. The caught-up tracker no
+  longer withdraws its own space watch while holding the lock that watch's notice takes. Never call `unwatch` while
+  holding a lock your notice takes (`docs/guide/registers.md`, `docs/guide/caught-up.md`).
+- **`remove` keeps objects while the inventory is behind.** A node's half of `Objects::remove` now checks that the
+  inventory it reads still describes the state, once before deciding and again before any copy goes. One that is behind
+  keeps every copy as `kept_referenced`, and the node's `why` says so. With no owner registered, the register spaces are
+  checked directly and nothing waits. With an owner registered, a `remove` that arrives while a maintenance pass is
+  running keeps its copies and names the pass; it is not waited on, and the same `remove` goes through once the pass
+  ends. The contract is unchanged.
+
+Tests:
+
+- **The repair memory case no longer depends on the machine's speed.** A fetch refused while the holder was busy put its
+  pull off for a retry due on the node's real clock, and the case's 50 steps did not wait for it, so the case failed on a
+  loaded or slow machine (the arm64 package build, twice). The joiner now runs on a stepped clock, one fetch is refused on
+  purpose, and the case steps the clock to each retry the store reports. The case's cluster keeps a peer alive however far
+  the clock is stepped (its test default declares a peer dead after 1.5 s), since the case is about memory, not liveness.
+  No library code changed.
+- **A caught-up case's notices no longer outlive their sink.** Four cases declared the sink their notices are written
+  to after the test cluster, so a notice still queued when the case ended wrote into freed memory (a heap corruption on
+  the x86-64 CI run). Every sink is now declared before its cluster.
+- **The release tree passes its own format and docs checks.** An undocumented counter
+  (`Exchange::catch_up_failures`) gained its line, a guide reference to a page this release does not
+  carry became plain text, and two files were formatted. No behaviour changed.
+- **Four cases no longer depend on the order two threads run in.** A bounded pull's case holds the holder's answer until
+  the silent peer has its ask; the two survey-bound cases step their clock to the bound rather than moving it once; and
+  a collector case waits for the space's whole tree before it stops the node that wrote it. No library code changed.
+
+The 0.8.6 tag first stood on 942ad182, before the bounded and ordered DATA waits, the unwatch fence, the caught-up sinks, the repair memory case and the
+checks above, and was moved here on both servers together before any package was published (the maintainer, 2026-12-14
+and 2026-12-15).
+
 Known faults, not fixed here (the rest of 0.8.5's list stands):
 
+- **A register commit can be lost, and its space left refusing commits, when the node that made it goes for good soon
+  after** (every release so far; the fix is in 0.9.0). A commit writes the new nodes of the space's tree on its own node
+  and returns; the peers fetch them from it afterwards. A peer offered the head refuses it until it holds the nodes the
+  commit added, but a peer that learns of the head by a read takes it without them. If the only node holding them never
+  comes back, reads that need them and every commit that does are refused there with "tree node unavailable". A
+  `converged` read says the peer knows the head, not that it holds the tree. `Durability` does not cover this: it is for
+  objects, and a register commit takes none. `heads::RegisterOptions` has no majority option before 0.9.0. A head space
+  opened with `SpaceSpec::majority` is acknowledged only once a majority hold the nodes the commit added. A node that
+  stops and comes back loses nothing. Before removing a node for good, follow "Before a node goes for good" in
+  `docs/guide/registers.md`.
 - **A node restored from an older copy of its own state can lose writes it has acknowledged.** 0.8.5 planned the fix
   for 0.8.6; it is in 0.9.0. Until then, follow 0.8.5's step: an empty `author-chain-broken` file in each directory
   under `heads/` before the node first starts (`docs/guide/restore.md`). From 0.8.6 such a node's lease claims are made

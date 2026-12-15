@@ -20,9 +20,9 @@
 
 #include "dagda/export.h"
 #include "dagda/store/io_pressure.h"
+#include "dagda/store/ordered_waits.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
-#include "dannan/sched/class_waits.h"
 #include "dannan/sched/work.h"
 #include "dannan/status/log.h"
 
@@ -91,6 +91,9 @@ struct DAGDA_EXPORT DataResourceStats {
   uint64_t pressure_refusals = 0;
   // Waits that gave up with no release anywhere in the arbiter.
   uint64_t no_progress_failures = 0;
+  // Heads of a class's queue that reached their deadline or window unadmitted, and so
+  // passed the queue to the next waiter.
+  uint64_t head_expiries = 0;
 };
 
 // Event-driven byte admission at blocking DATA resource boundaries (Macha's
@@ -101,6 +104,11 @@ struct DAGDA_EXPORT DataResourceStats {
 // slow; foreground work is never refused for pressure (law 2), and under
 // pressure min_background leases are still admitted, so background work
 // trickles rather than stops (laws 3 and 4). CONTROL does not enter it.
+//
+// A class's waiters are served in the order they came (OrderedWaits): one that does
+// not fit holds back later, smaller work of its class, a try_acquire included, until
+// it fits or its own bound ends it, so it is never passed over while smaller work
+// comes and goes. Across classes the rules above decide first.
 //
 // Every wait has a deadline: the work's own, or, without one, the
 // no-progress window, which any release anywhere re-arms, so only a wholly
@@ -161,7 +169,8 @@ class DAGDA_EXPORT DataResourceArbiter {
   // once for more than the class may ever hold. Throws std::invalid_argument
   // for control work. Waits on other holders' releases.
   std::optional<Lease> acquire(const DataWorkContext& work, uint64_t bytes);
-  // Admits now or never; waits on nothing.
+  // Admits now or never; waits on nothing. Never while its class has waiters: they
+  // came first.
   std::optional<Lease> try_acquire(const DataWorkContext& work, uint64_t bytes);
   // Refuses new leases and wakes every waiter. Idempotent.
   void stop();
@@ -214,8 +223,8 @@ class DAGDA_EXPORT DataResourceArbiter {
   uint64_t _loader_admissions DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _speculative_admissions DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _pressure_refusals DANNAN_GUARDED_BY(_mutex) = 0;
-  // Who waits, by class, and how each wait ended.
-  dannan::sched::ClassWaits _waits DANNAN_GUARDED_BY(_mutex);
+  // Who waits, by class and in order, and how each wait ended.
+  OrderedWaits _waits DANNAN_GUARDED_BY(_mutex);
 };
 
 // What a device admits at once, and how much of it only control work may
@@ -258,6 +267,12 @@ struct DAGDA_EXPORT IoReserveStats {
 // One per node, over the devices its stores share (the state path, the
 // control store and the DATA backends), as Macha's monitor is one per pool.
 // Every wait has a deadline. Thread-safe.
+//
+// Its waits are Dannan's ClassWaits, with no order among a class's waiters: a known
+// limit in 0.8.6. Every take is one slot, so no waiter is larger than another and
+// none holds others back; a newcomer can take a slot just freed only before the
+// waiter it woke runs. Dannan 0.16.0's ClassWaits wakes only the head and refuses a
+// newcomer while one waits, which closes that window; the slots take it at the repin.
 class DAGDA_EXPORT IoReserve {
  public:
   class Slot {
