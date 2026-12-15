@@ -3552,6 +3552,11 @@ TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
 
   constexpr size_t rounds = 8;
   constexpr size_t per_round = 8;
+  // Both nodes keep every object. On a fuller disk the joiner rightly refuses the pulls that do not
+  // fit and retries them, and the case would blame repair for it (the 0.8.6 arm64 package build).
+  constexpr uint64_t needs = 2 * rounds * per_round * size + 256ULL * 1024 * 1024;
+  const auto room = std::filesystem::space(cluster.dir()).available;
+  ASSERT_GE(room, needs) << "this case needs " << needs / (1024 * 1024) << " MiB free under " << cluster.dir() << ", which has " << room / (1024 * 1024);
   // The nodes' transfer pools keep blocks on purpose, each up to its bound, and reuse them: what
   // they keep is counted apart, and the case is what is in use and held beyond them.
   const auto pooled = [&] { return holder.context().buffers()->stats().held_bytes + joiner.context().buffers()->stats().held_bytes; };
