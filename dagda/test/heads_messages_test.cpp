@@ -1000,6 +1000,8 @@ TEST(HeadsExchange, AReadDoesNotAdoptAHeadWhoseTreeNodesItCannotHave) {
       10s))
       << "no read learned of the head, so this case shows nothing";
   reads();
+  // Were b able to rebuild the nodes from the commit's delta, taking the head would be right.
+  EXPECT_FALSE(space_b.hold_introduced(head.hash)) << "b has the head's tree without its author, so this case shows nothing";
   EXPECT_EQ(space_b.replica().committed().hash, before.hash);
 
   a.stop();
