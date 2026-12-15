@@ -90,8 +90,9 @@ Tests:
   (`Exchange::catch_up_failures`) gained its line, a guide reference to a page this release does not
   carry became plain text, and two files were formatted. No behaviour changed.
 
-The 0.8.6 tag first stood on 942ad182, before the unwatch fence, the caught-up sinks, the repair memory case and the checks above, and was moved here on both servers together before any
-package was published (the maintainer, 2026-12-14).
+The 0.8.6 tag first stood on 942ad182, before the bounded and ordered DATA waits, the unwatch fence, the caught-up sinks, the repair memory case and the
+checks above, and was moved here on both servers together before any package was published (the maintainer, 2026-12-14
+and 2026-12-15).
 
 Known faults, not fixed here (the rest of 0.8.5's list stands):
 
