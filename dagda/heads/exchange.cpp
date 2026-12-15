@@ -1093,6 +1093,16 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       refused = _space->admit(hash, owner.id);
       break;
     }
+    // As for a head a peer offers: taken once its tree is here. Until then it is a head not had, and
+    // is asked for again at the next read or run, with no cooldown: what was fetched stays.
+    if (!refused && !_space->hold_beyond_own(hash, [this, read] { return survey_bound(read); }, pause)) {
+      leave(head);
+      _logger.debug("not taking metadata head hash=" + dannan::encoding::hex(hash.bytes) + ": its tree is not all here");
+      if (read)
+        for (const auto& owner : head.owners)
+          if (owner.id != self()) read->leave(owner.host, "its head's tree not had by the read's time point");
+      continue;
+    }
     bool accepted = false;
     if (!refused)
       for (const auto& certificate : head.certificates) accepted = _space->accept(certificate) || accepted;

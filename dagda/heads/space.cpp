@@ -720,6 +720,34 @@ bool Space::hold_introduced(const Hash256& hash) const {
   }
 }
 
+bool Space::hold_beyond_own(const Hash256& hash, const std::function<std::chrono::milliseconds()>& left, const TreePause& pause) const {
+  if (!_spec.tree) return true;
+  const auto own = _replica->committed_identity();
+  if (own.generation <= 1) return true;
+  for (const auto& head : _replica->usable_head_identities())
+    if (head.hash == hash || _replica->history_is_ancestor(hash, head.hash)) return true;
+  try {
+    const auto held = _replica->materialized(hash);
+    if (!held) return false;
+    const auto root = _spec.codec->head_fields(held->state).root;
+    if (!root) return true;
+    std::optional<ObjectId> before;
+    if (const auto mine = _replica->materialized(own.hash)) before = _spec.codec->head_fields(mine->state).root;
+    const auto reader = _services.read_nodes_within ? _services.read_nodes_within(left) : _services.read_nodes();
+    std::vector<ObjectId> beyond;
+    _spec.tree->collect_changes(before, *root, *reader, beyond, pause);
+    return std::all_of(beyond.begin(), beyond.end(), [&](const ObjectId& id) {
+      if (pause) pause();
+      return reader->get(id).has_value();
+    });
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception& error) {
+    _logger.debug("metadata head's tree not held: " + std::string(error.what()));
+    return false;
+  }
+}
+
 bool Space::accept(const Acceptance& acceptance, bool* behind_by_clock) {
   const auto before = _replica->committed_identity();
   bool heads_changed = false;

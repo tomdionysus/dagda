@@ -24,6 +24,19 @@ using dannan::contract::Lock;
 
 contract::RetentionDot retention_dot(const Dot& dot) { return {dot.author, dot.sequence}; }
 
+// A reader that holds its own source, for one bounded walk.
+class NodesWithin final : public TreeNodeStore {
+ public:
+  NodesWithin(store::LocalStore& control, store::DistributedStore& store, std::chrono::milliseconds bound, std::function<std::chrono::milliseconds()> left)
+      : _source(store, bound, std::move(left)), _nodes(ControlTreeNodeStore::for_reading(control, _source)) {}
+  ObjectId put(std::span<const uint8_t> node) override { return _nodes.put(node); }
+  std::optional<Bytes> get(const ObjectId& id) const override { return _nodes.get(id); }
+
+ private:
+  BoundedTreeNodeSource _source;
+  ControlTreeNodeStore _nodes;
+};
+
 }  // namespace
 
 std::vector<ObjectId> StoreClaimBarrier::retain_data_here(const std::vector<ObjectId>& ids, const Dot& dot) {
@@ -204,6 +217,10 @@ Space& Spaces::open(SpaceSpec spec) {
   services.self = _services.context.identity().id();
   services.commit_nodes = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_commit(control, source)); };
   services.read_nodes = [&control, &source] { return std::make_unique<ControlTreeNodeStore>(ControlTreeNodeStore::for_reading(control, source)); };
+  services.read_nodes_within = [&control, &store = _services.store,
+                                bound = _services.exchange.tree_node_call](std::function<std::chrono::milliseconds()> left) {
+    return std::make_unique<NodesWithin>(control, store, bound, std::move(left));
+  };
   ClaimBarrier* const barrier = _services.exchange.claims ? _services.exchange.claims : &_barrier;
   services.claims = barrier;
   services.wall = _services.wall;
@@ -414,6 +431,12 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
     // A yes counts this node among the head's holders: it holds the tree the head introduced
     // first, whatever body brought the record (finding 1d).
     if (!exchange->space().hold_introduced(acceptance.form.hash)) return yes_no(false);
+    // And what the commits it missed before that one introduced, for as long as the peer waits for
+    // a call that moves nothing; a later offer goes on from what was fetched.
+    const auto& time = _services.context.time().source();
+    const auto by = time.now() + _services.exchange.call_no_progress;
+    const auto left = [&time, by] { return std::chrono::ceil<std::chrono::milliseconds>(by - time.now()); };
+    if (!exchange->space().hold_beyond_own(acceptance.form.hash, left)) return yes_no(false);
     // Nor does it count where the commit was let go on the clocks alone: they cannot tell it from another one under the
     // same number, which a node restored from an older copy of its state writes.
     bool behind_by_clock = false;
