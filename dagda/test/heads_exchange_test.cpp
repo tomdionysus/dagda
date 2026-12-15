@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <boost/asio/post.hpp>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
@@ -868,6 +869,23 @@ TEST(HeadsExchange, RepairStalledOnASilentPeerDoesNotBlockLocalWrites) {
   EXPECT_TRUE(converged);
 }
 
+// Steps `time` until `pass` ends, at most one step past `bound`. A call's idleness is counted from
+// its last byte, and the sender may record that byte after the peer has taken the message: one move
+// of the clock could come first, and the call would then stand idle on a clock nobody moves again.
+// So each step follows a turn of `node`'s executor and gives the pass real time to end.
+std::future_status step_past(dannan::test::SteppedTime& time, ClusterNode& node, std::chrono::milliseconds bound, std::future<void>& pass) {
+  constexpr auto step = 500ms;
+  for (auto stepped = 0ms; stepped < bound + step; stepped += step) {
+    auto turned = std::make_shared<std::promise<void>>();
+    auto turn = turned->get_future();
+    boost::asio::post(node.context().time().executor(), [turned] { turned->set_value(); });
+    if (turn.wait_for(10s) != std::future_status::ready) return std::future_status::timeout;
+    time.advance(step);
+    if (pass.wait_for(250ms) == std::future_status::ready) return std::future_status::ready;
+  }
+  return pass.wait_for(10s);
+}
+
 // Macha's port (`call_deadline.hpp`, the maintainer 2026-11-11) ended repair's probe to a silent
 // peer at the no-progress window. Superseded (finding 1, the maintainer 2026-12-03): the probe is
 // sent under the space's mutation lock, so it ends at survey_call, whatever the window, and the
@@ -898,9 +916,8 @@ TEST(HeadsExchange, AProbeToASilentPeerEndsAtTheSurveyBound) {
   // Opens the gate before the future waits on its thread, so a failure ends the test.
   dannan::test::GateOpener release(silent);
   ASSERT_TRUE(silent.wait_for_entries(1, 15s));
-  // Past survey_call (2.5 s), far inside the 60 s window.
-  time.advance(3s);
-  EXPECT_EQ(repaired.wait_for(10s), std::future_status::ready) << "the pass waited past the survey bound";
+  // One step past survey_call (2.5 s) at most, far inside the 60 s window.
+  EXPECT_EQ(step_past(time, a, a.options().exchange.survey_call, repaired), std::future_status::ready) << "the pass waited past the survey bound";
   EXPECT_EQ(silent.entered(), 1u) << "the silent peer was asked again in the same pass";
   EXPECT_TRUE(exchange_on(a).stalled(b.id()));
 }
@@ -953,9 +970,8 @@ TEST(HeadsExchange, AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound) {
   });
   dannan::test::GateOpener release(silent);
   ASSERT_TRUE(silent.wait_for_entries(1, 15s));
-  // Past survey_call (2.5 s), far inside the 60 s window and the 5 minute deadline.
-  time.advance(3s);
-  EXPECT_EQ(repaired.wait_for(10s), std::future_status::ready) << "the push waited past the survey bound";
+  // One step past survey_call (2.5 s) at most, far inside the 60 s window and the 5 minute deadline.
+  EXPECT_EQ(step_past(time, a, a.options().exchange.survey_call, repaired), std::future_status::ready) << "the push waited past the survey bound";
   EXPECT_TRUE(exchange_on(a).stalled(b.id()));
 }
 
