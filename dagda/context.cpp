@@ -325,6 +325,18 @@ WriteEvidence Context::Objects::put_deferred_here(const ObjectId& id, std::span<
   return NodeAlive::answer(_node, lost_write(id, store::Durability::replicated, true), [&] { return _node.store().put_deferred_here(id, data, frame); });
 }
 
+bool Context::Objects::put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return NodeAlive::answer(_node, false, [&] { return _node.store().put_here(id, data, frame, deadline); });
+}
+
+WriteEvidence Context::Objects::put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame,
+                                                  std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return NodeAlive::answer(_node, lost_write(id, store::Durability::persisted, true),
+                           [&] { return _node.store().put_deferred_here(id, data, frame, deadline); });
+}
+
 bool Context::Objects::locally_available(const ObjectId& id) const {
   return NodeAlive::answer(_node, false, [&] { return _node.store().locally_available(id); });
 }
@@ -343,6 +355,20 @@ bool Context::Objects::hydrate(const ObjectId& id, ReadOptions options) {
 
 bool Context::Objects::ensure_local(const ObjectId& id, bool foreground) {
   return NodeAlive::answer(_node, false, [&] { return _node.store().ensure_local(id, foreground); });
+}
+
+void Context::Objects::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                    LocalDone done) {
+  check_deadline(deadline);
+  if (!NodeAlive::run(_node, [&] { _node.store().ensure_local(id, std::move(options), deadline, executor, std::move(done)); }))
+    refuse(executor, std::move(done), stopping_answer<store::DataLocal>());
+}
+
+store::DataLocal Context::Objects::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::DataLocal>(_node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done) {
+    ensure_local(id, options, deadline, std::move(executor), std::move(done));
+  });
 }
 
 uint64_t Context::Objects::reachability_epoch() const {
@@ -456,13 +482,18 @@ void Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId
       evidence.why = "the deadline passed with the claim still running; it may yet land, and claiming again is harmless";
       boost::asio::post(executor, [shared_done, evidence = std::move(evidence)] { (*shared_done)(evidence); });
     });
-    _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, executor, [deadline_of, shared_done, base](store::RetainOutcome outcome) {
+    // The store's work ends by the deadline too, less a reserve for its answer to be posted
+    // before the deadline's own (contract version 9).
+    const auto work = deadline - std::min(deadline / 10, std::chrono::milliseconds(500));
+    _node.store().retain(type, std::move(ids), dot, std::move(writer), scope, work, executor, [deadline_of, shared_done, base](store::RetainOutcome outcome) {
       if (!deadline_of->answer()) return;
       auto evidence = base;
       evidence.finished = outcome.ran;
       evidence.unheld = std::move(outcome.unheld);
       evidence.held_here = outcome.held_here;
       evidence.why = std::move(outcome.why);
+      evidence.given_up = std::move(outcome.given_up);
+      evidence.owed = outcome.owed;
       (*shared_done)(std::move(evidence));
     });
   });
@@ -1291,12 +1322,37 @@ bool Context::Control::put(const ObjectId& id, std::span<const uint8_t> data) {
   return NodeAlive::answer(_node, false, [&] { return _node.control().put(id, data); });
 }
 
+// Deprecated: bounded now as one peer's metadata call was, for every peer at once.
 bool Context::Control::ensure_local(const ObjectId& id) {
-  return NodeAlive::answer(_node, false, [&] { return _node.store().ensure_control_local(id); });
+  return NodeAlive::answer(_node, false, [&] { return _node.store().ensure_control_local(id, _node.store().fetch_bound()).held; });
+}
+
+void Context::Control::ensure_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done) {
+  check_deadline(deadline);
+  if (!NodeAlive::run(_node, [&] { _node.store().ensure_control_local(id, deadline, executor, std::move(done)); }))
+    refuse(executor, std::move(done), stopping_answer<store::ControlLocal>());
+}
+
+store::ControlLocal Context::Control::ensure_local(const ObjectId& id, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::ControlLocal>(
+      _node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done) { ensure_local(id, deadline, std::move(executor), std::move(done)); });
 }
 
 store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids) {
   return NodeAlive::answer(_node, store::ControlOffer{}, [&] { return _node.store().offer_control(ids); });
+}
+
+void Context::Control::offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, OfferDone done) {
+  check_deadline(deadline);
+  if (!NodeAlive::run(_node, [&] { _node.store().offer_control(ids, deadline, executor, std::move(done)); }))
+    refuse(executor, std::move(done), store::ControlOffer{});
+}
+
+store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::ControlOffer>(_node, deadline,
+                                    [&](boost::asio::any_io_executor executor, OfferDone done) { offer(ids, deadline, std::move(executor), std::move(done)); });
 }
 
 void Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done) {
