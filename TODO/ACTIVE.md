@@ -12,7 +12,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 **Next for 0.8.6, in order:** replace the 5 staged amd64 files of 936be17e9 in tomcully-apt/incoming/dagda/0.8.6/ with that run's, add the 5 arm64; `release.sh -n dagda 0.8.6` lists exactly 10 (only ever `-n`); build/staging-086.md (precedent staging-085.md); send the coordinator the final tag id, counts, run ids and staged list (it sends the storage_busy line to the hosted systems); ask the maintainer to sign and upload; tell Tir ML once it is on apt (its deletes stay off until 0.9.0's mend). The maintainer is owed the 0.9.0 estimate then.
 **0.9.0, on develop at 8d14a517 (pushed both):** context-after-stop, majority registers, the notice mend, the store's clocks, the IoC check, the clockless file names (record in COMPLETED.md), then the merge of 0.8.6's two test files and a wording commit; those two commits are not built on a Pi, so the next gate covers them. Fintan and Mimir have the majority API.
   A host that resets an `optional<DataAdmission>` and builds with GCC 14 and warnings as errors could meet the maybe-uninitialized false alarm our test met; watch for a report.
-**Next for 0.9.0, in order:** the maintenance stage times on the owner's clock ("What the library still names itself"), then the rest of the list below.
+**In hand for 0.9.0:** the maintenance stage times on the owner's clock ("What the library still names itself"), branch feature/stage-clocks (build/wt-held, off 8d14a517); built and tested on a Pi together with the block after it. Then the threads (item 13), then the rest of the list below.
   Open, for 0.9.0: a joiner with a full disk retries its pulls for ever and nothing in its log says the disk is full; check what status tells.
   **Known cost:** a mutation refuses on a short read, so a node back from a long absence refuses writes until it holds what changed (each read goes on from the last). Say it to the hosted systems with 0.9.0.
 **Dannan:** the stamp floor, agreed (Open items, DurableStore); told that no Dagda code uses its commit stamps or transactions. Small calls behind bulk on a relayed session: the test of three nodes in a row is 0.9.0 part 1; send Dannan its result. **The maintainer is owed the 0.9.0 estimate** once the fault's mend is sized.
@@ -647,6 +647,11 @@ space `mimir.checkpoints`; documented API only, and it tells Dagda before relyin
   develop, and nothing is built on it before. Asked of Dannan: the raise and the erase in one store call and one durable record, so no crash falls between them.
   Also ruled: an intent records the `changed_at` it was laid over; Dannan says if a store must do anything for it. It is `agree::Ballot`, zero for none, under the same lost-state rule, and in 0.16.0
   with the stamp floor, so one `keeps_stamp_floor()` answers for both.
+  **On Dannan's develop, df8e2ae1, unreleased, for 0.16.0 (2026-12-16):** `SlotState` (agree/caspaxos.h, after `promised`) has `uint64_t stamp_floor = 0; Ballot forget_floor{};`;
+  `AcceptorStore::keeps_stamp_floor() const` is false by default, one answer for both floors and the same for the store's life. Before we answer true: both are kept with the slot's
+  record as durably as a promise and come back from load() and records(); a purge erases names and raises forget_floor in one keep(), both or neither; a store that lost a floor has
+  lost state and is not ready() until recover() has caught it up. The store never computes or raises a floor, it stores what `Held::slot` carries. While any replica answers false,
+  guarded transactions are refused there. No store reads an intent; its record is format 2, 40 bytes longer.
 - DurableStore, from Dannan (2026-12-10, its 0.15.0, 975ce49, not tagged): names that hold only a promise are listed and loaded
   too; `recover()` waits 11 s and refuses a deadline within that; a store that forgot an answer must recover, from a majority of
   ready peers; the `agree.names` answer has a new field. Our promise-only test
