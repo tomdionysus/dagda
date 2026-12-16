@@ -3,6 +3,13 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-16: the deadline audit, on develop at 14dc608f
+
+Every call that asks peers ends by its caller's deadline and names the peers given up on (contract version 9): CONTROL offer, claim and fetch, DATA claim, read and fetch, the barrier's probe, and the forms with a deadline of replicate_all, erase_all, has_on, valid_on and put_here.
+Reds seen: offer, CONTROL claim, CONTROL fetch, barrier probe. No red: the new forms, which did not exist before.
+Found by its gate and mended in it: `get_remote` left a fetch joinable after its last reader gave up, until its cancelled calls were told, so the next read of that object joined it, asked nobody and failed. Red: ten fetches in 20 s after a heal all failed while has_on answered in milliseconds (jupiter 15:26Z). The fetch now ends, under the map's lock and its own, as its last reader leaves.
+Jupiter, Release, GCC 14, warnings as errors, Dannan 0.15.0, with fixtures, once: 14 of 14 cases; the suite 1557 passed, 3 skipped as root, 0 failed; those 3 passed as nobody (16:18Z).
+
 ## 2026-12-16: the stage clocks, on develop at 212985ba
 
 Maintenance stages timed on the owner's clock, the credit test's deadline taken before its waiter starts, every architecture's packages built against the gated Dannan (tried with a stubbed apt only; the workflow has not run with it).
