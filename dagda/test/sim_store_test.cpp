@@ -1699,7 +1699,8 @@ TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn
   // One holder heard again: the other's silence does not cost the object. Nobody waits for the
   // fetches above any more, so this one asks the holders itself and joins neither, though the
   // calls they made are still untold (the simulated transport tells them only at their timeout).
-  nodes.network().unblock(2, 0);
+  nodes.network().heal();
+  nodes.network().block(1, 0);
   const auto one = make_local();
   nodes.network().heal();
   ASSERT_TRUE(one) << "the fetch never answered";
