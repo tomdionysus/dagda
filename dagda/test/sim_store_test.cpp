@@ -29,6 +29,7 @@
 #include "dagda/context.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/spaces.h"
+#include "dagda/store/placement.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/sim_nodes.h"
 
@@ -70,6 +71,16 @@ bool everyone_knows_everyone(SimNodes& nodes) {
     for (size_t j = 0; j < nodes.size(); ++j)
       if (i != j && std::none_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(j); })) return false;
   }
+  return true;
+}
+
+// Whether each node sees every other as a holder of DATA: a claim and a placement ask only nodes
+// whose extents advert has arrived, which may be after the node itself is known.
+bool everyone_sees_the_holders(SimNodes& nodes) {
+  if (!everyone_knows_everyone(nodes)) return false;
+  for (size_t i = 0; i < nodes.size(); ++i)
+    for (const auto& record : nodes.node(i).context().nodes().active())
+      if (!record.adverts.contains(store::extents_advert)) return false;
   return true;
 }
 
@@ -1564,7 +1575,7 @@ TEST(SimStore, ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereIt
   };
   test::SimStore stores(nodes, options);
   nodes.start_all();
-  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_sees_the_holders(nodes); }));
   const auto data = bytes("an object three nodes hold, claimed under a one-way cut");
   const auto id = store::object_id(data);
   for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.api(i).objects().put_here(id, data));
@@ -1618,7 +1629,7 @@ TEST(SimStore, AReadUnderAOneWayCutIsServedByTheHolderThatAnswers) {
   options.keeps_backend = true;
   test::SimStore stores(nodes, options);
   nodes.start_all();
-  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_sees_the_holders(nodes); }));
   const std::chrono::milliseconds bound{4000};
   // Each holder silent in turn, over several objects and stripes: whichever is asked first, the
   // silent one is, at least once.
@@ -1655,7 +1666,7 @@ TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn
   options.keeps_backend = true;
   test::SimStore stores(nodes, options);
   nodes.start_all();
-  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_sees_the_holders(nodes); }));
   const auto data = bytes("an object two others hold, made local under a one-way cut");
   const auto id = store::object_id(data);
   for (const size_t i : {1u, 2u}) {
@@ -1685,8 +1696,19 @@ TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn
   EXPECT_EQ(read->end, store::ReadEnd::timed_out);
   EXPECT_EQ(read->given_up, peers);
 
-  // One holder heard again: the other's silence does not cost the object.
+  // One holder heard again: the other's silence does not cost the object. The link's own
+  // retransmissions back off over a cut, so node 2 is first waited for until it answers.
   nodes.network().heal();
+  const auto roster = nodes.node(0).context().nodes().active();
+  const auto found = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(2); });
+  ASSERT_NE(found, roster.end());
+  auto& store = stores.node(0).store();
+  const auto healed = world.now_ms();
+  bool heard = false;
+  for (int attempt = 0; attempt < 30 && !heard; ++attempt)
+    heard = off_thread(world, [&store, peer = *found, id, bound] { return store.has_on(peer, id, bound); }) == std::optional<bool>(true);
+  ASSERT_TRUE(heard) << "node 2 never answered after the heal";
+  RecordProperty("heard_after_ms", std::to_string(world.now_ms() - healed));
   nodes.network().block(1, 0);
   const auto one = make_local();
   nodes.network().heal();
@@ -1715,7 +1737,7 @@ TEST(SimStore, APutOnOrEraseFromEveryNodeUnderAOneWayCutEndsByItsDeadlineNamingE
   };
   test::SimStore stores(nodes, options);
   nodes.start_all();
-  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_sees_the_holders(nodes); }));
   using Ids = std::vector<dannan::identity::NodeId>;
   const auto sorted = [](Ids ids) {
     std::sort(ids.begin(), ids.end());
