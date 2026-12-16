@@ -6,6 +6,11 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
+**STOPPED, 2026-12-16 17:05Z: "Stop everything" (the maintainer, relayed by the coordinator).** Until the maintainer says otherwise: no build, test, push or merge. My suite run on jupiter was stopped, nothing of mine runs there, and my claim is released. Where each branch stands:
+  - **feature/unreferenced (with three in a row), 574fbe1f, pushed both.** At the commit before it: built with warnings as errors; 22 of 24 cases passed. The two three-in-a-row cases failed by their set-up (an end was node 0, which every node bootstraps from; automatic maintenance was off), mended in 574fbe1f, not built or run. The suite was stopped part way: 1000 cases had passed, and only those two had failed. It does not count as a gate. Next: `jup-chain.sh unref2 "StoreUnreferenced.*:StoreRemove.*:SimStore.ACommitAtOneEnd*:ThreeInARow.*"` (trees/unref2 is laid), then merge to develop, tell Tir ML and send Dannan the three-in-a-row result.
+  - **feature/owed-gone, 33129bd2, pushed both.** Written, never built or run. Trees gonered and gonemut are laid; gone lacks only the last docs commit.
+  - **feature/control-sweep, fe200b87, pushed both.** Never built or run.
+
 **State after the second deadline gate, 2026-12-16 (read first after compaction).** The maintainer's orders, in force: **0.9.0 only**, built and tested. Signing and the apt upload are always the maintainer's.
 **0.8.6 is on apt** (2026-12-16 13:51Z; COMPLETED.md). The coordinator and Tir ML are told (its deletes stay off until 0.9.0; its ASan gate on 4972353e stopped without a result when the Pis went down about 03:04Z, and is paused by the maintainer; 0.9.0 does not wait on it). Left of its clean-up: build/wt-bounded, which holds an unfinished merge; its branch is in develop.
 **0.9.0, on develop at 14dc608f (pushed both, gated):** the deadline audit, context-after-stop, majority registers, the notice mend, the store's clocks and the maintenance stages', the IoC check, the clockless file names, packages built against the gated Dannan (deb.yml has not run with it) (COMPLETED.md).
