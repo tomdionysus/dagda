@@ -1592,6 +1592,44 @@ TEST(SimStore, ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereIt
   EXPECT_EQ(both_silent->given_up, peers);
 }
 
+// Deadline item 4 (the coordinator, 2026-12-14): a read asked one holder at a time, and one that
+// kept its session and never answered used up the caller's whole deadline with a holder that
+// answers never asked. A reader moves on to the next while it still has time (contract version 9).
+TEST(SimStore, AReadUnderAOneWayCutIsServedByTheHolderThatAnswers) {
+  World world(38);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A one-way cut leaves the peer listed as present: nothing marks it dead during the case.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStore stores(nodes, {});
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const std::chrono::milliseconds bound{4000};
+  // Each holder silent in turn, over several objects and stripes: whichever is asked first, the
+  // silent one is, at least once.
+  size_t number = 0;
+  for (const size_t silent : {1u, 2u}) {
+    for (size_t stripe = 0; stripe < 3; ++stripe) {
+      const auto data = bytes("an object two others hold, number " + std::to_string(number++));
+      const auto id = store::object_id(data);
+      ASSERT_TRUE(stores.api(1).objects().put_here(id, data));
+      ASSERT_TRUE(stores.api(2).objects().put_here(id, data));
+      nodes.network().block(silent, 0);
+      ReadOptions options;
+      options.stripe = stripe;
+      const auto began = world.now_ms();
+      const auto read = call<ReadResult>(world, [&](auto executor, auto done) { stores.api(0).objects().read(id, options, bound, executor, done); });
+      const auto took = world.now_ms() - began;
+      nodes.network().heal();
+      ASSERT_TRUE(read) << "the read never answered";
+      EXPECT_LT(took, static_cast<uint64_t>(bound.count()) + 1000u) << "the read outlasted its caller's deadline";
+      ASSERT_TRUE(read->object) << "node " << silent << " is silent and the other holder was not asked in time (stripe " << stripe << ")";
+      EXPECT_EQ(read->object->bytes, data);
+    }
+  }
+}
+
 // Deadline item 2 (the coordinator, 2026-12-14): Control::ensure_local asked each peer in turn,
 // each call given the full per-peer bound, so a one-way cut held the caller and a store worker
 // that bound once per peer. The form with a deadline asks every present peer at once and ends
