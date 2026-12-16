@@ -810,6 +810,8 @@ std::optional<std::string> Node::Currency::behind(const contract::InventoryHoriz
   return heads::registers_behind(_node._register_spaces, _node._spaces.get(), inventory.generation());
 }
 
+bool Node::Currency::owned() const { return _node.registered_provider() != nullptr; }
+
 bool Node::reachability_present_locked() const { return _reachability && (_reachability->has_owner() || _register_reachability->open_spaces() > 0); }
 
 void Node::ensure_collector_locked() {

@@ -290,6 +290,9 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   std::optional<ObjectId> next_object(Cursor& cursor, bool& pass_complete) const;
   /// Untouched for longer than `age` by the wall clock (LocalStore::older_than).
   bool older_than(const ObjectId& id, std::chrono::milliseconds age) const;
+  /// How long the most recently touched copy on an online backend has been untouched
+  /// (LocalStore::untouched_for); nothing when none holds it or one cannot be read.
+  std::optional<std::chrono::milliseconds> untouched_for(const ObjectId& id) const;
 
   /// One bounded slice of moving objects onto their preferred backend. A copy
   /// elsewhere goes only once the preferred backend holds a valid one. Reads

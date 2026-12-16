@@ -115,6 +115,7 @@ add_executable(dagda_tests
   store_sealing_test.cpp
   store_state_layout_test.cpp
   store_storage_pool_test.cpp
+  store_unreferenced_test.cpp
   store_write_behind_test.cpp
 )
 target_link_libraries(dagda_tests PRIVATE dagda dagda_test_fixtures GTest::gtest_main dagda_warnings)

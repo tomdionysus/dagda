@@ -46,6 +46,7 @@
 #include "dagda/store/remove.h"
 #include "dagda/store/replica_selector.h"
 #include "dagda/store/storage_pool.h"
+#include "dagda/store/unreferenced.h"
 #include "dannan/context.h"
 #include "dannan/contract/scope.h"
 #include "dannan/contract/thread_safety.h"
@@ -813,6 +814,15 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The instant delete, on the store's workers, its evidence posted to `executor`.
   void remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, RemoveDone done);
+
+  /// A listing's completion, with its evidence.
+  using UnreferencedDone = std::function<void(UnreferencedEvidence)>;
+  /// What unreferenced() waits on.
+  static constexpr dannan::sched::Waits unreferenced_waits = unreferenced_here_waits | dannan::sched::Waits::locks;
+  /// One page of the DATA objects this node holds that nothing names and no claim holds
+  /// (unreferenced.h), on the store's workers, its evidence posted to `executor`, never inline. The
+  /// walk ends unfinished at `deadline`, and when the store stops.
+  void unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, UnreferencedDone done);
   /// Offers CONTROL objects this node holds to every other node present: each
   /// is asked what it lacks and sent only that, at speculative priority.
   ControlOffer offer_control(const std::vector<ObjectId>& ids);
