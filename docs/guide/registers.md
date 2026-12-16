@@ -38,11 +38,14 @@ registered one; with an owner, the collector keeps what either names. What a reg
 stays, with the nodes of the space's tree; while a space holds more than one head, what each
 names stays and no claim its authors wrote is released. While any register space is open on a node, no claim made
 there under a node's own id is released either, nor one under an author that another open space lists as well: a claim
-does not say which space made it (stores 0.5.0 wrote have such claims). With no owner registered, the DATA
-sweep frees only an object claimed on this node whose claims are all released, never one this
-node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
-has superseded go once the grace has run, so a read of an old head (`get_at`) may find its
-nodes gone. A node starts with no register spaces after a restart: until its hosts open them
+does not say which space made it (stores 0.5.0 wrote have such claims). With no owner registered, the sweeps
+free only an object claimed on this node whose claims are all released, DATA or CONTROL, never
+one this node never claimed: a tree space that is no register space may still need it. With an
+owner or without, the tree nodes of a head the space has superseded go once the grace has run,
+so a read of an old head (`get_at`) may find its nodes gone. The head itself stays readable in
+the space's history, its root with it, and the node rebuilds the heads it holds without those
+nodes when it starts again. A head that a version before 0.9.0 stored as a difference from its
+parent is the exception: rebuilding it reads its parents' nodes, which may have gone. A node starts with no register spaces after a restart: until its hosts open them
 again, it frees nothing on their account.
 
 A host must not use the same identity both as an `ExternalIdentity` author and as the origin of
