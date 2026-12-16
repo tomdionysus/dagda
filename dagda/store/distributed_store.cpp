@@ -1675,7 +1675,7 @@ void DistributedStore::wait_complete(Ticket ticket, std::chrono::milliseconds de
 
 void DistributedStore::wait_until(Ticket ticket, bool complete, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, WriteDone done) {
   auto record = arm_wait(ticket, complete, deadline, std::move(executor), std::move(done));
-  if (record) submit([this, record = std::move(record), deadline] { run_barriers({record}, deadline); });
+  if (record) submit([this, record = std::move(record), until = _time.now() + deadline] { run_barriers({record}, until); });
 }
 
 void DistributedStore::wait(std::vector<Ticket> tickets, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ManyDone done) {
