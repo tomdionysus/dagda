@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <future>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -50,6 +52,15 @@ std::optional<T> call(World& world, Call&& start) {
   start(world.io.get_executor(), [result](T value) { *result = std::move(value); });
   if (!test::run_paced(world, [&] { return result->has_value(); })) return std::nullopt;
   return *result;
+}
+
+// One call that blocks its caller, made on a thread of its own while this one paces the world.
+template <class Call>
+auto off_thread(World& world, Call start) {
+  auto answer = std::async(std::launch::async, std::move(start));
+  while (!test::run_paced(world, [&] { return answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }))
+    ADD_FAILURE() << "the call has not answered in a minute";
+  return answer.get();
 }
 
 bool everyone_knows_everyone(SimNodes& nodes) {
@@ -1544,6 +1555,7 @@ TEST(SimStore, ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereIt
   // A one-way cut leaves the peers listed as present: nothing marks them dead during the case.
   nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
   test::SimStoreOptions options;
+  options.keeps_backend = true;
   options.configure = [](size_t, NodeOptions& node) {
     node.store.control_call = std::chrono::seconds(10);
     node.store.presence_call = std::chrono::seconds(10);
@@ -1602,7 +1614,9 @@ TEST(SimStore, AReadUnderAOneWayCutIsServedByTheHolderThatAnswers) {
   SimNodes nodes(world, 3, faults, 0, 0, false);
   // A one-way cut leaves the peer listed as present: nothing marks it dead during the case.
   nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
-  test::SimStore stores(nodes, {});
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
   nodes.start_all();
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
   const std::chrono::milliseconds bound{4000};
@@ -1616,10 +1630,10 @@ TEST(SimStore, AReadUnderAOneWayCutIsServedByTheHolderThatAnswers) {
       ASSERT_TRUE(stores.api(1).objects().put_here(id, data));
       ASSERT_TRUE(stores.api(2).objects().put_here(id, data));
       nodes.network().block(silent, 0);
-      ReadOptions options;
-      options.stripe = stripe;
+      ReadOptions reading;
+      reading.stripe = stripe;
       const auto began = world.now_ms();
-      const auto read = call<ReadResult>(world, [&](auto executor, auto done) { stores.api(0).objects().read(id, options, bound, executor, done); });
+      const auto read = call<ReadResult>(world, [&](auto executor, auto done) { stores.api(0).objects().read(id, reading, bound, executor, done); });
       const auto took = world.now_ms() - began;
       nodes.network().heal();
       ASSERT_TRUE(read) << "the read never answered";
@@ -1637,7 +1651,9 @@ TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn
   faults.max_delay_ms = 10;
   SimNodes nodes(world, 3, faults, 0, 0, false);
   nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
-  test::SimStore stores(nodes, {});
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
   nodes.start_all();
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
   const auto data = bytes("an object two others hold, made local under a one-way cut");
@@ -1678,6 +1694,180 @@ TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn
   EXPECT_TRUE(one->held) << one->why;
   EXPECT_TRUE(one->given_up.empty());
   EXPECT_TRUE(stores.api(0).objects().has(id));
+}
+
+// Deadline item 5 (the coordinator, 2026-12-14): the calls over every node asked one after another,
+// each with the whole bound of a call, so a one-way cut held the caller that long once per peer.
+// The forms with a deadline ask all at once and name each node by what it did.
+TEST(SimStore, APutOnOrEraseFromEveryNodeUnderAOneWayCutEndsByItsDeadlineNamingEachNode) {
+  World world(43);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A one-way cut leaves the peer listed as present: nothing marks it dead during the case.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.store.delete_call = std::chrono::seconds(10);
+    // A claim reaches every holder.
+    node.store.write_copies = 3;
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  using Ids = std::vector<dannan::identity::NodeId>;
+  const auto sorted = [](Ids ids) {
+    std::sort(ids.begin(), ids.end());
+    return ids;
+  };
+  const std::chrono::milliseconds bound{2000};
+  const auto limit = static_cast<uint64_t>(bound.count()) + 1000u;
+  auto& store = stores.node(0).store();
+  const auto put = [&](const store::Bytes& data) {
+    return off_thread(world, [&store, &data, bound] { return store.replicate_all(store::object_id(data), data, bound); });
+  };
+  const auto erase = [&](const store::ObjectId& id) { return off_thread(world, [&store, id, bound] { return store.erase_all(id, bound); }); };
+  const auto everyone = sorted({nodes.id(0), nodes.id(1), nodes.id(2)});
+
+  // All heard: every node takes it. Asked again until each is known to host.
+  const auto data = bytes("an object put on every node and erased from every node");
+  const auto id = store::object_id(data);
+  store::SpreadEvidence spread;
+  for (size_t tries = 0; tries < 20 && spread.done != everyone; ++tries) spread = put(data);
+  ASSERT_EQ(spread.done, everyone);
+  EXPECT_TRUE(spread.complete());
+
+  // Node 1 hears and is not heard.
+  nodes.network().block(1, 0);
+  const auto second = bytes("a second object, put under a one-way cut");
+  auto began = world.now_ms();
+  spread = put(second);
+  EXPECT_LT(world.now_ms() - began, limit) << "the put on every node outlasted its deadline";
+  EXPECT_EQ(spread.done, sorted({nodes.id(0), nodes.id(2)})) << "a silent node cost one that answers";
+  EXPECT_EQ(spread.given_up, Ids{nodes.id(1)});
+  EXPECT_TRUE(spread.refused.empty());
+  EXPECT_TRUE(stores.api(0).objects().has(store::object_id(second)));
+  EXPECT_TRUE(stores.api(2).objects().has(store::object_id(second)));
+
+  began = world.now_ms();
+  spread = erase(store::object_id(second));
+  EXPECT_LT(world.now_ms() - began, limit) << "the erase outlasted its deadline";
+  EXPECT_EQ(spread.done, sorted({nodes.id(0), nodes.id(2)}));
+  EXPECT_EQ(spread.given_up, Ids{nodes.id(1)});
+  EXPECT_FALSE(stores.api(2).objects().has(store::object_id(second)));
+
+  // Neither peer is heard: one deadline for both.
+  nodes.network().block(2, 0);
+  const auto third = bytes("a third object, put while neither peer is heard");
+  began = world.now_ms();
+  spread = put(third);
+  EXPECT_LT(world.now_ms() - began, limit) << "two silent nodes cost more than one deadline";
+  EXPECT_EQ(spread.done, Ids{nodes.id(0)});
+  EXPECT_EQ(spread.given_up, sorted({nodes.id(1), nodes.id(2)}));
+  nodes.network().heal();
+
+  // Claimed, every node refuses the erase and keeps its copy.
+  const auto claimed = call<ClaimEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).claims().retain(contract::RetentionClass::data, {id}, contract::RetentionDot{nodes.id(0), 1}, WriteScope{}, deadline, executor, done);
+  });
+  ASSERT_TRUE(claimed && claimed->finished);
+  ASSERT_TRUE(claimed->given_up.empty());
+  spread = erase(id);
+  EXPECT_TRUE(spread.done.empty());
+  EXPECT_TRUE(spread.given_up.empty());
+  EXPECT_EQ(spread.refused.size(), 3u);
+  for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(stores.api(i).objects().has(id)) << i;
+}
+
+// Deadline item 6: what one peer holds, asked with a deadline. No answer is not "it does not hold it".
+TEST(SimStore, AskingWhatASilentPeerHoldsEndsByTheDeadlineAndSaysItDidNotAnswer) {
+  World world(44);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.store.control_call = std::chrono::seconds(10);
+    node.store.presence_call = std::chrono::seconds(10);
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto data = bytes("an object one peer holds");
+  const auto id = store::object_id(data);
+  const auto absent = store::object_id(bytes("an object nobody holds"));
+  ASSERT_TRUE(stores.api(1).objects().put_here(id, data));
+  const auto roster = nodes.node(0).context().nodes().active();
+  const auto found = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); });
+  ASSERT_NE(found, roster.end());
+  const auto peer = *found;
+  const std::chrono::milliseconds bound{2000};
+  const auto limit = static_cast<uint64_t>(bound.count()) + 1000u;
+  auto& store = stores.node(0).store();
+  const auto has = [&](const store::ObjectId& one) { return off_thread(world, [&store, &peer, one, bound] { return store.has_on(peer, one, bound); }); };
+  const auto valid = [&] {
+    return off_thread(world, [&store, &peer, ids = std::vector<store::ObjectId>{id, absent}, bound] { return store.valid_on(peer, ids, bound); });
+  };
+
+  EXPECT_EQ(has(id), std::optional<bool>(true));
+  EXPECT_EQ(has(absent), std::optional<bool>(false));
+  const std::map<store::ObjectId, bool> both{{id, true}, {absent, false}};
+  EXPECT_EQ(valid(), both);
+
+  nodes.network().block(1, 0);
+  auto began = world.now_ms();
+  EXPECT_EQ(has(id), std::nullopt) << "a peer that did not answer was said not to hold the object";
+  EXPECT_LT(world.now_ms() - began, limit);
+  began = world.now_ms();
+  EXPECT_TRUE(valid().empty());
+  EXPECT_LT(world.now_ms() - began, limit);
+  nodes.network().heal();
+}
+
+// Deadline item 6: a put on a node that hosts no extents goes elsewhere, by the caller's deadline.
+TEST(SimStore, APutHereThatGoesElsewhereUnderAOneWayCutEndsByItsDeadline) {
+  World world(45);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = [](size_t i, NodeOptions& node) {
+    if (i == 0) node.pool.backends.clear();
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const std::chrono::milliseconds bound{2000};
+  const auto limit = static_cast<uint64_t>(bound.count()) + 1000u;
+  auto& objects = stores.api(0).objects();
+  const auto frame = dannan::sched::FrameType::loader;
+  const auto put = [&](const store::Bytes& data) {
+    return off_thread(world, [&objects, &data, frame, bound] { return objects.put_here(store::object_id(data), data, frame, bound); });
+  };
+  const auto first = bytes("an object put from a node that hosts none");
+  // Asked again until the peers are known to host.
+  bool landed = false;
+  for (size_t tries = 0; tries < 20 && !landed; ++tries) landed = put(first);
+  ASSERT_TRUE(landed);
+
+  nodes.network().block(1, 0);
+  nodes.network().block(2, 0);
+  auto began = world.now_ms();
+  EXPECT_FALSE(put(bytes("an object no peer is heard to take")));
+  EXPECT_LT(world.now_ms() - began, limit) << "the put outlasted its caller's deadline";
+  const auto deferred = bytes("a deferred object no peer is heard to take");
+  began = world.now_ms();
+  const auto evidence =
+      off_thread(world, [&objects, &deferred, frame, bound] { return objects.put_deferred_here(store::object_id(deferred), deferred, frame, bound); });
+  EXPECT_LT(world.now_ms() - began, limit) << "the deferred put outlasted its caller's deadline";
+  EXPECT_FALSE(evidence.met);
+  EXPECT_EQ(evidence.holders(), 0u);
+  nodes.network().heal();
 }
 
 // Deadline item 2 (the coordinator, 2026-12-14): Control::ensure_local asked each peer in turn,
