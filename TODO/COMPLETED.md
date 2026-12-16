@@ -4652,3 +4652,5 @@ the coordinator gets that list.
    then `build/answers-after-083.md`. The report names the path, the sha256s of both architectures, the counts with the 3 and the 2, and that the step by hand after a restore is tried on 0.5.0, 0.7.0, 0.8.2 and 0.8.5. At the tag
    check the notes' limits again (packing 128 MiB, extents 1 to 128 MiB, claims 1 to 1,000,000 a batch). Then the two answers owed (below), and a size each, no design, for Aonbharr's G3 (a register condition decided
    cluster-wide, or a write with an older lease epoch refused elsewhere) and G9 (a register commit that waits for a majority).
+
+- **2026-12-16, a test cluster's agreement genesis** (Manannan's ask): already on develop, found while reading the fixture: `ClusterNodeOptions::agreement_genesis` and `Cluster::found_agreement()` in dagda/test/fixtures/cluster.h.
