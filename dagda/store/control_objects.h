@@ -10,15 +10,29 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <string>
+#include <vector>
 
 #include "dagda/contract/in_flight.h"
 #include "dagda/export.h"
 #include "dagda/store/local_store.h"
 #include "dagda/store/object_id.h"
 #include "dannan/context.h"
+#include "dannan/identity/node_id.h"
 #include "dannan/sched/work.h"
 
 namespace dagda::store {
+
+/// What making a CONTROL object local came to (contract version 9): `held`, it is in this
+/// node's control store on return; `asked`, the present peers asked, sorted; `given_up`,
+/// those asked that had neither sent a copy nor answered by the deadline, sorted, empty when
+/// it is held; `why`, the last failure when it is not.
+struct DAGDA_EXPORT ControlLocal {
+  bool held = false;                               ///< In this node's control store on return.
+  std::vector<dannan::identity::NodeId> asked;     ///< Present peers asked, sorted.
+  std::vector<dannan::identity::NodeId> given_up;  ///< Asked, and silent by the deadline, sorted.
+  std::string why;                                 ///< The last failure, when not held.
+};
 
 /// Brings a CONTROL object this node lacks into its control store.
 class DAGDA_EXPORT ControlObjectSource {
@@ -56,7 +70,11 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   /// copy that checks is kept and the other calls cancelled. Waits `bound` at most, whatever the
   /// peers do, so a message handler may call it: no bounded work hides an unbounded wait
   /// (docs/principles-and-laws.md, the end-to-end invariant).
-  bool pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
+  bool pull_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe) {
+    return fetch_within(id, bound, frame, observe).held;
+  }
+  /// pull_within(), saying which peers it asked and which it gave up on (ControlLocal).
+  ControlLocal fetch_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
   /// The owner begins to stop: pull()'s call in flight ends at once, and neither form asks a peer
   /// after, so a peer that does not answer never holds the stop (law 4). A pull_within() under way
   /// ends at its bound. Idempotent; thread-safe; waits on nothing.
