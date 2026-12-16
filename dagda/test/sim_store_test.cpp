@@ -1463,6 +1463,91 @@ TEST(SimStore, AControlObjectOfferedAndClaimedAloneReachesEveryNodeWhenTheyRetur
   EXPECT_EQ(stores.api(1).control().get(id), data);
 }
 
+// The options the two cases below share: calls of two seconds, and the owed pass every second.
+void owes_quickly(size_t, NodeOptions& node) {
+  node.store.control_call = std::chrono::seconds(2);
+  node.store.metadata_call = std::chrono::seconds(2);
+  node.store.control_no_progress = std::chrono::seconds(2);
+  node.store.owed_retry = std::chrono::seconds(1);
+}
+
+// A CONTROL debt outlives its node's own copy (the coordinator's agreement, 2026-12-16): a peer
+// that does not answer has not said it lacks the object, so the debt stays, and is paid from that
+// peer's copy once it can be reached.
+TEST(SimStore, AControlDebtWhoseLocalCopyIsLostIsKeptWhileAPeerIsSilentAndPaidFromThatPeer) {
+  World world(45);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A cut leaves the peers listed as present: nothing marks them dead during the case.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto data = bytes("a node of a tree whose last copy is on a peer that is cut off");
+  const auto id = store::object_id(data);
+  ASSERT_TRUE(stores.api(0).control().put(id, data));
+  ASSERT_TRUE(stores.api(1).control().put(id, data));
+
+  // Neither peer's answers reach node 0, and nothing of node 0's reaches node 2.
+  nodes.network().block(1, 0);
+  nodes.network().block(2, 0);
+  nodes.network().block(0, 2);
+  const auto offered =
+      call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(0).control().offer({id}, std::chrono::milliseconds(2000), executor, done); });
+  ASSERT_TRUE(offered) << "the offer never answered";
+  ASSERT_GT(stores.node(0).store().control_owed_count(), 0u) << "the offer owes the peers it gave up on";
+  stores.node(0).control().remove(id);
+  ASSERT_FALSE(stores.api(0).control().has(id));
+
+  // Several passes, each ending with no answer from either peer.
+  EXPECT_FALSE(test::run_paced(
+      world, [&] { return stores.node(0).store().control_owed_count() == 0; }, std::chrono::seconds(15)))
+      << "the debt was forgotten on silence";
+
+  nodes.network().heal();
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).control().has(id) && stores.api(2).control().has(id); }))
+      << "node 1's copy never reached the others";
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(0).store().control_owed_count() == 0; })) << "the debt was never paid";
+}
+
+// The other half: a node that is away has not answered either, and a debt is given up once every
+// node known has said it does not hold the object.
+TEST(SimStore, AControlDebtIsForgottenOnceEveryNodeKnownHasSaidItDoesNotHoldTheObject) {
+  World world(46);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  nodes.stop(2);
+  ASSERT_TRUE(test::run_paced(world, [&] { return nodes.node(0).context().nodes().active().size() == 2; })) << "node 0 never saw node 2 go";
+
+  const auto data = bytes("a node of a tree that no node holds any more");
+  const auto id = store::object_id(data);
+  ASSERT_TRUE(stores.api(0).control().put(id, data));
+  const auto offered =
+      call<store::ControlOffer>(world, [&](auto executor, auto done) { stores.api(0).control().offer({id}, std::chrono::milliseconds(2000), executor, done); });
+  ASSERT_TRUE(offered) << "the offer never answered";
+  ASSERT_GT(stores.node(0).store().control_owed_count(), 0u) << "the offer owes the node that is away";
+  stores.node(0).control().remove(id);
+  stores.node(1).control().remove(id);
+
+  EXPECT_FALSE(test::run_paced(
+      world, [&] { return stores.node(0).store().control_owed_count() == 0; }, std::chrono::seconds(10)))
+      << "the debt was forgotten with a node away that may hold the object";
+
+  nodes.start(2);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(0).store().control_owed_count() == 0; }))
+      << "every node said it does not hold the object, and the debt stayed";
+}
+
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,
 // a presence probe and then the graph, so under a one-way cut a caller was held the two call
 // bounds per peer, one peer after another (about 340 s each at the defaults). With the caller's

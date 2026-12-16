@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -287,6 +288,31 @@ TEST(StoreControlFetch, ABoundedPullFailsAtItsBoundWhenNoPeerAnswers) {
   EXPECT_FALSE(asker.control().valid(id));
   const auto line = unavailable_line(asker);
   EXPECT_NE(line.find("peers_asked=2 bound_ms=500"), std::string::npos) << line;
+}
+
+// The stop ends a bounded pull at once too (law 4): a silent peer never holds the owner's stop for
+// the pull's bound.
+TEST(StoreControlFetch, AStopEndsABoundedPullWhosePeerNeverAnswers) {
+  const auto id = object_id(pattern(4096, 15));
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& silent = cluster.add("silent");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::test::GateOpener opener(gate);
+  never_answers(silent, gate);
+
+  ControlObjectFetch fetch(asker.context(), asker.control());
+  auto pulled = std::async(std::launch::async, [&] { return fetch.fetch_within(id, 20s, FrameType::control, {}); });
+  EXPECT_TRUE(wait_until([&] { return gate.entered() >= 1; }, 10s)) << "the silent peer was never asked";
+  const auto stopped = std::chrono::steady_clock::now();
+  fetch.begin_stop();
+  const auto local = pulled.get();
+  EXPECT_LT(std::chrono::steady_clock::now() - stopped, 5s) << "the pull held the stop";
+  EXPECT_FALSE(local.held);
+  EXPECT_EQ(local.why, "the store is stopping");
+  EXPECT_EQ(local.given_up, std::vector<dannan::identity::NodeId>{silent.id()});
 }
 
 }  // namespace
