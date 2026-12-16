@@ -55,9 +55,10 @@ struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   std::chrono::milliseconds garbage_grace{std::chrono::hours(24 * 30)};
   // A test's seam: told as a CONTROL object is about to go, past every check.
   std::function<void(const store::ObjectId&)> before_control_removal;
-  // Told the CONTROL objects a step removed, once, at its end and outside the epoch: what was
-  // owed of them is void.
-  std::function<void(const std::vector<store::ObjectId>&)> control_removed;
+  // Told each CONTROL object as it is removed, still held in its epoch and under the mark that
+  // found it unclaimed, so nothing can claim it in between: what was owed of it is void. It
+  // must not throw, and takes no lock held on a call to the collector or the claims.
+  std::function<void(const store::ObjectId&)> control_removed;
   // When set, the DATA sweep removes only an object it answers true for, past
   // every other check: with no owner's provider, the node removes only what was
   // claimed here and fully released, never an object it never claimed.

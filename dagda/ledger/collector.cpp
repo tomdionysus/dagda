@@ -308,7 +308,7 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
   const auto since_epoch = std::chrono::duration_cast<std::chrono::milliseconds>(_services.time.now() - epoch->since);
   const auto staged_since_epoch = since_epoch + std::chrono::milliseconds(1);
 
-  std::vector<store::ObjectId> removed;
+  size_t removed = 0;
   bool exhausted = false;
   for (size_t operations = 0; operations < budget && !exhausted; ++operations) {
     const auto id = _control.next_object(_control_cursor, exhausted);
@@ -350,14 +350,14 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
       if (_control.remove_if_older_than(*id, grace)) {
         _unreferenced_epoch.erase(seen);
         if (sightings) sightings->forget(*id);
-        removed.push_back(*id);
+        ++removed;
+        if (_options.control_removed) _options.control_removed(*id);
       }
     });
   }
   if (exhausted && sightings) sightings->pass_complete();
-  if (!removed.empty() && _options.control_removed) _options.control_removed(removed);
-  if (exhausted && !removed.empty()) (void)_control.compact_packs();
-  return removed.size();
+  if (exhausted && removed) (void)_control.compact_packs();
+  return removed;
 }
 
 }  // namespace dagda::ledger

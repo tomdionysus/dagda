@@ -825,12 +825,12 @@ void Node::ensure_collector_locked() {
       return !state.removed.empty() && state.adds.empty();
     };
   if (_owed)
-    options.control_removed = [this](const std::vector<store::ObjectId>& ids) {
+    options.control_removed = [this](const store::ObjectId& removed) {
       try {
-        (void)_owed->forget_control(ids, [this](const store::ObjectId& id) { return !_control->has(id); });
+        (void)_owed->forget_control({removed}, [this](const store::ObjectId& id) { return !_control->has(id); });
       } catch (const std::exception& error) {
-        // They stay owed until every node known says it does not hold them.
-        _context.logger("dagda.gc").warn("owed copies: cannot forget what is owed of " + std::to_string(ids.size()) + " collected objects: " + error.what());
+        // It stays owed until every node known says it does not hold it.
+        _context.logger("dagda.gc").warn("owed copies: cannot forget what is owed of a collected object: " + std::string(error.what()));
       }
     };
   _collector = std::make_unique<ledger::Collector>(
