@@ -1447,7 +1447,7 @@ std::filesystem::file_time_type LocalStore::last_write(const ObjectId& id) const
   return error ? std::filesystem::file_time_type::min() : time;
 }
 
-void LocalStore::touch(const ObjectId& id) {
+bool LocalStore::touch(const ObjectId& id) {
   ObjectLock object_guard(_object_locks.mutex(id));
   Lock lock(_mutex);
   if (_packed.contains(id)) {
@@ -1462,11 +1462,12 @@ void LocalStore::touch(const ObjectId& id) {
       const auto generation = _durability_domain->complete_mutation(record.file, _packs);
       _last_mutation_generation = std::max(_last_mutation_generation, generation);
     }
-    return;
+    return true;
   }
   lock.unlock();
   std::error_code error;
   std::filesystem::last_write_time(path(id), wall_file_time(), error);
+  return !error;
 }
 
 bool LocalStore::older_than(const ObjectId& id, std::chrono::milliseconds age) const {
