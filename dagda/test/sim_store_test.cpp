@@ -1531,6 +1531,67 @@ TEST(SimStore, AControlClaimUnderAOneWayCutEndsItsWorkByItsDeadlineNamingThePeer
   EXPECT_GT(stores.node(0).store().control_owed_count(), 0u) << "what it gave up on is owed";
 }
 
+// Deadline item 3 (the coordinator, 2026-12-14): the DATA claim took the caller's deadline and did
+// not use it. Holders were asked what they hold one round after another, each round given the whole
+// presence bound, so a one-way cut held a store worker long past the deadline, and a holder that
+// would have answered was not claimed on. The deadline bounds the work, a silent holder leaves time
+// for the others, and it is named (contract version 9).
+TEST(SimStore, ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereItCan) {
+  World world(37);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // A one-way cut leaves the peers listed as present: nothing marks them dead during the case.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.store.control_call = std::chrono::seconds(10);
+    node.store.presence_call = std::chrono::seconds(10);
+    // Every holder is claimed on, so every one is asked, whatever order they rank in.
+    node.store.write_copies = 3;
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto data = bytes("an object three nodes hold, claimed under a one-way cut");
+  const auto id = store::object_id(data);
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.api(i).objects().put_here(id, data));
+  const std::chrono::milliseconds bound{2000};
+  const auto claim = [&](uint64_t sequence) {
+    const contract::RetentionDot dot{nodes.id(0), sequence};
+    return call<ClaimEvidence>(world, [&](auto executor, auto done) {
+      stores.api(0).claims().retain(contract::RetentionClass::data, {id}, dot, WriteScope{}, bound, executor, done);
+    });
+  };
+
+  // Node 1 hears and is not heard; node 2 is well.
+  nodes.network().block(1, 0);
+  auto began = world.now_ms();
+  const auto one_silent = claim(1);
+  auto took = world.now_ms() - began;
+  ASSERT_TRUE(one_silent) << "the claim never answered";
+  EXPECT_LT(took, static_cast<uint64_t>(bound.count()) + 1000u) << "the claim outlasted its caller's deadline";
+  EXPECT_TRUE(one_silent->finished) << one_silent->why;
+  EXPECT_TRUE(one_silent->unheld.empty());
+  EXPECT_EQ(one_silent->given_up, std::vector<dannan::identity::NodeId>{nodes.id(1)}) << "the claim must name the holder that did not answer";
+  EXPECT_TRUE(stores.api(0).claims().retained(contract::RetentionClass::data, id));
+  EXPECT_TRUE(stores.api(2).claims().retained(contract::RetentionClass::data, id)) << "a silent holder cost the claim on one that answers";
+
+  // Neither peer is heard: the claim here still stands, and both are named.
+  nodes.network().block(2, 0);
+  began = world.now_ms();
+  const auto both_silent = claim(2);
+  took = world.now_ms() - began;
+  nodes.network().heal();
+  ASSERT_TRUE(both_silent) << "the claim never answered";
+  EXPECT_LT(took, static_cast<uint64_t>(bound.count()) + 1000u) << "the claim outlasted its caller's deadline";
+  EXPECT_TRUE(both_silent->finished) << both_silent->why;
+  EXPECT_TRUE(both_silent->unheld.empty()) << "this node holds it";
+  std::vector<dannan::identity::NodeId> peers{nodes.id(1), nodes.id(2)};
+  std::sort(peers.begin(), peers.end());
+  EXPECT_EQ(both_silent->given_up, peers);
+}
+
 // Deadline item 2 (the coordinator, 2026-12-14): Control::ensure_local asked each peer in turn,
 // each call given the full per-peer bound, so a one-way cut held the caller and a store worker
 // that bound once per peer. The form with a deadline asks every present peer at once and ends
