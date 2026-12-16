@@ -40,11 +40,15 @@ store::Bytes large(uint32_t n) {
 TEST(ThreeInARow, ACommitCrossesTheRelayInsideItsDeadlineWhileLargeCopiesDo) {
   // A bulk case: a liveness bound that a loaded machine keeps.
   Cluster cluster(30s);
+  // Each node's own maintenance takes what a peer committed, as in a running node.
   ClusterNodeOptions middle;
+  middle.maintenance.automatic = true;
+  middle.maintenance.interval = 25ms;
   middle.hosts_extents = false;
   middle.configure = [](dannan::NodeConfig& config) { config.relay = true; };
   auto& hub = cluster.add("middle", middle);
   ClusterNodeOptions end;
+  end.maintenance = middle.maintenance;
   end.limit = 2ULL * 1024 * 1024 * 1024;
   end.store.replication = 2;
   end.store.write_copies = 2;

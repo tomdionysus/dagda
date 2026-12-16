@@ -190,6 +190,7 @@ TEST(SimStore, AMajorityRegisterCommitOutlivesItsNodeAndOneCutOffSaysItStandsHer
 
 // Three nodes in a row, the ends never connected: what one end commits reaches the other by the
 // middle node's maintenance alone. Each end reads only its own current view, which asks no peer.
+// Node 0 is the middle: the others bootstrap from it.
 TEST(SimStore, ACommitAtOneEndOfThreeNodesInARowReachesTheOther) {
   World world(41);
   NetworkFaults faults;
@@ -198,18 +199,18 @@ TEST(SimStore, ACommitAtOneEndOfThreeNodesInARowReachesTheOther) {
   test::SimStoreOptions options;
   options.maintenance = true;
   test::SimStore stores(nodes, options);
-  nodes.network().block(0, 2);
-  nodes.network().block(2, 0);
+  nodes.network().block(1, 2);
+  nodes.network().block(2, 1);
   nodes.start_all();
   const auto knows = [&](size_t i, size_t j) {
     const auto roster = nodes.node(i).context().nodes().active();
     return std::any_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(j); });
   };
-  ASSERT_TRUE(test::run_paced(world, [&] { return knows(0, 1) && knows(1, 0) && knows(1, 2) && knows(2, 1); }));
+  ASSERT_TRUE(test::run_paced(world, [&] { return knows(0, 1) && knows(1, 0) && knows(0, 2) && knows(2, 0); }));
   heads::SpaceId space;
   for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i, "test/in-a-row");
 
-  for (const auto& [from, to] : {std::pair<size_t, size_t>{0, 2}, std::pair<size_t, size_t>{2, 0}}) {
+  for (const auto& [from, to] : {std::pair<size_t, size_t>{1, 2}, std::pair<size_t, size_t>{2, 1}}) {
     const auto key = "from " + std::to_string(from);
     const auto put = call<RegisterEvidence>(world, [&, from = from](auto executor, auto done) {
       stores.api(from).registers().commit(space, {heads::RegisterOp::put(key, bytes("v"))}, deadline, executor, done);
