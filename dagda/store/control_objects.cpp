@@ -78,7 +78,7 @@ struct Gathered {
   std::optional<Bytes> object;
   std::chrono::steady_clock::duration elapsed{};
   size_t ended = 0;
-  std::vector<bool> answered;  ///< By call: it ended, with a copy or a failure.
+  std::vector<bool> answered;  ///< By call: a reply came. One ended by its own deadline had none.
   std::string last_failure = "no answer within the bound";
 };
 
@@ -131,7 +131,7 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
                                              {
                                                std::lock_guard lock(gathered->mutex);
                                                ++gathered->ended;
-                                               if (index < gathered->answered.size()) gathered->answered[index] = true;
+                                               if (index < gathered->answered.size()) gathered->answered[index] = outcome.reply.has_value();
                                                if (object && !gathered->object) {
                                                  gathered->object = std::move(object);
                                                  gathered->elapsed = clock->now() - sampled_from;
