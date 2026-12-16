@@ -112,7 +112,7 @@ void Collector::trace_gate(std::string_view gate, const contract::GateVerdict& v
 
 InventoryStep Collector::inventory_step(const std::function<void()>& pause, bool may_rebuild) {
   InventoryStep out;
-  const auto started = dannan::contract::Clock::now();
+  const auto started = _services.time.now();
   // The horizon this pass reads: the ledger's, as published.
   out.inventory = _ledger.inventory();
   const auto generation = _provider.generation();
@@ -132,8 +132,8 @@ InventoryStep Collector::inventory_step(const std::function<void()>& pause, bool
         "DIAG maintenance-inventory generation=" + std::to_string(out.inventory->generation()) + " entries=" + std::to_string(_builder.last_entries()) +
         " extents=" + std::to_string(_builder.last_extents()) + " live=" + std::to_string(out.inventory->size(RetentionClass::data)) +
         " garbage=" + std::to_string(out.inventory->garbage().size()) + " stale_garbage=" + std::to_string(out.inventory->stale_garbage().size()) +
-        " elapsed_ms=" + std::to_string(store::stage_elapsed_us(started) / 1000));
-  _services.observations.record("maintenance.inventory.build_us", store::stage_elapsed_us(started));
+        " elapsed_ms=" + std::to_string(store::stage_elapsed_us(_services.time, started) / 1000));
+  _services.observations.record("maintenance.inventory.build_us", store::stage_elapsed_us(_services.time, started));
   trace("inventory",
         "generation=" + std::to_string(out.inventory->generation()) + " live=" + std::to_string(out.inventory->size(RetentionClass::data)) +
             " control_live=" + std::to_string(out.inventory->size(RetentionClass::control)) + " garbage=" + std::to_string(out.inventory->garbage().size()) +
@@ -245,7 +245,7 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
   std::sort(protected_ids.begin(), protected_ids.end());
   protected_ids.erase(std::unique(protected_ids.begin(), protected_ids.end()), protected_ids.end());
 
-  const auto started = dannan::contract::Clock::now();
+  const auto started = _services.time.now();
   out.swept = _data.gc_step(
       live.lookup(RetentionClass::data), protected_ids, out.orphan_grace, _options.data_budget, due.should_yield,
       [this](const ObjectId& id) {
@@ -257,11 +257,11 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
   if (out.swept.bytes) trace("gc", "reclaimed_bytes=" + std::to_string(out.swept.bytes));
   _services.observations.add("maintenance.gc.examined", out.swept.objects);
   _services.observations.add("maintenance.gc.reclaimed_bytes", out.swept.bytes);
-  const auto step_us = store::stage_elapsed_us(started);
+  const auto step_us = store::stage_elapsed_us(_services.time, started);
   _services.observations.record("maintenance.gc.step_us", step_us);
   // Objects examined, reclaimed or not.
   if (out.swept.objects) _services.observations.record("maintenance.gc.per_object_ns", step_us * 1000 / out.swept.objects);
-  store::log_slow_stage(_services.logger, "garbage-collect", started,
+  store::log_slow_stage(_services.logger, _services.time, "garbage-collect", started,
                         "reclaimed_bytes=" + std::to_string(out.swept.bytes) + " objects=" + std::to_string(out.swept.objects));
   // Macha's lines (maintenance.cpp:1062-1078 at 98b816d).
   if (out.swept.deferred || out.swept.objects || out.swept.yielded)

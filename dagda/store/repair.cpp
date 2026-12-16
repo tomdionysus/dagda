@@ -197,16 +197,16 @@ RepairLists Repair::lists() const {
 }
 
 RepairResult Repair::transfer(Turn& turn, const RepairLists& lists) {
-  const auto started = dannan::contract::Clock::now();
+  const auto started = _time.now();
   auto out = _store.repair_step(lists, credit(), RepairWindow{burst()}, [&] { return _share.should_yield(_time.now(), higher_class_active(turn)); });
   // Split by whether a higher class was present as the step ended: repair idle
   // against repair on its share.
   const std::string load = higher_class_active(turn) ? "loaded" : "idle";
   auto& observations = _context.observations();
-  observations.record("maintenance.repair.step_us." + load, stage_elapsed_us(started));
+  observations.record("maintenance.repair.step_us." + load, stage_elapsed_us(_time, started));
   observe(out, load);
   observations.add("maintenance.repair.retained_repairs", _walks_restored);
-  log_slow_stage(_logger, "network-repair", started,
+  log_slow_stage(_logger, _time, "network-repair", started,
                  "bytes=" + std::to_string(out.bytes_transferred) + " retained_repairs=" + std::to_string(_walks_restored) +
                      " push_examined=" + std::to_string(out.push_examined) + " pull_examined=" + std::to_string(out.pull_examined) +
                      " remote_ops=" + std::to_string(out.remote_operations) + " in_flight=" + std::to_string(out.in_flight) +

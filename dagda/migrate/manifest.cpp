@@ -687,7 +687,8 @@ class Pass {
   uint64_t _since_checkpoint_bytes = 0;
   uint64_t _total_bytes = 0;
   uint64_t _temporaries = 0;
-  std::chrono::steady_clock::time_point _started = std::chrono::steady_clock::now();
+  // When the pass began, on ManifestOptions::time.
+  const std::optional<dannan::contract::TimePoint> _started = _options.time ? std::optional(_options.time->now()) : std::nullopt;
   uint64_t _bytes_this_run = 0;
   // Records read ahead of the manifest's writing: a window of 16, and 64 MiB.
   PipelineLimits _limits;
@@ -829,13 +830,15 @@ void Pass::note_record(uint64_t bytes) {
   _summary.bytes_read += bytes;
   if (!_options.say || !_options.progress_every || _records % _options.progress_every != 0) return;
   constexpr double mib = 1024.0 * 1024.0;
-  const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - _started).count();
-  const auto rate = seconds > 0 ? static_cast<double>(_bytes_this_run) / seconds : 0.0;
-  const auto left = _total_bytes > _summary.bytes_read ? static_cast<double>(_total_bytes - _summary.bytes_read) : 0.0;
   std::ostringstream out;
   out << "progress: " << _records << " records, " << static_cast<uint64_t>(static_cast<double>(_summary.bytes_read) / mib) << " of "
-      << static_cast<uint64_t>(static_cast<double>(_total_bytes) / mib) << " MiB, " << static_cast<uint64_t>(rate / mib) << " MiB/s, about "
-      << static_cast<uint64_t>(rate > 0 ? left / rate / 60 : 0) << " min left";
+      << static_cast<uint64_t>(static_cast<double>(_total_bytes) / mib) << " MiB";
+  if (_started) {
+    const auto seconds = std::chrono::duration<double>(_options.time->now() - *_started).count();
+    const auto rate = seconds > 0 ? static_cast<double>(_bytes_this_run) / seconds : 0.0;
+    const auto left = _total_bytes > _summary.bytes_read ? static_cast<double>(_total_bytes - _summary.bytes_read) : 0.0;
+    out << ", " << static_cast<uint64_t>(rate / mib) << " MiB/s, about " << static_cast<uint64_t>(rate > 0 ? left / rate / 60 : 0) << " min left";
+  }
   say(out.str());
 }
 

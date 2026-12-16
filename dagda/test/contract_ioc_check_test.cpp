@@ -65,24 +65,6 @@ std::vector<Pattern> patterns() {
 // lists only shrink: add nothing.
 std::map<std::string, std::set<std::string>> known() {
   return {
-      {"clock",
-       {
-           // How long a maintenance stage took, for a histogram or a log line.
-           "dagda/ledger/collector.cpp",
-           "dagda/node.cpp",
-           "dagda/store/durability_domain.cpp",
-           "dagda/store/repair.cpp",
-           "dagda/store/slow_stage.h",
-           "dagda/store/storage_pool.cpp",
-           // The same, and a file's time against the wall clock's.
-           "dagda/store/local_store.cpp",
-           // The backstop of a wait on a condition variable, which waits in real time.
-           "dagda/store/control_objects.cpp",
-           // The migration's elapsed time, in its report.
-           "dagda/migrate/manifest.cpp",
-           "dagda/migrate/migrate.cpp",
-           "dagda/migrate/migrate.h",
-       }},
       // The library's own threads, until an executor is handed in for them.
       {"thread",
        {

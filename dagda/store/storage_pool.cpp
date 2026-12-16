@@ -315,8 +315,8 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
   }
   if (!configured) return false;
 
-  // Measured for the log only, on the real clock.
-  const auto activate_started = dannan::contract::Clock::now();
+  // Measured for the log only.
+  const auto activate_started = _services.time.now();
   if (!was_online) _services.logger.debug("storage backend probe begin path=" + options.path.string());
   try {
     std::error_code ec;
@@ -466,7 +466,7 @@ bool StoragePool::activate(const std::shared_ptr<Backend>& backend) {
     }
     if (!installed) return false;
     if (!was_online) {
-      const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(dannan::contract::Clock::now() - activate_started);
+      const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(_services.time.now() - activate_started);
       _services.logger.info("storage backend online " + options.path.string() + " elapsed_ms=" + std::to_string(elapsed.count()) +
                             " accounting=" + std::string(store->scan_complete() ? "ready" : "reconciling"));
       _services.observations.event(
@@ -713,8 +713,8 @@ void StoragePool::observe_get(size_t bytes, uint64_t elapsed_ms) const {
   }
 
   if (!_services.logger.enabled(dannan::status::LogLevel::all)) return;
-  // A log line's window: the real clock.
-  const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(dannan::contract::Clock::now().time_since_epoch()).count();
+  // A log line's window.
+  const auto now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(_services.time.now().time_since_epoch()).count();
   auto previous = _diag_get_report_ns.load(std::memory_order_relaxed);
   constexpr int64_t report_ns = 5'000'000'000LL;
   if (!previous) {
@@ -824,7 +824,7 @@ std::optional<uint64_t> StoragePool::get_into(const ObjectId& id, const LocalSto
     }
     try {
       if (!store->has(id)) continue;
-      const auto started = dannan::contract::Clock::now();
+      const auto started = _services.time.now();
       std::optional<uint64_t> size;
       {
         DiskServiceTimer timer(&_service_monitor, 0, _services.time);
@@ -840,7 +840,7 @@ std::optional<uint64_t> StoragePool::get_into(const ObjectId& id, const LocalSto
           timer.note_bytes(0);
         }
       }
-      const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(dannan::contract::Clock::now() - started);
+      const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(_services.time.now() - started);
       if (_services.logger.enabled(dannan::status::LogLevel::all))
         _services.logger.trace("DIAG backend-get path=" + path.string() + " id=" + to_string(id) + " result=" + std::to_string(size ? 1 : 0) +
                                " bytes=" + std::to_string(size.value_or(0)) + " ms=" + std::to_string(elapsed.count()));

@@ -1073,9 +1073,9 @@ void Node::local_rebalance_locked(LocalTurn& turn) {
   // Macha's stage name (maintenance.cpp:1102 at f0597a4).
   enter_stage("local-rebalance");
   out.rebalance_ran = true;
-  const auto started = dannan::contract::Clock::now();
+  const auto started = pass_time().now();
   out.rebalance = _data->rebalance_step(static_cast<uint64_t>(_local_credit), 64, local_yield(turn));
-  store::log_slow_stage(_logger, "local-rebalance", started,
+  store::log_slow_stage(_logger, pass_time(), "local-rebalance", started,
                         "bytes=" + std::to_string(out.rebalance.bytes) + " objects=" + std::to_string(out.rebalance.objects));
   if (out.rebalance.bytes) _local_credit = std::max(0.0, _local_credit - static_cast<double>(out.rebalance.bytes));
   note_local([&](LocalFigures& figures) {
@@ -1244,9 +1244,9 @@ void Node::local_scrub_locked(LocalTurn& turn) {
   enter_stage("scrub");
   auto& out = turn.stages;
   out.scrub_ran = true;
-  const auto started = dannan::contract::Clock::now();
+  const auto started = pass_time().now();
   out.scrub = _data->scrub_step(static_cast<uint64_t>(_scrub_credit), 64, local_yield(turn));
-  store::log_slow_stage(_logger, "scrub", started, "bytes=" + std::to_string(out.scrub.bytes) + " objects=" + std::to_string(out.scrub.objects));
+  store::log_slow_stage(_logger, pass_time(), "scrub", started, "bytes=" + std::to_string(out.scrub.bytes) + " objects=" + std::to_string(out.scrub.objects));
   if (out.scrub.bytes) _scrub_credit = std::max(0.0, _scrub_credit - static_cast<double>(out.scrub.bytes));
   const bool finished = !out.scrub.yielded && out.scrub.complete;
   // Macha's lines (maintenance.cpp:1176-1195 at 98b816d).

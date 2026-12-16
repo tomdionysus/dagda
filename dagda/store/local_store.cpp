@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <iterator>
 #include <limits>
@@ -75,14 +76,13 @@ void write_all(int fd, std::span<const uint8_t> bytes) {
 
 std::filesystem::file_time_type file_time_from_unix_ms(uint64_t value) {
   using namespace std::chrono;
-  const auto target = system_clock::time_point(milliseconds(value));
-  return std::filesystem::file_time_type::clock::now() + duration_cast<std::filesystem::file_time_type::duration>(target - system_clock::now());
+  const auto target = sys_time<milliseconds>(milliseconds(value));
+  return time_point_cast<std::filesystem::file_time_type::duration>(file_clock::from_sys(target));
 }
 
 int64_t unix_ms_of(std::filesystem::file_time_type time) {
   using namespace std::chrono;
-  const auto since = duration_cast<system_clock::duration>(time - std::filesystem::file_time_type::clock::now());
-  return duration_cast<milliseconds>((system_clock::now() + since).time_since_epoch()).count();
+  return duration_cast<milliseconds>(file_clock::to_sys(time).time_since_epoch()).count();
 }
 
 }  // namespace
@@ -114,6 +114,7 @@ LocalStore::LocalStore(std::filesystem::path root, LocalStoreOptions options, st
       _threads(services.threads),
       _progress(services.progress),
       _logger(std::move(services.logger)),
+      _time(services.time),
       _wall(services.wall),
       _buffers(std::move(services.buffers)),
       _files(services.store_files),
@@ -264,7 +265,7 @@ void LocalStore::flush_ledger() const {
 }
 
 void LocalStore::seed_ledger() {
-  const auto started = dannan::contract::Clock::now();
+  const auto started = _time.now();
   _ledger->seed([this] {
     Lock lock(_mutex);
     auto present = _presence.present();
@@ -281,7 +282,7 @@ void LocalStore::seed_ledger() {
     _presence = PresenceIndex{};
     _presence.warmed();
   }
-  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(dannan::contract::Clock::now() - started).count();
+  const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started).count();
   _logger.info("storage held ledger seeded path=" + _root.string() + " objects=" + std::to_string(_ledger->size()) + " elapsed_ms=" + std::to_string(elapsed));
 }
 
@@ -1950,7 +1951,7 @@ void LocalStore::warm_presence_index(std::stop_token stop) {
   // backoff is on the real clock: it paces a retry, it decides nothing.
   auto backoff = std::chrono::seconds(1);
   while (!stop.stop_requested()) {
-    const auto started = dannan::contract::Clock::now();
+    const auto started = _time.now();
     std::error_code error;
     std::vector<ObjectId> batch;
     batch.reserve(4096);
@@ -1975,7 +1976,7 @@ void LocalStore::warm_presence_index(std::stop_token stop) {
     }
     flush();
     _presence_index_entries.store(entries, std::memory_order_relaxed);
-    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(dannan::contract::Clock::now() - started).count();
+    const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started).count();
     if (!error) {
       {
         Lock lock(_mutex);
