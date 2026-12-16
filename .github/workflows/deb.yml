@@ -54,13 +54,10 @@ jobs:
             git checkout --detach "refs/tags/$VERSION"
           fi
 
-      # Build-Depends gives Dannan's range; the script installs the one the latest release's gate
-      # ran on where the range admits it, else the newest it admits.
+      # The Dannan the gate of record ran on (tools/dannan-gated), as the arm64 packages take.
       - name: Install build dependencies
-        env:
-          DANNAN_GATED: 0.15.0
         run: |
-          tools/install-dannan.sh
+          tools/install-dannan.sh --gated
           apt-get build-dep -y ./
 
       - name: Build

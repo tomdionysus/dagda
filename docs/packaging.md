@@ -57,6 +57,11 @@ tools/build-deb.sh
 The packages are written to `build-deb/`. The tests run inside the build;
 `DEB_BUILD_OPTIONS=nocheck` skips them.
 
+The packages depend on the Dannan they were built against or newer, so a
+release's packages are built against the same Dannan on every architecture:
+the one its gate ran on, named in `tools/dannan-gated`. As root,
+`tools/install-dannan.sh --gated` installs it.
+
 ## Versions
 
 The version comes from `git describe`. The tag `0.4.0` gives `0.4.0`; a build
