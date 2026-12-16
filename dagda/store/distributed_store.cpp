@@ -2815,6 +2815,8 @@ ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& o
   ReadResult out;
   std::vector<std::shared_ptr<dannan::net::CallHandle>> abandon;
   {
+    // The map's lock too, so no reader joins a fetch as its last one leaves.
+    Lock fetches(_fetch_mutex);
     Lock lock(fetch->mutex);
     --fetch->waiters;
     if (!fetch->done || !fetch->result) {
@@ -2825,10 +2827,14 @@ ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& o
     }
     if (!fetch->done) {
       // The transfer belongs to the object, not to any one reader: it is
-      // abandoned only when nobody waits for it.
-      if (!fetch->waiters)
+      // abandoned only when nobody waits for it. It is over from here, not from when its
+      // cancelled calls are told: a reader who comes meanwhile asks the holders afresh.
+      if (!fetch->waiters) {
         for (const auto& [node, call] : fetch->active)
           if (call.handle) abandon.push_back(call.handle);
+        fetch->done = true;
+        if (const auto found = _fetches.find(id); found != _fetches.end() && found->second.lock() == fetch) _fetches.erase(found);
+      }
     } else {
       out.object = fetch->result;
       out.answer = fetch->answer;

@@ -1696,20 +1696,10 @@ TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn
   EXPECT_EQ(read->end, store::ReadEnd::timed_out);
   EXPECT_EQ(read->given_up, peers);
 
-  // One holder heard again: the other's silence does not cost the object. The link's own
-  // retransmissions back off over a cut, so node 2 is first waited for until it answers.
-  nodes.network().heal();
-  const auto roster = nodes.node(0).context().nodes().active();
-  const auto found = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(2); });
-  ASSERT_NE(found, roster.end());
-  auto& store = stores.node(0).store();
-  const auto healed = world.now_ms();
-  bool heard = false;
-  for (int attempt = 0; attempt < 30 && !heard; ++attempt)
-    heard = off_thread(world, [&store, peer = *found, id, bound] { return store.has_on(peer, id, bound); }) == std::optional<bool>(true);
-  ASSERT_TRUE(heard) << "node 2 never answered after the heal";
-  RecordProperty("heard_after_ms", std::to_string(world.now_ms() - healed));
-  nodes.network().block(1, 0);
+  // One holder heard again: the other's silence does not cost the object. Nobody waits for the
+  // fetches above any more, so this one asks the holders itself and joins neither, though the
+  // calls they made are still untold (the simulated transport tells them only at their timeout).
+  nodes.network().unblock(2, 0);
   const auto one = make_local();
   nodes.network().heal();
   ASSERT_TRUE(one) << "the fetch never answered";
