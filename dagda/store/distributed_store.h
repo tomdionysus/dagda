@@ -261,7 +261,7 @@ struct DAGDA_EXPORT ReadResult {
   FetchAnswer answer = FetchAnswer::try_later;  ///< What asking for it came to.
   ReadEnd end = ReadEnd::unavailable;           ///< How the read ended.
   /// Bringing nothing: the peers asked that had not answered, sorted (contract version 9).
-  std::vector<dannan::identity::NodeId> given_up;
+  std::vector<dannan::identity::NodeId> given_up{};
 };
 
 /// What asking every node to take or drop an object came to, each node in one of the three.
