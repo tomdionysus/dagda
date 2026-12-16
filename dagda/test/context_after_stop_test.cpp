@@ -323,7 +323,17 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_FALSE(api.control().get(id));
   EXPECT_FALSE(api.control().put(id, data));
   EXPECT_FALSE(api.control().ensure_local(id));
+  const auto made_local = on_strand<store::ControlLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Control::LocalDone done) {
+    api.control().ensure_local(id, deadline, executor, std::move(done));
+  });
+  EXPECT_FALSE(made_local.held);
+  EXPECT_EQ(made_local.why, stopping);
+  EXPECT_EQ(api.control().ensure_local(id, deadline).why, stopping);
   EXPECT_EQ(api.control().offer({id}).held_by, 0u);
+  const auto offered = on_strand<store::ControlOffer>(
+      strand, [&](boost::asio::any_io_executor executor, Context::Control::OfferDone done) { api.control().offer({id}, deadline, executor, std::move(done)); });
+  EXPECT_EQ(offered.held_by, 0u);
+  EXPECT_EQ(api.control().offer({id}, deadline).held_by, 0u);
   const auto control_copies = on_strand<store::DistributedStore::CopyCount>(
       strand, [&](boost::asio::any_io_executor executor, Context::Control::CopiesDone done) { api.control().copies(id, deadline, executor, std::move(done)); });
   EXPECT_EQ(control_copies.id, id);
