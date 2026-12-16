@@ -80,6 +80,11 @@ node known has answered that it does not hold the object. A node that is silent,
 read its copy or is away has not answered so, and the debt stays. An object the collector removes
 here is gone by right, and its debts go with it.
 
+Known limit: repair, when it finds a claim whose CONTROL object is not here, still asks the peers
+one after another. A peer that is cut off but not yet seen as away costs up to 30 seconds for each
+such object, and one that answers very slowly up to 5 minutes. Only repair waits for this; no commit
+and no debt above does.
+
 An offer is bounded by its caller (contract version 9): `offer(ids, deadline)`, or its asynchronous
 form with an executor, asks every node present at once and ends by the deadline. The result names
 who still lacks the objects: `given_up`, the present nodes that had not taken every one by then, and
