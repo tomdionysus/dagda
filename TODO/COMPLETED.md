@@ -3,6 +3,11 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-16: 0.9.0's first block, on develop at d331c104
+
+Context calls after a stop, `RegisterOptions::majority`, a notice heard while a read is out (and through a commit or a local read), the store's and availability's time work on the injected clock, the IoC check test, temporary and quarantine file names without a clock.
+Neptune, Release, GCC 14, warnings as errors, Dannan 0.15.0, with fixtures, once each: the two `HeadsSpace.ANotice*` cases red on the old `space.{h,cpp}`; on 84cee6ae the related cases 107 of 107, then the full suite 1548 ran, 1544 passed, 3 skipped as root (those 3 passed as nobody), 1 failed: `Node.OpensAndStopsInOrderOnAFreshStateAndAReopenedOne` still expected "stop admission". Expectation corrected in d331c104, the only change since; the 23 `Node` cases then passed. The full suite was not run again for it.
+
 ## 2026-12-15: findings closed for 0.8.6 and for the held-trees mend
 
 **0.8.6, the arm64 package build's two failures, both mended in the tests** on fix/arm64-package-tests, candidate **4972353ee** (pushed to both; off 936be17e9, test files only; build/wt-086fix):
