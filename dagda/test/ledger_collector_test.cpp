@@ -65,6 +65,13 @@ Hash256 head_of(uint8_t n) {
   return out;
 }
 
+// An offer of `id` that reached fewer than every node known.
+ControlDebt offer_of(const ObjectId& id) {
+  ControlDebt out;
+  out.id = id;
+  return out;
+}
+
 Reachability complete_release(contract::RetentionClock clock, std::vector<ObjectId> referenced = {}) {
   Reachability out;
   out.data = std::move(referenced);
@@ -551,7 +558,7 @@ TEST(LedgerCollector, AClaimArrivingDuringItsRemovalKeepsAControlObjectAndItsDeb
   const auto bytes = pattern(2048, 6);
   const auto object = store::object_id(bytes);
   ASSERT_TRUE(gc.control_store->put(object, bytes));
-  ASSERT_EQ(gc.owed->owe_control({ControlDebt{.id = object}}), 1u);
+  ASSERT_EQ(gc.owed->owe_control({offer_of(object)}), 1u);
   gc.bed.time.advance(1s);
   (void)gc.pass();
   (void)gc.pass();
@@ -585,7 +592,7 @@ TEST(LedgerCollector, ARemovedControlObjectsDebtIsGoneBeforeTheSweepGoesOn) {
     const auto bytes = pattern(2048, salt);
     orphans.push_back(store::object_id(bytes));
     ASSERT_TRUE(gc.control_store->put(orphans.back(), bytes));
-    ASSERT_EQ(gc.owed->owe_control({ControlDebt{.id = orphans.back()}}), 1u);
+    ASSERT_EQ(gc.owed->owe_control({offer_of(orphans.back())}), 1u);
   }
   gc.bed.time.advance(1s);
   (void)gc.pass();
