@@ -503,6 +503,92 @@ TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
   a.stop();
 }
 
+// The register's tree nodes are CONTROL objects this node claims and releases itself. With no
+// owner the ones no head names any more go as DATA does, so what is held does not grow with the
+// number of commits; the head's own stay, and so does an object this node never claimed, which
+// may be a tree space's that is open to no register.
+TEST(NodeMaintenance, WithNoOwnerSupersededRegisterNodesGo) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto bytes = test::numbered(70);
+  const auto unclaimed = store::object_id(bytes);
+  ASSERT_TRUE(a.control().put(unclaimed, bytes));
+  const auto space = open_registers(a, "test/gc-control");
+  (void)commit_refs(a, space, "k", {orphan(a, 71)});
+  const auto settled = a.control().list().size();
+  constexpr int commits = 40;
+  for (int n = 0; n < commits; ++n) (void)commit_refs(a, space, "k", {orphan(a, 100 + n)});
+  ASSERT_GE(a.control().list().size(), settled + commits) << "each commit writes a node of its own";
+
+  // The first pass builds the inventory, the next releases and first sees; each later one looks
+  // at a budget's worth.
+  for (int pass = 0; pass < 20; ++pass) {
+    (void)a.run_maintenance_once();
+    wall.advance(10min);
+  }
+  EXPECT_LE(a.control().list().size(), settled) << "superseded register nodes stay for ever";
+  EXPECT_TRUE(a.control().has(unclaimed)) << "never claimed here, so not this node's to free with no owner";
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  const auto inventory = provider.inventory({});
+  ASSERT_TRUE(inventory.complete);
+  ASSERT_FALSE(inventory.control.empty());
+  for (const auto& id : inventory.control) EXPECT_TRUE(a.control().has(id)) << "a node the head names was removed";
+  a.stop();
+}
+
+// What the sweep removed must not be needed again: two heads stand side by side, the nodes of
+// the heads before them are gone, and the node starts again with no peer to ask. Both heads are
+// rebuilt from what it holds.
+TEST(NodeMaintenance, HeadsReadAfterTheirForebearsNodesAreSweptAndTheNodeStartsAgain) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto space = open_registers(a, "test/gc-restart");
+  for (int n = 0; n < 8; ++n) (void)commit_refs(a, space, "k", {orphan(a, 80 + n)});
+  auto* opened = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(opened, nullptr);
+  const auto parent = opened->current();
+  ASSERT_TRUE(parent);
+  const auto held = opened->replica().accepted_heads();
+  ASSERT_EQ(held.size(), 1u);
+  const auto one = orphan(a, 90);
+  const auto two = orphan(a, 91);
+  for (const auto& [key, named] : {std::pair{"one", one}, std::pair{"two", two}}) {
+    const auto record = peer_commit(a, space, *parent, held.front(), key, {named});
+    ASSERT_TRUE(opened->replica().store_commit(record));
+    ASSERT_TRUE(opened->accept(heads::Acceptance{record.generation, record.hash, 1, {a.id()}}));
+  }
+  ASSERT_EQ(opened->replica().accepted_heads().size(), 2u);
+  const auto before = a.control().list().size();
+  for (int pass = 0; pass < 20; ++pass) {
+    (void)a.run_maintenance_once();
+    wall.advance(10min);
+  }
+  EXPECT_LT(a.control().list().size(), before) << "nothing was swept, so the restart proves nothing";
+  ASSERT_EQ(opened->replica().accepted_heads().size(), 2u);
+
+  a.restart();
+  (void)open_registers(a, "test/gc-restart");
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  const auto inventory = provider.inventory({});
+  EXPECT_TRUE(inventory.complete) << "a head could not be rebuilt";
+  const auto named = sorted_ids(inventory.data);
+  EXPECT_TRUE(std::binary_search(named.begin(), named.end(), one));
+  EXPECT_TRUE(std::binary_search(named.begin(), named.end(), two));
+  a.stop();
+}
+
 // A peer put back from an older copy of its state commits again: its claim is here, its head not
 // yet. This node's own head already covers the number the peer commits under, from before the
 // restore, so the claim looks like one whose commit came and went. It is not, and it stays.
