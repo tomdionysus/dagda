@@ -206,7 +206,7 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
     dannan::supervise::StartupProgress& progress;
     /// The store's scoped logger.
     dannan::status::ScopedLogger logger;
-    /// The default domain's batch window.
+    /// The default domain's batch window, and how long a walk or a seeding took, for the log.
     const dannan::contract::TimeSource& time;
     /// Dates recorded on disk: a pack record's touched_ms, a loose object's
     /// modification time; and the ages compared against them.
@@ -539,6 +539,7 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   dannan::supervise::SupervisedThreads& _threads;
   dannan::supervise::StartupProgress& _progress;
   const dannan::status::ScopedLogger _logger;
+  const dannan::contract::TimeSource& _time;
   const dannan::contract::WallClock& _wall;
   const std::shared_ptr<dannan::sched::BufferPool> _buffers;
   // Object and pack file I/O; called only with _mutex released.

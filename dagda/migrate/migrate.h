@@ -24,6 +24,7 @@
 #include "dagda/migrate/retag.h"
 #include "dagda/store/object_id.h"
 #include "dagda/store/sealing.h"
+#include "dannan/contract/time_source.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/node_id.h"
 #include "dannan/storage/file_system.h"
@@ -162,9 +163,9 @@ struct DAGDA_EXPORT MigrationReport {
   bool metadata_started = false;
   // The run went back to v18.
   bool reverse = false;
-  // Records looked at, and when the run began: the progress lines' rate.
+  // Records looked at, and when the run began on MigrationOptions::time: the progress lines' rate.
   uint64_t records_seen = 0;
-  std::chrono::steady_clock::time_point started = std::chrono::steady_clock::now();
+  std::optional<dannan::contract::TimePoint> started{};
 
   // One line a figure, for the tool's output.
   std::string summary() const;
@@ -174,6 +175,8 @@ struct DAGDA_EXPORT MigrationOptions {
   /// Required: every durable write, rename and directory sync of the run goes through it, and it
   /// outlives the run. A run without one is refused with std::invalid_argument.
   dannan::storage::FileSystem* files = nullptr;
+  /// What the progress lines' rate is measured on; it outlives the run. None: the lines say no rate.
+  const dannan::contract::TimeSource* time = nullptr;
   // The control store's root; empty: <state>/metadata-objects.
   std::filesystem::path control{};
   // The persistent cache's root; empty: no cache.

@@ -20,6 +20,7 @@
 #include "dagda/domain/storage_key.h"
 #include "dagda/export.h"
 #include "dagda/store/object_id.h"
+#include "dannan/contract/time_source.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/key_custody.h"
 #include "dannan/identity/node_id.h"
@@ -104,6 +105,8 @@ struct DAGDA_EXPORT ManifestOptions {
   /// Required: the manifest is made durable through it, and it outlives the pass. A pass
   /// without one is refused with std::invalid_argument.
   dannan::storage::FileSystem* files = nullptr;
+  /// What the progress lines' rate is measured on; it outlives the pass. None: the lines say no rate.
+  const dannan::contract::TimeSource* time = nullptr;
   // As migrate_state takes them, and they must be spelled the same in both
   // passes: a store is known by its path.
   std::vector<std::filesystem::path> backends{};

@@ -87,9 +87,8 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
   if (_calls.stopped()) return false;
   const auto payload = message::encode_id(id);
   const auto self = _context.identity().id();
-  const auto started = std::chrono::steady_clock::now();
   // The sample is timed on the node's clock, as the estimate it teaches is spent; the wait's own
-  // backstop below stays on the real clock.
+  // backstop below waits in real time.
   const auto* clock = &_context.time().source();
   const auto sampled_from = clock->now();
   auto gathered = std::make_shared<Gathered>();
@@ -140,7 +139,7 @@ bool ControlObjectFetch::pull_within(const ObjectId& id, std::chrono::millisecon
     // run while this thread waits (a simulated world's delivery thread is this one), so the wait
     // holds its own bound too.
     std::unique_lock lock(gathered->mutex);
-    gathered->changed.wait_until(lock, started + bound, [&] { return gathered->object || gathered->ended == calls.size(); });
+    gathered->changed.wait_for(lock, bound, [&] { return gathered->object || gathered->ended == calls.size(); });
     object = gathered->object;
     elapsed = gathered->elapsed;
     last_failure = gathered->last_failure;

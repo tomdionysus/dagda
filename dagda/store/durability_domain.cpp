@@ -137,7 +137,7 @@ bool DurabilityDomain::failed() const {
 }
 
 void DurabilityDomain::perform_barrier(Generation cut, const std::vector<PortableMutation>& portable) {
-  const auto started = dannan::contract::Clock::now();
+  const auto started = _time.now();
   if (_before_sync) _before_sync();
 #if defined(__linux__)
   (void)cut;
@@ -183,7 +183,7 @@ void DurabilityDomain::perform_barrier(Generation cut, const std::vector<Portabl
   for (const auto& directory : directories) sync_path(directory, O_RDONLY | O_DIRECTORY, "directory");
 #endif
   _physical_barriers.fetch_add(1, std::memory_order_relaxed);
-  const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(dannan::contract::Clock::now() - started).count();
+  const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(_time.now() - started).count();
   _observations.record(_barrier_series, static_cast<uint64_t>(std::max<int64_t>(elapsed, 0)));
 }
 

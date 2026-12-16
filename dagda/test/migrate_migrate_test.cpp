@@ -398,9 +398,24 @@ TEST(MigrateState, ARunReportsItsProgressAndRate) {
   MigrationOptions options;
   options.progress_every = 2;
   options.say = [&](std::string_view line) { said.emplace_back(line); };
+  options.time = &bed.ports.steady();
   (void)v18.migrate(options);
   const auto lines =
       std::count_if(said.begin(), said.end(), [](const std::string& line) { return line.starts_with("progress: ") && line.ends_with(" MiB/s"); });
+  EXPECT_GE(lines, 4);
+}
+
+// With no clock to measure a rate on, the lines say what was read and no rate.
+TEST(MigrateState, ARunWithNoClockReportsItsProgressWithoutARate) {
+  StoreBed bed;
+  V18State v18(bed);
+  std::vector<std::string> said;
+  MigrationOptions options;
+  options.progress_every = 2;
+  options.say = [&](std::string_view line) { said.emplace_back(line); };
+  (void)v18.migrate(options);
+  const auto lines =
+      std::count_if(said.begin(), said.end(), [](const std::string& line) { return line.starts_with("progress: ") && line.ends_with(" MiB read"); });
   EXPECT_GE(lines, 4);
 }
 

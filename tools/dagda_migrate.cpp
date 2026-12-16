@@ -60,6 +60,7 @@
 #include "dagda/migrate/manifest.h"
 #include "dagda/migrate/migrate.h"
 #include "dagda/version.h"
+#include "dannan/contract/time_source.h"
 #include "dannan/crypto/algorithm.h"
 #include "dannan/crypto/openssl/adapters.h"
 #include "dannan/crypto/openssl/standard.h"
@@ -202,6 +203,7 @@ int main(int argc, char** argv) {
     // once here; domain v1's storage key from the cluster key file loaded as version 1
     // (SHA-256, HKDF-SHA256), as Macha's node and Dagda's root make it.
     dannan::storage::PosixFileSystem files;
+    const dannan::contract::SteadyTimeSource steady;
     const dannan::crypto::openssl::EvpHash sha256(dannan::crypto::algorithm::sha256);
     const auto v1 = dannan::identity::load_cluster_key(files, need(arguments, "cluster-key"), sha256,
                                                        std::make_shared<const dannan::crypto::openssl::EvpHkdf>(dannan::crypto::algorithm::sha256),
@@ -214,6 +216,7 @@ int main(int argc, char** argv) {
         dannan::identity::KeyCustody::open(files, node_state, key_source(arguments), crypto.suite()), crypto.suite().kdf_v1));
     dagda::migrate::MigrationOptions options;
     options.files = &files;
+    options.time = &steady;
     if (arguments.options.contains("control")) options.control = arguments.options.at("control");
     if (arguments.options.contains("cache")) options.cache = arguments.options.at("cache");
     options.dry_run = arguments.dry_run;
@@ -235,6 +238,7 @@ int main(int argc, char** argv) {
       pass.metadata = dagda::migrate::metadata_manifest_reader(options.space_name);
       pass.say = say_line;
       pass.files = &files;
+      pass.time = &steady;
       // A test's way to stop a pass where a kill would find it: after this many
       // durable checkpoints the tool waits, saying so, for the signal that ends it.
       if (const char* hold = std::getenv("DAGDA_MIGRATE_TEST_HOLD_AFTER_CHECKPOINTS")) {

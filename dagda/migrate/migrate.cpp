@@ -431,12 +431,14 @@ std::optional<TornTag> find_torn_tag(const domain::StorageKey& key, const TagDer
 void progress(MigrationReport& report, const MigrationOptions& options) {
   ++report.records_seen;
   if (!options.say || !options.progress_every || report.records_seen % options.progress_every != 0) return;
-  const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - report.started).count();
   constexpr double mib = 1024.0 * 1024.0;
   const auto read = static_cast<double>(report.bytes_read) / mib;
   std::ostringstream out;
-  out << "progress: " << report.records_seen << " records, " << static_cast<uint64_t>(read) << " MiB read, "
-      << static_cast<uint64_t>(seconds > 0 ? read / seconds : 0) << " MiB/s";
+  out << "progress: " << report.records_seen << " records, " << static_cast<uint64_t>(read) << " MiB read";
+  if (options.time && report.started) {
+    const auto seconds = std::chrono::duration<double>(options.time->now() - *report.started).count();
+    out << ", " << static_cast<uint64_t>(seconds > 0 ? read / seconds : 0) << " MiB/s";
+  }
   options.say(out.str());
 }
 
@@ -1071,6 +1073,7 @@ MigrationReport migrate_state(const std::filesystem::path& state, const std::vec
   if (!options.files) throw std::invalid_argument("migrate_state needs MigrationOptions::files");
   MigrationReport report;
   report.dry_run = options.dry_run;
+  if (options.time) report.started = options.time->now();
   const store::SealingScheme to = store::SealingScheme::v19(domain::domain_v1);
 
   // What is there, before any lock or key: refused in the operator's terms.
@@ -1278,6 +1281,7 @@ MigrationReport migrate_state_back(const std::filesystem::path& state, const std
   options.reverse = true;
   MigrationReport report;
   report.dry_run = options.dry_run;
+  if (options.time) report.started = options.time->now();
   report.reverse = true;
   const store::SealingScheme v19 = store::SealingScheme::v19(domain::domain_v1);
 

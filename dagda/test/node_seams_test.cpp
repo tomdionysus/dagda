@@ -398,11 +398,16 @@ TEST(NodeSeams, TheCollectorIsNotHandedOutWhileTheNodesThreadRuns) {
 TEST(NodeSeams, ASlowStageIsLoggedInMachasWords) {
   auto sink = std::make_shared<test::RecordingSink>();
   const dannan::status::ScopedLogger logger(sink, "test");
-  const auto now = dannan::contract::Clock::now();
-  store::log_slow_stage(logger, "quick", now);
+  // On the clock it is given, so a stepped one says how long exactly.
+  dannan::test::SteppedTime time;
+  const auto started = time.now();
+  time.advance(std::chrono::milliseconds(49));
+  store::log_slow_stage(logger, time, "quick", started);
   EXPECT_FALSE(test::saw(*sink, "quick"));
-  store::log_slow_stage(logger, "network-repair", now - std::chrono::milliseconds(60), "bytes=7");
-  EXPECT_TRUE(test::saw(*sink, "DIAG maintenance-stage stage=network-repair elapsed_ms="));
+  time.advance(std::chrono::milliseconds(11));
+  EXPECT_EQ(store::stage_elapsed_us(time, started), 60'000u);
+  store::log_slow_stage(logger, time, "network-repair", started, "bytes=7");
+  EXPECT_TRUE(test::saw(*sink, "DIAG maintenance-stage stage=network-repair elapsed_ms=60"));
   EXPECT_TRUE(test::saw(*sink, " bytes=7"));
 }
 
