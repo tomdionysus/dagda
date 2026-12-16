@@ -415,10 +415,19 @@ class DAGDA_EXPORT Context {
     /// put() on a node that hosts no extents. put_deferred_here: written here, made
     /// durable by a wait on the evidence's ticket. Both throw std::runtime_error
     /// when the bytes are not the id's.
+    /// @deprecated The form with a deadline: this one has none of its own.
     bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
+    /// The same ended by `deadline`, across admission here and a put elsewhere (contract
+    /// version 9). False when no copy is known to have landed by then. Throws
+    /// std::invalid_argument for a deadline that is not positive.
+    bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline);
     /// See put_here: written here, made durable by a wait on the evidence's ticket
     /// (Tickets::wait). Throws std::runtime_error when the bytes are not the id's.
+    /// @deprecated The form with a deadline: this one has none of its own.
     WriteEvidence put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
+    /// The same ended by `deadline` (contract version 9), the evidence naming each copy still
+    /// awaited. Throws std::invalid_argument for a deadline that is not positive.
+    WriteEvidence put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline);
     /// In this node's pool or its cache. Asks no peer.
     bool locally_available(const ObjectId& id) const;
     /// Written through to this node's cache, when it has one; false is only that

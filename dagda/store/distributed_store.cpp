@@ -136,7 +136,8 @@ std::shared_ptr<ObjectBuffer> read_local(const StoragePool& data, const std::sha
 // Calls `requests` concurrently, at most `window` at once, each within
 // `deadline` and under `watch`; the outcomes in order. Waits on the peers.
 // With `remaining`, each call is placed within what it says is left of the
-// caller's deadline, and none is placed once nothing is.
+// caller's deadline, and none is placed once nothing is. `meanwhile` is this node's own
+// part: run once every call is placed, before the last answers are waited for.
 struct Request {
   NodeRecord peer;
   dannan::net::MessageType type{};
@@ -148,7 +149,7 @@ constexpr const char* store_stopping = "the store is stopping; the call to the p
 
 std::vector<CallOutcome> call_all(dannan::Routes& routes, const boost::asio::any_io_executor& executor, std::vector<Request> requests, size_t window,
                                   std::chrono::milliseconds deadline, dannan::net::CallWatch watch = {}, contract::InFlightCalls* calls = nullptr,
-                                  const std::function<std::chrono::milliseconds()>& remaining = {}) {
+                                  const std::function<std::chrono::milliseconds()>& remaining = {}, const std::function<void()>& meanwhile = {}) {
   std::vector<CallOutcome> out(requests.size());
   std::vector<std::shared_ptr<contract::CallWait>> in_flight;
   std::vector<std::shared_ptr<dannan::net::CallHandle>> handles;
@@ -178,8 +179,23 @@ std::vector<CallOutcome> call_all(dannan::Routes& routes, const boost::asio::any
         [wait](CallOutcome outcome) { wait->give(std::move(outcome)); }, watch));
     if (calls) calls->add(handles.back(), wait);
   }
+  if (meanwhile) meanwhile();
   drain(requests.size());
   return out;
+}
+
+// Sorts what each node asked said into the evidence.
+void note_spread(SpreadEvidence& evidence, const std::vector<NodeRecord>& asked, const std::vector<CallOutcome>& outcomes) {
+  for (size_t i = 0; i < asked.size(); ++i) {
+    if (!outcomes[i].reply)
+      evidence.given_up.push_back(asked[i].id);
+    else if (outcomes[i].reply->type == dannan::net::message::ok)
+      evidence.done.push_back(asked[i].id);
+    else
+      evidence.refused.emplace(asked[i].id, outcome_text(outcomes[i]));
+  }
+  std::sort(evidence.done.begin(), evidence.done.end());
+  std::sort(evidence.given_up.begin(), evidence.given_up.end());
 }
 
 }  // namespace
@@ -1560,11 +1576,35 @@ WriteEvidence DistributedStore::put_deferred_here(const ObjectId& id, std::span<
   return write(id, data, options);
 }
 
-bool DistributedStore::put_here(const ObjectId& id, std::span<const uint8_t> data, FrameType frame) {
+WriteEvidence DistributedStore::put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, FrameType frame, std::chrono::milliseconds deadline) {
+  WriteOptions options;
+  options.deferred = true;
+  options.frame = frame;
+  options.ack_level = Durability::persisted;
+  // Zero would be no deadline at all.
+  options.deadline = std::max(deadline, std::chrono::milliseconds(1));
+  return write(id, data, options);
+}
+
+bool DistributedStore::put_here(const ObjectId& id, std::span<const uint8_t> data, FrameType frame) { return put_here_by(id, data, frame, std::nullopt); }
+
+bool DistributedStore::put_here(const ObjectId& id, std::span<const uint8_t> data, FrameType frame, std::chrono::milliseconds deadline) {
+  return put_here_by(id, data, frame, _time.now() + deadline);
+}
+
+bool DistributedStore::put_here_by(const ObjectId& id, std::span<const uint8_t> data, FrameType frame, std::optional<dannan::contract::TimePoint> until) {
   WriteOptions options;
   options.frame = frame;
   options.ack_level = Durability::persisted;
-  if (!holds_extents()) return put(id, data, options);
+  // Elsewhere, within what is left; with nothing left, nowhere: a zero deadline is none.
+  const auto put_elsewhere = [&] {
+    if (until) {
+      options.deadline = *left_of(until);
+      if (options.deadline.count() <= 0) return false;
+    }
+    return put(id, data, options);
+  };
+  if (!holds_extents()) return put_elsewhere();
   check_write(id, data);
   if (const auto refusal = scope_refusal(writer_of(std::nullopt, {}))) {
     _logger.debug("local write refused id=" + to_string(id) + " " + *refusal);
@@ -1572,10 +1612,10 @@ bool DistributedStore::put_here(const ObjectId& id, std::span<const uint8_t> dat
   }
   bool held = false;
   {
-    const auto admitted = admit_data(frame, data.size(), no_caller_deadline);
-    if (!admitted) return put(id, data, options);
+    const auto admitted = admit_data(frame, data.size(), left_of(until));
+    if (!admitted) return put_elsewhere();
     held = _data.has(id);
-    if (!_data.put(id, data)) return put(id, data, options);
+    if (!_data.put(id, data)) return put_elsewhere();
   }
   if (!held) _context.events().notify(_storage_event);
   queue_prompt_replication(id);
@@ -1665,7 +1705,7 @@ void DistributedStore::wait(std::vector<Ticket> tickets, std::chrono::millisecon
     if (record) due.push_back(std::move(record));
   }
   // Only once every ticket is in: the one job sees them all.
-  if (!due.empty()) submit([this, due = std::move(due), deadline] { run_barriers(due, deadline); });
+  if (!due.empty()) submit([this, due = std::move(due), until = _time.now() + deadline] { run_barriers(due, until); });
 }
 
 std::vector<WriteEvidence> DistributedStore::wait(const std::vector<Ticket>& tickets, std::chrono::milliseconds deadline) {
@@ -1719,7 +1759,7 @@ std::vector<WriteEvidence> DistributedStore::wait_here(const std::vector<Ticket>
     armed.emplace_back(record, waiter);
     if (barriers) due.push_back(std::move(record));
   }
-  if (!due.empty()) run_barriers(due, deadline);
+  if (!due.empty()) run_barriers(due, until);
   {
     Lock lock(sync->mutex);
     // The deadline is the node's: its clock is looked at each second at least, as the owed
@@ -1835,7 +1875,7 @@ std::optional<WriteEvidence> DistributedStore::wait_complete(Ticket ticket, std:
   return evidence;
 }
 
-void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketRecord>>& records, std::chrono::milliseconds deadline) {
+void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketRecord>>& records, dannan::contract::TimePoint until) {
   // One place, and every ticket with a copy awaiting its barrier there.
   struct Place {
     NodeId node;
@@ -1958,11 +1998,16 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
       continue;
     }
     const auto peer = found->second;
+    const auto left = *left_of(until);
+    if (left.count() <= 0) {
+      each(place->records, place->node, [&](ReplicaRecord& replica) { transient(replica, "the wait's deadline passed"); });
+      place_done();
+      continue;
+    }
     message::BarrierRequest request{place->ticket, {}};
     _context.routes().call(
-        peer, message::object_durability_barrier, message::encode_barrier(request), place->frame, deadline, _executor,
-        [this, weak = std::weak_ptr<Shared>(_shared), asked = place, peer, deadline, transient, refuse, each, in_round, round,
-         place_done](CallOutcome outcome) {
+        peer, message::object_durability_barrier, message::encode_barrier(request), place->frame, left, _executor,
+        [this, weak = std::weak_ptr<Shared>(_shared), asked = place, peer, until, transient, refuse, each, in_round, round, place_done](CallOutcome outcome) {
           if (outcome.reply && outcome.reply->type == dannan::net::message::ok) {
             each(asked->records, asked->node, [](ReplicaRecord& replica) { acknowledge(replica); });
             place_done();
@@ -1985,6 +2030,14 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
             place_done();
             return;
           }
+          // The probe has what the first call left of the wait's deadline, not the whole of it
+          // again: a copy whose probe runs on is not asked after by the next wait.
+          const auto left = *left_of(until);
+          if (left.count() <= 0) {
+            each(asked->records, asked->node, [&](ReplicaRecord& replica) { transient(replica, "the wait's deadline passed before the probe"); });
+            place_done();
+            return;
+          }
           // One probe with every id that named this place, as many as a
           // request may carry, counted on the round's line; the place is done
           // once every part has answered.
@@ -2000,7 +2053,7 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
                                                             asked->records.begin() + static_cast<std::ptrdiff_t>(start + count));
             message::BarrierRequest probe{asked->ticket, {}};
             for (const auto& record : part) probe.probe.push_back(record->id);
-            _context.routes().call(peer, message::object_durability_barrier, message::encode_barrier(probe), asked->frame, deadline, _executor,
+            _context.routes().call(peer, message::object_durability_barrier, message::encode_barrier(probe), asked->frame, left, _executor,
                                    [part, node = asked->node, transient, refuse, each, in_round, round, part_done](CallOutcome answer) {
                                      if (!answer.reply || answer.reply->type != dannan::net::message::ok) {
                                        const auto why = outcome_text(answer);
@@ -3109,6 +3162,19 @@ void DistributedStore::local_writer_loop(std::stop_token stop) {
 
 bool DistributedStore::has_on(const NodeRecord& target, const ObjectId& id) { return probe_on(target, id, _options.control_call).value_or(false); }
 
+std::optional<bool> DistributedStore::has_on(const NodeRecord& target, const ObjectId& id, std::chrono::milliseconds deadline) {
+  if (target.id == _self) return _data.has(id);
+  if (deadline.count() <= 0) return std::nullopt;
+  const auto outcome = call_and_wait(target, message::have_object, message::encode_id(id), FrameType::speculative, deadline);
+  // A refusal is no answer to the question either.
+  if (!outcome.reply || outcome.reply->type != message::bool_reply) return std::nullopt;
+  try {
+    return message::decode_bool(outcome.reply->payload);
+  } catch (const std::exception&) {
+    return std::nullopt;
+  }
+}
+
 std::optional<bool> DistributedStore::probe_on(const NodeRecord& target, const ObjectId& id, std::chrono::milliseconds bound) {
   // A presence probe, not a claim: no decrypt here, an index lookup.
   if (target.id == _self) return _data.has(id);
@@ -3987,11 +4053,19 @@ void DistributedStore::note_network(uint64_t bytes, std::chrono::steady_clock::d
 
 // ---- Validated presence, every node, deletes ---------------------------------
 
-std::map<ObjectId, bool> DistributedStore::valid_on(const NodeRecord& target, const std::vector<ObjectId>& ids) {
+std::map<ObjectId, bool> DistributedStore::valid_on(const NodeRecord& target, const std::vector<ObjectId>& ids) { return valid_by(target, ids, std::nullopt); }
+
+std::map<ObjectId, bool> DistributedStore::valid_on(const NodeRecord& target, const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline) {
+  return valid_by(target, ids, _time.now() + deadline);
+}
+
+std::map<ObjectId, bool> DistributedStore::valid_by(const NodeRecord& target, const std::vector<ObjectId>& ids,
+                                                    std::optional<dannan::contract::TimePoint> until) {
   std::map<ObjectId, bool> out;
   if (target.id == _self) {
     for (const auto& id : ids) {
-      const auto admitted = admit_data(FrameType::speculative, _options.extent_size, no_caller_deadline);
+      if (until && _time.now() >= *until) break;
+      const auto admitted = admit_data(FrameType::speculative, _options.extent_size, left_of(until));
       if (admitted) out[id] = _data.valid(id);
     }
     return out;
@@ -4003,7 +4077,9 @@ std::map<ObjectId, bool> DistributedStore::valid_on(const NodeRecord& target, co
                         ids.begin() + static_cast<std::ptrdiff_t>(std::min(ids.size(), offset + message::max_valid_batch)));
     requests.push_back({target, message::have_valid_objects, message::encode_ids(chunks.back()), FrameType::speculative});
   }
-  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), chunks.size(), _options.presence_call, {}, &_calls);
+  std::function<std::chrono::milliseconds()> remaining;
+  if (until) remaining = [&] { return *left_of(until); };
+  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), chunks.size(), _options.presence_call, {}, &_calls, remaining);
   for (size_t i = 0; i < chunks.size(); ++i) {
     const auto& outcome = outcomes[i];
     if (!outcome.reply) _logger.debug("repair presence batch peer=" + target.host + " error=" + outcome_text(outcome));
@@ -4030,6 +4106,87 @@ size_t DistributedStore::replicate_all(const ObjectId& id, std::span<const uint8
     }
   }
   return success;
+}
+
+SpreadEvidence DistributedStore::replicate_all(const ObjectId& id, std::span<const uint8_t> data, std::chrono::milliseconds deadline, bool foreground) {
+  const std::optional<dannan::contract::TimePoint> until = _time.now() + deadline;
+  const auto frame = foreground ? FrameType::foreground : FrameType::speculative;
+  SpreadEvidence evidence;
+  std::optional<NodeRecord> here;
+  std::vector<NodeRecord> asked;
+  std::vector<Request> requests;
+  for (const auto& target : hosting(_context.nodes().active())) {
+    if (target.id == _self) {
+      here = target;
+      continue;
+    }
+    asked.push_back(target);
+    requests.push_back(
+        {target, message::put_object, message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead)), frame});
+  }
+  const auto take_here = [&] {
+    if (!here) return;
+    try {
+      if (put_on(*here, id, data, frame, left_of(until)))
+        evidence.done.push_back(_self);
+      else
+        evidence.refused.emplace(_self, "this node did not take it: no admission in time, no room, or out of scope");
+    } catch (const std::exception& error) {
+      evidence.refused.emplace(_self, error.what());
+    }
+  };
+  const auto outcomes = call_all(
+      _context.routes(), _executor, std::move(requests), asked.size(), _options.object_transfer_call, peer_call_watch(), &_calls,
+      [&] { return *left_of(until); }, take_here);
+  note_spread(evidence, asked, outcomes);
+  if (foreground) {
+    // As put_on notes a foreground copy's bytes.
+    for (const auto& outcome : outcomes)
+      if (outcome.reply) _activity.note(frame, data.size());
+  }
+  return evidence;
+}
+
+SpreadEvidence DistributedStore::erase_all(const ObjectId& id, std::chrono::milliseconds deadline) {
+  const std::optional<dannan::contract::TimePoint> until = _time.now() + deadline;
+  SpreadEvidence evidence;
+  bool here = false;
+  std::vector<NodeRecord> asked;
+  std::vector<Request> requests;
+  for (const auto& target : _context.nodes().active()) {
+    if (target.id == _self) {
+      here = true;
+      continue;
+    }
+    asked.push_back(target);
+    requests.push_back({target, message::delete_object, message::encode_id(id), FrameType::speculative});
+  }
+  const auto erase_here = [&] {
+    if (!here) return;
+    try {
+      (void)_cache.remove(id);
+      const auto admitted = admit_data(FrameType::speculative, _options.extent_size, left_of(until));
+      if (!admitted) {
+        evidence.refused.emplace(_self, "this node's devices admitted no delete by the deadline");
+        return;
+      }
+      // The claim check marks the object for the delete.
+      const auto deletion = _data.claim_locks().deletion(id, [&] { return _claims.retained(contract::RetentionClass::data, id); });
+      if (deletion.claimed()) {
+        evidence.refused.emplace(_self, "object has an active retention claim");
+        return;
+      }
+      (void)_data.remove(id);
+      evidence.done.push_back(_self);
+    } catch (const std::exception& error) {
+      evidence.refused.emplace(_self, error.what());
+    }
+  };
+  const auto outcomes = call_all(
+      _context.routes(), _executor, std::move(requests), asked.size(), _options.delete_call, control_call_watch(), &_calls, [&] { return *left_of(until); },
+      erase_here);
+  note_spread(evidence, asked, outcomes);
+  return evidence;
 }
 
 void DistributedStore::erase_all(const ObjectId& id) {

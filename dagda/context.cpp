@@ -325,6 +325,18 @@ WriteEvidence Context::Objects::put_deferred_here(const ObjectId& id, std::span<
   return NodeAlive::answer(_node, lost_write(id, store::Durability::replicated, true), [&] { return _node.store().put_deferred_here(id, data, frame); });
 }
 
+bool Context::Objects::put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return NodeAlive::answer(_node, false, [&] { return _node.store().put_here(id, data, frame, deadline); });
+}
+
+WriteEvidence Context::Objects::put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame,
+                                                  std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return NodeAlive::answer(_node, lost_write(id, store::Durability::persisted, true),
+                           [&] { return _node.store().put_deferred_here(id, data, frame, deadline); });
+}
+
 bool Context::Objects::locally_available(const ObjectId& id) const {
   return NodeAlive::answer(_node, false, [&] { return _node.store().locally_available(id); });
 }

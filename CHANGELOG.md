@@ -97,6 +97,19 @@ Fixed:
   asked and, when it is not held, those given up on. `ensure_local(id)` stays, now bounded by `fetch_bound()` (one
   `metadata_call`) for every peer at once, and is **deprecated**
   (`SimStore.AControlFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`).
+- **A wait's barrier and the probe after it share one deadline.** When a peer had restarted since a deferred write, the
+  probe that asks it again was given the whole of the wait's deadline a second time. The wait answered in time, but the
+  copy stayed marked as being asked, so the next wait asked nothing about it until the probe ended. The probe now has
+  what the barrier left, and an asynchronous wait's time counts from the call, not from when a worker took it up.
+- **Putting an object on this node ends by the caller's deadline (contract version 9).** `Context::Objects::put_here(id,
+  data, frame, deadline)` and `put_deferred_here(id, data, frame, deadline)` hold one time across this node's admission
+  and, on a node that hosts no extents or cannot take it, the put elsewhere. The forms without a deadline are
+  deprecated and end where they did.
+- **The store's calls over every node end by a deadline (contract version 9).** `DistributedStore::replicate_all` and
+  `erase_all` have forms with a deadline that ask every node at once and answer with a `SpreadEvidence`: the nodes that
+  did as asked, those that refused and why, and those given up on. `has_on` with a deadline says when a peer did not
+  answer, which the old form reported as not holding the object, and `valid_on` with a deadline leaves out the ids not
+  answered for in time. The old forms are deprecated and end where they did.
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
   copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
