@@ -9,6 +9,10 @@
 # debian/control's Build-Depends admits (apt alone would take the newest, past the
 # range). Dannan is linked as installed, never built from its sources here (the
 # maintainer, 2026-12-07). Debian 13, as root.
+#
+# With --gated it installs the version in tools/dannan-gated instead, the one the
+# gate of record ran on. Every package build uses it, so a release's packages ask for
+# the same Dannan on every architecture. Move that file when the gate moves.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,9 +28,12 @@ if [ -z "$dannan" ]; then
   echo "no libdannan-dev in [$low, $high) in the apt repository" >&2
   exit 1
 fi
-# DANNAN_GATED, when set and in the range, is the one the latest release's gate ran on.
-if [ -n "${DANNAN_GATED:-}" ] && dpkg --compare-versions "$DANNAN_GATED" ge "$low" && dpkg --compare-versions "$DANNAN_GATED" lt "$high"; then
-  dannan=$DANNAN_GATED
+if [ "${1:-}" = --gated ]; then
+  dannan=$(cat "$ROOT/tools/dannan-gated")
+  if ! dpkg --compare-versions "$dannan" ge "$low" || ! dpkg --compare-versions "$dannan" lt "$high"; then
+    echo "tools/dannan-gated names $dannan, outside debian/control's [$low, $high)" >&2
+    exit 1
+  fi
 fi
 echo "Dannan $dannan, for >= $low and << $high"
 # Both packages are named, or apt takes the newest library.
