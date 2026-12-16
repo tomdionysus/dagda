@@ -3552,6 +3552,11 @@ TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
 
   constexpr size_t rounds = 8;
   constexpr size_t per_round = 8;
+  // Both nodes keep every object. On a fuller disk the joiner rightly refuses the pulls that do not
+  // fit and retries them, and the case would blame repair for it (the 0.8.6 arm64 package build).
+  constexpr uint64_t needs = 2 * rounds * per_round * size + 256ULL * 1024 * 1024;
+  const auto room = std::filesystem::space(cluster.dir()).available;
+  ASSERT_GE(room, needs) << "this case needs " << needs / (1024 * 1024) << " MiB free under " << cluster.dir() << ", which has " << room / (1024 * 1024);
   // The nodes' transfer pools keep blocks on purpose, each up to its bound, and reuse them: what
   // they keep is counted apart, and the case is what is in use and held beyond them.
   const auto pooled = [&] { return holder.context().buffers()->stats().held_bytes + joiner.context().buffers()->stats().held_bytes; };
@@ -3585,14 +3590,23 @@ TEST(StoreRepair, RepairHoldsNoMemoryOnceItsWindowDrains) {
       ASSERT_TRUE(refused.retry_in.has_value());
       ASSERT_FALSE(std::all_of(live.begin(), live.end(), [&](const auto& id) { return joiner.data().has(id); }));
     }
+    // Each step's account, said when an object never lands.
+    std::string steps;
     for (int step = 0; step < 50; ++step) {
       if (std::all_of(live.begin(), live.end(), [&](const auto& id) { return joiner.data().has(id); })) break;
+      const auto real = std::chrono::steady_clock::now();
       const auto started = joiner.store().repair_step(lists, 1ULL << 30, wide);
       const auto drained = joiner.store().repair_drain(30s);
       // A pass that left a pull on a retry says when it is due: the case's clock goes there.
-      if (const auto due = drained.retry_in ? drained.retry_in : started.retry_in) time.advance(*due);
+      const auto due = drained.retry_in ? drained.retry_in : started.retry_in;
+      steps += "\n  step " + std::to_string(step) + ": asked " + std::to_string(started.remote_operations) + ", retry in " +
+               (due ? std::to_string(due->count()) + " ms" : std::string("none")) + ", complete " + std::to_string(drained.complete) + ", unsourceable " +
+               std::to_string(started.pull_unsourceable + drained.pull_unsourceable) + ", peers active " +
+               std::to_string(joiner.context().nodes().active().size()) + ", took " +
+               std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - real).count()) + " ms";
+      if (due) time.advance(*due);
     }
-    for (const auto& id : live) ASSERT_TRUE(joiner.data().has(id)) << "round " << round;
+    for (const auto& id : live) ASSERT_TRUE(joiner.data().has(id)) << "round " << round << steps << "\nthe joiner's log:\n" << joiner.log().text();
     after.push_back(heap_beyond_pools());
     kept.push_back(pooled());
     malloc_info_to_env_file("round " + std::to_string(round));
