@@ -217,6 +217,9 @@ struct ClusterNodeOptions {
   // acceptor has recorded. None, as Dannan's default: the node's Agreement founds and changes
   // nothing. Cluster::found_agreement() sets it to every node's id before the start.
   std::vector<dannan::identity::NodeId> agreement_genesis;
+  // The last word on the Dannan node's configuration, for a case about the network under the
+  // store (a node that takes no connections, a relay).
+  std::function<void(dannan::NodeConfig&)> configure;
 };
 
 // Answers a request in the server's place when it returns a value; nothing
@@ -614,6 +617,7 @@ inline void ClusterNode::open() {
   config.connect_timeout = std::chrono::milliseconds(1000);
   config.version = "dagda-test";
   config.agreement_genesis = _options.agreement_genesis;
+  if (_options.configure) _options.configure(config);
   // The root's ports, with the node's own sink and any clock the case steps.
   if (_options.time) _coarse = std::make_unique<CoarseTime>(*_options.time, std::chrono::milliseconds(250));
   const auto ports = _cluster.ports().ports({.time = _coarse.get(), .wall = _options.network_wall, .log = _sink.get()});
