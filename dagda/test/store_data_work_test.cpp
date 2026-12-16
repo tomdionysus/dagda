@@ -98,8 +98,11 @@ TEST(StoreDataWork, ACreditDeadlineIsOnTheInjectedTime) {
   DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
   const auto held = arbiter.try_acquire(DataWorkContext(FrameType::loader, 1024), 1024);
   ASSERT_TRUE(held.has_value());
-  auto waiter = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::loader, 1024, time.now() + 10s), 1024); });
-  EXPECT_EQ(waiter.wait_for(50ms), std::future_status::timeout);
+  // Taken here: read on the waiter's thread, it could be read after the step and lie past it.
+  const auto deadline = time.now() + 10s;
+  auto waiter = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::loader, 1024, deadline), 1024); });
+  ASSERT_TRUE(wait_until([&] { return arbiter.stats().loader_waits == 1; }));
+  EXPECT_EQ(waiter.wait_for(0ms), std::future_status::timeout);
   time.advance(11s);
   arbiter.time_advanced();
   ASSERT_EQ(waiter.wait_for(5s), std::future_status::ready);
