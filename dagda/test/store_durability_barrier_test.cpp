@@ -39,6 +39,7 @@
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/store.h"
 #include "dannan/contract/thread_safety.h"
+#include "dannan/test/fixtures/gate.h"
 #include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda::store {
@@ -494,6 +495,7 @@ TEST(StoreDurabilityBarrier, ARestartedPeerIsProbedOnceWithEveryIdThatNamedIt) {
 // so the next wait asked nothing about it until the probe ended.
 TEST(StoreDurabilityBarrier, TheProbeAfterARefusedBarrierEndsByTheWaitsDeadline) {
   dannan::test::SteppedTime time;
+  dannan::test::Gate probe_held;
   Cluster cluster{std::chrono::minutes(10)};
   // The writer keeps no copy of its own, so the one barrier is the peer's.
   auto writer = options(1);
@@ -514,9 +516,11 @@ TEST(StoreDurabilityBarrier, TheProbeAfterARefusedBarrierEndsByTheWaitsDeadline)
   ASSERT_EQ(written.holders(), 1u);
   ASSERT_NE(written.on(b.id()), nullptr);
 
-  // The first barrier is refused once 1.5 s of the wait's 2 s are gone; its probe is never
-  // answered; whatever is asked after that is served.
+  // The first barrier is refused once 1.5 s of the wait's 2 s are gone; its probe is held at
+  // the gate (an answer deferred and dropped is refused at once, so it would not be silent);
+  // whatever is asked after that is served.
   std::atomic<size_t> barriers{0};
+  dannan::test::GateOpener opener(probe_held);
   b.interpose([&](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
     if (type != message::object_durability_barrier) return std::nullopt;
     const auto number = ++barriers;
@@ -524,7 +528,7 @@ TEST(StoreDurabilityBarrier, TheProbeAfterARefusedBarrierEndsByTheWaitsDeadline)
       time.advance(1500ms);
       return Handled::failed(409, "epoch_changed", "injected");
     }
-    if (number == 2) return Handled::deferred();
+    if (number == 2) probe_held.enter_and_wait();
     return std::nullopt;
   });
   auto first = std::async(std::launch::async, [&] { return a.store().wait(written.ticket, 2s); });
@@ -542,6 +546,7 @@ TEST(StoreDurabilityBarrier, TheProbeAfterARefusedBarrierEndsByTheWaitsDeadline)
       },
       10s))
       << "the probe outlived the wait that sent it, so the next wait asks nothing about the copy";
+  probe_held.open();
 
   const auto met = a.store().wait(written.ticket, 2s);
   ASSERT_TRUE(met);

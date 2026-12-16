@@ -2032,8 +2032,8 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
           }
           // The probe has what the first call left of the wait's deadline, not the whole of it
           // again: a copy whose probe runs on is not asked after by the next wait.
-          const auto left = *left_of(until);
-          if (left.count() <= 0) {
+          const auto remaining = *left_of(until);
+          if (remaining.count() <= 0) {
             each(asked->records, asked->node, [&](ReplicaRecord& replica) { transient(replica, "the wait's deadline passed before the probe"); });
             place_done();
             return;
@@ -2053,7 +2053,7 @@ void DistributedStore::run_barriers(const std::vector<std::shared_ptr<TicketReco
                                                             asked->records.begin() + static_cast<std::ptrdiff_t>(start + count));
             message::BarrierRequest probe{asked->ticket, {}};
             for (const auto& record : part) probe.probe.push_back(record->id);
-            _context.routes().call(peer, message::object_durability_barrier, message::encode_barrier(probe), asked->frame, left, _executor,
+            _context.routes().call(peer, message::object_durability_barrier, message::encode_barrier(probe), asked->frame, remaining, _executor,
                                    [part, node = asked->node, transient, refuse, each, in_round, round, part_done](CallOutcome answer) {
                                      if (!answer.reply || answer.reply->type != dannan::net::message::ok) {
                                        const auto why = outcome_text(answer);
@@ -2712,7 +2712,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     said("owned", local->bytes.size(), true);
     local->lease = std::move(*local_memory);
     right_size(local->lease, local->bytes.capacity());
-    return {std::move(local), ReadSource::local, _self, FetchAnswer::ok};
+    return {std::move(local), ReadSource::local, _self, FetchAnswer::ok, {}};
   }
   local_memory.reset();
   if (past_deadline()) return {};
@@ -2731,7 +2731,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     if (should_own(id)) enqueue_local_copy(id, *cached, true);
     said("cache", cached->size(), true);
     right_size(*cache_memory, cached->capacity());
-    return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok};
+    return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok, {}};
   }
   cache_memory.reset();
   if (past_deadline() || (options.cancelled && options.cancelled->load(std::memory_order_relaxed))) return {};
