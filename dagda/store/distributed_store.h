@@ -1103,9 +1103,14 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // Records CONTROL debts; a failed record is logged, and the write it follows stands.
   void note_control_owed(const std::vector<ledger::ControlDebt>& debts);
   // One pass over the CONTROL debts: the offers sent together to every node known, the claims
-  // grouped by dot, writer and sought, each group claimed until its target holds it. A debt
-  // whose object can no longer be made local is gone, and forgotten.
+  // grouped by dot, writer and sought, each group claimed until its target holds it. The debts
+  // whose object is no longer here come last (recover_lost_control).
   void settle_control_owed(const std::stop_token& stop);
+  // Asks every peer at once for each of `lost`, objects owed and no longer held here: one that
+  // comes back is paid by the next pass; one every other node on the roster answers it does not
+  // hold is gone, and its debts forgotten. Silence, a refusal or a node away is no such answer,
+  // and keeps them. Takes about owed_retry at most, the next pass going on where this one ended.
+  void recover_lost_control(const std::set<ObjectId>& lost, const std::stop_token& stop);
   void owed_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
   void send_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done,
                    bool control);
@@ -1205,6 +1210,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   dannan::contract::Mutex _owed_mutex;
   std::condition_variable_any _owed_wake;
   bool _owed_due DANNAN_GUARDED_BY(_owed_mutex) = false;
+  /// The last lost object a pass asked for; the owed thread's alone.
+  std::optional<ObjectId> _lost_cursor;
   std::atomic<uint64_t> _owed_copies{0};
   std::atomic<uint64_t> _owed_paid{0};
   std::jthread _owed_thread;

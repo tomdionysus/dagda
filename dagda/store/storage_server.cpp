@@ -373,6 +373,9 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
         if (!slot) return busy();
         data = _control.get(id);
       }
+      // A copy here that cannot be read is not a copy not held: the asker may forget a debt on the
+      // word of a peer that says it has none (DistributedStore::settle_control_owed).
+      if (!data && _control.has(id)) return Handled::failed(503, "storage_unavailable", "the control object here cannot be read");
       if (!data) return Handled::failed(404, "not_found", "control object not found");
       return reply(message::control_object_reply, message::encode_object(id, *data));
     }

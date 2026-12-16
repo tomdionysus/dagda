@@ -155,6 +155,23 @@ bool OwedCopies::paid_control(const ControlDebt& debt) {
   return true;
 }
 
+size_t OwedCopies::forget_control(const std::vector<store::ObjectId>& ids, const std::function<bool(const store::ObjectId&)>& gone) {
+  Lock lock(_mutex);
+  std::set<ControlKey> voided;
+  for (const auto& id : ids) {
+    auto found = _control.lower_bound(ControlKey{id, ControlDebt::Kind::offer, contract::RetentionDot{}});
+    if (found == _control.end() || std::get<0>(found->first) != id || !gone(id)) continue;
+    for (; found != _control.end() && std::get<0>(found->first) == id; ++found) voided.insert(found->first);
+  }
+  if (voided.empty()) return 0;
+  for (const auto& key : voided) (void)_journal->append_unsynced(control_frame(op_paid_control, _control.at(key)));
+  _journal->sync();
+  _frames += voided.size();
+  for (const auto& key : voided) _control.erase(key);
+  compact_if_due();
+  return voided.size();
+}
+
 std::vector<ControlDebt> OwedCopies::owed_control() const {
   Lock lock(_mutex);
   std::vector<ControlDebt> out;

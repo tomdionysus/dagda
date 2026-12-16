@@ -74,11 +74,12 @@ namespace {
 // What the calls of one bounded pull give back: the first object that checks, or how many ended.
 struct Gathered {
   std::mutex mutex;
-  std::condition_variable changed;
+  std::condition_variable_any changed;
   std::optional<Bytes> object;
   std::chrono::steady_clock::duration elapsed{};
   size_t ended = 0;
   std::vector<bool> answered;  ///< By call: a reply came. One ended by its own deadline had none.
+  std::vector<bool> lacking;   ///< By call: the reply said the peer does not hold the object.
   std::string last_failure = "no answer within the bound";
 };
 
@@ -105,6 +106,7 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
   for (const auto& target : _context.nodes().active())
     if (target.id != self) targets.push_back(target.id);
   gathered->answered.assign(targets.size(), false);
+  gathered->lacking.assign(targets.size(), false);
   std::vector<std::shared_ptr<dannan::net::CallHandle>> calls;
   for (const auto& target : _context.nodes().active()) {
     if (target.id == self) continue;
@@ -113,10 +115,13 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
                                            [gathered, index, id, host = target.host, clock, sampled_from](dannan::net::CallOutcome outcome) {
                                              std::string failure;
                                              std::optional<Bytes> object;
+                                             bool lacking = false;
                                              if (!outcome.reply) {
                                                failure = host + ": " + outcome.failure;
                                              } else if (outcome.reply->type != message::control_object_reply) {
-                                               failure = host + ": " + (dannan::net::refusal_of(*outcome.reply) ? std::string("error") : "reply type");
+                                               const auto refusal = dannan::net::refusal_of(*outcome.reply);
+                                               lacking = refusal && refusal->status == 404 && refusal->code == "not_found";
+                                               failure = host + ": " + (refusal ? std::string("error") : "reply type");
                                              } else {
                                                try {
                                                  auto decoded = message::decode_object(outcome.reply->payload);
@@ -132,6 +137,7 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
                                                std::lock_guard lock(gathered->mutex);
                                                ++gathered->ended;
                                                if (index < gathered->answered.size()) gathered->answered[index] = outcome.reply.has_value();
+                                               if (index < gathered->lacking.size()) gathered->lacking[index] = lacking;
                                                if (object && !gathered->object) {
                                                  gathered->object = std::move(object);
                                                  gathered->elapsed = clock->now() - sampled_from;
@@ -151,16 +157,19 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
   std::chrono::steady_clock::duration elapsed{};
   std::string last_failure;
   std::vector<bool> answered;
+  std::vector<bool> lacking;
+  const auto stop = _stop.get_token();
   {
     // Each call's own deadline ends it, but its completion is posted to an executor that may not
     // run while this thread waits (a simulated world's delivery thread is this one), so the wait
     // holds its own bound too.
     std::unique_lock lock(gathered->mutex);
-    gathered->changed.wait_for(lock, bound, [&] { return gathered->object || gathered->ended == calls.size(); });
+    gathered->changed.wait_for(lock, stop, bound, [&] { return gathered->object || gathered->ended == calls.size(); });
     object = gathered->object;
     elapsed = gathered->elapsed;
     last_failure = gathered->last_failure;
     answered = gathered->answered;
+    lacking = gathered->lacking;
   }
   for (const auto& call : calls) call->cancel();
   out.asked = targets;
@@ -174,9 +183,16 @@ ControlLocal ControlObjectFetch::fetch_within(const ObjectId& id, std::chrono::m
     last_failure = "local control store put failed";
   }
   // Not held: whoever had not answered when the wait ended was given up on.
-  for (size_t index = 0; index < targets.size(); ++index)
+  for (size_t index = 0; index < targets.size(); ++index) {
     if (!answered[index]) out.given_up.push_back(targets[index]);
+    if (lacking[index]) out.lacking.push_back(targets[index]);
+  }
   std::sort(out.given_up.begin(), out.given_up.end());
+  std::sort(out.lacking.begin(), out.lacking.end());
+  if (stop.stop_requested()) {
+    out.why = "the store is stopping";
+    return out;
+  }
   out.why = last_failure;
   _logger.warn("control object unavailable id=" + to_string(id) + " peers_asked=" + std::to_string(calls.size()) +
                " bound_ms=" + std::to_string(bound.count()) + " last_failure=" + last_failure);

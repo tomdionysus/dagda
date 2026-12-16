@@ -57,6 +57,14 @@ Fixed:
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
   inventory", which read as the head as it stands. No behaviour changed.
+- **A CONTROL debt is no longer forgotten because a peer was silent.** A node that had lost its own copy of an object
+  it owed asked its peers for one, and forgot the debt when none came, even when the peer holding the last copy was
+  only cut off or away. It now forgets the debt only when every other node known has answered that it does not hold
+  the object; a copy a peer holds and cannot read is answered as `storage_unavailable`, not `not_found`. The peers are
+  asked at once, not in turn, after the debts that can be paid, and a pass spends about `owed_retry` on it. What the
+  collector removes is no longer owed. `ControlLocal::lacking` names the peers that said they do not hold the object.
+- **A stop ends a bounded CONTROL fetch at once.** `ControlObjectFetch::fetch_within` waited out its bound when a peer
+  did not answer, and held the node's stop for it.
 - **A read no longer joins a fetch its last reader has left.** A fetch abandoned at its reader's deadline stayed
   joinable until its cancelled calls were told, so a read of the same object in that time asked no holder and failed
   with the old fetch, though a holder could answer. The fetch now ends as its last reader leaves

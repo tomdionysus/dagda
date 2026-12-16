@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <stop_token>
 #include <string>
 #include <vector>
 
@@ -26,11 +27,14 @@ namespace dagda::store {
 /// What making a CONTROL object local came to (contract version 9): `held`, it is in this
 /// node's control store on return; `asked`, the present peers asked, sorted; `given_up`,
 /// those asked that had neither sent a copy nor answered by the deadline, sorted, empty when
-/// it is held; `why`, the last failure when it is not.
+/// it is held; `lacking`, those that answered that they do not hold it, sorted, empty when it is
+/// held; `why`, the last failure when it is not. A peer asked and in neither list answered
+/// something else: it refused, or sent a copy that does not check.
 struct DAGDA_EXPORT ControlLocal {
   bool held = false;                               ///< In this node's control store on return.
   std::vector<dannan::identity::NodeId> asked;     ///< Present peers asked, sorted.
   std::vector<dannan::identity::NodeId> given_up;  ///< Asked, and silent by the deadline, sorted.
+  std::vector<dannan::identity::NodeId> lacking;   ///< Answered that they do not hold it, sorted.
   std::string why;                                 ///< The last failure, when not held.
 };
 
@@ -75,10 +79,13 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   }
   /// pull_within(), saying which peers it asked and which it gave up on (ControlLocal).
   ControlLocal fetch_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame, const Observer& observe);
-  /// The owner begins to stop: pull()'s call in flight ends at once, and neither form asks a peer
-  /// after, so a peer that does not answer never holds the stop (law 4). A pull_within() under way
-  /// ends at its bound. Idempotent; thread-safe; waits on nothing.
-  void begin_stop() noexcept { _calls.stop(); }
+  /// The owner begins to stop: a pull in flight, of either form, ends at once, and neither asks a
+  /// peer after, so a peer that does not answer never holds the stop (law 4). Idempotent;
+  /// thread-safe; waits on nothing.
+  void begin_stop() noexcept {
+    _stop.request_stop();
+    _calls.stop();
+  }
 
  private:
   dannan::Context& _context;
@@ -86,6 +93,8 @@ class DAGDA_EXPORT ControlObjectFetch final : public ControlObjectSource {
   const std::chrono::milliseconds _per_peer;
   const dannan::net::CallWatch _watch;
   const dannan::status::ScopedLogger _logger;
+  /// Ends fetch_within()'s wait.
+  std::stop_source _stop;
   /// The calls pull() waits on, which the stop ends.
   contract::InFlightCalls _calls{"the store is stopping; the control object's call was cancelled"};
 };

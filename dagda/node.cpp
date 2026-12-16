@@ -824,6 +824,15 @@ void Node::ensure_collector_locked() {
       const auto state = claims->claims(contract::RetentionClass::data, id);
       return !state.removed.empty() && state.adds.empty();
     };
+  if (_owed)
+    options.control_removed = [this](const std::vector<store::ObjectId>& ids) {
+      try {
+        (void)_owed->forget_control(ids, [this](const store::ObjectId& id) { return !_control->has(id); });
+      } catch (const std::exception& error) {
+        // They stay owed until every node known says it does not hold them.
+        _context.logger("dagda.gc").warn("owed copies: cannot forget what is owed of " + std::to_string(ids.size()) + " collected objects: " + error.what());
+      }
+    };
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
       ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id()}, _cache.get(),
