@@ -57,6 +57,10 @@ Fixed:
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
   inventory", which read as the head as it stands. No behaviour changed.
+- **A read no longer joins a fetch its last reader has left.** A fetch abandoned at its reader's deadline stayed
+  joinable until its cancelled calls were told, so a read of the same object in that time asked no holder and failed
+  with the old fetch, though a holder could answer. The fetch now ends as its last reader leaves
+  (`SimStore.ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`).
 - **A CONTROL offer ends by its caller's deadline (contract version 9).** `Context::Control::offer` took no deadline and
   asked each peer in turn, a presence probe (`control_call`) and then the graph (`metadata_call`), so under a one-way cut a
   caller was held both bounds per unreachable peer, one peer after another: about 340 s each at the defaults (Ilmarinen's
