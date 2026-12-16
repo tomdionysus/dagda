@@ -2712,7 +2712,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     said("owned", local->bytes.size(), true);
     local->lease = std::move(*local_memory);
     right_size(local->lease, local->bytes.capacity());
-    return {std::move(local), ReadSource::local, _self, FetchAnswer::ok, {}};
+    return {std::move(local), ReadSource::local, _self, FetchAnswer::ok};
   }
   local_memory.reset();
   if (past_deadline()) return {};
@@ -2731,7 +2731,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
     if (should_own(id)) enqueue_local_copy(id, *cached, true);
     said("cache", cached->size(), true);
     right_size(*cache_memory, cached->capacity());
-    return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok, {}};
+    return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok};
   }
   cache_memory.reset();
   if (past_deadline() || (options.cancelled && options.cancelled->load(std::memory_order_relaxed))) return {};
