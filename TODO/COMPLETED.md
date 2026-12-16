@@ -3,6 +3,11 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-16: the stage clocks, on develop at 212985ba
+
+Maintenance stages timed on the owner's clock, the credit test's deadline taken before its waiter starts, every architecture's packages built against the gated Dannan (tried with a stubbed apt only; the workflow has not run with it).
+Neptune, Release, GCC 14, warnings as errors, Dannan 0.15.0, with fixtures, once: the IoC check red on repair.cpp:200 alone with the old file back; the suite 1547 passed, 3 skipped as root, 0 failed; those 3 passed as nobody.
+
 ## 2026-12-16: 0.8.6 tagged, packaged and staged
 
 Tag 0.8.6 (object a9e3b046) and main on **4972353e**, both servers; the tag was moved twice, each with the maintainer's yes. Ten packages staged, not yet on apt (sha256s in build/staging-086.md).
