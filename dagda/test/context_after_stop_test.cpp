@@ -122,6 +122,8 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_EQ(api.objects().read(id, ReadOptions{}).end, store::ReadEnd::unavailable);
   EXPECT_FALSE(api.objects().put_here(id, data));
   EXPECT_TRUE(api.objects().put_deferred_here(id, data).lost);
+  EXPECT_FALSE(api.objects().put_here(id, data, dannan::sched::FrameType::loader, deadline));
+  EXPECT_TRUE(api.objects().put_deferred_here(id, data, dannan::sched::FrameType::loader, deadline).lost);
   EXPECT_FALSE(api.objects().locally_available(id));
   EXPECT_FALSE(api.objects().cache_local(id, data));
   EXPECT_FALSE(api.objects().hydration_available());

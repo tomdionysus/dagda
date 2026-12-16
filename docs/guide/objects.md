@@ -99,6 +99,12 @@ deadline)` puts a DATA object in this node's own pool in the same way, its deadl
 wait for room, the fetch and the write, and answers with `store::DataLocal`. `ensure_local(id)`
 without a deadline is **deprecated**.
 
+`Objects::put_here(id, data, frame, deadline)` and `Objects::put_deferred_here(id, data, frame, deadline)`
+hold one deadline across this node's admission and, on a node that hosts no extents or cannot take the
+object, the put elsewhere (contract version 9). `put_here` answers false when no copy is known to have
+landed by then; a copy still on its way may land later. `put_deferred_here` answers with the evidence,
+each copy still awaited named in it. The forms without a deadline are **deprecated**.
+
 Fetching a CONTROL object this node lacks ends by its caller's deadline too (contract version 9).
 `Control::ensure_local(id, deadline)`, or its asynchronous form, asks every peer present at once,
 keeps the first copy that checks against its id, and answers by the deadline. `ControlLocal` says
