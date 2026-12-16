@@ -489,6 +489,66 @@ TEST(StoreDurabilityBarrier, ARestartedPeerIsProbedOnceWithEveryIdThatNamedIt) {
       test::saw(a.log(), LogLevel::debug, "object durability quorum unavailable id=" + to_string(before.back().id) + " required=2 durable=1 transient=no"));
 }
 
+// Deadline item 6 (the coordinator, 2026-12-14): the probe after a refused barrier was given the
+// whole of the wait's deadline again. The wait answered in time, but the copy stayed as being asked,
+// so the next wait asked nothing about it until the probe ended.
+TEST(StoreDurabilityBarrier, TheProbeAfterARefusedBarrierEndsByTheWaitsDeadline) {
+  dannan::test::SteppedTime time;
+  Cluster cluster{std::chrono::minutes(10)};
+  // The writer keeps no copy of its own, so the one barrier is the peer's.
+  auto writer = options(1);
+  writer.hosts_extents = false;
+  writer.time = &time;
+  auto& a = cluster.add("a", writer);
+  auto& b = cluster.add("b", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(wait_until(
+      [&] {
+        time.advance(1s);
+        a.context().telemetry().refresh();
+        return cluster.converged_once(50ms);
+      },
+      60s));
+  const auto bytes = pattern(32 * 1024, 93);
+  const auto written = a.store().write(object_id(bytes), bytes, deferred_replicated());
+  ASSERT_EQ(written.holders(), 1u);
+  ASSERT_NE(written.on(b.id()), nullptr);
+
+  // The first barrier is refused once 1.5 s of the wait's 2 s are gone; its probe is never
+  // answered; whatever is asked after that is served.
+  std::atomic<size_t> barriers{0};
+  b.interpose([&](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (type != message::object_durability_barrier) return std::nullopt;
+    const auto number = ++barriers;
+    if (number == 1) {
+      time.advance(1500ms);
+      return Handled::failed(409, "epoch_changed", "injected");
+    }
+    if (number == 2) return Handled::deferred();
+    return std::nullopt;
+  });
+  auto first = std::async(std::launch::async, [&] { return a.store().wait(written.ticket, 2s); });
+  const bool probed = wait_until([&] { return barriers == 2; }, 10s);
+  // Past the wait's deadline, and well short of the probe's were it given 2 s of its own.
+  time.advance(600ms);
+  const auto unmet = first.get();
+  ASSERT_TRUE(probed);
+  ASSERT_TRUE(unmet);
+  EXPECT_FALSE(unmet->met);
+  ASSERT_TRUE(wait_until(
+      [&] {
+        const auto now = a.store().status(written.ticket);
+        return now && now->on(b.id()) && now->on(b.id())->why.find("probe") != std::string::npos;
+      },
+      10s))
+      << "the probe outlived the wait that sent it, so the next wait asks nothing about the copy";
+
+  const auto met = a.store().wait(written.ticket, 2s);
+  ASSERT_TRUE(met);
+  EXPECT_TRUE(met->met);
+  EXPECT_EQ(barriers, 3u);
+}
+
 // Macha's distributed_store.cpp:580 at 98b816d: a local barrier that fails is warned
 // of. The copy is re-derived from disk (the maintainer, 2026-11-14: "healing is better"); with
 // the backend gone it is absent, and the write is short of it.
