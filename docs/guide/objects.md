@@ -74,6 +74,44 @@ thread pays it as nodes come back: the object offered to every node known, and t
 the same dot and writer until as many nodes hold it as the scope sought. A debt whose object this
 node no longer holds and cannot fetch is forgotten. A claim of scope `here` owes nothing.
 
+An offer is bounded by its caller (contract version 9): `offer(ids, deadline)`, or its asynchronous
+form with an executor, asks every node present at once and ends by the deadline. The result names
+who still lacks the objects: `given_up`, the present nodes that had not taken every one by then, and
+`absent`, the nodes known but not present. Both are owed, and paid as above. `offer(ids)` without a
+deadline is bounded by the store's `control_call` and `metadata_call` together.
+
+A claim's deadline bounds the claim's work, not only its answer (contract version 9). When
+`Claims::retain` of CONTROL objects is given a deadline, the store makes this node's claim first,
+then asks the peers it needs side by side within what is left, and places no call once the deadline
+has passed. `ClaimEvidence::given_up` names the present nodes that had not taken the claim by then,
+and `owed` says the rest is owed under the same dot, paid as above.
+
+A claim of DATA objects ends by its deadline in the same way. The nodes that may hold each object
+are asked, then claimed on; one that does not answer leaves time for the others, is asked nothing
+more by that claim, and is named in `given_up`. `unheld` names the objects no node claimed: with
+`given_up` empty no node present holds them, otherwise one of the nodes named there may.
+
+A read asks the holders one at a time, the best first. Given a deadline, it waits for a holder that
+sends nothing only half of the time it had left when that holder was asked; then it asks the next
+beside it, leaves the first call running, and takes the first good copy. A read that brings nothing
+names in `ReadResult::given_up` the peers that had not answered. `Objects::ensure_local(id, options,
+deadline)` puts a DATA object in this node's own pool in the same way, its deadline covering the
+wait for room, the fetch and the write, and answers with `store::DataLocal`. `ensure_local(id)`
+without a deadline is **deprecated**.
+
+`Objects::put_here(id, data, frame, deadline)` and `Objects::put_deferred_here(id, data, frame, deadline)`
+hold one deadline across this node's admission and, on a node that hosts no extents or cannot take the
+object, the put elsewhere (contract version 9). `put_here` answers false when no copy is known to have
+landed by then; a copy still on its way may land later. `put_deferred_here` answers with the evidence,
+each copy still awaited named in it. The forms without a deadline are **deprecated**.
+
+Fetching a CONTROL object this node lacks ends by its caller's deadline too (contract version 9).
+`Control::ensure_local(id, deadline)`, or its asynchronous form, asks every peer present at once,
+keeps the first copy that checks against its id, and answers by the deadline. `ControlLocal` says
+whether it is held, names the peers asked and, when it is not held, those that had not answered in
+time. Already held here, it answers held with no peer asked. `ensure_local(id)` without a deadline
+is bounded by the store's `metadata_call`.
+
 `Context::Control::copies` counts a CONTROL object as `Objects::copies` counts a DATA one, with
 `wanted` every node known, since an offer reaches each:
 

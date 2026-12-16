@@ -122,11 +122,19 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_EQ(api.objects().read(id, ReadOptions{}).end, store::ReadEnd::unavailable);
   EXPECT_FALSE(api.objects().put_here(id, data));
   EXPECT_TRUE(api.objects().put_deferred_here(id, data).lost);
+  EXPECT_FALSE(api.objects().put_here(id, data, dannan::sched::FrameType::loader, deadline));
+  EXPECT_TRUE(api.objects().put_deferred_here(id, data, dannan::sched::FrameType::loader, deadline).lost);
   EXPECT_FALSE(api.objects().locally_available(id));
   EXPECT_FALSE(api.objects().cache_local(id, data));
   EXPECT_FALSE(api.objects().hydration_available());
   EXPECT_FALSE(api.objects().hydrate(id));
   EXPECT_FALSE(api.objects().ensure_local(id));
+  const auto data_local = on_strand<store::DataLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::LocalDone done) {
+    api.objects().ensure_local(id, {}, deadline, executor, std::move(done));
+  });
+  EXPECT_FALSE(data_local.held);
+  EXPECT_EQ(data_local.why, stopping);
+  EXPECT_EQ(api.objects().ensure_local(id, {}, deadline).why, stopping);
   EXPECT_EQ(api.objects().reachability_epoch(), 0u);
   EXPECT_FALSE(api.objects().has(id));
   (void)api.objects().logical_capacity();
@@ -323,7 +331,17 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_FALSE(api.control().get(id));
   EXPECT_FALSE(api.control().put(id, data));
   EXPECT_FALSE(api.control().ensure_local(id));
+  const auto made_local = on_strand<store::ControlLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Control::LocalDone done) {
+    api.control().ensure_local(id, deadline, executor, std::move(done));
+  });
+  EXPECT_FALSE(made_local.held);
+  EXPECT_EQ(made_local.why, stopping);
+  EXPECT_EQ(api.control().ensure_local(id, deadline).why, stopping);
   EXPECT_EQ(api.control().offer({id}).held_by, 0u);
+  const auto offered = on_strand<store::ControlOffer>(
+      strand, [&](boost::asio::any_io_executor executor, Context::Control::OfferDone done) { api.control().offer({id}, deadline, executor, std::move(done)); });
+  EXPECT_EQ(offered.held_by, 0u);
+  EXPECT_EQ(api.control().offer({id}, deadline).held_by, 0u);
   const auto control_copies = on_strand<store::DistributedStore::CopyCount>(
       strand, [&](boost::asio::any_io_executor executor, Context::Control::CopiesDone done) { api.control().copies(id, deadline, executor, std::move(done)); });
   EXPECT_EQ(control_copies.id, id);
