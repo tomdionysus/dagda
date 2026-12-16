@@ -427,11 +427,25 @@ class DAGDA_EXPORT Context {
     /// This node has a cache to hydrate into.
     bool hydration_available() const;
     /// True once the object is here, fetching it into the cache if not. On the caller's
-    /// own thread.
+    /// own thread. options.deadline, when positive, bounds the fetch and the cache's write
+    /// together.
     bool hydrate(const ObjectId& id, ReadOptions options = {});
     /// Made local: held and valid, else from the cache, else fetched. On the caller's own
     /// thread; true when the object is local on return.
+    /// @deprecated Use the form with a deadline, or its asynchronous form, which end by the
+    /// caller's deadline and name the peers given up on.
     bool ensure_local(const ObjectId& id, bool foreground = false);
+    /// What making an object local came to, when it is done.
+    using LocalDone = std::function<void(store::DataLocal)>;
+    /// Made local by `deadline` (contract version 9), which replaces options.deadline: one
+    /// time across admission, the cache, the fetch and the write here. A silent holder
+    /// leaves time for the next, and not held, the peers that had not answered are named.
+    /// Completes on `executor`. Throws std::invalid_argument for a deadline that is not
+    /// positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
+    void ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done);
+    /// The same, waited for on this thread.
+    store::DataLocal ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline);
     /// Moves when what this node can reach may have (the membership, its disks
     /// online): a write parked as unreachable retries when it does.
     uint64_t reachability_epoch() const;

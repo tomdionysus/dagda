@@ -127,6 +127,12 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_FALSE(api.objects().hydration_available());
   EXPECT_FALSE(api.objects().hydrate(id));
   EXPECT_FALSE(api.objects().ensure_local(id));
+  const auto data_local = on_strand<store::DataLocal>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::LocalDone done) {
+    api.objects().ensure_local(id, {}, deadline, executor, std::move(done));
+  });
+  EXPECT_FALSE(data_local.held);
+  EXPECT_EQ(data_local.why, stopping);
+  EXPECT_EQ(api.objects().ensure_local(id, {}, deadline).why, stopping);
   EXPECT_EQ(api.objects().reachability_epoch(), 0u);
   EXPECT_FALSE(api.objects().has(id));
   (void)api.objects().logical_capacity();

@@ -345,6 +345,20 @@ bool Context::Objects::ensure_local(const ObjectId& id, bool foreground) {
   return NodeAlive::answer(_node, false, [&] { return _node.store().ensure_local(id, foreground); });
 }
 
+void Context::Objects::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                    LocalDone done) {
+  check_deadline(deadline);
+  if (!NodeAlive::run(_node, [&] { _node.store().ensure_local(id, std::move(options), deadline, executor, std::move(done)); }))
+    refuse(executor, std::move(done), stopping_answer<store::DataLocal>());
+}
+
+store::DataLocal Context::Objects::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<store::DataLocal>(_node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done) {
+    ensure_local(id, options, deadline, std::move(executor), std::move(done));
+  });
+}
+
 uint64_t Context::Objects::reachability_epoch() const {
   return NodeAlive::answer(_node, uint64_t{0}, [&] { return _node.store().reachability_epoch(); });
 }

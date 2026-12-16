@@ -80,6 +80,16 @@ Fixed:
   the others and is asked nothing more, and `ClaimEvidence::given_up` names it. In `DistributedStore`,
   `retain_data(ids, dot, scope, deadline)` returns a `DataClaim`; the form without one is bounded by `claim_bound()`
   and **deprecated** (`SimStore.ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereItCan`).
+- **A silent holder no longer uses up a read's deadline (contract version 9).** A read asked one holder at a time, and one
+  that kept its session and never answered held it until the deadline passed, the holders that would have answered never
+  asked. With a deadline, a holder that has sent nothing for half of the time left when it was asked has the next asked
+  beside it, and the first good copy is taken (`SimStore.AReadUnderAOneWayCutIsServedByTheHolderThatAnswers`).
+  `ReadResult::given_up` names the peers that had not answered a read that brings nothing
+- **Making a DATA object local ends by the caller's deadline (contract version 9).** `Context::Objects::ensure_local(id,
+  options, deadline)` and its asynchronous form bound admission, the cache, the fetch and the write here as one time, and
+  `store::DataLocal` says whether it is held, why not, and which peers had not answered
+  (`SimStore.ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`). `ensure_local(id, foreground)` is
+  **deprecated**. `hydrate` keeps to `options.deadline` in its cache write too
 - **Making a CONTROL object local ends by the caller's deadline (contract version 9).** `Context::Control::ensure_local`
   took no deadline and asked each peer in turn, each call given the whole per-peer bound, so a one-way cut held the
   caller, and a store worker, that bound once per peer. `ensure_local(id, deadline)` and its asynchronous form ask every

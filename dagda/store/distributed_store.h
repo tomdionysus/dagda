@@ -243,7 +243,8 @@ struct DAGDA_EXPORT ReadOptions {
   dannan::sched::FrameType frame = dannan::sched::FrameType::foreground;  ///< The class its frames go in.
   /// One time across the local, cache and remote stages. Zero: none of its own, as
   /// Macha's: admission waits under the arbiter's window, and each peer's answer
-  /// under call_no_progress.
+  /// under call_no_progress. With one, a holder that has sent nothing for half of the time
+  /// left when it was asked has the next asked beside it, and the first good copy is taken.
   std::chrono::milliseconds deadline{0};
   /// Rotates equal-scored replicas, so a file's stripes spread over them.
   size_t stripe = 0;
@@ -259,6 +260,17 @@ struct DAGDA_EXPORT ReadResult {
   std::optional<dannan::identity::NodeId> served_by;
   FetchAnswer answer = FetchAnswer::try_later;  ///< What asking for it came to.
   ReadEnd end = ReadEnd::unavailable;           ///< How the read ended.
+  /// Bringing nothing: the peers asked that had not answered, sorted (contract version 9).
+  std::vector<dannan::identity::NodeId> given_up;
+};
+
+/// What making a DATA object local came to: `held`, it is in this node's pool. Otherwise
+/// `why` says what stopped it or that the deadline passed, and `given_up` names, sorted, the
+/// peers asked that had not answered (contract version 9).
+struct DAGDA_EXPORT DataLocal {
+  bool held = false;                               ///< In this node's pool.
+  std::vector<dannan::identity::NodeId> given_up;  ///< Not held: the peers asked that had not answered, sorted.
+  std::string why;                                 ///< Not held: what stopped it.
 };
 
 /// What an asynchronous claim came to. `ran`: it ran to its end, and then
@@ -720,7 +732,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   bool cache_local(const ObjectId& id, std::span<const uint8_t> data);
   /// Whether the node has a cache to fill.
   bool hydration_available() const;
-  /// True once the object is here, fetched into the cache if it was not.
+  /// True once the object is here, fetched into the cache if it was not. options.deadline,
+  /// when positive, bounds the fetch and the cache's write together.
   bool hydrate(const ObjectId& id, ReadOptions options = {});
   /// Claims here whichever of `ids` this node holds, and returns the rest, sorted
   /// and unique (Macha's retain_data_here).
@@ -797,7 +810,16 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void erase_all(const ObjectId& id);
   /// Makes a DATA object local: held and valid, else from the cache, else
   /// fetched. The claim walk's restorer.
+  /// @deprecated A hosted system uses the form with a deadline, which names the peers given
+  /// up on. This one has none of its own: admission's window and each peer's no-progress
+  /// bound end it.
   bool ensure_local(const ObjectId& id, bool foreground = false);
+  /// The same ended by `deadline`, which replaces options.deadline: one time across
+  /// admission, the cache, the fetch and the write here.
+  DataLocal ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline);
+  /// The same, on the store's workers, its result posted to `executor`, never inline.
+  void ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                    std::function<void(DataLocal)> done);
 
   /// One repair step: reports what landed since the last step, then tops up the window
   /// of transfers, the most urgent first, until `byte_budget` is spent, `window` is
@@ -997,6 +1019,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// `until`: the deadline a read's earlier stages already ran on.
   ReadResult get_remote(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist,
                         std::optional<dannan::contract::TimePoint> until = std::nullopt);
+  /// What is left until `until`, never less than zero; no_caller_deadline with none.
+  std::optional<std::chrono::milliseconds> left_of(const std::optional<dannan::contract::TimePoint>& until) const;
+  DataLocal make_local(const ObjectId& id, const ReadOptions& options, std::optional<dannan::contract::TimePoint> until);
   /// Joins the fetch of `id` in flight, or leads a new one, as one more waiter; `on_done`
   /// is told once it is done, outside its lock.
   /// `sample_link`: a fetch it leads teaches the link's estimate as it lands; repair's do
