@@ -74,6 +74,25 @@ thread pays it as nodes come back: the object offered to every node known, and t
 the same dot and writer until as many nodes hold it as the scope sought. A debt whose object this
 node no longer holds and cannot fetch is forgotten. A claim of scope `here` owes nothing.
 
+An offer is bounded by its caller (contract version 9): `offer(ids, deadline)`, or its asynchronous
+form with an executor, asks every node present at once and ends by the deadline. The result names
+who still lacks the objects: `given_up`, the present nodes that had not taken every one by then, and
+`absent`, the nodes known but not present. Both are owed, and paid as above. `offer(ids)` without a
+deadline is bounded by the store's `control_call` and `metadata_call` together.
+
+A claim's deadline bounds the claim's work, not only its answer (contract version 9). When
+`Claims::retain` of CONTROL objects is given a deadline, the store makes this node's claim first,
+then asks the peers it needs side by side within what is left, and places no call once the deadline
+has passed. `ClaimEvidence::given_up` names the present nodes that had not taken the claim by then,
+and `owed` says the rest is owed under the same dot, paid as above.
+
+Fetching a CONTROL object this node lacks ends by its caller's deadline too (contract version 9).
+`Control::ensure_local(id, deadline)`, or its asynchronous form, asks every peer present at once,
+keeps the first copy that checks against its id, and answers by the deadline. `ControlLocal` says
+whether it is held, names the peers asked and, when it is not held, those that had not answered in
+time. Already held here, it answers held with no peer asked. `ensure_local(id)` without a deadline
+is bounded by the store's `metadata_call`.
+
 `Context::Control::copies` counts a CONTROL object as `Objects::copies` counts a DATA one, with
 `wanted` every node known, since an offer reaches each:
 

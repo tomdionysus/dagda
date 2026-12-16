@@ -270,14 +270,40 @@ struct DAGDA_EXPORT RetainOutcome {
   std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
   bool held_here = false;        ///< CONTROL: the local claim held.
   std::string why;               ///< What stopped it.
+  /// CONTROL: present nodes asked that had not taken the claim by the deadline, sorted
+  /// (contract version 9).
+  std::vector<dannan::identity::NodeId> given_up;
+  /// CONTROL: the claim fell short of its scope, and the rest is owed under the same dot
+  /// (contract version 9).
+  bool owed = false;
+};
+
+/// What a CONTROL claim came to: `held_here`, this node's own claim held; `held_by`, the
+/// nodes it holds on, this one included. `given_up` names, sorted, the present nodes asked
+/// that had not taken it by the deadline; `not_local` the objects, sorted, that could not
+/// be made local in time and so were not claimed (their holder's head protects them);
+/// `owed`, the claim fell short of its scope and the rest is owed under the same dot
+/// (contract version 9).
+struct DAGDA_EXPORT ControlClaim {
+  bool held_here = false;                          ///< This node's own claim held.
+  size_t held_by = 0;                              ///< Nodes holding the claim, this one included.
+  std::vector<dannan::identity::NodeId> given_up;  ///< Present nodes asked that had not taken it by the deadline, sorted.
+  std::vector<ObjectId> not_local;                 ///< Objects not made local in time, so not claimed, sorted.
+  bool owed = false;                               ///< Short of its scope: the rest is owed.
 };
 
 /// What a CONTROL offer did: `held_by` counts the nodes that hold every object
-/// afterwards, the offering node included.
+/// afterwards, the offering node included. Every node known that does not is named,
+/// in `given_up` or `absent`, and is still owed (contract version 8).
 struct DAGDA_EXPORT ControlOffer {
   size_t held_by = 0;       ///< Nodes holding every object afterwards, the offering node included.
   size_t objects_sent = 0;  ///< Objects sent to peers.
   uint64_t bytes_sent = 0;  ///< Bytes sent to peers.
+  /// Present nodes asked that had not taken every object by the deadline, sorted
+  /// (contract version 9).
+  std::vector<dannan::identity::NodeId> given_up;
+  /// Nodes known but not present, so not asked, sorted (contract version 9).
+  std::vector<dannan::identity::NodeId> absent;
 };
 
 /// Macha's figures (config.hpp:602-640), with its defaults, and Dagda's.
@@ -599,6 +625,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// not the id's ("object hash mismatch") or larger than an extent.
   WriteEvidence write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options = {});
   /// The same, run on the store's workers, its evidence posted to `executor`, never inline.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void write(const ObjectId& id, Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done);
   /// Macha's forms: the id-returning ones throw StorageUnavailable when the
   /// write landed nowhere (or std::runtime_error when cancelled); the bool
@@ -625,6 +652,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// each copy awaiting its barrier for it.
   std::optional<WriteEvidence> status(Ticket ticket) const;
   /// Completes on `executor` when the ticket settles or at the deadline.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void wait(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, WriteDone done);
   /// The same, waited for on this thread; nothing for a ticket forgotten.
   std::optional<WriteEvidence> wait(Ticket ticket, std::chrono::milliseconds deadline);
@@ -637,12 +665,14 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// named it. Each ticket keeps its own level and evidence.
   using ManyDone = std::function<void(std::vector<WriteEvidence>)>;
   /// The wait over many, completing on `executor`.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void wait(std::vector<Ticket> tickets, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ManyDone done);
   /// The same, waited for on this thread.
   std::vector<WriteEvidence> wait(const std::vector<Ticket>& tickets, std::chrono::milliseconds deadline);
   /// As wait(), but until no member is pending at all (WriteEvidence::
   /// complete): the report a ticket makes again once repair or prompt
   /// replication has landed the last copy it was owed.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void wait_complete(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, WriteDone done);
   /// The same, waited for on this thread.
   std::optional<WriteEvidence> wait_complete(Ticket ticket, std::chrono::milliseconds deadline);
@@ -650,6 +680,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// Reads.
   ReadResult read(const ObjectId& id, ReadOptions options = {});
   /// The same, run on the store's workers, its result posted to `executor`, never inline.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void read(const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor, ReadDone done);
   /// Macha's get: the bytes, or nothing when the read did not serve them.
   std::optional<Bytes> get(const ObjectId& id, ReadOptions options = {});
@@ -728,6 +759,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   CopyCount copies(const ObjectId& id, std::chrono::milliseconds deadline);
   /// The same on one of the store's workers, completing on `executor`; a store stopping answers
   /// with nobody asked.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done);
   /// Objects whose copies this node still owes (Stores::owed); 0 without a record. Waits on nothing.
   size_t owed_count() const;
@@ -739,6 +771,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   CopyCount control_copies(const ObjectId& id, std::chrono::milliseconds deadline);
   /// The same on one of the store's workers, completing on `executor`; a store stopping answers
   /// with nobody asked.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void control_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done);
   /// CONTROL debts this node still records (an offer or a claim short of its scope); 0 without
   /// a record. Waits on nothing.
@@ -786,12 +819,30 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// node checks `writer` as it checks a write (WriteScope); a node that
   /// refuses it claims nothing.
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, const WriteScope& writer = {});
-  /// The CONTROL claim, as above.
+  /// The CONTROL claim, as above, ending by `deadline`: the peers it needs are asked side
+  /// by side, every call placed within what is left, and when the deadline passes no
+  /// further call is placed. What it fell short of is named and owed (ControlClaim).
+  ControlClaim retain_control(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, ClaimScope scope, const WriteScope& writer,
+                              std::chrono::milliseconds deadline);
+  /// The CONTROL claim, bounded by claim_bound().
+  /// @deprecated Use the form with a deadline, which names what it gave up on.
   bool retain_control(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, ClaimScope scope = ClaimScope::everywhere,
                       const WriteScope& writer = {});
+  /// The bound a claim given no deadline runs within: what one peer's claim could take
+  /// before contract version 9 (two control calls and a metadata call).
+  std::chrono::milliseconds claim_bound() const { return 2 * _options.control_call + _options.metadata_call; }
+  /// The bound a CONTROL fetch given no deadline runs within: one peer's metadata call, for
+  /// every peer at once.
+  std::chrono::milliseconds fetch_bound() const { return _options.metadata_call; }
   /// Either claim, run on the store's workers and its outcome posted to
-  /// `executor`, never inline. `scope` is read for CONTROL only. Waits on
-  /// what the blocking form waits on, each peer within control_call.
+  /// `executor`, never inline. `scope` is read for CONTROL only. The CONTROL
+  /// claim ends by `deadline`, as retain_control's form with one.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
+  void retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
+              std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, RetainDone done);
+  /// The same, bounded by claim_bound().
+  /// @deprecated Use the form with a deadline.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
               boost::asio::any_io_executor executor, RetainDone done);
 
@@ -811,16 +862,36 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   RemoveEvidence remove(const std::vector<ObjectId>& ids, const contract::RetentionClock& observed, const WriteScope& writer,
                         std::chrono::milliseconds deadline);
   /// The instant delete, on the store's workers, its evidence posted to `executor`.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, RemoveDone done);
   /// Offers CONTROL objects this node holds to every other node present: each
-  /// is asked what it lacks and sent only that, at speculative priority.
+  /// is asked what it lacks and sent only that, at speculative priority. Every
+  /// peer is asked at once and the whole offer ends by `deadline`; a peer that
+  /// had not taken every object by then is named in ControlOffer::given_up and
+  /// owed. On the caller's thread.
+  ControlOffer offer_control(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline);
+  /// The same, on the store's workers, its result posted to `executor`, never inline.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
+  void offer_control(std::vector<ObjectId> ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                     std::function<void(ControlOffer)> done);
+  /// The same, bounded by control_call and metadata_call together: what one peer
+  /// could take before contract version 9, now for every peer at once.
+  /// @deprecated Use offer_control(ids, deadline) or its asynchronous form.
   ControlOffer offer_control(const std::vector<ObjectId>& ids);
   /// Makes a CONTROL object local, fetching it from a peer that holds it.
   bool ensure_control_local(const ObjectId& id) override;
   /// The same, every peer asked at once at `frame` and the whole wait `bound` at most, for a caller
   /// that must not wait on the network longer (a peer's history push applied in its handler).
   bool ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame);
+  /// Made local by `deadline` (contract version 9): every present peer asked at once, the
+  /// first copy that checks kept, the work ended by the deadline. The result names the peers
+  /// asked and those given up on.
+  ControlLocal ensure_control_local(const ObjectId& id, std::chrono::milliseconds deadline);
+  /// The same, on the store's workers, its result posted to `executor`, never inline.
+  /// The executor must outlive stop(): calls in flight at stop are answered on it.
+  void ensure_control_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                            std::function<void(ControlLocal)> done);
 
   /// What prompt replication has done since start.
   PromptReplicationStats prompt_replication_stats() const;
@@ -954,8 +1025,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // True when every id is claimed on `target`. A peer is sent retain_batch ids a
   // message; `claimed`, when given, gathers the ids of every batch it acknowledged.
   bool retain_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids,
-                 const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr);
-  bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out);
+                 const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr,
+                 const std::function<std::chrono::milliseconds()>& remaining = {});
+  // `remaining`, when given, bounds every call it places, and none is placed once it is zero.
+  bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out,
+                        const std::function<std::chrono::milliseconds()>& remaining = {});
   std::map<ObjectId, std::vector<dannan::membership::NodeRecord>> select_present_batched(
       const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor);
   std::map<dannan::identity::NodeId, std::map<ObjectId, bool>> batched_have_objects(
