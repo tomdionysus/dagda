@@ -340,6 +340,8 @@ class DAGDA_EXPORT Replica {
   void note_set_aside_locked() DANNAN_REQUIRES(_mutex);
   void load_set_aside_since_locked() DANNAN_REQUIRES(_mutex);
   void persist_set_aside_since_locked() DANNAN_REQUIRES(_mutex);
+  // Makes the frame of a head that names a tree whole, whatever it arrived as.
+  static void keep_rooted_whole(HistoryEntry& entry, const Materialization& head);
   HistoryEntry history_for_current(std::span<const uint8_t> delta = {}) DANNAN_REQUIRES(_mutex);
   // The cached value for `record`, decoded and cached if it has none.
   std::shared_ptr<const Materialization> cache_materialization_locked(const Record& record) const DANNAN_REQUIRES(_mutex);

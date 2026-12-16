@@ -1264,15 +1264,26 @@ void Replica::ensure_history_root(const Record& record) {
   (void)cache_materialization_locked(record);
 }
 
+// A head with a tree is kept whole. Replaying a delta reads tree nodes of the heads before it,
+// which the collector removes once no head names them, so a head kept as one could not be rebuilt
+// after a restart. Its payload is its root, clock and stamp: the tree is objects of its own.
+void Replica::keep_rooted_whole(HistoryEntry& entry, const Materialization& head) {
+  if (entry.body == HistoryEntry::Body::full || !head.fields.root) return;
+  entry.body = HistoryEntry::Body::full;
+  entry.payload.assign(head.record.payload.begin(), head.record.payload.end());
+}
+
 HistoryEntry Replica::history_for_current(std::span<const uint8_t> delta) {
   HistoryEntry entry;
   entry.generation = _current.generation;
   entry.previous = _current.previous;
   entry.hash = _current.hash;
   entry.previous_known = _current.generation > 1 && _current.previous != Hash256{};
-  entry.merge_parents = _codec->head_fields(decode_counted(_current.payload)).merge_parents;
+  const auto fields = _codec->head_fields(decode_counted(_current.payload));
+  entry.merge_parents = fields.merge_parents;
   constexpr uint64_t full_anchor_interval = 256;
-  if (!delta.empty() && _current.generation % full_anchor_interval != 0) {
+  // Whole with a tree, as keep_rooted_whole().
+  if (!delta.empty() && !fields.root && _current.generation % full_anchor_interval != 0) {
     entry.body = HistoryEntry::Body::delta;
     entry.payload.assign(delta.begin(), delta.end());
   } else {
@@ -1715,6 +1726,8 @@ bool Replica::import_history(const HistoryEntry& input) {
   } catch (...) {
     return false;
   }
+  const bool built_on_parent = entry.body == HistoryEntry::Body::delta;
+  keep_rooted_whole(entry, *candidate);
   const auto frame = encode_history_frame(entry);
 
   Lock durable(_durable_mutex);
@@ -1722,7 +1735,7 @@ bool Replica::import_history(const HistoryEntry& input) {
   {
     Lock lock(_mutex);
     if (_history.contains(entry.hash)) return true;
-    if (entry.body == HistoryEntry::Body::delta && !_history.contains(entry.previous)) return false;
+    if (built_on_parent && !_history.contains(entry.previous)) return false;
     file_offset = _history_bytes;
   }
   write_history_frame(frame, file_offset);
@@ -1801,6 +1814,8 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
                                                                        : "identity-mismatch"));
     return false;
   }
+  const bool built_on_parent = entry.body == HistoryEntry::Body::delta;
+  keep_rooted_whole(entry, *reconstructed);
   const auto frame = encode_history_frame(entry);
 
   Lock durable(_durable_mutex);
@@ -1808,7 +1823,7 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
   {
     Lock lock(_mutex);
     if (_history.contains(record.hash)) return true;
-    if (entry.body == HistoryEntry::Body::delta && !_history.contains(entry.previous)) return false;
+    if (built_on_parent && !_history.contains(entry.previous)) return false;
     file_offset = _history_bytes;
   }
   write_history_frame(frame, file_offset);
