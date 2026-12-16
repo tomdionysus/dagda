@@ -104,6 +104,27 @@ TEST(HeadsControlNodeStore, ACommitHoldsEveryNodeItsRootNamesAndWritesOnlyWhatIs
   EXPECT_EQ(again.written().size(), tree.stats(tree.build(entries, again), again).depth);
 }
 
+// A commit that comes back to a tree the node holds from before, superseded and waiting to be
+// swept, names its nodes again: each counts as new, so a sweep that judged it old leaves it.
+TEST(HeadsControlNodeStore, ANodeACommitUsesAgainIsNotOldToASweep) {
+  Bed bed;
+  const auto tree = neutral_tree();
+  const auto entries = shaped_entries(2, 4);
+  auto commit = ControlTreeNodeStore::for_commit(*bed.control, bed.peers);
+  const auto root = tree.build(entries, commit);
+  const auto nodes = commit.written();
+  ASSERT_FALSE(nodes.empty());
+  bed.bed.wall.advance(std::chrono::hours(2));
+  for (const auto& id : nodes) ASSERT_TRUE(bed.control->older_than(id, std::chrono::hours(1)));
+
+  auto again = ControlTreeNodeStore::for_commit(*bed.control, bed.peers);
+  ASSERT_EQ(tree.build(entries, again), root);
+  for (const auto& id : nodes) {
+    EXPECT_FALSE(bed.control->remove_if_older_than(id, std::chrono::hours(1))) << "swept from under the commit that names it";
+    EXPECT_TRUE(bed.control->has(id));
+  }
+}
+
 TEST(HeadsControlNodeStore, ACommitThatCannotHoldANodeThrowsSoNoRootIsPublished) {
   test::StoreBed bed;
   auto options = store::LocalStoreOptions::loose_only(16);

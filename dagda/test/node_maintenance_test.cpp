@@ -554,6 +554,86 @@ TEST(NodeMaintenance, WithNoOwnerSupersededRegisterNodesGo) {
   a.stop();
 }
 
+// A node that only follows holds copies of the tree's nodes under the author's claims. They go
+// there too, and what the head names stays on both.
+TEST(NodeMaintenance, WithNoOwnerSupersededRegisterNodesGoOnAFollowerToo) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string name = "test/gc-follower";
+  const auto space = open_registers(a, name);
+  ASSERT_EQ(open_registers(b, name), space);
+  (void)commit_refs(a, space, "k", {});
+  constexpr int commits = 24;
+  const auto settled_a = a.control().list().size();
+  for (int n = 0; n < commits; ++n) {
+    const auto value = bytes_of("v" + std::to_string(n));
+    ASSERT_TRUE(a.api().registers().commit(space, {heads::RegisterOp::put("k", value)}, register_deadline).mutation.finished);
+  }
+  ASSERT_GE(a.control().list().size(), settled_a + commits) << "each commit writes a node of its own";
+  const auto tip = [&](ClusterNode& node) {
+    (void)node.api().heads().read(space, HeadRead::converged, register_deadline);
+    return node.dagda_node().spaces()->find(space)->replica().committed().hash;
+  };
+  ASSERT_TRUE(wait_until([&] { return tip(a) == tip(b); }));
+  // The grace is stepped between passes; the claims and releases cross on their own time, so the
+  // rounds are repeated until both have settled.
+  const auto few = [&](ClusterNode& node) { return node.control().list().size() <= settled_a; };
+  EXPECT_TRUE(wait_until([&] {
+    (void)a.run_maintenance_once();
+    (void)b.run_maintenance_once();
+    wall.advance(10min);
+    return few(a) && few(b);
+  })) << "a holds "
+      << a.control().list().size() << ", b " << b.control().list().size() << ", settled " << settled_a;
+  const dannan::contract::SteadyTimeSource steady;
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; }, steady);
+  const auto inventory = provider.inventory({});
+  ASSERT_TRUE(inventory.complete);
+  ASSERT_FALSE(inventory.control.empty());
+  for (const auto& id : inventory.control) {
+    EXPECT_TRUE(a.control().has(id));
+    EXPECT_TRUE(b.control().has(id));
+  }
+  b.stop();
+  a.stop();
+}
+
+// A space that is never quiet: a commit comes between every two passes, so each finds the
+// inventory behind. What the commits supersede still goes, both the objects and the nodes: what
+// is held is bounded by the grace and not by how long the node has run.
+TEST(NodeMaintenance, WithACommitBeforeEveryPassWhatTheySupersedeStillGoes) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto space = open_registers(a, "test/gc-never-quiet");
+  const auto first = orphan(a, 200);
+  (void)commit_refs(a, space, "k", {first});
+  const auto settled = a.control().list().size();
+  constexpr int passes = 40;
+  for (int n = 0; n < passes; ++n) {
+    (void)commit_refs(a, space, "k", {orphan(a, 201 + n)});
+    (void)a.run_maintenance_once();
+    wall.advance(10min);
+  }
+  EXPECT_FALSE(a.data().has(first)) << "superseded " << passes << " commits ago, and still here";
+  EXPECT_LT(a.control().list().size(), settled + passes / 2) << "superseded register nodes stay while the space is written";
+  EXPECT_TRUE(a.data().has(store::object_id(test::numbered(200 + passes)))) << "the object the head names was removed";
+  a.stop();
+}
+
 // What the sweep removed must not be needed again: two heads stand side by side, the nodes of
 // the heads before them are gone, and the node starts again with no peer to ask. Both heads are
 // rebuilt from what it holds.
