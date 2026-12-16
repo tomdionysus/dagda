@@ -270,8 +270,8 @@ struct DAGDA_EXPORT RetainOutcome {
   std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
   bool held_here = false;        ///< CONTROL: the local claim held.
   std::string why;               ///< What stopped it.
-  /// CONTROL: present nodes asked that had not taken the claim by the deadline, sorted
-  /// (contract version 9).
+  /// CONTROL: present nodes asked that had not taken the claim by the deadline; DATA: present
+  /// nodes that did not answer in time. Sorted (contract version 9).
   std::vector<dannan::identity::NodeId> given_up;
   /// CONTROL: the claim fell short of its scope, and the rest is owed under the same dot
   /// (contract version 9).
@@ -290,6 +290,14 @@ struct DAGDA_EXPORT ControlClaim {
   std::vector<dannan::identity::NodeId> given_up;  ///< Present nodes asked that had not taken it by the deadline, sorted.
   std::vector<ObjectId> not_local;                 ///< Objects not made local in time, so not claimed, sorted.
   bool owed = false;                               ///< Short of its scope: the rest is owed.
+};
+
+/// What a DATA claim came to. `unheld` names, sorted, the objects no node claimed: none
+/// present holds them, or those that may did not answer in time, and are then in `given_up`,
+/// sorted (contract version 9).
+struct DAGDA_EXPORT DataClaim {
+  std::vector<ObjectId> unheld;                    ///< Objects no node claimed, sorted.
+  std::vector<dannan::identity::NodeId> given_up;  ///< Present nodes that did not answer in time, sorted.
 };
 
 /// What a CONTROL offer did: `held_by` counts the nodes that hold every object
@@ -818,7 +826,14 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// nearest; false only when the local claim did not hold. Each claiming
   /// node checks `writer` as it checks a write (WriteScope); a node that
   /// refuses it claims nothing.
+  /// @deprecated Use the form with a deadline, which names what it gave up on. This one is
+  /// bounded by claim_bound().
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, const WriteScope& writer = {});
+  /// The DATA claim, as above, ending by `deadline`: every call is placed within what is
+  /// left. A round that asks who holds what takes at most half of it and the claims leave a
+  /// quarter, so a silent node leaves time for the others; it is asked nothing more, and is
+  /// named (DataClaim).
+  DataClaim retain_data(const std::vector<ObjectId>& ids, const contract::RetentionDot& dot, const WriteScope& writer, std::chrono::milliseconds deadline);
   /// The CONTROL claim, as above, ending by `deadline`: the peers it needs are asked side
   /// by side, every call placed within what is left, and when the deadline passes no
   /// further call is placed. What it fell short of is named and owed (ControlClaim).
@@ -835,8 +850,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// every peer at once.
   std::chrono::milliseconds fetch_bound() const { return _options.metadata_call; }
   /// Either claim, run on the store's workers and its outcome posted to
-  /// `executor`, never inline. `scope` is read for CONTROL only. The CONTROL
-  /// claim ends by `deadline`, as retain_control's form with one.
+  /// `executor`, never inline. `scope` is read for CONTROL only. Either claim's
+  /// work ends by `deadline`, as the forms above with one.
   /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
               std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, RetainDone done);
@@ -963,7 +978,15 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void note_unsourceable(const ObjectId& id);
   void note_local_unreadable(const ObjectId& id);
 
-  bool put_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame);
+  bool put_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame,
+              std::optional<std::chrono::milliseconds> within = std::nullopt);
+  /// What a claim ending by a deadline has left, and the nodes that did not answer it.
+  struct ClaimBound {
+    std::function<std::chrono::milliseconds()> remaining;
+    std::set<dannan::identity::NodeId> silent;
+  };
+  /// Whether `target` holds the object; nothing when it did not answer within `bound`.
+  std::optional<bool> probe_on(const dannan::membership::NodeRecord& target, const ObjectId& id, std::chrono::milliseconds bound);
   /// An extent of the reader's class of the node's memory, waited for under the
   /// read's deadline (or the no-progress bound with none) and its cancel; nothing
   /// past either.
@@ -1023,18 +1046,19 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
                    bool control);
 
   // True when every id is claimed on `target`. A peer is sent retain_batch ids a
-  // message; `claimed`, when given, gathers the ids of every batch it acknowledged.
+  // message; `claimed`, when given, gathers the ids of every batch it acknowledged, and
+  // `silent` is set when a message had no answer.
   bool retain_on(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids,
                  const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed = nullptr,
-                 const std::function<std::chrono::milliseconds()>& remaining = {});
+                 const std::function<std::chrono::milliseconds()>& remaining = {}, bool* silent = nullptr);
   // `remaining`, when given, bounds every call it places, and none is placed once it is zero.
   bool offer_control_on(const dannan::membership::NodeRecord& target, const std::vector<ObjectId>& ids, dannan::sched::FrameType frame, ControlOffer& out,
                         const std::function<std::chrono::milliseconds()>& remaining = {});
   std::map<ObjectId, std::vector<dannan::membership::NodeRecord>> select_present_batched(
-      const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor);
+      const std::map<ObjectId, std::vector<dannan::membership::NodeRecord>>& candidates_by_object, size_t floor, ClaimBound& bound);
   std::map<dannan::identity::NodeId, std::map<ObjectId, bool>> batched_have_objects(
       const std::map<dannan::identity::NodeId, dannan::membership::NodeRecord>& node_info,
-      const std::map<dannan::identity::NodeId, std::vector<ObjectId>>& ids_by_node);
+      const std::map<dannan::identity::NodeId, std::vector<ObjectId>>& ids_by_node, ClaimBound& bound);
 
   dannan::Context& _context;
   dannan::status::ActivityClocks& _activity;

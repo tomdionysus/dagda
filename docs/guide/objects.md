@@ -86,6 +86,11 @@ then asks the peers it needs side by side within what is left, and places no cal
 has passed. `ClaimEvidence::given_up` names the present nodes that had not taken the claim by then,
 and `owed` says the rest is owed under the same dot, paid as above.
 
+A claim of DATA objects ends by its deadline in the same way. The nodes that may hold each object
+are asked, then claimed on; one that does not answer leaves time for the others, is asked nothing
+more by that claim, and is named in `given_up`. `unheld` names the objects no node claimed: with
+`given_up` empty no node present holds them, otherwise one of the nodes named there may.
+
 Fetching a CONTROL object this node lacks ends by its caller's deadline too (contract version 9).
 `Control::ensure_local(id, deadline)`, or its asynchronous form, asks every peer present at once,
 keeps the first copy that checks against its id, and answers by the deadline. `ControlLocal` says

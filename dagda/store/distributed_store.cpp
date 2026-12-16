@@ -1574,14 +1574,15 @@ bool DistributedStore::put_here(const ObjectId& id, std::span<const uint8_t> dat
   return true;
 }
 
-bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, FrameType frame) {
+bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std::span<const uint8_t> data, FrameType frame,
+                              std::optional<std::chrono::milliseconds> within) {
   if (target.id == _self) {
     // A copy this node takes for repair or replication is its own write.
     if (const auto refusal = scope_refusal(writer_of(std::nullopt, {}))) {
       _logger.debug("local copy refused id=" + to_string(id) + " " + *refusal);
       return false;
     }
-    const auto admitted = admit_data(frame, data.size(), no_caller_deadline);
+    const auto admitted = admit_data(frame, data.size(), within ? within : no_caller_deadline);
     if (!admitted) return false;
     const bool held = _data.has(id);
     const bool ok = _data.put(id, data);
@@ -1593,7 +1594,7 @@ bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std:
   const auto started = _time.now();
   const auto outcome = call_and_wait(target, message::put_object,
                                      message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead)), frame,
-                                     _options.object_transfer_call, peer_call_watch());
+                                     within ? std::min(_options.object_transfer_call, *within) : _options.object_transfer_call, peer_call_watch());
   const bool ok = outcome.reply && outcome.reply->type == dannan::net::message::ok;
   if (ok) note_network(data.size(), _time.now() - started);
   // Foreground bytes moved, as Macha's put_on notes them (ds:1345-1346 at f0597a4).
@@ -3042,11 +3043,14 @@ void DistributedStore::local_writer_loop(std::stop_token stop) {
 
 // ---- Presence and claims ---------------------------------------------------
 
-bool DistributedStore::has_on(const NodeRecord& target, const ObjectId& id) {
+bool DistributedStore::has_on(const NodeRecord& target, const ObjectId& id) { return probe_on(target, id, _options.control_call).value_or(false); }
+
+std::optional<bool> DistributedStore::probe_on(const NodeRecord& target, const ObjectId& id, std::chrono::milliseconds bound) {
   // A presence probe, not a claim: no decrypt here, an index lookup.
   if (target.id == _self) return _data.has(id);
-  const auto outcome = call_and_wait(target, message::have_object, message::encode_id(id), FrameType::speculative, _options.control_call);
-  if (!outcome.reply || outcome.reply->type != message::bool_reply) return false;
+  const auto outcome = call_and_wait(target, message::have_object, message::encode_id(id), FrameType::speculative, bound);
+  if (!outcome.reply) return std::nullopt;
+  if (outcome.reply->type != message::bool_reply) return false;
   try {
     return message::decode_bool(outcome.reply->payload);
   } catch (const std::exception&) {
@@ -3055,7 +3059,8 @@ bool DistributedStore::has_on(const NodeRecord& target, const ObjectId& id) {
 }
 
 std::map<NodeId, std::map<ObjectId, bool>> DistributedStore::batched_have_objects(const std::map<NodeId, NodeRecord>& node_info,
-                                                                                  const std::map<NodeId, std::vector<ObjectId>>& ids_by_node) {
+                                                                                  const std::map<NodeId, std::vector<ObjectId>>& ids_by_node,
+                                                                                  ClaimBound& bound) {
   std::map<NodeId, std::map<ObjectId, bool>> results;
   // This node: an index lookup, no call.
   if (const auto self = ids_by_node.find(_self); self != ids_by_node.end()) {
@@ -3079,7 +3084,13 @@ std::map<NodeId, std::map<ObjectId, bool>> DistributedStore::batched_have_object
       chunks.emplace_back(node, std::move(chunk));
     }
   }
-  const auto outcomes = call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.presence_call, {}, &_calls);
+  // Half of what is left at most: a node that does not answer leaves time for the others.
+  const auto round_ends = _time.now() + bound.remaining() / 2;
+  const std::function<std::chrono::milliseconds()> in_round = [&] {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(round_ends - _time.now()));
+  };
+  const auto outcomes =
+      call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.presence_call, {}, &_calls, in_round);
   for (size_t i = 0; i < chunks.size(); ++i) {
     const auto& [node, ids] = chunks[i];
     std::vector<bool> present(ids.size(), false);
@@ -3092,6 +3103,7 @@ std::map<NodeId, std::map<ObjectId, bool>> DistributedStore::batched_have_object
         _logger.debug("retention presence batch peer=" + host + " error=" + error.what());
       }
     } else if (!outcome.reply) {
+      bound.silent.insert(node);
       _logger.debug("retention presence batch peer=" + host + " error=" + outcome_text(outcome));
     }
     auto& out = results[node];
@@ -3101,7 +3113,7 @@ std::map<NodeId, std::map<ObjectId, bool>> DistributedStore::batched_have_object
 }
 
 std::map<ObjectId, std::vector<NodeRecord>> DistributedStore::select_present_batched(const std::map<ObjectId, std::vector<NodeRecord>>& candidates_by_object,
-                                                                                     size_t floor) {
+                                                                                     size_t floor, ClaimBound& bound) {
   // For each object, its candidates in preference order until `floor` hold
   // it, the presence asked a node at a time for every object in one batch.
   std::map<ObjectId, std::vector<NodeRecord>> selected;
@@ -3120,6 +3132,7 @@ std::map<ObjectId, std::vector<NodeRecord>> DistributedStore::select_present_bat
       if (selected[id].size() >= floor) continue;
       auto& index = next_index[id];
       const auto& candidates = candidates_by_object.at(id);
+      while (index < candidates.size() && bound.silent.contains(candidates[index].id)) ++index;
       if (index >= candidates.size()) continue;
       const auto& candidate = candidates[index++];
       node_info[candidate.id] = candidate;
@@ -3127,7 +3140,7 @@ std::map<ObjectId, std::vector<NodeRecord>> DistributedStore::select_present_bat
       next_pending.push_back(id);
     }
     if (ids_by_node.empty()) break;
-    const auto results = batched_have_objects(node_info, ids_by_node);
+    const auto results = batched_have_objects(node_info, ids_by_node, bound);
     for (const auto& [node, ids] : ids_by_node) {
       const auto found = results.find(node);
       for (const auto& id : ids)
@@ -3141,7 +3154,7 @@ std::map<ObjectId, std::vector<NodeRecord>> DistributedStore::select_present_bat
 
 bool DistributedStore::retain_on(const NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& input,
                                  const contract::RetentionDot& dot, const message::WritePrincipal& writer, std::vector<ObjectId>* claimed,
-                                 const std::function<std::chrono::milliseconds()>& remaining) {
+                                 const std::function<std::chrono::milliseconds()>& remaining, bool* silent) {
   if (input.empty()) return true;
   auto ids = input;
   std::sort(ids.begin(), ids.end());
@@ -3175,8 +3188,12 @@ bool DistributedStore::retain_on(const NodeRecord& target, contract::RetentionCl
     const auto end = std::min(ids.size(), offset + _options.retain_batch);
     std::vector<ObjectId> batch(ids.begin() + static_cast<std::ptrdiff_t>(offset), ids.begin() + static_cast<std::ptrdiff_t>(end));
     const auto bound = remaining ? std::min(_options.control_call, remaining()) : _options.control_call;
-    if (bound.count() <= 0) return false;
+    if (bound.count() <= 0) {
+      if (silent) *silent = true;
+      return false;
+    }
     const auto outcome = call_and_wait(target, message::retain_objects, message::encode_retain({object_class, dot, batch, writer}), FrameType::loader, bound);
+    if (silent && !outcome.reply) *silent = true;
     if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
       _logger.debug("retention claim peer=" + target.host + " ids=" + std::to_string(batch.size()) + " error=" + outcome_text(outcome));
       return false;
@@ -3187,20 +3204,33 @@ bool DistributedStore::retain_on(const NodeRecord& target, contract::RetentionCl
 }
 
 std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>& input, const contract::RetentionDot& dot, const WriteScope& scope) {
+  return retain_data(input, dot, scope, claim_bound()).unheld;
+}
+
+DataClaim DistributedStore::retain_data(const std::vector<ObjectId>& input, const contract::RetentionDot& dot, const WriteScope& scope,
+                                        std::chrono::milliseconds deadline) {
   auto ids = input;
   std::sort(ids.begin(), ids.end());
   ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
-  std::vector<ObjectId> unheld;
-  if (ids.empty()) return unheld;
+  DataClaim out;
+  auto& unheld = out.unheld;
+  if (ids.empty()) return out;
   const auto writer = writer_of(scope.principal, scope.prefix);
   // Claims sought per object. A holder that is away is not claimed on: its
   // own head and the deletion grace protect its copy until it returns.
   const size_t floor = std::max<size_t>(1, _options.write_copies);
   const auto started = _time.now();
   const auto since_ms = [&] { return std::chrono::duration_cast<std::chrono::milliseconds>(_time.now() - started).count(); };
+  // Every call is placed within what is left of the caller's deadline, and a node that did not
+  // answer is not asked again: serially, each silent holder held a commit's claim, and a store
+  // worker, a whole call bound.
+  ClaimBound bound;
+  bound.remaining = [this, ends = started + deadline] {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+  };
   std::map<ObjectId, std::vector<NodeRecord>> candidates_by_object;
   for (const auto& id : ids) candidates_by_object.emplace(id, ranked(id));
-  auto selected_by_object = select_present_batched(candidates_by_object, floor);
+  auto selected_by_object = select_present_batched(candidates_by_object, floor, bound);
   const auto scan_ms = since_ms();
 
   // An object found on no node present has nothing to copy from and nobody
@@ -3220,6 +3250,8 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
     for (const auto& id : short_ids) {
       ReadOptions read_options;
       read_options.frame = FrameType::speculative;
+      read_options.deadline = bound.remaining() / 2;
+      if (read_options.deadline.count() <= 0) break;
       auto data = get(id, read_options);
       if (!data) continue;
       // Placed on the ranked nodes that lack it until `floor` hold it, as Macha's put
@@ -3231,7 +3263,10 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
       for (const auto& candidate : candidates_by_object[id]) {
         if (holders >= floor) break;
         if (std::any_of(present.begin(), present.end(), [&](const NodeRecord& held) { return held.id == candidate.id; })) continue;
-        if (put_on(candidate, id, *data, FrameType::loader)) {
+        if (bound.silent.contains(candidate.id)) continue;
+        const auto within = bound.remaining() / 2;
+        if (within.count() <= 0) break;
+        if (put_on(candidate, id, *data, FrameType::loader, within)) {
           ++holders;
           placed = true;
         }
@@ -3241,7 +3276,7 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
       candidates_by_object[id] = candidates;
       rescan.emplace(id, std::move(candidates));
     }
-    for (auto& [id, selected] : select_present_batched(rescan, floor)) selected_by_object[id] = std::move(selected);
+    for (auto& [id, selected] : select_present_batched(rescan, floor, bound)) selected_by_object[id] = std::move(selected);
   }
 
   std::map<NodeId, NodeRecord> node_info;
@@ -3256,17 +3291,29 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
   // :924-954 at f0597a4). The futures join before anything they read goes.
   // A node's claim may go in several messages: the ids of each one acknowledged count,
   // whether or not a later one failed.
+  // A quarter of what is left is kept for the objects still short after it.
   std::map<ObjectId, std::set<NodeId>> claimed;
-  std::vector<std::pair<NodeId, std::future<std::vector<ObjectId>>>> running;
+  struct Acknowledged {
+    std::vector<ObjectId> ids;
+    bool silent = false;
+  };
+  const auto claims_end = _time.now() + bound.remaining() * 3 / 4;
+  const std::function<std::chrono::milliseconds()> for_claims = [&] {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(claims_end - _time.now()));
+  };
+  std::vector<std::pair<NodeId, std::future<Acknowledged>>> running;
   running.reserve(batches.size());
   for (const auto& [node, batch] : batches)
-    running.emplace_back(node, std::async(std::launch::async, [this, &target = node_info.at(node), &batch, &dot, &writer] {
-                           std::vector<ObjectId> acknowledged;
-                           (void)retain_on(target, contract::RetentionClass::data, batch, dot, writer, &acknowledged);
+    running.emplace_back(node, std::async(std::launch::async, [this, &target = node_info.at(node), &batch, &dot, &writer, &for_claims] {
+                           Acknowledged acknowledged;
+                           (void)retain_on(target, contract::RetentionClass::data, batch, dot, writer, &acknowledged.ids, for_claims, &acknowledged.silent);
                            return acknowledged;
                          }));
-  for (auto& [node, done] : running)
-    for (const auto& id : done.get()) claimed[id].insert(node);
+  for (auto& [node, done] : running) {
+    const auto acknowledged = done.get();
+    for (const auto& id : acknowledged.ids) claimed[id].insert(node);
+    if (acknowledged.silent) bound.silent.insert(node);
+  }
 
   // Where a slow claim spends its time, as Macha's says (distributed_store.cpp:878-895
   // at 98b816d): the presence scan, objects placed again, per-object fallbacks.
@@ -3282,9 +3329,16 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
     }
     for (const auto& candidate : candidates_by_object[id]) {
       if (successful.size() >= floor) break;
-      if (successful.contains(candidate.id)) continue;
+      if (successful.contains(candidate.id) || bound.silent.contains(candidate.id)) continue;
+      const auto within = std::min(_options.control_call, bound.remaining() / 2);
+      if (within.count() <= 0) break;
       ++fallback_claims;
-      if (has_on(candidate, id) && retain_on(candidate, contract::RetentionClass::data, {id}, dot, writer)) successful.insert(candidate.id);
+      const auto held = probe_on(candidate, id, within);
+      if (!held) bound.silent.insert(candidate.id);
+      if (!held.value_or(false)) continue;
+      bool silent = false;
+      if (retain_on(candidate, contract::RetentionClass::data, {id}, dot, writer, nullptr, bound.remaining, &silent)) successful.insert(candidate.id);
+      if (silent) bound.silent.insert(candidate.id);
     }
     if (successful.size() < floor) ++under_claimed;
     if (successful.empty()) unheld.push_back(id);
@@ -3297,8 +3351,10 @@ std::vector<ObjectId> DistributedStore::retain_data(const std::vector<ObjectId>&
   if (const auto total = since_ms(); total >= 250)
     _logger.debug("DATA retention barrier ids=" + std::to_string(ids.size()) + " nodes=" + std::to_string(batches.size()) +
                   " total_ms=" + std::to_string(total) + " scan_ms=" + std::to_string(scan_ms) + " short=" + std::to_string(short_ids.size()) +
-                  " fallback_claims=" + std::to_string(fallback_claims) + " under_claimed=" + std::to_string(under_claimed));
-  return unheld;
+                  " fallback_claims=" + std::to_string(fallback_claims) + " under_claimed=" + std::to_string(under_claimed) +
+                  " silent=" + std::to_string(bound.silent.size()));
+  out.given_up.assign(bound.silent.begin(), bound.silent.end());
+  return out;
 }
 
 // The pull's transfers teach the network estimate, as Macha's (ds:2292-2295 at f0597a4).
@@ -3680,7 +3736,9 @@ void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectI
     RetainOutcome outcome;
     try {
       if (type == contract::RetentionClass::data) {
-        outcome.unheld = retain_data(ids, dot, writer);
+        auto claim = retain_data(ids, dot, writer, deadline);
+        outcome.unheld = std::move(claim.unheld);
+        outcome.given_up = std::move(claim.given_up);
       } else {
         auto claim = retain_control(ids, dot, scope, writer, deadline);
         outcome.held_here = claim.held_here;
