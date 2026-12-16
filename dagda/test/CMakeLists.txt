@@ -16,6 +16,7 @@ target_compile_definitions(dagda_test_fixtures INTERFACE DANNAN_TEST_TEMP_ROOT="
 add_executable(dagda_tests
   version_test.cpp
   context_test.cpp
+  three_in_a_row_test.cpp
   context_after_stop_test.cpp
   contract_gates_test.cpp
   contract_include_direction_test.cpp
