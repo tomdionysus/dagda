@@ -227,10 +227,13 @@ TEST(NodeMaintenance, TheRegisterSpacesAnswerWhatTheirHeadsName) {
   Cluster cluster;
   auto& a = cluster.add("a");
   a.start();
-  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [] { return std::vector<dannan::identity::NodeId>{}; });
+  const dannan::contract::SteadyTimeSource steady;
+  heads::RegisterReachability provider(
+      a.dagda_node().register_spaces(), a.dagda_node().spaces(), [] { return std::vector<dannan::identity::NodeId>{}; }, steady);
   EXPECT_EQ(provider.open_spaces(), 0u);
   EXPECT_EQ(provider.generation(), 0u);
   EXPECT_FALSE(provider.release_head());
+  EXPECT_FALSE(provider.control_epoch()) << "no space open, so nothing to answer for";
 
   const auto superseded = orphan(a, 30);
   const auto kept = orphan(a, 31);
@@ -279,11 +282,18 @@ TEST(NodeMaintenance, TheRegisterSpacesAnswerWhatTheirHeadsName) {
   unknown.bytes[0] = 0x77;
   EXPECT_THROW(provider.release(unknown), std::invalid_argument);
 
-  // No CONTROL epoch, no retirements.
-  EXPECT_FALSE(provider.control_epoch());
+  // A CONTROL epoch of its own each time it is asked, the last one held for a removal; no retirements.
+  const auto epoch = provider.control_epoch();
+  ASSERT_TRUE(epoch);
+  const auto later = provider.control_epoch();
+  ASSERT_TRUE(later);
+  EXPECT_GT(later->sequence, epoch->sequence);
+  EXPECT_GE(later->since, epoch->since);
   bool removed = false;
-  EXPECT_FALSE(provider.within_control_epoch(1, [&] { removed = true; }));
+  EXPECT_FALSE(provider.within_control_epoch(epoch->sequence, [&] { removed = true; }));
   EXPECT_FALSE(removed);
+  EXPECT_TRUE(provider.within_control_epoch(later->sequence, [&] { removed = true; }));
+  EXPECT_TRUE(removed);
 
   // A commit moves the generation, and the last inventory is behind it.
   (void)commit_refs(a, space, "more", {});
@@ -321,7 +331,8 @@ TEST(NodeMaintenance, ASecondHeadAtTheSameGenerationMovesTheRegisterStamp) {
   Cluster cluster;
   auto& a = cluster.add("a");
   a.start();
-  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  const dannan::contract::SteadyTimeSource steady;
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; }, steady);
   const auto mine = orphan(a, 60);
   const auto space = open_registers(a, "test/gc-siblings");
   auto* opened = a.dagda_node().spaces()->find(space);
@@ -534,7 +545,8 @@ TEST(NodeMaintenance, WithNoOwnerSupersededRegisterNodesGo) {
   }
   EXPECT_LE(a.control().list().size(), settled) << "superseded register nodes stay for ever";
   EXPECT_TRUE(a.control().has(unclaimed)) << "never claimed here, so not this node's to free with no owner";
-  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  const dannan::contract::SteadyTimeSource steady;
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; }, steady);
   const auto inventory = provider.inventory({});
   ASSERT_TRUE(inventory.complete);
   ASSERT_FALSE(inventory.control.empty());
@@ -580,7 +592,8 @@ TEST(NodeMaintenance, HeadsReadAfterTheirForebearsNodesAreSweptAndTheNodeStartsA
 
   a.restart();
   (void)open_registers(a, "test/gc-restart");
-  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  const dannan::contract::SteadyTimeSource steady;
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; }, steady);
   const auto inventory = provider.inventory({});
   EXPECT_TRUE(inventory.complete) << "a head could not be rebuilt";
   const auto named = sorted_ids(inventory.data);
@@ -1459,7 +1472,8 @@ TEST(NodeMaintenance, TheRegisterSpacesWithholdEveryNodeEverKnown) {
   const auto first = dannan::identity::NodeId::random();
   const auto second = dannan::identity::NodeId::random();
   std::vector<dannan::identity::NodeId> known{first};
-  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&] { return known; });
+  const dannan::contract::SteadyTimeSource steady;
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&] { return known; }, steady);
   const auto withheld = [&](const contract::Hash256& head, const dannan::identity::NodeId& node) {
     const auto clock = provider.release(head).clock;
     const auto found = clock.find(node);

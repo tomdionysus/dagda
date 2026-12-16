@@ -51,8 +51,10 @@ struct SpaceView;
 /// a start a peer's garbage waits until such a head is read. The node every register read names as
 /// its writer is a node id for good, whatever was proven.
 ///
-/// It answers no retirements, no batches and no CONTROL epoch: with no owner, CONTROL is never
-/// swept.
+/// It answers no retirements and no batches. Its CONTROL epoch is a sweep's own: a commit's new
+/// nodes are kept by their age and their claims, not by the epoch, so each sweep begins one and
+/// what the sweep before it saw unreferenced may go. A head older than the grace may therefore
+/// have lost nodes it alone names.
 ///
 /// Single owner: the collector's thread (or the node's maintenance lock) calls every operation
 /// but open_spaces(), which is thread-safe. `registers` and `spaces` outlive it.
@@ -60,8 +62,9 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
  public:
   /// Reads the spaces `registers` names through `spaces`; null `spaces` (heads off) answers as
   /// with no space open. `nodes` answers the ids of the nodes known now, this one's included;
-  /// every id it has answered stays withheld, as a node away is known no longer.
-  RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes);
+  /// every id it has answered stays withheld, as a node away is known no longer. An epoch's start
+  /// is read on `time`, the one the collector reads. `time` outlives it.
+  RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes, const dannan::contract::TimeSource& time);
 
   /// How many register spaces are open here: zero makes generation() zero, and the node's
   /// collector rests while no owner is registered either. Thread-safe; waits on nothing.
@@ -85,9 +88,9 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   /// std::invalid_argument for a head this provider did not answer. A head that cannot be read
   /// now makes it incomplete.
   contract::Reachability release(const contract::Hash256& head) override;
-  /// None: register spaces stage no CONTROL, and with no owner CONTROL is not swept.
+  /// A new epoch each time it is asked, begun now; none with no register space open.
   std::optional<contract::ControlEpoch> control_epoch() override;
-  /// False: there is no epoch to hold.
+  /// Runs `removal` and answers true while `sequence` is the last epoch answered; false otherwise.
   bool within_control_epoch(uint64_t sequence, const std::function<void()>& removal) override;
   /// Nothing: register spaces keep no retirements.
   void collect_garbage(const contract::GarbageCollection&) override;
@@ -120,6 +123,9 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   RegisterSpaces& _registers;
   Spaces* const _spaces;
   const std::function<std::vector<NodeId>()> _nodes;
+  const dannan::contract::TimeSource& _time;
+  // The last CONTROL epoch answered; zero before the first.
+  uint64_t _epoch = 0;
   // Every node id `_nodes` has answered, a register read named, or an author record replaced.
   std::set<NodeId> _known_nodes;
   // The peers' authors a commit has shown to be a space's own.

@@ -33,7 +33,7 @@ namespace dagda::ledger {
 ///   - the release head is a digest of both heads, none while either has none; its clock gives
 ///     each author the lowest clock any contributor listing it gives;
 ///   - the CONTROL epoch, its hold and tombstone collection are the owner's.
-/// With no owner there is no CONTROL epoch, so CONTROL is never swept, and no tombstones.
+/// With no owner the CONTROL epoch and its hold are the spaces', and there are no tombstones.
 ///
 /// Single owner: the collector's thread calls every operation, and the node calls set_owner()
 /// and has_owner() under the same maintenance lock. The contributors outlive it.
@@ -58,9 +58,9 @@ class DAGDA_EXPORT UnionReachability final : public contract::ReachabilityProvid
   /// What a digest release_head() answered refers to, both contributors asked; any other head
   /// goes to the owner, or to the spaces with none.
   contract::Reachability release(const contract::Hash256& head) override;
-  /// The owner's; none with no owner.
+  /// The owner's; the spaces' with no owner.
   std::optional<contract::ControlEpoch> control_epoch() override;
-  /// The owner's; false with no owner.
+  /// The owner's; the spaces' with no owner.
   bool within_control_epoch(uint64_t sequence, const std::function<void()>& removal) override;
   /// The owner's; nothing with no owner.
   void collect_garbage(const contract::GarbageCollection& collection) override;

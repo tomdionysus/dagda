@@ -323,6 +323,7 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
       sightings->forget(*id);
       continue;
     }
+    if (_options.control_sweepable && !_options.control_sweepable(*id)) continue;
     const bool waited = !sightings || sightings->matured(*id, now_unix_ms, grace);
 
     // A content-addressed object may be reused by the current publication;

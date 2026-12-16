@@ -91,8 +91,8 @@ void as_spaces(TestProvider& spaces) {
   spaces.heads[hash(0x90)].clock = {{author(1), 2}, {author(3), 9}};
 }
 
-// With no owner the spaces are asked alone, and what they say goes through unchanged; there is
-// no CONTROL epoch, so CONTROL is never swept, and no tombstone reaches anyone.
+// With no owner the spaces are asked alone, and what they say goes through unchanged, the
+// CONTROL epoch and its hold with it; no tombstone reaches anyone.
 TEST(LedgerUnionReachability, TheSpacesAloneGoStraightThrough) {
   TestProvider spaces;
   as_spaces(spaces);
@@ -112,10 +112,11 @@ TEST(LedgerUnionReachability, TheSpacesAloneGoStraightThrough) {
   EXPECT_EQ(release.clock, spaces.heads[hash(0x90)].clock);
   EXPECT_EQ(release.data, spaces.heads[hash(0x90)].data);
 
-  EXPECT_FALSE(provider.control_epoch());
+  ASSERT_TRUE(provider.control_epoch());
+  EXPECT_EQ(provider.control_epoch()->sequence, 2u);
   bool removed = false;
-  EXPECT_FALSE(provider.within_control_epoch(2, [&] { removed = true; }));
-  EXPECT_FALSE(removed);
+  EXPECT_TRUE(provider.within_control_epoch(2, [&] { removed = true; }));
+  EXPECT_TRUE(removed);
   provider.collect_garbage({});
   EXPECT_TRUE(spaces.collected.empty());
 }

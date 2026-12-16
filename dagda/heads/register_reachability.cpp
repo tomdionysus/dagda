@@ -100,8 +100,9 @@ std::optional<std::string> registers_behind(const RegisterSpaces& registers, con
   return std::nullopt;
 }
 
-RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes)
-    : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)) {
+RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes,
+                                           const dannan::contract::TimeSource& time)
+    : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)), _time(time) {
   if (!_nodes) throw std::invalid_argument("the register spaces' reachability needs the nodes known");
 }
 
@@ -299,9 +300,16 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
   return out;
 }
 
-std::optional<contract::ControlEpoch> RegisterReachability::control_epoch() { return std::nullopt; }
+std::optional<contract::ControlEpoch> RegisterReachability::control_epoch() {
+  if (!open_spaces()) return std::nullopt;
+  return contract::ControlEpoch{++_epoch, _time.now()};
+}
 
-bool RegisterReachability::within_control_epoch(uint64_t, const std::function<void()>&) { return false; }
+bool RegisterReachability::within_control_epoch(uint64_t sequence, const std::function<void()>& removal) {
+  if (sequence != _epoch || !_epoch) return false;
+  removal();
+  return true;
+}
 
 void RegisterReachability::collect_garbage(const contract::GarbageCollection&) {}
 

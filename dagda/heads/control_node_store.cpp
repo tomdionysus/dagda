@@ -19,10 +19,12 @@ ObjectId ControlTreeNodeStore::put(std::span<const uint8_t> node) {
     _written.push_back(id);
     return id;
   }
-  // A node already held is immutable by content address, so skip it. A new one is
+  // A node already held is immutable by content address, so it is not written again, but
+  // touched: one no head names may be due to go, and its age keeps it until the commit's
+  // claim, taken under the lock a removal takes. A new one is
   // written here and nowhere else: a commit asks no peer. The peers get it from the
   // replicator's claims, or build it themselves from the commit's delta.
-  if (_control.has(id)) return id;
+  if (_control.touch(id)) return id;
   if (!_control.put(id, node)) throw std::runtime_error("tree node could not be written locally: " + store::to_string(id));
   _written.push_back(id);
   return id;

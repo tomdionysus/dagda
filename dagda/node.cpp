@@ -598,11 +598,14 @@ void Node::open() {
                                                                      _context.logger("dagda.gc"), *_options.files);
     _local_cpu.emplace(_options.maintenance.cpu);
     _gates = std::make_unique<MaintenanceGates>(_options.repair.foreground_quiet);
-    _register_reachability = std::make_unique<heads::RegisterReachability>(_register_spaces, _spaces.get(), [this] {
-      std::vector<dannan::identity::NodeId> known{_context.identity().id()};
-      for (const auto& node : _context.nodes().roster()) known.push_back(node.id);
-      return known;
-    });
+    _register_reachability = std::make_unique<heads::RegisterReachability>(
+        _register_spaces, _spaces.get(),
+        [this] {
+          std::vector<dannan::identity::NodeId> known{_context.identity().id()};
+          for (const auto& node : _context.nodes().roster()) known.push_back(node.id);
+          return known;
+        },
+        pass_time());
     _reachability = std::make_unique<ledger::UnionReachability>(*_register_reachability);
     {
       dannan::contract::Lock providers(_providers_mutex);
@@ -819,11 +822,16 @@ void Node::ensure_collector_locked() {
   options.garbage_grace = _options.garbage_grace;
   // With no owner, nothing says an object this node never claimed is not an owner's yet to
   // come: only what was claimed here and is now released goes.
-  if (!_reachability->has_owner())
-    options.data_sweepable = [claims = _claims.get()](const store::ObjectId& id) {
-      const auto state = claims->claims(contract::RetentionClass::data, id);
-      return !state.removed.empty() && state.adds.empty();
+  if (!_reachability->has_owner()) {
+    const auto released_here = [claims = _claims.get()](contract::RetentionClass retention) {
+      return [claims, retention](const store::ObjectId& id) {
+        const auto state = claims->claims(retention, id);
+        return !state.removed.empty() && state.adds.empty();
+      };
     };
+    options.data_sweepable = released_here(contract::RetentionClass::data);
+    options.control_sweepable = released_here(contract::RetentionClass::control);
+  }
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
       ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id()}, _cache.get(),

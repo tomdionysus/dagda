@@ -59,6 +59,9 @@ struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   // every other check: with no owner's provider, the node removes only what was
   // claimed here and fully released, never an object it never claimed.
   std::function<bool(const store::ObjectId&)> data_sweepable;
+  // The same for the CONTROL sweep: one never claimed here may be a tree space's that no
+  // provider answers for.
+  std::function<bool(const store::ObjectId&)> control_sweepable;
 };
 
 // What the collector runs on, each one per node and injected.

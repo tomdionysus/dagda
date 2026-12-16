@@ -377,8 +377,9 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// time: a packed record's touched_ms, a loose file's modification time.
   std::filesystem::file_time_type last_write(const ObjectId&) const;
   /// Marks the object used now: a touch record for a packed one, the
-  /// modification time for a loose one.
-  void touch(const ObjectId&);
+  /// modification time for a loose one. Whether it was held: decided under the object's lock,
+  /// so one answered true for is not taken by a remove_if_older_than() that found it old.
+  bool touch(const ObjectId&);
   /// Whether the object is held as a pack record rather than a loose file.
   bool is_packed(const ObjectId&) const;
   /// Rewrites the pack with the most dead bytes, if any. False if it could
