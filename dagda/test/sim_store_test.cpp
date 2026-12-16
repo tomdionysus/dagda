@@ -1630,6 +1630,56 @@ TEST(SimStore, AReadUnderAOneWayCutIsServedByTheHolderThatAnswers) {
   }
 }
 
+// The same for an object made local, and what is named when no holder answers.
+TEST(SimStore, ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn) {
+  World world(39);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStore stores(nodes, {});
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto data = bytes("an object two others hold, made local under a one-way cut");
+  const auto id = store::object_id(data);
+  for (const size_t i : {1u, 2u}) {
+    ASSERT_TRUE(stores.api(i).objects().put_here(id, data));
+    nodes.network().block(i, 0);
+  }
+  const std::chrono::milliseconds bound{2000};
+  std::vector<dannan::identity::NodeId> peers{nodes.id(1), nodes.id(2)};
+  std::sort(peers.begin(), peers.end());
+  const auto make_local = [&] {
+    return call<store::DataLocal>(world, [&](auto executor, auto done) { stores.api(0).objects().ensure_local(id, {}, bound, executor, done); });
+  };
+
+  auto began = world.now_ms();
+  const auto cut = make_local();
+  ASSERT_TRUE(cut) << "the fetch never answered";
+  EXPECT_LT(world.now_ms() - began, static_cast<uint64_t>(bound.count()) + 1000u) << "the fetch outlasted its caller's deadline";
+  EXPECT_FALSE(cut->held);
+  EXPECT_FALSE(cut->why.empty());
+  EXPECT_EQ(cut->given_up, peers) << "both holders are asked within the deadline, and both are named";
+
+  began = world.now_ms();
+  const auto read = call<ReadResult>(world, [&](auto executor, auto done) { stores.api(0).objects().read(id, {}, bound, executor, done); });
+  ASSERT_TRUE(read) << "the read never answered";
+  EXPECT_LT(world.now_ms() - began, static_cast<uint64_t>(bound.count()) + 1000u) << "the read outlasted its caller's deadline";
+  EXPECT_FALSE(read->object);
+  EXPECT_EQ(read->end, store::ReadEnd::timed_out);
+  EXPECT_EQ(read->given_up, peers);
+
+  // One holder heard again: the other's silence does not cost the object.
+  nodes.network().heal();
+  nodes.network().block(1, 0);
+  const auto one = make_local();
+  nodes.network().heal();
+  ASSERT_TRUE(one) << "the fetch never answered";
+  EXPECT_TRUE(one->held) << one->why;
+  EXPECT_TRUE(one->given_up.empty());
+  EXPECT_TRUE(stores.api(0).objects().has(id));
+}
+
 // Deadline item 2 (the coordinator, 2026-12-14): Control::ensure_local asked each peer in turn,
 // each call given the full per-peer bound, so a one-way cut held the caller and a store worker
 // that bound once per peer. The form with a deadline asks every present peer at once and ends

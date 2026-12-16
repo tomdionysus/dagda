@@ -510,9 +510,15 @@ struct DistributedStore::SharedFetch {
   size_t attempt DANNAN_GUARDED_BY(mutex) = 0;
   size_t asked DANNAN_GUARDED_BY(mutex) = 0;
   bool all_absent DANNAN_GUARDED_BY(mutex) = true;
-  std::optional<NodeId> active_peer DANNAN_GUARDED_BY(mutex);
-  ReplicaWorkClass active_class DANNAN_GUARDED_BY(mutex) = ReplicaWorkClass::speculative;
-  std::shared_ptr<dannan::net::CallHandle> handle DANNAN_GUARDED_BY(mutex);
+  // The holders asked that have not answered: one, until a reader's time runs short with
+  // no byte from it, when the next is asked beside it.
+  struct Asked {
+    ReplicaWorkClass work = ReplicaWorkClass::speculative;
+    std::shared_ptr<dannan::net::CallHandle> handle;
+  };
+  std::map<NodeId, Asked> active DANNAN_GUARDED_BY(mutex);
+  // Those whose call ended with no answer, and at the end those still unanswered.
+  std::set<NodeId> silent DANNAN_GUARDED_BY(mutex);
   // Told once the fetch is done, outside its lock: a reader that does not wait on it
   // (repair's pull).
   std::vector<FetchDone> on_done DANNAN_GUARDED_BY(mutex);
@@ -945,9 +951,11 @@ bool DistributedStore::hydration_available() const { return _cache.enabled(); }
 bool DistributedStore::hydrate(const ObjectId& id, ReadOptions options) {
   if (locally_available(id)) return true;
   if (!_cache.enabled()) return false;
-  const auto read = get_remote(id, options, false);
+  // One time across the fetch and the cache's write, as a read's stages.
+  const auto until = options.deadline.count() > 0 ? std::optional(_time.now() + options.deadline) : std::nullopt;
+  const auto read = get_remote(id, options, false, until);
   if (!read.object) return false;
-  const auto admitted = admit_data(options.frame, read.object->bytes.size(), no_caller_deadline);
+  const auto admitted = admit_data(options.frame, read.object->bytes.size(), left_of(until), options.cancelled.get());
   return admitted && _cache.put(id, read.object->bytes);
 }
 
@@ -2720,19 +2728,54 @@ ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& o
   const bool foreground = options.frame == FrameType::foreground;
   const auto fetch = start_fetch(id, options, opportunistic_persist);
 
+  // A holder that has sent no byte for half of what this reader had left when it was asked
+  // has the next asked beside it, so a silent one leaves time for one that answers. Its own
+  // call runs on: a lone holder that is only busy still has the rest of the time.
+  const bool bounded = deadline != dannan::contract::TimePoint::max();
+  size_t seen = 0;
+  std::chrono::nanoseconds patience{0};
+  auto move_on = dannan::contract::TimePoint::max();
+  while (true) {
+    bool ask = false;
+    {
+      Lock lock(fetch->mutex);
+      const auto now = _time.now();
+      if (fetch->done || _stopping.load() || now >= deadline || (options.cancelled && options.cancelled->load(std::memory_order_relaxed))) break;
+      if (bounded && fetch->attempt != seen) {
+        seen = fetch->attempt;
+        patience = (deadline - now) / 2;
+        move_on = now + patience;
+      }
+      if (now >= move_on && !fetch->active.empty()) {
+        ask = true;
+        for (const auto& [node, call] : fetch->active)
+          if (call.handle && call.handle->idle_for() < patience) ask = false;
+      }
+      if (ask)
+        move_on = dannan::contract::TimePoint::max();
+      else
+        fetch->changed.wait_for(lock.native(), bounded ? std::min<std::chrono::nanoseconds>(deadline - now, look_at_the_clock) : look_at_the_clock);
+    }
+    if (ask) fetch_next(fetch);
+  }
+
   ReadResult out;
-  std::shared_ptr<dannan::net::CallHandle> abandon;
+  std::vector<std::shared_ptr<dannan::net::CallHandle>> abandon;
   {
     Lock lock(fetch->mutex);
-    while (!fetch->done && !_stopping.load() && _time.now() < deadline && !(options.cancelled && options.cancelled->load(std::memory_order_relaxed)))
-      fetch->changed.wait_for(lock.native(), deadline == dannan::contract::TimePoint::max()
-                                                 ? std::chrono::nanoseconds(look_at_the_clock)
-                                                 : std::min<std::chrono::nanoseconds>(deadline - _time.now(), look_at_the_clock));
     --fetch->waiters;
+    if (!fetch->done || !fetch->result) {
+      out.given_up.assign(fetch->silent.begin(), fetch->silent.end());
+      for (const auto& [node, call] : fetch->active)
+        if (!fetch->silent.contains(node)) out.given_up.push_back(node);
+      std::sort(out.given_up.begin(), out.given_up.end());
+    }
     if (!fetch->done) {
       // The transfer belongs to the object, not to any one reader: it is
       // abandoned only when nobody waits for it.
-      if (!fetch->waiters) abandon = fetch->handle;
+      if (!fetch->waiters)
+        for (const auto& [node, call] : fetch->active)
+          if (call.handle) abandon.push_back(call.handle);
     } else {
       out.object = fetch->result;
       out.answer = fetch->answer;
@@ -2740,7 +2783,7 @@ ReadResult DistributedStore::get_remote(const ObjectId& id, const ReadOptions& o
       out.source = out.object ? ReadSource::remote : ReadSource::none;
     }
   }
-  if (abandon) abandon->cancel();
+  for (const auto& handle : abandon) handle->cancel();
   if (out.object && foreground) _activity.note(options.frame, out.object->bytes.size());
   return out;
 }
@@ -2750,7 +2793,7 @@ std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(con
   const bool foreground = options.frame == FrameType::foreground;
   std::shared_ptr<SharedFetch> fetch;
   bool leader = false;
-  std::shared_ptr<dannan::net::CallHandle> promote;
+  std::vector<std::shared_ptr<dannan::net::CallHandle>> promote;
   {
     Lock lock(_fetch_mutex);
     if (const auto found = _fetches.find(id); found != _fetches.end()) fetch = found->second.lock();
@@ -2763,13 +2806,15 @@ std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(con
         // A higher class joining raises the transfer it joins.
         if (dannan::sched::frame_priority(options.frame) < dannan::sched::frame_priority(fetch->frame)) {
           fetch->frame = options.frame;
-          promote = fetch->handle;
+          for (const auto& [node, call] : fetch->active)
+            if (call.handle) promote.push_back(call.handle);
         }
         if (foreground && !fetch->foreground) {
           fetch->foreground = true;
-          if (fetch->active_peer && fetch->active_class == ReplicaWorkClass::speculative) {
-            _selector.promoted(*fetch->active_peer);
-            fetch->active_class = ReplicaWorkClass::foreground;
+          for (auto& [node, call] : fetch->active) {
+            if (call.work != ReplicaWorkClass::speculative) continue;
+            _selector.promoted(node);
+            call.work = ReplicaWorkClass::foreground;
           }
         }
         if (opportunistic_persist) fetch->persist = true;
@@ -2793,7 +2838,8 @@ std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(con
       leader = true;
     }
   }
-  if (promote && (options.frame == FrameType::foreground || options.frame == FrameType::read_ahead)) promote->promote(options.frame);
+  if (options.frame == FrameType::foreground || options.frame == FrameType::read_ahead)
+    for (const auto& handle : promote) handle->promote(options.frame);
   if (leader) {
     // A fetch that cannot be scheduled finds nothing, as Macha's
     // (distributed_store.cpp:1694-1700 at 98b816d).
@@ -2856,6 +2902,8 @@ void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
           if (node.id != _self && !node.adverts.contains(extents_advert)) fetch->candidates.push_back(std::move(node));
       }
       if (fetch->candidates.empty()) {
+        // Nobody else to ask; one asked may still answer.
+        if (!fetch->active.empty()) return;
         conclude = true;
         // Not found needs every candidate asked and every one saying so.
         not_found = fetch->asked && fetch->all_absent;
@@ -2866,8 +2914,7 @@ void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
         target = ordered.front();
         std::erase_if(fetch->candidates, [&](const NodeRecord& node) { return node.id == target.id; });
         ++fetch->attempt;
-        fetch->active_peer = target.id;
-        fetch->active_class = work;
+        fetch->active[target.id] = {work, nullptr};
         frame = fetch->frame;
         _selector.started(target.id, work);
       }
@@ -2896,11 +2943,19 @@ void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
         fetch->changed.notify_all();
       },
       peer_call_watch());
-  Lock lock(fetch->mutex);
-  if (!fetch->done) fetch->handle = std::move(handle);
+  {
+    Lock lock(fetch->mutex);
+    // Already answered.
+    const auto call = fetch->active.find(target.id);
+    if (call == fetch->active.end()) return;
+    call->second.handle = handle;
+    if (!fetch->done) return;
+  }
+  // Another holder answered while this one was being asked.
+  handle->cancel();
 }
 
-void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const NodeRecord& target, ReplicaWorkClass, Clock::time_point started,
+void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const NodeRecord& target, ReplicaWorkClass work, Clock::time_point started,
                                CallOutcome outcome) {
   ObjectData data;
   bool absent = false;
@@ -2924,10 +2979,14 @@ void DistributedStore::fetched(const std::shared_ptr<SharedFetch>& fetch, const 
   }
   {
     Lock lock(fetch->mutex);
-    _selector.finished(target.id, fetch->active_class, data ? data->bytes.size() : 0, _time.now() - started, static_cast<bool>(data));
-    fetch->active_peer.reset();
-    fetch->handle.reset();
+    // Its class now, a reader's joining having raised it perhaps.
+    if (const auto call = fetch->active.find(target.id); call != fetch->active.end()) {
+      work = call->second.work;
+      fetch->active.erase(call);
+    }
+    _selector.finished(target.id, work, data ? data->bytes.size() : 0, _time.now() - started, static_cast<bool>(data));
     if (!data) {
+      if (!outcome.reply) fetch->silent.insert(target.id);
       ++fetch->asked;
       fetch->all_absent = fetch->all_absent && absent;
     }
@@ -2950,17 +3009,22 @@ void DistributedStore::finish_fetch(const std::shared_ptr<SharedFetch>& fetch, O
   // then waits for the copies settled waits for this one too.
   if (persist) enqueue_local_copy(fetch->id, result->bytes, should_own(fetch->id));
   std::vector<FetchDone> told;
+  std::vector<std::shared_ptr<dannan::net::CallHandle>> unneeded;
   {
     Lock lock(fetch->mutex);
     if (fetch->done) return;
     fetch->done = true;
+    for (const auto& [node, call] : fetch->active) {
+      fetch->silent.insert(node);
+      if (call.handle) unneeded.push_back(call.handle);
+    }
     fetch->result = result;
     fetch->answer = answer;
     fetch->served_by = served_by;
-    fetch->handle.reset();
     told.swap(fetch->on_done);
   }
   fetch->changed.notify_all();
+  for (const auto& handle : unneeded) handle->cancel();
   {
     Lock lock(_fetch_mutex);
     if (const auto found = _fetches.find(fetch->id); found != _fetches.end() && found->second.lock() == fetch) _fetches.erase(found);
@@ -3988,25 +4052,70 @@ void DistributedStore::erase_all(const ObjectId& id) {
   }
 }
 
+std::optional<std::chrono::milliseconds> DistributedStore::left_of(const std::optional<dannan::contract::TimePoint>& until) const {
+  if (!until) return no_caller_deadline;
+  return std::max(std::chrono::milliseconds(0), std::chrono::ceil<std::chrono::milliseconds>(*until - _time.now()));
+}
+
 bool DistributedStore::ensure_local(const ObjectId& id, bool foreground) {
-  const auto frame = foreground ? FrameType::foreground : FrameType::speculative;
+  ReadOptions options;
+  options.frame = foreground ? FrameType::foreground : FrameType::speculative;
+  return make_local(id, options, std::nullopt).held;
+}
+
+DataLocal DistributedStore::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline) {
+  options.deadline = deadline;
+  return make_local(id, options, _time.now() + deadline);
+}
+
+void DistributedStore::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                                    std::function<void(DataLocal)> done) {
+  auto shared = std::make_shared<std::function<void(DataLocal)>>(std::move(done));
+  const auto until = _time.now() + deadline;
+  options.deadline = deadline;
+  const bool queued = submit([this, id, options = std::move(options), until, executor, shared] {
+    auto local = make_local(id, options, until);
+    boost::asio::post(executor, [shared, local = std::move(local)]() mutable { (*shared)(std::move(local)); });
+  });
+  if (!queued) {
+    DataLocal stopping;
+    stopping.why = "the store is stopping";
+    boost::asio::post(executor, [shared, stopping = std::move(stopping)]() mutable { (*shared)(std::move(stopping)); });
+  }
+}
+
+DataLocal DistributedStore::make_local(const ObjectId& id, const ReadOptions& options, std::optional<dannan::contract::TimePoint> until) {
+  DataLocal out;
+  const auto late = [&] { return until && _time.now() >= *until; };
+  const auto held = [&] {
+    out.held = true;
+    out.given_up.clear();
+    return out;
+  };
+  const auto failed = [&](std::string_view why) {
+    out.why = options.cancelled && options.cancelled->load(std::memory_order_relaxed) ? "cancelled" : late() ? "the deadline passed" : std::string(why);
+    return out;
+  };
+  if (late()) return failed({});
   {
-    const auto admitted = admit_data(frame, _options.extent_size, no_caller_deadline);
-    if (!admitted) return false;
-    if (_data.valid(id)) return true;
+    const auto admitted = admit_data(options.frame, _options.extent_size, left_of(until), options.cancelled.get());
+    if (!admitted) return failed("this node's storage is busy");
+    if (_data.valid(id)) return held();
   }
   const auto keep = [&](std::span<const uint8_t> bytes) {
-    const auto admitted = admit_data(frame, bytes.size(), no_caller_deadline);
+    const auto admitted = admit_data(options.frame, bytes.size(), left_of(until), options.cancelled.get());
     if (!admitted || !_data.put(id, bytes)) return false;
     _context.events().notify(_storage_event);
     note_acknowledged(id, _self);
     return true;
   };
-  if (const auto cached = _cache.get(id); cached && keep(*cached)) return true;
-  ReadOptions options;
-  options.frame = frame;
-  const auto read = get_remote(id, options, false);
-  return read.object && keep(read.object->bytes);
+  if (const auto cached = _cache.get(id); cached && keep(*cached)) return held();
+  if (late()) return failed({});
+  const auto read = get_remote(id, options, false, until);
+  out.given_up = read.given_up;
+  if (!read.object) return failed(read.answer == FetchAnswer::not_found ? "no node present holds it" : "no node that answered could supply it");
+  if (keep(read.object->bytes)) return held();
+  return failed("this node could not store it");
 }
 
 // ---- Repair ----------------------------------------------------------------

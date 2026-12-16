@@ -91,6 +91,14 @@ are asked, then claimed on; one that does not answer leaves time for the others,
 more by that claim, and is named in `given_up`. `unheld` names the objects no node claimed: with
 `given_up` empty no node present holds them, otherwise one of the nodes named there may.
 
+A read asks the holders one at a time, the best first. Given a deadline, it waits for a holder that
+sends nothing only half of the time it had left when that holder was asked; then it asks the next
+beside it, leaves the first call running, and takes the first good copy. A read that brings nothing
+names in `ReadResult::given_up` the peers that had not answered. `Objects::ensure_local(id, options,
+deadline)` puts a DATA object in this node's own pool in the same way, its deadline covering the
+wait for room, the fetch and the write, and answers with `store::DataLocal`. `ensure_local(id)`
+without a deadline is **deprecated**.
+
 Fetching a CONTROL object this node lacks ends by its caller's deadline too (contract version 9).
 `Control::ensure_local(id, deadline)`, or its asynchronous form, asks every peer present at once,
 keeps the first copy that checks against its id, and answers by the deadline. `ControlLocal` says
