@@ -66,10 +66,12 @@ struct Stages {
 const std::vector<std::string> opens{"open message-types", "open state-layout", "open node-local-key", "open storage-pool",     "open admission",
                                      "open control-store", "open cache",        "open claims",         "open reference-counts", "open distributed-store",
                                      "open heads",         "open availability", "open repair",         "open storage-server",   "open maintenance"};
-// Step 7b: the maintenance thread stops first.
-const std::vector<std::string> stops{"stop maintenance",       "stop storage-server",   "stop repair",    "stop availability",   "stop heads",
-                                     "stop distributed-store", "stop reference-counts", "stop claims",    "stop cache",          "stop control-store",
-                                     "stop admission",         "stop storage-pool",     "stop wrap-keys", "stop node-local-key", "stop state-layout"};
+// Step 7b: the maintenance thread stops first. Admission is opened and not listed here: it
+// refuses from the start of the stop, but stays until the node is destroyed, because a host
+// may still hold a DataAdmission that gives back into it.
+const std::vector<std::string> stops{"stop maintenance",       "stop storage-server",   "stop repair",         "stop availability", "stop heads",
+                                     "stop distributed-store", "stop reference-counts", "stop claims",         "stop cache",        "stop control-store",
+                                     "stop storage-pool",      "stop wrap-keys",        "stop node-local-key", "stop state-layout"};
 
 std::string refusal_of(ClusterNode& node) {
   try {
