@@ -74,6 +74,12 @@ Fixed:
   `DistributedStore`, `retain_control(ids, dot, scope, writer, deadline)` returns a `ControlClaim` and `retain` takes the
   deadline; the forms without one are bounded by `claim_bound()` and **deprecated**
   (`SimStore.AControlClaimUnderAOneWayCutEndsItsWorkByItsDeadlineNamingThePeersGivenUpOn`).
+- **A DATA claim's deadline bounds its work too (contract version 9).** The holders were asked in rounds, each round
+  given the whole presence bound, so a one-way cut held a store worker past the caller's deadline, and a holder that
+  would have answered was not claimed on. Every call is now placed within what is left, a silent node leaves time for
+  the others and is asked nothing more, and `ClaimEvidence::given_up` names it. In `DistributedStore`,
+  `retain_data(ids, dot, scope, deadline)` returns a `DataClaim`; the form without one is bounded by `claim_bound()`
+  and **deprecated** (`SimStore.ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereItCan`).
 - **Making a CONTROL object local ends by the caller's deadline (contract version 9).** `Context::Control::ensure_local`
   took no deadline and asked each peer in turn, each call given the whole per-peer bound, so a one-way cut held the
   caller, and a store worker, that bound once per peer. `ensure_local(id, deadline)` and its asynchronous form ask every
