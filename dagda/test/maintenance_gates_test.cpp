@@ -77,6 +77,21 @@ TEST(MaintenanceGates, AnInventoryIsNotSweptInThePassThatBuiltIt) {
   EXPECT_TRUE(gates.due(time.now(), false, false).gc_due);
 }
 
+// The window is for a node that falls quiet. On one that never does, an event within every window
+// for hours, the sweep is not put off for ever.
+TEST(MaintenanceGates, ANodeThatIsNeverQuietIsSweptAllTheSame) {
+  dannan::test::SteppedTime time;
+  MaintenanceGates gates(1s);
+  bool due = false;
+  for (uint64_t events = 0; events < 4 * 3600; ++events) {
+    gates.observe(time.now(), events, events);
+    due = due || gates.due(time.now(), false, false).gc_due;
+    if (events == 0) due = false;  // The first only records.
+    time.advance(500ms);
+  }
+  EXPECT_TRUE(due) << "two hours of events, and no sweep";
+}
+
 // Busy holds both, as before.
 TEST(MaintenanceGates, BusyHoldsBoth) {
   dannan::test::SteppedTime time;
