@@ -290,6 +290,34 @@ TEST(StoreControlFetch, ABoundedPullFailsAtItsBoundWhenNoPeerAnswers) {
   EXPECT_NE(line.find("peers_asked=2 bound_ms=500"), std::string::npos) << line;
 }
 
+// Only an answer that the peer does not hold the object counts as lacking it: a refusal, a copy
+// that does not check and a copy the peer cannot read say nothing of the kind.
+TEST(StoreControlFetch, ABoundedPullNamesOnlyThePeersThatSaidTheyDoNotHoldIt) {
+  const auto bytes = pattern(256 * 1024, 16);
+  const auto id = object_id(bytes);
+  Cluster cluster;
+  ClusterNodeOptions loose;
+  loose.control.pack_threshold = 4096;
+  auto& asker = cluster.add("asker");
+  auto& without = cluster.add("without");
+  auto& busy = cluster.add("busy");
+  auto& wrong = cluster.add("wrong");
+  auto& unreadable = cluster.add("unreadable", loose);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  busy.interpose(answering([] { return Handled::failed(503, "busy", "try later"); }));
+  wrong.interpose(answering([&] { return control_reply(id, pattern(4096, 17)); }));
+  ASSERT_TRUE(unreadable.control().put(id, bytes));
+  test::corrupt_object(unreadable.state() / "metadata-objects", id);
+
+  ControlObjectFetch fetch(asker.context(), asker.control());
+  const auto local = fetch.fetch_within(id, 5s, FrameType::control, {});
+  EXPECT_FALSE(local.held);
+  EXPECT_EQ(local.asked.size(), 4u);
+  EXPECT_TRUE(local.given_up.empty());
+  EXPECT_EQ(local.lacking, std::vector<dannan::identity::NodeId>{without.id()});
+}
+
 // The stop ends a bounded pull at once too (law 4): a silent peer never holds the owner's stop for
 // the pull's bound.
 TEST(StoreControlFetch, AStopEndsABoundedPullWhosePeerNeverAnswers) {

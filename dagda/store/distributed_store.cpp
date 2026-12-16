@@ -2292,20 +2292,13 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
   for (const auto& node : active) present.insert(node.id);
   const bool all_present = std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) { return node.id == _self || present.contains(node.id); });
 
-  // What this node no longer holds and cannot fetch is gone: nothing is left to copy.
-  std::map<ObjectId, bool> local;
-  const auto held = [&](const ObjectId& id) {
-    const auto [found, fresh] = local.try_emplace(id, false);
-    if (fresh) found->second = _control.has(id) || ensure_control_local(id);
-    return found->second;
-  };
-
+  std::set<ObjectId> lost;
   std::vector<ledger::ControlDebt> offers;
   std::map<std::tuple<contract::RetentionDot, uint32_t, std::vector<uint8_t>>, std::vector<ledger::ControlDebt>> claims;
   for (const auto& debt : debts) {
     if (stopping()) return;
-    if (!held(debt.id)) {
-      forget(debt);
+    if (!_control.has(debt.id)) {
+      lost.insert(debt.id);
       continue;
     }
     if (debt.kind == ledger::ControlDebt::Kind::offer)
@@ -2373,6 +2366,37 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
     if (retained >= target)
       for (const auto& debt : group) forget(debt);
   }
+  if (!lost.empty()) recover_lost_control(lost, stop);
+}
+
+void DistributedStore::recover_lost_control(const std::set<ObjectId>& lost, const std::stop_token& stop) {
+  const auto bound = std::min(_options.control_call, _options.metadata_call);
+  const auto ends = _time.now() + _options.owed_retry;
+  bool recovered = false;
+  auto next = _lost_cursor ? lost.upper_bound(*_lost_cursor) : lost.begin();
+  for (size_t asked = 0; asked < lost.size(); ++asked) {
+    if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
+    if (asked && _time.now() >= ends) break;
+    if (next == lost.end()) next = lost.begin();
+    const auto id = *next++;
+    _lost_cursor = id;
+    try {
+      const auto local = ensure_control_local(id, bound);
+      if (local.held) {
+        recovered = true;
+        continue;
+      }
+      // Read after the answers, so a node learned of meanwhile counts as one that has not said.
+      const auto roster = _context.nodes().roster();
+      const bool gone = !local.lacking.empty() && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) {
+        return node.id == _self || std::binary_search(local.lacking.begin(), local.lacking.end(), node.id);
+      });
+      if (gone) (void)_owed->forget_control({id}, [this](const ObjectId& owed) { return !_control.has(owed); });
+    } catch (const std::exception& error) {
+      _logger.debug("owed copies CONTROL id=" + to_string(id) + " error=" + error.what());
+    }
+  }
+  if (recovered) wake_owed();
 }
 
 DistributedStore::CopyCount DistributedStore::copies(const ObjectId& id, std::chrono::milliseconds deadline) {

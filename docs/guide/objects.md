@@ -71,8 +71,14 @@ CONTROL objects are owed the same way. `Context::Control::offer` that reaches fe
 known, and `Context::Claims::retain(control, ...)` of scope `everywhere` or `every_node` that claims
 on fewer nodes than it seeks, record the rest in the same journal before they return. The same
 thread pays it as nodes come back: the object offered to every node known, and the claim made under
-the same dot and writer until as many nodes hold it as the scope sought. A debt whose object this
-node no longer holds and cannot fetch is forgotten. A claim of scope `here` owes nothing.
+the same dot and writer until as many nodes hold it as the scope sought. A claim of scope `here`
+owes nothing.
+
+When this node no longer holds an object it owes, each pass asks every node present for it, all at
+once, and pays the debt from the copy that comes back. The debt is forgotten only when every other
+node known has answered that it does not hold the object. A node that is silent, refuses, cannot
+read its copy or is away has not answered so, and the debt stays. An object the collector removes
+here is gone by right, and its debts go with it.
 
 An offer is bounded by its caller (contract version 9): `offer(ids, deadline)`, or its asynchronous
 form with an executor, asks every node present at once and ends by the deadline. The result names

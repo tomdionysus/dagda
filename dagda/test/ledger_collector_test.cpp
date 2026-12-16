@@ -85,6 +85,8 @@ struct GcBed {
   std::unique_ptr<UnreferencedSince> control_seen;
   test::TestProvider provider;
   std::vector<std::string> traces;
+  // Each telling of CONTROL objects removed.
+  std::vector<std::vector<ObjectId>> told_removed;
   std::unique_ptr<Collector> collector;
 
   GcBed() {
@@ -100,6 +102,7 @@ struct GcBed {
     CollectorOptions options;
     options.garbage_grace = 1h;
     options.retry_window = 1s;
+    options.control_removed = [this](const std::vector<ObjectId>& ids) { told_removed.push_back(ids); };
     collector = std::make_unique<Collector>(
         *ledger, provider, *pool, *control_store, *data_seen, *control_seen, options,
         CollectorServices{dannan::status::ScopedLogger(bed.sink, "gc"), bed.observations, bed.time, bed.wall}, nullptr,
@@ -441,11 +444,14 @@ TEST(LedgerCollector, TheControlSweepReleasesRemovesAndPrunes) {
   gc.bed.wall.advance(2h);
   (void)gc.pass();
   EXPECT_TRUE(gc.control_store->has(object));
+  EXPECT_TRUE(gc.told_removed.empty());
   gc.provider.epoch = contract::ControlEpoch{2, gc.bed.time.now()};
   gc.bed.time.advance(1s);
   const auto removed = gc.pass();
   EXPECT_EQ(removed.removed_control, 1u);
   EXPECT_FALSE(gc.control_store->has(object));
+  // What was owed of it is void, so whoever keeps that is told.
+  EXPECT_EQ(gc.told_removed, (std::vector<std::vector<ObjectId>>{{object}}));
   // Its causality tombstone goes once the object is gone.
   (void)gc.pass();
   EXPECT_TRUE(gc.retention->claims(control, object).removed.empty());
