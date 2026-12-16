@@ -54,7 +54,7 @@ Changed:
 Fixed:
 
 - **The tree nodes a register space has superseded are freed with no owner registered** (growth without bound, a
-  fault since 0.5.0). With no reachability owner no CONTROL object was ever swept, so a register space grew with every
+  fault since the first register spaces). With no reachability owner no CONTROL object was ever swept, so a register space grew with every
   commit until the disk's limit. The CONTROL sweep now runs while a register space is open, and frees an object that
   was claimed on the node, whose claims are all released, once the grace has run; one the node never claimed stays.
   `get_at` of a head older than the grace may find its nodes gone, as it could with an owner.

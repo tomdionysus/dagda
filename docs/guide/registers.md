@@ -43,7 +43,7 @@ free only an object claimed on this node whose claims are all released, DATA or 
 one this node never claimed: a tree space that is no register space may still need it. With an
 owner or without, the tree nodes of a head the space has superseded go once the grace has run,
 so a read of an old head (`get_at`) may find its nodes gone. The head itself stays readable in
-the space's history, its root with it, and the node rebuilds the heads it holds without those
+the space's history, and the node rebuilds the heads it holds without those
 nodes when it starts again. A head that a version before 0.9.0 stored as a difference from its
 parent is the exception: rebuilding it reads its parents' nodes, which may have gone. A node starts with no register spaces after a restart: until its hosts open them
 again, it frees nothing on their account.
