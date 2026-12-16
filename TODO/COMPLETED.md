@@ -8,7 +8,7 @@ shipped and the gate counts.
 Tag 0.8.6 (object a9e3b046) and main on **4972353e**, both servers; the tag was moved twice, each with the maintainer's yes. Ten packages staged, not yet on apt (sha256s in build/staging-086.md).
 Candidate on saturn: 1449 ran, 1446 passed, 3 skipped as root, those 3 passed as nobody. Hosted CI 49641837904: all 8 jobs green.
 arm64 packages (neptune, trixie container, Dannan 0.14.2): 1449 ran, 1446 passed, 3 skipped. amd64 packages (deb.yml run 49694563689, Dannan 0.14.1): 1449 ran, 1378 passed, 71 skipped (68 need Macha's fixtures, 3 permission cases). lintian clean on both.
-amd64 depends on libdannan0.14 (>= 0.14.1), arm64 on (>= 0.14.2). Not tried: the amd64 packages beside Dannan 0.14.2.
+amd64 depends on libdannan0.14 (>= 0.14.1), arm64 on (>= 0.14.2): the version each was built against (deb.yml pins DANNAN_GATED 0.14.1). 0.14.1 is enough: 0.14.2 changes only dannan/http, which Dagda does not use. Not tried: the amd64 packages beside Dannan 0.14.2.
 The survey test's mend (37f75b96): the cause was shown by a forced test; that it was what failed in the package run is inferred, not seen.
 
 ## 2026-12-16: 0.9.0's first block, on develop at d331c104
