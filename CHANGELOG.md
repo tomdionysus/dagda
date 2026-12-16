@@ -53,6 +53,17 @@ Changed:
 
 Fixed:
 
+- **The tree nodes a register space has superseded are freed with no owner registered** (growth without bound, a
+  fault since 0.5.0). With no reachability owner no CONTROL object was ever swept, so a register space grew with every
+  commit until the disk's limit. The CONTROL sweep now runs while a register space is open, and frees an object that
+  was claimed on the node, whose claims are all released, once the grace has run; one the node never claimed stays.
+  `get_at` of a head older than the grace may find its nodes gone, as it could with an owner.
+- **A node starts again after its older tree nodes have been swept.** A register head was kept in history as a
+  difference from its parent, and rebuilding it read the parent's nodes, which a sweep removes, with an owner too. A
+  head that names a tree root is now kept whole in history; the format is unchanged. A head stored as a difference
+  before the upgrade still needs its parents' nodes.
+- **A commit that writes a tree node the node already holds makes it new to the sweep**, so a sweep cannot take it
+  between the write and the commit's claim.
 - **The instant delete's documentation names the inventory it reads.** `Objects::remove` keeps an object the node's
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
