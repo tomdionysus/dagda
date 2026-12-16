@@ -76,7 +76,9 @@ class Node;
 /// an absence window per acquire. 7: Objects::copies, the copy count. 8: CONTROL owed
 /// copies (a CONTROL offer or claim short of its scope owes the rest, paid as nodes return)
 /// and Control::copies, the CONTROL copy count. 9: whether this node's files were restored from a
-/// backup (Heads::restored and its watch, state_restored).
+/// backup (Heads::restored and its watch, state_restored), and Control::offer bounded by the
+/// caller's deadline, every node asked at once, with its asynchronous form; ControlOffer names
+/// the nodes given up on and those absent.
 inline constexpr uint32_t context_version = 9;
 /// The oldest contract version served: version 1, frozen at 0.1.4, what Macha's port builds on.
 inline constexpr uint32_t context_version_frozen = 1;
@@ -112,8 +114,8 @@ using store::WriteOptions;
 using store::WriteScope;
 
 /// What a claim came to. `finished`: it ran to its end before the deadline;
-/// then `unheld` (DATA) names, sorted, the objects no node present holds,
-/// and `held_here` (CONTROL) whether this node's own claim held. Otherwise
+/// then `unheld` (DATA) names, sorted, the objects no node claimed (none present
+/// holds them, or those that may are in `given_up`), and `held_here` (CONTROL) whether this node's own claim held. Otherwise
 /// `why` says what stopped it or that the deadline passed; a claim still
 /// running then may yet land, and claiming again is harmless.
 struct DAGDA_EXPORT ClaimEvidence {
@@ -123,6 +125,12 @@ struct DAGDA_EXPORT ClaimEvidence {
   std::vector<ObjectId> unheld;                                    ///< DATA: the objects, sorted, no node present holds.
   bool held_here = false;                                          ///< CONTROL: this node's own claim held.
   std::string why;                                                 ///< What stopped it, or that the deadline passed.
+  /// CONTROL: present nodes asked that had not taken the claim by the deadline; DATA: present
+  /// nodes that did not answer in time. Sorted (contract version 9).
+  std::vector<dannan::identity::NodeId> given_up;
+  /// CONTROL: the claim fell short of its scope; the rest is owed under the same dot
+  /// (contract version 9).
+  bool owed = false;
 };
 
 /// What opening a head space came to. `opened`: it replayed and stands at
@@ -376,12 +384,14 @@ class DAGDA_EXPORT Context {
     /// Writes `data` under its SHA-256, the deadline replacing options.deadline, and
     /// completes on `executor` with the evidence. Throws std::invalid_argument for a
     /// deadline that is not positive, and std::runtime_error for bytes larger than an extent.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void write(store::Bytes data, WriteOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, WriteDone done);
     /// The same, waited for on this thread.
     WriteEvidence write(std::span<const uint8_t> data, WriteOptions options, std::chrono::milliseconds deadline);
     /// Reads the object `id` names, the deadline replacing options.deadline, and completes
     /// on `executor` with what it found. Throws std::invalid_argument for a deadline that is
     /// not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ReadDone done);
     /// The same, waited for on this thread.
     ReadResult read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline);
@@ -393,6 +403,7 @@ class DAGDA_EXPORT Context {
     /// the options: zero is none of its own, as Macha's, admission's window and
     /// each peer's no-progress bound ending the wait. This asynchronous form completes
     /// on `executor`, its deadline options.deadline.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void write(const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done);
     /// The same, blocking on the caller's own thread with no worker hop.
     WriteEvidence write(const ObjectId& id, std::span<const uint8_t> data, WriteOptions options);
@@ -404,10 +415,19 @@ class DAGDA_EXPORT Context {
     /// put() on a node that hosts no extents. put_deferred_here: written here, made
     /// durable by a wait on the evidence's ticket. Both throw std::runtime_error
     /// when the bytes are not the id's.
+    /// @deprecated The form with a deadline: this one has none of its own.
     bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
+    /// The same ended by `deadline`, across admission here and a put elsewhere (contract
+    /// version 9). False when no copy is known to have landed by then. Throws
+    /// std::invalid_argument for a deadline that is not positive.
+    bool put_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline);
     /// See put_here: written here, made durable by a wait on the evidence's ticket
     /// (Tickets::wait). Throws std::runtime_error when the bytes are not the id's.
+    /// @deprecated The form with a deadline: this one has none of its own.
     WriteEvidence put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame = dannan::sched::FrameType::loader);
+    /// The same ended by `deadline` (contract version 9), the evidence naming each copy still
+    /// awaited. Throws std::invalid_argument for a deadline that is not positive.
+    WriteEvidence put_deferred_here(const ObjectId& id, std::span<const uint8_t> data, dannan::sched::FrameType frame, std::chrono::milliseconds deadline);
     /// In this node's pool or its cache. Asks no peer.
     bool locally_available(const ObjectId& id) const;
     /// Written through to this node's cache, when it has one; false is only that
@@ -416,11 +436,25 @@ class DAGDA_EXPORT Context {
     /// This node has a cache to hydrate into.
     bool hydration_available() const;
     /// True once the object is here, fetching it into the cache if not. On the caller's
-    /// own thread.
+    /// own thread. options.deadline, when positive, bounds the fetch and the cache's write
+    /// together.
     bool hydrate(const ObjectId& id, ReadOptions options = {});
     /// Made local: held and valid, else from the cache, else fetched. On the caller's own
     /// thread; true when the object is local on return.
+    /// @deprecated Use the form with a deadline, or its asynchronous form, which end by the
+    /// caller's deadline and name the peers given up on.
     bool ensure_local(const ObjectId& id, bool foreground = false);
+    /// What making an object local came to, when it is done.
+    using LocalDone = std::function<void(store::DataLocal)>;
+    /// Made local by `deadline` (contract version 9), which replaces options.deadline: one
+    /// time across admission, the cache, the fetch and the write here. A silent holder
+    /// leaves time for the next, and not held, the peers that had not answered are named.
+    /// Completes on `executor`. Throws std::invalid_argument for a deadline that is not
+    /// positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
+    void ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done);
+    /// The same, waited for on this thread.
+    store::DataLocal ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline);
     /// Moves when what this node can reach may have (the membership, its disks
     /// online): a write parked as unreachable retries when it does.
     uint64_t reachability_epoch() const;
@@ -442,6 +476,7 @@ class DAGDA_EXPORT Context {
     /// store keeps, and whether this node still owes copies of it, which it pays as the
     /// members come back. Completes on `executor`. Throws std::invalid_argument for a deadline
     /// that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done);
     /// The same, waited for on this thread.
     store::DistributedStore::CopyCount copies(const ObjectId& id, std::chrono::milliseconds deadline);
@@ -469,6 +504,7 @@ class DAGDA_EXPORT Context {
     /// evidence, or at the deadline with the ids sought (sorted, unique) and `why` saying
     /// the delete may yet land. Throws std::invalid_argument for a deadline that is not
     /// positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
                 boost::asio::any_io_executor executor, RemoveDone done);
     /// The same, waited for on this thread.
@@ -503,6 +539,7 @@ class DAGDA_EXPORT Context {
     /// `executor` with the evidence: `finished` when the claim ran, or at the deadline
     /// with `why` saying it may yet land. Throws std::invalid_argument for a deadline that
     /// is not positive or a dot with no origin or sequence.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, std::chrono::milliseconds deadline,
                 boost::asio::any_io_executor executor, Done done, Scope scope = Scope::everywhere);
     /// The same, waited for on this thread.
@@ -546,6 +583,7 @@ class DAGDA_EXPORT Context {
     /// Absence counts from when Dannan's roster dropped the holder, so the wait after a silent
     /// holder is Dannan's dead_after and then the window. Throws std::invalid_argument for a
     /// deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done,
                  size_t rank = 0, std::optional<std::chrono::milliseconds> absence = std::nullopt);
     /// The same, waited for on this thread.
@@ -556,6 +594,7 @@ class DAGDA_EXPORT Context {
     /// and the epoch fences what it still does. A majority commit, as acquire()'s. Held here
     /// already: nothing written. Completes on `executor`; throws std::invalid_argument for a
     /// deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done);
     /// The same, waited for on this thread.
     lease::Acquisition take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline);
@@ -563,6 +602,7 @@ class DAGDA_EXPORT Context {
     /// the next acquire on any node takes it at once. Refused, nothing written, unless `mine`
     /// still stands. A majority commit. Completes on `executor`; throws std::invalid_argument for
     /// a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline,
                  boost::asio::any_io_executor executor, Released done);
     /// The same, waited for on this thread.
@@ -619,6 +659,7 @@ class DAGDA_EXPORT Context {
     /// Opens the space `spec` describes on this node, replaying it, and completes on
     /// `executor` with what it came to; what Spaces::open throws becomes `why`. Throws
     /// std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void open(heads::SpaceSpec spec, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Opened done);
     /// The same, waited for on this thread.
     SpaceOpened open(heads::SpaceSpec spec, std::chrono::milliseconds deadline);
@@ -630,6 +671,7 @@ class DAGDA_EXPORT Context {
     /// Reads the space as `how` asks, on the spaces' thread, and completes on `executor`.
     /// Throws std::invalid_argument for a deadline that is not positive. The wait guard
     /// checks `work` against what `how` declares.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void read(const heads::SpaceId& space, HeadRead how, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Read done,
               dannan::sched::WorkContext work = dannan::sched::WorkContext{});
     /// The same, waited for on this thread.
@@ -641,6 +683,7 @@ class DAGDA_EXPORT Context {
     /// (heads::Space::mutate), and completes on `executor`. `identity`, when given, names
     /// the mutation so a caller whose deadline passed can tell whether it landed. Throws
     /// std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Committed done, std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
                 dannan::sched::WorkContext work = dannan::sched::WorkContext{});
@@ -650,6 +693,7 @@ class DAGDA_EXPORT Context {
                             dannan::sched::WorkContext work = dannan::sched::WorkContext{});
     /// As mutate(), with the change the caller's mutation declares rather than one the
     /// codec derives (heads::Space::mutate_delta).
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                       Committed done, std::optional<heads::ExternalIdentity> identity = {}, size_t retries = heads::Space::default_retries,
                       dannan::sched::WorkContext work = dannan::sched::WorkContext{});
@@ -666,6 +710,7 @@ class DAGDA_EXPORT Context {
     /// posted to `executor`, never called inline, each time this node's committed head
     /// moves, a peer's commit arriving included. The executor must outlive the watch.
     /// Waits on nothing.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     HeadWatch watch(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(heads::HeadMoved)> notice);
     /// Withdraws the watch `token` names; nothing for a space not open here. Once it returns,
     /// nothing more is delivered for the token: a notice already posted and not yet run is
@@ -699,6 +744,7 @@ class DAGDA_EXPORT Context {
     /// thread and completes on `executor`, never inline, by `deadline`: late, or for a space not
     /// open here, a head not held or a read that throws, it completes unfinished with `why`.
     /// Throws std::invalid_argument for a deadline that is not positive. Waits on nothing here.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     template <class Value>
     void lookup(const heads::Tree<Value>& tree, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::string key,
                 std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::type_identity_t<std::function<void(HeadLookup<Value>)>> done) {
@@ -716,6 +762,7 @@ class DAGDA_EXPORT Context {
     /// `next` continuing it. At the current view or at `at`, as lookup() is, on the spaces' thread
     /// and completing on `executor`, never inline. Throws std::invalid_argument for a deadline that
     /// is not positive. Waits on nothing here.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     template <class Value>
     void list(const heads::Tree<Value>& tree, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::string prefix,
               dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
@@ -769,12 +816,14 @@ class DAGDA_EXPORT Context {
     /// within one round trip asks a peer at most twice, and one over k round trips at most k + 1. A space not open on this node answers not finished and not
     /// caught up, with a why; a node-local space, which has no peers, answers caught up. Throws
     /// std::invalid_argument for a deadline that is not positive. Waits on nothing here.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void caught_up(const heads::SpaceId& space, heads::Freshness freshness, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                    std::function<void(CaughtUp)> done);
     /// Posts to `executor`, never inline, where the space stands once its holders have been asked,
     /// then each time `caught_up` changes, either way. While any watch stands the peers' heads are
     /// kept, refreshed by their notices and adverts, so a table query answers at once. The executor
     /// must outlive the watch. Waits on nothing.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     CaughtUpWatch watch_caught_up(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(CaughtUp)> notice);
     /// Withdraws the watch `token` names; nothing for a space not open here. Once it returns,
     /// nothing more is delivered for the token: a notice already posted and not yet run is
@@ -792,6 +841,7 @@ class DAGDA_EXPORT Context {
     /// Posts each restore found from here on to `executor`, in order and never inline, once its mark
     /// is kept. Only peers' heads find one after the open; one found by the files is there to be
     /// read by restored(). The executor must outlive the watch. restored_waits.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     RestoredWatch watch_restored(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(heads::RestoreMark)> notice);
     /// Withdraws the watch `token` names; nothing for a space not open here. Nothing is posted for
     /// the token after it returns. restored_waits.
@@ -873,12 +923,14 @@ class DAGDA_EXPORT Context {
     /// the register map will not take complete refused with its reason; the map is kept
     /// for the space before the open lands, and the first options a space was opened with
     /// here stay its map's. Throws std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void open(std::string name, heads::RegisterOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Opened done);
     /// The same, waited for on this thread.
     SpaceOpened open(std::string name, heads::RegisterOptions options, std::chrono::milliseconds deadline);
 
     /// The ops in one commit, all or nothing (Heads::mutate_waits). A conditional op refused
     /// on this node's view commits nothing and fills RegisterEvidence::conflict and `found`.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Committed done);
     /// The same, waited for on this thread.
@@ -887,15 +939,18 @@ class DAGDA_EXPORT Context {
     /// At the space's current view (Space::entries_waits): get answers none for a tombstone or an
     /// expired register, get_register a tombstone with its flag. A space with no head
     /// decoded here yet answers unfinished, saying so.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void get(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Read done);
     /// The same, waited for on this thread.
     RegisterRead get(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline);
     /// As get(), answering a tombstone with its flag rather than none.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Read done);
     /// The same, waited for on this thread.
     RegisterRead get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline);
     /// Live registers under `prefix` after `from`, one budget operation per key visited, at
     /// most `operations` of them, the walk also bounded by the deadline.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, Listed done);
     /// The same, waited for on this thread.
@@ -904,16 +959,19 @@ class DAGDA_EXPORT Context {
     /// The same reads at a named head this node holds (a read's `at`, a notice's before or
     /// after) rather than the current view: a host loads at one head and pages on at it while
     /// the space moves. A head not held here answers unfinished, saying so (Space::view_of).
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                 Read done);
     /// The same, waited for on this thread.
     RegisterRead get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline);
     /// get_register() at a named head, as get_at().
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline,
                          boost::asio::any_io_executor executor, Read done);
     /// The same, waited for on this thread.
     RegisterRead get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline);
     /// list() at a named head, as get_at().
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
                  std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Listed done);
     /// The same, waited for on this thread.
@@ -922,6 +980,7 @@ class DAGDA_EXPORT Context {
     /// The keys under `prefix` whose registers differ between two heads this node holds (a
     /// notice's before and after), over the tree's diff, so it costs the change. Paged as
     /// list() is: after `from`, at most `operations`, bounded by the deadline.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void changed(const heads::SpaceId& space, heads::HeadIdentity before, heads::HeadIdentity after, std::string prefix,
                  dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                  Changed done);
@@ -961,10 +1020,12 @@ class DAGDA_EXPORT Context {
     std::optional<WriteEvidence> status(Ticket ticket) const;
     /// Completes on `executor` when the ticket settles, or at the deadline with the evidence
     /// as it then stands. Throws std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void wait(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done);
     /// The same, waited for on this thread.
     std::optional<WriteEvidence> wait(Ticket ticket, std::chrono::milliseconds deadline);
     /// As wait(), completing only when no member is pending at all.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void wait_complete(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done);
     /// The same, waited for on this thread.
     std::optional<WriteEvidence> wait_complete(Ticket ticket, std::chrono::milliseconds deadline);
@@ -974,6 +1035,7 @@ class DAGDA_EXPORT Context {
     /// one barrier a place whichever tickets name it; the evidence in the order
     /// asked, a forgotten ticket's empty. Completes on `executor`. Throws
     /// std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void wait(std::vector<Ticket> tickets, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ManyDone done);
     /// The same, blocking on the caller's own thread through the store's own blocking wait.
     std::vector<WriteEvidence> wait(const std::vector<Ticket>& tickets, std::chrono::milliseconds deadline);
@@ -1004,13 +1066,41 @@ class DAGDA_EXPORT Context {
     bool put(const ObjectId& id, std::span<const uint8_t> data);
     /// Made local from a peer that holds it, verified by its id; true at once when
     /// held here, false when no peer could supply it.
+    /// @deprecated Since contract version 9: use ensure_local(id, deadline) or its
+    /// asynchronous form, which end by the caller's deadline and name the peers given up on.
     bool ensure_local(const ObjectId& id);
+    /// A fetch's completion.
+    using LocalDone = std::function<void(store::ControlLocal)>;
+    /// Made local by `deadline` (contract version 9): every present peer asked at once, the
+    /// first copy that checks against its id kept, the work ended by the deadline. Held
+    /// here already, it answers held with no peer asked. The result names the peers asked
+    /// and those given up on. Completes on `executor`, never inline. Throws
+    /// std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
+    void ensure_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, LocalDone done);
+    /// The same, waited for on this thread.
+    store::ControlLocal ensure_local(const ObjectId& id, std::chrono::milliseconds deadline);
     /// Offered to every active node that lacks them, writing no claim: only when
     /// every one is held here. The result says what the offer came to. From contract
     /// version 8, an offer that reaches fewer than every node known owes the rest,
     /// durably, and pays it as they return; so does Claims::retain(control) that
-    /// claims on fewer nodes than its scope seeks, under the same dot.
+    /// claims on fewer nodes than its scope seeks, under the same dot. Bounded by the
+    /// store's control_call and metadata_call together, every node asked at once.
+    /// @deprecated Since contract version 9: use offer(ids, deadline) or its asynchronous
+    /// form, which end by the caller's deadline and name the nodes given up on.
     store::ControlOffer offer(const std::vector<ObjectId>& ids);
+    /// An offer's completion.
+    using OfferDone = std::function<void(store::ControlOffer)>;
+    /// The offer bounded by the caller (contract version 9): every node present asked
+    /// at once, the whole offer ended by `deadline`. The result names each node known
+    /// that does not hold every object afterwards, the present ones given up on in
+    /// `given_up`, the rest in `absent`; all of them are owed. Completes on `executor`,
+    /// never inline. A node that is not open offers nothing and answers `held_by` 0, naming
+    /// no one. Throws std::invalid_argument for a deadline that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
+    void offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, OfferDone done);
+    /// The same, waited for on this thread.
+    store::ControlOffer offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline);
 
     /// A CONTROL copy count's completion.
     using CopiesDone = std::function<void(store::DistributedStore::CopyCount)>;
@@ -1022,6 +1112,7 @@ class DAGDA_EXPORT Context {
     /// nodes known are not present, and whether this node still owes CONTROL copies of it.
     /// Completes on `executor`, never inline. Throws std::invalid_argument for a deadline
     /// that is not positive.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done);
     /// The same, waited for on this thread.
     store::DistributedStore::CopyCount copies(const ObjectId& id, std::chrono::milliseconds deadline);

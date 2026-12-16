@@ -68,6 +68,63 @@ Fixed:
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
   inventory", which read as the head as it stands. No behaviour changed.
+- **A read no longer joins a fetch its last reader has left.** A fetch abandoned at its reader's deadline stayed
+  joinable until its cancelled calls were told, so a read of the same object in that time asked no holder and failed
+  with the old fetch, though a holder could answer. The fetch now ends as its last reader leaves
+  (`SimStore.ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`).
+- **A CONTROL offer ends by its caller's deadline (contract version 9).** `Context::Control::offer` took no deadline and
+  asked each peer in turn, a presence probe (`control_call`) and then the graph (`metadata_call`), so under a one-way cut a
+  caller was held both bounds per unreachable peer, one peer after another: about 340 s each at the defaults (Ilmarinen's
+  finding). `offer(ids, deadline)` and its asynchronous form `offer(ids, deadline, executor, done)` ask every node present
+  at once and end by the deadline; `ControlOffer::given_up` names the present nodes that had not taken every object by
+  then and `absent` the nodes known but not present, all of them owed as before. `offer(ids)` stays, now bounded by
+  `control_call` and `metadata_call` together for all peers at once, and is **deprecated**: new code takes the
+  deadline form, and existing callers move to it
+  (`SimStore.AControlOfferUnderAOneWayCutAnswersByItsDeadlineNamingThePeersGivenUpOn`).
+- **A CONTROL claim's deadline bounds its work, not only its answer (contract version 9).** `Context::Claims::retain`
+  answered the caller at its deadline while the store went on claiming, each peer in turn within its own call bounds, on
+  one of the store's workers. The deadline now reaches the store: the peers the claim needs are asked side by side, every
+  call within what is left, none once it has passed, and the worker is freed. `ClaimEvidence::given_up` names the present
+  nodes asked that had not taken the claim by then, and `owed` says the rest is owed under the same dot. In
+  `DistributedStore`, `retain_control(ids, dot, scope, writer, deadline)` returns a `ControlClaim` and `retain` takes the
+  deadline; the forms without one are bounded by `claim_bound()` and **deprecated**
+  (`SimStore.AControlClaimUnderAOneWayCutEndsItsWorkByItsDeadlineNamingThePeersGivenUpOn`).
+- **A DATA claim's deadline bounds its work too (contract version 9).** The holders were asked in rounds, each round
+  given the whole presence bound, so a one-way cut held a store worker past the caller's deadline, and a holder that
+  would have answered was not claimed on. Every call is now placed within what is left, a silent node leaves time for
+  the others and is asked nothing more, and `ClaimEvidence::given_up` names it. In `DistributedStore`,
+  `retain_data(ids, dot, scope, deadline)` returns a `DataClaim`; the form without one is bounded by `claim_bound()`
+  and **deprecated** (`SimStore.ADataClaimUnderAOneWayCutEndsItsWorkByItsDeadlineAndClaimsWhereItCan`).
+- **A silent holder no longer uses up a read's deadline (contract version 9).** A read asked one holder at a time, and one
+  that kept its session and never answered held it until the deadline passed, the holders that would have answered never
+  asked. With a deadline, a holder that has sent nothing for half of the time left when it was asked has the next asked
+  beside it, and the first good copy is taken (`SimStore.AReadUnderAOneWayCutIsServedByTheHolderThatAnswers`).
+  `ReadResult::given_up` names the peers that had not answered a read that brings nothing
+- **Making a DATA object local ends by the caller's deadline (contract version 9).** `Context::Objects::ensure_local(id,
+  options, deadline)` and its asynchronous form bound admission, the cache, the fetch and the write here as one time, and
+  `store::DataLocal` says whether it is held, why not, and which peers had not answered
+  (`SimStore.ADataFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`). `ensure_local(id, foreground)` is
+  **deprecated**. `hydrate` keeps to `options.deadline` in its cache write too
+- **Making a CONTROL object local ends by the caller's deadline (contract version 9).** `Context::Control::ensure_local`
+  took no deadline and asked each peer in turn, each call given the whole per-peer bound, so a one-way cut held the
+  caller, and a store worker, that bound once per peer. `ensure_local(id, deadline)` and its asynchronous form ask every
+  peer present at once, keep the first copy that checks, and end by the deadline; `store::ControlLocal` names the peers
+  asked and, when it is not held, those given up on. `ensure_local(id)` stays, now bounded by `fetch_bound()` (one
+  `metadata_call`) for every peer at once, and is **deprecated**
+  (`SimStore.AControlFetchUnderAOneWayCutEndsByItsDeadlineNamingThePeersGivenUpOn`).
+- **A wait's barrier and the probe after it share one deadline.** When a peer had restarted since a deferred write, the
+  probe that asks it again was given the whole of the wait's deadline a second time. The wait answered in time, but the
+  copy stayed marked as being asked, so the next wait asked nothing about it until the probe ended. The probe now has
+  what the barrier left, and an asynchronous wait's time counts from the call, not from when a worker took it up.
+- **Putting an object on this node ends by the caller's deadline (contract version 9).** `Context::Objects::put_here(id,
+  data, frame, deadline)` and `put_deferred_here(id, data, frame, deadline)` hold one time across this node's admission
+  and, on a node that hosts no extents or cannot take it, the put elsewhere. The forms without a deadline are
+  deprecated and end where they did.
+- **The store's calls over every node end by a deadline (contract version 9).** `DistributedStore::replicate_all` and
+  `erase_all` have forms with a deadline that ask every node at once and answer with a `SpreadEvidence`: the nodes that
+  did as asked, those that refused and why, and those given up on. `has_on` with a deadline says when a peer did not
+  answer, which the old form reported as not holding the object, and `valid_on` with a deadline leaves out the ids not
+  answered for in time. The old forms are deprecated and end where they did.
 - **A node whose state was put back from an older copy loses no commits.** It gave its new commits numbers it had
   already used, and its peers could then let them go as already seen. A node now tells from its own files that they were
   copied back, or from a peer's head that its numbers were used, and goes on under a new author. The step by hand in
