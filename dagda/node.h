@@ -862,6 +862,7 @@ class DAGDA_EXPORT Node {
    public:
     explicit Currency(Node& node) : _node(node) {}
     std::optional<std::string> behind(const contract::InventoryHorizon& inventory) const override;
+    bool owned() const override;
 
    private:
     Node& _node;

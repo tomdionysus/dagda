@@ -107,6 +107,9 @@ class InventoryCurrency {
   /// Nothing when `inventory` describes the owner's state as it is now; otherwise why it may not
   /// be used to delete.
   virtual std::optional<std::string> behind(const contract::InventoryHorizon& inventory) const = 0;
+  /// Whether an owner answers for the state. With none, nothing says that an object never claimed
+  /// here is not an owner's yet to come.
+  virtual bool owned() const { return true; }
 };
 
 /// What a replica works on: this node's DATA pool, its claims, the ledger whose published inventory

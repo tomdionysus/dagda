@@ -3610,6 +3610,33 @@ void DistributedStore::remove(std::vector<ObjectId> ids, contract::RetentionCloc
   }
 }
 
+// ---- What nothing names ----------------------------------------------------
+
+void DistributedStore::unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, UnreferencedDone done) {
+  const auto older_than = query.older_than.value_or(std::chrono::milliseconds(0));
+  auto job = [this, query = std::move(query), until = _time.now() + deadline, executor, done]() {
+    UnreferencedEvidence evidence;
+    try {
+      evidence = unreferenced_here({_data, _claims, _ledger, &_cache, _currency}, query, [&]() -> std::optional<std::string> {
+        if (_stopping.load(std::memory_order_acquire)) return "the store is stopping";
+        if (_time.now() >= until) return "the deadline passed with the listing still running";
+        return std::nullopt;
+      });
+    } catch (const std::exception& error) {
+      evidence = {};
+      evidence.older_than = query.older_than.value_or(std::chrono::milliseconds(0));
+      evidence.why = error.what();
+    }
+    boost::asio::post(executor, [done, evidence = std::move(evidence)] { done(evidence); });
+  };
+  if (!submit(std::move(job))) {
+    UnreferencedEvidence refused;
+    refused.older_than = older_than;
+    refused.why = "the store is stopping";
+    boost::asio::post(executor, [done = std::move(done), refused = std::move(refused)] { done(refused); });
+  }
+}
+
 // ---- Admission -------------------------------------------------------------
 
 std::optional<DataAdmission> DistributedStore::admit_data(FrameType frame, uint64_t bytes, std::optional<std::chrono::milliseconds> wait,

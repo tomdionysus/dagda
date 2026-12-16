@@ -91,6 +91,7 @@ add_library(dagda SHARED
   store/state_layout.cpp
   store/storage_pool.cpp
   store/storage_server.cpp
+  store/unreferenced.cpp
   store/write_behind.cpp
 )
 add_library(dagda::dagda ALIAS dagda)
