@@ -85,6 +85,10 @@ project:
         A lease is claimed only on a record compared with a majority of the active nodes by the call's deadline, so
         acquire and take_over can answer failed, with nothing written, when too few peers answer in time.
       - >-
+        A register commit finishes once the node that made it holds it, so the loss of that node can lose the commit.
+        From 0.9.0 a space opened with RegisterOptions::majority finishes a commit only once a majority of the active
+        nodes hold it. It is not a lock or a vote. docs/guide/registers.md explains it.
+      - >-
         A converged read is bounded by one survey_call. A read cut short answers this node's own head and says why
         (SpaceView::short_why); reads queued behind it on the space take its answer.
       - >-
@@ -109,6 +113,7 @@ project:
       - >-
         A node asked by a peer for a DATA object, or to keep one, waits for room in its DATA budget at most
         StorageServerOptions::data_wait (120 s unless set), then refuses with 503 storage_busy, to be asked again later.
+        From 0.1.0 until 0.8.6 fixed it, that wait had no limit.
         Those waiting for room are served in the order they came, a higher class first. docs/guide/objects.md explains it.
       - Everything in one process that links Dannan and Dagda is built against the same Boost.
 

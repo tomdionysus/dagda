@@ -140,7 +140,7 @@ signal, takes leases, or runs with maintenance off.
 
 Fixed:
 
-- **A served read or write of DATA no longer waits without a deadline** (a liveness fault present since 0.1.x). A
+- **A served read or write of DATA no longer waits without a deadline** (a liveness fault since 0.1.0, fixed in 0.8.6). A
   peer's `get_object`, `get_objects`, `put_object` or `remove_objects` waited for the node's DATA credit with no deadline
   of its own, since the request carries none, and was ended only by the arbiter's no-progress window. Any release
   anywhere restarts that window, and the arbiter serves its waiters in no order, so a request passed over while other
