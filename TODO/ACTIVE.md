@@ -1,12 +1,13 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-16 16:45Z (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-17 (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
 **STOPPED, 2026-12-16 17:05Z: "Stop everything" (the maintainer, relayed by the coordinator).** Until the maintainer says otherwise: no build, test, push or merge. My suite run on jupiter was stopped, nothing of mine runs there, and my claim is released. Where each branch stands:
+  - **In hand during the stop, reading only:** Tir ML's two questions (2026-12-17, which it says are the maintainer's) about 0.8.5 with venus away for days: does an instant delete finish on the live nodes, and what do venus's copies do on its return; do a `replicated` put and a register commit succeed with 2 of 4 nodes. It wants the clause or test for each, and where no test covers it. Read in build/wt-heal085 (tag 0.8.5); nothing on the nodes is touched. This plan's commits stay local until the stop is lifted.
   - **feature/unreferenced (with three in a row), 574fbe1f, pushed both.** At the commit before it: built with warnings as errors; 22 of 24 cases passed. The two three-in-a-row cases failed by their set-up (an end was node 0, which every node bootstraps from; automatic maintenance was off), mended in 574fbe1f, not built or run. The suite was stopped part way: 1000 cases had passed, and only those two had failed. It does not count as a gate. Next: `jup-chain.sh unref2 "StoreUnreferenced.*:StoreRemove.*:SimStore.ACommitAtOneEnd*:ThreeInARow.*"` (trees/unref2 is laid), then merge to develop, tell Tir ML and send Dannan the three-in-a-row result.
   - **feature/owed-gone, 33129bd2, pushed both.** Written, never built or run. Trees gonered and gonemut are laid; gone lacks only the last docs commit.
   - **feature/control-sweep, fe200b87, pushed both.** Never built or run.
