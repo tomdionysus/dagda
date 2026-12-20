@@ -91,6 +91,7 @@ RepairGates Repair::gates() const {
   out.share = _gated_share.load(std::memory_order_relaxed);
   out.quiescent = _gated_quiescent.load(std::memory_order_relaxed);
   out.credit = _gated_credit.load(std::memory_order_relaxed);
+  out.held = _gated_held.load(std::memory_order_relaxed);
   out.last_credit_bytes = _last_credit.load(std::memory_order_relaxed);
   if (const auto last = _last_gate.load(std::memory_order_relaxed); last & 0x100U) {
     out.last = static_cast<RepairGate>((last >> 4) & 0xFU);
@@ -161,6 +162,9 @@ void Repair::note_gate(RepairGate gate, uint8_t paced) {
       break;
     case RepairGate::credit:
       _gated_credit.fetch_add(1, std::memory_order_relaxed);
+      break;
+    case RepairGate::held:
+      _gated_held.fetch_add(1, std::memory_order_relaxed);
       break;
   }
 }
@@ -259,6 +263,15 @@ RepairPass Repair::pass(std::stop_token stop) {
     note_gate(gate, out.paced_by);
   };
 
+  if (_options.held) {
+    if (auto why = _options.held()) {
+      // Not quiet either: the first pass the hold lets through takes a turn.
+      _quiescent = false;
+      out.held = std::move(*why);
+      note(RepairGate::held);
+      return out;
+    }
+  }
   const auto current = lists();
   const std::shared_ptr<const void> identity[3] = {current.inventory, current.pull, current.lacks};
   const auto events = _context.events().total();

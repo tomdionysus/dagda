@@ -85,12 +85,18 @@ struct DAGDA_EXPORT RepairOptions {
   const dannan::contract::TimeSource* time = nullptr;
   /// The claim walk's restorer reports each missing claim here.
   RepairTrace trace;
+  /// Asked by pass() before a turn: a reason holds the turn (no claim walk, no transfer), noted as
+  /// RepairGate::held with the reason in RepairPass::held; nothing lets it run. A node back from
+  /// an absence holds here until its heads have caught up with its peers' and its inventory is
+  /// built from them, so it pushes nothing its peers deleted while it was away (the maintainer,
+  /// 2026-12-20). None: never held. Called on pass()'s thread; it must not wait.
+  std::function<std::optional<std::string>()> held;
 };
 
 /// Why a pass's repair did or did not run: it ran; a higher class held it to
-/// its share; it is waiting for an event, or the first retry due, after a pass with nothing to do; or
-/// its credit could not cover the next extent.
-enum class RepairGate : uint8_t { ran, share, quiescent, credit };
+/// its share; it is waiting for an event, or the first retry due, after a pass with nothing to do;
+/// its credit could not cover the next extent; or RepairOptions::held gave a reason.
+enum class RepairGate : uint8_t { ran, share, quiescent, credit, held };
 
 /// The higher classes whose activity held repair to its share.
 enum RepairPacedBy : uint8_t { paced_by_foreground = 1, paced_by_loader = 2, paced_by_peer_foreground = 4 };
@@ -109,6 +115,8 @@ struct DAGDA_EXPORT RepairPass {
   size_t restored = 0;
   /// What the repair step did; empty when none ran.
   RepairResult step;
+  /// Why RepairOptions::held held the turn; empty when it did not.
+  std::string held;
 };
 
 /// What earn_credit() found: the credit now, in bytes, the rate it earns at and
@@ -167,6 +175,8 @@ struct DAGDA_EXPORT RepairGates {
   uint64_t quiescent = 0;
   /// Times RepairGate::credit was noted.
   uint64_t credit = 0;
+  /// Times RepairGate::held was noted.
+  uint64_t held = 0;
   /// The last gate noted; none before the first.
   std::optional<RepairGate> last;
   /// The higher classes present when it was, as RepairPacedBy bits.
@@ -209,8 +219,8 @@ class DAGDA_EXPORT Repair {
 
   /// What pass() waits on.
   static constexpr dannan::sched::Waits pass_waits = AvailabilityService::refresh_waits | dannan::sched::Waits::data_device;
-  /// One whole pass: credit, survey, and a turn when one is due. Throws MaintenanceStopping out of the survey's walks once `stop` is
-  /// requested.
+  /// One whole pass: credit, survey, and a turn when one is due and RepairOptions::held gives no reason. Throws MaintenanceStopping out of the survey's walks
+  /// once `stop` is requested.
   RepairPass pass(std::stop_token stop = {});
   /// The gates noted so far. Thread-safe.
   RepairGates gates() const;
@@ -358,6 +368,7 @@ class DAGDA_EXPORT Repair {
   std::atomic<uint64_t> _gated_share{0};
   std::atomic<uint64_t> _gated_quiescent{0};
   std::atomic<uint64_t> _gated_credit{0};
+  std::atomic<uint64_t> _gated_held{0};
   // 0x100 | gate << 4 | paced_by, so a reader never pairs a gate with
   // another pass's classes.
   std::atomic<uint16_t> _last_gate{0};

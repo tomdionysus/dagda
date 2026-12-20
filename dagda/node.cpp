@@ -55,6 +55,8 @@ const char* gate_name(store::RepairGate gate) noexcept {
       return "quiescent";
     case store::RepairGate::credit:
       return "credit";
+    case store::RepairGate::held:
+      return "held";
   }
   return "unknown";
 }
@@ -557,6 +559,7 @@ void Node::open() {
   repair.extent_size = store_options.extent_size;
   if (!repair.time) repair.time = _options.maintenance.time;
   if (!repair.trace) repair.trace = _options.maintenance.trace;
+  if (!repair.held) repair.held = [this] { return repair_held(); };
   _repair = std::make_unique<store::Repair>(_context, *_store, *_availability, *_ledger, repair, _activity.get());
 
   step("open storage-server");
@@ -676,6 +679,7 @@ void Node::stop() {
   if (_store) _store->begin_stop();
   if (_availability) _availability->begin_stop();
   stop_maintenance();
+  end_repair_hold();
   {
     dannan::contract::Lock lock(_health->mutex);
     _health->node = nullptr;
@@ -811,6 +815,95 @@ std::optional<std::string> Node::Currency::behind(const contract::InventoryHoriz
 }
 
 bool Node::Currency::owned() const { return _node.registered_provider() != nullptr; }
+
+std::optional<std::string> Node::repair_held() {
+  if (!_spaces) return std::nullopt;
+  const bool majority = _context.nodes().partition().majority;
+  std::vector<std::pair<std::string, heads::CaughtUpTracker*>> fresh;
+  std::vector<std::pair<heads::CaughtUpTracker*, uint64_t>> done;
+  std::optional<std::string> why;
+  {
+    dannan::contract::Lock lock(_repair_hold_mutex);
+    if (_repair_hold_ended) return "the node is stopping";
+    if (!majority) {
+      // Deletes may be made on the other side: every space is compared again once this side is whole.
+      _repair_hold_cut_off = true;
+      return "this node is on the minority side of a split";
+    }
+    if (_repair_hold_cut_off) {
+      _repair_hold_cut_off = false;
+      for (auto& [name, space] : _repair_hold) {
+        if (space.token) done.emplace_back(space.tracker, space.token);
+        space = RepairHoldSpace{space.tracker};
+      }
+    }
+    for (auto* exchange : _spaces->exchanges()) {
+      auto* tracker = exchange->caught_up();
+      if (!tracker) continue;
+      auto& space = _repair_hold[exchange->space().name()];
+      space.tracker = tracker;
+      if (!space.open && !space.token) fresh.emplace_back(exchange->space().name(), tracker);
+      // Open for good: its watch is withdrawn, so a space caught up costs no asks.
+      if (space.open && space.token) done.emplace_back(space.tracker, std::exchange(space.token, 0));
+      if (!space.open && !why) why = "space " + exchange->space().name() + " has not caught up with its peers (" + space.why + ")";
+    }
+  }
+  // Watched and withdrawn with no lock held: a notice is posted, never run inline, and takes the hold's.
+  for (const auto& [tracker, token] : done) tracker->unwatch(token);
+  std::vector<std::pair<heads::CaughtUpTracker*, uint64_t>> orphans;
+  for (const auto& [name, tracker] : fresh) {
+    const auto token = tracker->watch(_context.time().executor(), [this, name](heads::CaughtUpReport report) {
+      dannan::contract::Lock lock(_repair_hold_mutex);
+      const auto found = _repair_hold.find(name);
+      if (found == _repair_hold.end() || found->second.open) return;
+      if (report.caught_up) {
+        found->second.open = true;
+        found->second.why.clear();
+      } else {
+        found->second.why = std::to_string(report.behind.size()) + " heads not covered, " + std::to_string(report.unheard.size()) + " holders unheard";
+      }
+    });
+    dannan::contract::Lock lock(_repair_hold_mutex);
+    if (const auto found = _repair_hold.find(name); found != _repair_hold.end() && !_repair_hold_ended)
+      found->second.token = token;
+    else
+      orphans.emplace_back(tracker, token);
+  }
+  // Stopped while it watched: withdrawn here, as end_repair_hold() would have.
+  for (const auto& [tracker, token] : orphans) tracker->unwatch(token);
+  if (why) return why;
+  // With no inventory there is nothing referenced to push. One behind the caught-up heads may still
+  // name what they deleted.
+  const auto inventory = _ledger ? _ledger->inventory() : nullptr;
+  if (!inventory) return std::nullopt;
+  try {
+    if (registered_provider()) {
+      // Inside the pass, so an owner's union may be asked directly.
+      if (!_reachability) return "the node's collector is not running";
+      if (_reachability->known_generation() > inventory->generation()) return "the inventory is behind the caught-up heads";
+      return std::nullopt;
+    }
+    dannan::contract::Lock currency(_currency_mutex);
+    if (!_currency_open) return "the node's register spaces are not open";
+    if (auto behind = heads::registers_behind(_register_spaces, _spaces.get(), inventory->generation()))
+      return "the inventory is behind the caught-up heads: " + *behind;
+  } catch (const std::exception& error) {
+    return std::string("the owner's state could not be read: ") + error.what();
+  }
+  return std::nullopt;
+}
+
+void Node::end_repair_hold() {
+  std::vector<std::pair<heads::CaughtUpTracker*, uint64_t>> watches;
+  {
+    dannan::contract::Lock lock(_repair_hold_mutex);
+    _repair_hold_ended = true;
+    for (const auto& [name, space] : _repair_hold)
+      if (space.token) watches.emplace_back(space.tracker, space.token);
+    _repair_hold.clear();
+  }
+  for (const auto& [tracker, token] : watches) tracker->unwatch(token);
+}
 
 bool Node::reachability_present_locked() const { return _reachability && (_reachability->has_owner() || _register_reachability->open_spaces() > 0); }
 
@@ -1532,7 +1625,7 @@ void Node::stop_maintenance() {
 //   repair.push_phase_complete, repair.unsourceable_sample (ids, comma-separated),
 //   repair.estimated_network_bps, repair.last_credit_bytes, repair.paced_by (the
 //   RepairPacedBy bits at the last gate); repair.gate.ran, repair.gate.share,
-//   repair.gate.quiescent, repair.gate.credit, repair.gate.last;
+//   repair.gate.quiescent, repair.gate.credit, repair.gate.held, repair.gate.last;
 //   maintenance.automatic; maintenance.rebalance_objects,
 //   maintenance.rebalance_bytes, maintenance.retention_compactions,
 //   maintenance.packs_compacted, maintenance.scrub_objects,
@@ -1707,6 +1800,7 @@ void Node::publish_status() {
   put("repair.gate.share", u64(gates.share));
   put("repair.gate.quiescent", u64(gates.quiescent));
   put("repair.gate.credit", u64(gates.credit));
+  put("repair.gate.held", u64(gates.held));
   put("repair.gate.last", std::string(gates.last ? gate_name(*gates.last) : "none"));
   put("repair.last_credit_bytes", u64(gates.last_credit_bytes));
   put("repair.paced_by", u64(gates.paced_by));

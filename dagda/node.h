@@ -31,6 +31,7 @@
 #include "dagda/domain/wrap.h"
 #include "dagda/domain/wrap_keys.h"
 #include "dagda/export.h"
+#include "dagda/heads/caught_up.h"
 #include "dagda/heads/own_files.h"
 #include "dagda/heads/register_reachability.h"
 #include "dagda/heads/register_spaces.h"
@@ -868,6 +869,30 @@ class DAGDA_EXPORT Node {
     Node& _node;
   };
   Currency _currency{*this};
+  // Repair's hold (RepairOptions::held): while a space has not caught up with its peers since this
+  // node started or was last on the minority side of a split, or while the inventory is behind the heads,
+  // repair takes no turn, so a node back from an absence pushes nothing its peers deleted (the
+  // maintainer, 2026-12-20). Caught up is the space's own signal (heads::CaughtUpTracker), watched
+  // from the first pass that sees the space; behind alone, once caught up, does not close it again,
+  // so commits elsewhere never stall repair; its watch is withdrawn once it is. A pass on the
+  // minority side of a split holds, and every space is compared again once the node is back with a
+  // majority (Context::Nodes::partition).
+  struct RepairHoldSpace {
+    heads::CaughtUpTracker* tracker = nullptr;
+    uint64_t token = 0;
+    bool open = false;
+    std::string why = "not yet compared with its peers";
+  };
+  // Asked inside the node's pass, under the maintenance lock; waits on no peer.
+  std::optional<std::string> repair_held();
+  // Withdraws the watches; nothing is watched after it. With no lock held.
+  void end_repair_hold();
+  // Taken alone, or inside the maintenance lock; never around unwatch.
+  mutable dannan::contract::Mutex _repair_hold_mutex;
+  std::map<std::string, RepairHoldSpace> _repair_hold DANNAN_GUARDED_BY(_repair_hold_mutex);
+  bool _repair_hold_ended DANNAN_GUARDED_BY(_repair_hold_mutex) = false;
+  // Seen on the minority side of a split since the spaces were last compared.
+  bool _repair_hold_cut_off DANNAN_GUARDED_BY(_repair_hold_mutex) = false;
   // While the spaces the currency reads are open: from the maintenance's open until the stop
   // begins to close them. Taken with no other lock held; the spaces' locks nest inside it.
   mutable dannan::contract::Mutex _currency_mutex;
