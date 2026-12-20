@@ -615,6 +615,97 @@ TEST(NodeMaintenance, ADeleteAfterACommitTheInventoryHasNotSeenKeepsWhatTheCommi
   a.stop();
 }
 
+// A node that was away while an object was superseded and deleted comes back with its old head,
+// which still names the object. Its maintenance loop builds its first inventory whatever its
+// metadata says and runs repair whether or not its heads have caught up (node.cpp's
+// maintenance_loop), so this forces that order through the node's own calls: the first
+// inventory, then repair, before any convergence round. What the live nodes deleted must not
+// come back to them (the maintainer, relayed 2026-12-17: "nodes may join and leave at any time,
+// no node should stop the cluster working"). If it does come back, the case also says whether
+// their collector frees it.
+TEST(NodeMaintenance, ANodeBackWithAnOldHeadPushesNothingTheLiveNodesDeleted) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  options.store.replication = 3;
+  options.store.write_copies = 3;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  auto& c = cluster.add("c", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string name = "test/return";
+  const auto space = open_registers(a, name);
+  ASSERT_EQ(open_registers(b, name), space);
+  ASSERT_EQ(open_registers(c, name), space);
+
+  const auto data = test::numbered(90);
+  const auto x = store::object_id(data);
+  WriteOptions write;
+  write.ack_level = Durability::replicated;
+  const auto written = a.api().objects().write(x, std::span<const uint8_t>(data), write);
+  ASSERT_TRUE(written.met);
+  for (auto* node : {&a, &b, &c}) ASSERT_TRUE(test::wait_until([&] { return node->data().has(x); })) << node->name();
+  ASSERT_TRUE(commit_refs(a, space, "checkpoint", {x}));
+  for (auto* node : {&b, &c}) ASSERT_TRUE(node->api().heads().read(space, HeadRead::converged, register_deadline).finished) << node->name();
+  for (auto* node : {&a, &b, &c}) {
+    (void)node->run_maintenance_once();
+    ASSERT_NE(node->ledger().inventory(), nullptr) << node->name();
+    ASSERT_TRUE(node->ledger().inventory()->referenced(contract::RetentionClass::data, x)) << node->name();
+    ASSERT_TRUE(node->data().has(x)) << node->name();
+  }
+
+  // c goes away; the checkpoint is replaced and its object deleted on the two live nodes.
+  c.stop();
+  const auto replaced = commit_refs(a, space, "checkpoint", {});
+  ASSERT_TRUE(replaced);
+  ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, register_deadline).finished);
+  for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+  const contract::RetentionClock observed{{replaced.author, replaced.sequence}};
+  const auto removed = a.api().objects().remove({x}, observed, {}, register_deadline);
+  ASSERT_TRUE(removed.finished) << removed.why;
+  ASSERT_EQ(removed.state(a.id(), x), store::RemoveState::removed) << (removed.on(a.id()) ? removed.on(a.id())->why : "");
+  ASSERT_EQ(removed.state(b.id(), x), store::RemoveState::removed) << (removed.on(b.id()) ? removed.on(b.id())->why : "");
+  ASSERT_FALSE(a.data().has(x));
+  ASSERT_FALSE(b.data().has(x));
+
+  // c returns with its old head: its space opened, no read of its peers yet.
+  c.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(c.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
+  ASSERT_TRUE(c.data().has(x));
+  ASSERT_TRUE(c.dagda_node().publish_inventory());
+  ASSERT_NE(c.ledger().inventory(), nullptr);
+  const bool stale = c.ledger().inventory()->referenced(contract::RetentionClass::data, x);
+  // Repair passes, each landing what the last sent, for ten seconds or until a copy is back.
+  (void)test::wait_until(
+      [&] {
+        (void)c.repair().pass();
+        return a.data().has(x) || b.data().has(x);
+      },
+      10s);
+
+  const bool back_on_a = a.data().has(x);
+  const bool back_on_b = b.data().has(x);
+  EXPECT_FALSE(back_on_a) << "a deleted object came back to a from the returning node (its inventory named it: " << stale << ")";
+  EXPECT_FALSE(back_on_b) << "a deleted object came back to b from the returning node (its inventory named it: " << stale << ")";
+  if (back_on_a || back_on_b) {
+    // Whether the live nodes' collector frees the copy pushed back, past the grace.
+    for (int round = 0; round < 3; ++round) {
+      wall.advance(20min);
+      for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+    }
+    EXPECT_FALSE(a.data().has(x)) << "the copy pushed back to a outlived the grace and its collector";
+    EXPECT_FALSE(b.data().has(x)) << "the copy pushed back to b outlived the grace and its collector";
+  }
+  c.stop();
+  b.stop();
+  a.stop();
+}
+
 // A tree space beside the register spaces, as a host keeps its own state.
 heads::SpaceId open_tree(ClusterNode& node, const std::string& name) {
   const auto opened = node.api().heads().open(test::founded_spec(name), register_deadline);
