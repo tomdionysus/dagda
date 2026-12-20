@@ -3,6 +3,10 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-20: the push-back test, red on develop's 574fbe1f (a finding, ruled)
+
+`NodeMaintenance.ANodeBackWithAnOldHeadPushesNothingTheLiveNodesDeleted`, 4d73ac60 on feature/return-pushback (build/wt-return, pushed both). Jupiter, Release, GCC 14, warnings as errors, Dannan 0.15.0, -j1, once: build rc=0 at 21:05:54Z; cases rc=1. node_maintenance_test.cpp:693 failed: a deleted object came back to a live node from the returning node (its inventory named it); :694 passed; after three grace periods the collector freed the pushed-back copy, so the harm lasts a grace. The maintainer ruled both fixes into 0.9.0 (ACTIVE.md, Decisions): a returning node pushes nothing until its head has caught up, and deletes are kept as tombstones for a bounded window and paid to members that missed them. The coordinator and Tir ML are told. The rule for removing an object no space names (feature/unreferenced) was sent to Anghammarad in writing through the coordinator the same day.
+
 ## 2026-12-20: unreferenced removal and three nodes in a row, on develop at 574fbe1f
 
 feature/unreferenced, with feature/three-in-a-row merged in for one gate, fast-forwarded onto develop and pushed to both remotes. Tir ML waits on it. The three-in-a-row set-ups were mended in 574fbe1f: the middle node is node 0, which every node bootstraps from, and maintenance runs.
