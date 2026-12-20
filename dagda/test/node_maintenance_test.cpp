@@ -706,6 +706,96 @@ TEST(NodeMaintenance, ANodeBackWithAnOldHeadPushesNothingTheLiveNodesDeleted) {
   a.stop();
 }
 
+// The hold must not lose data to avoid resurrecting it (the coordinator, 2026-12-20): an object the
+// returning node alone holds, still named by the agreed head, goes back to its peers once the node
+// has caught up and its inventory is current.
+TEST(NodeMaintenance, ANodeBackPushesWhatOnlyItHoldsOnceCaughtUp) {
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.store.replication = 3;
+  options.store.write_copies = 3;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  auto& c = cluster.add("c", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string name = "test/return-alone";
+  const auto space = open_registers(a, name);
+  ASSERT_EQ(open_registers(b, name), space);
+  ASSERT_EQ(open_registers(c, name), space);
+  const auto data = test::numbered(91);
+  const auto x = store::object_id(data);
+  WriteOptions write;
+  write.ack_level = Durability::replicated;
+  ASSERT_TRUE(a.api().objects().write(x, std::span<const uint8_t>(data), write).met);
+  for (auto* node : {&a, &b, &c}) ASSERT_TRUE(test::wait_until([&] { return node->data().has(x); })) << node->name();
+  ASSERT_TRUE(commit_refs(a, space, "kept", {x}));
+  for (auto* node : {&b, &c}) ASSERT_TRUE(node->api().heads().read(space, HeadRead::converged, register_deadline).finished) << node->name();
+  for (auto* node : {&a, &b, &c}) (void)node->run_maintenance_once();
+
+  // c goes away; a and b lose their copies with the head unchanged, so only c holds x.
+  c.stop();
+  ASSERT_TRUE(a.data().remove(x));
+  ASSERT_TRUE(b.data().remove(x));
+
+  c.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(c.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
+  ASSERT_TRUE(c.data().has(x));
+  const bool back = test::wait_until(
+      [&] {
+        (void)c.run_maintenance_once();
+        return a.data().has(x) && b.data().has(x);
+      },
+      20s);
+  EXPECT_TRUE(back) << "what only the returning node held stayed lost (last gate: "
+                    << (c.repair().gates().last ? static_cast<int>(*c.repair().gates().last) : -1) << ")";
+  c.stop();
+  b.stop();
+  a.stop();
+}
+
+// A node alone with its peers away holds its repair and says why; it neither waits for ever nor
+// pushes blindly, and runs once its peers are back and it has caught up.
+TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  auto& c = cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const std::string name = "test/alone";
+  const auto space = open_registers(a, name);
+  ASSERT_EQ(open_registers(b, name), space);
+  ASSERT_EQ(open_registers(c, name), space);
+
+  b.stop();
+  c.stop();
+  ASSERT_TRUE(test::wait_until([&] { return !a.context().nodes().partition().majority; }, 30s));
+  const auto held = a.repair().pass();
+  EXPECT_EQ(held.gate, store::RepairGate::held);
+  EXPECT_FALSE(held.held.empty());
+  EXPECT_GE(a.repair().gates().held, 1U);
+
+  b.start();
+  c.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(b.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
+  ASSERT_TRUE(c.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
+  std::string last;
+  const bool ran = test::wait_until(
+      [&] {
+        const auto pass = a.repair().pass();
+        last = pass.held;
+        return pass.gate != store::RepairGate::held;
+      },
+      20s);
+  EXPECT_TRUE(ran) << "still held once its peers were back: " << last;
+  c.stop();
+  b.stop();
+  a.stop();
+}
+
 // A tree space beside the register spaces, as a host keeps its own state.
 heads::SpaceId open_tree(ClusterNode& node, const std::string& name) {
   const auto opened = node.api().heads().open(test::founded_spec(name), register_deadline);
