@@ -3,6 +3,11 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-20: unreferenced removal and three nodes in a row, on develop at 574fbe1f
+
+feature/unreferenced, with feature/three-in-a-row merged in for one gate, fast-forwarded onto develop and pushed to both remotes. Tir ML waits on it. The three-in-a-row set-ups were mended in 574fbe1f: the middle node is node 0, which every node bootstraps from, and maintenance runs.
+Jupiter, Release, GCC 14, warnings as errors, Dannan 0.15.0, with fixtures, once, on trees/unref2 checked byte for byte against 574fbe1f: the cases `StoreUnreferenced.*:StoreRemove.*:SimStore.ACommitAtOneEnd*:ThreeInARow.*` 24 of 24; the suite 1572 ran, 1569 passed, 3 skipped as root, 0 failed; those 3 passed as nobody (17:01Z).
+
 ## 2026-12-16: the deadline audit, on develop at 14dc608f
 
 Every call that asks peers ends by its caller's deadline and names the peers given up on (contract version 9): CONTROL offer, claim and fetch, DATA claim, read and fetch, the barrier's probe, and the forms with a deadline of replicate_all, erase_all, has_on, valid_on and put_here.
