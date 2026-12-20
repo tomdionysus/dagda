@@ -51,6 +51,14 @@ Changed:
   compares a patch with the minor's last tag by abidiff (`tools/abi-suppressions.ini`), failing on any change that
   needs a new minor.
 
+Added:
+
+- **`Context::Objects::unreferenced` lists what a node holds that nothing names** (contract version 9): DATA objects
+  its inventory does not refer to, no claim holds and nobody has touched for the orphan grace, or for the age the
+  caller gives, never less than the collector's retry window. A page at a time, in id order, each with its size and
+  age. It deletes nothing: a host that wants the space before the grace has run passes what it chooses to
+  `Objects::remove`. It is refused, with the reason, while the inventory is missing, incomplete or behind.
+
 Fixed:
 
 - **The instant delete's documentation names the inventory it reads.** `Objects::remove` keeps an object the node's
