@@ -127,6 +127,36 @@ From 0.8.5 on, those frames go once the last is paid, so let the node owe nothin
 before going back to such a version. Versions 0.8.0 to 0.8.4 left them in the journal for good: from
 those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed.
 
+## Finding what nothing names
+
+The collector frees an object nothing names once its grace has run. A host that wants the space sooner
+asks this node what it holds that no state refers to and no claim holds, and passes what it chooses to
+the instant delete:
+
+```cpp
+dagda::UnreferencedQuery query;
+query.limit = 4096;
+for (;;) {
+  const auto found = context.objects().unreferenced(query, std::chrono::seconds(30));
+  if (!found.finished) break;  // found.why: ask again later
+  std::vector<dagda::ObjectId> ids;
+  for (const auto& object : found.page.items) ids.push_back(object.id);
+  if (!ids.empty()) context.objects().remove(ids, {}, writer, std::chrono::seconds(30));
+  if (found.page.complete()) break;
+  query.after = found.page.next.after;
+}
+```
+
+The list reads this node alone and deletes nothing. It is refused, `why` saying so, unless the node's
+inventory is published, complete and current, as a delete reads it; a maintenance pass running refuses
+it too. `older_than` defaults to the node's orphan grace, the longer of `garbage_grace` and the collector's
+`retry_window`, and is never less than the retry window, since younger bytes may belong to a write whose
+commit is still to come. The evidence carries the age used. An object with a retirement pending is left out:
+it has its own deadline. With no owner registered, only objects once claimed here and since released are listed.
+
+Each page walks every id the node holds, so ask for large pages (4096 at most). The delete checks claims and
+the inventory again, but not the age: do not pass it an object you are writing again.
+
 ## Waiting for room on a busy node
 
 A node admits DATA work against its credit and its device slots. A peer's read or write of DATA

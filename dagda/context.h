@@ -109,6 +109,9 @@ using store::ReadResult;
 using store::RemoveEvidence;
 using store::RemoveState;
 using store::Ticket;
+using store::UnreferencedEvidence;
+using store::UnreferencedObject;
+using store::UnreferencedQuery;
 using store::WriteEvidence;
 using store::WriteOptions;
 using store::WriteScope;
@@ -509,6 +512,25 @@ class DAGDA_EXPORT Context {
                 boost::asio::any_io_executor executor, RemoveDone done);
     /// The same, waited for on this thread.
     RemoveEvidence remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline);
+
+    /// A listing's completion, with its evidence.
+    using UnreferencedDone = std::function<void(UnreferencedEvidence)>;
+    /// A listing waits as the store's does (store::DistributedStore::unreferenced_waits).
+    static constexpr dannan::sched::Waits unreferenced_waits = store::DistributedStore::unreferenced_waits;
+    /// One page of the DATA objects this node holds that nothing names and no claim holds
+    /// (contract version 9), in id order with each one's size and age: what the collector will free
+    /// once its grace has run, for a host that wants the space sooner and passes what it chooses to
+    /// remove(). Asks no peer and deletes nothing. `query.older_than` defaults to the collector's
+    /// orphan grace and is never less than its retry window; the evidence carries the age used.
+    /// Refused, with `why`, unless this node's inventory is published, complete and current, as
+    /// remove() reads it: a maintenance pass running refuses it too, and asking again answers. With
+    /// no owner registered only objects once claimed here and since released are listed. Each page
+    /// walks every id held, so ask for large pages. remove() checks claims and the inventory again
+    /// but not the age: do not pass it an object being written again. Completes on `executor`, at
+    /// the deadline unfinished. Throws std::invalid_argument for a deadline that is not positive.
+    void unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, UnreferencedDone done);
+    /// The same, waited for on this thread.
+    UnreferencedEvidence unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline);
 
    private:
     friend class Context;
