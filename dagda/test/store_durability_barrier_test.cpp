@@ -654,6 +654,7 @@ TEST(StoreDurabilityBarrier, AWriteThatEndedShortIsDurableAtWhatLandedButNotMet)
   EXPECT_EQ(written.sought, 2u);
   const auto evidence = a.store().wait(written.ticket, 10s);
   ASSERT_TRUE(evidence);
+  EXPECT_TRUE(evidence->landed_durable);
   EXPECT_FALSE(evidence->met);
   EXPECT_EQ(evidence->acknowledged(), 1u);
   EXPECT_EQ(evidence->on(a.id())->state, ReplicaState::acknowledged);
@@ -681,6 +682,7 @@ TEST(StoreDurabilityBarrier, AContractWriteShortOfAMajorityIsNotMet) {
   const auto evidence = a.api().tickets().wait(written.ticket, 10s);
   ASSERT_TRUE(evidence);
   EXPECT_FALSE(evidence->met);
+  EXPECT_TRUE(evidence->landed_durable);
   EXPECT_EQ(evidence->acknowledged(), 1u);
 }
 
