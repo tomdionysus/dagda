@@ -140,8 +140,14 @@ struct DAGDA_EXPORT WriteEvidence {
   /// Acknowledgements the level asks for (for durable, the members waited
   /// on).
   size_t sought = 0;
-  /// The level holds: queued (ephemeral), or enough acknowledged.
+  /// The level holds: queued (ephemeral), or `sought` acknowledged, which for
+  /// replicated is a majority of the replication set. Never lowered to what landed.
   bool met = false;
+  /// Every copy the write landed is acknowledged. The same as met, except for a deferred
+  /// write that ended short of its floor (no further copy could be had promptly): that
+  /// is made durable at what landed, as Macha's batch required, and the rest is owed to
+  /// prompt replication and repair, but it is not met (the maintainer, 2026-12-20).
+  bool landed_durable = false;
   /// No node is pending: nothing more will be reported.
   bool settled = false;
   /// Nothing acknowledged and nothing pending: the write landed nowhere.

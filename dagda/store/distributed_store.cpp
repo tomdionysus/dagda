@@ -323,6 +323,9 @@ struct DistributedStore::TicketRecord {
   const bool deferred;
   mutable dannan::contract::Mutex mutex;
   size_t sought DANNAN_GUARDED_BY(mutex) = 0;
+  // The acknowledgements landed_durable asks for: sought, or for a deferred write that
+  // ended short, what landed.
+  size_t landed DANNAN_GUARDED_BY(mutex) = 0;
   bool cancelled DANNAN_GUARDED_BY(mutex) = false;
   // The frame the write was made at: its barriers travel at it, as Macha's did at the
   // work's frame.
@@ -356,12 +359,15 @@ struct DistributedStore::TicketRecord {
     switch (ack_level) {
       case Durability::ephemeral:
         out.met = !out.lost;
+        out.landed_durable = out.met;
         break;
       case Durability::durable:
         out.met = acknowledged > 0 && all_waited;
+        out.landed_durable = out.met;
         break;
       default:
         out.met = acknowledged > 0 && acknowledged >= sought;
+        out.landed_durable = acknowledged > 0 && acknowledged >= std::min(sought, landed);
         break;
     }
     return out;
@@ -1381,7 +1387,9 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
       Lock ticket_lock(record->mutex);
       // A deferred write that ended short is made durable at what landed, as Macha's
       // batch required (ds:375, :475 at f0597a4); the rest is owed to prompt replication.
-      record->sought = deferred && level != Durability::durable && success > 0 && success < floor ? success : floor;
+      // That is landed_durable; met still asks the level's floor.
+      record->sought = floor;
+      record->landed = deferred && level != Durability::durable && success > 0 && success < floor ? success : floor;
       record->cancelled = cancelled_seen;
       record->frame = options.frame;
       record->replicas.clear();
@@ -1851,7 +1859,7 @@ namespace {
 // (distributed_store.cpp:753-764 at 98b816d): each copy, its place and why. Written by
 // the barrier round, whoever waits.
 void note_unmet_barrier(const dannan::status::ScopedLogger& logger, const WriteEvidence& evidence) {
-  if (!evidence.deferred || evidence.met || !evidence.ticket.valid() || !logger.enabled(dannan::status::LogLevel::debug)) return;
+  if (!evidence.deferred || evidence.landed_durable || !evidence.ticket.valid() || !logger.enabled(dannan::status::LogLevel::debug)) return;
   bool transient = false;
   std::string detail;
   for (const auto& replica : evidence.replicas) {
