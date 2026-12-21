@@ -293,6 +293,14 @@ The three tests that pin the failure (`node_maintenance_test.cpp:107`, `:444`, `
 and `ledger_collector_test.cpp:394` at stage 4) are rewritten to the requirement at the stage that changes
 them, never deleted.
 
+## Stage 1, as written (2026-12-21, b809c58e2, not yet compiled)
+
+As designed below, with these settled in the writing: `contract::claims_gate` is due and nothing else;
+`Collector::claims_pass` shares the sweep and prune with `data_step` and reads, builds and publishes no inventory;
+`InventoryCurrency::by_claims()` is asked under the claim stripe and again with the copy marked, so an owner or space
+that comes meanwhile keeps the copy; `heads::open_register_spaces` is the one count of open spaces, thread-safe. An
+inventory a gone owner left is not read. `gc.skipped` no longer counts these passes; `gc.passes` does.
+
 ## Stage 1, the design from the code (2026-12-21; line numbers are `build/wt-holder`, off `develop` f57e99351)
 
 **The three reds are seen (jupiter, b8f003ad8, 2026-12-21 12:14Z; gate-holder.out):** each still holds the copy no claim keeps, as the
