@@ -278,15 +278,16 @@ struct DAGDA_EXPORT LocalTurn {
 inline double ledger_verify_credit(double credit, double seconds, bool busy) noexcept { return std::min(256.0, credit + seconds * (busy ? 0.25 : 4.0)); }
 
 /// What one run_maintenance_once() did: the GC pass's report, or why none
-/// ran ("no reachability provider registered ..."; the provider's error),
+/// ran (the provider's error),
 /// and the repair pass.
 struct DAGDA_EXPORT MaintenanceReport {
   /// What metadata repair did first, a turn per space.
   std::vector<heads::RepairTurn> metadata;
   /// The GC pass's report; none when no pass ran, and gc_skipped says why.
   std::optional<ledger::PassReport> gc;
-  /// Why no GC pass ran, or why it failed: no provider registered, the provider's
-  /// error, or metadata repair holding the pass. Empty when it ran.
+  /// Why no GC pass ran, or why it failed: the provider's error, or metadata repair holding
+  /// the pass. Empty when it ran, also with no provider registered and no register space open,
+  /// when it is the DATA sweep on this node's claims alone.
   std::string gc_skipped;
   /// What the repair pass did; default when it failed (logged) or metadata repair held the pass.
   store::RepairPass repair;
@@ -765,6 +766,7 @@ class DAGDA_EXPORT Node {
   bool gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_token stop = {}, bool metadata_dirty = false) DANNAN_REQUIRES(_maintenance_mutex);
   contract::ReachabilityProvider* registered_provider() const;
   // Whether the collector has anything to ask: an owner's provider, or a register space open.
+  // With neither, the claims here decide (Collector::claims_pass).
   bool reachability_present_locked() const DANNAN_REQUIRES(_maintenance_mutex);
   // The collector over the union, made when there is none. With no owner, the DATA sweep
   // removes only what was claimed here and is fully released.
@@ -857,12 +859,13 @@ class DAGDA_EXPORT Node {
   // Whether the inventory an instant delete reads is still the owner's state (store/remove.h).
   // With an owner registered it asks the union, which only a pass's lock may: a pass running
   // refuses the delete rather than wait on it. With none, the register spaces are asked
-  // directly, which waits on no pass. Outlives the store and the server, which ask it.
+  // directly, which waits on no pass; with none of them open the claims decide. Outlives the store and the server, which ask it.
   class Currency final : public store::InventoryCurrency {
    public:
     explicit Currency(Node& node) : _node(node) {}
     std::optional<std::string> behind(const contract::InventoryHorizon& inventory) const override;
     bool owned() const override;
+    bool by_claims() const override;
 
    private:
     Node& _node;

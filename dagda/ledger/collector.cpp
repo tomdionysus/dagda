@@ -8,6 +8,7 @@
 #include "dagda/ledger/collector.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -204,6 +205,13 @@ ControlStep Collector::control_step(const PassDue& due, const InventoryStep& inv
   return out;
 }
 
+void Collector::log_data_gate(const contract::GateVerdict& gate) {
+  if (gate.reason == _last_skip_reason) return;
+  _last_skip_reason = gate.reason;
+  _services.logger.debug("garbage collection sweep node=" + node_short() +
+                         (_last_skip_reason.empty() ? std::string(" enabled") : " skipped: " + _last_skip_reason));
+}
+
 DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory, const ReleaseStep& release) {
   DataStep out;
   // The sweep also catches objects that never got a retirement (a DATA put
@@ -215,11 +223,7 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
   gate_facts.known_generation = _provider.known_generation();
   out.gate = contract::data_gate(gate_facts, inventory.inventory.get());
   trace_gate("gate.data", out.gate);
-  if (out.gate.reason != _last_skip_reason) {
-    _last_skip_reason = out.gate.reason;
-    _services.logger.debug("garbage collection sweep node=" + node_short() +
-                           (_last_skip_reason.empty() ? std::string(" enabled") : " skipped: " + _last_skip_reason));
-  }
+  log_data_gate(out.gate);
   // A retirement carries its own deadline. Unretired bytes may be the data
   // half of a publication with no reference yet, so they wait one retry
   // window; a zero grace must not collapse it.
@@ -244,15 +248,22 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
     if (!matured(candidate.retired_at_ns, now_ns, grace_ns(_options.garbage_grace))) protected_ids.push_back(candidate.id);
   std::sort(protected_ids.begin(), protected_ids.end());
   protected_ids.erase(std::unique(protected_ids.begin(), protected_ids.end()), protected_ids.end());
+  sweep_data(
+      live.lookup(RetentionClass::data), live.size(RetentionClass::data), protected_ids, now_ms, due,
+      [&] { return _provider.known_generation() > live.generation(); }, out);
+  return out;
+}
 
+void Collector::sweep_data(const contract::IdLookup& live, size_t live_size, const std::vector<ObjectId>& protected_ids, uint64_t now_ms, const PassDue& due,
+                           const std::function<bool()>& superseded, DataStep& out) {
   const auto started = _services.time.now();
   out.swept = _data.gc_step(
-      live.lookup(RetentionClass::data), protected_ids, out.orphan_grace, _options.data_budget, due.should_yield,
+      live, protected_ids, out.orphan_grace, _options.data_budget, due.should_yield,
       [this](const ObjectId& id) {
         // Held as claimed when no claim was released here and the node may remove only that.
         return _ledger.retained(RetentionClass::data, id) || (_options.data_sweepable && !_options.data_sweepable(id));
       },
-      &_data_sightings, now_ms, _options.garbage_grace, [&] { return _provider.known_generation() > live.generation(); });
+      &_data_sightings, now_ms, _options.garbage_grace, superseded);
   save_sightings(_data_sightings, _data_saved, out.swept.complete);
   if (out.swept.bytes) trace("gc", "reclaimed_bytes=" + std::to_string(out.swept.bytes));
   _services.observations.add("maintenance.gc.examined", out.swept.objects);
@@ -268,12 +279,26 @@ DataStep Collector::data_step(const PassDue& due, const InventoryStep& inventory
     _services.logger.debug("garbage collection sweep node=" + node_short() + " objects=" + std::to_string(out.swept.objects) +
                            " bytes=" + std::to_string(out.swept.bytes) + " deferred=" + std::to_string(out.swept.deferred ? 1 : 0) +
                            " yielded=" + std::to_string(out.swept.yielded ? 1 : 0) + " complete=" + std::to_string(out.swept.complete ? 1 : 0) +
-                           " live=" + std::to_string(live.size(RetentionClass::data)) + " protected=" + std::to_string(protected_ids.size()));
+                           " live=" + std::to_string(live_size) + " protected=" + std::to_string(protected_ids.size()));
   if (out.swept.bytes) _services.logger.debug("garbage collection reclaimed " + std::to_string(out.swept.bytes) + " local bytes");
   out.pruned = _ledger.prune_unclaimed(RetentionClass::data, _options.prune_budget);
   _services.observations.add("retention.pruned.data", out.pruned);
   if (out.pruned) trace("prune.data", std::to_string(out.pruned));
-  return out;
+}
+
+PassReport Collector::claims_pass(const PassDue& due, const std::function<bool()>& superseded) {
+  if (!_options.data_sweepable) throw std::logic_error("a pass on the claims alone needs data_sweepable");
+  DataStep step;
+  step.gate = contract::claims_gate(facts(due, {}));
+  trace_gate("gate.claims", step.gate);
+  log_data_gate(step.gate);
+  step.orphan_grace = std::max(_options.garbage_grace, _options.retry_window);
+  if (step.gate.permitted) sweep_data({}, 0, {}, _services.wall.unix_ms(), due, superseded, step);
+  PassReport report;
+  report.data = std::move(step.gate);
+  report.swept_data = step.swept;
+  report.pruned_data = step.pruned;
+  return report;
 }
 
 PassReport Collector::pass(const PassDue& due) {

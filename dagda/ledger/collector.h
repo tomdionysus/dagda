@@ -15,6 +15,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "dagda/contract/gates.h"
 #include "dagda/contract/id_lookup.h"
@@ -61,7 +62,8 @@ struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   std::function<void(const store::ObjectId&)> control_removed;
   // When set, the DATA sweep removes only an object it answers true for, past
   // every other check: with no owner's provider, the node removes only what was
-  // claimed here and fully released, never an object it never claimed.
+  // claimed here and fully released, never an object it never claimed. claims_pass()
+  // needs it.
   std::function<bool(const store::ObjectId&)> data_sweepable;
 };
 
@@ -197,6 +199,15 @@ class DAGDA_EXPORT Collector {
   static constexpr dannan::sched::Waits pass_waits = contract::ReachabilityProvider::answer_waits | dannan::sched::Waits::data_device;
   PassReport pass(const PassDue& due);
 
+  /// One pass of a node with nothing to ask, no owner registered and no register space open:
+  /// whether an object is referenced is then what the claims on its copy here say. The DATA
+  /// sweep and prune alone, past CollectorOptions::data_sweepable, the claims and the grace; no
+  /// inventory is built, read or published, no claim is released and no CONTROL is touched. The
+  /// sweep ends at the first delete after `superseded` answers true, asked with the object
+  /// marked: something to ask has come. Throws std::logic_error without data_sweepable.
+  static constexpr dannan::sched::Waits claims_pass_waits = dannan::sched::local_waits | dannan::sched::Waits::data_device;
+  PassReport claims_pass(const PassDue& due, const std::function<bool()>& superseded);
+
   // The horizon a pass reads, rebuilt and published when the provider's
   // generation has moved or it is incomplete. `may_rebuild` false holds a stale
   // one back (Macha's repair-only pass while its metadata is not ready), and
@@ -243,6 +254,11 @@ class DAGDA_EXPORT Collector {
   void trace_gate(std::string_view gate, const contract::GateVerdict& verdict) const;
   void save_sightings(UnreferencedSince&, dannan::contract::TimePoint& saved, bool complete);
   void collect_tombstones(const contract::InventoryHorizon&);
+  void log_data_gate(const contract::GateVerdict&);
+  // The pool's sweep and the prune, once a DATA gate is open: what `live` and `protected_ids`
+  // name stays, and so does what a claim holds.
+  void sweep_data(const contract::IdLookup& live, size_t live_size, const std::vector<ObjectId>& protected_ids, uint64_t now_ms, const PassDue& due,
+                  const std::function<bool()>& superseded, DataStep& out);
 
   contract::ObjectLedger& _ledger;
   contract::ReachabilityProvider& _provider;

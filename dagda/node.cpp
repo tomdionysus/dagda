@@ -812,6 +812,12 @@ std::optional<std::string> Node::Currency::behind(const contract::InventoryHoriz
 
 bool Node::Currency::owned() const { return _node.registered_provider() != nullptr; }
 
+bool Node::Currency::by_claims() const {
+  if (_node.registered_provider()) return false;
+  dannan::contract::Lock currency(_node._currency_mutex);
+  return _node._currency_open && heads::open_register_spaces(_node._register_spaces, _node._spaces.get()) == 0;
+}
+
 bool Node::reachability_present_locked() const { return _reachability && (_reachability->has_owner() || _register_reachability->open_spaces() > 0); }
 
 void Node::ensure_collector_locked() {
@@ -883,21 +889,28 @@ bool Node::higher_class_active() const {
   return activity.recently_active(dannan::sched::WorkClass::foreground, quiet) || activity.recently_active(dannan::sched::WorkClass::loader, quiet);
 }
 
+namespace {
+// Status's word for a node with nothing to ask.
+std::string claims_alone(const domain::DomainId& domain) {
+  return "no reachability provider registered for domain " + domain::to_string(domain) + ": the sweep frees by the claims here alone";
+}
+}  // namespace
+
 bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_token stop, bool metadata_dirty) {
   const auto note = [&](const std::function<void(GcFigures&)>& change) {
     dannan::contract::Lock lock(_gc_figures_mutex);
     change(_gc_figures);
   };
-  if (!reachability_present_locked()) {
-    // Nothing destructive without an owner's or a register space's word on what is referenced.
-    _collector.reset();
-    report.gc_skipped = "no reachability provider registered for domain " + domain::to_string(_options.domain.id) + ": the collector removes nothing";
+  if (!_reachability) {
+    report.gc_skipped = "the node's collector is not running";
     note([&](GcFigures& figures) {
       ++figures.skipped;
       figures.state = report.gc_skipped;
     });
     return true;
   }
+  // With neither an owner nor a register space to ask, a holder still frees: by its claims.
+  const bool by_claims = !reachability_present_locked();
   ensure_collector_locked();
   const bool busy = !forced && higher_class_active();
   // The loop's gates (Macha's): garbage waits for metadata to converge, the sweep for
@@ -911,7 +924,11 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
     if (stop.stop_requested()) throw contract::MaintenanceStopping{};
   };
   try {
-    report.gc = _collector->pass(due);
+    if (by_claims)
+      report.gc =
+          _collector->claims_pass(due, [this, registers = _register_reachability.get()] { return registered_provider() || registers->open_spaces() > 0; });
+    else
+      report.gc = _collector->pass(due);
   } catch (const contract::MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
@@ -935,7 +952,7 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
     figures.examined += pass.swept_data.objects;
     figures.reclaimed_bytes += pass.swept_data.bytes;
     figures.pruned += pass.pruned_data + pass.pruned_control;
-    figures.state = busy ? "busy: foreground or loader work present" : "ran";
+    figures.state = busy ? "busy: foreground or loader work present" : by_claims ? claims_alone(_options.domain.id) : "ran";
     figures.data_gate = !pass.data ? "not reached" : pass.data->permitted ? "open" : pass.data->reason;
   });
   // Settled: the sweep went all the way round with nothing left waiting.
@@ -1566,7 +1583,7 @@ void Node::stop_maintenance() {
 //   .runs_scheduled, .runs_completed, .requested_epoch, .completed_epoch,
 //   .latest_generation, .scheduled; restored_marks, restore_peers_compared (Heads::restored);
 //   gc.provider (an owner's), gc.register_spaces (open here), gc.grace_ms, gc.passes, gc.skipped
-//   (neither present), gc.failures (the provider could not answer),
+//   (the collector not running), gc.failures (the provider could not answer),
 //   gc.inventories, gc.released_data, gc.released_control,
 //   gc.removed_control, gc.examined, gc.reclaimed_bytes, gc.pruned, gc.state
 //   (what the last pass came to, in words), gc.data_gate (open, or why
@@ -1765,9 +1782,7 @@ void Node::publish_status() {
   put("gc.examined", u64(gc.examined));
   put("gc.reclaimed_bytes", u64(gc.reclaimed_bytes));
   put("gc.pruned", u64(gc.pruned));
-  put("gc.state", provider || register_spaces || gc.state != "not yet run"
-                      ? gc.state
-                      : "no reachability provider registered for domain " + domain::to_string(_options.domain.id) + ": the collector removes nothing");
+  put("gc.state", provider || register_spaces || gc.state != "not yet run" ? gc.state : claims_alone(_options.domain.id));
   put("gc.data_gate", gc.data_gate);
 
   const auto prompt = _store->prompt_replication_stats();

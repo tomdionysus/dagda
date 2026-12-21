@@ -68,13 +68,16 @@ std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector
   // marked, and it unlinks under the mark alone, holding no stripe.
   std::vector<std::pair<size_t, ClaimDeletion>> going;
   contract::ObjectLedger::InventoryHandle inventory;
+  bool by_claims = false;
   {
     const auto guard = replica.data.claim_locks().lock(ids);
     (void)replica.claims.release_observed(contract::RetentionClass::data, ids, observed);
+    // With no state to ask, whether an object is referenced is what the claims on its copy say.
+    by_claims = replica.currency && replica.currency->by_claims();
     // The inventory as published now: what the owner's state refers to on this
     // node. One that could not be read whole may refer to anything, and so may
     // one not yet published (the maintainer, 2026-11-16).
-    inventory = replica.ledger ? replica.ledger->inventory() : nullptr;
+    inventory = !by_claims && replica.ledger ? replica.ledger->inventory() : nullptr;
     // One behind the owner's state may not name what a later commit does.
     if (inventory && replica.currency)
       if (auto behind = replica.currency->behind(*inventory)) {
@@ -88,6 +91,11 @@ std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector
       if (!claims.adds.empty()) {
         entry.state = RemoveState::kept_by_claim;
         for (const auto& [origin, sequence] : claims.adds) entry.claims.push_back({origin, sequence});
+      } else if (by_claims && claims.removed.empty()) {
+        // Never claimed here: its claims say nothing of it.
+        entry.state = replica.data.has(id) ? RemoveState::kept_referenced : RemoveState::absent;
+      } else if (by_claims) {
+        going.emplace_back(out.size(), replica.data.claim_locks().begin_deleting(id));
       } else if (!inventory || !inventory->complete() || inventory->referenced(contract::RetentionClass::data, id)) {
         entry.state = RemoveState::kept_referenced;
       } else {
@@ -105,6 +113,11 @@ std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector
       if (why) *why = std::move(*behind);
       return out;
     }
+  if (!going.empty() && by_claims && !replica.currency->by_claims()) {
+    for (const auto& [index, deletion] : going) out[index].state = RemoveState::kept_referenced;
+    if (why) *why = "an owner or a register space came as the delete ran";
+    return out;
+  }
   for (const auto& [index, deletion] : going) {
     auto& entry = out[index];
     entry.state = replica.data.remove(entry.id) ? RemoveState::removed : RemoveState::absent;
