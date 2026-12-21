@@ -172,8 +172,8 @@ TEST(Context, EachNounCompletesOnTheCallersStrandOnATwoNodeCluster) {
   // The instant delete (step 7b): a's claim, observed, goes, and with it
   // every copy, the answer on the caller's strand; the blocking form waits
   // on the same completion. Each node has published an inventory referring to
-  // nothing, whose owner stays registered; one with none published, or whose owner has
-  // gone, keeps its copy.
+  // nothing, whose owner stays registered; one with an owner and none published keeps its
+  // copy.
   test::TestProvider nothing;
   nothing.answer.complete = true;
   for (auto* node : {&a, &b}) {

@@ -82,4 +82,12 @@ GateVerdict data_gate(const PassFacts& facts, const InventoryHorizon* inventory)
   return verdict;
 }
 
+GateVerdict claims_gate(const PassFacts& facts) {
+  GateVerdict verdict;
+  if (!facts.gc_due) verdict.reason = not_due_reason(facts);
+  verdict.permitted = verdict.reason.empty();
+  verdict.conditions = flag("due", facts.gc_due);
+  return verdict;
+}
+
 }  // namespace dagda::contract
