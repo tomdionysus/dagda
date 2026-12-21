@@ -237,9 +237,23 @@ Facts the audit settled, read in code:
 Not determined: repair under register-space inventories in the SimStore cases; lease tombstone sweeps;
 any test of owed-debt forgetting; the callers of `erase_all`; the disabled DeleteStress cases.
 
+## Who holds DATA without a space (the coordinator, 2026-12-21, from each project's own reading)
+
+- **Anghammarad:** every node has a DATA pool and opens spaces only if web is configured, after the store
+  opens. A web-less node is allowed by its settings and deployed nowhere. Also the start window, and a
+  failed open that leaves the store up until stop.
+- **Ilmarinen:** the directory space opens at every start, within 60 s or the process exits; shard spaces
+  after. No node holds DATA without a space except in the start window.
+- **Mimir:** a lazy checkpoint open, so a node holds DATA with no space until one is first used.
+- Each was asked to answer directly on whether it ends spaces. Not yet answered.
+
+So configuration (d), the start window, reaches all three; (c) reaches Mimir and an Anghammarad node with
+no web; (e) is nobody's deployment today and still a promise of the store.
+
 ## Stage 0, next: the failing tests
 
-Each written for what the design requires, run red, before any code of its stage:
+Each written for what the design requires, run red, before any code of its stage. Branch
+`feature/holder-sweep` off `develop` (f57e99351), worktree `build/wt-holder`; nothing written there yet.
 
 1. An ordinary delete, a holder with no owner and no space open: its copy goes (configurations c, e).
 2. The same holder restarted, before any host reopens a space (d).
