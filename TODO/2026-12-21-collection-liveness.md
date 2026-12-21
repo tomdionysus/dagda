@@ -293,7 +293,7 @@ The three tests that pin the failure (`node_maintenance_test.cpp:107`, `:444`, `
 and `ledger_collector_test.cpp:394` at stage 4) are rewritten to the requirement at the stage that changes
 them, never deleted.
 
-## Stage 2, the contract and the formats (draft, 2026-12-21, from reading `build/wt-holder`; nothing built, not yet sent)
+## Stage 2, the contract and the formats (exact form, 2026-12-21, from reading the code; nothing built; sent to the coordinator, Mimir, Anghammarad and Ilmarinen for objections)
 
 **Settled by the maintainer, 2026-12-21: the recommended form below, in 0.9.0; and 0.9.0 waits for stage 3.** The conflict as it was put: Choice 3 says the claim's space rides layout v20 in 0.9.0. The
 v20 plan has only the *prepare* in 0.9.0; the *cut*, where formats change, is forced into a later release. So a claim
@@ -307,12 +307,30 @@ format that waits for v20 is not in 0.9.0, and the P0 would ship unfixed past st
 
 **The claim.** Keyed by (space, author) with a sequence; the clock of a release is one space's. Two spaces of one author
 number independently, which is why the abstentions exist today (`register_reachability.cpp:268-307`); with the key they go.
-- `Objects`/`Claims` calls that make or release claims name the space: `Claims::retain`, `Claims::retain_data_here`,
-  `Objects::remove` (its `observed` is one space's clock). New forms in contract 9, the old ones deprecated and untagged:
-  a defaulted space would compile and hold for ever.
-- The register owner (Macha) has one name of its own, `contract::owner_space`; its claims are released by its provider.
-- `RemovedObject::claims` names each claim's space, so a caller sees which space keeps a copy.
-- Inside: `StoreClaimBarrier` and the exchange know their space already (`spaces.cpp:42-56`); a `ControlDebt`'s dot carries it.
+
+**The calls (contract 9, all additions; exact form, 2026-12-21).** `contract::SpaceName` is a struct holding the name the host
+opened the space with, so no overload is ambiguous; inside, a claim carries `space_id(domain, name)`.
+- `Claims::retain(type, ids, SpaceName space, dot, writer, deadline, executor, done, scope)` and its blocking form.
+- `Claims::retain_data_here(ids, SpaceName space, dot)`.
+- `Objects::remove(ids, SpaceName space, observed, writer, deadline, executor, done)` and its blocking form: `observed` is
+  that space's clock, and only that space's claims are released.
+- An empty name throws std::invalid_argument. `retain` for a space not open on this node claims nothing and its `why` says
+  so: a name nobody opens would hold for ever.
+- `RemovedObject` gains `spaces`, one id beside each entry of `claims`, all zero for an untagged claim.
+- A register put with references, and every commit's own claims, are tagged by Dagda: a host changes nothing for those.
+- `contract::owner_space()` is the register owner's (Macha's) one space, released by its provider.
+- The old forms stay, deprecated, and make or release **untagged** claims only.
+
+**On disk (an addition to v19, claims ledger only).** Journal operations 4 (add: class, space 32, then as operation 1) and 5
+(release: the same, then as 2); a prune is unchanged. A trie record with a tagged claim starts u16 0xFFFF, u8 1, u8 whether any
+claim stands, the untagged state in today's encoding, then u16 n and n times (space 32, state). A record with none keeps today's
+bytes. 0.8.6 refuses the operation and the record by name, and its `claimed()` reads 0xFFFF as claimed, so it can free nothing.
+The owed CONTROL debt's dot carries the space too.
+
+**On the wire.** From 800, 784 to 798 being the heads': 800 retain_in_space, 801 remove_in_space, 802 its reply, 803
+audit_space, 804 its reply, 805 vouch_claims. Types 544 and 769 stay and mean untagged. A peer that does not know 800 is sent
+544, so a cluster upgraded node by node goes on committing; that claim is untagged there until its author vouches. A peer that
+does not know 801 is not sent 769 in its place (it would release another space's claims): the evidence names it as not asked.
 
 **The audit.** A holder asks one node advertising the space: space, class, up to a page of its own ids. The answer is either
 the clock of the sole accepted head with which of those ids it names, or why it cannot say (space not open, several
@@ -320,10 +338,15 @@ heads, inventory incomplete or behind). The holder applies it with `release_obse
 clock has not seen survives. No answer changes nothing. "Not open" is never "ended".
 
 **Claims already on disk (untagged).** The holder cannot know their space, and asking every space would be the rejected
-domain-wide view. Proposal: the claim's *author* vouches. It re-claims, tagged, what its spaces refer to, then says "every
-claim of mine up to n is tagged"; a holder then drops that author's untagged claims up to n. It may say so only when every
-space directory it holds is open, which needs the sealed name record already required with v20. Until then today's rule
-stands for them. **Open:** an author that never returns.
+domain-wide view. The claim's *author* vouches: it re-claims, tagged, what its spaces refer to, then sends each holder
+vouch_claims, and the holder drops that author's untagged claims.
+- Only when every space directory the author holds is open. A space opened late (Mimir) or never holds the vouch back, safely.
+- A process that has called an old form never vouches; one that has vouched refuses an old form, with `why`. Otherwise a claim
+  made by an old form ahead of its commit could be dropped.
+- The drop leaves no tombstone, so an untagged claim that arrives late is held, not refused: the safe direction.
+- Until then today's rule stands for them. **Open:** an author that never returns; how a node knows it has opened every
+  space it holds without the sealed name record that comes with v20 (its directories are named by id, and the ids of the open
+  spaces are known, so comparing the two may be enough: to check in the code).
 
 **For the v20 cut:** a holder without a space has only its id, a hash of a name it does not know, so it cannot compute the
 v20 id. The prepare's old-to-new map must carry space ids, from the nodes that hold the space.
