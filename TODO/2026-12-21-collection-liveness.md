@@ -328,7 +328,7 @@ stands for them. **Open:** an author that never returns.
 **For the v20 cut:** a holder without a space has only its id, a hash of a name it does not know, so it cannot compute the
 v20 id. The prepare's old-to-new map must carry space ids, from the nodes that hold the space.
 
-## Stage 1, as written (2026-12-21, b809c58e2, not yet compiled)
+## Stage 1, as written (2026-12-21, b809c58e2 and f1e265eb7; state of its runs in ACTIVE.md)
 
 As designed below, with these settled in the writing: `contract::claims_gate` is due and nothing else;
 `Collector::claims_pass` shares the sweep and prune with `data_step` and reads, builds and publishes no inventory;
