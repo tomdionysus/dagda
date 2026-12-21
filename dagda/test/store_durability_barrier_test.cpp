@@ -634,8 +634,11 @@ TEST(StoreDurabilityBarrier, ATransientBarrierFailureAnswersAtOnceNotAtTheDeadli
 // A deferred write that ended short of its floor (no further copy could be had
 // promptly) is made durable at what landed, as Macha's batch required what landed
 // (distributed_store.cpp:375, :475 at f0597a4); the copies it is owed are prompt
-// replication's and repair's (the store map, distributed store gap 4).
-TEST(StoreDurabilityBarrier, AWriteThatEndedShortIsMetAtWhatLanded) {
+// replication's and repair's (the store map, distributed store gap 4). That is
+// landed_durable. It is not met: met means what the level promises, a majority of the
+// replication set for replicated, and the level's floor is still what it sought (the
+// maintainer, 2026-12-20: a host answers its own clients on met).
+TEST(StoreDurabilityBarrier, AWriteThatEndedShortIsDurableAtWhatLandedButNotMet) {
   Cluster cluster;
   auto& a = cluster.add("a", options(2, 2));
   auto& b = cluster.add("b", options(2, 2));
@@ -648,11 +651,39 @@ TEST(StoreDurabilityBarrier, AWriteThatEndedShortIsMetAtWhatLanded) {
   const auto bytes = pattern(32 * 1024, 93);
   const auto written = a.store().write(object_id(bytes), bytes, deferred_replicated());
   ASSERT_EQ(written.holders(), 1u);
-  EXPECT_EQ(written.sought, 1u);
+  EXPECT_EQ(written.sought, 2u);
   const auto evidence = a.store().wait(written.ticket, 10s);
   ASSERT_TRUE(evidence);
-  EXPECT_TRUE(evidence->met);
+  EXPECT_TRUE(evidence->landed_durable);
+  EXPECT_FALSE(evidence->met);
+  EXPECT_EQ(evidence->acknowledged(), 1u);
   EXPECT_EQ(evidence->on(a.id())->state, ReplicaState::acknowledged);
+}
+
+// Through the contract too: a host's deferred replicated write that one of a set of three
+// took is not met, whatever landed, and says so on its own evidence.
+TEST(StoreDurabilityBarrier, AContractWriteShortOfAMajorityIsNotMet) {
+  Cluster cluster;
+  auto& a = cluster.add("a", options(3, 3));
+  auto& b = cluster.add("b", options(3, 3));
+  auto& c = cluster.add("c", options(3, 3));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto refuse = [](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::put_object_deferred || seen == message::put_object) return Handled::failed(507, "storage_full", "storage limit reached");
+    return std::nullopt;
+  };
+  b.interpose(refuse);
+  c.interpose(refuse);
+  const auto bytes = pattern(32 * 1024, 95);
+  const auto written = a.api().objects().write(object_id(bytes), bytes, deferred_replicated());
+  ASSERT_EQ(written.holders(), 1u);
+  EXPECT_EQ(written.sought, 2u);
+  const auto evidence = a.api().tickets().wait(written.ticket, 10s);
+  ASSERT_TRUE(evidence);
+  EXPECT_FALSE(evidence->met);
+  EXPECT_TRUE(evidence->landed_durable);
+  EXPECT_EQ(evidence->acknowledged(), 1u);
 }
 
 // The asynchronous form posts its evidence, never inline, in the order asked;

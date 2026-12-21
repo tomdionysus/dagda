@@ -1484,6 +1484,22 @@ bool LocalStore::older_than(const ObjectId& id, std::chrono::milliseconds age) c
   return age_ms(time) > age.count();
 }
 
+std::optional<std::chrono::milliseconds> LocalStore::untouched_for(const ObjectId& id) const {
+  ObjectLock object_guard(_object_locks.mutex(id));
+  {
+    Lock lock(_mutex);
+    if (const auto found = _packed.find(id); found != _packed.end()) {
+      const auto now = _wall.unix_ms();
+      const auto touched = found->second.touched_unix_ms;
+      return std::chrono::milliseconds(now > touched ? now - touched : 0);
+    }
+  }
+  std::error_code error;
+  const auto time = std::filesystem::last_write_time(path(id), error);
+  if (error) return std::nullopt;
+  return std::chrono::milliseconds(std::max<int64_t>(age_ms(time), 0));
+}
+
 bool LocalStore::is_packed(const ObjectId& id) const {
   ObjectLock object_guard(_object_locks.mutex(id));
   Lock lock(_mutex);

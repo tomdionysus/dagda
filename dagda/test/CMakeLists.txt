@@ -16,6 +16,7 @@ target_compile_definitions(dagda_test_fixtures INTERFACE DANNAN_TEST_TEMP_ROOT="
 add_executable(dagda_tests
   version_test.cpp
   context_test.cpp
+  three_in_a_row_test.cpp
   context_after_stop_test.cpp
   contract_gates_test.cpp
   contract_include_direction_test.cpp
@@ -115,6 +116,7 @@ add_executable(dagda_tests
   store_sealing_test.cpp
   store_state_layout_test.cpp
   store_storage_pool_test.cpp
+  store_unreferenced_test.cpp
   store_write_behind_test.cpp
 )
 target_link_libraries(dagda_tests PRIVATE dagda dagda_test_fixtures GTest::gtest_main dagda_warnings)

@@ -433,6 +433,36 @@ RemoveEvidence Context::Objects::remove(std::vector<ObjectId> ids, contract::Ret
   });
 }
 
+void Context::Objects::unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, UnreferencedDone done) {
+  check_deadline(deadline);
+  const bool ran = NodeAlive::run(_node, [&] {
+    const auto& options = _node.options();
+    const auto retry_window = std::chrono::duration_cast<std::chrono::milliseconds>(options.maintenance.collector.retry_window);
+    const auto grace = std::chrono::duration_cast<std::chrono::milliseconds>(options.garbage_grace);
+    query.older_than = std::max(query.older_than.value_or(grace), retry_window);
+    auto deadline_of = detail::Deadline::make();
+    auto shared_done = std::make_shared<UnreferencedDone>(std::move(done));
+    deadline_of->arm(_node.dannan().time(), deadline, [shared_done, older_than = *query.older_than, executor] {
+      UnreferencedEvidence late;
+      late.older_than = older_than;
+      late.why = "the deadline passed with the listing still running";
+      boost::asio::post(executor, [shared_done, late = std::move(late)] { (*shared_done)(late); });
+    });
+    _node.store().unreferenced(std::move(query), deadline, executor, [deadline_of, shared_done](UnreferencedEvidence evidence) {
+      if (!deadline_of->answer()) return;
+      (*shared_done)(std::move(evidence));
+    });
+  });
+  if (!ran) refuse(executor, std::move(done), stopping_answer<UnreferencedEvidence>());
+}
+
+UnreferencedEvidence Context::Objects::unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<UnreferencedEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, UnreferencedDone done) {
+    unreferenced(std::move(query), deadline, std::move(executor), std::move(done));
+  });
+}
+
 // ---- Claims -----------------------------------------------------------------
 
 void Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer,

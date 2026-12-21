@@ -51,8 +51,24 @@ Changed:
   compares a patch with the minor's last tag by abidiff (`tools/abi-suppressions.ini`), failing on any change that
   needs a new minor.
 
+Added:
+
+- **`Context::Objects::unreferenced` lists what a node holds that nothing names** (contract version 9): DATA objects
+  its inventory does not refer to, no claim holds and nobody has touched for the orphan grace, or for the age the
+  caller gives, never less than the collector's retry window. A page at a time, in id order, each with its size and
+  age. It deletes nothing: a host that wants the space before the grace has run passes what it chooses to
+  `Objects::remove`. It is refused, with the reason, while the inventory is missing, incomplete or behind.
+
 Fixed:
 
+- **A deferred `replicated` write that ends short of a majority is no longer met.** When no further copy could be had
+  promptly, the write lowered what it sought to the copies that landed, so `WriteEvidence::met` held with one copy of a
+  set of three, through `Context::Objects::write` as well as the store's own. `met` now always means what the level
+  promises, a majority of the replication set for `replicated`, and `sought` stays the level's floor. The old answer,
+  every landed copy durable with the rest owed to prompt replication and repair, is the new
+  `WriteEvidence::landed_durable`, as Macha's batch needs it. A host that answers its own clients on `met` (a mail
+  server's 250, say) gets the majority it asked for. In every earlier release, read `acknowledged()` against the set
+  instead. Found by reading the code for a hosted system's question.
 - **The instant delete's documentation names the inventory it reads.** `Objects::remove` keeps an object the node's
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
