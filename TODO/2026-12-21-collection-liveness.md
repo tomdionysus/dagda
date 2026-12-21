@@ -324,9 +324,22 @@ inside the grace and gone after it, a claimed copy kept: `NodeMaintenance.AHolde
 `NodeMaintenance.AHolderRestartedBeforeAnySpaceIsReopenedFreesWhatNoClaimKeeps`. The instant delete, with a shared and a never-claimed copy kept:
 `StoreRemove.AHolderWithNoOwnerAndNoSpaceOpenDecidesByItsClaims`. Still to write with the code: an owner registered with no current inventory keeps.
 
+**The change, piece by piece (write it once the reds are seen, not before):**
+
+- `store/remove.h`, `InventoryCurrency`: a third answer beside `behind` and `owned`, default false: whether the claims alone decide here (neither owner
+  nor open space). `Node::Currency` answers it false with an owner registered, false while `_currency_open` is false (starting or stopping), else
+  `open_spaces() == 0`. `remove_here` asks before deciding and again once the deletions are marked, as it does `behind`: an owner or space
+  that came between keeps them all. With no claim record: `absent` when no copy is here, else `kept_referenced`.
+- An inventory left by an owner since gone is not read then: the claims decide. Test for it, with the code.
+- `contract/gates`: a gate for this pass, due and not busy only. `ledger::Collector`: a pass that runs that gate, the DATA sweep and the prune; the sweep's
+  body shared with `data_step`, not copied. Its `superseded` is an owner or space having come since the pass began.
+- `node.cpp:882`: runs that pass instead of returning; counted in `gc.passes`, `gc.state` says it ran on the claims alone and why. Status before
+  the first pass (:1759) says the same, not "removes nothing". `collector()`, `publish_inventory()` and the inventory step before repair (:1458) keep their checks.
+- Comments to bring true: `remove.h` (states, `RemoveReplica`, `remove_here`), `node.h:281,288,767`, `register_reachability.h:66`, `collector.h` (`data_sweepable`, the pass),
+  `store_remove_test.cpp:103-107`. Docs: the registers guide, the collector and remove docs, CHANGELOG.
+
 **The red run is queued on jupiter** (`/root/dagda-w015/holder-chain.sh`, tree `trees/holder`, out `gate-holder.out`, marker
-`holder-chain.done`), behind ren-chain and alone-chain, one core, claim "Dagda" until 13:00Z: release it when holder-chain ends. The
-tree is read when the chain reaches it, so a corrected tree shipped before then is what runs.
+`holder-chain.done`), behind ren-chain and alone-chain, one core, claim "Dagda" until 13:00Z: release it when holder-chain ends. The tree there is b8f003ad8.
 
 ## The work as first planned (done: steps 1 to 3)
 
