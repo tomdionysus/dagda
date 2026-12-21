@@ -434,6 +434,35 @@ TEST(StoreRemove, ADeleteDuringAPassIsRefusedAndGoesThroughAfterIt) {
   a.dagda_node().unregister_reachability(domain::domain_v1);
 }
 
+// A holder with no owner registered and no register space open decides by its own claims
+// (the maintainer, 2026-12-21: collection follows placement): a copy whose every claim the
+// clock covers goes at once, one another claim is on stays, and so does one no claim ever
+// named here, of which its claims say nothing.
+TEST(StoreRemove, AHolderWithNoOwnerAndNoSpaceOpenDecidesByItsClaims) {
+  Cluster cluster;
+  auto& a = cluster.add("a", options(2));
+  auto& b = cluster.add("b", options(2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto released = write_everywhere(a, 20, 2);
+  const auto shared = write_everywhere(a, 21, 2);
+  const auto unclaimed = write_everywhere(a, 22, 2);
+  claim(a, released, {a.id(), 1});
+  claim(a, shared, {a.id(), 1});
+  claim(b, shared, {b.id(), 1});
+
+  const auto evidence = a.api().objects().remove({released, shared, unclaimed}, {{a.id(), 1}}, {}, deadline);
+  EXPECT_TRUE(evidence.finished) << evidence.why;
+  for (auto* node : {&a, &b}) {
+    EXPECT_EQ(evidence.state(node->id(), released), RemoveState::removed) << node->name();
+    EXPECT_EQ(evidence.state(node->id(), shared), RemoveState::kept_by_claim) << node->name();
+    EXPECT_EQ(evidence.state(node->id(), unclaimed), RemoveState::kept_referenced) << node->name();
+    EXPECT_FALSE(node->data().has(released)) << node->name();
+    EXPECT_TRUE(node->data().has(shared)) << node->name();
+    EXPECT_TRUE(node->data().has(unclaimed)) << node->name();
+  }
+}
+
 // A node with no inventory published keeps its copy, as one whose inventory is
 // incomplete does: it cannot say its owner's state does not refer to the object
 // (the maintainer, 2026-11-16; gc-and-deletion gap 9). The claims the clock dominates are
