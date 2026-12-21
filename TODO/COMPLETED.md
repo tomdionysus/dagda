@@ -3,6 +3,12 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-21: P0 stage 1, a holder's sweep with no owner, in develop at 8b07bd3ba
+
+feature/holder-sweep (b809c58e2 the code, f1e265eb7 a correction to its own test's premise), pushed to origin and the forge. A node with no owner registered and no register space open frees what its claims have released, at an instant delete and by the sweep; what is still claimed, or was never claimed there, stays. Design and detail: 2026-12-21-collection-liveness.md.
+Reds seen first at 12:14Z. Jupiter, Release, GCC 14, warnings as errors, Dannan 0.15.0, -j1: suite 1578 passed, 3 skipped, 1 failed. The failure, `SimStore.AnObjectsOwedCopiesOutliveItsWritersRestart`, is older: develop's code without stage 1 failed at the same assertion (one of five runs). feature/owed-alone mends it. The merge commit had not been built when it was pushed.
+Remains until stage 3: a node away while an object is referenced again can free its copy.
+
 ## 2026-12-21: the renamed peer's case, on develop at f1b57c109
 
 `NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne` (:1257), the one failure of the met-majority suite at f57e99351 (1569 passed). The test's fault, not the guard's: it replaced the peer's author record while the peer ran, so a peer that had loaded its author never read the new one. Test only, one file.
