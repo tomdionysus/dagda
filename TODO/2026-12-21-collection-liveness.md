@@ -295,7 +295,7 @@ them, never deleted.
 
 ## Stage 2, the contract and the formats (draft, 2026-12-21, from reading `build/wt-holder`; nothing built, not yet sent)
 
-**A conflict in what was chosen, to put to the maintainer.** Choice 3 says the claim's space rides layout v20 in 0.9.0. The
+**Settled by the maintainer, 2026-12-21: the recommended form below, in 0.9.0; and 0.9.0 waits for stage 3.** The conflict as it was put: Choice 3 says the claim's space rides layout v20 in 0.9.0. The
 v20 plan has only the *prepare* in 0.9.0; the *cut*, where formats change, is forced into a later release. So a claim
 format that waits for v20 is not in 0.9.0, and the P0 would ship unfixed past stage 1. The question as asked missed it.
 - **Recommended:** the space enters the claims in 0.9.0 as an addition to v19: a new journal operation and trie record in
