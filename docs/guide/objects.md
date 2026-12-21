@@ -44,6 +44,11 @@ whose identity is reset comes back as a new member, and its old identity is owed
 claimed while a member is forgotten is owed to it too. "Every node known", below, is meant so: the retired are
 left out, and the members forgotten are counted.
 
+A node whose store is still opening is known and takes no copies yet. It has said, in its first record, that it
+will hold DATA (`NodeOptions::server.hosts_extents`), so it is waited for in the same way: a debt whose set is short stays,
+and a short write made meanwhile is owed, until it has opened and holds its copy. A member that hosts no DATA, or
+runs Dannan alone, is owed none.
+
 So an object written on a node alone, at any level, reaches its peers when they return, and can be
 read after its writer goes down. A hosted system needs no inventory of its own for this, and must
 not register a `ReachabilityProvider` to get it: that provider is the node owner's, one per domain.

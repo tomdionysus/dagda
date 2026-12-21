@@ -125,10 +125,14 @@ void StorageServer::advertise() {
     figures.cache_evictions = stats.evictions;
   }
   nodes.advertise(figures_advert, encode_figures(figures));
-  if (_hosts_extents.load(std::memory_order_relaxed))
+  if (_hosts_extents.load(std::memory_order_relaxed)) {
+    nodes.advertise(hosting_advert, Bytes{1});
     nodes.advertise(extents_advert, Bytes{1});
-  else
+  } else {
+    // This one first: a record between the two is not read as a store still opening.
+    nodes.withdraw(hosting_advert);
     nodes.withdraw(extents_advert);
+  }
 }
 
 void StorageServer::refresh_loop(std::stop_token stop) {

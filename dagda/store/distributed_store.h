@@ -1124,9 +1124,11 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void drop_retired(dannan::RosterSnapshot& roster) const;
   // replication_set() over `nodes`, one reading of cluster().
   std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id, const std::vector<dannan::membership::NodeRecord>& nodes) const;
-  // The agreed members not in `known`, a reading of cluster() made before this: away for longer than Dannan's horizon
-  // (NodeConfig::forget_after), they were forgotten. What they hold, or whether they are in an
-  // object's set, it cannot say. A member stood down or drained is still one; a retired one is not.
+  // The agreed members that may belong in an object's set and are in none, by `known`, a reading of
+  // cluster() made before this: those not in it, forgotten after Dannan's horizon away
+  // (NodeConfig::forget_after), and those last heard of before their store had opened
+  // (hosting_advert without extents_advert). A member stood down or drained is still one; a retired
+  // one is not, nor one that holds no DATA.
   std::set<dannan::identity::NodeId> unheard_members(const std::vector<dannan::membership::NodeRecord>& known) const;
   void wake_owed() DANNAN_EXCLUDES(_owed_mutex);
   // Copies the object to each present member of its set that lacks it. True when every

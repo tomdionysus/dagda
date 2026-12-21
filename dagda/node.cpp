@@ -241,6 +241,8 @@ void Node::prepare() {
   } catch (const std::logic_error& error) {
     throw NodeRefused(std::string("Dagda's message types are registered before the Dannan node starts: ") + error.what());
   }
+  // In this node's first record, so a peer that hears of it while its store opens owes it copies.
+  if (_options.server.hosts_extents) _context.nodes().advertise(store::hosting_advert, {1});
 }
 
 void Node::open() {
