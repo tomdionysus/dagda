@@ -1444,7 +1444,11 @@ TEST(SimStore, ANodeCutIntoTheMinorityHoldsItsRepairAndPushesBackNothingDeleted)
   test::SimStoreOptions options;
   options.keeps_backend = true;
   options.maintenance = true;
-  options.configure = [&walks](size_t i, NodeOptions& node) { walks.watch(i, node); };
+  options.configure = [&walks](size_t i, NodeOptions& node) {
+    walks.watch(i, node);
+    node.garbage_grace = std::chrono::seconds(2);
+    node.maintenance.collector.retry_window = std::chrono::seconds(2);
+  };
   test::SimStore stores(nodes, options);
   nodes.start_all();
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
@@ -1478,12 +1482,14 @@ TEST(SimStore, ANodeCutIntoTheMinorityHoldsItsRepairAndPushesBackNothingDeleted)
       << "a node on the minority side did not hold its repair";
   const auto ran_cut = stores.node(2).repair().gates().ran;
 
-  // The majority deletes: the register goes, and its copies are collected (as the collector
-  // would after the grace).
+  // The majority deletes as the product does: the register goes, its claims are released and its
+  // collector frees the copies. A copy taken by hand under a standing claim is fetched back.
   const auto gone = call<RegisterEvidence>(
       world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::remove("x")}, deadline, executor, done); });
   ASSERT_TRUE(gone && gone->mutation.finished) << (gone ? gone->mutation.why : "never answered");
-  for (const size_t peer : {size_t{0}, size_t{1}}) ASSERT_TRUE(stores.node(peer).data().remove(id));
+  ASSERT_TRUE(test::run_paced(
+      world, [&] { return !stores.node(0).data().has(id) && !stores.node(1).data().has(id); }, std::chrono::seconds(120)))
+      << "the majority's collector never freed the deleted object:" << walks.text();
   test::run_paced(world, [] { return false; }, std::chrono::seconds(5));
   EXPECT_EQ(stores.node(2).repair().gates().ran, ran_cut) << "repair ran on the minority side";
   ASSERT_TRUE(stores.node(2).data().has(id));
@@ -1567,7 +1573,9 @@ TEST(SimStore, NodesCutOffTogetherCopyNothingDeletedToTheMajority) {
   const auto gone = call<RegisterEvidence>(
       world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::remove("x")}, deadline, executor, done); });
   ASSERT_TRUE(gone && gone->mutation.finished) << (gone ? gone->mutation.why : "never answered");
-  for (const size_t peer : {size_t{0}, size_t{1}, size_t{2}}) ASSERT_TRUE(stores.node(peer).data().remove(id));
+  ASSERT_TRUE(test::run_paced(
+      world, [&] { return !stores.node(0).data().has(id) && !stores.node(1).data().has(id) && !stores.node(2).data().has(id); }, std::chrono::seconds(120)))
+      << "the majority's collector never freed the deleted object:" << walks.text();
   test::run_paced(world, [] { return false; }, std::chrono::seconds(5));
   EXPECT_EQ(stores.node(3).repair().gates().ran, ran_cut) << "repair ran on the minority side";
   ASSERT_TRUE(stores.node(3).data().has(id));
