@@ -18,6 +18,12 @@ copy. The level decides when the write answers:
 A write that answers before every member holds a copy leaves the rest to the store, not to the
 caller.
 
+The evidence's `met` says the level holds, and nothing less: for `replicated`, `acknowledged()` has
+reached `sought`, a majority of the set. A *deferred* write (`WriteOptions::deferred`, made durable by
+a later `tickets().wait`) that could get no further copy promptly ends short. It is still made durable
+at what landed, and the rest is owed, as below, but it is not met. `landed_durable` says every copy
+that landed is on disk. A host that answers its own client on durability answers on `met`.
+
 ## Copies owed and counted
 
 A write that ends with a member of its set holding no copy, because the member was down, cut off,
