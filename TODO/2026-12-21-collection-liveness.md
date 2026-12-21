@@ -293,6 +293,41 @@ The three tests that pin the failure (`node_maintenance_test.cpp:107`, `:444`, `
 and `ledger_collector_test.cpp:394` at stage 4) are rewritten to the requirement at the stage that changes
 them, never deleted.
 
+## Stage 2, the contract and the formats (draft, 2026-12-21, from reading `build/wt-holder`; nothing built, not yet sent)
+
+**A conflict in what was chosen, to put to the maintainer.** Choice 3 says the claim's space rides layout v20 in 0.9.0. The
+v20 plan has only the *prepare* in 0.9.0; the *cut*, where formats change, is forced into a later release. So a claim
+format that waits for v20 is not in 0.9.0, and the P0 would ship unfixed past stage 1. The question as asked missed it.
+- **Recommended:** the space enters the claims in 0.9.0 as an addition to v19: a new journal operation and trie record in
+  the claims ledger (node-local, rewritten by an ordinary checkpoint), a new message number, an old reader refusing them
+  by name as it does today (`SealedJournal::Refused`). No object is rewritten and no `dagda-migrate` run is added; the cut
+  carries the tagged claims through its map. Still one migration. Cost: no downgrade below 0.9.0 once a tagged claim is
+  written.
+- The alternative: stage 2 waits for the cut's release, and 0.9.0 has stage 1 alone.
+
+**The claim.** Keyed by (space, author) with a sequence; the clock of a release is one space's. Two spaces of one author
+number independently, which is why the abstentions exist today (`register_reachability.cpp:268-307`); with the key they go.
+- `Objects`/`Claims` calls that make or release claims name the space: `Claims::retain`, `Claims::retain_data_here`,
+  `Objects::remove` (its `observed` is one space's clock). New forms in contract 9, the old ones deprecated and untagged:
+  a defaulted space would compile and hold for ever.
+- The register owner (Macha) has one name of its own, `contract::owner_space`; its claims are released by its provider.
+- `RemovedObject::claims` names each claim's space, so a caller sees which space keeps a copy.
+- Inside: `StoreClaimBarrier` and the exchange know their space already (`spaces.cpp:42-56`); a `ControlDebt`'s dot carries it.
+
+**The audit.** A holder asks one node advertising the space: space, class, up to a page of its own ids. The answer is either
+the clock of the sole accepted head with which of those ids it names, or why it cannot say (space not open, several
+heads, inventory incomplete or behind). The holder applies it with `release_observed` for that space only: a claim the
+clock has not seen survives. No answer changes nothing. "Not open" is never "ended".
+
+**Claims already on disk (untagged).** The holder cannot know their space, and asking every space would be the rejected
+domain-wide view. Proposal: the claim's *author* vouches. It re-claims, tagged, what its spaces refer to, then says "every
+claim of mine up to n is tagged"; a holder then drops that author's untagged claims up to n. It may say so only when every
+space directory it holds is open, which needs the sealed name record already required with v20. Until then today's rule
+stands for them. **Open:** an author that never returns.
+
+**For the v20 cut:** a holder without a space has only its id, a hash of a name it does not know, so it cannot compute the
+v20 id. The prepare's old-to-new map must carry space ids, from the nodes that hold the space.
+
 ## Stage 1, as written (2026-12-21, b809c58e2, not yet compiled)
 
 As designed below, with these settled in the writing: `contract::claims_gate` is due and nothing else;
