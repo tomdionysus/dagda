@@ -88,6 +88,52 @@ side: releases seem to be decided by the collector on nodes with the space open 
 the space's release clock) and may never reach a holder without it, which would be why such a holder cannot
 tell "every claim released" from "a claim not yet arrived".
 
+## Resume here (evaluation in progress, 2026-12-21, reading only)
+
+The maintainer asked for an evaluation and the deep fix ("good, not fast or cheap"). Step 1's trace is
+part done; the facts so far, all at feature/upgrade-check b9b7ea17a:
+
+- **Two ways to know what is referenced, only one finished.** The collector frees by a local trace: an
+  inventory of everything the owner or the open spaces name (`ledger/collector.cpp:113-143`, `:207-277`),
+  which only a node holding the roots can build. Claims are the other way, a reference list kept on the
+  object's holders: per object and origin, the highest add and the highest remove context
+  (`ledger/retention.h:52-59`, `retention.cpp:152-199`), an observed-remove set that joins by maximum.
+  The list has adds that travel and no release that does.
+- **Adds travel, to some holders only.** A commit claims DATA on up to `write_copies` present holders
+  (`store/distributed_store.cpp:3175-3289`, `floor` at `:3184`); a holder that is away is not claimed on,
+  "its own head and the deletion grace protect its copy" (`:3182-3183`): Macha's assumption in a comment.
+  So a holder can hold a referenced copy under no claim at all. CONTROL claims short of their scope are
+  owed and paid on return (`:3424-3456`, `ControlDebt::Kind::claim`); DATA claims are not.
+- **Releases do not travel, except by the instant delete.** `release_unreferenced` runs only in the
+  collector against the node's own release horizon (`collector.cpp:229-233`, `retention.cpp:402-435`),
+  so only where the space is open. The instant delete sends the caller's observed clock to every node
+  present (`distributed_store.cpp:3489-3591`, `remove_objects`); a node away then is never told
+  (`:3577-3588`, "nothing is known").
+- **A holder with no word already takes the release and then stops.** `remove_here` releases the claims
+  first (`store/remove.cpp:72`) and only then keeps the copy for want of an inventory (`:84`). The
+  no-owner sweep rule exists: free only what was claimed here and is fully released
+  (`node.cpp:774-780`, `collector.h:58-61`). But the collector is not run at all with no owner and no
+  space (`node.cpp:834-843`), so the released copy stays.
+- **Owner-less mode never frees a never-claimed copy** (`data_sweepable` needs a remove context): an
+  orphan put, a copy past `write_copies`, a copy on a holder that was away when the commit claimed.
+- A claim does not say which space made it (`docs/guide/registers.md:39-41`), which is why release
+  clocks are withheld across spaces (`heads/register_reachability.h:41-51`) and why a holder cannot ask
+  anyone whether a claim still stands.
+
+**Direction being evaluated (not chosen, for the maintainer):** finish the reference list and make it the
+holder's only authority. The reference state of an object lives on that object's holders and nowhere
+else; the nodes that hold a space (the only ones that can trace it) send releases to the holders as they
+send claims, owed to absent holders and paid on return; the claim state replicates among an object's
+holders with the object (put, repair, return), joining by maximum; every DATA holder runs the sweep on
+its claim state alone, whatever is open; a claim names its space so a holder can audit an old claim
+against a node that holds that space. No node gains a domain-wide view.
+
+**Still to read before the report:** whether a register commit issues any release or remove today;
+whether repair and prompt replication carry claims to a new holder (`store/storage_server.cpp:205`,
+`:430`, the repair path); how a head exchange finds the nodes holding a space; what the owed ledger can
+carry (`ledger/owed_copies.h`); what layout v20 (`2026-12-06-layout-v20.md`) fixes of the claim record;
+then step 2, the liveness audit.
+
 ## The work, reading only, in order
 
 1. **Claims and releases.** Trace how a claim reaches an object's holders and how a release does: who sends
