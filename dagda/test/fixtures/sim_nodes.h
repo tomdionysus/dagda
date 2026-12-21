@@ -268,6 +268,13 @@ struct SimStoreOptions {
   /// Maintenance passes on the node's own thread (MaintenanceOptions::automatic), off unless a
   /// case runs them: run_maintenance_once() from the test instead.
   bool maintenance = false;
+  /// Whether node `i` runs a store at all: false, and it is a member that runs Dannan alone. Empty,
+  /// the default: every node runs one.
+  std::function<bool(size_t)> runs_store;
+  /// Whether node `i`'s store stays unopened when its node starts, asked at each start: a node still
+  /// recovering, which answers peers and serves nothing until SimStore::open. Empty, the default:
+  /// every store opens with its node.
+  std::function<bool(size_t)> opens_later;
   /// A test's own settings for every store it opens, called with the node's index after the
   /// fixture's settings are made; empty for none.
   std::function<void(size_t, NodeOptions&)> configure;
@@ -320,7 +327,8 @@ class SimStore {
     };
     auto host = nodes.host;
     nodes.host = [weak, host](size_t i, dannan::Node& node, bool lost) {
-      if (const auto shared = weak.lock()) shared->open(i, lost);
+      if (const auto shared = weak.lock(); shared && shared->stores.at(i) && !(shared->options.opens_later && shared->options.opens_later(i)))
+        shared->open(i, lost);
       if (host) host(i, node, lost);
     };
     nodes.stopping.push_back([weak](size_t i) {
@@ -338,6 +346,9 @@ class SimStore {
 
   /// Whether node `i`'s store is built: from its node's prepare until its node stops.
   bool up(size_t i) const { return i < _shared->stores.size() && _shared->stores[i] != nullptr; }
+  /// Opens node `i`'s store, left unopened by SimStoreOptions::opens_later. Waits on its disk, on the
+  /// test's thread; undefined for a node that is down or runs no store (check up()).
+  void open(size_t i) { _shared->open(i, false); }
   /// Node `i`'s store. Throws std::out_of_range for a node never built; undefined while it is
   /// down (check up()).
   dagda::Node& node(size_t i) { return *_shared->stores.at(i); }
@@ -444,6 +455,7 @@ class SimStore {
 
     void build(size_t i, dannan::Node& node) {
       if (stores.size() <= i) stores.resize(i + 1);
+      if (options.runs_store && !options.runs_store(i)) return;
       if (options.keeps_backend) std::filesystem::create_directories(paths.at(i) / "data");
       stores[i] = std::make_unique<dagda::Node>(node.context(), ports.crypto.suite, known_answer_key(), node_options(i), dagda::Node::OpenLater{});
     }

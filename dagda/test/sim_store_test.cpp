@@ -1836,6 +1836,109 @@ TEST(SimStore, WhatIsWrittenPastTheHorizonIsOwedToTheForgottenMembers) {
   }
 }
 
+// Whether node `i` has `peer` in its active roster, with the advert of a node that holds DATA or without it.
+bool sees_live(SimNodes& nodes, size_t i, size_t peer, bool holder) {
+  const auto roster = nodes.node(i).context().nodes().active();
+  return std::any_of(roster.begin(), roster.end(),
+                     [&](const auto& record) { return record.id == nodes.id(peer) && record.adverts.contains(store::extents_advert) == holder; });
+}
+
+// The order behind AnObjectsOwedCopiesOutliveItsWritersRestart's failures (2026-12-21): a peer known
+// by a record made before its store opened is in no replication set, so the debt ended when the
+// other peer was paid, and the first never had its copy. Forced here: node 0 is last heard of while
+// its store is unopened, and comes back after node 1 has been paid.
+TEST(SimStore, ADebtWaitsForAMemberLastHeardOfBeforeItsStoreOpened) {
+  World world(53);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  bool recovering = false;
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  options.opens_later = [&](size_t i) { return i == 0 && recovering; };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_sees_the_holders(nodes); }));
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  recovering = true;
+  nodes.start(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return sees_live(nodes, 2, 0, false); })) << "node 0 was never heard of with its store unopened";
+  nodes.stop(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+
+  const auto written = write_persisted(world, stores, 2, bytes("owed to a node last heard of while it recovered"));
+  ASSERT_TRUE(written.met);
+  ASSERT_EQ(stores.node(2).store().owed_count(), 1u);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(1).objects().has(written.id); })) << "the first peer back was never paid";
+  EXPECT_FALSE(test::run_paced(
+      world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(15)))
+      << "the debt was forgotten with a holder yet to be paid";
+
+  recovering = false;
+  nodes.start(0);
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(written.id); })) << "the second peer back was never paid";
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "the debt was never paid";
+}
+
+// A node whose store is still opening is present and takes no copy yet: what is written meanwhile is
+// owed to it, and paid once it has opened.
+TEST(SimStore, WhatIsWrittenWhileAMembersStoreOpensIsOwedToIt) {
+  World world(54);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  options.opens_later = [](size_t i) { return i == 0; };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return sees_live(nodes, 2, 0, false) && sees_live(nodes, 2, 1, true); }));
+
+  const auto written = write_persisted(world, stores, 2, bytes("written while node 0's store opens"));
+  ASSERT_TRUE(written.met);
+  EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the write owes nobody";
+  EXPECT_FALSE(test::run_paced(
+      world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(10)))
+      << "the debt was forgotten while the store opened";
+
+  stores.open(0);
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(written.id); })) << "the node was never paid once it opened";
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "the debt was never paid";
+}
+
+// A member that runs Dannan alone will never hold DATA: it is owed nothing, here or away, or every
+// write in a cluster with fewer holders than the copies kept would leave a debt for ever.
+TEST(SimStore, AMemberThatRunsNoStoreIsOwedNothing) {
+  World world(55);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  options.runs_store = [](size_t i) { return i != 0; };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return sees_live(nodes, 2, 0, false) && sees_live(nodes, 2, 1, true); }));
+  ASSERT_TRUE(write_persisted(world, stores, 2, bytes("written beside a member with no store")).met);
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "a member with no store was owed a copy";
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto written = write_persisted(world, stores, 2, bytes("written with both away"));
+  ASSERT_TRUE(written.met);
+  EXPECT_EQ(stores.node(2).store().owed_count(), 1u);
+  nodes.start(1);
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(1).objects().has(written.id); })) << "the holder back was never paid";
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "a debt to a member with no store stayed";
+}
+
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,
 // a presence probe and then the graph, so under a one-way cut a caller was held the two call
 // bounds per peer, one peer after another (about 340 s each at the defaults). With the caller's
