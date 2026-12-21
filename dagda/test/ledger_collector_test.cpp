@@ -260,6 +260,7 @@ TEST(LedgerCollector, APassOnTheClaimsAloneFreesWhatWasClaimedHereAndReleased) {
 }
 
 // Something to ask having come as the sweep runs, what it was to free stays: the next pass asks.
+// The walk that stopped is owed another, which frees it if nothing is to be asked by then.
 TEST(LedgerCollector, APassOnTheClaimsAloneStopsWhenThereIsSomethingToAsk) {
   GcBed gc(true);
   const auto released = gc.put_old(1);
@@ -271,10 +272,17 @@ TEST(LedgerCollector, APassOnTheClaimsAloneStopsWhenThereIsSomethingToAsk) {
   (void)gc.collector->claims_pass(due, [] { return false; });
   gc.bed.wall.advance(2h);
   int asked = 0;
-  (void)gc.collector->claims_pass(due, [&] { return ++asked > 0; });
+  const auto stopped = gc.collector->claims_pass(due, [&] { return ++asked > 0; });
   EXPECT_GT(asked, 0);
   EXPECT_TRUE(gc.pool->has(released));
-  (void)gc.collector->claims_pass(due, [] { return false; });
+  EXPECT_FALSE(stopped.swept_data.complete);
+  EXPECT_TRUE(stopped.swept_data.deferred);
+  // The rest of the walk that stopped, past the object, still says something was left.
+  const auto rest = gc.collector->claims_pass(due, [] { return false; });
+  EXPECT_TRUE(rest.swept_data.complete);
+  EXPECT_TRUE(rest.swept_data.deferred);
+  const auto again = gc.collector->claims_pass(due, [] { return false; });
+  EXPECT_GT(again.swept_data.bytes, 0u);
   EXPECT_FALSE(gc.pool->has(released));
 }
 
