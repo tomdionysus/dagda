@@ -4670,3 +4670,7 @@ the coordinator gets that list.
    cluster-wide, or a write with an older lease epoch refused elsewhere) and G9 (a register commit that waits for a majority).
 
 - **2026-12-16, a test cluster's agreement genesis** (Manannan's ask): already on develop, found while reading the fixture: `ClusterNodeOptions::agreement_genesis` and `Cluster::found_agreement()` in dagda/test/fixtures/cluster.h.
+
+## 2026-12-21: met-majority merged (develop f57e99351)
+
+A deferred replicated write short of its level's floor is no longer `met`; what landed is `landed_durable`. Release build at -j1 on jupiter. Red tree d5c907621 (tests only): `StoreDurabilityBarrier.AWriteThatEndedShortIsDurableAtWhatLandedButNotMet` and `.AContractWriteShortOfAMajorityIsNotMet` both FAIL. Green b8a6e1b10: both pass. Suite (Macha fixtures): 1569 passed, 3 skipped, 1 failed (`NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne`, :1257, author guard; a finding, not met's by reading). Counts sent to the coordinator for Anghammarad.
