@@ -365,6 +365,9 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
 
   /// Untouched for longer than `age` by the wall clock.
   bool older_than(const ObjectId&, std::chrono::milliseconds age) const;
+  /// How long it has been untouched by the wall clock, zero for a touch the clock
+  /// puts in the future; nothing when it is not held or cannot be told.
+  std::optional<std::chrono::milliseconds> untouched_for(const ObjectId&) const;
   /// The object's file: its pack if packed, else where its loose file is or
   /// would be.
   std::filesystem::path object_path(const ObjectId&) const;

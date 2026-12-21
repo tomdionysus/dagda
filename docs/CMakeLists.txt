@@ -39,6 +39,7 @@ set(DAGDA_DOC_HEADERS
   store/remove.h
   store/repair.h
   store/storage_pool.h
+  store/unreferenced.h
   test/fixtures/sim_nodes.h
 )
 set(DAGDA_DOC_GUIDES

@@ -46,6 +46,7 @@
 #include "dagda/store/remove.h"
 #include "dagda/store/replica_selector.h"
 #include "dagda/store/storage_pool.h"
+#include "dagda/store/unreferenced.h"
 #include "dannan/context.h"
 #include "dannan/contract/scope.h"
 #include "dannan/contract/thread_safety.h"
@@ -139,8 +140,14 @@ struct DAGDA_EXPORT WriteEvidence {
   /// Acknowledgements the level asks for (for durable, the members waited
   /// on).
   size_t sought = 0;
-  /// The level holds: queued (ephemeral), or enough acknowledged.
+  /// The level holds: queued (ephemeral), or `sought` acknowledged, which for
+  /// replicated is a majority of the replication set. Never lowered to what landed.
   bool met = false;
+  /// Every copy the write landed is acknowledged. The same as met, except for a deferred
+  /// write that ended short of its floor (no further copy could be had promptly): that
+  /// is made durable at what landed, as Macha's batch required, and the rest is owed to
+  /// prompt replication and repair, but it is not met (the maintainer, 2026-12-20).
+  bool landed_durable = false;
   /// No node is pending: nothing more will be reported.
   bool settled = false;
   /// Nothing acknowledged and nothing pending: the write landed nowhere.
@@ -938,6 +945,15 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The executor must outlive stop(): calls in flight at stop are answered on it.
   void remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, RemoveDone done);
+
+  /// A listing's completion, with its evidence.
+  using UnreferencedDone = std::function<void(UnreferencedEvidence)>;
+  /// What unreferenced() waits on.
+  static constexpr dannan::sched::Waits unreferenced_waits = unreferenced_here_waits | dannan::sched::Waits::locks;
+  /// One page of the DATA objects this node holds that nothing names and no claim holds
+  /// (unreferenced.h), on the store's workers, its evidence posted to `executor`, never inline. The
+  /// walk ends unfinished at `deadline`, and when the store stops.
+  void unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, UnreferencedDone done);
   /// Offers CONTROL objects this node holds to every other node present: each
   /// is asked what it lacks and sent only that, at speculative priority. Every
   /// peer is asked at once and the whole offer ends by `deadline`; a peer that

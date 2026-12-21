@@ -1080,6 +1080,27 @@ bool StoragePool::older_than(const ObjectId& id, std::chrono::milliseconds age) 
   return false;
 }
 
+std::optional<std::chrono::milliseconds> StoragePool::untouched_for(const ObjectId& id) const {
+  std::optional<std::chrono::milliseconds> youngest;
+  for (const auto& backend : snapshot()) {
+    std::shared_ptr<LocalStore> store;
+    {
+      Lock lock(backend->mutex);
+      if (backend->online) store = backend->store;
+    }
+    if (!store) continue;
+    try {
+      if (!store->has(id)) continue;
+      const auto age = store->untouched_for(id);
+      if (!age) return std::nullopt;
+      youngest = youngest ? std::min(*youngest, *age) : *age;
+    } catch (...) {
+      return std::nullopt;
+    }
+  }
+  return youngest;
+}
+
 StoragePool::MaintenanceResult StoragePool::rebalance_step(uint64_t budget_bytes, size_t operation_budget, const std::function<bool()>& should_yield) {
   MaintenanceResult result;
   // With one backend online there is nowhere to move anything, and checking
