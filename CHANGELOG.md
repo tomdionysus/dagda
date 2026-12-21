@@ -61,6 +61,12 @@ Added:
 
 Fixed:
 
+- **A member that has not opened a head space no longer holds its convergence back.** A node offers each space's head
+  to every active member, and counted one that answered `space_not_open` as one still to be reached. So where members
+  open different spaces, the holders' demand stood for ever: the run was retried without end, released objects were
+  never marked for the collector, and repair went on with an old inventory. Such a member is now no holder of the
+  space, is not sent its history, and is offered the head once it opens the space. One that refuses for another
+  reason, or does not answer, is retried as before.
 - **A deferred `replicated` write that ends short of a majority is no longer met.** When no further copy could be had
   promptly, the write lowered what it sought to the copies that landed, so `WriteEvidence::met` held with one copy of a
   set of three, through `Context::Objects::write` as well as the store's own. `met` now always means what the level
