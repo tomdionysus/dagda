@@ -24,6 +24,7 @@
 #include "dagda/heads/sealed_file.h"
 #include "dagda/ledger/node_horizon_builder.h"
 #include "dagda/store/messages.h"
+#include "dagda/store/placement.h"
 #include "dagda/store/sealing.h"
 #include "dagda/store/slow_stage.h"
 #include "dagda/store/state_layout.h"
