@@ -293,10 +293,10 @@ class DAGDA_EXPORT Exchange {
   /// least. So one read holds the spaces worker survey_call at most, plus the commits it makes
   /// (a founding, a merge started in time), each bounded as a commit.
   ConvergedRecord read_base();
-  /// read_base(), and how many of the active nodes its head covers: a node counts when it
+  /// read_base(), and how many of the nodes a majority is of (majority_nodes()) its head covers: a node counts when it
   /// answered the read's survey with its heads and each is in the head's history, never by the
   /// clocks alone. One that did not answer, has not opened this space, or holds a head that could
-  /// not be imported or was set aside does not. Every peer is asked at once; the read goes on as
+  /// not be imported or was set aside does not. Every active peer among them is asked at once; the read goes on as
   /// soon as a majority counts and ends the calls still out, whose peers it holds nothing against.
   /// Short of one it waits for every answer, and names each node left out. Nothing it asks waits
   /// past `by`, on this exchange's clock: each call, the survey's and the fetches of the heads it
@@ -307,9 +307,9 @@ class DAGDA_EXPORT Exchange {
   void accepted(const Acceptance& acceptance, bool heads_changed, const Record& committed);
   /// A policy commit, published to the active set on the control frame (R2).
   PublishedCommit publish_to_active(const Record& record);
-  /// `record`, accepted here, offered to every active peer at once on the control frame until a
-  /// majority of the active nodes, this one counted, hold it (SpaceSpec::majority): how many
-  /// held it, and how many were active. A peer that already holds it counts. Each offer is
+  /// `record`, accepted here, offered on the control frame, at once, to every active peer among the
+  /// nodes a majority is of (majority_nodes()) until a majority, this node counted, hold it
+  /// (SpaceSpec::majority): how many held it, and how many nodes the majority is of. A peer that already holds it counts. Each offer is
   /// bounded by majority_offer_call, and those still running once a majority holds it are
   /// cancelled; a peer that fails is passed over. Waits on the peers, majority_offer_call at most.
   std::pair<size_t, size_t> confirm(const Record& record);
@@ -431,6 +431,9 @@ class DAGDA_EXPORT Exchange {
   bool set_aside(const NodeId& peer) const DANNAN_EXCLUDES(_stalled_mutex);
 
   NodeId self() const;
+  // The nodes a majority in this space is of: the agreed members with SpaceSpec::majority_of_members,
+  // else those of `active`; never none.
+  std::set<NodeId> majority_nodes(const std::vector<Peer>& active) const;
   Bytes addressed(Bytes payload) const;
   PendingCall start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
                          dannan::net::CallWatch watch = {}, std::shared_ptr<contract::CallArrivals> arrivals = {});

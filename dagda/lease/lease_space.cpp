@@ -284,6 +284,8 @@ heads::SpaceSpec LeaseSpace::spec(std::string name, heads::Policy policy) {
   // A claim is acknowledged once a majority hold it, so it outlives its holder and the next
   // taker raises its epoch (the maintainer, 2026-11-29).
   spec.majority = true;
+  // Of the agreed members, so two sides of a split are never both granted one (the maintainer, 2026-12-21).
+  spec.majority_of_members = true;
   // An empty table: every founder builds one commit.
   spec.founding = [](heads::TreeNodeStore& nodes) -> State {
     (void)nodes;

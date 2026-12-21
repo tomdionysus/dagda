@@ -310,21 +310,22 @@ struct ConvergedRecord {
   std::string short_why;                                                                                      ///< Empty: the read was whole.
 };
 
-/// An active node a read was not compared with, and why.
+/// A node a read by majority was not compared with, and why.
 struct NodeNotCompared {
-  std::string host;  ///< The node, as the roster names it.
-  std::string why;   ///< No answer, a refusal, or a head that could not be had.
+  std::string host;  ///< The node, as the roster names it; its id when the roster no longer knows it.
+  std::string why;   ///< No answer, a refusal, a head that could not be had, or a member that is not active.
 };
 
-/// A view, and how many of the active nodes it was compared with.
+/// A view, and how many of the nodes a majority is of it was compared with: the active nodes, or the
+/// agreed members in a space with SpaceSpec::majority_of_members.
 struct ComparedView {
   SpaceView view;       ///< The view.
   size_t compared = 1;  ///< The nodes whose every head the view holds, this one included.
-  size_t active = 1;    ///< The active nodes, this one included.
+  size_t active = 1;    ///< The nodes the majority is of, this one included.
   /// Short of a majority, every node that does not count. Empty with one: the nodes not heard by
   /// then were not waited for, which says nothing against them.
   std::vector<NodeNotCompared> left_out = {};
-  /// How many of the active nodes make a majority.
+  /// How many of them make a majority.
   size_t needed() const noexcept { return active / 2 + 1; }
   /// Whether it was compared with a majority: it then holds whatever a majority has confirmed.
   bool by_majority() const noexcept { return compared >= needed(); }
@@ -422,9 +423,17 @@ struct DAGDA_EXPORT SpaceSpec {
   /// A node alone is its own majority; two nodes need both. For a record that must outlive
   /// the node that wrote it: a lease, a ref a client was told is pushed.
   bool majority = false;
+  /// The majority, a commit's and a read's (Space::converged_by_majority), is of the cluster's
+  /// agreed members (Dannan's Nodes::members()) rather than of the active nodes (the maintainer,
+  /// 2026-12-21). A member that is down or cut off still counts, so of two sides of a split at
+  /// most one has a majority, however long the split lasts; with half or more of the members away
+  /// nobody has one, until they are back or an operator retires those gone for good
+  /// (Nodes::retire()). Only a member's holding counts. For what two sides must never both be
+  /// granted: the lease space sets it. Off: the active nodes.
+  bool majority_of_members = false;
 };
 
-/// A commit that stands on this node but did not reach a majority of the active nodes
+/// A commit that stands on this node but did not reach the majority its space asks for
 /// (SpaceSpec::majority, Space::confirm_majority): it is not lost, and the replicator still
 /// owes it to the peers, but it may not yet outlive this node. Asking again confirms it.
 class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
@@ -446,11 +455,11 @@ class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
   std::optional<CommitOutcome> _outcome;
 };
 
-/// The head a read stood on, and how many of the active nodes it covers.
+/// The head a read stood on, and how many of the nodes a majority is of it covers.
 struct ComparedHead {
   Record record;                               ///< The head.
   size_t compared = 1;                         ///< The nodes whose every head it holds in its history, this one included.
-  size_t active = 1;                           ///< The active nodes, this one included.
+  size_t active = 1;                           ///< As ComparedView::active.
   std::vector<NodeNotCompared> left_out = {};  ///< As ComparedView::left_out.
 };
 
@@ -497,12 +506,12 @@ struct DAGDA_EXPORT SpaceServices {
   /// Why this node may not write the space now, as every replica that counts checks its
   /// writer before storing (H29). None: it may.
   std::function<std::optional<std::string>()> scope_refusal;
-  /// Offers `record`, accepted here, to the active peers in turn until a majority of the active
-  /// nodes, this one counted, hold it, and answers how many held it and how many were active.
+  /// Offers `record`, accepted here, to the active peers until a majority, this node counted, hold
+  /// it, and answers how many held it and how many nodes the majority is of.
   /// None: this node alone, one of one.
   std::function<std::pair<size_t, size_t>(const Record& record)> confirm;
-  /// What `converge` answers, read from the peers now, and how many of the active nodes it was
-  /// compared with, asking nothing past the time point given. None: this node alone, one of one.
+  /// What `converge` answers, read from the peers now, and how many of the nodes a majority is of it
+  /// was compared with, asking nothing past the time point given. None: this node alone, one of one.
   std::function<ComparedHead(dannan::contract::TimePoint by)> compare;
 };
 
@@ -605,14 +614,14 @@ class DAGDA_EXPORT Space {
   SpaceView converged() DANNAN_EXCLUDES(_view_mutex);
   /// converged(), checked against `work`.
   SpaceView converged(const dannan::sched::WorkContext& work) DANNAN_EXCLUDES(_view_mutex);
-  /// The view read from the peers now, whatever is cached, and how many of the active nodes it
-  /// was compared with: one counts when it answered with its heads and the view holds each in
+  /// The view read from the peers now, whatever is cached, and how many of the active nodes (of the
+  /// agreed members, with SpaceSpec::majority_of_members) it was compared with: one counts when it answered with its heads and the view holds each in
   /// its history, so not when it did not answer, has not opened the space, or holds a head that
   /// could not be had or folded here. It answers as soon as a majority counts, so `compared` is
   /// then not a count of all that agree. A peer whose head moves meanwhile still counts: the head
   /// it answered with is in the view, and what it made after is as any commit made after the read.
   /// With a majority (ComparedView::by_majority) the view holds
-  /// every commit confirm_majority() has acknowledged among the nodes active now, but one
+  /// every commit confirm_majority() has acknowledged among the nodes counted now, but one
   /// confirmed by a peer since put back from an older copy. Short of one it is still the best
   /// view to be had. Nothing it asks of a peer waits past `by`, on the node's clock: a peer that
   /// has not answered by then is left out, "no answer by the deadline". Throws what converged()
@@ -678,8 +687,8 @@ class DAGDA_EXPORT Space {
   CommitOutcome mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries = default_retries,
                        std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
 
-  /// Acknowledges `record`, a head accepted here, only once a majority of the active nodes,
-  /// this one counted, hold it: offers it to the active peers in turn until they do, and
+  /// Acknowledges `record`, a head accepted here, only once a majority of the active nodes (of the
+  /// agreed members, with SpaceSpec::majority_of_members), this one counted, hold it: offers it to the active peers in turn until they do, and
   /// answers how many held it. What a space with SpaceSpec::majority does after every
   /// commit, and what any owner may ask of one commit of its own. Throws
   /// CommitNotReplicated, saying how many held it of how many were needed, when the peers

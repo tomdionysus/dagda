@@ -140,6 +140,8 @@ TEST(Example, FencedWrite) {
   options.leases.absence = std::chrono::milliseconds(500);
   auto& a = cluster.add("a", options);
   auto& b = cluster.add("b", options);
+  // A lease needs a majority of the members: with a gone, b takes it over with c.
+  cluster.add("c", options);
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
   const auto space = open_space(a);

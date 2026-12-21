@@ -461,7 +461,7 @@ TEST(HeadsSurvey, AClaimShortOfAMajorityIsRefusedByItsDeadlineNamingEachNode) {
   ASSERT_EQ(acquiring.wait_for(15s), std::future_status::ready) << "the claim's read waited past its deadline";
   const auto taken = acquiring.get();
   EXPECT_EQ(taken.outcome, lease::Acquisition::Outcome::failed) << lease::outcome_name(taken.outcome) << ": " << taken.why;
-  EXPECT_NE(taken.why.find("compared with 1 of 3 active nodes"), std::string::npos) << taken.why;
+  EXPECT_NE(taken.why.find("compared with 1 of 3 members"), std::string::npos) << taken.why;
   // b answered with its heads, but its head's history was not had by the time point: left, as one
   // nobody gave is (settle_heads), so both peers are named by the deadline.
   const auto by_deadline = taken.why.find("(no answer by the deadline)");
