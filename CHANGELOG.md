@@ -92,6 +92,9 @@ Fixed:
   collector removes is no longer owed. `ControlLocal::lacking` names the peers that said they do not hold the object.
 - **A stop ends a bounded CONTROL fetch at once.** `ControlObjectFetch::fetch_within` waited out its bound when a peer
   did not answer, and held the node's stop for it.
+  In 0.8.6 the same fetch, then `pull_within`, brings only the tree nodes of a head space that a node lacks, so there a
+  peer that does not answer can hold a stop for up to `ExchangeOptions::tree_node_call`, 2.5 s by default. That is read
+  from 0.8.6's code, not measured.
 - **A read no longer joins a fetch its last reader has left.** A fetch abandoned at its reader's deadline stayed
   joinable until its cancelled calls were told, so a read of the same object in that time asked no holder and failed
   with the old fetch, though a holder could answer. The fetch now ends as its last reader leaves
