@@ -19,6 +19,9 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
     change); stage 2 (the space in the claim and the holder's audit, in layout v20); stage 3 (reference sets travel with copies, the unclaimed rule: every node
     present answers none); stage 4 (CONTROL, and a space's end).
   - **0.9.0 waits for stages 1 and 2 at least** (the space in the claim rides layout v20, one migration).
+  - **To ask the maintainer, with the questions after stage 1 is green:** v20's cut is a later release than 0.9.0, so "with layout v20 in 0.9.0" cannot be
+    done as chosen. Recommended: the space enters the claims ledger in 0.9.0 as an addition to v19, no extra migration. The draft contract, formats and
+    audit are in the file, "Stage 2, the contract and the formats"; the contract goes to the hosted systems only after the answer.
   - **The coordinator was told** the rejection, the gaps and the chosen design (2026-12-21). Hosted systems do not design round this.
     Mimir, Anghammarad and Ilmarinen each answered directly: none ends a space today, and every claim site they have can name its space (detail in the
     file). Owed to them and the coordinator before it lands: the exact contract change of stage 2.
