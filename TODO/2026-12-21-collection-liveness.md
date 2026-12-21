@@ -132,7 +132,7 @@ part done; the facts so far, all at feature/upgrade-check b9b7ea17a:
   (`distributed_store.cpp:3355-3386`), so a node with no space open holds them too; with no owner there is
   no control epoch and CONTROL is never swept. To confirm in the audit as a fourth gap.
 
-## The evaluation (2026-12-21, put to the maintainer; nothing chosen)
+## The evaluation (2026-12-21, put to the maintainer, who chose: see "Chosen")
 
 **The fault is the model, not the gate.** A claim was built as a write barrier for a local trace: it
 protects an object from the put until the node's own head names it, and it is lowered by that same
@@ -186,7 +186,79 @@ contract change; one migration if it rides layout v20). 3, sets travel and recon
 ends; whether the hosted systems can name the space at every claim site; audit traffic at scale (a
 "nothing ended since generation G" short answer is the obvious saving, to be measured).
 
-## The work, reading only, in order
+## Chosen (the maintainer, 2026-12-21, by question and answer)
+
+1. **Direction: holders keep the references, spaces say when they end**, the whole design above, all five
+   stages. Not stage 1 alone, not a push with debts.
+2. **A copy no claim ever named** is freed past the orphan grace once **every node present** has answered
+   that it holds no reference to it (not every node of the roster, as recommended). A node that is away
+   and holds the only claim keeps its own copy; the others copy from it again on its return.
+3. **The space in the claim rides layout v20 in 0.9.0**: one migration. 0.9.0 waits for stages 1 and 2 at
+   least.
+4. **The coordinator is told the rejection, the gaps and the chosen design**, so Mimir, Anghammarad and
+   Ilmarinen stop designing round it. Sent 2026-12-21.
+
+The reading-only hold is over. Tests first, red before green, a stage at a time.
+
+## The liveness audit (step 2, 2026-12-21; by a reading agent, five findings checked by hand and all held)
+
+Configurations: (a) owner registered; (b) no owner, the space open on the node; (c) neither; (d) restarted
+before the hosts reopen their spaces; (e) storage-only; (f) away at the event, returned later. Tests are
+in `dagda/test/`.
+
+| Promise | Proven in | No test in | Pinned as correct, and wrong |
+|---|---|---|---|
+| Unreferenced DATA freed on every holder | a, b | c, d, e, f | `node_maintenance_test.cpp:107` (kept, gc skipped), `:1549`; `store_remove_test.cpp:251` |
+| An orphan DATA object freed | a | b, c, d, e, f | `node_maintenance_test.cpp:444` (`:492`, `:498`, kept 60 days) |
+| Unreferenced CONTROL swept | a (unit) | b to f | `ledger_collector_test.cpp:394` (no epoch removes none) |
+| A release reaches every holder, record pruned | a; b release only | c, e prune; d; f | |
+| Tombstones dropped | a (unit) | b to f | |
+| Repair restores the copy count | a; c for a claimed copy; f | b, d, e | |
+| Owed copies and CONTROL debts paid | c, f | forgetting, anywhere | |
+| A lease released or taken | b, f | takeover after a restart | |
+| Set-aside heads dropped | unit only | every Node-level case | |
+| Sightings pruned | a | b to f | |
+
+Facts the audit settled, read in code:
+
+- **CONTROL is never removed without an owner.** `control_gc_step` returns without an epoch
+  (`ledger/collector.cpp:306-307`); only an owner gives one (`ledger/union_reachability.cpp:135`); register
+  spaces answer none (`heads/register_reachability.cpp:294`). The fourth gap is confirmed.
+- **No claim travels with a copy.** `put_on` encodes no claim (`store/distributed_store.cpp:1582-1584`);
+  `replicate_all`, the repair push (`:4338-4340`), owed copies (`:2155`) and catch-up (`:2098`) all use it;
+  the only write of a peer's claim is the `retain_objects` handler (`store/storage_server.cpp:430-445`).
+- **A register space cannot be ended.** `RegisterSpaces` has `try_add`, `find`, `snapshot`
+  (`heads/register_spaces.h:39-43`); nothing closes or drops one, and the map is memory only (`:47`).
+- **Claim records and sightings are pruned only by the collector** (`collector.cpp:200`, `:273`, `:357`), so
+  where it does not run they are never pruned.
+- Repair returns with no inventory for an unclaimed object (`distributed_store.cpp:4067-4071`).
+- Inferred, not read: a debt owed to a member that never returns is never forgotten (`:2134-2137`).
+
+Not determined: repair under register-space inventories in the SimStore cases; lease tombstone sweeps;
+any test of owed-debt forgetting; the callers of `erase_all`; the disabled DeleteStress cases.
+
+## Stage 0, next: the failing tests
+
+Each written for what the design requires, run red, before any code of its stage:
+
+1. An ordinary delete, a holder with no owner and no space open: its copy goes (configurations c, e).
+2. The same holder restarted, before any host reopens a space (d).
+3. A holder away at the delete, returned (f): it learns of the release and frees.
+4. A claimed copy on a holder without the space, the reference ended by a commit, no instant delete: the
+   holder asks and frees (stage 2).
+5. A copy made by repair after the commit carries the claim; freed with the others (stage 3).
+6. A dead put on a node with no owner: freed once every node present answers none (stage 3).
+7. CONTROL swept with no owner (stage 4).
+8. Node 4 drops its copy in `SimStore.NodesCutOffTogetherCopyNothingDeletedToTheMajority`.
+9. The safety duals: a re-reference racing the release, several heads, one object in two spaces, one
+   author in two spaces, a claim arriving after its release.
+
+The three tests that pin the failure (`node_maintenance_test.cpp:107`, `:444`, `store_remove_test.cpp:251`,
+and `ledger_collector_test.cpp:394` at stage 4) are rewritten to the requirement at the stage that changes
+them, never deleted.
+
+## The work as first planned (done: steps 1 to 3)
+
 
 1. **Claims and releases.** Trace how a claim reaches an object's holders and how a release does: who sends
    it, to whom, when, what orders a release against a later claim, what a holder that was away misses, and

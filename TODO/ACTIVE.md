@@ -9,11 +9,17 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 ### P0: a holder with no word on what is referenced frees nothing (the maintainer, 2026-12-21)
 
 **Read `2026-12-21-collection-liveness.md` first. It comes before everything below.** A node holding DATA with no owner registered and no register space open never frees anything: the collector skips (`node.cpp:882`), a remove keeps every copy (`store/remove.cpp:91`). Deleted objects stay for ever on such a node. Macha is not affected; Mimir is; a storage-only node never frees. The maintainer: "a fundamental part of functionality", "a boat with no bottom".
-  - **Reading only. Nothing is designed or built until the maintainer has seen both readings and chosen.**
-  - **Rejected by the maintainer: the per-domain catalogue of register spaces opened by every DATA node** ("every node in the cluster to hold a reference to every object everywhere?"). Never a domain-wide view on a node. Also not a timeout sweep. Freeing follows placement: only an object's holders need to know.
-  - **Next, in order:** (1) trace how claims and releases reach an object's holders, and whether a holder can prove its claims complete (the file lists where to start); (2) the liveness audit: for each promise, does a test prove it eventually happens on every node configuration (owner, spaces open, neither, just restarted, storage-only); (3) bring both to the maintainer as a list with file references.
-  - **To tell the coordinator ("Lir Development Cluster"), not yet told:** the maintainer rejected the catalogue it recommended on my proposal, and why; the two readings are what comes next. Hosted systems do not design round this.
-  - **Waits on it:** push-back fix (2), tombstones; node 4 and the drop assertion in the five-node split test.
+  - **Chosen by the maintainer, 2026-12-21: holders keep the references, spaces say when they end.** The evaluation, his four answers, the liveness audit and
+    the stage 0 test list are in that file. Four gaps, one cause: the collector does not run with no provider; releases reach only nodes with the space open;
+    an unclaimed copy is never freed without an owner; CONTROL is never swept without an owner.
+  - **Rejected, never again:** the per-domain catalogue of register spaces; any domain-wide view on a node; a timeout sweep; space nodes pushing releases with a
+    debt per absent holder.
+  - **Next, in order:** stage 0, the failing tests (the file lists nine), on a branch off `develop`; then stage 1 (the holder sweep with no gate, no format
+    change); stage 2 (the space in the claim and the holder's audit, in layout v20); stage 3 (reference sets travel with copies, the unclaimed rule: every node
+    present answers none); stage 4 (CONTROL, and a space's end).
+  - **0.9.0 waits for stages 1 and 2 at least** (the space in the claim rides layout v20, one migration).
+  - **The coordinator was told** the rejection, the gaps and the chosen design (2026-12-21). Hosted systems do not design round this.
+  - **Waits on it:** push-back fix (2), tombstones to absent members (answered by stage 3); node 4 and the drop assertion in the five-node split test.
 
 ### In flight when this was written (2026-12-21 09:50Z)
 
@@ -794,6 +800,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **Collection follows placement by reference sets on the holders (the maintainer, 2026-12-21).** A claim names its space; every holder sweeps on its own
+  claims with no provider gate; a holder asks a node holding the space whether its own objects are still named; reference sets travel with copies; a copy no
+  claim ever named goes past the orphan grace once every node present answers that it holds no reference; a space that ends says so. The claim's space rides
+  layout v20 in 0.9.0. Reason: a claim was a write barrier lowered only by the node's own trace, so a holder without the space never freed
+  (`2026-12-21-collection-liveness.md`). Rejected: the catalogue, a timeout sweep, pushed releases with debts.
 
 - **The repair hold re-arms only on a split (2026-12-21).** Only Dannan's `Reading::minority` re-arms the latch; `leaving` (not yet voting) and a peer's clean stop (departed) are no split. Every node on the minority side holds (678ca2ed3): one with an inventory names what the other side may delete and a pass begun there could outlast the heal; one without moves nothing anyway (repair_step returns with no inventory), so the hold only gives the reason. After the heal each space must catch up and the inventory must not be behind them. Reason: `partition().majority` is false for `leaving`, which held fixtures' repair for good (16 suite failures on 6dcbb83e2).
 
