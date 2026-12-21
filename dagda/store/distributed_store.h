@@ -1112,9 +1112,14 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void prompt_replication_loop(std::stop_token stop);
   // Records that `id` owes copies and wakes the drain; a failed record is logged.
   void note_owed(const ObjectId& id);
+  // The agreed members, departed ones aside, this node has no record of: it restarted and they
+  // have not been heard of since. What they hold, or whether they are in an object's set, it
+  // cannot say. A member retired or stood down is none.
+  std::set<dannan::identity::NodeId> unheard_members() const;
   void wake_owed() DANNAN_EXCLUDES(_owed_mutex);
   // Copies the object to each present member of its set that lacks it. True when every
-  // member holds it, or it is gone everywhere: the debt is paid.
+  // member holds it, or it is gone everywhere: the debt is paid. Never while the set is short of
+  // the copies kept and a member is unheard of (unheard_members).
   bool settle_owed(const ObjectId& id);
   // Records CONTROL debts; a failed record is logged, and the write it follows stands.
   void note_control_owed(const std::vector<ledger::ControlDebt>& debts);

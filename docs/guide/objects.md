@@ -34,6 +34,11 @@ otherwise, but not at the write itself, whose own copies may still be on their w
 once every member holds it, or once it is gone everywhere (deleted). The set is worked out when
 the debt is paid, so a set that changed in the meantime is the one served.
 
+A node that restarts knows its peers again only as it hears of them. The members it was agreed with
+(`dannan::Nodes::members`, kept on disk) still count: while one is unheard of, a debt whose set is short
+of the copies kept stays, and so does every CONTROL debt that member could be owed. A member that will
+never return is retired or stood down by the operator, and nothing is owed to it from then on.
+
 So an object written on a node alone, at any level, reaches its peers when they return, and can be
 read after its writer goes down. A hosted system needs no inventory of its own for this, and must
 not register a `ReachabilityProvider` to get it: that provider is the node owner's, one per domain.
