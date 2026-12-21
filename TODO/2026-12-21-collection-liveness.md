@@ -245,7 +245,26 @@ any test of owed-debt forgetting; the callers of `erase_all`; the disabled Delet
 - **Ilmarinen:** the directory space opens at every start, within 60 s or the process exits; shard spaces
   after. No node holds DATA without a space except in the start window.
 - **Mimir:** a lazy checkpoint open, so a node holds DATA with no space until one is first used.
-- Each was asked to answer directly on whether it ends spaces. Not yet answered.
+- Each was asked to answer directly on whether it ends spaces. All three answered (2026-12-21, each from
+  its own reading of its code, nothing run): **none ends a space today.**
+  - **Anghammarad:** a fixed set of five spaces, one open site; no call ends one. References ride only on
+    register puts into one named space, so each already has a space to name. Objects are written first
+    and referenced by a later commit. Planned, not built: its one-node agreement space would be retired
+    when the store runs across nodes (it holds no object references); lowering the mail-space count would
+    be a migration that could leave a space to end (those hold references; nothing plans it).
+  - **Mimir:** on an unmerged branch only, so no released Mimir is affected. One space, opened on the
+    first checkpoint write or a restore; a restarted node that has caught up and sees no changed shard
+    holds its old DATA with the space unopened, with no upper bound. One claim site, a register put with
+    references, where the space id is to hand. It never removes a key.
+  - **Ilmarinen:** two open sites (the directory space, one heads space per shard); the shard count is
+    fixed at init. A stopping node only stops the store, which must not be read as a space ending. One
+    explicit claim site outside the tests (a CONTROL claim, every node). After a start only the directory
+    space is open for a while: "a space is open" must never be read as "all references are known".
+- What this settles: a space's end (stage 4) is needed by nobody today, and stays in the design as the
+  only way a space's claims are ever released wholesale. Every claim site named can already name its
+  space, so stage 2's contract change costs the hosted systems one argument each. In all three an object
+  is written before the commit that references it, so the unclaimed-copy rule (stage 3) is the ordinary
+  path of a failed commit, not a corner.
 
 So configuration (d), the start window, reaches all three; (c) reaches Mimir and an Anghammarad node with
 no web; (e) is nobody's deployment today and still a promise of the store.
@@ -253,7 +272,10 @@ no web; (e) is nobody's deployment today and still a promise of the store.
 ## Stage 0, next: the failing tests
 
 Each written for what the design requires, run red, before any code of its stage. Branch
-`feature/holder-sweep` off `develop` (f57e99351), worktree `build/wt-holder`; nothing written there yet.
+`feature/holder-sweep` off `develop` (f57e99351), worktree `build/wt-holder`. Tests 1 and 2 are written (`dagda/test/node_maintenance_test.cpp`:
+`NodeMaintenance.ADeletedObjectLeavesAHolderWithNoOwnerAndNoSpaceOpen` and
+`...ADeletedObjectLeavesAHolderRestartedBeforeAnySpaceIsReopened`, two nodes, two copies, one object
+deleted and one still claimed); not yet compiled or run. They must be seen red before any stage 1 code.
 
 1. An ordinary delete, a holder with no owner and no space open: its copy goes (configurations c, e).
 2. The same holder restarted, before any host reopens a space (d).
