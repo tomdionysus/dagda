@@ -120,19 +120,71 @@ part done; the facts so far, all at feature/upgrade-check b9b7ea17a:
   clocks are withheld across spaces (`heads/register_reachability.h:41-51`) and why a holder cannot ask
   anyone whether a claim still stands.
 
-**Direction being evaluated (not chosen, for the maintainer):** finish the reference list and make it the
-holder's only authority. The reference state of an object lives on that object's holders and nowhere
-else; the nodes that hold a space (the only ones that can trace it) send releases to the holders as they
-send claims, owed to absent holders and paid on return; the claim state replicates among an object's
-holders with the object (put, repair, return), joining by maximum; every DATA holder runs the sweep on
-its claim state alone, whatever is open; a claim names its space so a holder can audit an old claim
-against a node that holds that space. No node gains a domain-wide view.
+- **The peers' share of a claim is best effort.** A commit's claims for the other holders sit in an
+  in-memory queue, bounded by bytes with the oldest dropped (`heads/space.cpp:840-849`), tried once and
+  logged at debug when a peer fails (`heads/exchange.cpp:1667-1677`), lost on a restart. Only CONTROL
+  claims short of their scope are owed durably (`distributed_store.cpp:3439-3456`).
+- **The claim walk goes one way.** It restores a missing object for a claim held here
+  (`ledger/claim_walk.cpp:14-41`); nothing gives a claim to a copy that has none. A copy made by repair
+  or by `replicate_all` carries no claim as far as read (`distributed_store.cpp:3684-3695`; the repair
+  push still to confirm).
+- CONTROL objects are offered to every node known and owed until all hold them
+  (`distributed_store.cpp:3355-3386`), so a node with no space open holds them too; with no owner there is
+  no control epoch and CONTROL is never swept. To confirm in the audit as a fourth gap.
 
-**Still to read before the report:** whether a register commit issues any release or remove today;
-whether repair and prompt replication carry claims to a new holder (`store/storage_server.cpp:205`,
-`:430`, the repair path); how a head exchange finds the nodes holding a space; what the owed ledger can
-carry (`ledger/owed_copies.h`); what layout v20 (`2026-12-06-layout-v20.md`) fixes of the claim record;
-then step 2, the liveness audit.
+## The evaluation (2026-12-21, put to the maintainer; nothing chosen)
+
+**The fault is the model, not the gate.** A claim was built as a write barrier for a local trace: it
+protects an object from the put until the node's own head names it, and it is lowered by that same
+node's trace (`release_unreferenced` joins the node's claims with the node's inventory). That is whole
+on Macha, where every node holds the one space. In Dagda where an object is held and where its space is
+open are independent, so on a holder without the space the barrier is raised by the committer and never
+lowered by anyone. Three gaps follow, one cause:
+
+1. **No owner and no space open: the collector does not run** (the P0 as filed).
+2. **Releases reach only nodes with the space open**, or nodes present at an instant delete. Lifting the
+   gate alone frees only what an instant delete released on a holder that was present.
+3. **A copy with no claim is never freed on any node without an owner** (dead puts, copies made after the
+   commit, holders away at the claim), by the rule that makes the no-owner sweep safe.
+
+**The deep fix: holders keep the references, spaces say when they end.** Whether an object is referenced
+is a fact about the object, kept with the object on its holders as a complete reference set; a space is
+the only thing that can say a reference ended, and a holder the only thing that frees. In parts:
+
+- **A claim names its space.** (space, author, sequence); a release is (space, clock) and touches only
+  that space's claims. The abstentions across spaces and the "authors proven a space's own" rule go.
+- **Every holder sweeps on its own reference set, always.** No provider gate. Claimed, every claim
+  released, grace passed: freed. A node that also has an inventory keeps it as a second check.
+- **The holder asks (the audit).** For its claims in space S it asks a node advertising S, in pages of
+  its own ids; that node answers from its inventory at its sole accepted head, with that head's clock,
+  under the rules the local release keeps today (complete, not built this pass, several heads abstain).
+  The holder applies the answer as an observed remove. This is `release_unreferenced` with its two
+  halves on two nodes. No space node open: keep and ask again. The space node keeps no state for it.
+- **The instant delete stays the prompt path**, deciding by the reference set where there is no
+  inventory.
+- **Reference sets travel with the object.** A copy made by repair or replication carries the source's
+  set; members of an object's replication set reconcile sets when they reconcile presence; both join by
+  maximum, adds and remove contexts alike. A holder away at a delete learns of it on return from its
+  set, or from the audit if the set has forgotten. This answers "tombstones to absent members".
+- **A copy with no reference at all** is freed only on evidence: past the orphan grace, and every node of
+  the roster has answered that it holds no reference to it (a node gone for good is retired, which
+  changes who must answer).
+- **A space that ends says so**, and the nodes that held it answer the audit with "ended": its claims
+  are released. How a space ends today is not yet read.
+
+Not proposed: space nodes pushing releases with a durable debt per absent holder (state on the wrong
+side, growing with absence, and it needs a tree diff to find candidates); any view of a space on a
+holder; any free on elapsed time for an object a space has named.
+
+**Stages, each red before green:** 0, the liveness audit and the matrix of failing tests (owner; spaces
+open; neither; restarted before the hosts reopen; storage-only; away at the event; outside the set).
+1, the holder sweep with no gate (no format change). 2, the space in the claim and the audit (layout and
+contract change; one migration if it rides layout v20). 3, sets travel and reconcile, the unclaimed rule.
+4, CONTROL and the space's end.
+
+**Not verified:** the repair push carrying no claim; CONTROL never swept without an owner; how a space
+ends; whether the hosted systems can name the space at every claim site; audit traffic at scale (a
+"nothing ended since generation G" short answer is the obvious saving, to be measured).
 
 ## The work, reading only, in order
 
