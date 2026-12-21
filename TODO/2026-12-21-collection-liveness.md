@@ -349,7 +349,8 @@ vouch_claims, and the holder drops that author's untagged claims.
   spaces are known, so comparing the two may be enough: to check in the code).
 
 **After the hosts' and the coordinator's answers (2026-12-21; all by reading).** The contract fits Mimir, Anghammarad and Ilmarinen.
-None calls `remove` or `retain_data_here`; only Ilmarinen calls `retain` (one site, name and dot to hand). Settled for the code:
+None calls `remove` or `retain_data_here`; only Ilmarinen calls `retain` (one site, name and dot to hand). The coordinator has accepted
+all of the below. Settled for the code:
 - **An author retired for good** (must be in 0.9.0; the coordinator). Its untagged claims drop once **every remaining agreed member**
   has vouched, each vouch made after the retirement. Not "every member that holds them", as was suggested: a holder without the
   space vouches trivially, so where only such nodes hold an object the retired author committed, that rule frees live data.
@@ -366,7 +367,8 @@ None calls `remove` or `retain_data_here`; only Ilmarinen calls `retain` (one si
 - **An unclaimed copy's window** stays `garbage_grace`, 30 days by default (docs/guide/objects.md:49), then stage 3's answers besides.
   Changed by stage 3: a node with no space open keeps such a copy for ever today.
 - **No way back:** any commit writes tagged claims, on the author and on each 0.9.0 peer that claims for it, and the lease space
-  commits too. So the first commit after the upgrade ends the rollback. For the release notes (CHANGELOG) and docs.
+  commits too. So the first commit after the upgrade ends the rollback. It goes **first**
+  in the release notes (the coordinator, who plans each cluster's move as one-way with the maintainer), and in the docs.
 - **The old forms are removed** with the v20 cut, which reads no untagged claim; that release has no number yet.
 
 **For the v20 cut:** a holder without a space has only its id, a hash of a name it does not know, so it cannot compute the
