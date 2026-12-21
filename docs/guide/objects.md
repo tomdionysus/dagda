@@ -18,6 +18,12 @@ copy. The level decides when the write answers:
 A write that answers before every member holds a copy leaves the rest to the store, not to the
 caller.
 
+The evidence's `met` says the level holds, and nothing less: for `replicated`, `acknowledged()` has
+reached `sought`, a majority of the set. A *deferred* write (`WriteOptions::deferred`, made durable by
+a later `tickets().wait`) that could get no further copy promptly ends short. It is still made durable
+at what landed, and the rest is owed, as below, but it is not met. `landed_durable` says every copy
+that landed is on disk. A host that answers its own client on durability answers on `met`.
+
 ## Copies owed and counted
 
 A write that ends with a member of its set holding no copy, because the member was down, cut off,
@@ -165,7 +171,9 @@ commit is still to come. The evidence carries the age used. An object with a ret
 it has its own deadline. With no owner registered, only objects once claimed here and since released are listed.
 
 Each page walks every id the node holds, so ask for large pages (4096 at most). The delete checks claims and
-the inventory again, but not the age: do not pass it an object you are writing again.
+the inventory again, but not the age: do not pass it an object you are writing again. On a node with no owner
+registered and no register space open the delete reads no inventory: a copy goes when it was claimed there and every
+claim is released, and one never claimed there answers `kept_referenced`.
 
 ## Waiting for room on a busy node
 
