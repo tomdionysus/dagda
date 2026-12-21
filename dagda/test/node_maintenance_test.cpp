@@ -128,6 +128,73 @@ TEST(NodeMaintenance, WithNoProviderTheCollectorRemovesNothingAndSaysSo) {
   EXPECT_GT(a.repair().gates().ran + a.repair().gates().share + a.repair().gates().quiescent + a.repair().gates().credit, 0u);
 }
 
+// An object written through `writer` onto both nodes of a two-copy store and claimed
+// there under `dot`, as a commit claims what it brings in.
+store::ObjectId claimed_on_both(ClusterNode& writer, uint64_t n, contract::RetentionDot dot) {
+  constexpr auto deadline = std::chrono::milliseconds(15000);
+  store::WriteOptions write;
+  write.ack_level = store::Durability::durable;
+  const auto written = writer.api().objects().write(test::numbered(n), write, deadline);
+  EXPECT_TRUE(written.met);
+  EXPECT_EQ(written.acknowledged(), 2u);
+  const auto claimed = writer.api().claims().retain(contract::RetentionClass::data, {written.id}, dot, {}, deadline);
+  EXPECT_TRUE(claimed.finished) << claimed.why;
+  EXPECT_TRUE(claimed.unheld.empty());
+  return written.id;
+}
+
+// Two holders with no owner registered and no register space open, one object deleted
+// and one still claimed. `between` runs after the delete and before any pass.
+void a_deleted_object_leaves_holders_with_no_word(const std::function<void(Cluster&, ClusterNode&, ClusterNode&)>& between) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  options.store.replication = 2;
+  options.store.write_copies = 2;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto gone = claimed_on_both(a, 1, {a.id(), 1});
+  const auto kept = claimed_on_both(a, 2, {a.id(), 2});
+
+  const auto evidence = a.api().objects().remove({gone}, {{a.id(), 1}}, {}, std::chrono::milliseconds(15000));
+  ASSERT_TRUE(evidence.finished) << evidence.why;
+  for (auto* node : {&a, &b}) EXPECT_FALSE(node->claims().retained(contract::RetentionClass::data, gone)) << node->name();
+  between(cluster, a, b);
+
+  for (int pass = 0; pass < 4; ++pass) {
+    for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+    wall.advance(1h);
+  }
+  for (auto* node : {&a, &b}) {
+    EXPECT_FALSE(node->data().has(gone)) << node->name() << " still holds a copy no claim keeps";
+    EXPECT_TRUE(node->data().has(kept)) << node->name() << " dropped a copy still claimed";
+    EXPECT_TRUE(node->claims().retained(contract::RetentionClass::data, kept)) << node->name();
+  }
+}
+
+// Collection follows placement (the maintainer, 2026-12-21): a deleted object leaves
+// every holder, whatever the holder has registered or open. A holder with no owner and
+// no register space open frees on its own claims, which the delete released, and keeps
+// what is still claimed.
+TEST(NodeMaintenance, ADeletedObjectLeavesAHolderWithNoOwnerAndNoSpaceOpen) {
+  a_deleted_object_leaves_holders_with_no_word([](Cluster&, ClusterNode&, ClusterNode&) {});
+}
+
+// The same of a node just restarted, before any hosted system has reopened a space: its
+// claims are on disk, and they are all it needs.
+TEST(NodeMaintenance, ADeletedObjectLeavesAHolderRestartedBeforeAnySpaceIsReopened) {
+  a_deleted_object_leaves_holders_with_no_word([](Cluster& cluster, ClusterNode& a, ClusterNode& b) {
+    a.restart();
+    b.restart();
+    ASSERT_TRUE(cluster.converged());
+  });
+}
+
 // The domain's grace decides: on one stepped clock, a node whose domain
 // waits two hours frees an unreferenced, unclaimed object once it has seen
 // it so for two hours, and a node whose domain waits Macha's 30 days keeps
