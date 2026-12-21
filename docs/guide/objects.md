@@ -34,10 +34,12 @@ otherwise, but not at the write itself, whose own copies may still be on their w
 once every member holds it, or once it is gone everywhere (deleted). The set is worked out when
 the debt is paid, so a set that changed in the meantime is the one served.
 
-A node that restarts knows its peers again only as it hears of them. The members it was agreed with
-(`dannan::Nodes::members`, kept on disk) still count: while one is unheard of, a debt whose set is short
-of the copies kept stays, and so does every CONTROL debt that member could be owed. A member that will
-never return is retired or stood down by the operator, and nothing is owed to it from then on.
+Absence never ends a debt, however long. Dannan forgets a node away for longer than
+`dannan::NodeConfig::forget_after` (30 days), but it is still a member (`dannan::Nodes::members`): while one
+is unheard of, a debt whose set is short of the copies kept stays, and so does every CONTROL debt that
+member could be owed. The same holds for a member stood down or drained, which may come back. A member that
+will never return is retired by the operator (`dannan::Nodes::retire`, on each node): it is then in no
+replication set, its place goes to the next node, and nothing is owed to it.
 
 So an object written on a node alone, at any level, reaches its peers when they return, and can be
 read after its writer goes down. A hosted system needs no inventory of its own for this, and must
