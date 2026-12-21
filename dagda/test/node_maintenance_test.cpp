@@ -756,8 +756,9 @@ TEST(NodeMaintenance, ANodeBackPushesWhatOnlyItHoldsOnceCaughtUp) {
 }
 
 // A node back while its peers are away holds its repair and says why; it neither waits for ever
-// nor pushes blindly, and runs once its peers are back and it has caught up. (Peers that stopped
-// cleanly departed: that is no split, so it is the comparison that holds, not the partition.)
+// nor pushes blindly, and runs once its peers are back and it has caught up. (It was down when its
+// peers stopped, so it never saw them depart: it knows them and reaches none, which reads as the
+// minority side of a split once its membership has settled, and as a space not caught up before.)
 TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
   Cluster cluster;
   auto& a = cluster.add("a");
@@ -778,7 +779,9 @@ TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
   ASSERT_TRUE(c.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
   const auto held = c.repair().pass();
   EXPECT_EQ(held.gate, store::RepairGate::held);
-  EXPECT_NE(held.held.find("has not caught up"), std::string::npos) << held.held;
+  const bool cut_off = held.held.find("minority side of a split") != std::string::npos;
+  const bool behind = held.held.find("has not caught up") != std::string::npos;
+  EXPECT_TRUE(cut_off || behind) << held.held;
   EXPECT_GE(c.repair().gates().held, 1U);
 
   a.start();
