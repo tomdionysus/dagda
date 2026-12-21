@@ -1244,6 +1244,9 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
   ASSERT_TRUE(cluster.dead_to(b, old_id));
   ASSERT_TRUE(cluster.dead_to(renamed, old_id));
 
+  // Its author loaded before the record is replaced, as any commit of its own or a read that ranks
+  // two heads does (the order :1257 once failed on).
+  ASSERT_TRUE(commit_refs(renamed, registers, "here", {}));
   // The record as the old id left it: its numbers reach the head's (with a lower one, the guard
   // rightly finds the files restored and takes another author).
   both_author_as(cluster.ports().files(), renamed, {registers}, old_id, last.sequence);
