@@ -295,7 +295,8 @@ them, never deleted.
 
 ## Stage 1, the design from the code (2026-12-21; line numbers are `build/wt-holder`, off `develop` f57e99351)
 
-Nothing of stage 1 is written yet: only its red tests. Read, not run.
+**The three reds are seen (jupiter, b8f003ad8, 2026-12-21 12:14Z; gate-holder.out):** each still holds the copy no claim keeps, as the
+design says, and the two guards beside them pass. The code is being written on `feature/holder-sweep`.
 
 - **Already there:** with no owner, `CollectorOptions::data_sweepable` (node.cpp:824) lets the sweep take only an object
   claimed here and wholly released. That is the holder's rule; what stops it is the gates round it.
@@ -319,12 +320,12 @@ Nothing of stage 1 is written yet: only its red tests. Read, not run.
 - **Tests to change with the code, never deleted:** `NodeMaintenance.WithNoProviderTheCollectorRemovesNothingAndSaysSo` (:107; an unclaimed
   orphan is still kept, the words and counters change), `StoreRemove.ANodeWithNoInventoryPublishedKeepsItsCopy` (:442).
 
-**Tests, split (b8f003ad8, replacing af296ec68's two), not yet seen red:** the sweep, claims released on each node directly, the copy kept
+**Tests, split (b8f003ad8, replacing af296ec68's two), seen red:** the sweep, claims released on each node directly, the copy kept
 inside the grace and gone after it, a claimed copy kept: `NodeMaintenance.AHolderWithNoOwnerAndNoSpaceOpenFreesWhatNoClaimKeeps` and
 `NodeMaintenance.AHolderRestartedBeforeAnySpaceIsReopenedFreesWhatNoClaimKeeps`. The instant delete, with a shared and a never-claimed copy kept:
 `StoreRemove.AHolderWithNoOwnerAndNoSpaceOpenDecidesByItsClaims`. Still to write with the code: an owner registered with no current inventory keeps.
 
-**The change, piece by piece (write it once the reds are seen, not before):**
+**The change, piece by piece:**
 
 - `store/remove.h`, `InventoryCurrency`: a third answer beside `behind` and `owned`, default false: whether the claims alone decide here (neither owner
   nor open space). `Node::Currency` answers it false with an owner registered, false while `_currency_open` is false (starting or stopping), else
@@ -337,9 +338,6 @@ inside the grace and gone after it, a claimed copy kept: `NodeMaintenance.AHolde
   the first pass (:1759) says the same, not "removes nothing". `collector()`, `publish_inventory()` and the inventory step before repair (:1458) keep their checks.
 - Comments to bring true: `remove.h` (states, `RemoveReplica`, `remove_here`), `node.h:281,288,767`, `register_reachability.h:66`, `collector.h` (`data_sweepable`, the pass),
   `store_remove_test.cpp:103-107`. Docs: the registers guide, the collector and remove docs, CHANGELOG.
-
-**The red run is queued on jupiter** (`/root/dagda-w015/holder-chain.sh`, tree `trees/holder`, out `gate-holder.out`, marker
-`holder-chain.done`), behind ren-chain and alone-chain, one core, claim "Dagda" until 13:00Z: release it when holder-chain ends. The tree there is b8f003ad8.
 
 ## The work as first planned (done: steps 1 to 3)
 
