@@ -2205,13 +2205,24 @@ void DistributedStore::wake_owed() {
 
 size_t DistributedStore::owed_count() const { return _owed ? _owed->size() : 0; }
 
+std::set<NodeId> DistributedStore::unheard_members() const {
+  auto unheard = _context.nodes().members();
+  unheard.erase(_self);
+  for (const auto& departed : _context.nodes().partition().departed) unheard.erase(departed);
+  for (const auto& node : _context.nodes().roster()) unheard.erase(node.id);
+  return unheard;
+}
+
 bool DistributedStore::settle_owed(const ObjectId& id) {
+  // Read before the set, so a member heard of in between is still counted as unheard.
+  const bool all_heard = unheard_members().empty();
   std::set<NodeId> present;
   for (const auto& node : _context.nodes().active()) present.insert(node.id);
   ObjectData data;
   bool looked = false;
-  bool settled = true;
-  for (const auto& member : replication_set(id)) {
+  const auto set = replication_set(id);
+  bool settled = all_heard || set.size() >= _options.replication;
+  for (const auto& member : set) {
     if (_stopping.load(std::memory_order_acquire)) return false;
     if (!present.contains(member.id) && member.id != _self) {
       settled = false;
@@ -2226,7 +2237,7 @@ bool DistributedStore::settle_owed(const ObjectId& id) {
         options.frame = FrameType::speculative;
         const auto found = read_impl(id, options);
         // Gone everywhere: deleted, nothing left to copy.
-        if (found.answer == FetchAnswer::not_found) return true;
+        if (found.answer == FetchAnswer::not_found) return all_heard;
         data = found.object;
       }
     }
@@ -2294,11 +2305,14 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
       _logger.debug("owed copies CONTROL id=" + to_string(debt.id) + " error=" + error.what());
     }
   };
+  // Read before the roster, so a member heard of in between is counted twice, never missed.
+  const auto unheard = unheard_members().size();
   const auto roster = _context.nodes().roster();
   const auto active = _context.nodes().active();
   std::set<NodeId> present;
   for (const auto& node : active) present.insert(node.id);
-  const bool all_present = std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) { return node.id == _self || present.contains(node.id); });
+  const bool all_present =
+      !unheard && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) { return node.id == _self || present.contains(node.id); });
 
   std::set<ObjectId> lost;
   std::vector<ledger::ControlDebt> offers;
@@ -2322,7 +2336,7 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
     return ids;
   };
 
-  // The offers: paid once every node known holds them.
+  // The offers: paid once every node known holds them, and no member is unheard of.
   if (!offers.empty()) {
     const auto ids = ids_of(offers);
     bool settled = all_present;
@@ -2358,7 +2372,7 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
       continue;
     }
     const auto ids = ids_of(group);
-    const size_t target = sought == ledger::ControlDebt::every_node ? roster.size() : std::min<size_t>(sought, roster.size());
+    const size_t target = sought == ledger::ControlDebt::every_node ? roster.size() + unheard : std::min<size_t>(sought, roster.size() + unheard);
     size_t retained = 0;
     for (const auto& candidate : ordered) {
       if (stopping()) return;
@@ -2396,7 +2410,7 @@ void DistributedStore::recover_lost_control(const std::set<ObjectId>& lost, cons
       }
       // Read after the answers, so a node learned of meanwhile counts as one that has not said.
       const auto roster = _context.nodes().roster();
-      const bool gone = !local.lacking.empty() && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) {
+      const bool gone = !local.lacking.empty() && unheard_members().empty() && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) {
         return node.id == _self || std::binary_search(local.lacking.begin(), local.lacking.end(), node.id);
       });
       if (gone) (void)_owed->forget_control({id}, [this](const ObjectId& owed) { return !_control.has(owed); });

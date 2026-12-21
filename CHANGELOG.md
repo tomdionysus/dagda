@@ -61,6 +61,10 @@ Added:
 
 Fixed:
 
+- **A writer restarted alone keeps what it owes.** The pass that pays owed copies worked out who was owed from the
+  nodes it knew. A node restarted with no peer up knew only itself, so its first pass found every debt paid and
+  forgot it, DATA and CONTROL, and the peers were never given the copies when they returned. Members of Dannan's agreed
+  roster not yet heard of now keep a debt open. One that will never return is retired or stood down, which ends it.
 - **A deferred `replicated` write that ends short of a majority is no longer met.** When no further copy could be had
   promptly, the write lowered what it sought to the copies that landed, so `WriteEvidence::met` held with one copy of a
   set of three, through `Context::Objects::write` as well as the store's own. `met` now always means what the level
