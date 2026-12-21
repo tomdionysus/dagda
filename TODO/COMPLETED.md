@@ -3,6 +3,12 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-21: the renamed peer's case, on develop at f1b57c109
+
+`NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne` (:1257), the one failure of the met-majority suite at f57e99351 (1569 passed). The test's fault, not the guard's: it replaced the peer's author record while the peer ran, so a peer that had loaded its author never read the new one. Test only, one file.
+Red first at 7814386a9 (the load forced, 10:52Z), as designed. The mend 1ea3fe5b0 passed that point and failed later, on the old id never forgotten; the order is forced from 45d03c963, where the peer starts only once the other node has forgotten the old id. The Dannan side of that (gossip counting a node as fresh from hearsay) is forced by Dannan's own `Membership.GossipCountsANodeFromWhenItLastSpokeForItself`, mended after 0.15.0.
+Jupiter, Release, GCC 14, warnings as errors, Dannan 0.15.0, -j1, once: build rc=0, the case passed (12:16Z). The suite was not run again: nothing else changed.
+
 ## 2026-12-20: the push-back test, red on develop's 574fbe1f (a finding, ruled)
 
 `NodeMaintenance.ANodeBackWithAnOldHeadPushesNothingTheLiveNodesDeleted`, 4d73ac60 on feature/return-pushback (build/wt-return, pushed both). Jupiter, Release, GCC 14, warnings as errors, Dannan 0.15.0, -j1, once: build rc=0 at 21:05:54Z; cases rc=1. node_maintenance_test.cpp:693 failed: a deleted object came back to a live node from the returning node (its inventory named it); :694 passed; after three grace periods the collector freed the pushed-back copy, so the harm lasts a grace. The maintainer ruled both fixes into 0.9.0 (ACTIVE.md, Decisions): a returning node pushes nothing until its head has caught up, and deletes are kept as tombstones for a bounded window and paid to members that missed them. The coordinator and Tir ML are told. The rule for removing an object no space names (feature/unreferenced) was sent to Anghammarad in writing through the coordinator the same day.
