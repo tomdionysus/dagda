@@ -332,6 +332,38 @@ TEST(HeadsSurvey, AMemberThatOpensTheSpaceLaterIsOfferedItsHead) {
   EXPECT_TRUE(wait_until([&] { return !exchange.repair_turn({}, true).dirty && head(b) == head(a); }, 20s));
 }
 
+// A space opened and never written is founded among the nodes that hold it. The lowest id of the
+// cluster, on a node that never opens the space, is no founder: waited for, it keeps the space
+// unconverged for ever.
+TEST(HeadsSurvey, AVirginSpaceIsNotLeftWaitingForANodeWithoutIt) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto& holder = a.id() < b.id() ? b : a;
+  const auto opened = holder.api().registers().open("test/virgin", Context::Registers::defaults(), contract_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  auto& exchange = *holder.dagda_node().spaces()->exchange(opened.space);
+  EXPECT_TRUE(wait_until([&] { return !exchange.repair_turn({}, true).dirty; }, 20s)) << "the holder waits for a founder that has no such space";
+}
+
+// With the space open on both, whichever founds it, one head stands and neither waits on.
+TEST(HeadsSurvey, AVirginSpaceOpenOnEveryNodeSettlesOnOneHead) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto open = [](ClusterNode& node) { return node.api().registers().open("test/virgin", Context::Registers::defaults(), contract_deadline); };
+  const auto at_a = open(a);
+  ASSERT_TRUE(at_a.opened) << at_a.why;
+  ASSERT_TRUE(open(b).opened);
+  const auto turn = [&](ClusterNode& node) { return node.dagda_node().spaces()->exchange(at_a.space)->repair_turn({}, true); };
+  const auto head = [&](ClusterNode& node) { return node.dagda_node().spaces()->find(at_a.space)->replica().committed().hash; };
+  EXPECT_TRUE(wait_until([&] { return !turn(a).dirty && !turn(b).dirty && head(a) == head(b); }, 20s));
+}
+
 // The far node of three costs a read by majority nothing: with survey_call far past what the contract allows,
 // the read returns while the third node still holds its answer, and nothing is held against that node.
 TEST(HeadsSurvey, AReadByMajorityGoesOnWithoutTheNodeItDoesNotNeed) {
