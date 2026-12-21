@@ -13,8 +13,8 @@
 #include "dagda/contract/horizon.h"
 #include "dagda/export.h"
 
-// The three destructive gates (requirement L19), one per row of the gate
-// table: whether a collection pass may proceed, and why not. A gate reads
+// The destructive gates (requirement L19), one per row of the gate table, and the
+// gate of a node with nothing to ask: whether a collection pass may proceed, and why not. A gate reads
 // the inventory's stamp and the pass's facts; it fetches nothing and waits on
 // nothing. Every gate reads this node's own state only: no gate waits for
 // another node. What protects an absent node's references is the grace the
@@ -66,5 +66,9 @@ DAGDA_EXPORT GateVerdict control_gate(const PassFacts&, const InventoryHorizon*)
 // DATA release and sweep: the control gate's conditions; the reason is the
 // first that fails, in the pass's log order.
 DAGDA_EXPORT GateVerdict data_gate(const PassFacts&, const InventoryHorizon*);
+
+/// The DATA sweep of a node with no owner registered and no register space open: due, and
+/// nothing else. There is no state to be behind, so the node's own claims decide.
+DAGDA_EXPORT GateVerdict claims_gate(const PassFacts&);
 
 }  // namespace dagda::contract

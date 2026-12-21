@@ -100,6 +100,13 @@ std::optional<std::string> registers_behind(const RegisterSpaces& registers, con
   return std::nullopt;
 }
 
+size_t open_register_spaces(const RegisterSpaces& registers, const Spaces* spaces) {
+  if (!spaces) return 0;
+  size_t open = 0;
+  for (const auto& [id, map] : registers.snapshot()) open += map && spaces->find(id) ? 1 : 0;
+  return open;
+}
+
 RegisterReachability::RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes)
     : _registers(registers), _spaces(spaces), _nodes(std::move(nodes)) {
   if (!_nodes) throw std::invalid_argument("the register spaces' reachability needs the nodes known");
@@ -113,7 +120,7 @@ std::vector<RegisterReachability::Open> RegisterReachability::open() const {
   return out;
 }
 
-size_t RegisterReachability::open_spaces() const { return open().size(); }
+size_t RegisterReachability::open_spaces() const { return open_register_spaces(_registers, _spaces); }
 
 std::set<NodeId> RegisterReachability::listed_elsewhere() const {
   std::set<NodeId> out;
