@@ -61,6 +61,14 @@ endif()
 # Where an install puts things; before any target names its install paths.
 include(GNUInstallDirs)
 
+# Repair's hold (Node::repair_held) stands on Dannan's partition reading. Below 0.16.0 that counts a dead member gossip
+# lists as active among the reachable, so a true minority can read as the majority and its repair would run, putting
+# deleted objects back. Such a build may be tested; it is never installed or packaged.
+set(DAGDA_REPAIR_HOLD_DANNAN 0.16.0)
+if(dannan_VERSION VERSION_LESS DAGDA_REPAIR_HOLD_DANNAN)
+  install(CODE "message(FATAL_ERROR \"Not installed: repair's hold needs Dannan ${DAGDA_REPAIR_HOLD_DANNAN} or later, and this was built on ${dannan_VERSION}.\")")
+endif()
+
 add_library(dagda_warnings INTERFACE)
 target_compile_options(dagda_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
