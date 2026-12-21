@@ -29,7 +29,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
     1. `gonered`, `gonemut`, `alonered`: reds expected (owedred-chain.done).
        `gonered` 33 passed, 3 failed: 2 are the debt forgotten on silence; the third, `StoreControlFetch.AStopEndsABoundedPullWhosePeerNeverAnswers`, is a fault of its own (a bounded fetch does not end at a stop; on develop too), **counted apart** (the coordinator, 2026-12-21). It is mended in the same commit, 2fa796986, because the debt's mend puts that fetch on the owed pass. `gonemut` 38 passed, 2 failed, both the collector's; the stop case passes there.
        **The stop fault in released 0.8.6 (read at the tag, nothing run; answered to the coordinator as a 0.9.0 note, no patch):** its `pull_within` has it, but only head-space tree nodes use it (`BoundedTreeNodeSource`, spaces.h:84), at `tree_node_call`, 2.5 s by default. Once the stop has begun no new fetch starts, so it is held about 2.5 s at most by default, never for ever. `pull` ends at once at a stop. 0.9.0's public `ensure_local(id, deadline)` would hold it for the caller's whole deadline, so the mend must be in 0.9.0. Not traced: a stop during an open waits for that open first.
-    2. `alone`, 96b248e5d, the whole suite: green expected (owedalone-chain.done).
+    2. `alone`, 96b248e5d (the branch is at 615b9d35e, which adds only the changelog's 0.8.6 note), the whole suite: green expected (owedalone-chain.done).
     3. `claimsred`, a267c7f3f: red expected (claimsred-chain.done).
     4. `majred`, 9edbd0f1e: three reds, one green (majred-chain.done); then `maj`, c12defebc (maj-chain.done).
     5. `ret4`, a1097aefd (ret4-chain.done).
