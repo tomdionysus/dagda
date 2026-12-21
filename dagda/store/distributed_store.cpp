@@ -1473,7 +1473,8 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   if (success > 0 && success < target) queue_prompt_replication(id);
   // Recorded before the write answers, so a debt outlives this node's restart; the drain
   // pays it as the members come back (owed_loop).
-  // A set short of the copies kept, while a member is forgotten, may be short for want of it.
+  // A set short of the copies kept, while a member is forgotten or still opening its store, may be
+  // short for want of it.
   if (!owes && success > 0 && set.size() < _options.replication) owes = !unheard_members(cluster()).empty();
   if (owes && success > 0) note_owed(id);
   // Macha's slow-write line (distributed_store.cpp:279-289 at 98b816d): a write of
@@ -2236,7 +2237,9 @@ std::set<NodeId> DistributedStore::everyone() const {
 std::set<NodeId> DistributedStore::unheard_members(const std::vector<NodeRecord>& known) const {
   auto unheard = _context.nodes().members();
   unheard.erase(_self);
-  for (const auto& node : known) unheard.erase(node.id);
+  // One that will hold DATA and has not opened its store is in no set yet: still to be heard from.
+  for (const auto& node : known)
+    if (!node.adverts.contains(hosting_advert) || node.adverts.contains(extents_advert)) unheard.erase(node.id);
   return unheard;
 }
 

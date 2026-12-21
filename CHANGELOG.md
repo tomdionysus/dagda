@@ -67,6 +67,12 @@ Fixed:
   Every member of Dannan's agreed roster now keeps a debt open, known or not, one stood down or drained included,
   and what is written, offered or claimed while a member is forgotten is owed to it too. `Control::offer` and
   `Control::copies` name such a member in `absent`, and `copies` counts it in `wanted`.
+- **What is owed to a member whose store has not opened yet stays owed.** A node is known to its peers before its store
+  has opened, and is in no replication set until then. A debt ended when the members in the set were paid, so a node
+  last heard of while it was opening never had its copy, and a write made meanwhile owed it nothing. A node now says from
+  its first record that it will hold DATA (the advert `dagda/hosts`), and one that has said so counts as a member still
+  to be paid until it has opened. A member that runs no store is owed nothing, as before. A node on 0.8.x sends no
+  such advert, so this holds between nodes on 0.9.0.
 - **A retired member is owed nothing and is in no replication set.** `Nodes::retire` takes a node out of the agreed
   roster, but it stayed among the nodes known until the horizon: what was owed to it was never settled, and every
   write, copy count and delete went on naming it as a member without a copy. Its place in the set now goes to the
