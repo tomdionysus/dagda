@@ -39,7 +39,9 @@ Absence never ends a debt, however long. Dannan forgets a node away for longer t
 is unheard of, a debt whose set is short of the copies kept stays, and so does every CONTROL debt that
 member could be owed. The same holds for a member stood down or drained, which may come back. A member that
 will never return is retired by the operator (`dannan::Nodes::retire`, on each node): it is then in no
-replication set, its place goes to the next node, and nothing is owed to it.
+replication set, its place goes to the next node, and nothing is owed to it. What is written, offered or
+claimed while a member is forgotten is owed to it too. "Every node known", below, is meant so: the retired are
+left out, and the members forgotten are counted.
 
 So an object written on a node alone, at any level, reaches its peers when they return, and can be
 read after its writer goes down. A hosted system needs no inventory of its own for this, and must

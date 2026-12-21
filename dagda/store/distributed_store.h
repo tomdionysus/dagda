@@ -811,8 +811,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   size_t owed_count() const;
   /// The CONTROL copy count (contract 8; the maintainer's decision, 2026-12-06): every node
   /// present asked at once whether it holds the CONTROL object `id`, the whole wait bounded by
-  /// `deadline`. `wanted` is every node known, since an offer reaches each; `absent` those not
-  /// present; `owed` that this node records a CONTROL debt for it. Waits on the network and
+  /// `deadline`. `wanted` is every node known or still a member, the retired aside, since an
+  /// offer reaches each; `absent` those not present; `owed` that this node records a CONTROL debt for it. Waits on the network and
   /// the state device.
   CopyCount control_copies(const ObjectId& id, std::chrono::milliseconds deadline);
   /// The same on one of the store's workers, completing on `executor`; a store stopping answers
@@ -1117,6 +1117,9 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // retired: a node joins the agreed roster when it is first heard of, and only a retirement or
   // an identity reset takes it out.
   std::vector<dannan::membership::NodeRecord> cluster() const;
+  // Who a CONTROL object is for: this node, every node of cluster(), and every agreed member, one
+  // forgotten at Dannan's horizon included.
+  std::set<dannan::identity::NodeId> everyone() const;
   // Takes the retired out of `roster.all`, as cluster().
   void drop_retired(dannan::RosterSnapshot& roster) const;
   // replication_set() over `nodes`, one reading of cluster().
