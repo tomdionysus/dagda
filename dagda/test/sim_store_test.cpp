@@ -2194,6 +2194,11 @@ TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
   nodes.stop(2);
   nodes.start(2);
   ASSERT_TRUE(stores.up(2));
+  // The order that lost the debt: the owed pass runs before any peer is heard of. Held here until
+  // passes have run, so no run of this case leaves that order to chance.
+  EXPECT_FALSE(test::run_paced(
+      world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(15)))
+      << "the debt was forgotten by a writer that knew only itself";
   EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the debt was lost in the restart";
   nodes.start(0);
   nodes.start(1);
