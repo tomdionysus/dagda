@@ -236,7 +236,8 @@ test::TestProvider referring_to(std::vector<ObjectId> ids) {
 
 // Each node publishes what `provider` refers to, then runs its maintenance
 // passes until `done` (step 7b: the node's own passes, which its thread runs
-// when on; no provider stays registered, so its collector removes nothing).
+// when on; no provider stays registered, so its collector goes by the claims alone
+// and, inside the default grace, removes nothing).
 // The bound is a ceiling, never a wait: a node's first pass also runs the held
 // ledgers' verify on its banked credit, which under ASan takes about ten seconds a
 // node (3.6 s for the whole partition-heal case plain, 32-37 s under ASan, its 30 s
