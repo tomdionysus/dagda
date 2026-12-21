@@ -42,8 +42,12 @@ does not say which space made it (stores 0.5.0 wrote have such claims). With no 
 sweep frees only an object claimed on this node whose claims are all released, never one this
 node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its
-nodes gone. A node starts with no register spaces after a restart: until its hosts open them
-again, it frees nothing on their account.
+nodes gone. A node starts with no register spaces after a restart, and a node that
+only stores may never open one. With no register space open and no owner registered, the claims on this node decide
+alone: an object claimed here whose claims are all released goes once the grace has run, and an instant delete removes
+it at once; no claim is released by the collector itself until a space is open. One case to know: a node that is away
+while an object is named again holds only the released claim, so it frees its copy, and repair restores it from
+the nodes that hold the new claim.
 
 A host must not use the same identity both as an `ExternalIdentity` author and as the origin of
 a claim it makes directly: the space's release clock covers its authors' claims, and a direct

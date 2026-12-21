@@ -5,7 +5,7 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-// Requirements L16 to L19: the horizons' value types and the three
+// Requirements L16 to L19: the horizons' value types and the
 // destructive gates, each gate over every combination of the facts it reads
 // against a reference model of the pass's condition, reason and trace.
 //
@@ -166,6 +166,19 @@ TEST(ContractGates, TheControlGateIsThePassConditionOverEveryInput) {
     EXPECT_EQ(verdict.conditions, flag("due", r.gc_due) + " " + flag("rebuilt", r.rebuilt) + " " + flag("release_view", r.release_view) + " " +
                                       flag("catalogue_complete", r.complete) + " " + flag("control_live", r.generation.has_value()) + " " +
                                       flag("generation_current", generation >= r.known));
+  });
+}
+
+// A node with nothing to ask sweeps when due, and nothing an inventory says bears on it (the
+// maintainer, 2026-12-21: collection follows placement).
+TEST(ContractGates, TheClaimsGateIsDueAloneOverEveryInput) {
+  over_every_pass([](const Reference& r, const PassFacts& facts, const InventoryHorizon*) {
+    std::string reason;
+    if (!r.gc_due) reason = r.busy ? "foreground busy" : r.waiting ? "complete; waiting for an event" : "quiet window";
+    const auto verdict = claims_gate(facts);
+    EXPECT_EQ(verdict.permitted, r.gc_due);
+    EXPECT_EQ(verdict.reason, reason);
+    EXPECT_EQ(verdict.conditions, flag("due", r.gc_due));
   });
 }
 

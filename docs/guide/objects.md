@@ -161,7 +161,9 @@ commit is still to come. The evidence carries the age used. An object with a ret
 it has its own deadline. With no owner registered, only objects once claimed here and since released are listed.
 
 Each page walks every id the node holds, so ask for large pages (4096 at most). The delete checks claims and
-the inventory again, but not the age: do not pass it an object you are writing again.
+the inventory again, but not the age: do not pass it an object you are writing again. On a node with no owner
+registered and no register space open the delete reads no inventory: a copy goes when it was claimed there and every
+claim is released, and one never claimed there answers `kept_referenced`.
 
 ## Waiting for room on a busy node
 
