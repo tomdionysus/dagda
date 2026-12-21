@@ -1000,6 +1000,22 @@ void both_author_as(dannan::storage::FileSystem& files, ClusterNode& node, std::
     author_as_0_5_0(files, node, node.node_local_key(), space, node.dagda_node().spaces()->find(space)->spec().magics.author, author, reserved);
 }
 
+// The author record as the current form writes it: `author` current, `past` the ids before it. Taken
+// as found at the space's open, as a 0.5.0 record (no past) is not (Replica::leave_node_author).
+void author_record_as(dannan::storage::FileSystem& files, const std::filesystem::path& state, const domain::StorageKey& key, const heads::SpaceId& space,
+                      const heads::Magic& magic, const heads::NodeId& author, uint64_t reserved, const std::vector<heads::NodeId>& past) {
+  dannan::net::Writer plain;
+  plain.fixed(author.bytes);
+  plain.u64(reserved);
+  plain.u64(0);
+  plain.u32(static_cast<uint32_t>(past.size()));
+  for (const auto& id : past) plain.fixed(id.bytes);
+  const auto aad = heads::replica_aad(domain::domain_v1, space)(magic);
+  const auto sealed = heads::seal_file(key, magic, aad, plain.data());
+  dannan::identity::durable_replace_file(heads::space_directory(state, space) / "author.meta",
+                                         std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()), files);
+}
+
 // What the node left behind does with the gone node's tree space: opens it only once the
 // collector has run, or never opened it at all and only stores its objects.
 enum class TreeHere { opened_late, never_opened };
@@ -1245,11 +1261,18 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
   ASSERT_TRUE(cluster.dead_to(renamed, old_id));
 
   // Its author loaded before the record is replaced, as any commit of its own or a read that ranks
-  // two heads does (the order :1257 once failed on).
+  // two heads does: a running node's author is the one in memory, so the record is replaced with it
+  // stopped, as the operator's copy would be (:1257 once failed on writing it under a running node).
   ASSERT_TRUE(commit_refs(renamed, registers, "here", {}));
-  // The record as the old id left it: its numbers reach the head's (with a lower one, the guard
-  // rightly finds the files restored and takes another author).
-  both_author_as(cluster.ports().files(), renamed, {registers}, old_id, last.sequence);
+  const auto renamed_key = renamed.node_local_key();
+  const auto renamed_magic = renamed.dagda_node().spaces()->find(registers)->spec().magics.author;
+  const auto renamed_id = renamed.id();
+  renamed.stop();
+  // The record as the old id left it, in the current form: its numbers reach the head's (with a
+  // lower one, the guard rightly finds the files restored and takes another author).
+  author_record_as(cluster.ports().files(), renamed.state(), renamed_key, registers, renamed_magic, old_id, last.sequence, {renamed_id});
+  renamed.start();
+  ASSERT_EQ(open_registers(renamed, "test/directory"), registers);
   wall.advance(24h * 31);
   ASSERT_TRUE(forgotten_at(renamed, old_id));
   ASSERT_TRUE(forgotten_at(b, old_id)) << "never forgotten, so nothing is tested";
