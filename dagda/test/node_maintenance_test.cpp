@@ -9,7 +9,7 @@
 // night, "Claims and space": the collector and the GC and repair loop move
 // into the node, the owner supplying only its reachability provider; the
 // collector's wait is settable per domain). From the design: with no
-// provider the collector removes nothing and says so; the domain's grace
+// provider the collector goes by the claims here alone and says so; the domain's grace
 // decides when an unreferenced, unclaimed object goes, on the node's own
 // clock; the node's thread runs both passes on their own and stops first.
 
@@ -102,8 +102,8 @@ void refer_to_nothing(test::TestProvider& provider) {
   provider.heads[head] = release;
 }
 
-// With no provider registered the collector does nothing destructive, and
-// Status says so; repair still runs.
+// With no provider registered and no register space open a pass is the sweep on this node's
+// claims alone, and Status says so: an object no claim ever named here is kept. Repair still runs.
 TEST(NodeMaintenance, WithNoProviderTheCollectorRemovesNothingAndSaysSo) {
   test::TestPorts ports;
   dannan::test::SteppedWall wall(ports.wall().unix_ms());
@@ -117,15 +117,94 @@ TEST(NodeMaintenance, WithNoProviderTheCollectorRemovesNothingAndSaysSo) {
   EXPECT_NE(text(a, "dagda.gc.state").find("no reachability provider registered"), std::string::npos);
   for (int pass = 0; pass < 3; ++pass) {
     const auto report = a.run_maintenance_once();
-    EXPECT_FALSE(report.gc);
-    EXPECT_NE(report.gc_skipped.find("no reachability provider registered for domain"), std::string::npos) << report.gc_skipped;
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+    EXPECT_TRUE(report.gc_skipped.empty()) << report.gc_skipped;
+    ASSERT_TRUE(report.gc->data);
+    EXPECT_TRUE(report.gc->data->permitted) << report.gc->data->reason;
+    EXPECT_FALSE(report.gc->rebuilt_inventory);
     wall.advance(1h);
   }
   EXPECT_TRUE(a.data().has(id));
-  EXPECT_EQ(figure(a, "dagda.gc.skipped"), 3u);
-  EXPECT_EQ(figure(a, "dagda.gc.passes"), 0u);
-  EXPECT_NE(text(a, "dagda.gc.state").find("the collector removes nothing"), std::string::npos);
+  EXPECT_EQ(a.ledger().inventory(), nullptr);
+  EXPECT_EQ(figure(a, "dagda.gc.skipped"), 0u);
+  EXPECT_EQ(figure(a, "dagda.gc.passes"), 3u);
+  EXPECT_NE(text(a, "dagda.gc.state").find("the sweep frees by the claims here alone"), std::string::npos);
   EXPECT_GT(a.repair().gates().ran + a.repair().gates().share + a.repair().gates().quiescent + a.repair().gates().credit, 0u);
+}
+
+// An object written through `writer` onto both nodes of a two-copy store and claimed
+// there under `dot`, as a commit claims what it brings in.
+store::ObjectId claimed_on_both(ClusterNode& writer, uint64_t n, contract::RetentionDot dot) {
+  constexpr auto deadline = std::chrono::milliseconds(15000);
+  store::WriteOptions write;
+  write.ack_level = store::Durability::durable;
+  const auto written = writer.api().objects().write(test::numbered(n), write, deadline);
+  EXPECT_TRUE(written.met);
+  EXPECT_EQ(written.acknowledged(), 2u);
+  const auto claimed = writer.api().claims().retain(contract::RetentionClass::data, {written.id}, dot, {}, deadline);
+  EXPECT_TRUE(claimed.finished) << claimed.why;
+  EXPECT_TRUE(claimed.unheld.empty());
+  return written.id;
+}
+
+// Two holders with no owner registered and no register space open. Every claim on one
+// object has been released on both, its copies still there, as a delete by an earlier
+// version or a holder's own answer to a commit leaves them; another object is still
+// claimed. `between` runs after the first pass, inside the grace.
+void holders_with_no_word_free_what_no_claim_keeps(const std::function<void(Cluster&, ClusterNode&, ClusterNode&)>& between) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 2h;
+  options.store.replication = 2;
+  options.store.write_copies = 2;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto gone = claimed_on_both(a, 1, {a.id(), 1});
+  const auto kept = claimed_on_both(a, 2, {a.id(), 2});
+  for (auto* node : {&a, &b}) {
+    EXPECT_EQ(node->claims().release_observed(contract::RetentionClass::data, {gone}, {{a.id(), 1}}), 1u) << node->name();
+    ASSERT_TRUE(node->data().has(gone)) << node->name();
+  }
+
+  for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+  wall.advance(1h);
+  between(cluster, a, b);
+  for (auto* node : {&a, &b}) {
+    (void)node->run_maintenance_once();
+    EXPECT_TRUE(node->data().has(gone)) << node->name() << " freed a copy inside the grace";
+  }
+  for (int pass = 0; pass < 3; ++pass) {
+    wall.advance(2h);
+    for (auto* node : {&a, &b}) (void)node->run_maintenance_once();
+  }
+  for (auto* node : {&a, &b}) {
+    EXPECT_FALSE(node->data().has(gone)) << node->name() << " still holds a copy no claim keeps";
+    EXPECT_TRUE(node->data().has(kept)) << node->name() << " dropped a copy still claimed";
+    EXPECT_TRUE(node->claims().retained(contract::RetentionClass::data, kept)) << node->name();
+  }
+}
+
+// Collection follows placement (the maintainer, 2026-12-21): what nothing refers to leaves
+// every holder, whatever the holder has registered or open. A holder with no owner and no
+// register space open frees by its own claims once the grace has passed: what was claimed
+// here and wholly released goes, what is still claimed stays.
+TEST(NodeMaintenance, AHolderWithNoOwnerAndNoSpaceOpenFreesWhatNoClaimKeeps) {
+  holders_with_no_word_free_what_no_claim_keeps([](Cluster&, ClusterNode&, ClusterNode&) {});
+}
+
+// The same of a holder restarted before any hosted system has reopened a space: its claims
+// and what it has seen unreferenced are on disk, and they are all it needs.
+TEST(NodeMaintenance, AHolderRestartedBeforeAnySpaceIsReopenedFreesWhatNoClaimKeeps) {
+  holders_with_no_word_free_what_no_claim_keeps([](Cluster& cluster, ClusterNode& a, ClusterNode& b) {
+    a.restart();
+    b.restart();
+    ASSERT_TRUE(cluster.converged());
+  });
 }
 
 // The domain's grace decides: on one stepped clock, a node whose domain
@@ -1620,7 +1699,8 @@ TEST(NodeMaintenance, TheNodesThreadRunsThePassesOnItsOwn) {
   // progress is waited for.
   a.dagda_node().unregister_reachability(domain::domain_v1);
   const auto asked = owner.inventories + owner.releases;
-  EXPECT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.skipped") >= 2; }));
+  const auto passes = figure(a, "dagda.gc.passes");
+  EXPECT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.passes") >= passes + 2; }));
   EXPECT_EQ(owner.inventories + owner.releases, asked);
   a.stop();
 }
@@ -1640,7 +1720,7 @@ TEST(NodeMaintenance, AProviderRegisteredLaterIsReadWhileTheCollectorRests) {
   auto& a = cluster.add("a", options);
   a.start();
   // The loop has passed with no provider.
-  ASSERT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.skipped") >= 1; }));
+  ASSERT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.passes") >= 1; }));
   a.dagda_node().register_reachability(domain::domain_v1, owner);
   EXPECT_TRUE(test::wait_until([&] { return a.ledger().inventory() != nullptr; }, 10s));
   a.dagda_node().unregister_reachability(domain::domain_v1);

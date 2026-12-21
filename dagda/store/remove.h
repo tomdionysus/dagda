@@ -26,21 +26,25 @@
 // claims and drop its copy at once. Safe across a partition because a replica releases only the
 // claims the caller's observed clock dominates (the claims' observed-remove rule,
 // ClaimStore::release_observed) and keeps its copy while any other claim on it remains or the
-// inventory it last published refers to it. That inventory is published at the start of each
+// inventory it last published refers to it. A replica with neither an owner registered nor a
+// register space open has no state to ask: its claims alone decide, and what no claim ever named
+// here it keeps. That inventory is published at the start of each
 // collector pass (Node::publish_inventory), never at a commit, so an object a commit has just
 // stopped naming is kept until the next pass. What is kept is named, node by node.
 namespace dagda::store {
 
 /// What one node did with one object in an instant delete.
 enum class RemoveState : uint8_t {
-  /// Its copy was deleted now: no claim on it remained and its inventory did not refer to it.
+  /// Its copy was deleted now: no claim on it remained, and its inventory did not refer to it or, with
+  /// no owner registered and no register space open there, it had been claimed there.
   removed = 0,
   /// It held no copy; the claims the clock dominates were released and none remains.
   absent = 1,
   /// A claim the caller's clock does not dominate remains (RemovedObject::claims names each): the
   /// copy stays until the collector releases it against the owner's head.
   kept_by_claim = 2,
-  /// The inventory the node last published refers to it, is incomplete, or none has been published:
+  /// The inventory the node last published refers to it, is incomplete, or none has been published;
+  /// or, with no owner registered and no register space open there, no claim ever named it there:
   /// the copy stays and the collector decides. A commit does not republish it; the next collector
   /// pass does.
   kept_referenced = 3,
@@ -110,15 +114,19 @@ class InventoryCurrency {
   /// Whether an owner answers for the state. With none, nothing says that an object never claimed
   /// here is not an owner's yet to come.
   virtual bool owned() const { return true; }
+  /// Whether there is no state at all to describe, neither an owner's nor an open register
+  /// space's: any inventory published is a gone one's and is not read, and the claims alone decide.
+  virtual bool by_claims() const { return false; }
 };
 
 /// What a replica works on: this node's DATA pool, its claims, the ledger whose published inventory
-/// says what the owner's state refers to (none, or none published: every copy is kept), and the
+/// says what the owner's state refers to (none, or none published: every copy is kept, unless
+/// `currency` answers by_claims()), and the
 /// cache, whose copy goes with the pool's.
 struct DAGDA_EXPORT RemoveReplica {
   StoragePool& data;                               ///< This node's DATA pool.
   contract::ClaimStore& claims;                    ///< Its claims.
-  const contract::ObjectLedger* ledger = nullptr;  ///< Its published inventory; none keeps every copy.
+  const contract::ObjectLedger* ledger = nullptr;  ///< Its published inventory; none keeps every copy, as above.
   PersistentBlockCache* cache = nullptr;           ///< The cache whose copy goes with the pool's; none for no cache.
   /// Whether the published inventory is current; none takes it as current.
   const InventoryCurrency* currency = nullptr;
@@ -131,7 +139,8 @@ inline constexpr dannan::sched::Waits remove_here_waits = dannan::sched::Waits::
 /// copy of each object no claim remains on and a complete published inventory does not refer to;
 /// one entry per distinct id, in id order. An inventory `currency` says is behind the owner's state
 /// keeps every copy, asked once before deciding and again, with the deletions marked, before any
-/// goes; `why`, when given, says so. Idempotent. Waits as remove_here_waits says; the caller holds
+/// goes; `why`, when given, says so. While it answers by_claims(), asked at the same two points, no
+/// inventory is read: a copy goes when it was claimed here and every claim is released. Idempotent. Waits as remove_here_waits says; the caller holds
 /// the device's admission. Thread-safe.
 DAGDA_EXPORT std::vector<RemovedObject> remove_here(const RemoveReplica& replica, std::vector<ObjectId> ids, const contract::RetentionClock& observed,
                                                     std::string* why = nullptr);

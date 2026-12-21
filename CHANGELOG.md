@@ -65,6 +65,13 @@ Fixed:
   nodes it knew. A node restarted with no peer up knew only itself, so its first pass found every debt paid and
   forgot it, DATA and CONTROL, and the peers were never given the copies when they returned. Members of Dannan's agreed
   roster not yet heard of now keep a debt open. One that will never return is retired or stood down, which ends it.
+- **A node with no owner registered and no register space open frees what its claims have released.** It freed nothing,
+  ever: its collector skipped every pass and an instant delete kept every copy, so deleted objects stayed for good on a
+  node that only stores, and on any node whose hosts had not reopened their spaces. Its claims now decide alone. An
+  object claimed there and wholly released goes at an instant delete, or by the sweep once the grace has run; one still
+  claimed, or never claimed there, stays. `gc.passes` counts these passes (`gc.skipped` did) and `gc.state` says the
+  sweep goes by the claims alone. What remains: a node away while an object is named again holds only the released
+  claim, so it frees its copy, and repair restores it from the nodes that hold the new claim.
 - **A deferred `replicated` write that ends short of a majority is no longer met.** When no further copy could be had
   promptly, the write lowered what it sought to the copies that landed, so `WriteEvidence::met` held with one copy of a
   set of three, through `Context::Objects::write` as well as the store's own. `met` now always means what the level
