@@ -64,7 +64,9 @@ Fixed:
 - **What is owed to a member away past Dannan's horizon stays owed.** The pass that pays owed copies worked out who
   was owed from the nodes it knew, and Dannan forgets a node away for `forget_after` (30 days). A debt to such a
   member was found paid and forgotten, DATA and CONTROL, and the member was never given the copies when it returned.
-  Every member of Dannan's agreed roster now keeps a debt open, known or not, one stood down or drained included.
+  Every member of Dannan's agreed roster now keeps a debt open, known or not, one stood down or drained included,
+  and what is written, offered or claimed while a member is forgotten is owed to it too. `Control::offer` and
+  `Control::copies` name such a member in `absent`, and `copies` counts it in `wanted`.
 - **A retired member is owed nothing and is in no replication set.** `Nodes::retire` takes a node out of the agreed
   roster, but it stayed among the nodes known until the horizon: what was owed to it was never settled, and every
   write, copy count and delete went on naming it as a member without a copy. Its place in the set now goes to the
