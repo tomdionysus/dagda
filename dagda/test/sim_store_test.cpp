@@ -1738,6 +1738,14 @@ TEST(SimStore, ControlDebtsToRetiredMembersEnd) {
   ASSERT_TRUE(nodes.node(2).context().nodes().retire(nodes.id(1)));
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().control_owed_count() == 0; })) << "debts to retired members stayed";
   EXPECT_TRUE(stores.api(2).control().has(id));
+
+  // Nor does a later offer, claim or count name them or owe them anything.
+  EXPECT_TRUE(stores.api(2).control().offer({id}).absent.empty());
+  const auto count = stores.node(2).store().control_copies(id, deadline);
+  EXPECT_EQ(count.wanted, 1u);
+  EXPECT_TRUE(count.absent.empty());
+  (void)owe_control_alone(world, nodes, stores, 2, "a node of a tree written when the others are retired");
+  EXPECT_EQ(stores.node(2).store().control_owed_count(), 0u) << "a retired member was owed what was written since";
 }
 
 // A member away for longer than Dannan's horizon (NodeConfig::forget_after, 30 days) is no longer
@@ -1785,6 +1793,47 @@ TEST(SimStore, WhatIsOwedToMembersForgottenAtTheHorizonIsPaidWhenTheyReturn) {
   })) << "what was owed never reached the returning members";
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0 && stores.node(2).store().control_owed_count() == 0; }))
       << "the debts were never paid";
+}
+
+// What is written once the members away are past the horizon is owed to them as well: the writer
+// knows nobody else, and still knows it has members it has not reached.
+TEST(SimStore, WhatIsWrittenPastTheHorizonIsOwedToTheForgottenMembers) {
+  World world(52);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.forget_after = std::chrono::seconds(5); };
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  nodes.stop(0);
+  nodes.stop(1);
+  const auto& roster = nodes.node(2).context().nodes();
+  ASSERT_TRUE(test::run_paced(world, [&] { return roster.roster().size() == 1; })) << "the peers were never forgotten";
+  ASSERT_EQ(roster.members().size(), 3u) << "absence took a member out of the agreed roster";
+
+  const auto written = write_persisted(world, stores, 2, bytes("written with every other member past the horizon"));
+  EXPECT_EQ(stores.node(2).store().owed_count(), 1u) << "the DATA write owes nobody";
+  const auto control = owe_control_alone(world, nodes, stores, 2, "a node of a tree written with every other member past the horizon");
+  EXPECT_EQ(stores.node(2).store().control_owed_count(), 2u) << "the offer and the claim owe nobody";
+  std::vector<dannan::identity::NodeId> away{nodes.id(0), nodes.id(1)};
+  std::sort(away.begin(), away.end());
+  EXPECT_EQ(stores.api(2).control().offer({control}).absent, away);
+  const auto count = stores.node(2).store().control_copies(control, deadline);
+  EXPECT_EQ(count.wanted, 3u);
+  EXPECT_EQ(count.absent, away);
+
+  nodes.start(0);
+  nodes.start(1);
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0 && stores.node(2).store().control_owed_count() == 0; }))
+      << "the debts were never paid";
+  for (size_t i = 0; i < 2; ++i) {
+    EXPECT_TRUE(stores.api(i).objects().has(written.id)) << i;
+    EXPECT_TRUE(stores.api(i).control().has(control)) << i;
+  }
 }
 
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,
