@@ -694,6 +694,86 @@ TEST(NodeMaintenance, ADeleteAfterACommitTheInventoryHasNotSeenKeepsWhatTheCommi
   a.stop();
 }
 
+// Two nodes with a register space open and a third, `holder`, that only stores: it has no owner
+// and never opens the space. A commit names two objects, held and claimed on all three; a later
+// commit stops naming one of them. No instant delete is asked for.
+struct AHolderWithoutTheSpace {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall{ports.wall().unix_ms()};
+  Cluster cluster;
+  ClusterNode* a = nullptr;
+  ClusterNode* c = nullptr;
+  ClusterNode* holder = nullptr;
+  store::ObjectId ended{};
+  store::ObjectId named{};
+
+  void arrange() {
+    ClusterNodeOptions options;
+    options.wall = &wall;
+    options.garbage_grace = 2h;
+    options.store.replication = 3;
+    options.store.write_copies = 3;
+    a = &cluster.add("a", options);
+    c = &cluster.add("c", options);
+    holder = &cluster.add("holder", options);
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    const auto space = open_registers(*a, "test/ended-by-a-commit");
+    ASSERT_EQ(open_registers(*c, "test/ended-by-a-commit"), space);
+
+    store::WriteOptions write;
+    write.ack_level = store::Durability::durable;
+    for (auto* id : {&ended, &named}) {
+      const auto written = a->api().objects().write(test::numbered(id == &ended ? 200 : 201), write, register_deadline);
+      ASSERT_EQ(written.acknowledged(), 3u);
+      *id = written.id;
+    }
+    ASSERT_TRUE(commit_refs(*a, space, "ends", {ended}));
+    ASSERT_TRUE(commit_refs(*a, space, "stays", {named}));
+    for (const auto& id : {ended, named})
+      ASSERT_TRUE(test::wait_until([&] { return holder->claims().retained(contract::RetentionClass::data, id); }))
+          << "the commit's claim never reached the holder";
+    ASSERT_TRUE(commit_refs(*a, space, "ends", {}));
+  }
+
+  // Passes on each running node of `nodes`, the grace run out several times over.
+  void pass(const std::vector<ClusterNode*>& nodes) {
+    for (int i = 0; i < 6; ++i) {
+      for (auto* node : nodes) (void)node->run_maintenance_once();
+      wall.advance(2h + 1min);
+    }
+  }
+};
+
+// Collection follows placement (the maintainer, 2026-12-21): a reference a commit ends is ended
+// on every holder, and not only where the space is open. The holder asks a node that has the
+// space, and frees what the space no longer names once the grace has passed.
+TEST(NodeMaintenance, AReferenceACommitEndsLeavesAHolderWithoutTheSpace) {
+  AHolderWithoutTheSpace at;
+  ASSERT_NO_FATAL_FAILURE(at.arrange());
+  at.pass({at.a, at.c, at.holder});
+  EXPECT_FALSE(at.a->data().has(at.ended)) << "the reference did not end where the space is open";
+  EXPECT_FALSE(at.holder->data().has(at.ended)) << "the holder still keeps what no space names";
+  for (auto* node : {at.a, at.c, at.holder}) {
+    EXPECT_TRUE(node->data().has(at.named)) << node->name();
+    EXPECT_TRUE(node->claims().retained(contract::RetentionClass::data, at.named)) << node->name();
+  }
+}
+
+// The same holder with no node of the space to ask: silence is no answer, however long it lasts,
+// and both copies stay with their claims.
+TEST(NodeMaintenance, AHolderWithNoNodeOfTheSpaceToAskKeepsWhatIsClaimed) {
+  AHolderWithoutTheSpace at;
+  ASSERT_NO_FATAL_FAILURE(at.arrange());
+  at.a->stop();
+  at.c->stop();
+  at.pass({at.holder});
+  for (const auto& id : {at.ended, at.named}) {
+    EXPECT_TRUE(at.holder->data().has(id));
+    EXPECT_TRUE(at.holder->claims().retained(contract::RetentionClass::data, id));
+  }
+}
+
 // A tree space beside the register spaces, as a host keeps its own state.
 heads::SpaceId open_tree(ClusterNode& node, const std::string& name) {
   const auto opened = node.api().heads().open(test::founded_spec(name), register_deadline);
