@@ -14,12 +14,14 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
     an unclaimed copy is never freed without an owner; CONTROL is never swept without an owner.
   - **Rejected, never again:** the per-domain catalogue of register spaces; any domain-wide view on a node; a timeout sweep; space nodes pushing releases with a
     debt per absent holder.
-  - **Next, in order:** stage 0, the failing tests (the file lists nine), on `feature/holder-sweep` off `develop` (worktree `build/wt-holder`, nothing written
-    yet; tests 1 and 2 first, they are stage 1's reds); then stage 1 (the holder sweep with no gate, no format
+  - **Next, in order:** stage 0, the failing tests (the file lists nine), on `feature/holder-sweep` off `develop` (worktree `build/wt-holder`; tests 1 and 2, stage 1's
+    reds, are written and not yet compiled or run: build and see them red on the cluster first); then stage 1 (the holder sweep with no gate, no format
     change); stage 2 (the space in the claim and the holder's audit, in layout v20); stage 3 (reference sets travel with copies, the unclaimed rule: every node
     present answers none); stage 4 (CONTROL, and a space's end).
   - **0.9.0 waits for stages 1 and 2 at least** (the space in the claim rides layout v20, one migration).
   - **The coordinator was told** the rejection, the gaps and the chosen design (2026-12-21). Hosted systems do not design round this.
+    Mimir, Anghammarad and Ilmarinen each answered directly: none ends a space today, and every claim site they have can name its space (detail in the
+    file). Owed to them and the coordinator before it lands: the exact contract change of stage 2.
   - **Waits on it:** push-back fix (2), tombstones to absent members (answered by stage 3); node 4 and the drop assertion in the five-node split test.
 
 ### In flight when this was written (2026-12-21 09:50Z)
