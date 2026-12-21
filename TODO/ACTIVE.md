@@ -15,7 +15,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
   - **Rejected, never again:** the per-domain catalogue of register spaces; any domain-wide view on a node; a timeout sweep; space nodes pushing releases with a
     debt per absent holder.
   - **Next, in order:** stage 0, the failing tests (the file lists nine), on `feature/holder-sweep` off `develop` (worktree `build/wt-holder`; tests 1 and 2, stage 1's
-    reds, are committed and queued to run red on jupiter; stage 1's design from the code, and the split those tests need, are in the file); then stage 1 (the holder sweep with no gate, no format
+    reds, are committed and queued to run red on jupiter; stage 1's design from the code is in the file); then stage 1 (the holder sweep with no gate, no format
     change); stage 2 (the space in the claim and the holder's audit, in layout v20); stage 3 (reference sets travel with copies, the unclaimed rule: every node
     present answers none); stage 4 (CONTROL, and a space's end).
   - **0.9.0 waits for stages 1 and 2 at least** (the space in the claim rides layout v20, one migration).

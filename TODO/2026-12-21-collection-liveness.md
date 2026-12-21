@@ -275,7 +275,7 @@ Each written for what the design requires, run red, before any code of its stage
 `feature/holder-sweep` off `develop` (f57e99351), worktree `build/wt-holder`. Tests 1 and 2 are written (`dagda/test/node_maintenance_test.cpp`:
 `NodeMaintenance.ADeletedObjectLeavesAHolderWithNoOwnerAndNoSpaceOpen` and
 `...ADeletedObjectLeavesAHolderRestartedBeforeAnySpaceIsReopened`, two nodes, two copies, one object
-deleted and one still claimed); committed as af296ec68, queued to run red on jupiter, to be split as said below. They must be seen red before any stage 1 code.
+deleted and one still claimed); committed as af296ec68, since split, as said below. They must be seen red before any stage 1 code.
 
 1. An ordinary delete, a holder with no owner and no space open: its copy goes (configurations c, e).
 2. The same holder restarted, before any host reopens a space (d).
@@ -319,10 +319,10 @@ Nothing of stage 1 is written yet: only its red tests. Read, not run.
 - **Tests to change with the code, never deleted:** `NodeMaintenance.WithNoProviderTheCollectorRemovesNothingAndSaysSo` (:107; an unclaimed
   orphan is still kept, the words and counters change), `StoreRemove.ANodeWithNoInventoryPublishedKeepsItsCopy` (:442).
 
-**Correction owed to tests 1 and 2 as committed (af296ec68):** they delete through `objects().remove`, which stage 1 makes prompt, so
-once green they would no longer exercise the sweep. Split: the instant delete on a holder with no word (state `removed` at once), and the sweep
-(claims released on each node directly, the copy kept inside the grace and gone after it, a claimed copy and a never-claimed copy both
-kept), the latter also across a restart.
+**Tests, split (b8f003ad8, replacing af296ec68's two), not yet seen red:** the sweep, claims released on each node directly, the copy kept
+inside the grace and gone after it, a claimed copy kept: `NodeMaintenance.AHolderWithNoOwnerAndNoSpaceOpenFreesWhatNoClaimKeeps` and
+`NodeMaintenance.AHolderRestartedBeforeAnySpaceIsReopenedFreesWhatNoClaimKeeps`. The instant delete, with a shared and a never-claimed copy kept:
+`StoreRemove.AHolderWithNoOwnerAndNoSpaceOpenDecidesByItsClaims`. Still to write with the code: an owner registered with no current inventory keeps.
 
 **The red run is queued on jupiter** (`/root/dagda-w015/holder-chain.sh`, tree `trees/holder`, out `gate-holder.out`, marker
 `holder-chain.done`), behind ren-chain and alone-chain, one core, claim "Dagda" until 13:00Z: release it when holder-chain ends. The
