@@ -1586,9 +1586,8 @@ TEST(SimStore, AControlDebtIsForgottenOnceEveryNodeKnownHasSaidItDoesNotHoldTheO
       << "every node said it does not hold the object, and the debt stayed";
 }
 
-// A writer restarted alone knows no peer, and the set it can work out is itself. The members it was
-// agreed with still count: it cannot say what they hold, so nothing it owes is paid while they are
-// unheard of, and it pays them when they come back.
+// A writer restarted alone still knows its peers, from the roster it kept on disk: nothing it owes
+// is paid while they are away, and it pays them when they come back.
 TEST(SimStore, AWriterRestartedAloneKeepsItsDataDebtUntilItsPeersReturn) {
   World world(47);
   NetworkFaults faults;
@@ -1612,7 +1611,7 @@ TEST(SimStore, AWriterRestartedAloneKeepsItsDataDebtUntilItsPeersReturn) {
   // Many passes, with neither peer heard of since the start.
   EXPECT_FALSE(test::run_paced(
       world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(15)))
-      << "the debt was forgotten by a writer that knew only itself";
+      << "the debt was forgotten by a writer restarted alone";
 
   nodes.start(0);
   ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(written.id); })) << "the first peer back was never paid";
@@ -1659,7 +1658,7 @@ TEST(SimStore, AWriterRestartedAloneKeepsItsControlDebtsUntilItsPeersReturn) {
   ASSERT_TRUE(stores.api(2).control().has(id));
   EXPECT_FALSE(test::run_paced(
       world, [&] { return stores.node(2).store().control_owed_count() < owed; }, std::chrono::seconds(15)))
-      << "a debt was forgotten by a writer that knew only itself";
+      << "a debt was forgotten by a writer restarted alone";
 
   nodes.start(0);
   nodes.start(1);
@@ -1693,10 +1692,99 @@ TEST(SimStore, AWriterRestartedAloneOwesNothingOnceItsPeersAreRetired) {
   nodes.stop(2);
   nodes.start(2);
   ASSERT_TRUE(stores.up(2));
-  (void)nodes.node(2).context().nodes().retire(nodes.id(0));
-  (void)nodes.node(2).context().nodes().retire(nodes.id(1));
+  ASSERT_TRUE(nodes.node(2).context().nodes().retire(nodes.id(0)));
+  ASSERT_TRUE(nodes.node(2).context().nodes().retire(nodes.id(1)));
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "a debt to retired members stayed";
   EXPECT_TRUE(stores.api(2).objects().has(written.id));
+  // No later write counts them either: the set is the writer alone, by both ways of asking.
+  EXPECT_EQ(stores.node(2).store().replication_set(written.id).size(), 1u);
+  EXPECT_EQ(stores.node(2).store().write_placement(written.id).set.size(), 1u);
+}
+
+// A CONTROL object put, offered and claimed on every node by node `i` while it is alone: it then
+// owes the offer and the claim.
+store::ObjectId owe_control_alone(World& world, SimNodes& nodes, test::SimStore& stores, size_t i, std::string_view text) {
+  const auto data = bytes(std::string(text));
+  const auto id = store::object_id(data);
+  EXPECT_TRUE(stores.api(i).control().put(id, data));
+  (void)stores.api(i).control().offer({id});
+  const contract::RetentionDot dot{nodes.id(i), 1};
+  const auto claimed = call<ClaimEvidence>(world, [&](auto executor, auto done) {
+    stores.api(i).claims().retain(contract::RetentionClass::control, {id}, dot, WriteScope{}, deadline, executor, done, Context::Claims::Scope::every_node);
+  });
+  EXPECT_TRUE(claimed) << "the claim never answered";
+  return id;
+}
+
+// The same for what is owed of a CONTROL object, its offer and its claim on every node.
+TEST(SimStore, ControlDebtsToRetiredMembersEnd) {
+  World world(50);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto id = owe_control_alone(world, nodes, stores, 2, "a node of a tree owed to two nodes that never come back");
+  ASSERT_EQ(stores.node(2).store().control_owed_count(), 2u) << "the offer and the claim record what they owe";
+
+  ASSERT_TRUE(nodes.node(2).context().nodes().retire(nodes.id(0)));
+  ASSERT_TRUE(nodes.node(2).context().nodes().retire(nodes.id(1)));
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().control_owed_count() == 0; })) << "debts to retired members stayed";
+  EXPECT_TRUE(stores.api(2).control().has(id));
+}
+
+// A member away for longer than Dannan's horizon (NodeConfig::forget_after, 30 days) is no longer
+// known, and is still a member: only an operator's retirement takes it out. The writer cannot say
+// what it holds, so what is owed stays owed, and is paid when the member comes back. The horizon
+// here is 5 s.
+TEST(SimStore, WhatIsOwedToMembersForgottenAtTheHorizonIsPaidWhenTheyReturn) {
+  World world(51);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.forget_after = std::chrono::seconds(5); };
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  nodes.stop(0);
+  nodes.stop(1);
+  // Written while they are known and away, so that the debts are recorded.
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto written = write_persisted(world, stores, 2, bytes("owed to two members past the horizon"));
+  ASSERT_TRUE(written.met);
+  const auto control = owe_control_alone(world, nodes, stores, 2, "a node of a tree owed to two members past the horizon");
+  const auto& roster = nodes.node(2).context().nodes();
+  ASSERT_EQ(roster.roster().size(), 3u) << "the peers were forgotten before the debts were made";
+  ASSERT_EQ(stores.node(2).store().owed_count(), 1u);
+  ASSERT_EQ(stores.node(2).store().control_owed_count(), 2u);
+  ASSERT_TRUE(test::run_paced(world, [&] { return roster.roster().size() == 1; })) << "the peers were never forgotten";
+  ASSERT_EQ(roster.members().size(), 3u) << "absence took a member out of the agreed roster";
+
+  // Many passes, with neither peer known.
+  EXPECT_FALSE(test::run_paced(
+      world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(10)))
+      << "the DATA debt was forgotten with its members";
+  EXPECT_EQ(stores.node(2).store().control_owed_count(), 2u) << "a CONTROL debt was forgotten with its members";
+
+  nodes.start(0);
+  nodes.start(1);
+  EXPECT_TRUE(test::run_paced(world, [&] {
+    for (size_t i = 0; i < 2; ++i)
+      if (!stores.api(i).objects().has(written.id) || !stores.api(i).control().has(control)) return false;
+    return true;
+  })) << "what was owed never reached the returning members";
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0 && stores.node(2).store().control_owed_count() == 0; }))
+      << "the debts were never paid";
 }
 
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,
