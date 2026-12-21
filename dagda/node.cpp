@@ -819,9 +819,9 @@ bool Node::Currency::owned() const { return _node.registered_provider() != nullp
 std::optional<std::string> Node::repair_held() {
   if (!_spaces) return std::nullopt;
   // Only a split re-arms: a node leaving or not yet voting acts for nobody, and a peer that stopped
-  // cleanly departed. On the minority side only a node with an inventory holds, as only it names
-  // what the other side may delete; others keep their copies among the peers they reach (law 3).
-  // Every space is compared again once the split ends.
+  // cleanly departed. On the minority side no node repairs: one with an inventory names what the
+  // other side may have deleted, and one without moves nothing anyway (repair_step), so the hold
+  // only says why. Every space is compared again once the split ends.
   const bool minority = _context.nodes().partition().reading == dannan::membership::Reading::minority;
   std::vector<std::pair<std::string, heads::CaughtUpTracker*>> fresh;
   std::vector<std::pair<heads::CaughtUpTracker*, uint64_t>> done;
@@ -832,7 +832,7 @@ std::optional<std::string> Node::repair_held() {
     if (minority) {
       _repair_hold_cut_off = true;
       // A pass begun here could outlast the heal and push to the other side what it deleted.
-      if (_ledger && _ledger->inventory()) return "this node is on the minority side of a split";
+      return "this node is on the minority side of a split";
     }
     if (!minority && _repair_hold_cut_off) {
       _repair_hold_cut_off = false;

@@ -1414,6 +1414,7 @@ TEST(SimStore, ANodeCutIntoTheMinorityHoldsItsRepairAndPushesBackNothingDeleted)
   SimNodes nodes(world, 3, faults, 0, 0, false);
   nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(3); };
   test::SimStoreOptions options;
+  options.keeps_backend = true;
   options.maintenance = true;
   test::SimStore stores(nodes, options);
   nodes.start_all();
@@ -1467,6 +1468,91 @@ TEST(SimStore, ANodeCutIntoTheMinorityHoldsItsRepairAndPushesBackNothingDeleted)
   test::run_paced(world, [] { return false; }, std::chrono::seconds(30));
   EXPECT_FALSE(stores.node(0).data().has(id)) << "the healed node copied a deleted object back";
   EXPECT_FALSE(stores.node(1).data().has(id)) << "the healed node copied a deleted object back";
+}
+
+// Two nodes cut off together, one holding an object the majority deletes meanwhile and one with no
+// inventory (it opens no register space), beside it (the coordinator, 2026-12-21). Neither repairs
+// while cut off: the one without an inventory moves nothing in any case. After the heal the object
+// reaches no node of the majority, and the node that held it drops it once it has caught up and the
+// grace has passed.
+TEST(SimStore, NodesCutOffTogetherCopyNothingDeletedToTheMajority) {
+  World world(43);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 5, faults, 0, 0, false);
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(3); };
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.maintenance = true;
+  options.configure = [](size_t, NodeOptions& node) {
+    node.store.replication = 5;
+    node.garbage_grace = std::chrono::seconds(2);
+    node.maintenance.collector.retry_window = std::chrono::seconds(2);
+  };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 4; ++i) space = open_registers(world, stores, i, "test/minority-pair");
+  const auto data = bytes("an object the majority deletes while two nodes are cut off");
+  WriteOptions replicated;
+  replicated.ack_level = Durability::replicated;
+  const auto written =
+      call<store::WriteEvidence>(world, [&](auto executor, auto done) { stores.api(0).objects().write(data, replicated, deadline, executor, done); });
+  ASSERT_TRUE(written && written->met) << "the replicated write did not land";
+  const auto id = written->id;
+  const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("x", bytes("v"), {id})}, deadline, executor, done);
+  });
+  ASSERT_TRUE(named && named->mutation.finished) << (named ? named->mutation.why : "never answered");
+  ASSERT_TRUE(reads(world, stores, 3, space, "x", bytes("v")));
+  ASSERT_TRUE(test::run_paced(
+      world,
+      [&] {
+        for (size_t i = 0; i < 4; ++i)
+          if (!stores.node(i).data().has(id)) return false;
+        return true;
+      },
+      std::chrono::seconds(120)))
+      << "the object never reached the nodes with register spaces";
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(3).repair().gates().ran > 0; }, std::chrono::seconds(60))) << "repair never ran before the split";
+  ASSERT_FALSE(stores.node(4).ledger().inventory()) << "the node with no register space has an inventory: the case's premise";
+
+  for (const size_t cut : {size_t{3}, size_t{4}})
+    for (const size_t peer : {size_t{0}, size_t{1}, size_t{2}}) {
+      nodes.network().block(cut, peer);
+      nodes.network().block(peer, cut);
+    }
+  for (const size_t cut : {size_t{3}, size_t{4}})
+    ASSERT_TRUE(test::run_paced(
+        world, [&] { return nodes.node(cut).context().nodes().partition().reading == dannan::membership::Reading::minority; }, std::chrono::seconds(60)))
+        << "node " << cut << " never read itself as the minority";
+  const auto held_from = stores.node(3).repair().gates().held;
+  ASSERT_TRUE(test::run_paced(
+      world, [&] { return stores.node(3).repair().gates().held > held_from; }, std::chrono::seconds(60)))
+      << "the node with an inventory did not hold its repair on the minority side";
+  const auto ran_cut = stores.node(3).repair().gates().ran;
+
+  const auto gone = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::remove("x")}, deadline, executor, done); });
+  ASSERT_TRUE(gone && gone->mutation.finished) << (gone ? gone->mutation.why : "never answered");
+  for (const size_t peer : {size_t{0}, size_t{1}, size_t{2}}) ASSERT_TRUE(stores.node(peer).data().remove(id));
+  test::run_paced(world, [] { return false; }, std::chrono::seconds(5));
+  EXPECT_EQ(stores.node(3).repair().gates().ran, ran_cut) << "repair ran on the minority side";
+  ASSERT_TRUE(stores.node(3).data().has(id));
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(
+      world, [&] { return stores.node(3).repair().gates().ran > ran_cut; }, std::chrono::seconds(120)))
+      << "repair never ran again after the heal";
+  const auto after = read(world, stores, 3, space, "x");
+  EXPECT_TRUE(!after || after->value.empty()) << "repair ran before the healed node had caught up with the delete";
+  test::run_paced(world, [] { return false; }, std::chrono::seconds(30));
+  for (const size_t peer : {size_t{0}, size_t{1}, size_t{2}})
+    EXPECT_FALSE(stores.node(peer).data().has(id)) << "a node cut off copied a deleted object back to node " << peer;
+  EXPECT_TRUE(test::run_paced(
+      world, [&] { return !stores.node(3).data().has(id); }, std::chrono::seconds(120)))
+      << "the node that held the deleted object kept it past the grace once caught up";
 }
 
 // Owed copies (Ilmarinen's live cluster, the maintainer's decision, 2026-12-03): an object
