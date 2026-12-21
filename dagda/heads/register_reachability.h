@@ -64,7 +64,7 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   RegisterReachability(RegisterSpaces& registers, Spaces* spaces, std::function<std::vector<NodeId>()> nodes);
 
   /// How many register spaces are open here: zero makes generation() zero, and the node's
-  /// collector rests while no owner is registered either. Thread-safe; waits on nothing.
+  /// collector goes by its claims alone while no owner is registered either. Thread-safe; waits on nothing.
   size_t open_spaces() const;
 
   /// A digest of each open space's id, current generation and revision, and usable heads: it
@@ -135,5 +135,9 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
 /// does. Unlike the provider it is thread-safe, for a delete that must not wait on a pass; it
 /// waits on the spaces' locks alone.
 std::optional<std::string> registers_behind(const RegisterSpaces& registers, const Spaces* spaces, uint64_t generation);
+
+/// How many of the register spaces `registers` names are open in `spaces` (none with null
+/// `spaces`), as RegisterReachability::open_spaces() counts them. Thread-safe, as registers_behind().
+size_t open_register_spaces(const RegisterSpaces& registers, const Spaces* spaces);
 
 }  // namespace dagda::heads
