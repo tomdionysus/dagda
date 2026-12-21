@@ -294,6 +294,8 @@ does holds it back. The bound, with the default options:
   (`ExchangeOptions::survey_call`, 2.5 s) and, if it stops answering after that, one offer
   (`ExchangeOptions::write_stall`, 2.5 s). It is then passed over until the next round, and the peers
   that do answer converge without it.
+- A member that has not opened the space is no holder of it. It answers so when it is offered the head, and the
+  run is complete without it. Once it opens the space there is demand again, and it is offered the head.
 - A run that fails (a peer not answering, a merge that cannot yet be made) is retried once the
   events after it settle (`ExchangeOptions::convergence_settle`, 1 s after the last), and at
   most `ExchangeOptions::convergence_max_delay` (10 s) after the first of them. A run that fails
