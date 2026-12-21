@@ -275,7 +275,7 @@ Each written for what the design requires, run red, before any code of its stage
 `feature/holder-sweep` off `develop` (f57e99351), worktree `build/wt-holder`. Tests 1 and 2 are written (`dagda/test/node_maintenance_test.cpp`:
 `NodeMaintenance.ADeletedObjectLeavesAHolderWithNoOwnerAndNoSpaceOpen` and
 `...ADeletedObjectLeavesAHolderRestartedBeforeAnySpaceIsReopened`, two nodes, two copies, one object
-deleted and one still claimed); not yet compiled or run. They must be seen red before any stage 1 code.
+deleted and one still claimed); committed as af296ec68, queued to run red on jupiter, to be split as said below. They must be seen red before any stage 1 code.
 
 1. An ordinary delete, a holder with no owner and no space open: its copy goes (configurations c, e).
 2. The same holder restarted, before any host reopens a space (d).
@@ -292,6 +292,41 @@ deleted and one still claimed); not yet compiled or run. They must be seen red b
 The three tests that pin the failure (`node_maintenance_test.cpp:107`, `:444`, `store_remove_test.cpp:251`,
 and `ledger_collector_test.cpp:394` at stage 4) are rewritten to the requirement at the stage that changes
 them, never deleted.
+
+## Stage 1, the design from the code (2026-12-21; line numbers are `build/wt-holder`, off `develop` f57e99351)
+
+Nothing of stage 1 is written yet: only its red tests. Read, not run.
+
+- **Already there:** with no owner, `CollectorOptions::data_sweepable` (node.cpp:824) lets the sweep take only an object
+  claimed here and wholly released. That is the holder's rule; what stops it is the gates round it.
+- **The gates that stop it with no space open:** `gc_pass_locked` returns first (node.cpp:882); past it,
+  `RegisterReachability::release_head()` is none with no space open (register_reachability.cpp:214), and `data_gate`
+  shuts on that (contract/gates.cpp:70). So removing the first check alone frees nothing.
+- **The change:** a pass of the collector for a node with neither owner nor open space: the DATA sweep on the claims alone
+  (no inventory built, **none published**, no release, no CONTROL step), then the prune. An empty inventory must never
+  be published for it: `remove_here` and repair would read it as "nothing is referenced". `gc_step` keeps its order:
+  claim check, sighting matured, claim check again under the mark, orphan grace (at least the 5 minute retry window).
+- **The instant delete** (store/remove.cpp:91): with neither owner nor open space, the claims decide: any claim left keeps the copy;
+  a record with every claim released lets it go; no record keeps it. A node that has an owner or a space keeps today's rule
+  whole (no inventory, incomplete, or behind: kept). `InventoryCurrency` is where the node says which it is.
+- **Why it is safe:** releasing an object with no claim record leaves no record (ledger/retention.cpp:176), so a copy made by
+  repair, which carries no claim, never looks released and is kept until stage 3. In the start window a sighting is
+  forgotten while the object is live, so the whole grace runs again from the first pass that sees it unreferenced.
+- **The hazard that stays until stage 3 (sets travel), to state in the docs:** a holder that was away when an object was
+  referenced again has only the old, released claim, and frees its copy. The nodes claimed at that commit keep theirs, so this
+  costs a copy that repair restores, unless every one of them is lost first. Reason to land stage 3 in 0.9.0 too if it can be; to put to
+  the maintainer when stage 1 is green, not before.
+- **Tests to change with the code, never deleted:** `NodeMaintenance.WithNoProviderTheCollectorRemovesNothingAndSaysSo` (:107; an unclaimed
+  orphan is still kept, the words and counters change), `StoreRemove.ANodeWithNoInventoryPublishedKeepsItsCopy` (:442).
+
+**Correction owed to tests 1 and 2 as committed (af296ec68):** they delete through `objects().remove`, which stage 1 makes prompt, so
+once green they would no longer exercise the sweep. Split: the instant delete on a holder with no word (state `removed` at once), and the sweep
+(claims released on each node directly, the copy kept inside the grace and gone after it, a claimed copy and a never-claimed copy both
+kept), the latter also across a restart.
+
+**The red run is queued on jupiter** (`/root/dagda-w015/holder-chain.sh`, tree `trees/holder`, out `gate-holder.out`, marker
+`holder-chain.done`), behind ren-chain and alone-chain, one core, claim "Dagda" until 13:00Z: release it when holder-chain ends. The
+tree is read when the chain reaches it, so a corrected tree shipped before then is what runs.
 
 ## The work as first planned (done: steps 1 to 3)
 
