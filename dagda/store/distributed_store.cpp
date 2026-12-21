@@ -881,6 +881,21 @@ DistributedStore::~DistributedStore() {
 
 std::vector<NodeRecord> DistributedStore::hosting(const std::vector<NodeRecord>& nodes) const { return dannan::placement::with_advert(nodes, extents_advert); }
 
+void DistributedStore::drop_retired(dannan::RosterSnapshot& roster) const {
+  // Nobody away, as nearly always: nobody to drop.
+  if (roster.all.size() == roster.active.size()) return;
+  const auto members = _context.nodes().members();
+  std::erase_if(roster.all, [&](const NodeRecord& node) {
+    return !members.contains(node.id) && std::none_of(roster.active.begin(), roster.active.end(), [&](const NodeRecord& live) { return live.id == node.id; });
+  });
+}
+
+std::vector<NodeRecord> DistributedStore::cluster() const {
+  auto roster = _context.nodes().snapshot();
+  drop_retired(roster);
+  return std::move(roster.all);
+}
+
 std::vector<NodeRecord> DistributedStore::ranked(const ObjectId& id) const {
   // The one choke point for DATA placement: owners, fallbacks, claims and
   // prompt replication all use it, so only nodes that host extents are ever
@@ -892,6 +907,7 @@ DistributedStore::WritePlacement DistributedStore::write_placement(const ObjectI
   // One snapshot, narrowed in place: a write ranked twice from two roster reads
   // copied every record four times over (the side-by-side harness, 2026-11-15).
   auto roster = _context.nodes().snapshot();
+  drop_retired(roster);
   const auto not_hosting = [](const NodeRecord& node) { return !node.adverts.contains(extents_advert); };
   std::erase_if(roster.all, not_hosting);
   std::erase_if(roster.active, not_hosting);
@@ -939,8 +955,10 @@ DistributedStore::LogicalCapacity DistributedStore::logical_capacity() const {
   return {total, std::min(used, total)};
 }
 
-std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id) const {
-  auto set = dannan::placement::by_capacity(id.bytes, hosting(_context.nodes().roster()), _options.replication, data_scheme());
+std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id) const { return replication_set(id, cluster()); }
+
+std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id, const std::vector<NodeRecord>& nodes) const {
+  auto set = dannan::placement::by_capacity(id.bytes, hosting(nodes), _options.replication, data_scheme());
   if (set.size() > _options.replication) set.resize(_options.replication);
   return set;
 }
@@ -2205,22 +2223,22 @@ void DistributedStore::wake_owed() {
 
 size_t DistributedStore::owed_count() const { return _owed ? _owed->size() : 0; }
 
-std::set<NodeId> DistributedStore::unheard_members() const {
+std::set<NodeId> DistributedStore::unheard_members(const std::vector<NodeRecord>& known) const {
   auto unheard = _context.nodes().members();
   unheard.erase(_self);
-  for (const auto& departed : _context.nodes().partition().departed) unheard.erase(departed);
-  for (const auto& node : _context.nodes().roster()) unheard.erase(node.id);
+  for (const auto& node : known) unheard.erase(node.id);
   return unheard;
 }
 
 bool DistributedStore::settle_owed(const ObjectId& id) {
-  // Read before the set, so a member heard of in between is still counted as unheard.
-  const bool all_heard = unheard_members().empty();
+  // One reading for both, so a member forgotten meanwhile is in the set or unheard, never neither.
+  const auto known = cluster();
+  const bool all_heard = unheard_members(known).empty();
   std::set<NodeId> present;
   for (const auto& node : _context.nodes().active()) present.insert(node.id);
   ObjectData data;
   bool looked = false;
-  const auto set = replication_set(id);
+  const auto set = replication_set(id, known);
   bool settled = all_heard || set.size() >= _options.replication;
   for (const auto& member : set) {
     if (_stopping.load(std::memory_order_acquire)) return false;
@@ -2305,9 +2323,9 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
       _logger.debug("owed copies CONTROL id=" + to_string(debt.id) + " error=" + error.what());
     }
   };
-  // Read before the roster, so a member heard of in between is counted twice, never missed.
-  const auto unheard = unheard_members().size();
-  const auto roster = _context.nodes().roster();
+  // From the roster read, so a member forgotten meanwhile is in it or unheard, never neither.
+  const auto roster = cluster();
+  const auto unheard = unheard_members(roster).size();
   const auto active = _context.nodes().active();
   std::set<NodeId> present;
   for (const auto& node : active) present.insert(node.id);
@@ -2409,8 +2427,8 @@ void DistributedStore::recover_lost_control(const std::set<ObjectId>& lost, cons
         continue;
       }
       // Read after the answers, so a node learned of meanwhile counts as one that has not said.
-      const auto roster = _context.nodes().roster();
-      const bool gone = !local.lacking.empty() && unheard_members().empty() && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) {
+      const auto roster = cluster();
+      const bool gone = !local.lacking.empty() && unheard_members(roster).empty() && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) {
         return node.id == _self || std::binary_search(local.lacking.begin(), local.lacking.end(), node.id);
       });
       if (gone) (void)_owed->forget_control({id}, [this](const ObjectId& owed) { return !_control.has(owed); });

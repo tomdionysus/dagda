@@ -61,10 +61,14 @@ Added:
 
 Fixed:
 
-- **A writer restarted alone keeps what it owes.** The pass that pays owed copies worked out who was owed from the
-  nodes it knew. A node restarted with no peer up knew only itself, so its first pass found every debt paid and
-  forgot it, DATA and CONTROL, and the peers were never given the copies when they returned. Members of Dannan's agreed
-  roster not yet heard of now keep a debt open. One that will never return is retired or stood down, which ends it.
+- **What is owed to a member away past Dannan's horizon stays owed.** The pass that pays owed copies worked out who
+  was owed from the nodes it knew, and Dannan forgets a node away for `forget_after` (30 days). A debt to such a
+  member was found paid and forgotten, DATA and CONTROL, and the member was never given the copies when it returned.
+  Every member of Dannan's agreed roster now keeps a debt open, known or not, one stood down or drained included.
+- **A retired member is owed nothing and is in no replication set.** `Nodes::retire` takes a node out of the agreed
+  roster, but it stayed among the nodes known until the horizon: what was owed to it was never settled, and every
+  write, copy count and delete went on naming it as a member without a copy. Its place in the set now goes to the
+  next node at once.
 - **A node with no owner registered and no register space open frees what its claims have released.** It freed nothing,
   ever: its collector skipped every pass and an instant delete kept every copy, so deleted objects stayed for good on a
   node that only stores, and on any node whose hosts had not reopened their spaces. Its claims now decide alone. An

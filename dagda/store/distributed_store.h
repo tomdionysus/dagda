@@ -789,15 +789,16 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The cluster's logical capacity, as above.
   LogicalCapacity logical_capacity() const;
   /// A write's two placements from one reading of the roster: the replication set
-  /// (every hosting node known) and the order (the active ones), as replication_set
+  /// (every hosting node known and not retired) and the order (the active ones), as replication_set
   /// and ranked give them, with no node in one and missing from the other's roster.
   struct WritePlacement {
-    std::vector<dannan::membership::NodeRecord> set;    ///< The replication set, every hosting node known.
+    std::vector<dannan::membership::NodeRecord> set;    ///< The replication set.
     std::vector<dannan::membership::NodeRecord> order;  ///< The active hosting nodes, in placement order.
   };
   /// The object's two placements, as above.
   WritePlacement write_placement(const ObjectId& id) const;
-  /// The replication set over every hosting node known, dead ones included.
+  /// The replication set over every hosting node known, dead ones included and retired ones
+  /// (Dannan's Nodes::retire) not.
   std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id) const;
   /// The copy count: every hosting node present asked at once whether it holds `id`, the whole
   /// wait bounded by `deadline`. Waits on the network and the data device.
@@ -1112,10 +1113,18 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void prompt_replication_loop(std::stop_token stop);
   // Records that `id` owes copies and wakes the drain; a failed record is logged.
   void note_owed(const ObjectId& id);
-  // The agreed members, departed ones aside, this node has no record of: it restarted and they
-  // have not been heard of since. What they hold, or whether they are in an object's set, it
-  // cannot say. A member retired or stood down is none.
-  std::set<dannan::identity::NodeId> unheard_members() const;
+  // Every node known that has not been retired. One that is known, away and no agreed member was
+  // retired: a node joins the agreed roster when it is first heard of, and only a retirement or
+  // an identity reset takes it out.
+  std::vector<dannan::membership::NodeRecord> cluster() const;
+  // Takes the retired out of `roster.all`, as cluster().
+  void drop_retired(dannan::RosterSnapshot& roster) const;
+  // replication_set() over `nodes`, one reading of cluster().
+  std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id, const std::vector<dannan::membership::NodeRecord>& nodes) const;
+  // The agreed members not in `known`, a reading of cluster() made before this: away for longer than Dannan's horizon
+  // (NodeConfig::forget_after), they were forgotten. What they hold, or whether they are in an
+  // object's set, it cannot say. A member stood down or drained is still one; a retired one is not.
+  std::set<dannan::identity::NodeId> unheard_members(const std::vector<dannan::membership::NodeRecord>& known) const;
   void wake_owed() DANNAN_EXCLUDES(_owed_mutex);
   // Copies the object to each present member of its set that lacks it. True when every
   // member holds it, or it is gone everywhere: the debt is paid. Never while the set is short of
