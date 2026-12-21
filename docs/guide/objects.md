@@ -39,6 +39,16 @@ claimed and lost. To other nodes, repair sends only the DATA that the owner's pr
 register space names; on a node with no provider registered, nothing else is copied again. That is a
 fault, to be removed in a later release.
 
+A node that has been away may still name what the others deleted meanwhile, so its repair waits:
+
+- until every space open on it has caught up with its peers (see caught-up.md);
+- until its inventory is no older than the heads it caught up to;
+- for as long as it is on the minority side of a split. When the split ends it compares every space again.
+
+Reads and writes do not wait for this. Status says so while it lasts: `repair.held_why` is the reason, empty when
+repair is not held, and `repair.gate.held` counts the passes held. A reason that stays is worth looking into: it
+names the space that has not caught up, with the heads not covered and the holders not heard from.
+
 It frees an object only after its node has seen it unreferenced and unclaimed for
 `NodeOptions::garbage_grace`, 30 days unless the host sets it. Set it no shorter than the longest time
 a node may be away or cut off. A node counts what a head names from the moment it accepts the head,

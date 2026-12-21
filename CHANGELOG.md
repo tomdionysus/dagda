@@ -61,6 +61,14 @@ Added:
 
 Fixed:
 
+- **A node back from an absence no longer copies deleted objects to the nodes that deleted them.** Its repair pushed
+  what its old inventory still named before its heads had caught up. Repair now waits until every space open on the
+  node has caught up with its peers and the inventory is no older than the heads it caught up to; a node on the
+  minority side of a split does not repair, and compares every space again once the split ends. What only the
+  returning node holds, and the current heads still name, is still copied out once it has caught up. A held pass says
+  why: `store::RepairPass::held`, `store::RepairGates::held` and `held_why`, and status `repair.gate.held` and
+  `repair.held_why`. It needs Dannan 0.16.0, whose partition reading does not count a dead member as reachable: an
+  install against an older one is refused.
 - **The instant delete's documentation names the inventory it reads.** `Objects::remove` keeps an object the node's
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
