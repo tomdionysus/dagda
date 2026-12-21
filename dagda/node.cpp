@@ -889,6 +889,8 @@ std::optional<std::string> Node::repair_held() {
     }
     dannan::contract::Lock currency(_currency_mutex);
     if (!_currency_open) return "the node's register spaces are not open";
+    // With no register space open there are no heads an inventory its owner left can be behind.
+    if (!heads::open_register_spaces(_register_spaces, _spaces.get())) return std::nullopt;
     if (auto behind = heads::registers_behind(_register_spaces, _spaces.get(), inventory->generation()))
       return "the inventory is behind the caught-up heads: " + *behind;
   } catch (const std::exception& error) {
