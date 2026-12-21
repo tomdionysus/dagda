@@ -9,7 +9,7 @@
 // night, "Claims and space": the collector and the GC and repair loop move
 // into the node, the owner supplying only its reachability provider; the
 // collector's wait is settable per domain). From the design: with no
-// provider the collector removes nothing and says so; the domain's grace
+// provider the collector goes by the claims here alone and says so; the domain's grace
 // decides when an unreferenced, unclaimed object goes, on the node's own
 // clock; the node's thread runs both passes on their own and stops first.
 
@@ -102,8 +102,8 @@ void refer_to_nothing(test::TestProvider& provider) {
   provider.heads[head] = release;
 }
 
-// With no provider registered the collector does nothing destructive, and
-// Status says so; repair still runs.
+// With no provider registered and no register space open a pass is the sweep on this node's
+// claims alone, and Status says so: an object no claim ever named here is kept. Repair still runs.
 TEST(NodeMaintenance, WithNoProviderTheCollectorRemovesNothingAndSaysSo) {
   test::TestPorts ports;
   dannan::test::SteppedWall wall(ports.wall().unix_ms());
@@ -117,14 +117,18 @@ TEST(NodeMaintenance, WithNoProviderTheCollectorRemovesNothingAndSaysSo) {
   EXPECT_NE(text(a, "dagda.gc.state").find("no reachability provider registered"), std::string::npos);
   for (int pass = 0; pass < 3; ++pass) {
     const auto report = a.run_maintenance_once();
-    EXPECT_FALSE(report.gc);
-    EXPECT_NE(report.gc_skipped.find("no reachability provider registered for domain"), std::string::npos) << report.gc_skipped;
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+    EXPECT_TRUE(report.gc_skipped.empty()) << report.gc_skipped;
+    ASSERT_TRUE(report.gc->data);
+    EXPECT_TRUE(report.gc->data->permitted) << report.gc->data->reason;
+    EXPECT_FALSE(report.gc->rebuilt_inventory);
     wall.advance(1h);
   }
   EXPECT_TRUE(a.data().has(id));
-  EXPECT_EQ(figure(a, "dagda.gc.skipped"), 3u);
-  EXPECT_EQ(figure(a, "dagda.gc.passes"), 0u);
-  EXPECT_NE(text(a, "dagda.gc.state").find("the collector removes nothing"), std::string::npos);
+  EXPECT_EQ(a.ledger().inventory(), nullptr);
+  EXPECT_EQ(figure(a, "dagda.gc.skipped"), 0u);
+  EXPECT_EQ(figure(a, "dagda.gc.passes"), 3u);
+  EXPECT_NE(text(a, "dagda.gc.state").find("the sweep frees by the claims here alone"), std::string::npos);
   EXPECT_GT(a.repair().gates().ran + a.repair().gates().share + a.repair().gates().quiescent + a.repair().gates().credit, 0u);
 }
 
@@ -1665,7 +1669,8 @@ TEST(NodeMaintenance, TheNodesThreadRunsThePassesOnItsOwn) {
   // progress is waited for.
   a.dagda_node().unregister_reachability(domain::domain_v1);
   const auto asked = owner.inventories + owner.releases;
-  EXPECT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.skipped") >= 2; }));
+  const auto passes = figure(a, "dagda.gc.passes");
+  EXPECT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.passes") >= passes + 2; }));
   EXPECT_EQ(owner.inventories + owner.releases, asked);
   a.stop();
 }
@@ -1685,7 +1690,7 @@ TEST(NodeMaintenance, AProviderRegisteredLaterIsReadWhileTheCollectorRests) {
   auto& a = cluster.add("a", options);
   a.start();
   // The loop has passed with no provider.
-  ASSERT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.skipped") >= 1; }));
+  ASSERT_TRUE(test::wait_until([&] { return figure(a, "dagda.gc.passes") >= 1; }));
   a.dagda_node().register_reachability(domain::domain_v1, owner);
   EXPECT_TRUE(test::wait_until([&] { return a.ledger().inventory() != nullptr; }, 10s));
   a.dagda_node().unregister_reachability(domain::domain_v1);

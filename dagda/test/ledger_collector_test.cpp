@@ -72,7 +72,8 @@ Reachability complete_release(contract::RetentionClock clock, std::vector<Object
 }
 
 // One node's stores, claims, ledger and collector over a test provider: a
-// grace of an hour, a retry window of a second.
+// grace of an hour, a retry window of a second. `by_claims`: its sweep removes only what was
+// claimed here and is released, as a node's with no owner.
 struct GcBed {
   test::StoreBed bed;
   std::filesystem::path state = bed.dir.path() / "state";
@@ -87,7 +88,7 @@ struct GcBed {
   std::vector<std::string> traces;
   std::unique_ptr<Collector> collector;
 
-  GcBed() {
+  explicit GcBed(bool by_claims = false) {
     std::filesystem::create_directories(disk);
     pool = bed.pool(state, {{disk, 64 * mib}});
     EXPECT_TRUE(test::wait_until([&] { return pool->online_backends() == 1; }));
@@ -100,6 +101,11 @@ struct GcBed {
     CollectorOptions options;
     options.garbage_grace = 1h;
     options.retry_window = 1s;
+    if (by_claims)
+      options.data_sweepable = [this](const ObjectId& id) {
+        const auto claims = retention->claims(data, id);
+        return !claims.removed.empty() && claims.adds.empty();
+      };
     collector = std::make_unique<Collector>(
         *ledger, provider, *pool, *control_store, *data_seen, *control_seen, options,
         CollectorServices{dannan::status::ScopedLogger(bed.sink, "gc"), bed.observations, bed.time, bed.wall}, nullptr,
@@ -209,6 +215,75 @@ TEST(LedgerCollector, AnInventoryIsNeverUsedDestructivelyInThePassThatBuiltIt) {
   gc.bed.wall.advance(2h);
   EXPECT_TRUE(gc.pass().rebuilt_inventory);
   EXPECT_TRUE(gc.pool->has(later));
+}
+
+// With nothing to ask, a pass sweeps by the claims alone: what was claimed here and released goes
+// once this node has seen it so for the grace, what is claimed or was never claimed stays, and
+// the provider is not asked, nothing is published and no other gate is reached.
+TEST(LedgerCollector, APassOnTheClaimsAloneFreesWhatWasClaimedHereAndReleased) {
+  GcBed gc(true);
+  const auto released = gc.put_old(1), claimed = gc.put_old(2), never = gc.put_old(3);
+  const auto origin = NodeId::random();
+  gc.retention->retain(data, released, {origin, 1});
+  gc.retention->retain(data, claimed, {origin, 2});
+  ASSERT_EQ(gc.retention->release_observed(data, {released}, {{origin, 1}}), 1u);
+  const auto nothing_came = [] { return false; };
+
+  const auto resting = gc.collector->claims_pass(PassDue{}, nothing_came);
+  ASSERT_TRUE(resting.data);
+  EXPECT_FALSE(resting.data->permitted);
+  EXPECT_EQ(resting.data->reason, "quiet window");
+  EXPECT_EQ(gc.data_seen->size(), 0u);
+
+  PassDue due;
+  due.gc_due = true;
+  const auto first = gc.collector->claims_pass(due, nothing_came);
+  ASSERT_TRUE(first.data);
+  EXPECT_TRUE(first.data->permitted) << first.data->reason;
+  EXPECT_TRUE(gc.traced("gate.claims"));
+  EXPECT_TRUE(gc.pool->has(released)) << "first seen released now";
+  gc.bed.wall.advance(30min);
+  (void)gc.collector->claims_pass(due, nothing_came);
+  EXPECT_TRUE(gc.pool->has(released)) << "inside the grace";
+  gc.bed.wall.advance(31min);
+  const auto swept = gc.collector->claims_pass(due, nothing_came);
+  EXPECT_GT(swept.swept_data.bytes, 0u);
+  EXPECT_FALSE(gc.pool->has(released));
+  EXPECT_TRUE(gc.pool->has(claimed));
+  EXPECT_TRUE(gc.pool->has(never)) << "its claims say nothing of what was never claimed here";
+
+  EXPECT_EQ(gc.provider.inventories, 0);
+  EXPECT_EQ(gc.provider.releases, 0);
+  EXPECT_EQ(gc.ledger->inventory(), nullptr);
+  EXPECT_FALSE(swept.tombstones);
+  EXPECT_FALSE(swept.control);
+}
+
+// Something to ask having come as the sweep runs, what it was to free stays: the next pass asks.
+TEST(LedgerCollector, APassOnTheClaimsAloneStopsWhenThereIsSomethingToAsk) {
+  GcBed gc(true);
+  const auto released = gc.put_old(1);
+  const auto origin = NodeId::random();
+  gc.retention->retain(data, released, {origin, 1});
+  ASSERT_EQ(gc.retention->release_observed(data, {released}, {{origin, 1}}), 1u);
+  PassDue due;
+  due.gc_due = true;
+  (void)gc.collector->claims_pass(due, [] { return false; });
+  gc.bed.wall.advance(2h);
+  int asked = 0;
+  (void)gc.collector->claims_pass(due, [&] { return ++asked > 0; });
+  EXPECT_GT(asked, 0);
+  EXPECT_TRUE(gc.pool->has(released));
+  (void)gc.collector->claims_pass(due, [] { return false; });
+  EXPECT_FALSE(gc.pool->has(released));
+}
+
+// A collector not told which objects its claims can speak for makes no such pass.
+TEST(LedgerCollector, APassOnTheClaimsAloneNeedsToKnowWhatTheClaimsCanSayOf) {
+  GcBed gc;
+  PassDue due;
+  due.gc_due = true;
+  EXPECT_THROW((void)gc.collector->claims_pass(due, [] { return false; }), std::logic_error);
 }
 
 // An inventory behind the known generation, or incomplete, opens no sweep.
