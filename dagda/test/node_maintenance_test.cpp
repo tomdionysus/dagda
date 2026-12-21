@@ -1271,9 +1271,11 @@ TEST(NodeMaintenance, APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne
   // The record as the old id left it, in the current form: its numbers reach the head's (with a
   // lower one, the guard rightly finds the files restored and takes another author).
   author_record_as(cluster.ports().files(), renamed.state(), renamed_key, registers, renamed_magic, old_id, last.sequence, {renamed_id});
+  // The time passes with it stopped, so it forgets the old id before it hears any gossip: up to Dannan 0.15.0 a
+  // newer record of a dead node, heard from a peer after the step, counted as heard of now (:1277 once failed so).
+  wall.advance(24h * 31);
   renamed.start();
   ASSERT_EQ(open_registers(renamed, "test/directory"), registers);
-  wall.advance(24h * 31);
   ASSERT_TRUE(forgotten_at(renamed, old_id));
   ASSERT_TRUE(forgotten_at(b, old_id)) << "never forgotten, so nothing is tested";
   b.restart();
