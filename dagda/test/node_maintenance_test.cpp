@@ -803,6 +803,45 @@ TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
   a.stop();
 }
 
+// An owner that has gone leaves the inventory it published, and with no register space open there are
+// no heads for that inventory to be behind: the node is held once at most, while its own spaces are
+// compared, and never for ever. What it names and a peer lacks still reaches the peer.
+TEST(NodeMaintenance, AnInventoryWhoseOwnerHasGoneHoldsNoRepairWithNoRegisterSpaceOpen) {
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.store.replication = 2;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto x = orphan(a, 92);
+  test::TestProvider owner;
+  owner.answer.data = {x};
+  owner.answer.complete = true;
+  a.publish_inventory(owner);
+  ASSERT_NE(a.ledger().inventory(), nullptr);
+  ASSERT_TRUE(a.ledger().inventory()->referenced(contract::RetentionClass::data, x));
+
+  std::string last;
+  const bool ran = test::wait_until(
+      [&] {
+        const auto pass = a.repair().pass();
+        last = pass.held;
+        return pass.gate != store::RepairGate::held;
+      },
+      20s);
+  EXPECT_TRUE(ran) << "held with no owner and no register space open: " << last;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        (void)a.run_maintenance_once();
+        return b.data().has(x);
+      },
+      20s))
+      << "what the inventory names never reached the peer that lacks it; last held: " << last;
+  b.stop();
+  a.stop();
+}
+
 // A tree space beside the register spaces, as a host keeps its own state.
 heads::SpaceId open_tree(ClusterNode& node, const std::string& name) {
   const auto opened = node.api().heads().open(test::founded_spec(name), register_deadline);
