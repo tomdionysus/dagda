@@ -755,8 +755,9 @@ TEST(NodeMaintenance, ANodeBackPushesWhatOnlyItHoldsOnceCaughtUp) {
   a.stop();
 }
 
-// A node alone with its peers away holds its repair and says why; it neither waits for ever nor
-// pushes blindly, and runs once its peers are back and it has caught up.
+// A node back while its peers are away holds its repair and says why; it neither waits for ever
+// nor pushes blindly, and runs once its peers are back and it has caught up. (Peers that stopped
+// cleanly departed: that is no split, so it is the comparison that holds, not the partition.)
 TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
   Cluster cluster;
   auto& a = cluster.add("a");
@@ -769,23 +770,26 @@ TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
   ASSERT_EQ(open_registers(b, name), space);
   ASSERT_EQ(open_registers(c, name), space);
 
-  b.stop();
+  // c returns while its peers are away: none answers, so it cannot know what they deleted.
   c.stop();
-  ASSERT_TRUE(test::wait_until([&] { return !a.context().nodes().partition().majority; }, 30s));
-  const auto held = a.repair().pass();
-  EXPECT_EQ(held.gate, store::RepairGate::held);
-  EXPECT_FALSE(held.held.empty());
-  EXPECT_GE(a.repair().gates().held, 1U);
-
-  b.start();
+  b.stop();
+  a.stop();
   c.start();
-  ASSERT_TRUE(cluster.converged());
-  ASSERT_TRUE(b.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
   ASSERT_TRUE(c.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
+  const auto held = c.repair().pass();
+  EXPECT_EQ(held.gate, store::RepairGate::held);
+  EXPECT_NE(held.held.find("has not caught up"), std::string::npos) << held.held;
+  EXPECT_GE(c.repair().gates().held, 1U);
+
+  a.start();
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(a.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
+  ASSERT_TRUE(b.api().registers().open(name, Context::Registers::defaults(), register_deadline).opened);
   std::string last;
   const bool ran = test::wait_until(
       [&] {
-        const auto pass = a.repair().pass();
+        const auto pass = c.repair().pass();
         last = pass.held;
         return pass.gate != store::RepairGate::held;
       },

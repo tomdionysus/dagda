@@ -1421,7 +1421,12 @@ TEST(SimStore, ANodeCutIntoTheMinorityHoldsItsRepairAndPushesBackNothingDeleted)
   heads::SpaceId space;
   for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i, "test/minority");
   const auto data = bytes("an object the majority deletes while one node is cut off");
-  const auto id = write_persisted(world, stores, 0, data).id;
+  WriteOptions replicated;
+  replicated.ack_level = Durability::replicated;
+  const auto written =
+      call<store::WriteEvidence>(world, [&](auto executor, auto done) { stores.api(0).objects().write(data, replicated, deadline, executor, done); });
+  ASSERT_TRUE(written && written->met) << "the replicated write did not land";
+  const auto id = written->id;
   const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
     stores.api(0).registers().commit(space, {heads::RegisterOp::put("x", bytes("v"), {id})}, deadline, executor, done);
   });
