@@ -348,6 +348,27 @@ vouch_claims, and the holder drops that author's untagged claims.
   space it holds without the sealed name record that comes with v20 (its directories are named by id, and the ids of the open
   spaces are known, so comparing the two may be enough: to check in the code).
 
+**After the hosts' and the coordinator's answers (2026-12-21; all by reading).** The contract fits Mimir, Anghammarad and Ilmarinen.
+None calls `remove` or `retain_data_here`; only Ilmarinen calls `retain` (one site, name and dot to hand). Settled for the code:
+- **An author retired for good** (must be in 0.9.0; the coordinator). Its untagged claims drop once **every remaining agreed member**
+  has vouched, each vouch made after the retirement. Not "every member that holds them", as was suggested: a holder without the
+  space vouches trivially, so where only such nodes hold an object the retired author committed, that rule frees live data.
+  The vouch therefore re-claims all its spaces' heads refer to, whoever wrote it, under the dot that head's clock has for the author.
+  Needs Dannan 0.16.0's agreed roster. A member away holds it back.
+- **A space directory no host opens** holds the vouch back. First check whether Dagda can read such a directory's head itself, by
+  its id, and vouch without the host. Otherwise an explicit, logged operator step, two different ones: *drop this node's
+  replica* of a space, allowed only while a peer has it open with a head that has seen all this one has; and *end the space*
+  (stage 4), refused while any peer advertises it or any agreed member is away. Real case: `ang.queue` on a node no longer an MX.
+- **retain for a space not open** completes with `finished` false, every id in `unheld`, and `why`; `retain_data_here` returns every id.
+- **The audit answers only from a majority view** (Anghammarad): the answering node must reach most of the agreed members and have caught up
+  since it last could not; otherwise "cannot say". Cost: a cluster with half or more away frees nothing by audit.
+- **A node with a space's directory unopened never answers "none"** (stage 3): it cannot say.
+- **An unclaimed copy's window** stays `garbage_grace`, 30 days by default (docs/guide/objects.md:49), then stage 3's answers besides.
+  Changed by stage 3: a node with no space open keeps such a copy for ever today.
+- **No way back:** any commit writes tagged claims, on the author and on each 0.9.0 peer that claims for it, and the lease space
+  commits too. So the first commit after the upgrade ends the rollback. For the release notes (CHANGELOG) and docs.
+- **The old forms are removed** with the v20 cut, which reads no untagged claim; that release has no number yet.
+
 **For the v20 cut:** a holder without a space has only its id, a hash of a name it does not know, so it cannot compute the
 v20 id. The prepare's old-to-new map must carry space ids, from the nodes that hold the space.
 
