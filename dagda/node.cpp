@@ -1629,7 +1629,8 @@ void Node::stop_maintenance() {
 //   repair.push_phase_complete, repair.unsourceable_sample (ids, comma-separated),
 //   repair.estimated_network_bps, repair.last_credit_bytes, repair.paced_by (the
 //   RepairPacedBy bits at the last gate); repair.gate.ran, repair.gate.share,
-//   repair.gate.quiescent, repair.gate.credit, repair.gate.held, repair.gate.last;
+//   repair.gate.quiescent, repair.gate.credit, repair.gate.held, repair.gate.last,
+//   repair.held_why (why repair is held; empty when it is not);
 //   maintenance.automatic; maintenance.rebalance_objects,
 //   maintenance.rebalance_bytes, maintenance.retention_compactions,
 //   maintenance.packs_compacted, maintenance.scrub_objects,
@@ -1805,6 +1806,7 @@ void Node::publish_status() {
   put("repair.gate.quiescent", u64(gates.quiescent));
   put("repair.gate.credit", u64(gates.credit));
   put("repair.gate.held", u64(gates.held));
+  put("repair.held_why", std::string(gates.held_why));
   put("repair.gate.last", std::string(gates.last ? gate_name(*gates.last) : "none"));
   put("repair.last_credit_bytes", u64(gates.last_credit_bytes));
   put("repair.paced_by", u64(gates.paced_by));

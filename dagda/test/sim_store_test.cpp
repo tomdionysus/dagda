@@ -20,6 +20,7 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -62,6 +63,32 @@ auto off_thread(World& world, Call start) {
   while (!test::run_paced(world, [&] { return answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }))
     ADD_FAILURE() << "the call has not answered in a minute";
   return answer.get();
+}
+
+// What each node's claim walk did about a claimed copy it lacked, to say who brought one back.
+// Written on the nodes' maintenance threads, read on the test's.
+struct ClaimWalks {
+  std::mutex mutex;
+  std::vector<std::string> told;
+
+  void watch(size_t i, NodeOptions& node) {
+    node.repair.trace = [this, i](std::string_view kind, std::string_view detail) {
+      std::lock_guard lock(mutex);
+      if (told.size() < 64) told.push_back("node " + std::to_string(i) + " " + std::string(kind) + " " + std::string(detail));
+    };
+  }
+  std::string text() {
+    std::lock_guard lock(mutex);
+    std::string out;
+    for (const auto& line : told) out += "\n  " + line;
+    return out.empty() ? "\n  no claim walk met a missing copy" : out;
+  }
+};
+
+std::string gates_of(dagda::Node& node) {
+  const auto gates = node.repair().gates();
+  return "ran " + std::to_string(gates.ran) + ", share " + std::to_string(gates.share) + ", quiescent " + std::to_string(gates.quiescent) + ", credit " +
+         std::to_string(gates.credit) + ", held " + std::to_string(gates.held) + " (" + gates.held_why + ")";
 }
 
 bool everyone_knows_everyone(SimNodes& nodes) {
@@ -1413,9 +1440,11 @@ TEST(SimStore, ANodeCutIntoTheMinorityHoldsItsRepairAndPushesBackNothingDeleted)
   faults.max_delay_ms = 10;
   SimNodes nodes(world, 3, faults, 0, 0, false);
   nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(3); };
+  ClaimWalks walks;
   test::SimStoreOptions options;
   options.keeps_backend = true;
   options.maintenance = true;
+  options.configure = [&walks](size_t i, NodeOptions& node) { walks.watch(i, node); };
   test::SimStore stores(nodes, options);
   nodes.start_all();
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
@@ -1462,12 +1491,12 @@ TEST(SimStore, ANodeCutIntoTheMinorityHoldsItsRepairAndPushesBackNothingDeleted)
   nodes.network().heal();
   ASSERT_TRUE(test::run_paced(
       world, [&] { return stores.node(2).repair().gates().ran > ran_cut; }, std::chrono::seconds(120)))
-      << "repair never ran again after the heal";
+      << "repair never ran again after the heal: " << gates_of(stores.node(2));
   const auto after = read(world, stores, 2, space, "x");
   EXPECT_TRUE(!after || after->value.empty()) << "repair ran before the healed node had caught up with the delete";
   test::run_paced(world, [] { return false; }, std::chrono::seconds(30));
-  EXPECT_FALSE(stores.node(0).data().has(id)) << "the healed node copied a deleted object back";
-  EXPECT_FALSE(stores.node(1).data().has(id)) << "the healed node copied a deleted object back";
+  EXPECT_FALSE(stores.node(0).data().has(id)) << "a deleted object came back:" << walks.text();
+  EXPECT_FALSE(stores.node(1).data().has(id)) << "a deleted object came back:" << walks.text();
 }
 
 // Two nodes cut off together, one holding an object the majority deletes meanwhile and one with no
@@ -1481,10 +1510,12 @@ TEST(SimStore, NodesCutOffTogetherCopyNothingDeletedToTheMajority) {
   faults.max_delay_ms = 10;
   SimNodes nodes(world, 5, faults, 0, 0, false);
   nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(3); };
+  ClaimWalks walks;
   test::SimStoreOptions options;
   options.keeps_backend = true;
   options.maintenance = true;
-  options.configure = [](size_t, NodeOptions& node) {
+  options.configure = [&walks](size_t i, NodeOptions& node) {
+    walks.watch(i, node);
     node.store.replication = 5;
     node.garbage_grace = std::chrono::seconds(2);
     node.maintenance.collector.retry_window = std::chrono::seconds(2);
@@ -1544,12 +1575,12 @@ TEST(SimStore, NodesCutOffTogetherCopyNothingDeletedToTheMajority) {
   nodes.network().heal();
   ASSERT_TRUE(test::run_paced(
       world, [&] { return stores.node(3).repair().gates().ran > ran_cut; }, std::chrono::seconds(120)))
-      << "repair never ran again after the heal";
+      << "repair never ran again after the heal: " << gates_of(stores.node(3));
   const auto after = read(world, stores, 3, space, "x");
   EXPECT_TRUE(!after || after->value.empty()) << "repair ran before the healed node had caught up with the delete";
   test::run_paced(world, [] { return false; }, std::chrono::seconds(30));
   for (const size_t peer : {size_t{0}, size_t{1}, size_t{2}})
-    EXPECT_FALSE(stores.node(peer).data().has(id)) << "a node cut off copied a deleted object back to node " << peer;
+    EXPECT_FALSE(stores.node(peer).data().has(id)) << "a deleted object came back to node " << peer << ":" << walks.text();
   EXPECT_TRUE(test::run_paced(
       world, [&] { return !stores.node(3).data().has(id); }, std::chrono::seconds(120)))
       << "the node that held the deleted object kept it past the grace once caught up";

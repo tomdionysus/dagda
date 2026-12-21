@@ -24,6 +24,7 @@
 #include "dagda/store/availability.h"
 #include "dagda/store/distributed_store.h"
 #include "dannan/context.h"
+#include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/sched/cpu_pacing.h"
 #include "dannan/sched/duty_share.h"
@@ -177,6 +178,8 @@ struct DAGDA_EXPORT RepairGates {
   uint64_t credit = 0;
   /// Times RepairGate::held was noted.
   uint64_t held = 0;
+  /// Why RepairOptions::held holds repair, as it said last; empty once it holds it no longer.
+  std::string held_why;
   /// The last gate noted; none before the first.
   std::optional<RepairGate> last;
   /// The higher classes present when it was, as RepairPacedBy bits.
@@ -369,6 +372,8 @@ class DAGDA_EXPORT Repair {
   std::atomic<uint64_t> _gated_quiescent{0};
   std::atomic<uint64_t> _gated_credit{0};
   std::atomic<uint64_t> _gated_held{0};
+  mutable dannan::contract::Mutex _held_mutex;
+  std::string _held_why DANNAN_GUARDED_BY(_held_mutex);
   // 0x100 | gate << 4 | paced_by, so a reader never pairs a gate with
   // another pass's classes.
   std::atomic<uint16_t> _last_gate{0};

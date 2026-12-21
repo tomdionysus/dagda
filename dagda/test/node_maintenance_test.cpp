@@ -783,6 +783,7 @@ TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
   const bool behind = held.held.find("has not caught up") != std::string::npos;
   EXPECT_TRUE(cut_off || behind) << held.held;
   EXPECT_GE(c.repair().gates().held, 1U);
+  EXPECT_EQ(c.repair().gates().held_why, held.held) << "the reason must be there to read after the pass";
 
   a.start();
   b.start();
@@ -798,6 +799,7 @@ TEST(NodeMaintenance, ANodeAloneHoldsItsRepairAndSaysWhy) {
       },
       20s);
   EXPECT_TRUE(ran) << "still held once its peers were back: " << last;
+  EXPECT_EQ(c.repair().gates().held_why, "") << "a reason that holds no longer must go";
   c.stop();
   b.stop();
   a.stop();

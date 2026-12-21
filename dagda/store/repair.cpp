@@ -92,6 +92,10 @@ RepairGates Repair::gates() const {
   out.quiescent = _gated_quiescent.load(std::memory_order_relaxed);
   out.credit = _gated_credit.load(std::memory_order_relaxed);
   out.held = _gated_held.load(std::memory_order_relaxed);
+  {
+    dannan::contract::Lock lock(_held_mutex);
+    out.held_why = _held_why;
+  }
   out.last_credit_bytes = _last_credit.load(std::memory_order_relaxed);
   if (const auto last = _last_gate.load(std::memory_order_relaxed); last & 0x100U) {
     out.last = static_cast<RepairGate>((last >> 4) & 0xFU);
@@ -264,7 +268,12 @@ RepairPass Repair::pass(std::stop_token stop) {
   };
 
   if (_options.held) {
-    if (auto why = _options.held()) {
+    auto why = _options.held();
+    {
+      dannan::contract::Lock lock(_held_mutex);
+      _held_why = why.value_or(std::string());
+    }
+    if (why) {
       // Not quiet either: the first pass the hold lets through takes a turn.
       _quiescent = false;
       out.held = std::move(*why);
