@@ -11,7 +11,9 @@
 //   keeps   keeps a second over some spaces, each with `depth` keeps unanswered at once. Dannan
 //           0.14 sends a space one at a time, so depth 1 is what a hosted system sees today;
 //   large   one value of exactly the limit kept, one a byte over refused, then the store opened
-//           again and the value read back whole.
+//           again and the value read back whole;
+//   open    a store filled to `open_gib` GiB of 1 MiB values under distinct names, then opened
+//           again: what a restart costs per GiB held.
 
 #include <sys/resource.h>
 
@@ -55,6 +57,8 @@ struct Options {
   size_t names = 1000;
   // 0: not measured.
   size_t large = 0;
+  // 0: not measured.
+  size_t open_gib = 0;
 };
 
 double seconds_since(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
@@ -215,6 +219,8 @@ Options parse(int argc, char** argv) {
       out.names = std::max<size_t>(1, std::stoul(value));
     else if (flag == "--large")
       out.large = std::stoul(value);
+    else if (flag == "--open-gib")
+      out.open_gib = std::stoul(value);
     else
       throw std::invalid_argument("unknown option " + std::string(flag));
   }
@@ -223,6 +229,49 @@ Options parse(int argc, char** argv) {
 }
 
 }  // namespace
+
+void opening(Root& root, const Options& options) {
+  constexpr size_t value_bytes = size_t{1} << 20;
+  const size_t count = options.open_gib << 10;
+  boost::asio::io_context io;
+  boost::asio::thread_pool disk(1);
+  auto work = boost::asio::make_work_guard(io);
+  DurableStoreOptions store_options;
+  store_options.fresh = true;
+  auto store = open(root, options.directory, "open", disk.get_executor(), io.get_executor(), store_options);
+
+  // Kept 16 at a time, inside the queue bound (32 MiB by default), so the fill shares its syncs.
+  uint64_t sent = 0, kept = 0;
+  size_t waiting = 0;
+  const auto filling = Clock::now();
+  std::function<void()> next = [&] {
+    if (sent >= count) return;
+    const auto counter = ++sent;
+    ++waiting;
+    store->keep(0, keep_of("v" + std::to_string(counter), counter, agree::Bytes(value_bytes, static_cast<uint8_t>(counter))),
+                [&](agree::AcceptorStore::Kept answer) {
+                  --waiting;
+                  if (answer.kept) ++kept;
+                  next();
+                });
+  };
+  for (size_t i = 0; i < 16; ++i) next();
+  while (waiting > 0) io.run_one();
+  const auto fill_took = seconds_since(filling);
+
+  store.reset();
+  const auto opening_at = Clock::now();
+  store_options.fresh = false;
+  store = open(root, options.directory, "open", disk.get_executor(), io.get_executor(), store_options);
+  const auto open_took = seconds_since(opening_at);
+  std::printf(
+      "{\"what\":\"open\",\"gib\":%zu,\"kept\":%llu,\"fill_seconds\":%.1f,\"votes_after_reopen\":%s,\"open_seconds\":%.2f,"
+      "\"open_seconds_per_gib\":%.2f,\"peak_mib\":%.0f}\n",
+      options.open_gib, static_cast<unsigned long long>(kept), fill_took, store->ready() ? "true" : "false", open_took,
+      open_took / static_cast<double>(options.open_gib), peak_mib());
+  store.reset();
+  disk.join();
+}
 
 int main(int argc, char** argv) {
   try {
@@ -234,10 +283,12 @@ int main(int argc, char** argv) {
     for (const size_t spaces : {size_t{1}, size_t{8}})
       for (const size_t depth : {size_t{1}, size_t{32}}) keeps(root, options, spaces, depth);
     if (options.large > 0) large(root, options);
+    if (options.open_gib > 0) opening(root, options);
     std::filesystem::remove_all(options.directory);
     return 0;
   } catch (const std::exception& error) {
-    std::cerr << "dagda-agree-bench: " << error.what() << "\nusage: dagda-agree-bench --dir DIR [--seconds N] [--value BYTES] [--names N] [--large BYTES]\n";
+    std::cerr << "dagda-agree-bench: " << error.what()
+              << "\nusage: dagda-agree-bench --dir DIR [--seconds N] [--value BYTES] [--names N] [--large BYTES] [--open-gib N]\n";
     return 1;
   }
 }
