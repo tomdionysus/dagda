@@ -249,7 +249,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
         _options(options),
         _suite(parts.suite),
         _envelope(_suite.frames.nonce_size() + _suite.frames.tag_size()),
-        _max_frame(length_bytes + _envelope + header_bytes + _options.chunk_bytes + frame_slack) {
+        _max_frame(length_bytes + _envelope + header_bytes + _options.chunk_bytes + frame_slack),
+        _max_queued(_options.max_queued_bytes != 0 ? _options.max_queued_bytes : 2 * static_cast<uint64_t>(_options.max_value_bytes)) {
     if (!_key) throw std::invalid_argument("a durable acceptor store needs the node-local key");
     if (_options.chunk_bytes == 0 || _options.chunk_bytes > 64 * 1024 * 1024) throw std::invalid_argument("chunk_bytes is from 1 to 64 MiB");
     if (_options.segment_bytes == 0) throw std::invalid_argument("segment_bytes is at least 1");
@@ -275,13 +276,22 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   }
 
   void keep(Slot slot, const Held& held, std::function<void(Kept)> done) {
+    uint64_t bytes = 0;
+    for (const auto& state : held.states) bytes += (state.value ? state.value->size() : 0) + (state.delta ? state.delta->size() : 0);
+    bool refused = false;
+    bool start = false;
     {
       Lock lock(_mutex);
-      _queue.push_back({slot, held, std::move(done)});
-      if (_running) return;
-      _running = true;
+      // Past the queue's bound, refused and asked again; one keep alone always waits.
+      refused = !_queue.empty() && _queued_bytes + bytes > _max_queued;
+      if (!refused) {
+        _queue.push_back({slot, held, std::move(done), bytes});
+        _queued_bytes += bytes;
+        start = !std::exchange(_running, true);
+      }
     }
-    post_run();
+    if (refused) return answer(std::move(done), Kept{});
+    if (start) post_run();
   }
 
   bool ready() const { return _ready.load() && !_failed.load(); }
@@ -352,6 +362,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     Slot slot;
     Held held;
     std::function<void(Kept)> done;
+    uint64_t bytes = 0;
   };
   // What a batch has written and not yet synced: what later keeps in it see, and what the index
   // becomes once it is. A name erased is there with nothing.
@@ -998,6 +1009,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     if (_queue.empty()) return std::nullopt;
     auto out = std::move(_queue.front());
     _queue.pop_front();
+    _queued_bytes -= out.bytes;
     return out;
   }
 
@@ -1017,7 +1029,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     try {
       if (!_failed.load()) begin();
       while (pending) {
-        auto& [slot, held, done] = *pending;
+        auto& [slot, held, done, bytes] = *pending;
         auto& out = answers.emplace_back(std::exchange(done, nullptr), Kept{}).second;
         if (!_failed.load()) {
           try {
@@ -1555,6 +1567,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   // A frame's nonce and tag, and the longest frame there is.
   const uint64_t _envelope;
   const uint64_t _max_frame;
+  const uint64_t _max_queued;
   // Every file's associated data but the segment's number.
   Bytes _aad;
   std::unique_ptr<dannan::storage::Lock> _lock;
@@ -1586,6 +1599,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   uint64_t _live DANNAN_GUARDED_BY(_mutex) = 0;
   Figures _figures DANNAN_GUARDED_BY(_mutex);
   std::deque<Pending> _queue DANNAN_GUARDED_BY(_mutex);
+  // The value and delta bytes of what _queue holds.
+  uint64_t _queued_bytes DANNAN_GUARDED_BY(_mutex) = 0;
   bool _running DANNAN_GUARDED_BY(_mutex) = false;
 };
 
