@@ -778,12 +778,27 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   }
 
   void write_keep(Slot slot, const SlotState& record, std::vector<Change>& changes, Stage& stage) {
+    // Where the keep begins, so that one refused at the bound takes its chunk frames back with it.
+    const auto mark_bytes = head().bytes;
+    const auto mark_buffer = _buffer.size();
+    const auto mark_next = _next;
     Writer body;
     body.u32(slot);
     write(body, record);
     write(body, stage.floor);
     body.u32(static_cast<uint32_t>(changes.size()));
     for (auto& change : changes) encode(body, change);
+    if (length_bytes + _envelope + header_bytes + body.data().size() > _max_frame) {
+      if (head().bytes == mark_bytes) {
+        _buffer.resize(mark_buffer);
+      } else {
+        head().file->truncate(mark_bytes + mark_buffer).or_throw();
+        head().bytes = mark_bytes + mark_buffer;
+        _buffer.clear();
+      }
+      _next = mark_next;
+      throw RefusedKeep("its frame would be longer than " + std::to_string(_max_frame) + " bytes, the longest there is");
+    }
     const auto frame = put_frame(kind_keep, body.data());
     auto& at = stage.slots[slot];
     at.record = record;
@@ -1349,7 +1364,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
         const auto word = window.at(offset, length_bytes);
         const uint64_t length = Reader(word).u32();
         frame_bytes = length_bytes + length;
-        if (length >= _envelope && frame_bytes <= segment.bytes - offset)
+        // Longer than any frame there is: damage, and never read.
+        if (length >= _envelope && frame_bytes <= segment.bytes - offset && frame_bytes <= _max_frame)
           plain = open(segment.key, aad, window.at(offset + length_bytes, static_cast<size_t>(length)));
       }
       if (!plain) {
