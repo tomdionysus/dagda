@@ -21,9 +21,17 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
     file). The exact contract change of stage 2 was sent to all of them and accepted (2026-12-21).
   - **Waits on it:** push-back fix (2), tombstones to absent members (answered by stage 3); node 4 and the drop assertion in the five-node split test.
 
-### In flight (2026-12-22; saturn, `/root/dagda-w015`, one build directory, -j1)
+### In flight (2026-12-22; jupiter, `/root/dagda-w015`, one build directory, -j1)
 
-  - **Jupiter went down about 17:37Z 2026-12-22 (the coordinator: unreachable on both links); its build area and every result not already read are lost.** The chain was rebuilt on saturn at 17:43Z: `sat-gate.sh` (jup-gate.sh with the configure's prefix path), `sat-perm.sh` (jup-perm.sh), `sat-chain.sh`; pin copied from /root/dagda-held/pin (0.15.0). One core claimed until 2026-12-23T01:41Z; move it if the chain runs past, release when `lanesred-chain.done` appears. Order: `openred` (d2aa78a3c), `alone3` (b853b29ce, **the whole suite**, the gate of record for owed-alone's merge), `horizonred` (615b9d35e with e0847ff4c's sim_store_test.cpp: the same reds as before), `claimsred`, `majred`, `maj`, `ret4`, `virginred`, `lanesred`, with the filters below. Each writes `gate-<tree>.out` and `<tree>-chain.done`. Results seen before the loss are kept below; the rest is to run again.
+  - **The whole chain ended on jupiter by 03:11Z 2026-12-22, before it went down (17:37Z); its disk survived and every result is read. No claim held.** (A rerun begun on saturn was stopped when that was found.)
+    - `horizonred`: 4 failed (`...OwesNothingOnceItsPeersAreRetired`, `ControlDebtsToRetiredMembersEnd`, `WhatIsOwedToMembersForgottenAtTheHorizon...`, `WhatIsWrittenPastTheHorizon...`), 2 passed (the RestartedAlone guards): **red as predicted.**
+    - `openred` (d2aa78a3c): 2 failed (`ADebtWaitsForAMemberLastHeardOfBeforeItsStoreOpened`, `WhatIsWrittenWhileAMembersStoreOpensIsOwedToIt`), 1 passed (the no-store guard): **red as predicted.**
+    - **`alone3` (6ca067e80, `SimStore.*`): 52 passed, 1 FAILED, `WhatIsWrittenPastTheHorizonIsOwedToTheForgottenMembers` (:1815, 60 s).** Its mend 18eed5982 was never run alone (alone2 was replaced), so it is not yet known whether 18eed5982 never mended it or c27c767d6 broke it. **To find by reading, then a direct run; owed-alone does not merge until it passes and one whole suite has run.**
+    - `claimsred` (a267c7f3f): 1 failed (`NodeMaintenance.AReferenceACommitEndsLeavesAHolderWithoutTheSpace`, :756), 3 passed: **red; stage 2's code may start.**
+    - `majred` (9edbd0f1e): 3 failed, `AMajorityRegisterSpaceStillCountsTheActiveNodes` passed: **red as predicted.** `maj` (c12defebc, `SimStore.*:Lease*:HeadsSurvey.*:Context*`): **130 passed, 0 failed: green.**
+    - `ret4` (a1097aefd, `StoreRepair.*:NodeMaintenance.*:SimStore.*`): 168 passed, 5 failed, 1 skipped (a permission case, filtered run): `ANodeCutIntoTheMinorityHoldsItsRepair...` (:1490), `NodesCutOffTogether...` (:1576, waits on space-members), `StoreRepair.ADebtOutlivesAQuietPass` (:879), `ARetryLeftWaitingWakesRepairWithNoEvent` and `WhatPromptReplicationDeliversAfterTheSurveyDoesNotHoldTheQueue` (:3011-3013, "unknown file"). **Causes to read; not ready, as before.**
+    - `virginred` (904c5f3f7): `AVirginSpaceIsNotLeftWaitingForANodeWithoutIt` failed (:348), the guard passed: **red.**
+    - `lanesred` (11e46dd23): all 4 `OwedPastASilent*` failed: **red; the owed-lanes mend may start (after owed-alone).**
   - **`jup-gate.sh <tree> suite` ends by rerunning the 3 permission cases unprivileged (jup-perm.sh; not yet seen run that way):** a suite is a gate of record only with 0 other skips. `merged` (develop 8b07bd3ba) is done: 58 passed, 0 failed, 0 skipped.
   - **The chain, in order; about 47-63 min a rebuild; outputs `gate-<tree>.out`:**
     1. `gonered`, `gonemut`, `alonered`: reds expected (owedred-chain.done).
