@@ -247,7 +247,7 @@ TEST_F(LedgerRetention, ARemovesReleaseTakesOnlyWhatItsClockDominatesOnTheObject
 // under a clock of any length takes the claim, leaves a record no larger than
 // the claims it took, and reopens: a record past the trie's bound would be
 // refused only after its frame was journalled, and the node would not start.
-TEST(LedgerRetention, AReleaseUnderALongClockTakesTheClaimAndReopens) {
+TEST_F(LedgerRetention, AReleaseUnderALongClockTakesTheClaimAndReopens) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   const auto here = NodeId::random();
@@ -255,14 +255,14 @@ TEST(LedgerRetention, AReleaseUnderALongClockTakesTheClaimAndReopens) {
   RetentionClock clock{{here, 1}, {away, 3}};
   while (clock.size() < 5000) clock[NodeId::random()] = 9;
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     for (uint8_t n = 1; n <= 4; ++n) retention.retain(data, id(n), {here, 1});
     // Claimed again past the clock: the later claim stays, whatever the clock.
     retention.retain(data, id(2), {away, 4});
     EXPECT_EQ(retention.release_unreferenced(data, std::vector<ObjectId>{id(3), id(4)}, clock, 16), 2u);
     EXPECT_EQ(retention.release_observed(data, {id(3)}, clock), 1u);
   }
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   EXPECT_FALSE(reopened.retained(data, id(1)));
   EXPECT_EQ(reopened.claims(data, id(2)).adds, (std::map<NodeId, uint64_t>{{away, 4}}));
   EXPECT_FALSE(reopened.retained(data, id(3)));
@@ -279,7 +279,7 @@ TEST(LedgerRetention, AReleaseUnderALongClockTakesTheClaimAndReopens) {
 // New (discipline 3): a claim the object's record has no room for is refused
 // before it is journalled, so the claims already made and the next start are
 // untouched, and a release still frees a full record.
-TEST(LedgerRetention, AClaimThatDoesNotFitIsRefusedBeforeItIsJournalled) {
+TEST_F(LedgerRetention, AClaimThatDoesNotFitIsRefusedBeforeItIsJournalled) {
   dannan::test::TempDir t;
   const auto state = t.path() / "state";
   constexpr size_t origins = (ObjectTrie::value_max - 4) / 24;
@@ -287,12 +287,12 @@ TEST(LedgerRetention, AClaimThatDoesNotFitIsRefusedBeforeItIsJournalled) {
   while (clock.size() < origins) clock[NodeId::random()] = 2;
   const auto late = NodeId::random();
   {
-    auto retention = open_store(state);
+    auto retention = open_store(files(), state);
     for (const auto& [origin, sequence] : clock) retention.retain(data, id(1), {origin, sequence});
     EXPECT_THROW(retention.retain(data, id(1), {late, 1}), std::runtime_error);
     retention.retain(data, id(2), {late, 1});
   }
-  auto reopened = open_store(state);
+  auto reopened = open_store(files(), state);
   EXPECT_EQ(reopened.claims(data, id(1)).adds, clock);
   EXPECT_TRUE(reopened.retained(data, id(2)));
   // A clock behind every claim takes none and needs no room.
