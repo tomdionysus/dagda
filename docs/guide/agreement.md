@@ -42,7 +42,8 @@ The last case is also what a new node looks like. `DurableStoreOptions::fresh` t
 apart: it is the host's word that this node id has never voted in this space. Set it only where
 that is known, such as when founding a cluster, or when the node has just been given a new id. It
 is wrong for a node whose disk was replaced, however empty its directory is. Leaving it false is
-always safe.
+always safe. A directory with any trace of having been written is never taken as fresh, and each
+time the word is honoured the store logs a warning naming the directory and the space.
 
 A store that does not vote is caught up from the other replicas by
 `Agreement::recover(space, deadline, executor, on_register, done)`, which tells the store when it
@@ -58,7 +59,14 @@ is noticed rather than taken for a crash. Two cases are not noticed:
 - the last synced writes are damaged before their note reached the disk;
 - the disk said it had synced what it had not, and lost the note with it.
 
-The store then votes without them, and the space may lose a committed write.
+The store then votes without them, and the space may lose a committed write. So may a node given
+`fresh` whose directory was wiped or whose disk was replaced: nothing is left on it to show it ever
+voted, and the warning at open is the only sign. That is a known limit, and why `fresh` is the
+host's word, never the store's guess.
+
+At open each value read back is checked against the record that names it: its length, its place
+and its sums. One that disagrees is lost state, and the store does not vote. A record in the log's
+tail longer than any keep could have written is taken as the end of the log, cut, and never opened.
 
 A full disk refuses the write and nothing else. After any other failed write or sync, or a value
 that cannot be read back, the store stops voting until it is opened again; `figures().failed` says
@@ -69,7 +77,11 @@ key, so none counts against the node-local key itself (see "Seals under each key
 
 A value over `max_value_bytes` (16 MiB by default) is refused. Every state, and every value up to
 `small_value_bytes` (4 KiB), is held in memory; longer values are read from disk when asked for.
-Writes that arrive while a sync is under way share the next one. The space's files are rewritten as
+Writes that arrive while a sync is under way share the next one. Those waiting hold at most
+`max_queued_bytes` of values (0, the default, means twice `max_value_bytes`); a keep past it is
+refused, the store goes on, and the agreement asks again. A keep alone is never refused for this,
+whatever its size under `max_value_bytes`. A keep whose record would pass the frame bound, derived
+from `max_value_bytes`, is refused too. The space's files are rewritten as
 values change, so they stay in proportion to what it holds.
 
 `page()` lists a slot's names in order, with or without their values. It reads only this node's
