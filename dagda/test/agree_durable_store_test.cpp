@@ -691,6 +691,43 @@ TEST(AgreeDurableStore, AFrameOverTheBoundInTheTailIsCutAndNeverOpened) {
   EXPECT_EQ(rig.disk.stat(rig.segments().at(0)).or_throw().size, size) << "not cut";
 }
 
+// Case 4: a keep's pieces are checked against the frames replay read, at open: each names a frame
+// read, with the same length, and lies inside it. A frame of the wrong length where a piece points is
+// a value that is gone: the name is forgotten, and the store has lost state.
+TEST(AgreeDurableStore, APieceThatDisagreesWithItsFrameIsLostStateAtOpen) {
+  Rig rig;
+  rig.options.segment_bytes = 1 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"big", whole(2, Bytes(1000, 7))}})).kept);
+  rig.store.reset();
+  rig.run();
+  auto file = rig.disk.open(rig.segments().at(0), dannan::storage::OpenMode::writing()).or_throw();
+  const auto aad = segment_aad(1);
+  const auto key = file_key(*rig.suite, *file, aad);
+  const auto size = file->size().or_throw();
+  std::vector<std::pair<uint64_t, Bytes>> frames;
+  for (uint64_t at = 16; at < size;) {
+    auto [plain, next] = opened_frame(*rig.suite, key, aad, *file, at);
+    frames.emplace_back(at, std::move(plain));
+    at = next;
+  }
+  // The last chunk, then the keep.
+  ASSERT_GE(frames.size(), 3u);
+  const auto chunk = frames[frames.size() - 2];
+  const auto keep_at = frames.back().first;
+  Bytes keep(static_cast<size_t>(size - keep_at));
+  ASSERT_EQ(file->read_at(keep_at, keep).or_throw(), keep.size());
+  auto longer = chunk.second;
+  longer.push_back(0);
+  file->truncate(chunk.first).or_throw();
+  file->append(sealed_frame(*rig.suite, key, aad, longer)).or_throw();
+  file->append(keep).or_throw();
+  file->sync().or_throw();
+  ASSERT_NO_THROW(rig.open());
+  EXPECT_FALSE(rig.store->ready()) << "a piece that names a frame of another length was taken as whole";
+  EXPECT_FALSE(rig.store->figures().failed);
+}
+
 // The writer's side of the bound: a keep whose frame would be longer than max_frame_bytes is
 // refused, and the store is unharmed.
 TEST(AgreeDurableStore, AKeepWhoseFrameWouldPassTheBoundIsRefused) {
