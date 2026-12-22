@@ -21,6 +21,14 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
     file). The exact contract change of stage 2 was sent to all of them and accepted (2026-12-21).
   - **Waits on it:** push-back fix (2), tombstones to absent members (answered by stage 3); node 4 and the drop assertion in the five-node split test.
 
+### DurableStore comes forward (the maintainer, 2026-12-22)
+
+- **Decision (the maintainer, through Anghammarad and the coordinator, 2026-12-22): "Bring Dagda's forward".** The durable AcceptorStore comes ahead of the v20 cut, because the real cluster is the priority and Anghammarad, Kvasir, Ath and Lugh wait on it. The coordinator's placement of 2026-12-07 is superseded. He turned down an interim store in Anghammarad.
+- **Decision (the maintainer, asked here 2026-12-22): it is its own 0.9.0**, cut from develop on Dannan 0.15.0 once DurableStore's gate passes. It also carries what develop holds (wrap/2, P0 stage 1, owed-alone), none of it one way. **The v20 layout and P0 stages 2 to 4 become 0.10.0**, the one-way upgrade line first in its notes; every older "0.9.0" for those means 0.10.0.
+- **Decision (the maintainer, same round): branches already written merge in gaps** (lease-majority, space-members and the like) when cores are idle, each by its own gate; DurableStore's rebase follows develop.
+- Order: owed-alone's suite (alone4) and merge; then `feature/durable-store` rebased onto develop (31 commits ahead, 698 behind; it brings `feature/clock-growth` and `feature/owed-counts`, neither on develop); then the owed items below, each red first; then the whole suite; then the 0.9.0 matrix once.
+- Owed (Decisions of 2026-12-13, unchanged): the AEAD and KDF through `dannan::crypto::Suite` in `Parts`; the per-file salt and key and the new envelope from the first frame; `max_frame_bytes` and the six refusals with their three mends; `max_queued_bytes`; the WARN on `fresh`; the wiped-disk known limit in the docs; the seal counter per root key in figures and status; open time per GiB on a Pi 4 and a Pi 5; the keeps-a-second bench (one space and eight, beside the device's sync rate) to Dannan, Kvasir and Ath; the 512 MiB bench run; the docs gate on its headers; the WIP commits squashed.
+
 ### In flight (2026-12-22; jupiter, `/root/dagda-w015`, one build directory, -j1)
 
   - **The whole chain ended on jupiter by 03:11Z 2026-12-22, before it went down (17:37Z); its disk survived and every result is read. No claim held.** (A rerun begun on saturn was stopped when that was found.)
