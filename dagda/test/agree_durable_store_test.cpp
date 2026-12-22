@@ -1147,17 +1147,19 @@ TEST(AgreeDurableStore, NoFrameOpensUnderTheNodeLocalKeyItself) {
     auto file = rig.disk.open(path, dannan::storage::OpenMode::reading()).or_throw();
     Bytes bytes(static_cast<size_t>(file->size().or_throw()));
     ASSERT_EQ(file->read_at(0, bytes).or_throw(), bytes.size());
-    if (bytes.size() < 4) continue;
-    const uint64_t length = dannan::net::Reader(std::span<const uint8_t>(bytes).first(4)).u32();
-    if (length > bytes.size() - 4) continue;
     dannan::net::Writer aad;
     const std::string label = "dagda/agree/1";
     aad.raw(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(label.data()), label.size()));
     aad.fixed(domain::domain_v1.bytes);
     aad.fixed(heads::space_id(domain::domain_v1, "space").bytes);
     aad.u64(1);
-    EXPECT_FALSE(heads::open_frame(*test::key_of(9), aad.data(), std::span<const uint8_t>(bytes).subspan(4, static_cast<size_t>(length))))
-        << path.string() << " opens under the node-local key";
+    // Wherever the first frame begins.
+    for (size_t at = 0; at < 64 && at + 4 < bytes.size(); ++at) {
+      const uint64_t length = dannan::net::Reader(std::span<const uint8_t>(bytes).subspan(at, 4)).u32();
+      if (length > bytes.size() - at - 4) continue;
+      EXPECT_FALSE(heads::open_frame(*test::key_of(9), aad.data(), std::span<const uint8_t>(bytes).subspan(at + 4, static_cast<size_t>(length))))
+          << path.string() << " opens under the node-local key at " << at;
+    }
   }
 }
 
