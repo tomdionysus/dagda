@@ -62,7 +62,8 @@ The store then votes without them, and the space may lose a committed write.
 
 A full disk refuses the write and nothing else. After any other failed write or sync, or a value
 that cannot be read back, the store stops voting until it is opened again; `figures().failed` says
-so.
+so. `figures().seals` counts the frames sealed since it was opened; each is under its own file's
+key, so none counts against the node-local key itself (see "Seals under each key" in objects.md).
 
 ## Sizes
 

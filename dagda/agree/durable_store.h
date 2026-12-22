@@ -164,6 +164,9 @@ class DAGDA_EXPORT DurableStore final : public dannan::agree::AcceptorStore {
     uint64_t keeps = 0;
     /// See keeps.
     uint64_t syncs = 0;
+    /// Frames sealed since it was opened. Each is under its own file's key, drawn from the
+    /// node-local key and that file's salt, so none counts against the node-local key itself.
+    uint64_t seals = 0;
     /// It stopped on a fault; only opening it again clears that.
     bool failed = false;
   };
