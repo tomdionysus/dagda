@@ -3,6 +3,12 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-22: owed-alone, what is owed to a member alone, retired, forgotten or still opening, on develop at 795c25dda
+
+Merged `feature/owed-alone` (head e262f3335) into develop; pushed to origin and the forge with c5766ec1b (the changelog's one-way note). What is owed now outlives a writer restarted alone; a retired member is owed nothing and is in no replication set; a member past Dannan's horizon is still owed, and what is written meanwhile owes it; a member whose store has not opened yet is owed (the `dagda/hosts` advert, from `Node::prepare()`, withdrawn once `dagda/extents` stands in its place, so an open store's record carries no more adverts); `StoreControlFetch.AStopEndsABoundedPullWhosePeerNeverAnswers` is mended (2fa796986), counted apart.
+Reds seen first (jupiter, 2026-12-21): `alonered` 41 passed, 2 failed; `horizonred` 4 failed, 2 passed; `openred` 2 failed, 1 passed. Findings on the way: `alone3` failed `WhatIsWrittenPastTheHorizonIsOwedToTheForgottenMembers` at its precondition, a wait too short for Dannan's forgetting on a loaded Pi (e3acdbfbc gives it its own wait after `alone()`); `alone4` (saturn, e3acdbfbc) 1594 passed, 1 failed, `DistributedStore.TheStoresFiguresTravelAsOneAdvert` (7 adverts, not 6: the maintainer's 2026-11-15 limit), mended by withdrawing the hosting advert once open (e262f3335).
+**Gate of record: `alone5` (saturn, Clang Release, e262f3335, 2026-12-22 21:05Z): 1595 passed, 0 failed, 3 skipped (the permission cases), which pass unprivileged (3 of 3).**
+
 ## 2026-12-21: P0 stage 1, a holder's sweep with no owner, in develop at 8b07bd3ba
 
 feature/holder-sweep (b809c58e2 the code, f1e265eb7 a correction to its own test's premise), pushed to origin and the forge. A node with no owner registered and no register space open frees what its claims have released, at an instant delete and by the sweep; what is still claimed, or was never claimed there, stays. Design and detail: 2026-12-21-collection-liveness.md.
