@@ -5,8 +5,6 @@
 // Licensed under the GNU GPLv3 - see <https://www.gnu.org/licenses/gpl-3.0.html>
 //
 
-#include "dagda/agree/durable_store.h"
-
 #include <gtest/gtest.h>
 
 #include <boost/asio/io_context.hpp>
@@ -16,6 +14,7 @@
 #include <string>
 #include <vector>
 
+#include "dagda/agree/durable_store.h"
 #include "dagda/heads/sealed_file.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/agree/memory_store.h"
@@ -115,10 +114,9 @@ struct Rig {
   void open(uint8_t fill = 9) {
     store.reset();
     run();
-    store = std::make_unique<DurableStore>(
-        DurableStore::Parts{disk, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(), io.get_executor(),
-                            dannan::status::ScopedLogger(sink, "agree")},
-        appending(), options);
+    store = std::make_unique<DurableStore>(DurableStore::Parts{disk, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(), io.get_executor(),
+                                                               dannan::status::ScopedLogger(sink, "agree")},
+                                           appending(), options);
   }
   // Open as after a power cut: only what was durable remains.
   void crash_and_open(bool tear) {
@@ -358,6 +356,76 @@ TEST(AgreeDurableStore, DamageBeforeASyncedKeepIsLostStateAndWhatIsLeftIsKept) {
   EXPECT_EQ(rig.state("c").value, Bytes{3});
 }
 
+// Damage to the last keep reads as a write cut short by a crash; the note beside the log says it
+// was synced. Its copies lie at 0 and 4096, written in turn.
+TEST(AgreeDurableStore, DamageToTheLastSyncedKeepIsLostStateWhileEitherCopyOfTheNoteSaysSo) {
+  struct Case {
+    const char* what;
+    std::vector<uint64_t> torn;
+    bool ready;
+  };
+  // Keeps 1 and 3 are noted at 0, keep 2 at 4096: the newest is the copy at 0.
+  for (const auto& [what, torn, ready] :
+       {Case{"both whole", {}, false}, Case{"the older torn", {4096}, false}, Case{"the newest torn", {0}, true}, Case{"both torn", {0, 4096}, true}}) {
+    SCOPED_TRACE(what);
+    Rig rig;
+    rig.options.segment_bytes = 1 << 20;
+    rig.open();
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+    const auto at = rig.store->figures().file_bytes;
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"c", whole(4, {3})}})).kept);
+    rig.store.reset();
+    rig.run();
+    rig.damage(rig.segments().at(0), at + 50);
+    for (const auto offset : torn) rig.damage(root / "note", offset + 20);
+    rig.open();
+    EXPECT_EQ(rig.store->ready(), ready);
+    EXPECT_EQ(rig.state("a").value, Bytes{1});
+    EXPECT_EQ(rig.state("b").value, Bytes{2});
+    EXPECT_EQ(rig.state("c"), AcceptorState{});
+    // Behind it once caught up, and the keeps that follow are noted above what was lost.
+    rig.store->caught_up();
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"d", whole(5, {4})}})).kept);
+    rig.open();
+    EXPECT_TRUE(rig.store->ready());
+    EXPECT_EQ(rig.state("d").value, Bytes{4});
+  }
+}
+
+TEST(AgreeDurableStore, ATornNoteAloneLosesNothing) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+  rig.store.reset();
+  rig.run();
+  rig.damage(root / "note", 20);
+  rig.damage(root / "note", 4096 + 20);
+  rig.open();
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("a").value, Bytes{1});
+  EXPECT_EQ(rig.state("b").value, Bytes{2});
+}
+
+TEST(AgreeDurableStore, ANoteWithoutItsLogIsLostStateWhateverTheHostSays) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  rig.store.reset();
+  rig.run();
+  for (const auto& path : rig.segments()) rig.disk.remove(path).or_throw();
+  rig.disk.remove(root / "state").or_throw();
+  ASSERT_TRUE(rig.options.fresh);
+  rig.open();
+  EXPECT_FALSE(rig.store->ready());
+  rig.store->caught_up();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+  rig.open();
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("b").value, Bytes{2});
+}
+
 TEST(AgreeDurableStore, AMissingSegmentIsLostState) {
   for (const bool newest : {false, true}) {
     Rig rig;
@@ -516,6 +584,27 @@ TEST(AgreeDurableStore, PagesASlotInTheOrderOfItsNames) {
   EXPECT_EQ(page(std::nullopt, {.value_bytes = 10}), "a+") << "a value past the bound comes alone";
   EXPECT_EQ(page("e", {}), "");
   EXPECT_EQ(page(std::nullopt, {.names = 9, .value_bytes = 10, .values = false}), "abcde");
+}
+
+// What a recovering node asks its peers for: a name left out is a vote forgotten.
+TEST(AgreeDurableStore, ListsEveryNameWithAnyStateThoughItHoldsNoValue) {
+  Rig rig;
+  rig.open();
+  AcceptorState promised;
+  promised.promised = ballot(5);
+  auto removed = whole(3, {});
+  removed.value.reset();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"held", whole(2, Bytes(100, 1))}, {"promised", promised}, {"removed", removed}})).kept);
+  for (const bool reopened : {false, true}) {
+    SCOPED_TRACE(reopened ? "reopened" : "as kept");
+    if (reopened) rig.crash_and_open(false);
+    const auto all = rig.load(*rig.store, 0, {}, true, false);
+    ASSERT_EQ(all.names, (std::vector<Name>{name_of("held"), name_of("promised"), name_of("removed")}));
+    EXPECT_TRUE(all.states.at(0).has_value);
+    EXPECT_FALSE(all.states.at(0).value) << "values were not asked for";
+    EXPECT_EQ(all.states.at(1), promised);
+    EXPECT_EQ(all.states.at(2), removed);
+  }
 }
 
 TEST(AgreeDurableStore, AValueThatWillNotReadBackIsNeverCalledAbsent) {
