@@ -17,8 +17,13 @@
 #include <fstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/heads/sealed_file.h"
+#include "dagda/store/object_id.h"
+#include "dagda/store/sealing.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/root.h"
 #include "dannan/crypto/openssl/standard.h"
@@ -134,6 +139,34 @@ TEST_F(DomainStorageKey, TheNodeLocalKeyOutlivesTheCustodyUpgradeOnTheBridge) {
   const auto bridge = StorageKey::derive_node_local(custody, crypto.suite().kdf_v1);
   EXPECT_EQ(hex(bridge.bytes()), hex(expected.reveal()));
   EXPECT_NE(hex(bridge.bytes()), hex(custody.derive(node_local_label).reveal()));
+}
+
+// A key takes about 2^32 seals under fresh random nonces (the coordinator, 2026-12-13, the
+// nonce finding): every seal under a root key is counted on that key, so the live rate is
+// measured, not inferred. Opening draws no nonce and counts nothing.
+TEST_F(DomainStorageKey, CountsEverySealMadeUnderItAndNoOpen) {
+  StorageKey key(dannan::identity::Secret::random(32));
+  EXPECT_EQ(key.seals(), 0u);
+  const auto scheme = store::SealingScheme::v19(domain_v1);
+  std::vector<uint8_t> plain{1, 2, 3, 4};
+  const auto id = store::object_id(plain);
+  const auto sealed = store::seal_object(key, scheme, id, plain);
+  EXPECT_EQ(key.seals(), 1u);
+  (void)store::open_object(key, scheme, id, sealed.nonce, sealed.tag, sealed.ciphertext, plain.size());
+  EXPECT_EQ(key.seals(), 1u);
+  std::vector<uint8_t> out(plain.size());
+  (void)store::seal_object_into(key, scheme, id, plain, out);
+  (void)store::seal_object_in_place(key, scheme, id, plain);
+  EXPECT_EQ(key.seals(), 3u);
+  const heads::Magic magic{'D', 'A', 'G', 'D', 'A', 'T', 'S', 'T'};
+  const std::vector<uint8_t> aad{9};
+  const auto file = heads::seal_file(key, magic, aad, std::vector<uint8_t>{5});
+  (void)heads::open_file(key, magic, aad, file);
+  (void)heads::seal_frame(key, aad, std::vector<uint8_t>{6});
+  EXPECT_EQ(key.seals(), 5u);
+  // A key moved keeps its count.
+  StorageKey moved(std::move(key));
+  EXPECT_EQ(moved.seals(), 5u);
 }
 
 TEST_F(DomainStorageKey, IsThirtyTwoBytesOrRefused) {
