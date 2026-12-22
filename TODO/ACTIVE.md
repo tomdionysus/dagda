@@ -21,9 +21,9 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
     file). The exact contract change of stage 2 was sent to all of them and accepted (2026-12-21).
   - **Waits on it:** push-back fix (2), tombstones to absent members (answered by stage 3); node 4 and the drop assertion in the five-node split test.
 
-### In flight (2026-12-21; jupiter, `/root/dagda-w015`, one build directory, -j1)
+### In flight (2026-12-22; saturn, `/root/dagda-w015`, one build directory, -j1)
 
-  - **One core claimed until 2026-12-22T08:00Z ("Dagda"); move the end if the chain runs past it, release when `lanesred-chain.done`, the chain's last, appears** (`claim-board release corvus-jupiter`). Logs over ssh; a failure is read, never rerun; no loops of a racy case to see (force the order instead).
+  - **Jupiter went down about 17:37Z 2026-12-22 (the coordinator: unreachable on both links); its build area and every result not already read are lost.** The chain was rebuilt on saturn at 17:43Z: `sat-gate.sh` (jup-gate.sh with the configure's prefix path), `sat-perm.sh` (jup-perm.sh), `sat-chain.sh`; pin copied from /root/dagda-held/pin (0.15.0). One core claimed until 2026-12-23T01:41Z; move it if the chain runs past, release when `lanesred-chain.done` appears. Order: `openred` (d2aa78a3c), `alone3` (b853b29ce, **the whole suite**, the gate of record for owed-alone's merge), `horizonred` (615b9d35e with e0847ff4c's sim_store_test.cpp: the same reds as before), `claimsred`, `majred`, `maj`, `ret4`, `virginred`, `lanesred`, with the filters below. Each writes `gate-<tree>.out` and `<tree>-chain.done`. Results seen before the loss are kept below; the rest is to run again.
   - **`jup-gate.sh <tree> suite` ends by rerunning the 3 permission cases unprivileged (jup-perm.sh; not yet seen run that way):** a suite is a gate of record only with 0 other skips. `merged` (develop 8b07bd3ba) is done: 58 passed, 0 failed, 0 skipped.
   - **The chain, in order; about 47-63 min a rebuild; outputs `gate-<tree>.out`:**
     1. `gonered`, `gonemut`, `alonered`: reds expected (owedred-chain.done).
