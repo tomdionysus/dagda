@@ -3,6 +3,15 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-22: DurableStore v2 on Dannan 0.15.0, on feature/durable-store-090 at b77b5122b (pushed; not on develop)
+
+The durable acceptor store, rebased onto develop and Dannan 0.15.0, to contract v2 (`build/durable-contract.md`, accepted by the coordinator and Mimir). Its WIP commits squashed into two, the tree checked identical; every red its own commit before its code. On the branch:
+- Sealing through the node's Suite, a salt and key per file (reds `SealsAndDerivesThroughTheSuiteItIsGiven`, `NoFrameOpensUnderTheNodeLocalKeyItself`), the windowed damage scan, and the rebase's build mends for 0.15.0 and GCC 14.
+- The frame bound (a frame over `max_frame_bytes` in the tail is cut, never opened; a keep whose frame would pass it is refused); each piece checked against its frame at open; `max_queued_bytes` (0 = twice `max_value_bytes`; one keep alone never refused); a WARN when `fresh` is honoured. Red 74b6bbbe7: 5 failed, 44 passed; green `*Agree*:*Durable*` 49/49.
+- The seal counter (the coordinator's placement, 2026-12-13): `StorageKey` counts the seals made under it; `dagda.keys.domain.seals` and `dagda.keys.node_local.seals` in status; `DurableStore::Figures::seals`. Retag and the domain-key wrap are not counted, by design. Red f9c2b2d03 failed to build (no `seals()`); green 104/104 in its filter.
+- Docs: agreement.md, objects.md ("Seals under each key"), CHANGELOG.
+**Gate of record: mars, Release, Dannan 0.15.0, the tree of b77b5122b (as fa721a3f9), 2026-12-22 23:36Z: 1642 passed, 0 failed, 3 skipped (the permission cases), which pass unprivileged (3 of 3).** The suite before the bounds, at e0ed968ed: 1632 passed. The coordinator has every count.
+
 ## 2026-12-22: owed-alone, what is owed to a member alone, retired, forgotten or still opening, on develop at 795c25dda
 
 Merged `feature/owed-alone` (head e262f3335) into develop; pushed to origin and the forge with c5766ec1b (the changelog's one-way note). What is owed now outlives a writer restarted alone; a retired member is owed nothing and is in no replication set; a member past Dannan's horizon is still owed, and what is written meanwhile owes it; a member whose store has not opened yet is owed (the `dagda/hosts` advert, from `Node::prepare()`, withdrawn once `dagda/extents` stands in its place, so an open store's record carries no more adverts); `StoreControlFetch.AStopEndsABoundedPullWhosePeerNeverAnswers` is mended (2fa796986), counted apart.
