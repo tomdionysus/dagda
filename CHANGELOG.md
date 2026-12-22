@@ -2,6 +2,13 @@
 
 ## 0.9.0 (not released)
 
+**The move to 0.9.0 is one way and stops the whole cluster.** The domain key wrap is wrap/2 only (below), with no
+wrap/1 path, and Dannan 0.15.0's custody is v2 after `dannan-custody upgrade`: a node on 0.8.x cannot read what 0.9.0
+wraps, so every node moves together and none goes back. 0.9.0 carries the durable acceptor store, the post-quantum key
+wrap and the first stage of collection liveness. The layout v20 cut and collection liveness's later stages are 0.10.0,
+also one way (the maintainer, 2026-12-22). What 0.9.0 adds for v20 below is computed beside v19 and prepares the cut;
+nothing is written in the v20 layout.
+
 Contract version 9, on Dannan 0.15.0. The contract a hosted system holds adds calls and changes none, so a host built
 against an earlier version is served as it was; the program's root changes, because `dagda::Node` takes the wrap suite
 and the storage key (below).
