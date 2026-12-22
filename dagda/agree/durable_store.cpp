@@ -37,6 +37,7 @@ using dannan::agree::ReplicaSet;
 using dannan::agree::Slot;
 using dannan::agree::SlotState;
 using dannan::contract::Lock;
+using dannan::crypto::Secret;
 using dannan::net::Reader;
 using dannan::net::Writer;
 using dannan::storage::ErrorClass;
@@ -51,9 +52,12 @@ constexpr uint8_t kind_keep = 1;
 constexpr uint8_t kind_chunk = 2;
 // Version, kind, sequence, last synced.
 constexpr size_t header_bytes = 1 + 1 + 8 + 8;
-// A frame's length word, and the least its envelope is.
+// A frame's length word; the nonce and the tag that follow it are the suite's.
 constexpr uint64_t length_bytes = 4;
-constexpr uint64_t envelope_bytes = 12 + 16 + 4;
+// What every file begins with, so that each has a key of its own.
+constexpr uint64_t salt_bytes = 16;
+// What a frame may carry beyond a chunk: a keep's names and ballots.
+constexpr uint64_t frame_slack = 1024 * 1024;
 constexpr std::string_view label = "dagda/agree/1";
 constexpr std::string_view segment_suffix = ".seg";
 // The two copies of the note lie this far apart, so that one bad sector takes one of them.
@@ -206,13 +210,14 @@ std::optional<uint64_t> segment_index(std::string_view name) {
 }
 
 // A file read forwards, a window at a time. What at() gives holds until it is called again.
+// `slack` more is read each time, for a reader that asks for up to that much at every offset.
 class Window {
  public:
-  Window(File& file, uint64_t size) : _file(file), _size(size) {}
+  Window(File& file, uint64_t size, uint64_t slack = 0) : _file(file), _size(size), _slack(slack) {}
   std::span<const uint8_t> at(uint64_t offset, size_t count) {
     if (offset < _start || offset + count > _start + _buffer.size()) {
       _start = offset;
-      _buffer.resize(static_cast<size_t>(std::min<uint64_t>(std::max<uint64_t>(count, window), _size - offset)));
+      _buffer.resize(static_cast<size_t>(std::min<uint64_t>(std::max<uint64_t>(count, window) + _slack, _size - offset)));
       if (_file.read_at(offset, _buffer).or_throw() != _buffer.size()) throw std::runtime_error("a segment file ended before its size");
     }
     return std::span<const uint8_t>(_buffer).subspan(static_cast<size_t>(offset - _start), count);
@@ -222,6 +227,7 @@ class Window {
   static constexpr uint64_t window = 1024 * 1024;
   File& _file;
   uint64_t _size;
+  uint64_t _slack;
   uint64_t _start = 0;
   Bytes _buffer;
 };
@@ -240,7 +246,10 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
         _completions(std::move(parts.completions)),
         _logger(std::move(parts.logger)),
         _codec(std::move(codec)),
-        _options(options) {
+        _options(options),
+        _suite(parts.suite),
+        _envelope(_suite.frames.nonce_size() + _suite.frames.tag_size()),
+        _max_frame(length_bytes + _envelope + header_bytes + _options.chunk_bytes + frame_slack) {
     if (!_key) throw std::invalid_argument("a durable acceptor store needs the node-local key");
     if (_options.chunk_bytes == 0 || _options.chunk_bytes > 64 * 1024 * 1024) throw std::invalid_argument("chunk_bytes is from 1 to 64 MiB");
     if (_options.segment_bytes == 0) throw std::invalid_argument("segment_bytes is at least 1");
@@ -333,6 +342,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
  private:
   struct Segment {
     std::unique_ptr<File> file;
+    // What its frames seal under; none when the file has lost its salt, and then nothing in it opens.
+    Secret key;
     uint64_t bytes = 0;
     // The sequence its first frame has, or would have.
     uint64_t first = 0;
@@ -381,6 +392,60 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     out.raw(_aad);
     out.u64(segment);
     return out.take();
+  }
+
+  // ---- Sealing (build/durable-contract.md v2): every file begins with a salt of its own, and its
+  // frames seal under the key the suite's KDF draws from the node-local key, that salt, and what
+  // the file is. A value never passes through a Secret's locked pages: only keys do.
+
+  Secret key_for(std::span<const uint8_t> salt, std::span<const uint8_t> info) const {
+    return _suite.kdf.derive(_key->bytes(), salt, info, _suite.frames.key_size());
+  }
+  Bytes fresh_salt() const {
+    Bytes out(salt_bytes);
+    _suite.entropy.fill(out);
+    return out;
+  }
+  // A frame: its length, then the nonce, the ciphertext and the tag.
+  Bytes seal(const Secret& key, std::span<const uint8_t> aad, std::span<const uint8_t> plain) const {
+    const auto nonce_size = _suite.frames.nonce_size();
+    const uint64_t length = _envelope + plain.size();
+    if (length > std::numeric_limits<uint32_t>::max()) throw std::runtime_error("a frame too long to seal");
+    Writer word;
+    word.u32(static_cast<uint32_t>(length));
+    Bytes out(static_cast<size_t>(length_bytes + length));
+    std::copy(word.data().begin(), word.data().end(), out.begin());
+    const std::span<uint8_t> frame(out);
+    const auto nonce = frame.subspan(length_bytes, nonce_size);
+    _suite.entropy.fill(nonce);
+    _suite.frames.seal_into(key.reveal(), nonce, plain, frame.subspan(length_bytes + nonce_size, plain.size()), aad,
+                            frame.subspan(length_bytes + nonce_size + plain.size()));
+    return out;
+  }
+  // What a frame's envelope, all of it after the length, holds; nothing if it does not open.
+  std::optional<Bytes> open(const Secret& key, std::span<const uint8_t> aad, std::span<const uint8_t> envelope) const {
+    if (key.size() == 0 || envelope.size() < _envelope) return std::nullopt;
+    const auto nonce_size = _suite.frames.nonce_size();
+    const auto length = envelope.size() - _envelope;
+    Bytes out(length);
+    if (!_suite.frames.open_into(key.reveal(), envelope.first(nonce_size), envelope.last(_suite.frames.tag_size()), envelope.subspan(nonce_size, length), out,
+                                 aad))
+      return std::nullopt;
+    return out;
+  }
+  // A small file's contents, a salt then one frame; nothing if they do not open.
+  std::optional<Bytes> open_file(std::span<const uint8_t> bytes, std::span<const uint8_t> info) const {
+    if (bytes.size() <= salt_bytes + length_bytes) return std::nullopt;
+    const uint64_t length = Reader(bytes.subspan(salt_bytes, length_bytes)).u32();
+    if (length > bytes.size() - salt_bytes - length_bytes) return std::nullopt;
+    return open(key_for(bytes.first(salt_bytes), info), info, bytes.subspan(salt_bytes + length_bytes, static_cast<size_t>(length)));
+  }
+  // A small file's contents: a fresh salt, then the one frame.
+  Bytes seal_file(std::span<const uint8_t> info, std::span<const uint8_t> plain) const {
+    auto out = fresh_salt();
+    const auto sealed = seal(key_for(out, info), info, plain);
+    out.insert(out.end(), sealed.begin(), sealed.end());
+    return out;
   }
 
   void fail(const std::string& why) {
@@ -476,7 +541,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     const auto read = segment.file->read_at(piece.offset, frame).or_throw();
     std::optional<Bytes> plain;
     if (read == frame.size() && frame.size() > length_bytes)
-      plain = heads::open_frame(*_key, aad_of(piece.segment), std::span<const uint8_t>(frame).subspan(length_bytes));
+      plain = open(segment.key, aad_of(piece.segment), std::span<const uint8_t>(frame).subspan(length_bytes));
     if (!plain || static_cast<uint64_t>(piece.at) + piece.length > plain->size())
       throw Unreadable("a value at offset " + std::to_string(piece.offset) + " of " + segment_name(piece.segment) + " does not open");
     const auto from = plain->begin() + static_cast<std::ptrdiff_t>(piece.at);
@@ -513,7 +578,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     out.u64(marker.head);
     out.u64(marker.synced);
     write(out, marker.floor);
-    const auto sealed = heads::seal_frame(*_key, aad_of(0), out.data());
+    const auto sealed = seal_file(aad_of(0), out.data());
     const auto next = _directory / "state.next";
     {
       auto mode = OpenMode::creating();
@@ -542,7 +607,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     Writer out;
     out.u8(format_version);
     out.u64(_synced);
-    const auto sealed = heads::seal_frame(*_key, note_aad(), out.data());
+    const auto sealed = seal_file(note_aad(), out.data());
     try {
       if (!_note) _note = _files.open(_directory / "note", OpenMode::creating()).or_throw();
       _note->write_at(_note_at, sealed).or_throw();
@@ -565,12 +630,9 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     const auto size = _note->size().or_throw();
     for (const uint64_t at : {uint64_t{0}, note_spacing}) {
       if (at >= size) continue;
-      Bytes sealed(length_bytes + envelope_bytes + 64);
+      Bytes sealed(static_cast<size_t>(salt_bytes + length_bytes + _envelope + 64));
       sealed.resize(_note->read_at(at, sealed).or_throw());
-      if (sealed.size() <= length_bytes) continue;
-      const uint64_t length = Reader(std::span<const uint8_t>(sealed).first(length_bytes)).u32();
-      if (length < envelope_bytes || length > sealed.size() - length_bytes) continue;
-      const auto plain = heads::open_frame(*_key, note_aad(), std::span<const uint8_t>(sealed).subspan(length_bytes, static_cast<size_t>(length)));
+      const auto plain = open_file(sealed, note_aad());
       if (!plain) continue;
       Reader in(*plain);
       require_version(in.u8(), path, at);
@@ -587,7 +649,11 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     mode.truncate = true;
     Segment out;
     out.file = _files.open(_directory / segment_name(index), mode).or_throw();
+    const auto salt = fresh_salt();
+    out.file->write_at(0, salt).or_throw();
     out.file->sync().or_throw();
+    out.key = key_for(salt, aad_of(index));
+    out.bytes = salt_bytes;
     out.first = _next;
     _files.sync_directory(_directory).or_throw();
     return out;
@@ -651,7 +717,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     plain.u64(_next);
     plain.u64(_synced);
     plain.raw(body);
-    const auto sealed = heads::seal_frame(*_key, aad_of(head_index()), plain.data());
+    const auto sealed = seal(head().key, aad_of(head_index()), plain.data());
     Piece out;
     out.segment = head_index();
     out.offset = head().bytes + _buffer.size();
@@ -1088,7 +1154,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     for (const auto& entry : _files.list(_directory).or_throw())
       if (const auto index = segment_index(entry.name)) {
         found[*index] = entry.size;
-        total += entry.size;
+        // A salt alone holds nothing.
+        total += entry.size > salt_bytes ? entry.size : 0;
       }
     read_note();
     const auto marker = read_marker();
@@ -1099,7 +1166,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     if (marker) {
       _marker = *marker;
       for (const auto& [index, size] : found)
-        if (index < marker->oldest || (index > marker->head && size == 0))
+        if (index < marker->oldest || (index > marker->head && size <= salt_bytes))
           leftover.push_back(index);
         else if (index > marker->head)
           lost = true;
@@ -1110,6 +1177,12 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       Segment segment;
       segment.file = _files.open(_directory / segment_name(index), OpenMode::writing()).or_throw();
       segment.bytes = segment.file->size().or_throw();
+      // Its salt was synced before the marker named it: a file without one is damaged.
+      Bytes salt(salt_bytes);
+      if (segment.bytes >= salt_bytes && segment.file->read_at(0, salt).or_throw() == salt_bytes)
+        segment.key = key_for(salt, aad_of(index));
+      else
+        lost = true;
       _segments.emplace(index, std::move(segment));
     }
 
@@ -1221,8 +1294,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     auto& file = *opened.value();
     Bytes sealed(static_cast<size_t>(std::min<uint64_t>(file.size().or_throw(), 4096)));
     sealed.resize(file.read_at(0, sealed).or_throw());
-    if (sealed.size() <= length_bytes) return std::nullopt;
-    const auto plain = heads::open_frame(*_key, aad_of(0), std::span<const uint8_t>(sealed).subspan(length_bytes));
+    const auto plain = open_file(sealed, aad_of(0));
     if (!plain) return std::nullopt;
     Reader in(*plain);
     require_version(in.u8(), path, 0);
@@ -1258,7 +1330,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     out.vouched = std::max(_noted, marker ? marker->synced : 0);
     for (auto& [index, segment] : _segments) {
       segment.first = out.expected;
-      out.head_end = 0;
+      out.head_end = salt_bytes;
       replay_segment(index, segment, everything, out);
     }
     if (out.expected == 0 || out.expected - 1 < out.vouched) out.lost = true;
@@ -1269,16 +1341,16 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     const auto path = _directory / segment_name(index);
     const auto aad = aad_of(index);
     Window window(*segment.file, segment.bytes);
-    uint64_t offset = 0;
+    uint64_t offset = salt_bytes;
     while (offset < segment.bytes) {
       std::optional<Bytes> plain;
       uint64_t frame_bytes = 0;
-      if (segment.bytes - offset > length_bytes + envelope_bytes) {
+      if (segment.bytes - offset > length_bytes + _envelope) {
         const auto word = window.at(offset, length_bytes);
         const uint64_t length = Reader(word).u32();
         frame_bytes = length_bytes + length;
-        if (length >= envelope_bytes && frame_bytes <= segment.bytes - offset)
-          plain = heads::open_frame(*_key, aad, window.at(offset + length_bytes, static_cast<size_t>(length)));
+        if (length >= _envelope && frame_bytes <= segment.bytes - offset)
+          plain = open(segment.key, aad, window.at(offset + length_bytes, static_cast<size_t>(length)));
       }
       if (!plain) {
         const auto next = next_frame(segment, aad, offset + 1);
@@ -1319,18 +1391,17 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     }
   }
 
-  // Only after damage: the whole segment in memory, to find where frames begin again.
+  // Only after damage: where a frame opens again, at or after `from`. A window at a time, so a
+  // segment of any size costs a window and one frame of memory; no frame is longer than _max_frame.
   std::optional<uint64_t> next_frame(Segment& segment, const Bytes& aad, uint64_t from) const {
-    std::string bytes(static_cast<size_t>(segment.bytes), '\0');
-    if (segment.file->read_at(0, {reinterpret_cast<uint8_t*>(bytes.data()), bytes.size()}).or_throw() != bytes.size())
-      throw std::runtime_error("a segment file ended before its size");
-    std::istringstream stream(std::move(bytes));
-    bool failed = false;
-    const auto out = heads::next_frame_from(
-        stream, segment.bytes, from, heads::max_history_frame_bytes, [&](std::span<const uint8_t> envelope) { return heads::open_frame(*_key, aad, envelope); },
-        failed);
-    if (failed) throw std::runtime_error("cannot read a segment file");
-    return out;
+    if (segment.key.size() == 0) return std::nullopt;
+    Window window(*segment.file, segment.bytes, _max_frame);
+    for (uint64_t at = from; at < segment.bytes && segment.bytes - at > length_bytes + _envelope; ++at) {
+      const uint64_t length = Reader(window.at(at, length_bytes)).u32();
+      if (length < _envelope || length > segment.bytes - at - length_bytes || length_bytes + length > _max_frame) continue;
+      if (open(segment.key, aad, window.at(at + length_bytes, static_cast<size_t>(length)))) return at;
+    }
+    return std::nullopt;
   }
 
   void replay_keep(Reader& in, const Bytes& plain, const Piece& frame) {
@@ -1450,6 +1521,10 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   dannan::status::ScopedLogger _logger;
   const Codec _codec;
   const DurableStoreOptions _options;
+  const dannan::crypto::Suite& _suite;
+  // A frame's nonce and tag, and the longest frame there is.
+  const uint64_t _envelope;
+  const uint64_t _max_frame;
   // Every file's associated data but the segment's number.
   Bytes _aad;
   std::unique_ptr<dannan::storage::Lock> _lock;

@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <boost/asio/io_context.hpp>
 #include <cerrno>
 #include <limits>
@@ -21,6 +22,7 @@
 
 #include "dagda/agree/durable_store.h"
 #include "dagda/heads/sealed_file.h"
+#include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/agree/memory_store.h"
 #include "dannan/net/codec.h"
@@ -229,7 +231,7 @@ struct Rig {
     store.reset();
     run();
     store = std::make_unique<DurableStore>(DurableStore::Parts{*files, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(),
-                                                               io.get_executor(), dannan::status::ScopedLogger(sink, "agree")},
+                                                               io.get_executor(), dannan::status::ScopedLogger(sink, "agree"), *suite},
                                            appending(), options);
   }
   // Open as after a power cut: only what was durable remains.
@@ -290,6 +292,9 @@ struct Rig {
   Disk disk;
   // What the store is given: the disk, or something over it.
   dannan::storage::FileSystem* files = &disk;
+  test::CryptoRoot crypto;
+  // What the store seals with: the node's suite, or something over it.
+  const dannan::crypto::Suite* suite = &crypto.dannan();
   boost::asio::io_context io;
   std::shared_ptr<test::RecordingSink> sink = std::make_shared<test::RecordingSink>();
   DurableStoreOptions options;
@@ -1013,7 +1018,7 @@ TEST(AgreeDurableStore, TwoStoresCannotShareADirectory) {
   Rig rig;
   rig.open();
   EXPECT_THROW(DurableStore(DurableStore::Parts{rig.disk, root, test::key_of(9), domain::domain_v1, "space", rig.io.get_executor(), rig.io.get_executor(),
-                                                test::quiet_logger()}),
+                                                test::quiet_logger(), rig.crypto.dannan()}),
                dannan::storage::StorageError);
 }
 
@@ -1043,6 +1048,119 @@ TEST(AgreeDurableStore, GivesEverySlotsRecord) {
   ASSERT_EQ(out->size(), 2u);
   EXPECT_EQ(out->at(0), (std::pair<Slot, SlotState>{0, record_of(1)}));
   EXPECT_EQ(out->at(1), (std::pair<Slot, SlotState>{2, record_of(1)}));
+}
+
+// The node's suite with its AEAD and KDF counted: what the store asks of them.
+class CountingSuite {
+ public:
+  explicit CountingSuite(const dannan::crypto::Suite& inner)
+      : _frames(inner.frames, seals, opens), _kdf(inner.kdf, derives), suite{inner.entropy, inner.exchange, inner.identity, inner.verifier,     _frames,
+                                                                             _kdf,          inner.mac,      inner.hash,     inner.certificates, inner.passwords,
+                                                                             inner.tls,     inner.kdf_v1} {}
+
+  std::atomic<size_t> seals{0};
+  std::atomic<size_t> opens{0};
+  std::atomic<size_t> derives{0};
+
+ private:
+  class Frames final : public dannan::crypto::Aead {
+   public:
+    Frames(const dannan::crypto::Aead& inner, std::atomic<size_t>& seals, std::atomic<size_t>& opens) : _inner(inner), _seals(seals), _opens(opens) {}
+    dannan::crypto::AlgorithmId id() const noexcept override { return _inner.id(); }
+    size_t key_size() const noexcept override { return _inner.key_size(); }
+    size_t nonce_size() const noexcept override { return _inner.nonce_size(); }
+    size_t tag_size() const noexcept override { return _inner.tag_size(); }
+    dannan::crypto::Bytes seal(std::span<const uint8_t> key, std::span<const uint8_t> nonce, std::span<const uint8_t> plaintext,
+                               std::span<const uint8_t> aad) const override {
+      ++_seals;
+      return _inner.seal(key, nonce, plaintext, aad);
+    }
+    std::optional<dannan::crypto::Secret> open(std::span<const uint8_t> key, std::span<const uint8_t> nonce, std::span<const uint8_t> sealed,
+                                               std::span<const uint8_t> aad) const override {
+      ++_opens;
+      return _inner.open(key, nonce, sealed, aad);
+    }
+    void seal_into(std::span<const uint8_t> key, std::span<const uint8_t> nonce, std::span<const uint8_t> in, std::span<uint8_t> out,
+                   std::span<const uint8_t> aad, std::span<uint8_t> tag) const override {
+      ++_seals;
+      _inner.seal_into(key, nonce, in, out, aad, tag);
+    }
+    bool open_into(std::span<const uint8_t> key, std::span<const uint8_t> nonce, std::span<const uint8_t> tag, std::span<const uint8_t> in,
+                   std::span<uint8_t> out, std::span<const uint8_t> aad) const noexcept override {
+      ++_opens;
+      return _inner.open_into(key, nonce, tag, in, out, aad);
+    }
+
+   private:
+    const dannan::crypto::Aead& _inner;
+    std::atomic<size_t>& _seals;
+    std::atomic<size_t>& _opens;
+  };
+  class Derives final : public dannan::crypto::Kdf {
+   public:
+    Derives(const dannan::crypto::Kdf& inner, std::atomic<size_t>& derives) : _inner(inner), _derives(derives) {}
+    dannan::crypto::AlgorithmId id() const noexcept override { return _inner.id(); }
+    dannan::crypto::Secret derive(std::span<const uint8_t> ikm, std::span<const uint8_t> salt, std::span<const uint8_t> info, size_t length) const override {
+      ++_derives;
+      return _inner.derive(ikm, salt, info, length);
+    }
+
+   private:
+    const dannan::crypto::Kdf& _inner;
+    std::atomic<size_t>& _derives;
+  };
+
+  Frames _frames;
+  Derives _kdf;
+
+ public:
+  // The inner suite with the two counted.
+  const dannan::crypto::Suite suite;
+};
+
+// The contract (v2, Sealing): the AEAD and the KDF are the Suite's, and the store makes no direct
+// library call.
+TEST(AgreeDurableStore, SealsAndDerivesThroughTheSuiteItIsGiven) {
+  Rig rig;
+  CountingSuite counting(rig.crypto.dannan());
+  rig.suite = &counting.suite;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, Bytes(1000, 7))}})).kept);
+  rig.open();
+  EXPECT_EQ(rig.state("a").value, Bytes(1000, 7));
+  EXPECT_GT(counting.seals.load(), 0u) << "sealed by another library";
+  EXPECT_GT(counting.opens.load(), 0u) << "opened by another library";
+  EXPECT_GT(counting.derives.load(), 0u) << "no file's key was derived";
+}
+
+// The contract (v2, Sealing): the store never seals under the node-local key directly; each file
+// has a salt of its own and a key derived from it.
+TEST(AgreeDurableStore, NoFrameOpensUnderTheNodeLocalKeyItself) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, Bytes(100, 7))}})).kept);
+  rig.store.reset();
+  rig.run();
+  const auto segments = rig.segments();
+  ASSERT_FALSE(segments.empty());
+  for (const auto& path : segments) {
+    auto file = rig.disk.open(path, dannan::storage::OpenMode::reading()).or_throw();
+    Bytes bytes(static_cast<size_t>(file->size().or_throw()));
+    ASSERT_EQ(file->read_at(0, bytes).or_throw(), bytes.size());
+    dannan::net::Writer aad;
+    const std::string label = "dagda/agree/1";
+    aad.raw(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(label.data()), label.size()));
+    aad.fixed(domain::domain_v1.bytes);
+    aad.fixed(heads::space_id(domain::domain_v1, "space").bytes);
+    aad.u64(1);
+    // Wherever the first frame begins.
+    for (size_t at = 0; at < 64 && at + 4 < bytes.size(); ++at) {
+      const uint64_t length = dannan::net::Reader(std::span<const uint8_t>(bytes).subspan(at, 4)).u32();
+      if (length > bytes.size() - at - 4) continue;
+      EXPECT_FALSE(heads::open_frame(*test::key_of(9), aad.data(), std::span<const uint8_t>(bytes).subspan(at + 4, static_cast<size_t>(length))))
+          << path.string() << " opens under the node-local key at " << at;
+    }
+  }
 }
 
 }  // namespace

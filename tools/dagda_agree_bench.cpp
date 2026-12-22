@@ -36,6 +36,10 @@
 #include <vector>
 
 #include "dagda/agree/durable_store.h"
+#include "dannan/contract/time_source.h"
+#include "dannan/crypto/openssl/standard.h"
+#include "dannan/status/log.h"
+#include "dannan/storage/file_system.h"
 
 namespace {
 
@@ -82,18 +86,25 @@ agree::Held keep_of(const std::string& name, uint64_t counter, agree::Bytes valu
   return held;
 }
 
-std::unique_ptr<DurableStore> open(const std::filesystem::path& directory, const std::string& space, boost::asio::any_io_executor disk,
-                                   boost::asio::any_io_executor completions, const DurableStoreOptions& options) {
+// The process's adapters, made once by main(), the composition root, and lent to what it runs.
+struct Root {
+  const dannan::contract::SystemWallClock wall;
+  dannan::storage::PosixFileSystem files;
   // Faults only: they go to stderr, so stdout is the figures.
-  const auto sink = std::make_shared<dannan::status::ConsoleSink>(dannan::status::LogLevel::warn);
+  const std::shared_ptr<dannan::status::ConsoleSink> log = std::make_shared<dannan::status::ConsoleSink>(wall, dannan::status::LogLevel::warn);
+  const dannan::crypto::openssl::StandardSuite crypto;
+};
+
+std::unique_ptr<DurableStore> open(Root& root, const std::filesystem::path& directory, const std::string& space, boost::asio::any_io_executor disk,
+                                   boost::asio::any_io_executor completions, const DurableStoreOptions& options) {
   const auto key = std::make_shared<const dagda::domain::StorageKey>(dannan::identity::Secret(std::array<uint8_t, 32>{1}));
-  return std::make_unique<DurableStore>(DurableStore::Parts{dannan::storage::posix_file_system(), directory / space, key, dagda::domain::domain_v1, space,
-                                                            std::move(disk), std::move(completions), dannan::status::ScopedLogger(sink, "agree")},
+  return std::make_unique<DurableStore>(DurableStore::Parts{root.files, directory / space, key, dagda::domain::domain_v1, space, std::move(disk),
+                                                            std::move(completions), dannan::status::ScopedLogger(root.log, "agree"), root.crypto.suite()},
                                         DurableStore::Codec{}, options);
 }
 
-void device(const Options& options) {
-  auto& files = dannan::storage::posix_file_system();
+void device(Root& root, const Options& options) {
+  auto& files = root.files;
   const auto path = options.directory / "device";
   auto opened = files.open(path, dannan::storage::OpenMode::creating());
   if (!opened) throw std::runtime_error("cannot make " + path.string());
@@ -107,14 +118,14 @@ void device(const Options& options) {
   std::printf("{\"what\":\"device\",\"bytes\":%zu,\"syncs_per_second\":%.1f}\n", options.value, static_cast<double>(count) / seconds_since(start));
 }
 
-void keeps(const Options& options, size_t spaces, size_t depth) {
+void keeps(Root& root, const Options& options, size_t spaces, size_t depth) {
   boost::asio::io_context io;
   boost::asio::thread_pool disk(spaces);
   DurableStoreOptions store_options;
   store_options.fresh = true;
   std::vector<std::unique_ptr<DurableStore>> stores;
   for (size_t i = 0; i < spaces; ++i)
-    stores.push_back(open(options.directory, "s" + std::to_string(spaces) + "d" + std::to_string(depth) + "n" + std::to_string(i), disk.get_executor(),
+    stores.push_back(open(root, options.directory, "s" + std::to_string(spaces) + "d" + std::to_string(depth) + "n" + std::to_string(i), disk.get_executor(),
                           io.get_executor(), store_options));
 
   uint64_t sent = 0, kept = 0, refused = 0;
@@ -144,14 +155,14 @@ void keeps(const Options& options, size_t spaces, size_t depth) {
   disk.join();
 }
 
-void large(const Options& options) {
+void large(Root& root, const Options& options) {
   boost::asio::io_context io;
   boost::asio::thread_pool disk(1);
   auto work = boost::asio::make_work_guard(io);
   DurableStoreOptions store_options;
   store_options.fresh = true;
   store_options.max_value_bytes = options.large;
-  auto store = open(options.directory, "large", disk.get_executor(), io.get_executor(), store_options);
+  auto store = open(root, options.directory, "large", disk.get_executor(), io.get_executor(), store_options);
 
   const auto keep = [&](uint64_t counter, size_t length) {
     agree::Bytes value(length);
@@ -169,7 +180,7 @@ void large(const Options& options) {
   store.reset();
   const auto opening = Clock::now();
   store_options.fresh = false;
-  store = open(options.directory, "large", disk.get_executor(), io.get_executor(), store_options);
+  store = open(root, options.directory, "large", disk.get_executor(), io.get_executor(), store_options);
   const auto open_took = seconds_since(opening);
   std::optional<agree::Held> held;
   const auto loading = Clock::now();
@@ -218,10 +229,11 @@ int main(int argc, char** argv) {
     const auto options = parse(argc, argv);
     // Refused if it is there, so nothing already on the disk is measured or removed.
     if (!std::filesystem::create_directories(options.directory)) throw std::runtime_error(options.directory.string() + " exists");
-    device(options);
+    Root root;
+    device(root, options);
     for (const size_t spaces : {size_t{1}, size_t{8}})
-      for (const size_t depth : {size_t{1}, size_t{32}}) keeps(options, spaces, depth);
-    if (options.large > 0) large(options);
+      for (const size_t depth : {size_t{1}, size_t{32}}) keeps(root, options, spaces, depth);
+    if (options.large > 0) large(root, options);
     std::filesystem::remove_all(options.directory);
     return 0;
   } catch (const std::exception& error) {

@@ -16,12 +16,15 @@ node's `Context::agreement()`. A store is made with (`DurableStore::Parts`):
 
 - a file system, and a directory of its own. Each space has its own directory; a second store on
   the same directory is refused;
-- the node-local key, `domain::StorageKey::require_node_local(identity)`. Everything on disk is
-  sealed under it, so a directory is of no use on another node;
+- the node-local key, `domain::StorageKey::require_node_local(identity)`. Every file begins with a
+  random salt of its own, and is sealed under a key the suite's KDF draws from the node-local key,
+  that salt and what the file is; a directory is of no use on another node;
 - the domain and the space's name, which each sealed frame is bound to;
 - two executors. Disk work blocks, so `disk` should be a thread that serves nothing which must not
   wait. Every completion is posted to `completions`;
-- a logger.
+- a logger;
+- the node's `dannan::crypto::Suite`, the root's, whose AEAD seals every frame and whose KDF and
+  entropy give each file its key. The store makes no cryptographic call of its own.
 
 Opening reads the space's files whole, on the caller's thread. The example writes a register,
 stops, opens the same directory again and reads it back:

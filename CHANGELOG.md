@@ -61,7 +61,8 @@ Changed:
 Added:
 
 - **`agree::DurableStore`**, a durable `dannan::agree::AcceptorStore`: one agreement space's promises and values on
-  disk, sealed under the node-local key, so a node that restarts still holds every vote it answered for. It takes the
+  disk, so a node that restarts still holds every vote it answered for: each file has a salt of its own and is sealed
+  under a key drawn from it and the node-local key, by the `dannan::crypto::Suite` given in `Parts`. It takes the
   place of Dannan's `MemoryStore`, whose votes end with the process. A store that cannot show it is whole does not vote
   until `caught_up()`.
   **A node moving from `MemoryStore` opens it with `fresh` false**: it has voted, and has no files to say so.
