@@ -20,6 +20,7 @@
 
 #include "dagda/domain/domain_id.h"
 #include "dagda/domain/storage_key.h"
+#include "dagda/export.h"
 #include "dannan/agree/agreement.h"
 #include "dannan/agree/memory_store.h"
 #include "dannan/crypto/suite.h"
@@ -73,7 +74,7 @@ struct DurableStoreOptions {
 /// Thread-safe. Disk work runs in order on the disk executor, where the codec is called too; every
 /// completion is posted to the completion executor. Destroying the store lets disk work already
 /// queued finish there, so the file system must outlive the disk executor's work.
-class DurableStore final : public dannan::agree::AcceptorStore {
+class DAGDA_EXPORT DurableStore final : public dannan::agree::AcceptorStore {
  public:
   /// The owner's summary of a value and how a delta is applied: MemoryStore's, with its defaults.
   using Codec = dannan::agree::MemoryStore::Codec;

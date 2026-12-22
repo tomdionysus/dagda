@@ -28,6 +28,7 @@
 #include <utility>
 
 #include "dagda/agree/durable_store.h"
+#include "dannan/contract/time_source.h"
 #include "dannan/crypto/openssl/standard.h"
 #include "dannan/storage/file_system.h"
 #include "dannan/test/fixtures/recording_sink.h"
@@ -58,7 +59,7 @@ class Process {
       : _agreement(
             _io.get_executor(), _self, id_of(epoch), agree::Agreement::Table{agree::default_slots, agree::ReplicaSet::of({_self}, 0)},
             [](const NodeId&, dannan::net::MessageType, dannan::net::Bytes, std::chrono::milliseconds, auto done) { done(std::nullopt, "no other node"); },
-            [](const NodeId&, const std::string&) { return true; }) {
+            [](const NodeId&, const std::string&) { return true; }, &_steady) {
     DurableStoreOptions options;
     options.fresh = fresh;
     // On a node the key is the node-local one: StorageKey::require_node_local(context.identity()).
@@ -106,6 +107,7 @@ class Process {
 
   const NodeId _self = id_of(1);
   // On a node these are the root's, the ones every component is given.
+  const dannan::contract::SteadyTimeSource _steady;
   dannan::storage::PosixFileSystem _files;
   dannan::crypto::openssl::StandardSuite _crypto;
   boost::asio::io_context _io;
