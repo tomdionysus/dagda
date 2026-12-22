@@ -31,8 +31,9 @@ namespace dagda::agree {
 
 /// How a DurableStore opens, and its bounds.
 struct DurableStoreOptions {
-  /// The host knows this node has never voted in this space. Only then may a store that finds no
-  /// files vote at once. False is always safe: the store waits for caught_up().
+  /// The host knows this node id has never voted in this space. Only then may a store that finds no
+  /// files vote at once. Never true for a node whose disk was lost or replaced, though its directory
+  /// is empty: its votes still count elsewhere. False is always safe: the store waits for caught_up().
   bool fresh = false;
   /// A value longer than this is refused, with everything kept beside it.
   size_t max_value_bytes = 16 * 1024 * 1024;
@@ -60,8 +61,13 @@ struct DurableStoreOptions {
 /// they are missing or damaged, when it had not caught up before the last restart, or when it
 /// finds no files and the host has not said the space is fresh. A full disk refuses a keep and
 /// nothing else; after any other failed write or sync, or a value that cannot be read back, it
-/// stops voting and keeps nothing more until it is opened again. Damage confined to the last synced write looks like a write cut short by a
-/// crash, and is not detected.
+/// stops voting and keeps nothing more until it is opened again.
+///
+/// After a crash, a write cut short at the end of the log was never answered for, so it is dropped
+/// and the store votes. A note beside the log, written without a sync whenever the store falls idle,
+/// says how far the log had been synced, and a log that ends before that has lost state. What stays
+/// exposed is the last synced batch, damaged before its note reached the disk, and a disk that says
+/// it synced what it did not: the store then votes, and the space may lose a committed write.
 ///
 /// Thread-safe. Disk work runs in order on the disk executor, where the codec is called too; every
 /// completion is posted to the completion executor. Destroying the store lets disk work already
