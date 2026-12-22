@@ -728,6 +728,27 @@ TEST(AgreeDurableStore, APieceThatDisagreesWithItsFrameIsLostStateAtOpen) {
   EXPECT_FALSE(rig.store->figures().failed);
 }
 
+// fresh is the host's word, and a wrong one loses committed writes silently but for this: whenever
+// it is honoured, a WARN names the directory and the space. Not honoured, nothing is said of it.
+TEST(AgreeDurableStore, AFreshStoreThatVotesAtOnceSaysSo) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.store->ready());
+  const auto said = [&] { return rig.sink->count(dannan::status::LogLevel::warn, "fresh"); };
+  EXPECT_EQ(said(), 1u);
+  EXPECT_EQ(rig.sink->count(dannan::status::LogLevel::warn, rig.root.string()), 1u) << "the directory is not named";
+  EXPECT_EQ(rig.sink->count(dannan::status::LogLevel::warn, "\"space\""), 1u) << "the space is not named";
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  // Files found: fresh is not honoured, and not spoken of.
+  rig.open();
+  EXPECT_EQ(said(), 1u);
+  Rig other;
+  other.options.fresh = false;
+  other.open();
+  EXPECT_FALSE(other.store->ready());
+  EXPECT_EQ(other.sink->count(dannan::status::LogLevel::warn, "fresh"), 0u);
+}
+
 // Keeps waiting for the disk hold at most max_queued_bytes of values; one past it is refused, the
 // store unharmed, and those before it are kept.
 TEST(AgreeDurableStore, AKeepPastTheQueuedBytesIsRefusedAndTheStoreGoesOn) {
