@@ -24,6 +24,16 @@ a later `tickets().wait`) that could get no further copy promptly ends short. It
 at what landed, and the rest is owed, as below, but it is not met. `landed_durable` says every copy
 that landed is on disk. A host that answers its own client on durability answers on `met`.
 
+## Seals under each key
+
+Every object, every heads file and frame, and every one of the node's own ledgers is sealed with
+AES-256-GCM under a fresh random 12-byte nonce, under one of the node's two root keys: the domain's
+storage key for what any member may read, the node-local key for what is this node's alone. Such a
+key takes about 2^32 seals before two nonces are likely to meet. A node counts them, since it
+opened, in its status: `dagda.keys.domain.seals` and `dagda.keys.node_local.seals`. The count is
+kept on the key object, so a host that seals with a `StorageKey` of its own counts on that one. An
+acceptor store's frames are under keys drawn per file, and count in its own figures.
+
 ## What a read that brings nothing means
 
 `ReadResult::end` says why. `not_found` is every node online that might hold the object saying it

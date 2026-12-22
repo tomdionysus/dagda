@@ -66,6 +66,8 @@ Added:
   place of Dannan's `MemoryStore`, whose votes end with the process. A store that cannot show it is whole does not vote
   until `caught_up()`.
   **A node moving from `MemoryStore` opens it with `fresh` false**: it has voted, and has no files to say so.
+  `DurableStore::Figures::seals` counts its frames sealed. The node's status counts the seals made under each root key
+  since it opened, `dagda.keys.domain.seals` and `dagda.keys.node_local.seals`, from `StorageKey::seals()`.
   `DurableStoreOptions::max_value_bytes` is 16 MiB by default; `max_queued_bytes` (twice that by default) bounds the keeps
   waiting for the disk, and one past it is refused and asked again. No frame is longer than `chunk_bytes` and 1 MiB. `docs/guide/agreement.md` is the guide, and
   `examples/agreement.cpp` a node that stops and comes back. A node restored from a backup removes its stores'

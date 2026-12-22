@@ -347,6 +347,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     auto out = _figures;
     out.live_bytes = _live;
     out.failed = _failed.load();
+    out.seals = _seals.load(std::memory_order_relaxed);
     return out;
   }
 
@@ -424,6 +425,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     const auto nonce_size = _suite.frames.nonce_size();
     const uint64_t length = _envelope + plain.size();
     if (length > std::numeric_limits<uint32_t>::max()) throw std::runtime_error("a frame too long to seal");
+    _seals.fetch_add(1, std::memory_order_relaxed);
     Writer word;
     word.u32(static_cast<uint32_t>(length));
     Bytes out(static_cast<size_t>(length_bytes + length));
@@ -1576,6 +1578,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   const uint64_t _max_frame;
   const uint64_t _max_queued;
   const std::string _space;
+  // Frames sealed, for figures(): an atomic, since seal() runs with or without the lock.
+  mutable std::atomic<uint64_t> _seals{0};
   // Every file's associated data but the segment's number.
   Bytes _aad;
   std::unique_ptr<dannan::storage::Lock> _lock;

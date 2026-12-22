@@ -1546,6 +1546,7 @@ void Node::stop_maintenance() {
 // Every figure is under "dagda.":
 //   context_version; domain, domain.name, domain.role;
 //   restored.marks (restores found of the state directory, not cleared);
+//   keys.domain.seals, keys.node_local.seals (seals under each root key since the node opened);
 //   storage.used, storage.limit, storage.backends_online, storage.degraded,
 //   storage.barriers (the DATA pool); control.used, control.limit;
 //   data_store.loose_reaffirmation_fast_paths,
@@ -1623,6 +1624,9 @@ void Node::publish_status() {
   put("control.limit", u64(_control->limit()));
 
   put("restored.marks", u64(own_files().marks().size()));
+  // Seals under each root key since the node opened (the nonce finding): a key takes about 2^32.
+  if (_key) put("keys.domain.seals", u64(_key->seals()));
+  if (_node_local) put("keys.node_local.seals", u64(_node_local->seals()));
 
   if (_spaces) {
     const auto exchanges = _spaces->exchanges();

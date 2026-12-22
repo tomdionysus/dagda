@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -53,7 +54,7 @@ inline constexpr std::string_view storage_key_label_v2 = "dagda/storage/2";
 inline constexpr std::string_view node_local_label = "dagda/node-local/1";
 
 // The key a domain's objects are sealed under, held in secure memory.
-// Move-only; read-only once made, so any thread may read it.
+// Move-only; read-only once made but for its count of seals, an atomic, so any thread may use it.
 class DAGDA_EXPORT StorageKey {
  public:
   // This node's node-local key, from its custody; nothing on a node without
@@ -69,11 +70,24 @@ class DAGDA_EXPORT StorageKey {
 
   // A key already derived. Throws std::invalid_argument unless 32 bytes.
   explicit StorageKey(dannan::identity::Secret key);
+  // A moved key keeps its count; the one moved from is not used again.
+  StorageKey(StorageKey&& other) noexcept;
+  StorageKey& operator=(StorageKey&& other) noexcept;
 
+  // The key, to open with: nothing is counted.
   std::span<const uint8_t, 32> bytes() const noexcept { return std::span<const uint8_t, 32>(_key.reveal().data(), 32); }
+  // The key, to seal one thing under a fresh random nonce: counted, because a key takes about
+  // 2^32 of those (the nonce finding, 2026-12-13). Every seal under a root key comes here.
+  std::span<const uint8_t, 32> sealing() const noexcept {
+    _seals.fetch_add(1, std::memory_order_relaxed);
+    return bytes();
+  }
+  // The seals made under this key object since it was made.
+  uint64_t seals() const noexcept { return _seals.load(std::memory_order_relaxed); }
 
  private:
   dannan::identity::Secret _key;
+  mutable std::atomic<uint64_t> _seals{0};
 };
 
 }  // namespace dagda::domain

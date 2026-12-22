@@ -56,7 +56,7 @@ std::map<ObjectId, uint64_t> decode_unreferenced_since(std::span<const uint8_t> 
 }
 
 Bytes seal_unreferenced_since(const domain::StorageKey& key, const std::map<ObjectId, uint64_t>& sightings) {
-  const auto sealed = dannan::identity::aes_gcm_seal(key.bytes(), encode_unreferenced_since(sightings), aad());
+  const auto sealed = dannan::identity::aes_gcm_seal(key.sealing(), encode_unreferenced_since(sightings), aad());
   Bytes out;
   out.reserve(frame_header + sealed.ciphertext.size());
   out.insert(out.end(), sealed.nonce.begin(), sealed.nonce.end());
