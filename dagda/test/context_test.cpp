@@ -192,9 +192,9 @@ TEST(Context, EachNounCompletesOnTheCallersStrandOnATwoNodeCluster) {
   // copy.
   test::TestProvider nothing;
   nothing.answer.complete = true;
-  for (auto* node : {&a, &b}) {
-    node->dagda_node().register_reachability(domain::domain_v1, nothing);
-    ASSERT_TRUE(node->dagda_node().publish_inventory());
+  for (auto* each : {&a, &b}) {
+    each->dagda_node().register_reachability(domain::domain_v1, nothing);
+    ASSERT_TRUE(each->dagda_node().publish_inventory());
   }
   const auto removed = on_strand<RemoveEvidence>(strand, [&](boost::asio::any_io_executor executor, Context::Objects::RemoveDone done) {
     a.api().objects().remove({id}, {{a.id(), 1}}, {}, deadline, executor, std::move(done));
@@ -205,7 +205,7 @@ TEST(Context, EachNounCompletesOnTheCallersStrandOnATwoNodeCluster) {
   const auto blocking_removed = b.api().objects().remove({blocking.id}, {{a.id(), 2}}, {}, deadline);
   EXPECT_EQ(blocking_removed.removed(), 2u);
   EXPECT_FALSE(a.api().objects().has(blocking.id));
-  for (auto* node : {&a, &b}) node->dagda_node().unregister_reachability(domain::domain_v1);
+  for (auto* each : {&a, &b}) each->dagda_node().unregister_reachability(domain::domain_v1);
 
   // Arguments a contract refuses: no deadline, a dot with no sequence.
   EXPECT_THROW(a.api().objects().remove({id}, {}, {}, std::chrono::milliseconds(0)), std::invalid_argument);
