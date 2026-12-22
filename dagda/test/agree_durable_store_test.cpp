@@ -94,10 +94,21 @@ Held held_of(uint64_t floor, std::vector<std::pair<std::string, AcceptorState>> 
   return out;
 }
 
+// Names in byte order, compared a byte at a time: GCC 14 inlines the standard comparison into a
+// memcmp whose bound it then cannot prove, and stops the build (-Wstringop-overread).
+struct ByBytes {
+  bool operator()(const Name& a, const Name& b) const {
+    const auto common = std::min(a.size(), b.size());
+    for (size_t i = 0; i < common; ++i)
+      if (a[i] != b[i]) return a[i] < b[i];
+    return a.size() < b.size();
+  }
+};
+
 // Everything one store holds, in a form two stores compare by.
 struct Image {
   Ballot floor;
-  std::map<Slot, std::pair<SlotState, std::map<Name, AcceptorState>>> slots;
+  std::map<Slot, std::pair<SlotState, std::map<Name, AcceptorState, ByBytes>>> slots;
   bool operator==(const Image&) const = default;
 };
 
@@ -846,12 +857,16 @@ TEST(AgreeDurableStore, AFullDiskRefusesTheKeepAndNothingElse) {
         EXPECT_TRUE(got.need_whole.empty());
         ASSERT_TRUE(rig.store->ready()) << "still votes";
         ASSERT_FALSE(rig.store->figures().failed);
-        if (!got.kept) ASSERT_TRUE(rig.image(*rig.store) == before) << "something of a refused keep is seen";
+        if (!got.kept) {
+          ASSERT_TRUE(rig.image(*rig.store) == before) << "something of a refused keep is seen";
+        }
         if (reopened) {
           // With the disk as full as it was.
           rig.open();
           ASSERT_TRUE(rig.store->ready());
-          if (!got.kept) ASSERT_TRUE(rig.image(*rig.store) == before);
+          if (!got.kept) {
+            ASSERT_TRUE(rig.image(*rig.store) == before);
+          }
         }
         // Room again: it goes on, and a crash finds no gap where the refused keep was.
         rig.disk.remove(other).or_throw();
