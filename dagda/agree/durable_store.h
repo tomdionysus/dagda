@@ -49,6 +49,10 @@ struct DurableStoreOptions {
   size_t fold_links = 64;
   /// See fold_links.
   size_t fold_bytes = 1024 * 1024;
+  /// Keeps waiting for the disk hold at most this many bytes of values and deltas; a keep past it is
+  /// refused, not kept and the store unharmed, and the agreement asks again. One keep alone is never
+  /// refused for it. 0 means twice max_value_bytes.
+  uint64_t max_queued_bytes = 0;
 };
 
 /// One agreement space's acceptor state, kept on disk, so a node that restarts still holds every

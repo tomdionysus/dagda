@@ -728,6 +728,30 @@ TEST(AgreeDurableStore, APieceThatDisagreesWithItsFrameIsLostStateAtOpen) {
   EXPECT_FALSE(rig.store->figures().failed);
 }
 
+// Keeps waiting for the disk hold at most max_queued_bytes of values; one past it is refused, the
+// store unharmed, and those before it are kept.
+TEST(AgreeDurableStore, AKeepPastTheQueuedBytesIsRefusedAndTheStoreGoesOn) {
+  Rig rig;
+  rig.options.max_queued_bytes = 2000;
+  rig.open();
+  std::vector<std::optional<Kept>> got(3);
+  for (size_t i = 0; i < got.size(); ++i)
+    rig.store->keep(0, held_of(1, {{"v" + std::to_string(i), whole(2, Bytes(1000, static_cast<uint8_t>(i)))}}),
+                    [&, i](Kept kept) { got[i] = std::move(kept); });
+  EXPECT_FALSE(got[2]) << "answered inline";
+  rig.run();
+  ASSERT_TRUE(got[0] && got[1] && got[2]);
+  EXPECT_TRUE(got[0]->kept);
+  EXPECT_TRUE(got[1]->kept);
+  EXPECT_FALSE(got[2]->kept) << "the queue held more than max_queued_bytes";
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_FALSE(rig.store->figures().failed);
+  // Asked again, once the queue has drained, it is kept.
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"v2", whole(2, Bytes(1000, 2))}})).kept);
+  // One keep alone is never refused for it, however long.
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"long", whole(2, Bytes(5000, 3))}})).kept);
+}
+
 // The writer's side of the bound: a keep whose frame would be longer than max_frame_bytes is
 // refused, and the store is unharmed.
 TEST(AgreeDurableStore, AKeepWhoseFrameWouldPassTheBoundIsRefused) {
