@@ -250,7 +250,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
         _suite(parts.suite),
         _envelope(_suite.frames.nonce_size() + _suite.frames.tag_size()),
         _max_frame(length_bytes + _envelope + header_bytes + _options.chunk_bytes + frame_slack),
-        _max_queued(_options.max_queued_bytes != 0 ? _options.max_queued_bytes : 2 * static_cast<uint64_t>(_options.max_value_bytes)) {
+        _max_queued(_options.max_queued_bytes != 0 ? _options.max_queued_bytes : 2 * static_cast<uint64_t>(_options.max_value_bytes)),
+        _space(parts.space) {
     if (!_key) throw std::invalid_argument("a durable acceptor store needs the node-local key");
     if (_options.chunk_bytes == 0 || _options.chunk_bytes > 64 * 1024 * 1024) throw std::invalid_argument("chunk_bytes is from 1 to 64 MiB");
     if (_options.segment_bytes == 0) throw std::invalid_argument("segment_bytes is at least 1");
@@ -1286,6 +1287,12 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     marker.first = _next;
     marker.synced = _synced;
     write_marker(marker);
+    // The host's word alone lets it vote: if this node's disk was replaced or its directory wiped,
+    // the space may lose a committed write, and nothing else says so.
+    if (marker.whole)
+      _logger.warn("the acceptor store " + _directory.string() + " of the space \"" + _space +
+                   "\" votes at once, on the word (fresh) that this node id never voted in it; if the node's disk was replaced or wiped, that is "
+                   "wrong and a committed write may be lost");
     _ready.store(marker.whole);
     Lock lock(_mutex);
     count_files();
@@ -1568,6 +1575,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   const uint64_t _envelope;
   const uint64_t _max_frame;
   const uint64_t _max_queued;
+  const std::string _space;
   // Every file's associated data but the segment's number.
   Bytes _aad;
   std::unique_ptr<dannan::storage::Lock> _lock;
