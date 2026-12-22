@@ -379,7 +379,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     bool lost = false;
     // Where the frames that follow on without a gap end in the newest segment.
     uint64_t head_end = 0;
-    std::map<uint64_t, std::vector<uint64_t>> frames;
+    // Each segment's frames read, in order: where each begins, and how long it is.
+    std::map<uint64_t, std::vector<std::pair<uint64_t, uint64_t>>> frames;
   };
 
   template <class Done, class Value>
@@ -1249,7 +1250,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     const auto skip = replay.vouched < newest.first ? 0 : replay.vouched + 1 - newest.first;
     if (skip >= frames.size()) return;
     Bytes bytes;
-    for (auto at = frames[skip]; at < replay.head_end; at += bytes.size()) {
+    for (auto at = frames[skip].first; at < replay.head_end; at += bytes.size()) {
       bytes.resize(static_cast<size_t>(std::min<uint64_t>(replay.head_end - at, 1 << 20)));
       if (newest.file->read_at(at, bytes).or_throw() != bytes.size()) throw std::runtime_error("a segment file ended before its size");
       newest.file->write_at(at, bytes).or_throw();
@@ -1392,7 +1393,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
           out.head_end = offset + frame_bytes;
         }
         if (!out.gap || everything) {
-          out.frames[index].push_back(offset);
+          out.frames[index].emplace_back(offset, frame_bytes);
           if (kind == kind_keep)
             replay_keep(in, *plain, {.segment = index, .offset = offset, .frame_bytes = static_cast<uint32_t>(frame_bytes)});
           else if (kind != kind_chunk)
@@ -1491,20 +1492,33 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     return out;
   }
 
-  // Forgets the names whose value lies in a frame that was not read, and says how many.
-  size_t drop_dangling(const std::map<uint64_t, std::vector<uint64_t>>& frames) {
+  // Forgets the names whose value is not whole in the frames read, and says how many: a piece
+  // must name a frame read, of the length it says, and lie inside that frame's plaintext; the base
+  // pieces sum to the value's length, or, with deltas, the delta pieces to the delta bytes.
+  size_t drop_dangling(const std::map<uint64_t, std::vector<std::pair<uint64_t, uint64_t>>>& frames) {
     const auto there = [&](const Piece& piece) {
       const auto found = frames.find(piece.segment);
-      return found != frames.end() && std::binary_search(found->second.begin(), found->second.end(), piece.offset);
+      if (found == frames.end()) return false;
+      const auto& in = found->second;
+      const auto at = std::lower_bound(in.begin(), in.end(), std::pair<uint64_t, uint64_t>{piece.offset, 0});
+      if (at == in.end() || at->first != piece.offset || at->second != piece.frame_bytes) return false;
+      return at->second >= length_bytes + _envelope && static_cast<uint64_t>(piece.at) + piece.length <= at->second - length_bytes - _envelope;
+    };
+    const auto sum = [](const std::vector<Piece>& pieces) {
+      uint64_t out = 0;
+      for (const auto& piece : pieces) out += piece.length;
+      return out;
+    };
+    const auto whole = [&](const Ref& ref) {
+      if (!std::all_of(ref.base.begin(), ref.base.end(), there) || !std::all_of(ref.deltas.begin(), ref.deltas.end(), there)) return false;
+      return ref.deltas.empty() ? sum(ref.base) == ref.length : sum(ref.deltas) == ref.delta_bytes;
     };
     size_t out = 0;
     Lock lock(_mutex);
     for (auto& [slot, held] : _slots) {
       std::vector<std::string> gone;
       for (const auto& [key, entry] : held.names)
-        if (entry.ref &&
-            !(std::all_of(entry.ref->base.begin(), entry.ref->base.end(), there) && std::all_of(entry.ref->deltas.begin(), entry.ref->deltas.end(), there)))
-          gone.push_back(key);
+        if (entry.ref && !whole(*entry.ref)) gone.push_back(key);
       for (const auto& key : gone) set_entry(held, key, std::nullopt);
       out += gone.size();
     }
