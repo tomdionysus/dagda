@@ -114,6 +114,51 @@ struct Image {
 
 constexpr Slot slots = 3;
 
+// The format, spelled out (build/durable-contract.md v2): it is what a disk holds, so the tests
+// write and read it by hand. A segment's associated data, the key its salt gives, and a frame:
+// its length, the nonce, the ciphertext, the tag.
+Bytes segment_aad(uint64_t file) {
+  dannan::net::Writer aad;
+  const std::string label = "dagda/agree/1";
+  aad.raw({reinterpret_cast<const uint8_t*>(label.data()), label.size()});
+  aad.raw(domain::domain_v1.bytes);
+  aad.raw(heads::space_id(domain::domain_v1, "space").bytes);
+  aad.u64(file);
+  return aad.data();
+}
+dannan::crypto::Secret file_key(const dannan::crypto::Suite& suite, dannan::storage::File& file, const Bytes& aad) {
+  Bytes salt(16);
+  EXPECT_EQ(file.read_at(0, salt).or_throw(), salt.size());
+  return suite.kdf.derive(test::key_of(9)->bytes(), salt, aad, suite.frames.key_size());
+}
+Bytes sealed_frame(const dannan::crypto::Suite& suite, const dannan::crypto::Secret& key, const Bytes& aad, const Bytes& plain) {
+  const auto nonce_size = suite.frames.nonce_size();
+  dannan::net::Writer length;
+  length.u32(static_cast<uint32_t>(nonce_size + plain.size() + suite.frames.tag_size()));
+  Bytes frame = length.data();
+  frame.resize(frame.size() + nonce_size + plain.size() + suite.frames.tag_size());
+  const std::span<uint8_t> out(frame);
+  suite.entropy.fill(out.subspan(4, nonce_size));
+  suite.frames.seal_into(key.reveal(), out.subspan(4, nonce_size), plain, out.subspan(4 + nonce_size, plain.size()), aad,
+                         out.subspan(4 + nonce_size + plain.size()));
+  return frame;
+}
+// The plaintext of the frame at `at`, and where the next begins.
+std::pair<Bytes, uint64_t> opened_frame(const dannan::crypto::Suite& suite, const dannan::crypto::Secret& key, const Bytes& aad, dannan::storage::File& file,
+                                        uint64_t at) {
+  Bytes word(4);
+  EXPECT_EQ(file.read_at(at, word).or_throw(), 4u);
+  const uint64_t length = dannan::net::Reader(word).u32();
+  Bytes envelope(static_cast<size_t>(length));
+  EXPECT_EQ(file.read_at(at + 4, envelope).or_throw(), envelope.size());
+  const auto nonce_size = suite.frames.nonce_size();
+  const auto tag_size = suite.frames.tag_size();
+  Bytes plain(envelope.size() - nonce_size - tag_size);
+  const std::span<const uint8_t> in(envelope);
+  EXPECT_TRUE(suite.frames.open_into(key.reveal(), in.first(nonce_size), in.last(tag_size), in.subspan(nonce_size, plain.size()), plain, aad));
+  return {plain, at + 4 + length};
+}
+
 // A disk under a cache that forgets: a failed sync marks what was written clean, so it is read back
 // as if nothing had happened, a later sync succeeds and writes only what was written since, and a
 // power cut takes the rest. Kept by the byte. Dannan's Disk drops it or keeps it dirty.
@@ -606,36 +651,63 @@ TEST(AgreeDurableStore, AFrameFromANewerVersionRefusesTheOpen) {
   ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
   rig.store.reset();
   rig.run();
-  // The associated data, spelled out: it is the format.
-  dannan::net::Writer aad;
-  const std::string label = "dagda/agree/1";
-  aad.raw({reinterpret_cast<const uint8_t*>(label.data()), label.size()});
-  aad.raw(domain::domain_v1.bytes);
-  aad.raw(heads::space_id(domain::domain_v1, "space").bytes);
-  aad.u64(1);
   const Bytes newer{99, 1, 2, 3};
   auto file = rig.disk.open(rig.segments().at(0), dannan::storage::OpenMode::writing()).or_throw();
-  // The file's key: the suite's KDF over the node-local key, the salt the file begins with, and
-  // the associated data. A frame: its length, the nonce, the ciphertext, the tag.
-  const auto& suite = *rig.suite;
-  Bytes salt(16);
-  ASSERT_EQ(file->read_at(0, salt).or_throw(), salt.size());
-  const auto key = suite.kdf.derive(test::key_of(9)->bytes(), salt, aad.data(), suite.frames.key_size());
-  const auto nonce_size = suite.frames.nonce_size();
-  const auto tag_size = suite.frames.tag_size();
-  dannan::net::Writer length;
-  length.u32(static_cast<uint32_t>(nonce_size + newer.size() + tag_size));
-  Bytes frame = length.data();
-  frame.resize(frame.size() + nonce_size + newer.size() + tag_size);
-  const std::span<uint8_t> out(frame);
-  suite.entropy.fill(out.subspan(4, nonce_size));
-  suite.frames.seal_into(key.reveal(), out.subspan(4, nonce_size), newer, out.subspan(4 + nonce_size, newer.size()), aad.data(),
-                         out.subspan(4 + nonce_size + newer.size()));
-  file->append(frame).or_throw();
+  const auto aad = segment_aad(1);
+  file->append(sealed_frame(*rig.suite, file_key(*rig.suite, *file, aad), aad, newer)).or_throw();
   file->sync().or_throw();
   const auto size = file->size().or_throw();
   EXPECT_THROW(rig.open(), std::runtime_error);
   EXPECT_EQ(rig.disk.stat(rig.segments().at(0)).or_throw().size, size) << "cut";
+}
+
+// Case 6: no frame is longer than max_frame_bytes (4 + 28 + 18 + chunk_bytes + 1 MiB), and the reader
+// opens none that claims more, however much file follows. One in the tail is a write cut short.
+TEST(AgreeDurableStore, AFrameOverTheBoundInTheTailIsCutAndNeverOpened) {
+  Rig rig;
+  rig.options.segment_bytes = 8 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  rig.store.reset();
+  rig.run();
+  auto file = rig.disk.open(rig.segments().at(0), dannan::storage::OpenMode::writing()).or_throw();
+  const auto aad = segment_aad(1);
+  const auto key = file_key(*rig.suite, *file, aad);
+  const auto size = file->size().or_throw();
+  // The last frame, again, under the next sequence (version 1, kind 1, sequence 8): it would be
+  // read if it were not too long, and its body, padded past the bound, does not decode.
+  Bytes last;
+  for (uint64_t at = 16; at < size;) std::tie(last, at) = opened_frame(*rig.suite, key, aad, *file, at);
+  ASSERT_GT(last.size(), 10u);
+  dannan::net::Writer sequence;
+  sequence.u64(dannan::net::Reader(std::span<const uint8_t>(last).subspan(2, 8)).u64() + 1);
+  std::copy(sequence.data().begin(), sequence.data().end(), last.begin() + 2);
+  last.resize(last.size() + (2 << 20));
+  file->append(sealed_frame(*rig.suite, key, aad, last)).or_throw();
+  file->sync().or_throw();
+  ASSERT_NO_THROW(rig.open());
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("a").value, Bytes{1});
+  EXPECT_EQ(rig.disk.stat(rig.segments().at(0)).or_throw().size, size) << "not cut";
+}
+
+// The writer's side of the bound: a keep whose frame would be longer than max_frame_bytes is
+// refused, and the store is unharmed.
+TEST(AgreeDurableStore, AKeepWhoseFrameWouldPassTheBoundIsRefused) {
+  Rig rig;
+  rig.options.segment_bytes = 8 << 20;
+  rig.open();
+  std::vector<std::pair<std::string, AcceptorState>> many;
+  for (int i = 0; i < 20000; ++i) many.emplace_back("name-" + std::to_string(i), whole(2, Bytes(60, static_cast<uint8_t>(i))));
+  const auto got = rig.keep(0, held_of(1, std::move(many)));
+  EXPECT_FALSE(got.kept) << "a frame past the bound was written";
+  ASSERT_TRUE(rig.store->ready());
+  EXPECT_FALSE(rig.store->figures().failed);
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  rig.open();
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("a").value, Bytes{1});
+  EXPECT_TRUE(rig.state("name-0").value.empty());
 }
 
 TEST(AgreeDurableStore, AFailedSyncStopsItUntilItIsOpenedAgain) {
