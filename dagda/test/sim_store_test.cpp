@@ -1811,6 +1811,9 @@ TEST(SimStore, WhatIsWrittenPastTheHorizonIsOwedToTheForgottenMembers) {
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
   nodes.stop(0);
   nodes.stop(1);
+  // Dannan forgets only a peer past dead_after (30 s) as well as the horizon, and the pacing keeps
+  // the world's time behind real time: each wait has its own bound.
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
   const auto& roster = nodes.node(2).context().nodes();
   ASSERT_TRUE(test::run_paced(world, [&] { return roster.roster().size() == 1; })) << "the peers were never forgotten";
   ASSERT_EQ(roster.members().size(), 3u) << "absence took a member out of the agreed roster";
