@@ -181,10 +181,13 @@ void large(Root& root, const Options& options) {
   const auto keep_peak = peak_mib();
   const auto over = keep(2, options.large + 1).first;
 
+  // The store's queued disk work outlives it and holds its lock until done: drained before the reopen.
   store.reset();
+  disk.join();
+  boost::asio::thread_pool again(1);
   const auto opening = Clock::now();
   store_options.fresh = false;
-  store = open(root, options.directory, "large", disk.get_executor(), io.get_executor(), store_options);
+  store = open(root, options.directory, "large", again.get_executor(), io.get_executor(), store_options);
   const auto open_took = seconds_since(opening);
   std::optional<agree::Held> held;
   const auto loading = Clock::now();
@@ -200,7 +203,7 @@ void large(Root& root, const Options& options) {
       options.large, kept ? "true" : "false", over ? "true" : "false", store->ready() ? "true" : "false", whole ? "true" : "false", took, open_took, load_took,
       keep_peak, peak_mib());
   store.reset();
-  disk.join();
+  again.join();
 }
 
 Options parse(int argc, char** argv) {
@@ -259,10 +262,13 @@ void opening(Root& root, const Options& options) {
   while (waiting > 0) io.run_one();
   const auto fill_took = seconds_since(filling);
 
+  // The store's queued disk work outlives it and holds its lock until done: drained before the reopen.
   store.reset();
+  disk.join();
+  boost::asio::thread_pool again(1);
   const auto opening_at = Clock::now();
   store_options.fresh = false;
-  store = open(root, options.directory, "open", disk.get_executor(), io.get_executor(), store_options);
+  store = open(root, options.directory, "open", again.get_executor(), io.get_executor(), store_options);
   const auto open_took = seconds_since(opening_at);
   std::printf(
       "{\"what\":\"open\",\"gib\":%zu,\"kept\":%llu,\"fill_seconds\":%.1f,\"votes_after_reopen\":%s,\"open_seconds\":%.2f,"
@@ -270,7 +276,7 @@ void opening(Root& root, const Options& options) {
       options.open_gib, static_cast<unsigned long long>(kept), fill_took, store->ready() ? "true" : "false", open_took,
       open_took / static_cast<double>(options.open_gib), peak_mib());
   store.reset();
-  disk.join();
+  again.join();
 }
 
 int main(int argc, char** argv) {
