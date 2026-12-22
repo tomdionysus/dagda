@@ -61,6 +61,24 @@ Added:
 
 Fixed:
 
+- **What is owed to a member away past Dannan's horizon stays owed.** The pass that pays owed copies worked out who
+  was owed from the nodes it knew, and Dannan forgets a node away for `forget_after` (30 days). A debt to such a
+  member was found paid and forgotten, DATA and CONTROL, and the member was never given the copies when it returned.
+  Every member of Dannan's agreed roster now keeps a debt open, known or not, one stood down or drained included,
+  and what is written, offered or claimed while a member is forgotten is owed to it too. `Control::offer` and
+  `Control::copies` name such a member in `absent`, and `copies` counts it in `wanted`.
+- **What is owed to a member whose store has not opened yet stays owed.** A node is known to its peers before its store
+  has opened, and is in no replication set until then. A debt ended when the members in the set were paid, so a node
+  last heard of while it was opening never had its copy, and a write made meanwhile owed it nothing. A node now says from
+  its first record that it will hold DATA (the advert `dagda/hosts`), and one that has said so counts as a member still
+  to be paid until it has opened; the advert goes once `dagda/extents` stands in its place, so an open store's
+  record carries no more adverts than before. A member that runs no store is owed nothing, as before. Upgrade: a node on 0.8.x
+  sends no such advert, so while one is still opening it is missed as before. The move to 0.9.0 stops the whole
+  cluster and is one way, so no 0.8.x node is present once it is done.
+- **A retired member is owed nothing and is in no replication set.** `Nodes::retire` takes a node out of the agreed
+  roster, but it stayed among the nodes known until the horizon: what was owed to it was never settled, and every
+  write, copy count and delete went on naming it as a member without a copy. Its place in the set now goes to the
+  next node at once.
 - **A node with no owner registered and no register space open frees what its claims have released.** It freed nothing,
   ever: its collector skipped every pass and an instant delete kept every copy, so deleted objects stayed for good on a
   node that only stores, and on any node whose hosts had not reopened their spaces. Its claims now decide alone. An
@@ -80,6 +98,17 @@ Fixed:
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
   inventory", which read as the head as it stands. No behaviour changed.
+- **A CONTROL debt is no longer forgotten because a peer was silent.** A node that had lost its own copy of an object
+  it owed asked its peers for one, and forgot the debt when none came, even when the peer holding the last copy was
+  only cut off or away. It now forgets the debt only when every other node known has answered that it does not hold
+  the object; a copy a peer holds and cannot read is answered as `storage_unavailable`, not `not_found`. The peers are
+  asked at once, not in turn, after the debts that can be paid, and a pass spends about `owed_retry` on it. What the
+  collector removes is no longer owed. `ControlLocal::lacking` names the peers that said they do not hold the object.
+- **A stop ends a bounded CONTROL fetch at once.** `ControlObjectFetch::fetch_within` waited out its bound when a peer
+  did not answer, and held the node's stop for it.
+  In 0.8.6 the same fetch, then `pull_within`, brings only the tree nodes of a head space that a node lacks, so there a
+  peer that does not answer can hold a stop for up to `ExchangeOptions::tree_node_call`, 2.5 s by default. That is read
+  from 0.8.6's code, not measured.
 - **A read no longer joins a fetch its last reader has left.** A fetch abandoned at its reader's deadline stayed
   joinable until its cancelled calls were told, so a read of the same object in that time asked no holder and failed
   with the old fetch, though a holder could answer. The fetch now ends as its last reader leaves

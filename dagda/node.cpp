@@ -24,6 +24,7 @@
 #include "dagda/heads/sealed_file.h"
 #include "dagda/ledger/node_horizon_builder.h"
 #include "dagda/store/messages.h"
+#include "dagda/store/placement.h"
 #include "dagda/store/sealing.h"
 #include "dagda/store/slow_stage.h"
 #include "dagda/store/state_layout.h"
@@ -241,6 +242,8 @@ void Node::prepare() {
   } catch (const std::logic_error& error) {
     throw NodeRefused(std::string("Dagda's message types are registered before the Dannan node starts: ") + error.what());
   }
+  // In this node's first record, so a peer that hears of it while its store opens owes it copies.
+  if (_options.server.hosts_extents) _context.nodes().advertise(store::hosting_advert, {1});
 }
 
 void Node::open() {
@@ -831,6 +834,15 @@ void Node::ensure_collector_locked() {
     options.data_sweepable = [claims = _claims.get()](const store::ObjectId& id) {
       const auto state = claims->claims(contract::RetentionClass::data, id);
       return !state.removed.empty() && state.adds.empty();
+    };
+  if (_owed)
+    options.control_removed = [this](const store::ObjectId& removed) {
+      try {
+        (void)_owed->forget_control({removed}, [this](const store::ObjectId& id) { return !_control->has(id); });
+      } catch (const std::exception& error) {
+        // It stays owed until every node known says it does not hold it.
+        _context.logger("dagda.gc").warn("owed copies: cannot forget what is owed of a collected object: " + std::string(error.what()));
+      }
     };
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
