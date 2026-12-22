@@ -126,8 +126,10 @@ void StorageServer::advertise() {
   }
   nodes.advertise(figures_advert, encode_figures(figures));
   if (_hosts_extents.load(std::memory_order_relaxed)) {
-    nodes.advertise(hosting_advert, Bytes{1});
+    // Open, the extents advert says what the hosting one said until now, and a record carries
+    // as few adverts as it can: this one first, so that no record carries neither.
     nodes.advertise(extents_advert, Bytes{1});
+    nodes.withdraw(hosting_advert);
   } else {
     // This one first: a record between the two is not read as a store still opening.
     nodes.withdraw(hosting_advert);

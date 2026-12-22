@@ -35,9 +35,10 @@ inline constexpr const char* capacity_advert = "dagda/capacity";
 // Present on a node that hosts DATA extents (Macha's node_flag_hosts_extents,
 // types.hpp:49): only such nodes are placement candidates (requirement S25).
 inline constexpr const char* extents_advert = "dagda/extents";
-// Present on a node that hosts DATA extents or will once its store has opened: in its record
-// from the first, before the Dannan node starts (Node::prepare). With no extents_advert beside it, the
-// node is still opening, takes no copy yet, and is owed them. A node with neither holds no DATA.
+// Present on a node that will host DATA extents once its store has opened: in its record from
+// the first, before the Dannan node starts (Node::prepare), and withdrawn once extents_advert
+// stands in its place. Until then the node takes no copy yet and is owed them. A node with
+// neither holds no DATA.
 inline constexpr const char* hosting_advert = "dagda/hosts";
 // The store's figures, refreshed with its storage, in one advert (the maintainer, 2026-11-15:
 // a roster record carries every advert through every copy, so the figures that
