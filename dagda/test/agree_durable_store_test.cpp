@@ -736,7 +736,7 @@ TEST(AgreeDurableStore, AFreshStoreThatVotesAtOnceSaysSo) {
   ASSERT_TRUE(rig.store->ready());
   const auto said = [&] { return rig.sink->count(dannan::status::LogLevel::warn, "fresh"); };
   EXPECT_EQ(said(), 1u);
-  EXPECT_EQ(rig.sink->count(dannan::status::LogLevel::warn, rig.root.string()), 1u) << "the directory is not named";
+  EXPECT_EQ(rig.sink->count(dannan::status::LogLevel::warn, root.string()), 1u) << "the directory is not named";
   EXPECT_EQ(rig.sink->count(dannan::status::LogLevel::warn, "\"space\""), 1u) << "the space is not named";
   ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
   // Files found: fresh is not honoured, and not spoken of.
@@ -789,7 +789,7 @@ TEST(AgreeDurableStore, AKeepWhoseFrameWouldPassTheBoundIsRefused) {
   rig.open();
   EXPECT_TRUE(rig.store->ready());
   EXPECT_EQ(rig.state("a").value, Bytes{1});
-  EXPECT_TRUE(rig.state("name-0").value.empty());
+  EXPECT_FALSE(rig.state("name-0").value.has_value());
 }
 
 TEST(AgreeDurableStore, AFailedSyncStopsItUntilItIsOpenedAgain) {
