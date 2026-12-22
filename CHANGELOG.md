@@ -66,7 +66,8 @@ Added:
   place of Dannan's `MemoryStore`, whose votes end with the process. A store that cannot show it is whole does not vote
   until `caught_up()`.
   **A node moving from `MemoryStore` opens it with `fresh` false**: it has voted, and has no files to say so.
-  `DurableStoreOptions::max_value_bytes` is 16 MiB by default. `docs/guide/agreement.md` is the guide, and
+  `DurableStoreOptions::max_value_bytes` is 16 MiB by default; `max_queued_bytes` (twice that by default) bounds the keeps
+  waiting for the disk, and one past it is refused and asked again. No frame is longer than `chunk_bytes` and 1 MiB. `docs/guide/agreement.md` is the guide, and
   `examples/agreement.cpp` a node that stops and comes back. A node restored from a backup removes its stores'
   directories first (`docs/guide/restore.md`), so that it denies no vote.
 - `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
