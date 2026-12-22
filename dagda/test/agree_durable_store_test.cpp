@@ -286,10 +286,13 @@ struct Rig {
   void open(uint8_t fill = 9) {
     store.reset();
     run();
-    store = std::make_unique<DurableStore>(DurableStore::Parts{*files, root, test::key_of(fill), domain::domain_v1, "space", io.get_executor(),
-                                                               io.get_executor(), dannan::status::ScopedLogger(sink, "agree"), *suite},
+    key = test::key_of(fill);
+    store = std::make_unique<DurableStore>(DurableStore::Parts{*files, root, key, domain::domain_v1, "space", io.get_executor(), io.get_executor(),
+                                                               dannan::status::ScopedLogger(sink, "agree"), *suite},
                                            appending(), options);
   }
+  // The node-local key of the last open.
+  std::shared_ptr<const domain::StorageKey> key;
   // Open as after a power cut: only what was durable remains.
   void crash_and_open(bool tear) {
     disk.crash(tear);
@@ -726,6 +729,20 @@ TEST(AgreeDurableStore, APieceThatDisagreesWithItsFrameIsLostStateAtOpen) {
   ASSERT_NO_THROW(rig.open());
   EXPECT_FALSE(rig.store->ready()) << "a piece that names a frame of another length was taken as whole";
   EXPECT_FALSE(rig.store->figures().failed);
+}
+
+// Its frames are sealed under keys of their own, each drawn from the node-local key with a salt
+// of its own file, so none is a seal under the root (the nonce finding): the store counts them
+// in its figures, and the root's count is untouched.
+TEST(AgreeDurableStore, CountsItsSealsInItsFiguresAndNoneOnTheRoot) {
+  Rig rig;
+  rig.open();
+  const auto opened = rig.store->figures().seals;
+  EXPECT_GT(opened, 0u) << "the marker is a seal";
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  ASSERT_TRUE(rig.keep(0, held_of(2, {{"b", whole(3, {2})}})).kept);
+  EXPECT_GE(rig.store->figures().seals, opened + 2);
+  EXPECT_EQ(rig.key->seals(), 0u);
 }
 
 // fresh is the host's word, and a wrong one loses committed writes silently but for this: whenever

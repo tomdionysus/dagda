@@ -60,6 +60,25 @@ class LedgerUnreferencedSince : public ::testing::Test {
 // Macha: test_an_object_matures_a_grace_after_its_first_sighting. The wait
 // runs from this node's first sighting, whatever the time is when it is
 // asked again.
+// A save is one seal under the node-local key, counted on it (the nonce finding); loading the
+// file again counts nothing.
+TEST_F(LedgerUnreferencedSince, EverySaveIsCountedOnItsKeyAndALoadIsNot) {
+  dannan::test::TempDir dir;
+  const auto local = key();
+  {
+    UnreferencedSince seen(dir.path() / "unreferenced.bin", local, quiet(), files());
+    (void)seen.matured(id(1), 1'000, 500ms);
+    seen.save();
+    seen.save();  // nothing changed: nothing sealed
+    (void)seen.matured(id(2), 1'000, 500ms);
+    seen.save();
+  }
+  EXPECT_EQ(local->seals(), 2u);
+  UnreferencedSince again(dir.path() / "unreferenced.bin", local, quiet(), files());
+  EXPECT_EQ(again.size(), 2u);
+  EXPECT_EQ(local->seals(), 2u);
+}
+
 TEST_F(LedgerUnreferencedSince, AnObjectMaturesAGraceAfterItsFirstSighting) {
   dannan::test::TempDir dir;
   UnreferencedSince seen(dir.path() / "unreferenced.bin", key(), quiet(), files());

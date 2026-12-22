@@ -99,6 +99,22 @@ TEST_F(LedgerSealedJournal, ReplaysWhatWasAppendedInOrder) {
 // A disk that fills part of the way through a frame: the frame is refused, and what is appended once there is room
 // again follows the last whole frame. Left in the file, the part written is taken at the next open for a tear, and
 // every frame after it, each acknowledged, is cut off with it.
+// Each frame is a seal under the node-local key, counted on it (the nonce finding); a replay
+// opens and counts nothing.
+TEST_F(LedgerSealedJournal, EveryFrameIsCountedOnItsKeyAndAReplayIsNot) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "journal.log";
+  const auto key = key_of(1);
+  {
+    SealedJournal journal(path, key, test_aad, 1U << 20, quiet_logger(), files());
+    for (int i = 0; i < 3; ++i) journal.append(frame_text(i));
+  }
+  EXPECT_EQ(key->seals(), 3u);
+  SealedJournal reopened(path, key, test_aad, 1U << 20, quiet_logger(), files());
+  EXPECT_EQ(replay_all(reopened).size(), 3u);
+  EXPECT_EQ(key->seals(), 3u);
+}
+
 TEST_F(LedgerSealedJournal, AFrameTheDiskCutShortIsNotLeftBeforeLaterOnes) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "journal.log";
