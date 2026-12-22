@@ -615,7 +615,23 @@ TEST(AgreeDurableStore, AFrameFromANewerVersionRefusesTheOpen) {
   aad.u64(1);
   const Bytes newer{99, 1, 2, 3};
   auto file = rig.disk.open(rig.segments().at(0), dannan::storage::OpenMode::writing()).or_throw();
-  file->append(heads::seal_frame(*test::key_of(9), aad.data(), newer)).or_throw();
+  // The file's key: the suite's KDF over the node-local key, the salt the file begins with, and
+  // the associated data. A frame: its length, the nonce, the ciphertext, the tag.
+  const auto& suite = *rig.suite;
+  Bytes salt(16);
+  ASSERT_EQ(file->read_at(0, salt).or_throw(), salt.size());
+  const auto key = suite.kdf.derive(test::key_of(9)->bytes(), salt, aad.data(), suite.frames.key_size());
+  const auto nonce_size = suite.frames.nonce_size();
+  const auto tag_size = suite.frames.tag_size();
+  dannan::net::Writer length;
+  length.u32(static_cast<uint32_t>(nonce_size + newer.size() + tag_size));
+  Bytes frame = length.data();
+  frame.resize(frame.size() + nonce_size + newer.size() + tag_size);
+  const std::span<uint8_t> out(frame);
+  suite.entropy.fill(out.subspan(4, nonce_size));
+  suite.frames.seal_into(key.reveal(), out.subspan(4, nonce_size), newer, out.subspan(4 + nonce_size, newer.size()), aad.data(),
+                         out.subspan(4 + nonce_size + newer.size()));
+  file->append(frame).or_throw();
   file->sync().or_throw();
   const auto size = file->size().or_throw();
   EXPECT_THROW(rig.open(), std::runtime_error);
