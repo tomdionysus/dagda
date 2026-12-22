@@ -28,6 +28,8 @@
 #include <utility>
 
 #include "dagda/agree/durable_store.h"
+#include "dannan/crypto/openssl/standard.h"
+#include "dannan/storage/file_system.h"
 #include "dannan/test/fixtures/recording_sink.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -62,8 +64,8 @@ class Process {
     // On a node the key is the node-local one: StorageKey::require_node_local(context.identity()).
     const auto key = std::make_shared<const dagda::domain::StorageKey>(dannan::identity::Secret(std::array<uint8_t, 32>{1, 2, 3}));
     _store = std::make_shared<DurableStore>(
-        DurableStore::Parts{dannan::storage::posix_file_system(), directory, key, dagda::domain::domain_v1, "example", _disk.get_executor(), _io.get_executor(),
-                            dannan::status::ScopedLogger(std::make_shared<dannan::test::RecordingSink>(), "agree")},
+        DurableStore::Parts{_files, directory, key, dagda::domain::domain_v1, "example", _disk.get_executor(), _io.get_executor(),
+                            dannan::status::ScopedLogger(std::make_shared<dannan::test::RecordingSink>(), "agree"), _crypto.suite()},
         DurableStore::Codec{}, options);
     _agreement.serve("example", "example", _store);
   }
@@ -103,6 +105,9 @@ class Process {
   }
 
   const NodeId _self = id_of(1);
+  // On a node these are the root's, the ones every component is given.
+  dannan::storage::PosixFileSystem _files;
+  dannan::crypto::openssl::StandardSuite _crypto;
   boost::asio::io_context _io;
   boost::asio::executor_work_guard<boost::asio::io_context::executor_type> _work{_io.get_executor()};
   // The store's reads, writes and syncs block, so they have a thread of their own.

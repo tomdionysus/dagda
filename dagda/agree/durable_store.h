@@ -22,6 +22,7 @@
 #include "dagda/domain/storage_key.h"
 #include "dannan/agree/agreement.h"
 #include "dannan/agree/memory_store.h"
+#include "dannan/crypto/suite.h"
 #include "dannan/status/log.h"
 #include "dannan/storage/file_system.h"
 
@@ -99,6 +100,9 @@ class DurableStore final : public dannan::agree::AcceptorStore {
     boost::asio::any_io_executor completions;
     /// Where the store logs.
     dannan::status::ScopedLogger logger;
+    /// The node's algorithms: the store seals with its AEAD, derives each file's key with its KDF
+    /// and draws salts and nonces from its entropy, and makes no other cryptographic call.
+    const dannan::crypto::Suite& suite;
   };
 
   /// Opens the store, reading its files whole: waits on the disk.
