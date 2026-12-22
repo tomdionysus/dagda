@@ -34,6 +34,21 @@ otherwise, but not at the write itself, whose own copies may still be on their w
 once every member holds it, or once it is gone everywhere (deleted). The set is worked out when
 the debt is paid, so a set that changed in the meantime is the one served.
 
+Absence never ends a debt, however long. Dannan forgets a node away for longer than
+`dannan::NodeConfig::forget_after` (30 days), but it is still a member (`dannan::Nodes::members`): while one
+is unheard of, a debt whose set is short of the copies kept stays, and so does every CONTROL debt that
+member could be owed. The same holds for a member stood down or drained, which may come back. A member that
+will never return is retired by the operator (`dannan::Nodes::retire`, on each node): it is then in no
+replication set, its place goes to the next node, and nothing is owed to it. A node
+whose identity is reset comes back as a new member, and its old identity is owed nothing either. What is written, offered or
+claimed while a member is forgotten is owed to it too. "Every node known", below, is meant so: the retired are
+left out, and the members forgotten are counted.
+
+A node whose store is still opening is known and takes no copies yet. It has said, in its first record, that it
+will hold DATA (`NodeOptions::server.hosts_extents`), so it is waited for in the same way: a debt whose set is short stays,
+and a short write made meanwhile is owed, until it has opened and holds its copy. A member that hosts no DATA, or
+runs Dannan alone, is owed none.
+
 So an object written on a node alone, at any level, reaches its peers when they return, and can be
 read after its writer goes down. A hosted system needs no inventory of its own for this, and must
 not register a `ReachabilityProvider` to get it: that provider is the node owner's, one per domain.
@@ -77,8 +92,19 @@ CONTROL objects are owed the same way. `Context::Control::offer` that reaches fe
 known, and `Context::Claims::retain(control, ...)` of scope `everywhere` or `every_node` that claims
 on fewer nodes than it seeks, record the rest in the same journal before they return. The same
 thread pays it as nodes come back: the object offered to every node known, and the claim made under
-the same dot and writer until as many nodes hold it as the scope sought. A debt whose object this
-node no longer holds and cannot fetch is forgotten. A claim of scope `here` owes nothing.
+the same dot and writer until as many nodes hold it as the scope sought. A claim of scope `here`
+owes nothing.
+
+When this node no longer holds an object it owes, each pass asks every node present for it, all at
+once, and pays the debt from the copy that comes back. The debt is forgotten only when every other
+node known has answered that it does not hold the object. A node that is silent, refuses, cannot
+read its copy or is away has not answered so, and the debt stays. An object the collector removes
+here is gone by right, and its debts go with it.
+
+Known limit: repair, when it finds a claim whose CONTROL object is not here, still asks the peers
+one after another. A peer that is cut off but not yet seen as away costs up to 30 seconds for each
+such object, and one that answers very slowly up to 5 minutes. Only repair waits for this; no commit
+and no debt above does.
 
 An offer is bounded by its caller (contract version 9): `offer(ids, deadline)`, or its asynchronous
 form with an executor, asks every node present at once and ends by the deadline. The result names

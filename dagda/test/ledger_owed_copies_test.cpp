@@ -189,6 +189,24 @@ TEST_F(LedgerOwedCopies, AControlDebtSurvivesARestartUntilItIsPaidApartFromTheDa
   EXPECT_TRUE(owed.contains(id(1)));
 }
 
+// A collected object owes nothing (2026-12-16): every debt of its id goes at once, durably, and
+// one whose object is back keeps its debts.
+TEST_F(LedgerOwedCopies, WhatIsOwedOfAGoneObjectIsForgottenWholeAndOneStillHeldKeepsItsDebts) {
+  dannan::test::TempDir dir;
+  const auto path = dir.path() / "owed-copies.bin";
+  {
+    OwedCopies owed(path, key(), quiet(), files());
+    ASSERT_EQ(owed.owe_control({offer(1), claim(1, 9, 3), claim(1, 10, 3), offer(2), claim(3, 4, 3)}), 5u);
+    ASSERT_TRUE(owed.owe(id(1)));
+    EXPECT_EQ(owed.forget_control({id(1), id(2), id(7)}, [](const store::ObjectId& one) { return one != id(2); }), 3u);
+    EXPECT_FALSE(owed.control_contains(id(1)));
+    EXPECT_TRUE(owed.contains(id(1))) << "the DATA debt stands";
+    EXPECT_EQ(owed.forget_control({id(1)}, [](const store::ObjectId&) { return true; }), 0u);
+  }
+  OwedCopies owed(path, key(), quiet(), files());
+  EXPECT_EQ(owed.owed_control(), (std::vector<ControlDebt>{offer(2), claim(3, 4, 3)}));
+}
+
 TEST_F(LedgerOwedCopies, ACompactionKeepsTheControlDebts) {
   dannan::test::TempDir dir;
   const auto path = dir.path() / "owed-copies.bin";

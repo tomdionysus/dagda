@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <future>
 #include <string>
 #include <vector>
 
@@ -287,6 +288,59 @@ TEST(StoreControlFetch, ABoundedPullFailsAtItsBoundWhenNoPeerAnswers) {
   EXPECT_FALSE(asker.control().valid(id));
   const auto line = unavailable_line(asker);
   EXPECT_NE(line.find("peers_asked=2 bound_ms=500"), std::string::npos) << line;
+}
+
+// Only an answer that the peer does not hold the object counts as lacking it: a refusal, a copy
+// that does not check and a copy the peer cannot read say nothing of the kind.
+TEST(StoreControlFetch, ABoundedPullNamesOnlyThePeersThatSaidTheyDoNotHoldIt) {
+  const auto bytes = pattern(256 * 1024, 16);
+  const auto id = object_id(bytes);
+  Cluster cluster;
+  ClusterNodeOptions loose;
+  loose.control.pack_threshold = 4096;
+  auto& asker = cluster.add("asker");
+  auto& without = cluster.add("without");
+  auto& busy = cluster.add("busy");
+  auto& wrong = cluster.add("wrong");
+  auto& unreadable = cluster.add("unreadable", loose);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  busy.interpose(answering([] { return Handled::failed(503, "busy", "try later"); }));
+  wrong.interpose(answering([&] { return control_reply(id, pattern(4096, 17)); }));
+  ASSERT_TRUE(unreadable.control().put(id, bytes));
+  test::corrupt_object(unreadable.state() / "metadata-objects", id);
+
+  ControlObjectFetch fetch(asker.context(), asker.control());
+  const auto local = fetch.fetch_within(id, 5s, FrameType::control, {});
+  EXPECT_FALSE(local.held);
+  EXPECT_EQ(local.asked.size(), 4u);
+  EXPECT_TRUE(local.given_up.empty());
+  EXPECT_EQ(local.lacking, std::vector<dannan::identity::NodeId>{without.id()});
+}
+
+// The stop ends a bounded pull at once too (law 4): a silent peer never holds the owner's stop for
+// the pull's bound.
+TEST(StoreControlFetch, AStopEndsABoundedPullWhosePeerNeverAnswers) {
+  const auto id = object_id(pattern(4096, 15));
+  dannan::test::Gate gate;
+  Cluster cluster;
+  auto& asker = cluster.add("asker");
+  auto& silent = cluster.add("silent");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  dannan::test::GateOpener opener(gate);
+  never_answers(silent, gate);
+
+  ControlObjectFetch fetch(asker.context(), asker.control());
+  auto pulled = std::async(std::launch::async, [&] { return fetch.fetch_within(id, 20s, FrameType::control, {}); });
+  EXPECT_TRUE(wait_until([&] { return gate.entered() >= 1; }, 10s)) << "the silent peer was never asked";
+  const auto stopped = std::chrono::steady_clock::now();
+  fetch.begin_stop();
+  const auto local = pulled.get();
+  EXPECT_LT(std::chrono::steady_clock::now() - stopped, 5s) << "the pull held the stop";
+  EXPECT_FALSE(local.held);
+  EXPECT_EQ(local.why, "the store is stopping");
+  EXPECT_EQ(local.given_up, std::vector<dannan::identity::NodeId>{silent.id()});
 }
 
 }  // namespace

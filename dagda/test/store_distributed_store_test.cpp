@@ -817,6 +817,7 @@ TEST(DistributedStore, TheStoresFiguresTravelAsOneAdvert) {
   EXPECT_TRUE(seen->adverts.contains(capacity_advert));
   EXPECT_TRUE(seen->adverts.contains(extents_advert));
   EXPECT_TRUE(seen->adverts.contains(figures_advert));
+  EXPECT_FALSE(seen->adverts.contains(hosting_advert)) << "an open store still says it will host";
   EXPECT_EQ(figures_of(*seen)->backends_online, 1u);
   // A record without the advert has no figures, and its used reads as zero.
   dannan::membership::NodeRecord bare;
