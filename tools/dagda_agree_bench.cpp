@@ -12,6 +12,10 @@
 //           0.14 sends a space one at a time, so depth 1 is what a hosted system sees today;
 //   large   one value of exactly the limit kept, one a byte over refused, then the store opened
 //           again and the value read back whole;
+//   deltas  one value of each length in turn, kept whole and then changed by `delta` bytes a keep,
+//           under the store's own fold rule and under one in proportion to the value (it is
+//           written whole again when its deltas pass its own length): what a delta keep costs to
+//           read, apply and summarise, and how much the disk is written for it;
 //   open    a store filled to `open_gib` GiB of 1 MiB values under distinct names, then opened
 //           again: what a restart costs per GiB held.
 
@@ -59,6 +63,10 @@ struct Options {
   size_t large = 0;
   // 0: not measured.
   size_t open_gib = 0;
+  // 0: not measured. The bytes one delta keep changes.
+  size_t delta = 0;
+  // The most delta keeps a measurement makes.
+  size_t delta_keeps = 20000;
 };
 
 double seconds_since(Clock::time_point start) { return std::chrono::duration<double>(Clock::now() - start).count(); }
@@ -100,11 +108,11 @@ struct Root {
 };
 
 std::unique_ptr<DurableStore> open(Root& root, const std::filesystem::path& directory, const std::string& space, boost::asio::any_io_executor disk,
-                                   boost::asio::any_io_executor completions, const DurableStoreOptions& options) {
+                                   boost::asio::any_io_executor completions, const DurableStoreOptions& options, DurableStore::Codec codec = {}) {
   const auto key = std::make_shared<const dagda::domain::StorageKey>(dannan::identity::Secret(std::array<uint8_t, 32>{1}));
   return std::make_unique<DurableStore>(DurableStore::Parts{root.files, directory / space, key, dagda::domain::domain_v1, space, std::move(disk),
                                                             std::move(completions), dannan::status::ScopedLogger(root.log, "agree"), root.crypto.suite()},
-                                        DurableStore::Codec{}, options);
+                                        std::move(codec), options);
 }
 
 void device(Root& root, const Options& options) {
@@ -206,6 +214,87 @@ void large(Root& root, const Options& options) {
   again.join();
 }
 
+// The processor time the process has used, in seconds: the disk's waits are not in it.
+double cpu_seconds() {
+  rusage usage{};
+  ::getrusage(RUSAGE_SELF, &usage);
+  const auto of = [](const timeval& time) { return static_cast<double>(time.tv_sec) + static_cast<double>(time.tv_usec) / 1e6; };
+  return of(usage.ru_utime) + of(usage.ru_stime);
+}
+
+// A delta here is four bytes of offset, then the bytes written there: the value keeps its length,
+// so every keep of a run costs the same.
+std::optional<agree::Bytes> overwrite(const agree::Bytes& value, const agree::Bytes& delta) {
+  if (delta.size() < 4) return std::nullopt;
+  const size_t at =
+      static_cast<size_t>(delta[0]) | static_cast<size_t>(delta[1]) << 8 | static_cast<size_t>(delta[2]) << 16 | static_cast<size_t>(delta[3]) << 24;
+  if (at + delta.size() - 4 > value.size()) return std::nullopt;
+  auto out = value;
+  std::copy(delta.begin() + 4, delta.end(), out.begin() + static_cast<std::ptrdiff_t>(at));
+  return out;
+}
+
+void deltas(Root& root, const Options& options, size_t bytes, bool proportional) {
+  boost::asio::io_context io;
+  boost::asio::thread_pool disk(1);
+  auto work = boost::asio::make_work_guard(io);
+  DurableStoreOptions store_options;
+  store_options.fresh = true;
+  if (proportional) {
+    store_options.fold_bytes = bytes;
+    store_options.fold_links = bytes;
+  }
+  DurableStore::Codec codec;
+  codec.apply = overwrite;
+  const std::string space = "deltas" + std::to_string(bytes) + (proportional ? "p" : "f");
+  auto store = open(root, options.directory, space, disk.get_executor(), io.get_executor(), store_options, std::move(codec));
+
+  const auto keep = [&](agree::Held held) {
+    std::optional<agree::AcceptorStore::Kept> answer;
+    const auto start = Clock::now();
+    store->keep(0, held, [&](agree::AcceptorStore::Kept kept) { answer = std::move(kept); });
+    while (!answer) io.run_one();
+    if (!answer->kept) throw std::runtime_error("a delta keep was refused");
+    return seconds_since(start);
+  };
+  agree::Bytes value(bytes);
+  for (size_t i = 0; i < bytes; ++i) value[i] = static_cast<uint8_t>((i * 2654435761U) >> 24);
+  keep(keep_of("value", 1, std::move(value)));
+
+  // The file grows by a delta's frame at a keep and by the value's at a fold; a compaction
+  // shrinks it, and that keep is left out of the bytes written.
+  uint64_t counter = 1, written = 0, before_bytes = store->figures().file_bytes;
+  double worst = 0;
+  const auto cpu = cpu_seconds();
+  const auto start = Clock::now();
+  while (counter - 1 < options.delta_keeps && Clock::now() - start < options.length) {
+    auto held = keep_of("value", counter + 1, {});
+    auto& state = held.states[0];
+    state.value.reset();
+    state.has_value = true;
+    state.base = state.accepted;
+    state.base.counter = counter;
+    const size_t at = (counter * 7919) % (bytes - options.delta + 1);
+    agree::Bytes delta(4 + options.delta, static_cast<uint8_t>(counter));
+    for (size_t i = 0; i < 4; ++i) delta[i] = static_cast<uint8_t>(at >> (8 * i));
+    state.delta = std::move(delta);
+    worst = std::max(worst, keep(std::move(held)));
+    ++counter;
+    const auto now_bytes = store->figures().file_bytes;
+    if (now_bytes > before_bytes) written += now_bytes - before_bytes;
+    before_bytes = now_bytes;
+  }
+  const auto took = seconds_since(start);
+  const auto kept = static_cast<double>(counter - 1);
+  std::printf(
+      "{\"what\":\"deltas\",\"rule\":\"%s\",\"bytes\":%zu,\"delta\":%zu,\"keeps\":%.0f,\"ms_per_keep\":%.3f,\"cpu_ms_per_keep\":%.3f,"
+      "\"worst_keep_ms\":%.1f,\"written_per_keep\":%.0f,\"peak_mib\":%.0f}\n",
+      proportional ? "proportional" : "fixed", bytes, options.delta, kept, 1000.0 * took / kept, 1000.0 * (cpu_seconds() - cpu) / kept, 1000.0 * worst,
+      static_cast<double>(written) / kept, peak_mib());
+  store.reset();
+  disk.join();
+}
+
 Options parse(int argc, char** argv) {
   Options out;
   for (int i = 1; i < argc; ++i) {
@@ -224,6 +313,10 @@ Options parse(int argc, char** argv) {
       out.large = std::stoul(value);
     else if (flag == "--open-gib")
       out.open_gib = std::stoul(value);
+    else if (flag == "--delta")
+      out.delta = std::stoul(value);
+    else if (flag == "--delta-keeps")
+      out.delta_keeps = std::max<size_t>(1, std::stoul(value));
     else
       throw std::invalid_argument("unknown option " + std::string(flag));
   }
@@ -286,6 +379,13 @@ int main(int argc, char** argv) {
     if (!std::filesystem::create_directories(options.directory)) throw std::runtime_error(options.directory.string() + " exists");
     Root root;
     device(root, options);
+    if (options.delta > 0) {
+      // Delta keeps alone, at each length in turn under each rule; the other measurements are run without --delta.
+      for (const size_t bytes : {size_t{16} << 10, size_t{64} << 10, size_t{256} << 10, size_t{1} << 20, size_t{4} << 20, size_t{16} << 20})
+        for (const bool proportional : {false, true}) deltas(root, options, bytes, proportional);
+      std::filesystem::remove_all(options.directory);
+      return 0;
+    }
     for (const size_t spaces : {size_t{1}, size_t{8}})
       for (const size_t depth : {size_t{1}, size_t{32}}) keeps(root, options, spaces, depth);
     if (options.large > 0) large(root, options);
@@ -293,8 +393,9 @@ int main(int argc, char** argv) {
     std::filesystem::remove_all(options.directory);
     return 0;
   } catch (const std::exception& error) {
-    std::cerr << "dagda-agree-bench: " << error.what()
-              << "\nusage: dagda-agree-bench --dir DIR [--seconds N] [--value BYTES] [--names N] [--large BYTES] [--open-gib N]\n";
+    std::cerr
+        << "dagda-agree-bench: " << error.what()
+        << "\nusage: dagda-agree-bench --dir DIR [--seconds N] [--value BYTES] [--names N] [--large BYTES] [--open-gib N] [--delta BYTES [--delta-keeps N]]\n";
     return 1;
   }
 }
