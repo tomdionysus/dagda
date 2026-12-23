@@ -3,6 +3,11 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-23: space-members, a member without a space holds no convergence back, on develop at 16ab5108f
+
+`feature/space-members` (red 90b69c755, mend acb98b755) with develop taken in at 52f093b69; changelog conflict kept both lists. **Gate of record: mars, Release, Dannan 0.15.0, 52f093b69, 2026-12-23 00:38Z: 1645 passed, 0 failed, 3 skipped (the permission cases), which pass unprivileged (3 of 3); the Macha fixture cases ran.** Develop's tree after the merge equals the gated tree.
+DurableStore went to develop first, at 991539310 (its gate in the entry below; the merged tree differs only by develop's README commit), with the Pi 5 bench figures and the docs gate (rc=0).
+
 ## 2026-12-22: DurableStore v2 on Dannan 0.15.0, on feature/durable-store-090 at b77b5122b (pushed; not on develop)
 
 The durable acceptor store, rebased onto develop and Dannan 0.15.0, to contract v2 (`build/durable-contract.md`, accepted by the coordinator and Mimir). Its WIP commits squashed into two, the tree checked identical; every red its own commit before its code. On the branch:
