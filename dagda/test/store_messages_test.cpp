@@ -394,6 +394,19 @@ TEST(StoreMessages, ADeleteCarriesItsClockIdsAndWriterAndItsAnswerEachObjectsSta
   EXPECT_EQ(back.writer, alice);
   EXPECT_THROW(decode_remove(encode_remove({{{origin, 0}}, {id_a}, alice})), dannan::net::DecodeError);
   EXPECT_THROW(decode_remove(encode_remove({{}, {}, alice})), dannan::net::DecodeError);
+  // A clock names every author its space has had, and has nothing to do with
+  // how many objects one request may name: as long as a head's, it is read.
+  contract::RetentionClock every_author;
+  for (uint32_t i = 0; i < 65536; ++i) {
+    contract::NodeId node;
+    node.bytes[0] = 1;
+    node.bytes[14] = static_cast<uint8_t>(i >> 8);
+    node.bytes[15] = static_cast<uint8_t>(i);
+    every_author[node] = 1;
+  }
+  EXPECT_EQ(decode_remove(encode_remove({every_author, {id_a}, alice})).observed, every_author);
+  every_author[origin] = 1;
+  EXPECT_THROW(decode_remove(encode_remove({every_author, {id_a}, alice})), dannan::net::DecodeError);
   auto unwritten = request;
   unwritten.resize(unwritten.size() - 31);
   EXPECT_THROW(decode_remove(unwritten), dannan::net::DecodeError);

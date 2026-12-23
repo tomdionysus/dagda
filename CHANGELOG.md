@@ -2,6 +2,13 @@
 
 ## 0.9.0 (not released)
 
+**The move to 0.9.0 is one way and stops the whole cluster.** The domain key wrap is wrap/2 only (below), with no
+wrap/1 path, and Dannan 0.15.0's custody is v2 after `dannan-custody upgrade`: a node on 0.8.x cannot read what 0.9.0
+wraps, so every node moves together and none goes back. 0.9.0 carries the durable acceptor store, the post-quantum key
+wrap and the first stage of collection liveness. The layout v20 cut and collection liveness's later stages are 0.10.0,
+also one way (the maintainer, 2026-12-22). What 0.9.0 adds for v20 below is computed beside v19 and prepares the cut;
+nothing is written in the v20 layout.
+
 Contract version 9, on Dannan 0.15.0. The contract a hosted system holds adds calls and changes none, so a host built
 against an earlier version is served as it was; the program's root changes, because `dagda::Node` takes the wrap suite
 and the storage key (below).
@@ -53,14 +60,69 @@ Changed:
 
 Added:
 
+- **`agree::DurableStore`**, a durable `dannan::agree::AcceptorStore`: one agreement space's promises and values on
+  disk, so a node that restarts still holds every vote it answered for: each file has a salt of its own and is sealed
+  under a key drawn from it and the node-local key, by the `dannan::crypto::Suite` given in `Parts`. It takes the
+  place of Dannan's `MemoryStore`, whose votes end with the process. A store that cannot show it is whole does not vote
+  until `caught_up()`.
+  **A node moving from `MemoryStore` opens it with `fresh` false**: it has voted, and has no files to say so.
+  `DurableStore::Figures::seals` counts its frames sealed. The node's status counts the seals made under each root key
+  since it opened, `dagda.keys.domain.seals` and `dagda.keys.node_local.seals`, from `StorageKey::seals()`.
+  `DurableStoreOptions::max_value_bytes` is 16 MiB by default; `max_queued_bytes` (twice that by default) bounds the keeps
+  waiting for the disk, and one past it is refused and asked again. No frame is longer than `chunk_bytes` and 1 MiB. `docs/guide/agreement.md` is the guide, and
+  `examples/agreement.cpp` a node that stops and comes back. A node restored from a backup removes its stores'
+  directories first (`docs/guide/restore.md`), so that it denies no vote.
+- `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
 - **`Context::Objects::unreferenced` lists what a node holds that nothing names** (contract version 9): DATA objects
   its inventory does not refer to, no claim holds and nobody has touched for the orphan grace, or for the age the
   caller gives, never less than the collector's retry window. A page at a time, in id order, each with its size and
   age. It deletes nothing: a host that wants the space before the grace has run passes what it chooses to
   `Objects::remove`. It is refused, with the reason, while the inventory is missing, incomplete or behind.
+- A guide to upgrading a cluster (`docs/guide/upgrade.md`): a node at a time within 0.7.0 to 0.8.6, what to wait for
+  between nodes, what does not go back, and the claims a node before 0.8.0 never recorded; the move to 0.9.0 stops
+  every node.
+- **`DistributedStoreOptions::founder`**: the host's word that a node is configured with no peers to join. While such a
+  node has never met another, a read of what it does not hold ends `not_found`, where it ended `unavailable` for ever
+  (Ath's finding on 0.8.2). Off by default, and every other node's reads are unchanged.
+- A node publishes `dagda.store.owed`, the objects whose copies it still owes nodes that were away, and
+  `dagda.store.owed_control`, the same for CONTROL offers and claims. Both at 0 means it has no such debt on
+  record. The counts were kept before and not published.
 
 Fixed:
 
+- **A member that has not opened a head space no longer holds its convergence back.** A node offers each space's head
+  to every active member, and counted one that answered `space_not_open` as one still to be reached. So where members
+  open different spaces, the holders' demand stood for ever: the run was retried without end, released objects were
+  never marked for the collector, and repair went on with an old inventory. Such a member is now no holder of the
+  space, is not sent its history, and is offered the head once it opens the space. One that refuses for another
+  reason, or does not answer, is retried as before.
+- **A claim's record no longer grows with the space's authors.** Releasing an object's claims copied the head's whole
+  clock into its record. Past 682 authors the record did not fit, and since the release was journalled first, the node
+  refused to open its store afterwards. A record now names only the origins whose claims were released, and no change is
+  journalled that cannot be applied. A store stopped by such a frame opens with this version.
+- **A CONTROL claim says what it left out.** `Context::Claims::retain` skipped an object this node lacked and could not
+  fetch, and answered `held_here` true with nothing named, even when it had claimed nothing. `ClaimEvidence::unheld` now
+  names those objects for CONTROL as for DATA, and `held_here` is false when none was claimed. Commits are unchanged.
+- **A delete works whatever the length of the clock.** Other nodes refused a delete whose clock named more than 4,096
+  authors. They now read any clock a head can carry (65,536).
+- **What is owed to a member away past Dannan's horizon stays owed.** The pass that pays owed copies worked out who
+  was owed from the nodes it knew, and Dannan forgets a node away for `forget_after` (30 days). A debt to such a
+  member was found paid and forgotten, DATA and CONTROL, and the member was never given the copies when it returned.
+  Every member of Dannan's agreed roster now keeps a debt open, known or not, one stood down or drained included,
+  and what is written, offered or claimed while a member is forgotten is owed to it too. `Control::offer` and
+  `Control::copies` name such a member in `absent`, and `copies` counts it in `wanted`.
+- **What is owed to a member whose store has not opened yet stays owed.** A node is known to its peers before its store
+  has opened, and is in no replication set until then. A debt ended when the members in the set were paid, so a node
+  last heard of while it was opening never had its copy, and a write made meanwhile owed it nothing. A node now says from
+  its first record that it will hold DATA (the advert `dagda/hosts`), and one that has said so counts as a member still
+  to be paid until it has opened; the advert goes once `dagda/extents` stands in its place, so an open store's
+  record carries no more adverts than before. A member that runs no store is owed nothing, as before. Upgrade: a node on 0.8.x
+  sends no such advert, so while one is still opening it is missed as before. The move to 0.9.0 stops the whole
+  cluster and is one way, so no 0.8.x node is present once it is done.
+- **A retired member is owed nothing and is in no replication set.** `Nodes::retire` takes a node out of the agreed
+  roster, but it stayed among the nodes known until the horizon: what was owed to it was never settled, and every
+  write, copy count and delete went on naming it as a member without a copy. Its place in the set now goes to the
+  next node at once.
 - **A node with no owner registered and no register space open frees what its claims have released.** It freed nothing,
   ever: its collector skipped every pass and an instant delete kept every copy, so deleted objects stayed for good on a
   node that only stores, and on any node whose hosts had not reopened their spaces. Its claims now decide alone. An
@@ -80,6 +142,17 @@ Fixed:
   last published inventory refers to. A node publishes it at the start of each collector pass, not at a commit, so an
   object a commit has just stopped naming answers `kept_referenced` until the next pass. The headers said "current
   inventory", which read as the head as it stands. No behaviour changed.
+- **A CONTROL debt is no longer forgotten because a peer was silent.** A node that had lost its own copy of an object
+  it owed asked its peers for one, and forgot the debt when none came, even when the peer holding the last copy was
+  only cut off or away. It now forgets the debt only when every other node known has answered that it does not hold
+  the object; a copy a peer holds and cannot read is answered as `storage_unavailable`, not `not_found`. The peers are
+  asked at once, not in turn, after the debts that can be paid, and a pass spends about `owed_retry` on it. What the
+  collector removes is no longer owed. `ControlLocal::lacking` names the peers that said they do not hold the object.
+- **A stop ends a bounded CONTROL fetch at once.** `ControlObjectFetch::fetch_within` waited out its bound when a peer
+  did not answer, and held the node's stop for it.
+  In 0.8.6 the same fetch, then `pull_within`, brings only the tree nodes of a head space that a node lacks, so there a
+  peer that does not answer can hold a stop for up to `ExchangeOptions::tree_node_call`, 2.5 s by default. That is read
+  from 0.8.6's code, not measured.
 - **A read no longer joins a fetch its last reader has left.** A fetch abandoned at its reader's deadline stayed
   joinable until its cancelled calls were told, so a read of the same object in that time asked no holder and failed
   with the old fetch, though a holder could answer. The fetch now ends as its last reader leaves

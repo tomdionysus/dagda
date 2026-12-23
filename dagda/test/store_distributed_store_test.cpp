@@ -817,6 +817,7 @@ TEST(DistributedStore, TheStoresFiguresTravelAsOneAdvert) {
   EXPECT_TRUE(seen->adverts.contains(capacity_advert));
   EXPECT_TRUE(seen->adverts.contains(extents_advert));
   EXPECT_TRUE(seen->adverts.contains(figures_advert));
+  EXPECT_FALSE(seen->adverts.contains(hosting_advert)) << "an open store still says it will host";
   EXPECT_EQ(figures_of(*seen)->backends_online, 1u);
   // A record without the advert has no figures, and its used reads as zero.
   dannan::membership::NodeRecord bare;
@@ -1894,6 +1895,73 @@ TEST(DistributedStore, AReadNamesTheNodeThatServedIt) {
   const auto local = peer.store().read(id);
   EXPECT_EQ(local.source, ReadSource::local);
   EXPECT_EQ(local.served_by, peer.id());
+}
+
+// A cluster of one has nobody to ask, so what it does not hold is not found, for good
+// (Ath's finding, 2026-12-10), across a restart too.
+TEST(DistributedStore, ANodeThatIsTheWholeClusterReadsWhatItLacksAsNotFound) {
+  Cluster cluster;
+  auto founding = options(1);
+  founding.store.founder = true;
+  auto& node = cluster.add("a", founding);
+  node.start();
+  const auto absent = object_id(pattern(16, 51));
+  EXPECT_EQ(node.store().read(absent).answer, FetchAnswer::not_found);
+  EXPECT_EQ(node.store().read(absent).end, ReadEnd::not_found);
+  node.restart();
+  EXPECT_EQ(node.store().read(absent).answer, FetchAnswer::not_found);
+}
+
+// A node not told it founds the cluster, or told it joins one, cannot tell a cluster of one
+// from peers it has not met, so it does not answer for them.
+TEST(DistributedStore, ANodeThatMayHavePeersItHasNotMetReadsWhatItLacksAsUnavailable) {
+  const auto absent = object_id(pattern(16, 51));
+  {
+    Cluster cluster;
+    auto& node = cluster.add("a", options(1));
+    node.start();
+    EXPECT_EQ(node.store().read(absent).end, ReadEnd::unavailable);
+  }
+  {
+    Cluster cluster;
+    auto joining = options(1);
+    joining.store.founder = true;
+    joining.exchange.joiner = true;
+    auto& node = cluster.add("a", joining);
+    node.start();
+    EXPECT_EQ(node.store().read(absent).end, ReadEnd::unavailable);
+  }
+}
+
+// A peer met once may hold what this node lacks, so its silence never reads as an absence:
+// not while it is down, not after this node restarts alone, and not once its record is
+// forgotten.
+TEST(DistributedStore, ANodeWhosePeersAreDownReadsWhatItLacksAsUnavailable) {
+  Cluster cluster;
+  auto founding = options(1);
+  founding.store.founder = true;
+  auto& a = cluster.add("a", founding);
+  auto& b = cluster.add("b", options(1));
+  auto& c = cluster.add("c", options(1));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto b_id = b.id();
+  const auto c_id = c.id();
+  const auto absent = object_id(pattern(16, 51));
+  EXPECT_EQ(a.store().read(absent).end, ReadEnd::not_found) << "both peers said so";
+  b.stop();
+  c.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b_id));
+  ASSERT_TRUE(cluster.dead_to(a, c_id));
+  EXPECT_EQ(a.store().read(absent).end, ReadEnd::unavailable);
+  a.restart();
+  EXPECT_EQ(a.store().read(absent).end, ReadEnd::unavailable);
+  // What the roster's horizon does to a record, without waiting it out.
+  a.stop();
+  ASSERT_TRUE(std::filesystem::remove(a.state().parent_path() / "node" / "membership" / "known-nodes.bin"));
+  a.start();
+  EXPECT_EQ(a.context().nodes().roster().size(), 1u);
+  EXPECT_EQ(a.store().read(absent).end, ReadEnd::unavailable);
 }
 
 // Macha's forms seek write_copies before they return (distributed_store.cpp:226,
