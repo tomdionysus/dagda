@@ -124,3 +124,19 @@ This is where the thinking stood when the session's context ran out. It is a dra
 ## A third caller (the coordinator, 2026-12-23)
 
 Epona (a new marketplace system, pinning Dagda 0.10.0) planned its own resumable uploads in 8 MiB parts, for pictures up to 32 MiB and video up to 150 MiB; the coordinator told it to write none and to send its needs here. Hearth will need the same for media. So resumable numbered parts have three callers (Aonbharr, Epona, Hearth): weigh that in the multipart recommendation. Still to settle from Epona's needs when they come: whether "resumable" needs anything `assemble` plus the hold does not give (a part list a client can ask for after a crash is the host's own record under this design).
+
+### Epona's needs (Epona, 2026-12-23, sent directly at the coordinator's asking)
+
+Epona is the marketplace on Dannan and Dagda (`../epona`). People upload photographs and video from telephones. It writes no part storage or assembly of its own and keeps only its HTTP upload routes over Dagda's. Not urgent. The figures are defaults from Epona's docs/limits.md, a draft the maintainer has not yet read. Reply to Epona when the design says which of these it carries and which it does not; none is owed before.
+
+1. Numbered parts, durable when the part's write is acknowledged, with evidence of how many nodes hold it. Why: a telephone on a poor connection sends a 150 MB video in pieces and must not send any piece twice because a node was lost.
+2. Any node takes any part, and any node answers "which parts are held". Why: Epona's nodes are alike and a broken upload comes back to a different one.
+3. A part sent twice with the same number and bytes is the same part; with different bytes it is refused, not last writer wins.
+4. The part size is the caller's: 8 MiB by default (its setting media.part_max), the last part shorter. No least part size above 1 byte, or, if Dagda needs one, stated, so Epona's route can state it.
+5. The whole object's size is the caller's bound, not Dagda's: 32 MiB a picture and 157,286,400 bytes a video by default, both settings an operator may raise. A cap of Dagda's below what an operator sets would be a defect (the capability principle). The assembled object must be readable as one seekable thing (by Taliesin) whatever its extents.
+6. The first bytes readable before completion: Epona tells the type from the bytes of part 1, never from a name or header, and refuses the upload at once if the type is not allowed.
+7. Complete names the parts and yields one immutable object in the domain the caller gave, sealed as any other; atomic, and done once however often it is asked (Epona retries with the same Change-Id).
+8. Abandon by the one who began it; and an unfinished upload collected after a time the caller gives at begin (24 hours by default, media.upload_keep_ms), with nothing left claimed.
+9. Who may write, complete or abandon is Epona's decision, made before it calls Dagda (the account that began it); Dagda need only hold the upload under the caller's domain and an id that cannot be guessed.
+10. A count of open uploads and their bytes, readable, so an operator can see them; no bound on how many are open that Epona cannot set.
+11. A fake for tests, and waits and thread safety declared as Dagda's other contracts are.
