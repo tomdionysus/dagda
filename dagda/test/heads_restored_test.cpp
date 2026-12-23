@@ -296,7 +296,7 @@ TEST(NodeHeadsRestored, ACommitUnderANumberUsedBeforeIsNotAnsweredAsHeldByAMajor
   ASSERT_TRUE(replica_on(b).compact_history_if_safe(1, 1));
 
   // Until it has written, a is told nothing of b's head, whichever way it would come.
-  const auto& n = a.options().exchange.numbers;
+  const auto& n = a.options().exchange.types;
   const auto refuses = [](std::vector<dannan::net::MessageType> types) {
     return [types = std::move(types)](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
                                       const dannan::net::Message&) -> std::optional<dannan::net::Handled> {

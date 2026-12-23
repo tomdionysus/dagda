@@ -611,10 +611,10 @@ TEST(HeadsReconcile, ARestoredNodesMajorityCommitIsHeldByThePeerThatMadeIt) {
 
   std::filesystem::remove_all(a.state());
   std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
-  const heads::message::Numbers numbers = options.exchange.numbers;
+  const heads::message::Types types = options.exchange.types;
   b.interpose(
-      [numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-        if (type == numbers.get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+      [types](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (type == types.get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
         return std::nullopt;
       });
   a.start();

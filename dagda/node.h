@@ -391,9 +391,10 @@ struct DAGDA_EXPORT NodeOptions {
   /// the "metadata" plane marked after them, so at once with none. Context::Heads opens
   /// further spaces at any time, and those gate nothing. One that cannot open refuses the node.
   std::vector<heads::SpaceSpec> spaces;
-  /// What the spaces exchange under, the numbers of their messages among it. An owner
-  /// whose own registration of these types stands sets `heads` off, and no type is
-  /// registered here; when its stands no more it passes its numbers here.
+  /// What the spaces exchange under, the names of their messages among it
+  /// (heads::message::Types). An owner whose own registration of these types stands sets
+  /// `heads` off, and no type is registered here; one that calls them by names of its own
+  /// passes those here.
   heads::ExchangeOptions exchange;
 };
 

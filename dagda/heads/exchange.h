@@ -48,8 +48,8 @@ namespace dagda::heads {
 /// What a node's head spaces exchange under: Macha's config at 9a08846 by default, the
 /// names beside each its keys, so a facade fills them (second cutover 8c.2, 8c.3).
 struct DAGDA_EXPORT ExchangeOptions {
-  /// The message numbers the exchange's calls go out under.
-  message::Numbers numbers;
+  /// The message types the exchange's calls go out under, each by its name.
+  message::Types types;
   /// A pristine node with bootstrap peers configured: it never holds genesis as authority
   /// and never forms a space alone. A founder: none configured. Macha's `bootstrap`.
   bool joiner = false;
