@@ -1124,7 +1124,7 @@ TEST(HeadsSpace, RecoveryEndsWhenACommitOrAReadStandsOnWhatCameBack) {
     named.codec = bed.bed.codec;
     bool found_nothing = true;
     Replica* held = nullptr;
-    services.converge = [&]() -> Record {
+    services.converge = [&](dannan::contract::TimePoint) -> Record {
       if (found_nothing) throw HeadsNotReady("no peer has answered");
       commit_record(*held, committed);
       return committed;
