@@ -41,8 +41,10 @@ option(DAGDA_BUILD_DOCS "Add the docs target: the API reference and guides, warn
 # 0.14.0 (a new minor, SONAME libdannan.so.0.14): data-lane reassembly that fills its memory ledger no longer drops
 # the control session (Ilmarinen's live cluster); on the stack's Boost 1.92.0 (dannan-boost1.92-dev, under
 # /opt/dannan/boost-1.92.0), which Dannan's package config finds for Dagda: Dagda names no Boost of its own.
+# 0.16.0 (a new minor, SONAME libdannan.so.0.16): wire version 4; message types and memory owners by name, a
+# registration returning its type; ordered class waits; the acceptor store's ranged value, floors and pages.
 # One number for the build and the installed package's config, which a consumer meets (test/package).
-set(DAGDA_DANNAN_MINIMUM 0.15.0)
+set(DAGDA_DANNAN_MINIMUM 0.16.0)
 find_package(dannan ${DAGDA_DANNAN_MINIMUM} CONFIG REQUIRED)
 
 # Dannan's one sanitizer switch, honoured by name for Dagda's own targets (Dannan's docs/building.md): `address` (ASan
