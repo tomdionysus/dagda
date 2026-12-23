@@ -214,6 +214,18 @@ the inventory again, but not the age: do not pass it an object you are writing a
 registered and no register space open the delete reads no inventory: a copy goes when it was claimed there and every
 claim is released, and one never claimed there answers `kept_referenced`.
 
+### A name held only in an agreement register
+
+The collector reads claims and the inventories of Dagda's own register and head spaces. A value in a Dannan
+agreement register is opaque bytes to it, even when its acceptor state is kept in Dagda's `DurableStore`, so
+an object an agreement register names is not referenced as far as the collector can tell. Until the host can
+answer for an agreement space itself (planned for 0.10.0), an object named from an agreement register must
+also be named from a Dagda register or head space, or be held claimed for as long as it is named.
+
+The case that bites now: release every claim on an object that only an agreement register still names, and
+once its grace has run the object is freed while the register still names it. Release the claim only after
+the agreement change that stops naming the object has committed.
+
 ## Waiting for room on a busy node
 
 A node admits DATA work against its credit and its device slots. A peer's read or write of DATA
