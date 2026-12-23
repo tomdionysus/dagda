@@ -445,6 +445,10 @@ class DAGDA_EXPORT Exchange {
   // True for a yes. A refusal is noted against the peer; anything else is a no.
   bool bool_of(const Peer& owner, const dannan::net::Message& reply);
   void note_refusal(const Peer& owner, const dannan::net::Message& reply) DANNAN_EXCLUDES(_refusals_mutex);
+  // Whether `peer`'s last answer was that it has not opened the space, so it is no holder of it.
+  bool without_space(const NodeId& peer) const DANNAN_EXCLUDES(_refusals_mutex);
+  // Forgets that answer: `peer` is to be asked again. Whether there was one.
+  bool forget_without_space(const NodeId& peer) DANNAN_EXCLUDES(_refusals_mutex);
 
   // A read's one time point: nothing it asks is given past `by`, and nothing starts once `by` has
   // passed. What it left by then is named in `left`, each "<host> (<stage>)": the read is short.
@@ -552,6 +556,8 @@ class DAGDA_EXPORT Exchange {
   std::map<Hash256, dannan::contract::TimePoint> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
   mutable dannan::contract::Mutex _refusals_mutex;
   std::map<NodeId, std::string> _refusals DANNAN_GUARDED_BY(_refusals_mutex);
+  // The peers whose last answer was that they have not opened the space.
+  std::set<NodeId> _without_space DANNAN_GUARDED_BY(_refusals_mutex);
 
   // The peers whose every head was taken here since the open; nothing runs under it.
   mutable dannan::contract::Mutex _compared_mutex;

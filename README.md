@@ -91,13 +91,19 @@ namespace crypto = dannan::crypto;
 // X25519MLKEM768, HKDF-SHA384, AES-256-GCM, SHA-384, ML-DSA-65 identities.
 crypto::openssl::StandardSuite standard;
 const auto& suite = standard.suite();
-dannan::Node dannan_node(io, suite, config);
+// The process's adapters, made once here, the composition root, and lent to everything.
+const dannan::contract::SteadyTimeSource steady;
+const dannan::contract::SystemWallClock wall;
+const dannan::config::ProcessEnvironment environment;
+dannan::storage::PosixFileSystem files;
+dannan::status::ConsoleSink log{wall};
+dannan::Node dannan_node(io, dannan::Ports{steady, wall, environment, files, log, suite}, config);
 const dagda::domain::WrapSuite wrap{suite.exchange, suite.kdf, suite.frames, suite.entropy, suite.verifier, suite.hash};
 
 // Domain v1's storage key: the cluster key file loaded as version 1 (SHA-256, HKDF-SHA256),
 // beside the version 2 key Dannan takes, so data sealed under it still opens.
 crypto::openssl::EvpHash sha256(crypto::algorithm::sha256);
-const auto v1 = dannan::identity::load_cluster_key(dannan::storage::posix_file_system(), key_path, sha256,
+const auto v1 = dannan::identity::load_cluster_key(files, key_path, sha256,
                                                    std::make_shared<const crypto::openssl::EvpHkdf>(crypto::algorithm::sha256),
                                                    dannan::identity::cluster_key_v1);
 auto storage_key = std::make_shared<const dagda::domain::StorageKey>(v1.derive(dagda::domain::storage_key_label_v1, 32));

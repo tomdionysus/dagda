@@ -246,8 +246,12 @@ one. The read asks every active member at once and goes on as soon as a majority
 heads this node's view covers, within half the call's deadline. Short of that the claim is `failed`,
 `why` names each node left out and the reason, and nothing is written. A cluster of one node is its own majority.
 
-State both sides of a split must be able to write goes in a register instead, and the heal merges it
-by (stamp, node id) (see @ref registers "Registers").
+Where that is not enough, use one of these instead:
+
+- state both sides of a split must be able to write goes in a register, and the heal merges it by
+  (stamp, node id) (see @ref registers "Registers");
+- a change the minority side must be refused for as long as the split lasts goes through Dannan's
+  agreement, kept on disk by `dagda::agree::DurableStore` (see @ref agreement "Agreement kept on disk").
 
 ## A fault: a lease's record never leaves
 

@@ -376,6 +376,7 @@ size_t Collector::control_gc_step(const contract::IdLookup& live, std::chrono::m
         _unreferenced_epoch.erase(seen);
         if (sightings) sightings->forget(*id);
         ++removed;
+        if (_options.control_removed) _options.control_removed(*id);
       }
     });
   }

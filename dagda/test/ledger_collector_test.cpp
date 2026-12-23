@@ -32,9 +32,11 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "dagda/ledger/collector.h"
+#include "dagda/ledger/owed_copies.h"
 #include "dagda/ledger/retention.h"
 #include "dagda/ledger/retention_ledger.h"
 #include "dagda/ledger/unreferenced_since.h"
@@ -63,6 +65,13 @@ Hash256 head_of(uint8_t n) {
   return out;
 }
 
+// An offer of `id` that reached fewer than every node known.
+ControlDebt offer_of(const ObjectId& id) {
+  ControlDebt out;
+  out.id = id;
+  return out;
+}
+
 Reachability complete_release(contract::RetentionClock clock, std::vector<ObjectId> referenced = {}) {
   Reachability out;
   out.data = std::move(referenced);
@@ -86,6 +95,11 @@ struct GcBed {
   std::unique_ptr<UnreferencedSince> control_seen;
   test::TestProvider provider;
   std::vector<std::string> traces;
+  // What CONTROL objects are owed, told of each removal as the node's record is.
+  std::unique_ptr<OwedCopies> owed;
+  std::vector<ObjectId> told_removed;
+  // Told as a CONTROL object is about to go, past every check.
+  std::function<void(const ObjectId&)> before_removal;
   std::unique_ptr<Collector> collector;
 
   explicit GcBed(bool by_claims = false) {
@@ -98,9 +112,17 @@ struct GcBed {
     data_seen = std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-data.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
     control_seen =
         std::make_unique<UnreferencedSince>(state / "retention" / "unreferenced-control.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
+    owed = std::make_unique<OwedCopies>(state / "owed-copies.bin", bed.node_local, test::quiet_logger(), bed.ports.files());
     CollectorOptions options;
     options.garbage_grace = 1h;
     options.retry_window = 1s;
+    options.before_control_removal = [this](const ObjectId& id) {
+      if (before_removal) before_removal(id);
+    };
+    options.control_removed = [this](const ObjectId& removed) {
+      told_removed.push_back(removed);
+      (void)owed->forget_control({removed}, [this](const ObjectId& id) { return !control_store->has(id); });
+    };
     if (by_claims)
       options.data_sweepable = [this](const ObjectId& id) {
         const auto claims = retention->claims(data, id);
@@ -524,11 +546,14 @@ TEST(LedgerCollector, TheControlSweepReleasesRemovesAndPrunes) {
   gc.bed.wall.advance(2h);
   (void)gc.pass();
   EXPECT_TRUE(gc.control_store->has(object));
+  EXPECT_TRUE(gc.told_removed.empty());
   gc.provider.epoch = contract::ControlEpoch{2, gc.bed.time.now()};
   gc.bed.time.advance(1s);
   const auto removed = gc.pass();
   EXPECT_EQ(removed.removed_control, 1u);
   EXPECT_FALSE(gc.control_store->has(object));
+  // What was owed of it is void, so whoever keeps that is told.
+  EXPECT_EQ(gc.told_removed, (std::vector<ObjectId>{object}));
   // Its causality tombstone goes once the object is gone.
   (void)gc.pass();
   EXPECT_TRUE(gc.retention->claims(control, object).removed.empty());
@@ -602,6 +627,70 @@ TEST(LedgerCollector, AHeadArrivingDuringTheControlSweepEndsIt) {
   EXPECT_TRUE(gc.pass().rebuilt_inventory);
   for (int i = 0; i < 3; ++i) EXPECT_TRUE(gc.pass().control->permitted);
   EXPECT_TRUE(gc.control_store->has(named));
+}
+
+// The debt goes in the step that removes the object, under the same view of heads and
+// claims (the coordinator's condition, 2026-12-16). A claim that arrives once the sweep has
+// found the object unclaimed, and before it is marked to go, keeps the object and its debt.
+TEST(LedgerCollector, AClaimArrivingDuringItsRemovalKeepsAControlObjectAndItsDebt) {
+  GcBed gc;
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = complete_release({});
+  gc.provider.epoch = contract::ControlEpoch{1, gc.bed.time.now()};
+  const auto bytes = pattern(2048, 6);
+  const auto object = store::object_id(bytes);
+  ASSERT_TRUE(gc.control_store->put(object, bytes));
+  ASSERT_EQ(gc.owed->owe_control({offer_of(object)}), 1u);
+  gc.bed.time.advance(1s);
+  (void)gc.pass();
+  (void)gc.pass();
+  ASSERT_EQ(gc.control_seen->size(), 1u);
+  gc.bed.wall.advance(2h);
+  gc.provider.epoch = contract::ControlEpoch{2, gc.bed.time.now()};
+  gc.bed.time.advance(1s);
+  bool claimed = false;
+  gc.provider.before_hold = [&] {
+    if (std::exchange(claimed, true)) return;
+    EXPECT_FALSE(gc.retention->retained(control, object)) << "the sweep found it unclaimed";
+    gc.retention->retain(control, object, {NodeId::random(), 1});
+  };
+  EXPECT_EQ(gc.pass().removed_control, 0u);
+  ASSERT_TRUE(claimed);
+  EXPECT_TRUE(gc.control_store->has(object));
+  EXPECT_TRUE(gc.owed->control_contains(object));
+  EXPECT_TRUE(gc.told_removed.empty());
+}
+
+// Nothing runs between an object's removal and the end of its debt: as the second object is
+// about to go, the first is gone and owes nothing.
+TEST(LedgerCollector, ARemovedControlObjectsDebtIsGoneBeforeTheSweepGoesOn) {
+  GcBed gc;
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = complete_release({});
+  gc.provider.epoch = contract::ControlEpoch{1, gc.bed.time.now()};
+  std::vector<ObjectId> orphans;
+  for (const uint8_t salt : {uint8_t{7}, uint8_t{8}}) {
+    const auto bytes = pattern(2048, salt);
+    orphans.push_back(store::object_id(bytes));
+    ASSERT_TRUE(gc.control_store->put(orphans.back(), bytes));
+    ASSERT_EQ(gc.owed->owe_control({offer_of(orphans.back())}), 1u);
+  }
+  gc.bed.time.advance(1s);
+  (void)gc.pass();
+  (void)gc.pass();
+  gc.bed.wall.advance(2h);
+  gc.provider.epoch = contract::ControlEpoch{2, gc.bed.time.now()};
+  gc.bed.time.advance(1s);
+  std::vector<size_t> owed_at;
+  gc.before_removal = [&](const ObjectId& id) {
+    EXPECT_TRUE(gc.owed->control_contains(id)) << "owed until it is gone";
+    owed_at.push_back(gc.owed->control_size());
+  };
+  EXPECT_EQ(gc.pass().removed_control, 2u);
+  EXPECT_EQ(owed_at, (std::vector<size_t>{2, 1}));
+  EXPECT_EQ(gc.owed->control_size(), 0u);
 }
 
 }  // namespace

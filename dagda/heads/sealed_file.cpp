@@ -66,7 +66,7 @@ AadRule replica_aad(const domain::DomainId& domain, const SpaceId& space) {
 Bytes seed_aad(const domain::DomainId& domain, const SpaceId& space, const Magic& magic) { return space_aad("dagda/seed/19", domain, space, magic); }
 
 Bytes seal_file(const domain::StorageKey& key, const Magic& magic, std::span<const uint8_t> aad, std::span<const uint8_t> plaintext) {
-  const auto sealed = dannan::identity::aes_gcm_seal(key.bytes(), plaintext, aad);
+  const auto sealed = dannan::identity::aes_gcm_seal(key.sealing(), plaintext, aad);
   Writer writer;
   writer.raw(magic);
   writer.fixed(sealed.nonce);
@@ -87,7 +87,7 @@ Bytes open_file(const domain::StorageKey& key, const Magic& magic, std::span<con
 }
 
 Bytes seal_frame(const domain::StorageKey& key, std::span<const uint8_t> aad, std::span<const uint8_t> plaintext) {
-  const auto sealed = dannan::identity::aes_gcm_seal(key.bytes(), plaintext, aad);
+  const auto sealed = dannan::identity::aes_gcm_seal(key.sealing(), plaintext, aad);
   Writer envelope;
   envelope.fixed(sealed.nonce);
   envelope.fixed(sealed.tag);

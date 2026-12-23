@@ -94,6 +94,14 @@ between them hold everything it holds. Keep its old state until that is sure, an
   peer's `ReachabilityProvider` names, and the DATA its open register spaces name. Anything else, a host's own
   CONTROL objects among them, the host must put back itself.
 
+## Its votes: the agreement store is not restored
+
+A restored node must not deny a vote it cast after the backup either. Remove each directory a
+`dagda::agree::DurableStore` was made on, and leave `DurableStoreOptions::fresh` false. The store then
+does not vote until `Agreement::recover()` has caught it up from the other replicas
+(@ref agreement "Agreement kept on disk"). A restored copy must not be used: it opens as a sound store,
+and votes having forgotten promises.
+
 ## Before the host serves
 
 The node's view of every space is the backup's until its peers' heads arrive. Wait in each space
