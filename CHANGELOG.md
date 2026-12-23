@@ -65,6 +65,12 @@ Added:
   this node took it). Set by `Registers::commit`, `Heads::mutate` and `Heads::mutate_delta`; the flags agree with
   it. The table is in docs/guide/registers.md. `heads::CommitMayLand`, a `HeadsNotReady`, is what `heads::Space`
   throws for a commit that failed after its replica took an attempt; every other throw means nothing was written.
+- **A space opened past Dannan's cap on a node's adverts says so.** Each space takes two adverts (its generation
+  and its write copies) of a node's 64, so about 29 spaces fit. Past that a space still opens and commits, by
+  notice, but the refusal was written only at debug. Now `SpaceOpened::adverts_refused` and `adverts_why` say it at
+  the open; `ExchangeStatus::adverts_refused`, `advert_refused_why` and `advert_warnings` count it (published as
+  `dagda.heads.<space>.*`, with `dagda.heads.spaces_advert_refused` for the node); and the space warns once, then
+  at most once per `ExchangeOptions::advert_warn_interval` (a minute). docs/guide/registers.md states the limit.
 - **`agree::DurableStore`**, a durable `dannan::agree::AcceptorStore`: one agreement space's promises and values on
   disk, so a node that restarts still holds every vote it answered for: each file has a salt of its own and is sealed
   under a key drawn from it and the node-local key, by the `dannan::crypto::Suite` given in `Parts`. It takes the
