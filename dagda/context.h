@@ -117,16 +117,18 @@ using store::WriteOptions;
 using store::WriteScope;
 
 /// What a claim came to. `finished`: it ran to its end before the deadline;
-/// then `unheld` (DATA) names, sorted, the objects no node claimed (none present
-/// holds them, or those that may are in `given_up`), and `held_here` (CONTROL) whether this node's own claim held. Otherwise
+/// then `unheld` names, sorted, the objects left unclaimed (DATA: no node claimed it, since none
+/// present holds it or those that may are in `given_up`; CONTROL: this node lacks it and could not
+/// fetch it), and `held_here` (CONTROL) whether the rest are claimed here, false when there is no
+/// rest. Otherwise
 /// `why` says what stopped it or that the deadline passed; a claim still
 /// running then may yet land, and claiming again is harmless.
 struct DAGDA_EXPORT ClaimEvidence {
   contract::RetentionClass type = contract::RetentionClass::data;  ///< The class claimed, as asked.
   size_t sought = 0;                                               ///< How many ids were asked for, duplicates counted.
   bool finished = false;                                           ///< The claim ran to its end before the deadline.
-  std::vector<ObjectId> unheld;                                    ///< DATA: the objects, sorted, no node present holds.
-  bool held_here = false;                                          ///< CONTROL: this node's own claim held.
+  std::vector<ObjectId> unheld;                                    ///< The objects, sorted, that were not claimed.
+  bool held_here = false;                                          ///< CONTROL: the rest are claimed here.
   std::string why;                                                 ///< What stopped it, or that the deadline passed.
   /// CONTROL: present nodes asked that had not taken the claim by the deadline; DATA: present
   /// nodes that did not answer in time. Sorted (contract version 9).
@@ -1108,6 +1110,8 @@ class DAGDA_EXPORT Context {
     /// durably, and pays it as they return; so does Claims::retain(control) that
     /// claims on fewer nodes than its scope seeks, under the same dot. Bounded by the
     /// store's control_call and metadata_call together, every node asked at once.
+    /// Every node known here means every one not retired (dannan::Nodes::retire), and every
+    /// member Dannan has forgotten for its long absence.
     /// @deprecated Since contract version 9: use offer(ids, deadline) or its asynchronous
     /// form, which end by the caller's deadline and name the nodes given up on.
     store::ControlOffer offer(const std::vector<ObjectId>& ids);
@@ -1129,8 +1133,8 @@ class DAGDA_EXPORT Context {
     /// A CONTROL copy count asks the network and reads this node's control store.
     static constexpr dannan::sched::Waits copies_waits = dannan::sched::Waits::state_device | dannan::sched::Waits::network;
     /// How many nodes hold the CONTROL object `id` (contract version 8): every node present
-    /// asked at once, the whole wait bounded by `deadline`. `wanted` is every node known
-    /// (an offer reaches each); the count names who holds it, who did not answer, which
+    /// asked at once, the whole wait bounded by `deadline`. `wanted` is every node known,
+    /// as offer(ids) says (an offer reaches each); the count names who holds it, who did not answer, which
     /// nodes known are not present, and whether this node still owes CONTROL copies of it.
     /// Completes on `executor`, never inline. Throws std::invalid_argument for a deadline
     /// that is not positive.

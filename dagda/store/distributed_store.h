@@ -237,7 +237,8 @@ using ObjectData = std::shared_ptr<const ObjectBuffer>;
 
 /// What asking for an object came to: found; not_found, every online peer
 /// that might hold it said it does not and asking again will not change
-/// that; or try_later, nothing that settles it now.
+/// that, or this node is the whole cluster (DistributedStoreOptions::founder);
+/// or try_later, nothing that settles it now.
 enum class FetchAnswer : uint8_t { ok, not_found, try_later };
 enum class ReadSource : uint8_t { none, local, cache, remote };
 /// How a read ended (read requirement 2): served; not_found, as FetchAnswer's; or,
@@ -290,13 +291,15 @@ struct DAGDA_EXPORT DataLocal {
 };
 
 /// What an asynchronous claim came to. `ran`: it ran to its end, and then
-/// for DATA `unheld` names, sorted, the objects no node present holds, and
-/// for CONTROL `held_here` says whether the local claim held. Otherwise `why`
-/// says what stopped it, and nothing is known to be claimed.
+/// `unheld` names, sorted, the objects left unclaimed: for DATA those no node
+/// claimed, for CONTROL those this node lacked and could not fetch in time
+/// (ControlClaim::not_local). For CONTROL `held_here` says whether the rest are
+/// claimed here, false when there is no rest. Otherwise `why` says what stopped
+/// it, and nothing is known to be claimed.
 struct DAGDA_EXPORT RetainOutcome {
   bool ran = false;              ///< It ran to its end.
-  std::vector<ObjectId> unheld;  ///< DATA: the objects, sorted, no node present holds.
-  bool held_here = false;        ///< CONTROL: the local claim held.
+  std::vector<ObjectId> unheld;  ///< The objects, sorted, that were not claimed.
+  bool held_here = false;        ///< CONTROL: the rest are claimed here.
   std::string why;               ///< What stopped it.
   /// CONTROL: present nodes asked that had not taken the claim by the deadline; DATA: present
   /// nodes that did not answer in time. Sorted (contract version 9).
@@ -348,6 +351,12 @@ struct DAGDA_EXPORT DistributedStoreOptions {
   /// write is checked under when the caller names none. Domain v1, Macha's,
   /// until the catalogue (step 4) hands a store its domain.
   domain::Domain domain = domain::domain_v1_descriptor();
+  /// The host's word that this node is configured with no peers to join (NodeConfig::bootstrap is
+  /// empty). While it has never met one it is then the whole cluster, and a read of what it does not
+  /// hold is not found. Without it that read is unavailable, since a joiner that has not met its
+  /// peers yet looks the same from here. A peer met once counts until it is retired and no longer
+  /// known, down or not. heads::ExchangeOptions::joiner overrides it.
+  bool founder = false;
   /// Copies each object is placed on (Macha's dht.replicas).
   size_t replication = 3;
   /// k of the replicated level: the maintainer's default of 2 (2026-11-04). Macha's own
@@ -586,7 +595,7 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   using RetainDone = std::function<void(RetainOutcome)>;  ///< A claim's completion.
   /// Where a CONTROL claim is made.
   enum class ClaimScope {
-    everywhere,  ///< This node and up to metadata_write_copies others, nearest first.
+    everywhere,  ///< metadata_write_copies nodes, this one counted, nearest first; not every node.
     here,        ///< This node only.
     every_node   ///< Every node present.
   };
@@ -789,15 +798,16 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The cluster's logical capacity, as above.
   LogicalCapacity logical_capacity() const;
   /// A write's two placements from one reading of the roster: the replication set
-  /// (every hosting node known) and the order (the active ones), as replication_set
+  /// (every hosting node known and not retired) and the order (the active ones), as replication_set
   /// and ranked give them, with no node in one and missing from the other's roster.
   struct WritePlacement {
-    std::vector<dannan::membership::NodeRecord> set;    ///< The replication set, every hosting node known.
+    std::vector<dannan::membership::NodeRecord> set;    ///< The replication set.
     std::vector<dannan::membership::NodeRecord> order;  ///< The active hosting nodes, in placement order.
   };
   /// The object's two placements, as above.
   WritePlacement write_placement(const ObjectId& id) const;
-  /// The replication set over every hosting node known, dead ones included.
+  /// The replication set over every hosting node known, dead ones included and retired ones
+  /// (Dannan's Nodes::retire) not.
   std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id) const;
   /// The copy count: every hosting node present asked at once whether it holds `id`, the whole
   /// wait bounded by `deadline`. Waits on the network and the data device.
@@ -810,8 +820,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   size_t owed_count() const;
   /// The CONTROL copy count (contract 8; the maintainer's decision, 2026-12-06): every node
   /// present asked at once whether it holds the CONTROL object `id`, the whole wait bounded by
-  /// `deadline`. `wanted` is every node known, since an offer reaches each; `absent` those not
-  /// present; `owed` that this node records a CONTROL debt for it. Waits on the network and
+  /// `deadline`. `wanted` is every node known or still a member, the retired aside, since an
+  /// offer reaches each; `absent` those not present; `owed` that this node records a CONTROL debt for it. Waits on the network and
   /// the state device.
   CopyCount control_copies(const ObjectId& id, std::chrono::milliseconds deadline);
   /// The same on one of the store's workers, completing on `executor`; a store stopping answers
@@ -1103,6 +1113,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void finish_repair_pass(RepairResult& result);
   void report_repair(RepairResult& result);
   void fetch_next(const std::shared_ptr<SharedFetch>& fetch);
+  // Whether no other node has ever been a member, so this one's word is everyone's.
+  bool whole_cluster() const;
   void fetched(const std::shared_ptr<SharedFetch>& fetch, const dannan::membership::NodeRecord& target, ReplicaWorkClass work,
                std::chrono::steady_clock::time_point started, dannan::net::CallOutcome outcome);
   void finish_fetch(const std::shared_ptr<SharedFetch>& fetch, ObjectData result, FetchAnswer answer, std::optional<dannan::identity::NodeId> served_by);
@@ -1112,16 +1124,39 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void prompt_replication_loop(std::stop_token stop);
   // Records that `id` owes copies and wakes the drain; a failed record is logged.
   void note_owed(const ObjectId& id);
+  // Every node known that has not been retired. One that is known, away and no agreed member was
+  // retired: a node joins the agreed roster when it is first heard of, and only a retirement or
+  // an identity reset takes it out.
+  std::vector<dannan::membership::NodeRecord> cluster() const;
+  // Who a CONTROL object is for: this node, every node of cluster(), and every agreed member, one
+  // forgotten at Dannan's horizon included.
+  std::set<dannan::identity::NodeId> everyone() const;
+  // Takes the retired out of `roster.all`, as cluster().
+  void drop_retired(dannan::RosterSnapshot& roster) const;
+  // replication_set() over `nodes`, one reading of cluster().
+  std::vector<dannan::membership::NodeRecord> replication_set(const ObjectId& id, const std::vector<dannan::membership::NodeRecord>& nodes) const;
+  // The agreed members that may belong in an object's set and are in none, by `known`, a reading of
+  // cluster() made before this: those not in it, forgotten after Dannan's horizon away
+  // (NodeConfig::forget_after), and those last heard of before their store had opened
+  // (hosting_advert without extents_advert). A member stood down or drained is still one; a retired
+  // one is not, nor one that holds no DATA.
+  std::set<dannan::identity::NodeId> unheard_members(const std::vector<dannan::membership::NodeRecord>& known) const;
   void wake_owed() DANNAN_EXCLUDES(_owed_mutex);
   // Copies the object to each present member of its set that lacks it. True when every
-  // member holds it, or it is gone everywhere: the debt is paid.
+  // member holds it, or it is gone everywhere: the debt is paid. Never while the set is short of
+  // the copies kept and a member is unheard of (unheard_members).
   bool settle_owed(const ObjectId& id);
   // Records CONTROL debts; a failed record is logged, and the write it follows stands.
   void note_control_owed(const std::vector<ledger::ControlDebt>& debts);
   // One pass over the CONTROL debts: the offers sent together to every node known, the claims
-  // grouped by dot, writer and sought, each group claimed until its target holds it. A debt
-  // whose object can no longer be made local is gone, and forgotten.
+  // grouped by dot, writer and sought, each group claimed until its target holds it. The debts
+  // whose object is no longer here come last (recover_lost_control).
   void settle_control_owed(const std::stop_token& stop);
+  // Asks every peer at once for each of `lost`, objects owed and no longer held here: one that
+  // comes back is paid by the next pass; one every other node on the roster answers it does not
+  // hold is gone, and its debts forgotten. Silence, a refusal or a node away is no such answer,
+  // and keeps them. Takes about owed_retry at most, the next pass going on where this one ended.
+  void recover_lost_control(const std::set<ObjectId>& lost, const std::stop_token& stop);
   void owed_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
   void send_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(CopyCount)> done,
                    bool control);
@@ -1221,6 +1256,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   dannan::contract::Mutex _owed_mutex;
   std::condition_variable_any _owed_wake;
   bool _owed_due DANNAN_GUARDED_BY(_owed_mutex) = false;
+  /// The last lost object a pass asked for; the owed thread's alone.
+  std::optional<ObjectId> _lost_cursor;
   std::atomic<uint64_t> _owed_copies{0};
   std::atomic<uint64_t> _owed_paid{0};
   std::jthread _owed_thread;

@@ -67,7 +67,7 @@ std::shared_ptr<const domain::StorageKey> required(std::shared_ptr<const domain:
 
 Bytes seal_frame(const domain::StorageKey& key, std::span<const uint8_t> aad, std::span<const uint8_t> plaintext, uint32_t max_frame,
                  const std::filesystem::path& path) {
-  const auto sealed = dannan::identity::aes_gcm_seal(key.bytes(), plaintext, aad);
+  const auto sealed = dannan::identity::aes_gcm_seal(key.sealing(), plaintext, aad);
   if (sealed.ciphertext.size() > max_frame) throw std::runtime_error("journal frame too large: " + path.string());
   const auto length = static_cast<uint32_t>(sealed.ciphertext.size());
   Bytes frame;
