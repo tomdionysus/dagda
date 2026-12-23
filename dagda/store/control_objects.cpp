@@ -47,7 +47,8 @@ bool ControlObjectFetch::pull(const ObjectId& id, const Observer& observe) {
     if (outcome.reply->type != message::control_object_reply) {
       // Macha names the reply's type: a refusal is its "error" (control_objects.cpp:37).
       const auto refusal = dannan::net::refusal_of(*outcome.reply);
-      last_failure = target.host + ": " + (refusal ? std::string("error") : "reply type " + dannan::contract::number_text(static_cast<uint64_t>(outcome.reply->type)));
+      last_failure =
+          target.host + ": " + (refusal ? std::string("error") : "reply type " + dannan::contract::number_text(static_cast<uint64_t>(outcome.reply->type)));
       continue;
     }
     try {

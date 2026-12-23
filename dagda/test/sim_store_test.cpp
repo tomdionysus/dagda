@@ -540,7 +540,7 @@ TEST(SimStore, ACallTheNetworkLostEndsAtItsNoProgressWatch) {
   const auto peer = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); });
   ASSERT_TRUE(peer != roster.end());
 
-  constexpr dannan::net::MessageType unhandled{60000};  // the peer answers it 501
+  constexpr auto unhandled = dannan::net::message_type("test/unhandled");  // the peer answers it 501
   const auto start = [&](auto executor, auto done) {
     (void)nodes.node(0).context().routes().call(*peer, unhandled, {}, dannan::sched::FrameType::control, std::chrono::seconds(30), executor, done,
                                                 dannan::net::CallWatch{std::chrono::milliseconds(500)});

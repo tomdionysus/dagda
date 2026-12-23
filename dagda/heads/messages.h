@@ -41,7 +41,7 @@ class DAGDA_EXPORT Named {
   // Throws std::invalid_argument for a name that is not well formed (Dannan's rule:
   // printable ASCII, no space, a '/' with something on both sides).
   Named(std::string name) : _name(std::move(name)), _type(dannan::net::message_type(_name)) {}  // NOLINT(google-explicit-constructor)
-  Named(const char* name) : Named(std::string(name)) {}                                          // NOLINT(google-explicit-constructor)
+  Named(const char* name) : Named(std::string(name)) {}                                         // NOLINT(google-explicit-constructor)
 
   const std::string& name() const noexcept { return _name; }
   MessageType type() const noexcept { return _type; }

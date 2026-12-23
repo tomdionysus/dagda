@@ -74,10 +74,10 @@ using namespace std::chrono_literals;
 using Clock = std::chrono::steady_clock;
 namespace asio = boost::asio;
 
-constexpr dannan::net::MessageType log_append{4000};
+constexpr auto log_append = dannan::net::message_type("bench/log_append");
 // The lease-change scan: a replica reads back every live entry of a third of the logs
 // from its shared segment, as a new lease holder resumes what a dead node owed.
-constexpr dannan::net::MessageType log_scan{4001};
+constexpr auto log_scan = dannan::net::message_type("bench/log_scan");
 constexpr uint64_t segment_bytes = 64ULL * 1024 * 1024;
 
 std::atomic<bool> stopping{false};
@@ -601,8 +601,8 @@ int run_replica(Root& root, const Options& options) {
   Running running(root, options, "replica-" + std::to_string(options.port));
   Replica replica(options.state / "log", options.files == "per-log");
   auto& routes = running.node->context().routes();
-  routes.add(log_append, {"bench_log_append", dannan::net::Lanes::control, dannan::net::Frames::any, false});
-  routes.add(log_scan, {"bench_log_scan", dannan::net::Lanes::control, dannan::net::Frames::any, false},
+  routes.add({"bench/log_append", dannan::net::Lanes::control, dannan::net::Frames::any, false});
+  routes.add({"bench/log_scan", dannan::net::Lanes::control, dannan::net::Frames::any, false},
              [&](const dannan::membership::NodeRecord&, dannan::sched::FrameType, const dannan::net::Message&) {
                const auto result = replica.scan();
                return dannan::net::Handled::processed({dannan::net::message::ok, dannan::net::Bytes(result.begin(), result.end()), {}});
