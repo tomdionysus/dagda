@@ -3,6 +3,22 @@
 The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
+## 2026-12-23: the first-commit bound and ci-tidy, on develop at cbe0fbf78
+
+- **ci-tidy** (b539fbc4f): develop's five tidy and check findings: durable_store.cpp keep() restructured so the
+  moved callback cannot be reached (the coordinator's ask, not a suppression), messages.h one line, sim_store_test.cpp
+  a shadowed binding and two captures. Neptune: AgreeDurableStore.* and SimStore.* 95/95.
+- **First-commit bound** (squashed cbe0fbf78 on top): a node at genesis surveys its peers before its first commit within
+  the commit's deadline less a reserve; a survey cut short founds nothing and is refused at once ("not founded: the
+  survey was cut short by the read's time point: ..."); the founding is stored on this node and the peers that answered
+  (first fix stored it here alone and failed HeadsWire.AnotherSpacesMessagesCarryItsIdAndReachIt; mended 65d488e02);
+  every commit's evidence says how it settled (MutationSettled). Red seen for all three new cases; the condition's
+  case (SimStore.AFirstCommitWhoseDeadlineCutsTheFoundingSurveyShortIsRefusedAndFoundsNothing) reordered after a probe,
+  and its red SEEN under a break removing the refusal (fails at sim_store_test.cpp:1525, :1539, :1549); a second hand
+  break (late evidence forced refused) failed the Context case's may_land checks. Neptune, Release, Dannan 0.15.0:
+  targeted 41/41; whole suite at 65d488e02 1652 passed, 3 skipped, 0 failed; the squash on ci-tidy 56/56
+  (HeadsWire, Context, the bound's cases, AgreeDurableStore). Accepted by the coordinator.
+
 ## 2026-12-23: space-members, a member without a space holds no convergence back, on develop at 16ab5108f
 
 `feature/space-members` (red 90b69c755, mend acb98b755) with develop taken in at 52f093b69; changelog conflict kept both lists. **Gate of record: mars, Release, Dannan 0.15.0, 52f093b69, 2026-12-23 00:38Z: 1645 passed, 0 failed, 3 skipped (the permission cases), which pass unprivileged (3 of 3); the Macha fixture cases ran.** Develop's tree after the merge equals the gated tree.
