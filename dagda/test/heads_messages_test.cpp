@@ -15,7 +15,7 @@
 //   record a metadata_reply carries (metadata.cpp:2431, :2731). A few are checked in as hex, and the
 //   rest are read from Macha's fixtures and skip, saying so, where those are absent. They are
 //   opaque: the owner's payload inside is never parsed.
-// - The same real history carried between two Dagda nodes over Dannan, on an owner's numbers, and
+// - The same real history carried between two Dagda nodes over Dannan, under an owner's names, and
 //   captured at the receiver: the payloads on the wire are those bytes, with nothing after them.
 
 #include <gtest/gtest.h>
@@ -88,8 +88,8 @@ std::string repeated(const std::string& pair, size_t times) {
 struct Recorder final : dannan::Routes {
   explicit Recorder(RouteTable& t) : table(t) {}
   RouteTable& table;
-  void add(dannan::net::MessageType type, dannan::net::Registration registration, dannan::net::RequestHandler) override { table.add(type, registration); }
-  void retire(dannan::net::MessageType) override {}
+  dannan::net::MessageType add(dannan::net::Registration registration, dannan::net::RequestHandler) override { return table.add(std::move(registration)); }
+  void retire(const std::string&) override {}
   void bind(dannan::net::MessageType, dannan::net::RequestHandler) override {}
   void bind_deferred(dannan::net::MessageType, dannan::net::DeferringHandler) override {}
   void unbind(dannan::net::MessageType) override {}
@@ -111,7 +111,7 @@ struct Recorder final : dannan::Routes {
   }
 };
 
-std::vector<dannan::net::MessageType> all_of(const message::Numbers& n) {
+std::vector<message::Named> all_of(const message::Types& n) {
   return {n.put_history_entry,
           n.put_commit,
           n.accept_commit,
@@ -129,76 +129,81 @@ std::vector<dannan::net::MessageType> all_of(const message::Numbers& n) {
           n.heads_reply};
 }
 
-// C14. Three mutations ordered, per peer (H26), and no other, on Dagda's numbers and an owner's.
+// C14. Three mutations ordered, per peer (H26), and no other, under Dagda's names and an owner's.
 TEST(HeadsMessages, TheThreeMutationsAreOrderedAndNoOther) {
-  for (const auto& numbers : {message::Numbers{}, test::owner_numbers()}) {
+  for (const auto& types : {message::Types{}, test::owner_types()}) {
     auto table = RouteTable::with_dannan_types();
     Recorder routes(table);
-    message::register_types(routes, numbers);
-    const std::set<dannan::net::MessageType> ordered{numbers.put_history_entry, numbers.put_commit, numbers.accept_commit};
-    for (const auto type : all_of(numbers)) {
-      EXPECT_EQ(table.is_ordered(type), ordered.contains(type)) << table.name(type);
-      EXPECT_EQ(table.is_notification(type), type == numbers.notice) << table.name(type);
-      EXPECT_FALSE(table.is_fast_control(type)) << table.name(type);
+    message::register_types(routes, types);
+    const std::set<dannan::net::MessageType> ordered{types.put_history_entry, types.put_commit, types.accept_commit};
+    for (const auto& type : all_of(types)) {
+      EXPECT_EQ(table.is_ordered(type), ordered.contains(type)) << type.name();
+      EXPECT_EQ(table.is_notification(type), type.type() == types.notice.type()) << type.name();
+      EXPECT_FALSE(table.is_fast_control(type)) << type.name();
+      EXPECT_EQ(table.name(type), type.name());
     }
   }
 }
 
-// C14. The CONTROL lane in any class, as lane_for puts them (net.cpp:2027-2037); a number taken
-// refuses, as Dannan refuses it; and the plan's table is what an owner's numbers come to. Which
-// numbers a node runs on is the owner's to say, and Dagda's own overlap neither the store's nor
-// an owner's.
+// C14. The CONTROL lane in any class, as lane_for puts them (net.cpp:2027-2037); a name taken
+// refuses, as Dannan refuses it; and a type is the number its name gives (the maintainer's
+// decision of 2026-12-20: types by name, no table of numbers), past Dannan's own and unlike
+// every other. Which names a node runs under is the owner's to say, and Dagda's own clash
+// with neither the store's nor an owner's.
 TEST(HeadsMessages, LanesFramesAndADuplicateRegistration) {
-  const auto numbers = test::owner_numbers();
+  const auto types = test::owner_types();
   auto table = RouteTable::with_dannan_types();
   Recorder routes(table);
-  message::register_types(routes, numbers);
-  for (const auto type : all_of(numbers)) {
+  message::register_types(routes, types);
+  for (const auto& type : all_of(types)) {
     for (const auto frame : {FrameType::control, FrameType::read_ahead, FrameType::speculative}) {
-      EXPECT_TRUE(table.allowed(type, Lane::control, frame)) << table.name(type);
-      EXPECT_FALSE(table.allowed(type, Lane::data, frame)) << table.name(type);
+      EXPECT_TRUE(table.allowed(type, Lane::control, frame)) << type.name();
+      EXPECT_FALSE(table.allowed(type, Lane::data, frame)) << type.name();
     }
   }
-  EXPECT_THROW(message::register_types(routes, numbers), std::invalid_argument);
+  EXPECT_THROW(message::register_types(routes, types), std::invalid_argument);
 
-  const std::map<dannan::net::MessageType, uint16_t> plan{
-      {numbers.put_history_entry, 540},  {numbers.put_commit, 542},        {numbers.accept_commit, 543},
-      {numbers.get_history_entry, 538},  {numbers.has_history_entry, 539}, {numbers.get_heads, 541},
-      {numbers.get_history_record, 553}, {numbers.get_committed, 522},     {numbers.notice, 521},
-      {numbers.record_reply, 617},       {numbers.identity_reply, 620},    {numbers.history_entry_reply, 623},
-      {numbers.heads_reply, 624},        {numbers.get_current, 518},       {numbers.get_identity, 533},
-  };
-  EXPECT_EQ(plan.size(), all_of(numbers).size());
-  for (const auto& [type, number] : plan) EXPECT_EQ(static_cast<uint16_t>(type), number);
-  // The five retired numbers are registered by nobody: their slots stay free.
-  for (const int retired : {7, 8, 11, 17, 18}) EXPECT_EQ(table.find(dannan::net::MessageType{static_cast<uint16_t>(512 + retired)}), nullptr) << retired;
+  std::set<dannan::net::MessageType> seen;
+  for (const auto& owned : {message::Types{}, types}) {
+    for (const auto& type : all_of(owned)) {
+      EXPECT_EQ(type.type(), dannan::net::message_type(type.name())) << type.name();
+      EXPECT_GE(static_cast<uint64_t>(type.type()), dannan::contract::first_named_number) << type.name();
+      EXPECT_FALSE(table.is_core(type)) << type.name();
+      EXPECT_TRUE(seen.insert(type).second) << type.name();
+    }
+  }
+  EXPECT_EQ(seen.size(), 2 * all_of(types).size());
+  // Each of Dagda's own is "dagda/heads/" and the field's name, which is what a peer registers.
+  EXPECT_EQ(message::Types{}.put_commit.name(), "dagda/heads/put_commit");
+  EXPECT_EQ(message::Types{}.heads_reply.name(), "dagda/heads/heads_reply");
 
-  // Dagda's own and the store's, in one table, as a node with no owner's numbers registers them.
+  // Dagda's own, the store's and an owner's in one table: no name of one is another's number.
   auto own_table = RouteTable::with_dannan_types();
   Recorder own_routes(own_table);
   store::message::register_types(own_routes);
-  EXPECT_NO_THROW(message::register_types(own_routes, message::Numbers{}));
+  EXPECT_NO_THROW(message::register_types(own_routes, message::Types{}));
+  EXPECT_NO_THROW(message::register_types(own_routes, types));
 }
 
 // A node's registration under `heads` off and on, on a real node. Off stands for the first
-// stage of the port, whose owner registers these numbers itself, ordered: nothing here collides.
+// stage of the port, whose owner registers these types itself, ordered: nothing here collides.
 TEST(HeadsMessages, OffRegistersNothingSoAnOwnersOwnRegistrationStands) {
   Cluster cluster;
   ClusterNodeOptions off;
   off.heads = false;
   auto& a = cluster.add("a", off);
   a.open();
-  const auto numbers = test::owner_numbers();
-  // The owner's own, at those numbers: the node does not take them.
-  EXPECT_NO_THROW(message::register_types(a.context().routes(), numbers));
+  const auto types = test::owner_types();
+  // The owner's own, under those names: the node does not take them.
+  EXPECT_NO_THROW(message::register_types(a.context().routes(), types));
   a.start();
 
   ClusterNodeOptions on;
-  on.exchange.numbers = numbers;
+  on.exchange.types = types;
   auto& b = cluster.add("b", on);
   b.open();
-  // One registration of a number is all Dannan allows.
-  EXPECT_THROW(message::register_types(b.context().routes(), numbers), std::invalid_argument);
+  // One registration of a name is all Dannan allows.
+  EXPECT_THROW(message::register_types(b.context().routes(), types), std::invalid_argument);
   b.start();
 }
 
@@ -507,7 +512,7 @@ struct CapturedRequests {
 };
 
 // The real history of each node of a state, whole frames carried between two Dagda nodes on an
-// owner's numbers and in the one space that carries no id, captured at the receiver: what goes
+// owner's names and in the one space that carries no id, captured at the receiver: what goes
 // over Dannan is the frame's plaintext and a real certificate, byte for byte. `-truncated`'s two
 // nodes hold differing histories; each frame the receiver asked for or was pushed is that frame.
 TEST_F(HeadsWireFixture, RealHistoryCrossesTheWireAsItIs) {
@@ -537,12 +542,12 @@ TEST_F(HeadsWireFixture, RealHistoryCrossesTheWireAsItIs) {
       }
       if (!usable) continue;
 
-      const auto numbers = test::owner_numbers();
+      const auto types = test::owner_types();
       CapturedRequests captured;
       Cluster cluster;
       ClusterNodeOptions options;
       options.spaces = {opaque_spec()};
-      options.exchange.numbers = numbers;
+      options.exchange.types = types;
       options.exchange.write_copies = 1;
       auto& from = cluster.add("from", options);
       auto& to = cluster.add("to", options);
@@ -576,9 +581,9 @@ TEST_F(HeadsWireFixture, RealHistoryCrossesTheWireAsItIs) {
       // write_copies 1: this node alone. A repair offers it to every node present.
       source.repair_once();
 
-      const auto has = captured.of(numbers.has_history_entry);
+      const auto has = captured.of(types.has_history_entry);
       for (const auto& asked : has) EXPECT_EQ(asked.size(), 32u) << "a has carries a hash and nothing after it";
-      const auto puts = captured.of(numbers.put_history_entry);
+      const auto puts = captured.of(types.put_history_entry);
       ASSERT_FALSE(puts.empty()) << state << "/" << node;
       for (const auto& put : puts) {
         const auto entry = decode_history_entry(put);
@@ -592,7 +597,7 @@ TEST_F(HeadsWireFixture, RealHistoryCrossesTheWireAsItIs) {
         if (!parent_was_held.at(entry.hash)) expected[previous_known_at] = 0;
         EXPECT_EQ(put, expected) << "a put is the frame's plaintext";
       }
-      const auto accepts = captured.of(numbers.accept_commit);
+      const auto accepts = captured.of(types.accept_commit);
       ASSERT_FALSE(accepts.empty());
       EXPECT_EQ(decode_acceptance(accepts.back()).hash, certificate.hash);
       for (const auto& accept : accepts) EXPECT_EQ(encode_acceptance(decode_acceptance(accept)), accept);
@@ -623,12 +628,12 @@ TEST_F(HeadsWireFixture, ASurveyOfTwoRealHeadsImportsBoth) {
     ASSERT_EQ(entries.at(certificate.hash).body, HistoryEntry::Body::full) << "the fixture's README says a has 5 full frames";
   }
 
-  const auto numbers = test::owner_numbers();
+  const auto types = test::owner_types();
   CapturedRequests at_from;
   Cluster cluster;
   ClusterNodeOptions options;
   options.spaces = {opaque_spec()};
-  options.exchange.numbers = numbers;
+  options.exchange.types = types;
   options.exchange.write_copies = 1;
   auto& from = cluster.add("from", options);
   auto& to = cluster.add("to", options);
@@ -655,11 +660,11 @@ TEST_F(HeadsWireFixture, ASurveyOfTwoRealHeadsImportsBoth) {
     EXPECT_NE(std::string(error.what()).find("gave no merge"), std::string::npos) << error.what();
   }
   EXPECT_EQ(target.space().replica().accepted_heads().size(), 2u);
-  const auto asked = at_from.of(numbers.get_heads);
+  const auto asked = at_from.of(types.get_heads);
   ASSERT_FALSE(asked.empty());
   EXPECT_TRUE(asked.front().empty()) << "a survey carries nothing";
   std::set<Hash256> fetched;
-  for (const auto& request : at_from.of(numbers.get_history_entry)) {
+  for (const auto& request : at_from.of(types.get_history_entry)) {
     EXPECT_EQ(request.size(), 32u);
     fetched.insert(message::decode_hash(request));
   }
@@ -729,7 +734,7 @@ TEST_F(HeadsWireFixture, TheFoldMintsMachasOwnMergeFromItsTwoHeads) {
       spec.merge = std::make_shared<ReplayedMerge>(payload, delta);
       ClusterNodeOptions options;
       options.spaces = {spec};
-      options.exchange.numbers = test::owner_numbers();
+      options.exchange.types = test::owner_types();
       options.exchange.write_copies = 1;
       options.exchange.view_ttl = std::chrono::milliseconds(0);
       Cluster cluster;
@@ -773,23 +778,23 @@ TEST(HeadsWire, AnotherSpacesMessagesCarryItsIdAndReachIt) {
   cluster.start_all();
   ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
   b.interpose(captured.hook());
-  const auto numbers = a.options().exchange.numbers;
+  const auto types = a.options().exchange.types;
   const auto first_id = a.api().heads().id_of("test/first");
   const auto second_id = a.api().heads().id_of("test/second");
 
   (void)a.dagda_node().spaces()->find(first_id)->converged();
-  const auto first_gets = captured.of(numbers.get_heads).size();
-  const auto first_puts = captured.of(numbers.put_commit);
+  const auto first_gets = captured.of(types.get_heads).size();
+  const auto first_puts = captured.of(types.put_commit);
   ASSERT_FALSE(first_puts.empty());
   for (const auto& put : first_puts) EXPECT_EQ(encode_history_entry(decode_history_entry(put)), put) << "no id on the unaddressed space";
   EXPECT_EQ(b.dagda_node().spaces()->find(second_id)->replica().committed_generation(), 1u) << "the first's commit reached only the first";
   EXPECT_EQ(b.dagda_node().spaces()->find(first_id)->replica().committed_generation(), 2u);
 
   (void)a.dagda_node().spaces()->find(second_id)->converged();
-  const auto gets = captured.of(numbers.get_heads);
+  const auto gets = captured.of(types.get_heads);
   ASSERT_GT(gets.size(), first_gets);
   EXPECT_EQ(gets.back(), Bytes(second_id.bytes.begin(), second_id.bytes.end()));
-  const auto puts = captured.of(numbers.put_commit);
+  const auto puts = captured.of(types.put_commit);
   ASSERT_GT(puts.size(), first_puts.size());
   const auto last = message::addressed(puts.back(), [](std::span<const uint8_t> bytes) { return decode_history_entry(bytes); });
   EXPECT_EQ(last.space, second_id);
@@ -824,16 +829,16 @@ TEST(HeadsExchange, ACommitOvertakesImportsAndOnePeersOrderHolds) {
   auto& b = cluster.add("b", options);
   cluster.start_all();
   ASSERT_TRUE(wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
-  const auto numbers = a.options().exchange.numbers;
+  const auto types = a.options().exchange.types;
   b.interpose(
       [&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message& request) -> std::optional<dannan::net::Handled> {
-        if (type != numbers.put_history_entry && type != numbers.accept_commit) return std::nullopt;
+        if (type != types.put_history_entry && type != types.accept_commit) return std::nullopt;
         const auto now = active.fetch_add(1) + 1;
         auto seen = peak.load();
         while (now > seen && !peak.compare_exchange_weak(seen, now)) {
         }
         std::string name;
-        if (type == numbers.accept_commit) {
+        if (type == types.accept_commit) {
           name = "accept";
         } else {
           name = std::to_string(decode_history_entry(request.payload).generation);
@@ -858,12 +863,12 @@ TEST(HeadsExchange, ACommitOvertakesImportsAndOnePeersOrderHolds) {
     pending.push_back(done);
     (void)routes.call(peer, type, std::move(payload), frame, 10s, executor, [done](dannan::net::CallOutcome outcome) { done->set_value(std::move(outcome)); });
   };
-  send(numbers.put_history_entry, a_full_entry(1), FrameType::speculative);
+  send(types.put_history_entry, a_full_entry(1), FrameType::speculative);
   ASSERT_TRUE(first_running.wait_for_entries(1));
-  for (uint64_t generation = 2; generation <= 5; ++generation) send(numbers.put_history_entry, a_full_entry(generation), FrameType::speculative);
+  for (uint64_t generation = 2; generation <= 5; ++generation) send(types.put_history_entry, a_full_entry(generation), FrameType::speculative);
   // Give the queue its four: they wait on the first, and the accept is sent after them all.
   ASSERT_TRUE(wait_until([&] { return b.context().diagnostics().work.ordered_pending_jobs == 4; }, 5s));
-  send(numbers.accept_commit, encode_acceptance({9, filled(9), 1, {a.id()}}), FrameType::control);
+  send(types.accept_commit, encode_acceptance({9, filled(9), 1, {a.id()}}), FrameType::control);
   ASSERT_TRUE(wait_until([&] { return b.context().diagnostics().work.ordered_pending_jobs == 5; }, 5s));
   first_running.open();
   for (auto& done : pending) EXPECT_TRUE(done->get_future().get().reply.has_value());
@@ -913,16 +918,16 @@ TEST(HeadsExchange, ACommitWhoseReplayNeedsANodeFromTheSamePeerCompletes) {
   ASSERT_EQ(space_b.replica().committed().hash, space_a.replica().committed().hash);
 
   // a's ordered worker is held by a request from b.
-  const auto numbers = a.options().exchange.numbers;
+  const auto types = a.options().exchange.types;
   a.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-    if (type == numbers.put_history_entry) a_held.enter_and_wait();
+    if (type == types.put_history_entry) a_held.enter_and_wait();
     return std::nullopt;
   });
   dannan::membership::NodeRecord peer_a;
   for (const auto& record : b.context().nodes().active())
     if (record.id == a.id()) peer_a = record;
   auto held = std::make_shared<std::promise<dannan::net::CallOutcome>>();
-  (void)b.context().routes().call(peer_a, numbers.put_history_entry, a_full_entry(1), FrameType::control, 10s, b.context().time().executor(),
+  (void)b.context().routes().call(peer_a, types.put_history_entry, a_full_entry(1), FrameType::control, 10s, b.context().time().executor(),
                                   [held](dannan::net::CallOutcome outcome) { held->set_value(std::move(outcome)); });
   ASSERT_TRUE(a_held.wait_for_entries(1));
 
@@ -976,24 +981,24 @@ class AuthorAlone {
     std::vector<ObjectId> tree;
     ASSERT_NO_THROW(b().spec().tree->collect_nodes(root(held), *b().reader(), tree));
 
-    const auto numbers = ExchangeOptions{}.numbers;
-    _a->interpose([this, numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+    const auto types = ExchangeOptions{}.types;
+    _a->interpose([this, types](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
                                   const dannan::net::Message& ask) -> std::optional<dannan::net::Handled> {
       if (type == store::message::get_control_object) {
         std::lock_guard lock(_mutex);
         if (!_refuses || !_refuses(store::message::decode_id(ask.payload))) return std::nullopt;
         return dannan::net::Handled::failed(503, "refused", "the test's author does not give this tree node");
       }
-      if (type != numbers.get_history_entry) return std::nullopt;
+      if (type != types.get_history_entry) return std::nullopt;
       const auto asked = message::addressed(ask.payload, [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); });
       const auto whole = a().replica().full_history_record(asked.form);
       if (!whole) return std::nullopt;
-      return dannan::net::Handled::processed(dannan::net::Message{numbers.history_entry_reply, encode_history_entry(*whole), {}});
+      return dannan::net::Handled::processed(dannan::net::Message{types.history_entry_reply, encode_history_entry(*whole), {}});
     });
-    _b->interpose([this, numbers](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+    _b->interpose([this, types](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
                                   const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-      if (type == numbers.accept_commit && _takes_offers.load()) return std::nullopt;
-      if (type == store::message::put_control_object || type == numbers.put_history_entry || type == numbers.put_commit || type == numbers.accept_commit)
+      if (type == types.accept_commit && _takes_offers.load()) return std::nullopt;
+      if (type == store::message::put_control_object || type == types.put_history_entry || type == types.put_commit || type == types.accept_commit)
         return dannan::net::Handled::failed(503, "refused", "the test's reader takes no push");
       return std::nullopt;
     });
@@ -1050,7 +1055,7 @@ class AuthorAlone {
     for (const auto& peer : _a->context().nodes().active()) {
       if (peer.id != _b->id()) continue;
       auto answered = std::make_shared<std::promise<dannan::net::CallOutcome>>();
-      (void)_a->context().routes().call(peer, ExchangeOptions{}.numbers.accept_commit, message::with_space(encode_acceptance(*found), _id), FrameType::control,
+      (void)_a->context().routes().call(peer, ExchangeOptions{}.types.accept_commit, message::with_space(encode_acceptance(*found), _id), FrameType::control,
                                         10s, _a->context().time().executor(),
                                         [answered](dannan::net::CallOutcome outcome) { answered->set_value(std::move(outcome)); });
       const auto outcome = answered->get_future().get();

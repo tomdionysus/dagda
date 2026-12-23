@@ -52,9 +52,9 @@ const std::string space_name = "test/survey";
 // What the contract gives a caller: no survey may hold one past it.
 constexpr auto contract_deadline = 10s;
 
-const heads::message::Numbers& numbers() {
+const heads::message::Types& types() {
   static const heads::ExchangeOptions options;
-  return options.numbers;
+  return options.types;
 }
 
 heads::SpaceId space_of(ClusterNode& node) { return node.api().heads().id_of(space_name); }
@@ -108,7 +108,7 @@ bool catches_up(ClusterNode& node, ClusterNode& peer) {
 void never_answers_its_heads(ClusterNode& node, dannan::test::Gate& gate) {
   node.interpose(
       [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-        if (type == numbers().get_heads) gate.enter_and_wait();
+        if (type == types().get_heads) gate.enter_and_wait();
         return std::nullopt;
       });
 }
@@ -117,7 +117,7 @@ void never_answers_its_heads(ClusterNode& node, dannan::test::Gate& gate) {
 void holds_its_history(ClusterNode& node, dannan::test::Gate& gate) {
   node.interpose(
       [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-        if (type == numbers().get_history_entry) gate.enter_and_wait();
+        if (type == types().get_history_entry) gate.enter_and_wait();
         return std::nullopt;
       });
 }
@@ -217,13 +217,13 @@ TEST(HeadsSurvey, AReadByMajorityCountsTheNodesThatAnsweredWithTheirHeads) {
   EXPECT_TRUE(all.left_out.empty());
   EXPECT_EQ(all.view.hash, space_on(three.a).replica().committed().hash);
 
-  refuses(three.c, {numbers().get_heads});
+  refuses(three.c, {types().get_heads});
   const auto without_c = by_majority(three.a);
   EXPECT_EQ(without_c.compared, 2u);
   EXPECT_EQ(without_c.active, 3u);
   EXPECT_TRUE(without_c.by_majority());
 
-  refuses(three.b, {numbers().get_heads});
+  refuses(three.b, {types().get_heads});
   const auto alone = by_majority(three.a);
   EXPECT_EQ(alone.compared, 1u);
   EXPECT_EQ(alone.active, 3u);
@@ -238,10 +238,10 @@ TEST(HeadsSurvey, AReadByMajorityCountsTheNodesThatAnsweredWithTheirHeads) {
 TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerWhoseHeadCannotBeHad) {
   Three three;
   ASSERT_TRUE(three.start());
-  const std::set<dannan::net::MessageType> pushes{numbers().put_history_entry, numbers().put_commit, numbers().accept_commit};
+  const std::set<dannan::net::MessageType> pushes{types().put_history_entry, types().put_commit, types().accept_commit};
   refuses(three.a, pushes);
   refuses(three.c, pushes);
-  refuses(three.b, {numbers().get_history_entry, numbers().has_history_entry, numbers().get_history_record});
+  refuses(three.b, {types().get_history_entry, types().has_history_entry, types().get_history_record});
   write_key(three.b, "kept from the others");
   const auto ahead = space_on(three.b).replica().committed();
 
@@ -251,7 +251,7 @@ TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerWhoseHeadCannotBeHad) {
   EXPECT_FALSE(space_on(three.a).replica().history_is_ancestor(ahead.hash, read.view.hash));
 
   auto silent = pushes;
-  silent.insert(numbers().get_heads);
+  silent.insert(types().get_heads);
   refuses(three.c, silent);
   const auto short_of_one = by_majority(three.a);
   EXPECT_FALSE(short_of_one.by_majority());
@@ -303,7 +303,7 @@ TEST(HeadsSurvey, AMemberThatHasNotOpenedTheSpaceDoesNotHoldConvergenceBack) {
 TEST(HeadsSurvey, AHolderThatRefusesTheHeadStillHoldsConvergenceBack) {
   Three three;
   ASSERT_TRUE(three.start());
-  refuses(three.c, {numbers().put_history_entry, numbers().put_commit, numbers().accept_commit, numbers().has_history_entry});
+  refuses(three.c, {types().put_history_entry, types().put_commit, types().accept_commit, types().has_history_entry});
   const auto turn = exchange_on(three.a).repair_turn({}, true);
   EXPECT_TRUE(turn.failed);
   EXPECT_TRUE(turn.dirty);
@@ -356,10 +356,10 @@ TEST(HeadsSurvey, APeerThatCommitsWhileItsHeadIsReadStillCounts) {
   dannan::test::Gate gate;
   Three three(patient(founder()));
   ASSERT_TRUE(three.start());
-  const std::set<dannan::net::MessageType> pushes{numbers().put_history_entry, numbers().put_commit, numbers().accept_commit};
+  const std::set<dannan::net::MessageType> pushes{types().put_history_entry, types().put_commit, types().accept_commit};
   refuses(three.a, pushes);
   auto silent = pushes;
-  silent.insert(numbers().get_heads);
+  silent.insert(types().get_heads);
   refuses(three.c, silent);
   write_key(three.b, "before the read");
   const auto answered = space_on(three.b).replica().committed();
@@ -451,17 +451,17 @@ struct HeldLeaseSpace {
     step = "b's acquire";
     // B and c each send a notice of b's commit, and one that comes late makes a's view stale in the
     // middle of a case. A takes neither off the wire: it is told once, here, before any read.
-    refuses(a, {numbers().put_history_entry, numbers().put_commit, numbers().accept_commit, numbers().notice});
+    refuses(a, {types().put_history_entry, types().put_commit, types().accept_commit, types().notice});
     const auto from_a = a.id();
     b.interpose([this, from_a](dannan::net::MessageType type, const dannan::membership::NodeRecord& from,
                                const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-      if (type == numbers().get_history_entry && from.id == from_a) history.enter_and_wait();
+      if (type == types().get_history_entry && from.id == from_a) history.enter_and_wait();
       return std::nullopt;
     });
     if (b.api().leases().acquire("test", "other", contract_deadline).outcome != lease::Acquisition::Outcome::taken) return false;
     c.interpose([this, from_a](dannan::net::MessageType type, const dannan::membership::NodeRecord& from,
                                const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-      if (type != numbers().get_heads || from.id != from_a) return std::nullopt;
+      if (type != types().get_heads || from.id != from_a) return std::nullopt;
       // A held ask keeps one of c's two control workers until the gate opens, which no handler of
       // Dagda's does; c holds one and refuses the rest at once, so its other worker answers.
       ++asks;
@@ -694,8 +694,8 @@ TEST(HeadsSurvey, ALeaseAcquireSucceedsWhileAnotherLeaseIsTakenInBetween) {
   ASSERT_TRUE(hold_the_lease_space({&a, &b, &c}));
 
   // A hears of b's commits from its own read alone, and needs b for its majority.
-  refuses(a, {numbers().put_history_entry, numbers().put_commit, numbers().accept_commit});
-  refuses(c, {numbers().get_heads});
+  refuses(a, {types().put_history_entry, types().put_commit, types().accept_commit});
+  refuses(c, {types().get_heads});
   const auto earlier = b.api().leases().acquire("test", "earlier", contract_deadline);
   ASSERT_EQ(earlier.outcome, lease::Acquisition::Outcome::taken) << earlier.why;
 

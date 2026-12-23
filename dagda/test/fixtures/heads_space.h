@@ -293,28 +293,27 @@ inline SpaceSpec founded_spec(std::string name = "test/neutral") {
   return spec;
 }
 
-// The table of the plan's 2.3, which on an owner's node of those numbers takes the place
-// of Dagda's own: 512 plus each number the owner's peers know. Tests hold it; the library
-// does not.
-inline heads::message::Numbers owner_numbers() {
-  const auto at = [](uint16_t number) { return dannan::net::MessageType{static_cast<uint16_t>(512 + number)}; };
-  heads::message::Numbers numbers;
-  numbers.put_history_entry = at(28);
-  numbers.put_commit = at(30);
-  numbers.accept_commit = at(31);
-  numbers.get_history_entry = at(26);
-  numbers.has_history_entry = at(27);
-  numbers.get_heads = at(29);
-  numbers.get_history_record = at(41);
-  numbers.get_committed = at(10);
-  numbers.get_current = at(6);
-  numbers.get_identity = at(21);
-  numbers.notice = at(9);
-  numbers.record_reply = at(105);
-  numbers.identity_reply = at(108);
-  numbers.history_entry_reply = at(111);
-  numbers.heads_reply = at(112);
-  return numbers;
+// An owner's own names for the heads' messages, which on its node take the place of
+// Dagda's own: each is the number its name gives, so an owner's peers agree on them with
+// no table. Tests hold it; the library does not.
+inline heads::message::Types owner_types() {
+  heads::message::Types types;
+  types.put_history_entry = "owner/heads/put_history_entry";
+  types.put_commit = "owner/heads/put_commit";
+  types.accept_commit = "owner/heads/accept_commit";
+  types.get_history_entry = "owner/heads/get_history_entry";
+  types.has_history_entry = "owner/heads/has_history_entry";
+  types.get_heads = "owner/heads/get_heads";
+  types.get_history_record = "owner/heads/get_history_record";
+  types.get_committed = "owner/heads/get_committed";
+  types.get_current = "owner/heads/get_current";
+  types.get_identity = "owner/heads/get_identity";
+  types.notice = "owner/heads/notice";
+  types.record_reply = "owner/heads/record_reply";
+  types.identity_reply = "owner/heads/identity_reply";
+  types.history_entry_reply = "owner/heads/history_entry_reply";
+  types.heads_reply = "owner/heads/heads_reply";
+  return types;
 }
 
 // A space on its own: its replica on a temporary directory, its nodes in memory.

@@ -236,12 +236,14 @@ void Node::prepare() {
   try {
     store::message::register_types(_context.routes());
     domain::message::register_wrap_types(_context.routes());
-    if (_options.heads) heads::message::register_types(_context.routes(), _options.exchange.numbers);
+    if (_options.heads) heads::message::register_types(_context.routes(), _options.exchange.types);
   } catch (const std::invalid_argument& error) {
     throw NodeRefused(std::string("Dagda's message types are registered already, so a store runs on this Dannan node: ") + error.what());
   } catch (const std::logic_error& error) {
     throw NodeRefused(std::string("Dagda's message types are registered before the Dannan node starts: ") + error.what());
   }
+  // The payload's owner by its name, so the node's memory figures give it by name.
+  _context.budget().add_owner(std::string(store::object_payload_owner_name));
   // In this node's first record, so a peer that hears of it while its store opens owes it copies.
   if (_options.server.hosts_extents) _context.nodes().advertise(store::hosting_advert, {1});
 }

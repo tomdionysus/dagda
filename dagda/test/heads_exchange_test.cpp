@@ -835,7 +835,7 @@ TEST(HeadsExchange, RepairStalledOnASilentPeerDoesNotBlockLocalWrites) {
   ASSERT_TRUE(writes(a, "warm"));
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
 
-  stall(b, a.options().exchange.numbers.has_history_entry, silent);
+  stall(b, a.options().exchange.types.has_history_entry, silent);
   std::atomic_bool repair_done{false};
   std::jthread repair([&] {
     try {
@@ -905,7 +905,7 @@ TEST(HeadsExchange, AProbeToASilentPeerEndsAtTheSurveyBound) {
   ASSERT_TRUE(writes(a, "warm"));
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
 
-  stall(b, a.options().exchange.numbers.has_history_entry, silent);
+  stall(b, a.options().exchange.types.has_history_entry, silent);
   auto repaired = std::async(std::launch::async, [&] {
     try {
       exchange_on(a).repair_once();
@@ -926,7 +926,7 @@ TEST(HeadsExchange, AProbeToASilentPeerEndsAtTheSurveyBound) {
 // and the author refuses the peer's asks, so the peer cannot pull them either. A history push is
 // then the one way the peer comes to hold them.
 void cut_off_commits(ClusterNode& author, ClusterNode& peer) {
-  const auto& numbers = author.options().exchange.numbers;
+  const auto& numbers = author.options().exchange.types;
   const std::set<dannan::net::MessageType> offered{numbers.put_commit, numbers.accept_commit, numbers.put_history_entry};
   peer.interpose(
       [offered](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
@@ -960,7 +960,7 @@ TEST(HeadsExchange, AHistoryPushToAPeerThatAnswersNothingEndsAtTheSurveyBound) {
   cut_off_commits(a, b);
   write_key(a, "missed");
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
-  stall(b, a.options().exchange.numbers.put_history_entry, silent);
+  stall(b, a.options().exchange.types.put_history_entry, silent);
   auto repaired = std::async(std::launch::async, [&] {
     try {
       exchange_on(a).repair_once();
@@ -1005,7 +1005,7 @@ TEST(HeadsExchange, AStopIsNotHeldByMaintenanceWaitingOnASilentPeer) {
   // The replicator's offer of the missed head has ended, refused, so the probe held next is
   // maintenance's.
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
-  stall(b, a.options().exchange.numbers.has_history_entry, silent);
+  stall(b, a.options().exchange.types.has_history_entry, silent);
   time.advance(a.options().exchange.retry_backoff_most + 1s);
   // Maintenance's repair is now pushing the missed commit to b, its probe held.
   ASSERT_TRUE(silent.wait_for_entries(1, 15s)) << "b active on a: " << (a.context().nodes().directly_reachable(b.id()) ? "reachable" : "unreachable")
@@ -1071,7 +1071,7 @@ TEST(HeadsExchange, APeerThatStallsOnACommitIsNotWaitedForAgain) {
   ASSERT_TRUE(exchange_on(a).wait_replicated(10s));
 
   std::atomic_size_t asked{0};
-  const auto accept_commit = a.options().exchange.numbers.accept_commit;
+  const auto accept_commit = a.options().exchange.types.accept_commit;
   b.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
     if (type == accept_commit) {
       asked.fetch_add(1);
@@ -1204,7 +1204,7 @@ TEST(HeadsExchange, AnUnreconstructableHeadIsRepairedLiveFromAPeer) {
   dannan::membership::NodeRecord peer;
   for (const auto& record : b.context().nodes().active())
     if (record.id == a.id()) peer = record;
-  const auto& numbers = b.options().exchange.numbers;
+  const auto& numbers = b.options().exchange.types;
   const auto reply = b.context().routes().call_and_wait(peer, numbers.get_history_record,
                                                         heads::message::with_space(heads::message::encode_hash(head), a.api().heads().id_of(space_name)),
                                                         dannan::sched::FrameType::control, 10s);
@@ -1231,7 +1231,7 @@ TEST(HeadsExchange, APeerIsAskedItsIdentity) {
       found = true;
     }
   ASSERT_TRUE(found);
-  const auto& numbers = a.options().exchange.numbers;
+  const auto& numbers = a.options().exchange.types;
   const auto reply = a.context().routes().call_and_wait(peer, numbers.get_identity, heads::message::with_space({}, a.api().heads().id_of(space_name)),
                                                         dannan::sched::FrameType::speculative, 10s);
   ASSERT_TRUE(reply.reply.has_value()) << reply.failure;
@@ -1542,7 +1542,7 @@ TEST(HeadsPolicy, APolicyCommitCarriesNoDotAndOnlyAMergeCollapsesIt) {
 
   const auto parent = replica_on(a).committed();
   *policy = "2";
-  const auto frames_before = b.calls_of(a.options().exchange.numbers.put_commit);
+  const auto frames_before = b.calls_of(a.options().exchange.types.put_commit);
   // A read commits it (R6). The cached view must pass first.
   ASSERT_TRUE(wait_until([&] { return replica_on(a).committed().generation > parent.generation || ((void)space_on(a).converged(), false); }, 5s));
   const auto committed = replica_on(a).committed();
@@ -1555,8 +1555,8 @@ TEST(HeadsPolicy, APolicyCommitCarriesNoDotAndOnlyAMergeCollapsesIt) {
   EXPECT_EQ(after_fields.clock, before_fields.clock);
   EXPECT_TRUE(after_fields.merge_parents.empty());
   // To the active set, on the control frame.
-  ASSERT_GT(b.calls_of(a.options().exchange.numbers.put_commit), frames_before);
-  EXPECT_TRUE(b.frames_of(a.options().exchange.numbers.put_commit).contains(dannan::sched::FrameType::control));
+  ASSERT_GT(b.calls_of(a.options().exchange.types.put_commit), frames_before);
+  EXPECT_TRUE(b.frames_of(a.options().exchange.types.put_commit).contains(dannan::sched::FrameType::control));
   EXPECT_EQ(replica_on(b).committed().hash, committed.hash);
   const auto certificate = replica_on(a).acceptance(committed.hash);
   ASSERT_TRUE(certificate.has_value());
@@ -1781,7 +1781,7 @@ TEST(HeadsMessages, ARefusedScopeStoresNothingAndSaysWhy) {
   dannan::membership::NodeRecord peer;
   for (const auto& record : a.context().nodes().active())
     if (record.id == b.id()) peer = record;
-  const auto& numbers = a.options().exchange.numbers;
+  const auto& numbers = a.options().exchange.types;
   const heads::Acceptance certificate{head.generation, head.hash, 1, {a.id()}};
   const auto refused = a.context().routes().call_and_wait(peer, numbers.accept_commit,
                                                           heads::message::with_space(heads::encode_acceptance(certificate), a.api().heads().id_of(space_name)),
@@ -1824,7 +1824,7 @@ TEST(HeadsMessages, AHeadBehindByItsClockAloneIsNotAnsweredAsHeld) {
 
   const auto offer = [&](const heads::Record& record) {
     const auto answer = a.context().routes().call_and_wait(
-        peer, a.options().exchange.numbers.accept_commit,
+        peer, a.options().exchange.types.accept_commit,
         heads::message::with_space(heads::encode_acceptance(test::accepted_by_two(record)), a.api().heads().id_of(space_name)),
         dannan::sched::FrameType::control, 10s);
     EXPECT_TRUE(answer.reply.has_value()) << answer.failure;

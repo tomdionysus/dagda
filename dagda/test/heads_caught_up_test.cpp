@@ -50,9 +50,9 @@ using test::wait_until;
 
 const std::string space_name = "test/caught-up";
 
-const heads::message::Numbers& numbers() {
+const heads::message::Types& types() {
   static const heads::ExchangeOptions options;
-  return options.numbers;
+  return options.types;
 }
 
 heads::SpaceId space_of(ClusterNode& node) { return node.api().heads().id_of(space_name); }
@@ -125,7 +125,7 @@ struct Notices {
 void hold_back(ClusterNode& node, bool deaf = false) {
   node.interpose(
       [deaf](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-        const auto& n = numbers();
+        const auto& n = types();
         if (type == n.put_history_entry || type == n.put_commit || type == n.accept_commit)
           return dannan::net::Handled::failed(503, "held_back", "held back by the test");
         if (deaf && type == n.notice) return dannan::net::Handled::processed();
@@ -138,7 +138,7 @@ void hold_back(ClusterNode& node, bool deaf = false) {
 void starve(ClusterNode& source, ClusterNode& node) {
   source.interpose([id = node.id()](dannan::net::MessageType type, const dannan::membership::NodeRecord& peer,
                                     const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-    const auto& n = numbers();
+    const auto& n = types();
     if (peer.id == id && (type == n.get_history_entry || type == n.get_history_record || type == n.get_committed || type == n.get_current))
       return dannan::net::Handled::failed(503, "starved", "starved by the test");
     return std::nullopt;
@@ -148,7 +148,7 @@ void starve(ClusterNode& source, ClusterNode& node) {
 // Refuses `node`'s answers to a peer asking for its heads: a holder that cannot be heard.
 void silence(ClusterNode& node) {
   node.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-    if (type == numbers().get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+    if (type == types().get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
     return std::nullopt;
   });
 }
@@ -430,7 +430,7 @@ TEST(HeadsCaughtUp, AMajorityCommitIsNotHeldByAPeerThatNeverAnswers) {
     auto& held = cut == "b" ? b : c;
     held.interpose(
         [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-          const auto& n = numbers();
+          const auto& n = types();
           if (type == n.has_history_entry || type == n.put_history_entry || type == n.put_commit || type == n.accept_commit) gate.enter_and_wait();
           return std::nullopt;
         });
@@ -458,7 +458,7 @@ TEST(HeadsCaughtUp, AMajorityCommitNoPeerAnswersIsRefusedWithinTheOfferBound) {
   for (auto* held : {&b, &c})
     held->interpose(
         [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-          const auto& n = numbers();
+          const auto& n = types();
           if (type == n.has_history_entry || type == n.put_history_entry || type == n.put_commit || type == n.accept_commit) gate.enter_and_wait();
           return std::nullopt;
         });
@@ -492,7 +492,7 @@ TEST(HeadsCaughtUp, AMajorityCommitIsOfferedToAPeerSetAsideForAStall) {
   for (auto* held : {&b, &c})
     held->interpose(
         [&gate](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-          const auto& n = numbers();
+          const auto& n = types();
           if (type == n.has_history_entry || type == n.put_history_entry || type == n.put_commit || type == n.accept_commit) gate.enter_and_wait();
           return std::nullopt;
         });
@@ -587,7 +587,7 @@ TEST(HeadsCaughtUp, AStormOfFreshQueriesAsksAPeerAtMostTwice) {
   const auto opened = gate->get_future().share();
   a.interpose(
       [opened](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-        if (type == numbers().get_heads) opened.wait();
+        if (type == types().get_heads) opened.wait();
         return std::nullopt;
       });
 

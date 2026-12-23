@@ -213,7 +213,7 @@ TEST(LeaseHeads, AClaimNoMajorityHoldsIsNotTakenUntilOneDoes) {
       [&] { return a.api().heads().current(a.api().heads().id_of("lease")).view && b.api().heads().current(b.api().heads().id_of("lease")).view; }));
 
   std::atomic<bool> refusing{true};
-  const auto accept_commit = a.options().exchange.numbers.accept_commit;
+  const auto accept_commit = a.options().exchange.types.accept_commit;
   b.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
     if (type == accept_commit && refusing.load()) return dannan::net::Handled::failed(503, "refused", "this case refuses every head offered");
     return std::nullopt;
@@ -259,7 +259,7 @@ TEST(LeaseHeads, AReleaseNoMajorityHeldLeavesTheLeaseTakeable) {
   ASSERT_TRUE(reads(b, "test", "work", held.lease));
 
   std::atomic<bool> refusing{true};
-  const auto accept_commit = a.options().exchange.numbers.accept_commit;
+  const auto accept_commit = a.options().exchange.types.accept_commit;
   b.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
     if (type == accept_commit && refusing.load()) return dannan::net::Handled::failed(503, "refused", "this case refuses every head offered");
     return std::nullopt;
@@ -362,7 +362,7 @@ TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
 
     std::filesystem::remove_all(a.state());
     std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
-    const auto get_heads = a.options().exchange.numbers.get_heads;
+    const auto get_heads = a.options().exchange.types.get_heads;
     for (auto* peer : {&b, &c})
       peer->interpose([get_heads](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
                                   const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
