@@ -268,11 +268,9 @@ struct DAGDA_EXPORT IoReserveStats {
 // control store and the DATA backends), as Macha's monitor is one per pool.
 // Every wait has a deadline. Thread-safe.
 //
-// Its waits are Dannan's ClassWaits, with no order among a class's waiters: a known
-// limit in 0.8.6. Every take is one slot, so no waiter is larger than another and
-// none holds others back; a newcomer can take a slot just freed only before the
-// waiter it woke runs. Dannan 0.16.0's ClassWaits wakes only the head and refuses a
-// newcomer while one waits, which closes that window; the slots take it at the repin.
+// Its waits are Dannan's ClassWaits: by class, control first, then in the order they
+// came. A release wakes the head alone, and a newcomer does not take a free slot while
+// a waiter of its class or higher is owed one.
 class DAGDA_EXPORT IoReserve {
  public:
   class Slot {
@@ -321,7 +319,6 @@ class DAGDA_EXPORT IoReserve {
   const IoReserveOptions _options;
   const dannan::contract::TimeSource& _time;
   mutable dannan::contract::Mutex _mutex;
-  std::condition_variable_any _changed;
   size_t _data DANNAN_GUARDED_BY(_mutex) = 0;
   size_t _control DANNAN_GUARDED_BY(_mutex) = 0;
   bool _stopping DANNAN_GUARDED_BY(_mutex) = false;
