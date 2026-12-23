@@ -305,7 +305,8 @@ for the answer. When a founding's survey of the peers is cut short by it, nothin
 commit is refused with `why` starting "not founded: the survey was cut short by the read's time
 point: ", then each peer that had not answered; give a first commit
 a deadline of more than the founding survey (`founding_survey_call`, 2500 ms by default) and the
-reserve, or write again. A founding waits on no peer to store it: every founder builds the same
+reserve, or write again. The founding commit is stored on this node and on the peers that answered
+the survey; a peer silent to it is not waited for a second time: every founder builds the same
 founding commit, so two sides of a split that each found a space converge when they meet.
 
 ### How soon the nodes converge

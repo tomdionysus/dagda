@@ -100,7 +100,8 @@ Fixed:
   `founding_survey_call` and then the founding commit stored on every active peer, each waiting out a peer cut off
   by the split, about 5 s together. The read is now bounded by the commit's deadline less a reserve (a tenth, 500 ms
   at most), a founding it cuts short founds nothing and is refused with its reason, and the founding commit is
-  stored on this node alone (every founder builds the same one).
+  stored on this node and the peers that answered the survey, not waited for again on one that was silent (every
+  founder builds the same one).
 
 - **A member that has not opened a head space no longer holds its convergence back.** A node offers each space's head
   to every active member, and counted one that answered `space_not_open` as one still to be reached. So where members

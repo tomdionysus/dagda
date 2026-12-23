@@ -1411,11 +1411,12 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   formed.previous = base.hash;
   formed.payload = _space->codec()->encode_full(state);
   formed.hash = record_hash(formed.generation, formed.previous, formed.payload);
-  // Stored here alone, waiting on no peer: every founder builds this one commit (R3), and a peer
+  // Stored here and on the peers that answered this survey, none of which holds the space; a peer
+  // silent to it is not waited for again: every founder builds this one commit (R3), and that peer
   // meets it in the adverts and the history of the commit made on it.
-  std::vector<Peer> here;
-  std::copy_if(active.begin(), active.end(), std::back_inserter(here), [me = self()](const Peer& peer) { return peer.id == me; });
-  (void)publish_commit(here, formed, {}, FrameType::control);
+  auto answered = active;
+  std::erase_if(answered, [&](const Peer& peer) { return missed.contains(peer.id) && peer.id != self(); });
+  (void)publish_commit(answered, formed, {}, FrameType::control);
   _logger.info("metadata replica set formed active=" + std::to_string(active.size()));
   return _space->cache_record(formed, std::move(state));
 }
