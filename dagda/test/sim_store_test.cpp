@@ -212,8 +212,8 @@ TEST(SimStore, ACommitAtOneEndOfThreeNodesInARowReachesTheOther) {
 
   for (const auto& [from, to] : {std::pair<size_t, size_t>{1, 2}, std::pair<size_t, size_t>{2, 1}}) {
     const auto key = "from " + std::to_string(from);
-    const auto put = call<RegisterEvidence>(world, [&, from = from](auto executor, auto done) {
-      stores.api(from).registers().commit(space, {heads::RegisterOp::put(key, bytes("v"))}, deadline, executor, done);
+    const auto put = call<RegisterEvidence>(world, [&, sender = from](auto executor, auto done) {
+      stores.api(sender).registers().commit(space, {heads::RegisterOp::put(key, bytes("v"))}, deadline, executor, done);
     });
     ASSERT_TRUE(put && put->mutation.finished) << (put ? put->mutation.why : "never answered");
     bool held = false;
@@ -2469,7 +2469,7 @@ TEST(SimStore, APutHereThatGoesElsewhereUnderAOneWayCutEndsByItsDeadline) {
   auto& objects = stores.api(0).objects();
   const auto frame = dannan::sched::FrameType::loader;
   const auto put = [&](const store::Bytes& data) {
-    return off_thread(world, [&objects, &data, frame, bound] { return objects.put_here(store::object_id(data), data, frame, bound); });
+    return off_thread(world, [&objects, &data, bound] { return objects.put_here(store::object_id(data), data, frame, bound); });
   };
   const auto first = bytes("an object put from a node that hosts none");
   // Asked again until the peers are known to host.
@@ -2485,7 +2485,7 @@ TEST(SimStore, APutHereThatGoesElsewhereUnderAOneWayCutEndsByItsDeadline) {
   const auto deferred = bytes("a deferred object no peer is heard to take");
   began = world.now_ms();
   const auto evidence =
-      off_thread(world, [&objects, &deferred, frame, bound] { return objects.put_deferred_here(store::object_id(deferred), deferred, frame, bound); });
+      off_thread(world, [&objects, &deferred, bound] { return objects.put_deferred_here(store::object_id(deferred), deferred, frame, bound); });
   EXPECT_LT(world.now_ms() - began, limit) << "the deferred put outlasted its caller's deadline";
   EXPECT_FALSE(evidence.met);
   EXPECT_EQ(evidence.holders(), 0u);

@@ -279,19 +279,19 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   void keep(Slot slot, const Held& held, std::function<void(Kept)> done) {
     uint64_t bytes = 0;
     for (const auto& state : held.states) bytes += (state.value ? state.value->size() : 0) + (state.delta ? state.delta->size() : 0);
-    bool refused = false;
     bool start = false;
     {
       Lock lock(_mutex);
       // Past the queue's bound, refused and asked again; one keep alone always waits.
-      refused = !_queue.empty() && _queued_bytes + bytes > _max_queued;
-      if (!refused) {
-        _queue.push_back({slot, held, std::move(done), bytes});
-        _queued_bytes += bytes;
-        start = !std::exchange(_running, true);
+      const bool refused = !_queue.empty() && _queued_bytes + bytes > _max_queued;
+      if (refused) {
+        lock.unlock();
+        return answer(std::move(done), Kept{});
       }
+      _queue.push_back({slot, held, std::move(done), bytes});
+      _queued_bytes += bytes;
+      start = !std::exchange(_running, true);
     }
-    if (refused) return answer(std::move(done), Kept{});
     if (start) post_run();
   }
 
