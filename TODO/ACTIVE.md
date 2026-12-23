@@ -846,6 +846,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **2026-12-23: a node's first commit to a new space is bounded by its caller's deadline, in 0.9.0** (the coordinator; Lir's heal test): the founding survey and the founding publish share one budget from the deadline less a reserve, the founding offer does not wait, a survey cut short refuses and writes no founding record. Reason: a first commit waited 5 s on a peer cut off a moment ago (survey 2.5 s + founding publish under write_stall 2.5 s), and planned work goes in the next minor.
+- **2026-12-23: an agreement space is a claim space whose host answers the audit** (the coordinator accepted the recommendation; TODO/2026-12-21-collection-liveness.md): claim before commit, a host reader port per agreement space, the unclaimed rule asks the readers, no answer keeps. Rides stage 2 in 0.10.0; the interim rule is in docs/guide/objects.md from 0.9.0. Reason: agreement values are opaque to Dagda, so references there are invisible to the collector.
+- **2026-12-23: the Pi 4 figure is dropped** (the maintainer, "Drop it"); the Pi 5 figures stand for 0.9.0. Version order kept: 0.9.0 on Dannan 0.15.0, 0.10.0 on 0.16.0.
 - **2026-12-23: finished branches land on develop by their own suite, run with develop taken in** (the maintainer's "merge finished ones in gaps", 2026-12-22): DurableStore (991539310) and space-members (16ab5108f) landed so. Hosts named in a branch's plan entry are told before it lands; a merged tree that differs from the gated one only in docs is not re-gated.
 - **2026-12-23: the bench reopens a store only after its disk executor has drained**: the store's queued work outlives it and holds the lock (documented in durable_store.h); hosts were told the same.
 
