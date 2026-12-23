@@ -268,3 +268,74 @@ A node alone answers 1 of 3. Red first.
   to measure before the codec is fixed.
 - Whether the lease space and a host's own opaque head spaces want the same rule: not
   asked for; leases count members and refuse the minority already.
+
+## Findings on draft 1 (the coordinator's second reader, 2026-12-23; each to be answered in draft 2)
+
+The reader checked the draft against record.h, register_map.h and register_map.cpp. The
+merge rule held: commutative, associative and idempotent over three-way and staged
+heals; settle against a write and settle against settle keep both; a restart between
+heal and settle loses nothing. The findings are the reader's, not yet verified here:
+answer each with the line that settles it, or show it wrong. **No code until the
+coordinator has draft 2.** The coordinator ranks 4 and the HLC case of 8 first: each is
+another way an acknowledged write is dropped. If either cannot be closed inside this
+design, say so plainly and it goes to the maintainer.
+
+1. **The reform is not fenced.** Between minting the reform on head H and every member
+   holding it, another member can acknowledge an old-form write on H; two forms never
+   merge (register_map.cpp:506-509), so that write is stranded. A member away for ever
+   blocks the reform; joins mid-reform are unsaid. Mend offered: each member persists a
+   write fence on H before the reform is minted, the roster corrected first.
+2. **After the reform every open map refuses the space:** `_options.form` is const
+   (register_map.h:423); `check()` (:965), `edit()` (:697) and `head_delta` (:243)
+   refuse a form that differs from the opened one. Say how an open map takes the new
+   form, and that the reform travels as a full record.
+3. **A settle names (stamp, node), which does not name one register:** stamps repeat
+   after disk loss and the node id is reused (:739). Two siblings can share a version,
+   so a settle naming it discards one the owner never saw; equal order also leaves "the
+   value" undefined (`register_before`, :826-829). Mend: the settle names the dot (an
+   opaque per-register token), and the order breaks ties on the dot.
+4. **The rule is sound only if a dot names one write and clocks have no gaps.** A
+   restored disk image or a clone that continues an author chain reissues a dot; the
+   other side's clock covers it and an acknowledged write is dropped silently. And
+   `clock[identity->origin] = identity->sequence` (:752) puts host-supplied sequences in
+   the same clock. Show a chain can never resume from old state (or what detects it),
+   and keep origins out of the coverage test.
+5. **"One sibling per writing node" is one per author chain:** each disk loss or rejoin
+   can add one, removed only by a settle. State the true bound, and what holds a leaf's
+   size (sibling bodies out of line?).
+6. **Refusing a blind write wedges more than the draft says;** say what each does: a
+   multi-key commit with one conflicted key (all or nothing, register_map.h:343); an
+   `at()` retry loop (a distinct refusal it can tell from a lost race); a key written by
+   automation that never settles; a `tombstone_wins` space where a put can never settle
+   (:706). The ruling stands; the API and the guide must make these plain and status
+   must make a wedged key visible.
+7. **A tombstone swept before the heal** on the side that never saw the put (:771): the
+   remove vanishes and the put returns with no sibling. A remove is an acknowledged
+   write too. Hold it or show why it is not a loss.
+8. **Unsaid:** what get and list answer when the value is expired or a tombstone and a
+   live sibling remains (the acknowledged put is then invisible, :1063, :1098); whether
+   the unsettled count includes expired siblings, and that expiry works per register;
+   `RegisterConflict::found` holds one register (register_map.h:213); test 15 says
+   "unchanged" while the watch gains notices; **a head refused by HLC admission
+   (:419-425) is never merged, so its write is not kept: is that an acknowledged write
+   dropped?**; which bytes win when one dot carries different stamps after a restamp.
+9. **Mixed versions:** an old node throws (rule byte :132, head magic :178, flags
+   :76/:348, delta :226/:467) and cannot misread; say what a DecodeError from a peer's
+   record does upstream (a loud refusal of that space, or the peer treated as corrupt
+   and repaired against), with a test. The table's head row is ambiguous between
+   DGRGHED1 and DGRGHED2.
+
+Tests to add: the reform racing a write; equal versions with different bytes; a reissued
+dot; a multi-key commit with one conflicted key; a tombstone swept before the heal;
+sibling growth over repeated disk loss; the value expired with a live sibling.
+
+## What the consumers need said (for draft 2 and the guide)
+
+- Lugh (from its P8.3; writes are versioned, never blind; every Lugh node takes writes):
+  how the owner reads a conflicted key's versions and names the outcome; **whether a
+  settle may write a merged value that is none of the versions** (a per-field merge is
+  exactly that: yes by this design, a settle is an ordinary put that names what it
+  replaces); whether a read of a conflicted key answers the versions or refuses; whether
+  "Kept, not yet safe" is in the write's own answer.
+- Louhi: list, list_at and changed for a host that settles nothing; a put against a
+  remove. Kvasir: every sibling's references held. Manannan: the API when settled.
