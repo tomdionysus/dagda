@@ -52,6 +52,9 @@ struct OfferBound {
 thread_local const OfferBound* current_offer = nullptr;
 
 // A merge that cannot be made with what this node can reach now.
+// The refusal of a node that has not opened the space asked of (Spaces::handle).
+constexpr std::string_view space_not_open = "space_not_open";
+
 struct MergeUnavailable : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
@@ -206,7 +209,7 @@ void Exchange::attach(Space& space) {
       .not_open =
           [](const Message& reply) {
             const auto refusal = dannan::net::refusal_of(reply);
-            return refusal && refusal->code == "space_not_open";
+            return refusal && refusal->code == space_not_open;
           },
       .generation_advert = _services.generation_advert,
       .behind = [this](const Acceptance& head) { note_behind(head); },
@@ -318,6 +321,20 @@ void Exchange::note_refusal(const Peer& owner, const Message& reply) {
   _logger.debug("metadata refused by peer=" + owner.host + " " + why);
   Lock lock(_refusals_mutex);
   _refusals[owner.id] = why;
+  if (refusal->code == space_not_open)
+    _without_space.insert(owner.id);
+  else
+    _without_space.erase(owner.id);
+}
+
+bool Exchange::without_space(const NodeId& peer) const {
+  Lock lock(_refusals_mutex);
+  return _without_space.contains(peer);
+}
+
+bool Exchange::forget_without_space(const NodeId& peer) {
+  Lock lock(_refusals_mutex);
+  return _without_space.erase(peer) > 0;
 }
 
 bool Exchange::bool_of(const Peer& owner, const Message& reply) {
@@ -325,6 +342,7 @@ bool Exchange::bool_of(const Peer& owner, const Message& reply) {
     note_refusal(owner, reply);
     return false;
   }
+  (void)forget_without_space(owner.id);
   return store::message::decode_bool(reply.payload);
 }
 
@@ -605,6 +623,8 @@ bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, Fr
         return false;
       }
       present = bool_of(owner, *outcome.reply);
+      // Nothing is pushed to a peer that keeps none of the space.
+      if (without_space(owner.id)) unreachable = true;
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
@@ -963,6 +983,7 @@ bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, 
     return _space->accept(acceptance);
   }
   if (!push_history_to_peer(owner, record.hash, frame, pause)) {
+    if (without_space(owner.id)) return false;
     // Local history may be compactly rooted at this record; a full commit suffices for any
     // replica without earlier ancestry.
     if (!store_commit_on(owner, commit_history_entry(record), record, frame, pause)) return false;
@@ -1635,10 +1656,13 @@ void Exchange::observe_roster(const dannan::RosterChange& change) {
   if (_caught_up) _caught_up->roster(change);
   if (change.kind == dannan::RosterChange::Kind::left || change.node.id == self()) return;
   bool moved = false;
+  bool opened = false;
   if (const auto generation = change.node.advert_u64(_services.generation_advert)) {
     const auto before = _remote_generation.load(std::memory_order_relaxed);
     raise_remote(*generation);
     moved = *generation > before;
+    // It has opened the space since it said it had not, and is owed the head.
+    opened = forget_without_space(change.node.id);
   }
   bool write_copies_changed = false;
   {
@@ -1652,7 +1676,7 @@ void Exchange::observe_roster(const dannan::RosterChange& change) {
   }
   // A mismatch marks membership changed and does not fail closed (H28); Dannan's own
   // membership event leaves adverts out, and this one is what makes a peer re-ask.
-  if (write_copies_changed) {
+  if (write_copies_changed || opened) {
     _context.events().notify(dannan::status::NodeEvents::membership);
     if (_services.wake) _services.wake();
   }
@@ -1785,16 +1809,18 @@ void Exchange::repair_round(const TreePause& pause, PeersPassedOver& missed) {
   // Convergence is replication, not head replacement: every active node is offered the head
   // and its proof; a node on another branch keeps it as a second head to reconcile. Runs
   // without the mutation lock. A node known only through gossip cannot be offered anything
-  // from here and does not hold convergence back. One that left an ask of this round unanswered is
+  // from here and does not hold convergence back, nor does one that answers this round that it has
+  // not opened the space: it is offered the head once it has (observe_roster). One that left an ask of this round unanswered is
   // not waited for again: it is as one that did not take the head.
   const auto selected_generation = record.generation;
   bool incomplete = false;
   uint64_t holders = 0;
   for (const auto& owner : active) {
     if (pause) pause();
+    (void)forget_without_space(owner.id);
     if (!missed.contains(owner.id) && replicate_accepted_head(owner, record, *acceptance, FrameType::speculative, pause))
       ++holders;
-    else if (_context.nodes().directly_reachable(owner.id))
+    else if (!without_space(owner.id) && _context.nodes().directly_reachable(owner.id))
       incomplete = true;
   }
   _head_holders.store(holders, std::memory_order_relaxed);
