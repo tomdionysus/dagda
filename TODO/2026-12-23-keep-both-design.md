@@ -249,9 +249,19 @@ A node alone answers 1 of 3. Red first.
     one commit).
 15. list, list_at, changed and the watch for a host that reads only the value: unchanged.
 
+16. A member that loses its disk in the middle of a split and rejoins with a fresh author
+    chain: its earlier write, held by a peer, is kept and never mistaken for a new one.
+
+## Ruled since draft 1 (the maintainer, 2026-12-23, through the coordinator)
+
+- "Hold 0.9.0 for it": keep-both is part of 0.9.0, which is not tagged until it is in
+  and gated. This session's recommendation (0.9.0 first) was put and not taken.
+- "Refuse, showing both": the blind write is choice A.
+- Draft 2 owes: whether a new register space takes `keep` by default; how each
+  consumer's existing spaces are reformed; the leaf-size measurement.
+
 ## Open, to settle before code
 
-- The blind write: A or B (above). The maintainer's, with A recommended.
 - Whether `reform` may instead be offline (a tool, as restamp is). Draft 1 says online,
   with every member present.
 - The size of a leaf holding conflicted entries against the node store's object bound:
