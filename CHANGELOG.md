@@ -90,6 +90,12 @@ Added:
 
 Fixed:
 
+- **A member that has not opened a head space no longer holds its convergence back.** A node offers each space's head
+  to every active member, and counted one that answered `space_not_open` as one still to be reached. So where members
+  open different spaces, the holders' demand stood for ever: the run was retried without end, released objects were
+  never marked for the collector, and repair went on with an old inventory. Such a member is now no holder of the
+  space, is not sent its history, and is offered the head once it opens the space. One that refuses for another
+  reason, or does not answer, is retried as before.
 - **A claim's record no longer grows with the space's authors.** Releasing an object's claims copied the head's whole
   clock into its record. Past 682 authors the record did not fit, and since the release was journalled first, the node
   refused to open its store afterwards. A record now names only the origins whose claims were released, and no change is
