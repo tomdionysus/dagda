@@ -508,6 +508,66 @@ TEST(Context, RegistersOpenCommitReadAndConflictOnATwoNodeCluster) {
   EXPECT_FALSE(none.finished);
   EXPECT_FALSE(none.why.empty());
 }
+// Exactly one way a mutation settled, and the flags agree with it (the coordinator, for Louhi,
+// 2026-12-23): a host tells "refused, nothing written" from "may yet land" by `settled` alone.
+void expect_settled(const MutationEvidence& got, MutationSettled want, const std::string& where) {
+  EXPECT_EQ(got.settled, want) << where << ": " << got.why;
+  EXPECT_EQ(got.finished, got.settled == MutationSettled::finished) << where;
+  EXPECT_EQ(got.short_of_majority, got.settled == MutationSettled::short_of_majority) << where;
+  EXPECT_EQ(got.stopped, got.settled == MutationSettled::stopped) << where;
+  if (got.settled == MutationSettled::refused) {
+    EXPECT_FALSE(got.outcome) << where << ": a refusal wrote nothing";
+  }
+}
+
+// Each of the three ways to commit, Heads' mutate and mutate_delta and Registers' commit, says how
+// it settled: finished, refused, or, its deadline answering first, may yet land.
+TEST(Context, EveryCommitSaysHowItSettled) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto deadline = std::chrono::milliseconds(10000);
+  const auto bytes = [](std::string_view text) { return store::Bytes(text.begin(), text.end()); };
+  const auto opened = a.api().registers().open("test/settled", Context::Registers::defaults(), deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  ASSERT_TRUE(b.api().registers().open("test/settled", Context::Registers::defaults(), deadline).opened);
+  const auto space = opened.space;
+
+  expect_settled(a.api().registers().commit(space, {heads::RegisterOp::put("k", bytes("v"))}, deadline).mutation, MutationSettled::finished, "a commit");
+  expect_settled(a.api().registers().commit(space, {heads::RegisterOp::put("k", bytes("w"), {}, {}, heads::RegisterExpect::absent())}, deadline).mutation,
+                 MutationSettled::refused, "a conditional write refused");
+  heads::SpaceId unknown{};
+  unknown.bytes.fill(0x55);
+  expect_settled(a.api().registers().commit(unknown, {heads::RegisterOp::put("k", bytes("v"))}, deadline).mutation, MutationSettled::refused,
+                 "a register space never opened");
+  const heads::MutationFactory never = [](const heads::State&) -> std::unique_ptr<heads::Mutation> { return nullptr; };
+  expect_settled(a.api().heads().mutate(unknown, never, deadline), MutationSettled::refused, "mutate, no such space");
+  expect_settled(a.api().heads().mutate_delta(unknown, never, deadline), MutationSettled::refused, "mutate_delta, no such space");
+
+  // The spaces' thread held, each is answered by its deadline: the mutation may yet run.
+  std::promise<void> release;
+  auto released = release.get_future().share();
+  std::promise<void> holding;
+  ASSERT_TRUE(a.dagda_node().spaces()->submit([released, &holding] {
+    holding.set_value();
+    released.wait();
+  }));
+  holding.get_future().wait();
+  const auto quick = std::chrono::milliseconds(50);
+  auto committed = std::async(std::launch::async, [&] { return a.api().registers().commit(space, {heads::RegisterOp::put("k", bytes("x"))}, quick); });
+  auto mutated = std::async(std::launch::async, [&] { return a.api().heads().mutate(space, never, quick); });
+  auto delta = std::async(std::launch::async, [&] { return a.api().heads().mutate_delta(space, never, quick); });
+  const auto by_deadline = [](auto& future) { return future.wait_for(std::chrono::seconds(30)) == std::future_status::ready; };
+  const bool all = by_deadline(committed) && by_deadline(mutated) && by_deadline(delta);
+  release.set_value();
+  ASSERT_TRUE(all) << "a deadline did not answer while the spaces' thread was held";
+  expect_settled(committed.get().mutation, MutationSettled::may_land, "Registers' commit past its deadline");
+  expect_settled(mutated.get(), MutationSettled::may_land, "mutate past its deadline");
+  expect_settled(delta.get(), MutationSettled::may_land, "mutate_delta past its deadline");
+}
+
 // The blocking forms wait for the asynchronous one's answer by the node's time, as its deadline is
 // (the clock audit, 2026-12-13): with the spaces' thread busy and a stepped clock standing still,
 // a blocking read with a short deadline is not given up when the real clock passes it and the

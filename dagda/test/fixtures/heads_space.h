@@ -352,7 +352,8 @@ struct SpaceBed {
     services.space = neutral_space();
     services.membership_stamp = membership;
     services.accepted = accepted;
-    services.converge = converge;
+    // The read's time point is the exchange's business; these tests script what it found.
+    if (converge) services.converge = [read = converge](dannan::contract::TimePoint) -> heads::ConvergedRecord { return read(); };
     services.remote = remote;
     auto named = spec;
     named.codec = bed.codec;

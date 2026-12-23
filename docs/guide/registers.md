@@ -283,6 +283,32 @@ in any space: read the key before writing again.
 
 This is not a lock or a vote. Two nodes can still both write the same key, and a condition is still checked against this node's view alone.
 
+### How a commit settled
+
+Since 0.9.0 every commit's evidence says how it settled in one field, `mutation.settled`, the same
+for `Registers::commit`, `Heads::mutate` and `Heads::mutate_delta`. Read it rather than the flags,
+which agree with it:
+
+| `settled` | What happened | What to do |
+|---|---|---|
+| `finished` | The commit stands here (and on a majority, when the space asks for one), or a commit already there covers it. | Nothing. |
+| `short_of_majority` | It stands here; too few peers were seen to take it. `outcome`, `written`, `held` and `needed` say what and how many. | Write again to confirm it, expecting the version in `written`. |
+| `refused` | Nothing was written: a condition failed (`conflict`), the space or the register space is not open here, the node is stopping or runs with heads off, or the read the commit would stand on was cut short. `why` says which. | Act on `why`; writing again is safe. |
+| `stopped` | A long walk inside it was told to stop. | Try again once the node is running. |
+| `may_land` | The deadline passed with it still running, or it failed after this node took it. | Read the key before writing again. |
+
+`may_land` is the default, so a case nobody foresaw reads as the safe one.
+
+The first commit into a space a node holds only at genesis reads its peers first, and may found the
+space. That read is bounded by the commit's deadline, less a tenth of it (500 ms at most) kept back
+for the answer. When a founding's survey of the peers is cut short by it, nothing is founded and the
+commit is refused with `why` starting "not founded: the survey was cut short by the read's time
+point: ", then each peer that had not answered; give a first commit
+a deadline of more than the founding survey (`founding_survey_call`, 2500 ms by default) and the
+reserve, or write again. The founding commit is stored on this node and on the peers that answered
+the survey; a peer silent to it is not waited for a second time: every founder builds the same
+founding commit, so two sides of a split that each found a space converge when they meet.
+
 ### How soon the nodes converge
 
 A commit offered as it is made reaches the peers that answer then. A peer that missed it, one

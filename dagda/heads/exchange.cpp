@@ -1411,14 +1411,21 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   formed.previous = base.hash;
   formed.payload = _space->codec()->encode_full(state);
   formed.hash = record_hash(formed.generation, formed.previous, formed.payload);
-  (void)publish_commit(active, formed, {}, FrameType::control);
+  // Stored here and on the peers that answered this survey, none of which holds the space; a peer
+  // silent to it is not waited for again: every founder builds this one commit (R3), and that peer
+  // meets it in the adverts and the history of the commit made on it.
+  auto answered = active;
+  std::erase_if(answered, [&](const Peer& peer) { return missed.contains(peer.id) && peer.id != self(); });
+  (void)publish_commit(answered, formed, {}, FrameType::control);
   _logger.info("metadata replica set formed active=" + std::to_string(active.size()));
   return _space->cache_record(formed, std::move(state));
 }
 
-ConvergedRecord Exchange::read_base() {
+ConvergedRecord Exchange::read_base(dannan::contract::TimePoint by) {
   const auto now = _time.now();
-  ReadBound read{now + _options.survey_call, {}, now};
+  auto until = now + _options.survey_call;
+  if (by != dannan::contract::TimePoint{} && by < until) until = by;
+  ReadBound read{until, {}, now};
   auto record = _space->replica().committed().generation <= 1 ? discover_or_form({}, nullptr, &read)
                                                               : read_group(_context.nodes().active(), FrameType::control, {}, nullptr, &read);
   return {std::move(record), read.why()};

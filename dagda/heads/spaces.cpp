@@ -246,7 +246,7 @@ Space& Spaces::open(SpaceSpec spec) {
                                                                 spec.write_copies_advert, barrier, _services.wall, _services.garbage_grace, _services.time,
                                                                 _services.metadata_event, _services.wake, &_guard, catch_up});
   auto* exchanging = exchange.get();
-  services.converge = [exchanging] { return exchanging->read_base(); };
+  services.converge = [exchanging](dannan::contract::TimePoint by) { return exchanging->read_base(by); };
   services.accepted = [exchanging](const Acceptance& acceptance, bool heads_changed, const Record& committed) {
     exchanging->accepted(acceptance, heads_changed, committed);
   };

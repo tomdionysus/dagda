@@ -291,8 +291,10 @@ class DAGDA_EXPORT Exchange {
   /// lesser; none starts once it has passed, and no merge is started then. What the read left by
   /// it is named in the answer's short_why, and the head is the best it had, this node's own at
   /// least. So one read holds the spaces worker survey_call at most, plus the commits it makes
-  /// (a founding, a merge started in time), each bounded as a commit.
-  ConvergedRecord read_base();
+  /// (a founding, a merge started in time), each bounded as a commit. `by`, when sooner and not the
+  /// epoch, ends the read there instead (a commit's deadline): a founding survey it cuts short
+  /// founds nothing, and the read throws HeadsNotReady saying so.
+  ConvergedRecord read_base(dannan::contract::TimePoint by = {});
   /// read_base(), and how many of the nodes a majority is of (majority_nodes()) its head covers: a node counts when it
   /// answered the read's survey with its heads and each is in the head's history, never by the
   /// clocks alone. One that did not answer, has not opened this space, or holds a head that could

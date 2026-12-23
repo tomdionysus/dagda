@@ -165,10 +165,23 @@ struct DAGDA_EXPORT HeadReadEvidence {
   std::string why;                       ///< Why it could not, or that the deadline passed.
 };
 
+/// How a mutation settled, for a host deciding what to do next without reading MutationEvidence::why.
+/// Exactly one holds for every evidence returned.
+enum class MutationSettled : uint8_t {
+  /// It may yet land: the deadline answered first, or it failed after this node took it. Read, or
+  /// let the caller's identity tell, before writing again. The default, so evidence no path set
+  /// reads this way and never as refused.
+  may_land,
+  finished,           ///< It ran to its end before the deadline: `outcome` says what it did.
+  short_of_majority,  ///< It stands on this node, and no majority was seen to hold it: see `short_of_majority`.
+  refused,            ///< Nothing was written, by this call or an earlier attempt of it: `why` says what refused it.
+  stopped,            ///< A long walk was told to stop (contract::MaintenanceStopping); read before writing again.
+};
+
 /// What a mutation came to. `finished`: it ran to its end before the deadline, and
 /// `outcome` says what it did. Otherwise `why` says what refused it or that the deadline
 /// passed, in which case it may yet land, and the caller's identity will tell;
-/// `stopped` that a long walk was told to stop.
+/// `stopped` that a long walk was told to stop. `settled` says which, as one value.
 ///
 /// In a space whose commits need a majority (heads::SpaceSpec::majority,
 /// heads::RegisterOptions::majority), a commit fewer nodes took by then is unfinished with
@@ -176,13 +189,14 @@ struct DAGDA_EXPORT HeadReadEvidence {
 /// peers and may reach them all the same, but may not yet outlive this node. The next commit
 /// here that a majority holds confirms it too.
 struct DAGDA_EXPORT MutationEvidence {
-  bool finished = false;                        ///< The mutation ran to its end before the deadline.
-  bool stopped = false;                         ///< A long walk was told to stop (contract::MaintenanceStopping).
-  std::optional<heads::CommitOutcome> outcome;  ///< What it did, when finished or short of its majority.
-  std::string why;                              ///< What refused it, or that the deadline passed.
-  bool short_of_majority = false;               ///< It stands on this node, and no majority was seen to hold it.
-  size_t held = 0;                              ///< With `short_of_majority`, the nodes that held it, this one included.
-  size_t needed = 0;                            ///< With `short_of_majority`, the nodes a majority needed.
+  MutationSettled settled = MutationSettled::may_land;  ///< How it settled; agrees with the flags below.
+  bool finished = false;                                ///< The mutation ran to its end before the deadline.
+  bool stopped = false;                                 ///< A long walk was told to stop (contract::MaintenanceStopping).
+  std::optional<heads::CommitOutcome> outcome;          ///< What it did, when finished or short of its majority.
+  std::string why;                                      ///< What refused it, or that the deadline passed.
+  bool short_of_majority = false;                       ///< It stands on this node, and no majority was seen to hold it.
+  size_t held = 0;                                      ///< With `short_of_majority`, the nodes that held it, this one included.
+  size_t needed = 0;                                    ///< With `short_of_majority`, the nodes a majority needed.
 };
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and

@@ -211,16 +211,16 @@ ConvergedRecord Space::read_record() {
   }
 }
 
-ConvergedRecord Space::read_base() {
-  if (_services.converge) return _services.converge();
+ConvergedRecord Space::read_base(dannan::contract::TimePoint by) {
+  if (_services.converge) return _services.converge(by);
   auto heads = usable_heads();
   if (heads.empty()) throw HeadsNotReady("no head here yet, and this node has no exchange to find one");
   return {heads.size() == 1 ? std::move(heads.front()) : own_head(heads), {}};
 }
 
 // R6: a read may commit a policy and clear recovery; one cut short does neither.
-ConvergedRecord Space::read_uncached() {
-  auto read = read_base();
+ConvergedRecord Space::read_uncached(dannan::contract::TimePoint by) {
+  auto read = read_base(by);
   if (!read.short_why.empty()) {
     noted_short(read.short_why);
     return read;
@@ -408,27 +408,29 @@ std::optional<SpaceView> Space::cached_view() const {
 // ---- The commit -------------------------------------------------------------
 
 CommitOutcome Space::mutate_delta(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause) {
-  return confirmed(commit_path(mutation, retries, identity, pause, true));
+  return confirmed(commit_path(mutation, retries, identity, pause, true, {}));
 }
 
+// The work's deadline bounds the read a first commit stands on (a founding's survey among it).
 CommitOutcome Space::mutate_delta(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries,
                                   std::optional<ExternalIdentity> identity, const TreePause& pause) {
   enter(work, mutate_waits, "heads::Space::mutate_delta");
-  return confirmed(commit_path(mutation, retries, identity, pause, true));
+  return confirmed(commit_path(mutation, retries, identity, pause, true, work.deadline()));
 }
 
 CommitOutcome Space::mutate(const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity, const TreePause& pause) {
-  return confirmed(commit_path(mutation, retries, identity, pause, false));
+  return confirmed(commit_path(mutation, retries, identity, pause, false, {}));
 }
 
 CommitOutcome Space::mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries, std::optional<ExternalIdentity> identity,
                             const TreePause& pause) {
   enter(work, mutate_waits, "heads::Space::mutate");
-  return confirmed(commit_path(mutation, retries, identity, pause, false));
+  return confirmed(commit_path(mutation, retries, identity, pause, false, work.deadline()));
 }
 
 // SpaceSpec::majority: the commit is acknowledged only once a majority hold it. Outside the
-// mutation lock, so the offers to the peers hold no commit up.
+// mutation lock, so the offers to the peers hold no commit up. The commit stands here by now, so
+// anything but a shortfall or a stop is CommitMayLand.
 CommitOutcome Space::confirmed(CommitOutcome outcome) {
   if (!_spec.majority || _spec.policy.is_node_local()) return outcome;
   try {
@@ -436,6 +438,10 @@ CommitOutcome Space::confirmed(CommitOutcome outcome) {
   } catch (CommitNotReplicated& error) {
     error._outcome = std::move(outcome);
     throw;
+  } catch (const contract::MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception& error) {
+    throw CommitMayLand(std::string("the commit stands here, and its majority could not be asked: ") + error.what());
   }
   return outcome;
 }
@@ -453,8 +459,25 @@ size_t Space::confirm_majority(const Record& record) {
 
 size_t Space::confirm_majority() { return confirm_majority(replica().committed()); }
 
+// Refused or may land, told apart: once an attempt has gone to the replica it may stand there,
+// whatever ended the commit after it.
 CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
-                                 bool supplied) {
+                                 bool supplied, dannan::contract::TimePoint by) {
+  bool reached = false;
+  try {
+    return commit_attempts(make, retries, identity, pause, supplied, by, reached);
+  } catch (const CommitNotReplicated&) {
+    throw;
+  } catch (const MaintenanceStopping&) {
+    throw;
+  } catch (const std::exception& error) {
+    if (!reached) throw;
+    throw CommitMayLand(std::string("the commit may stand here: ") + error.what());
+  }
+}
+
+CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
+                                     bool supplied, dannan::contract::TimePoint by, bool& reached) {
   Lock lock(_mutation_mutex);
   // This mutation's dot, kept across retries so an attempt that was accepted after
   // all is recognised rather than made twice.
@@ -469,7 +492,7 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
     auto local_heads = usable_heads();
     const bool recovering = _replica->recovery_required();
     if (recovering || local_heads.empty() || (local_heads.size() == 1 && local_heads.front().generation <= 1)) {
-      auto read = read_uncached();
+      auto read = read_uncached(by);
       // No write stands on a read cut short (the ruling of 2026-12-13): the caller is told why.
       if (!read.short_why.empty()) throw HeadsNotReady("not written: the read of the peers' heads it would stand on was cut short: " + read.short_why);
       current = std::move(read.record);
@@ -561,8 +584,14 @@ CommitOutcome Space::commit_path(const MutationFactory& make, size_t retries, co
     try {
       CommitOutcome out;
       const auto publish_started = _time->now();
+      // From here this attempt may stand, unless the replica turns it away untaken.
+      const bool reached_before = reached;
+      reached = true;
       // Once one of this number's proposals stands, a head that covers the number may be that one's.
-      if (!accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands)) continue;
+      if (!accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands)) {
+        reached = reached_before || stands.has_value();
+        continue;
+      }
       _replica->note_author_accepted(*dot);
       const auto publish_ms = ms_since(*_time, publish_started);
       _mutations.fetch_add(1, std::memory_order_relaxed);
