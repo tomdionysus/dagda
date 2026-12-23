@@ -515,7 +515,9 @@ void expect_settled(const MutationEvidence& got, MutationSettled want, const std
   EXPECT_EQ(got.finished, got.settled == MutationSettled::finished) << where;
   EXPECT_EQ(got.short_of_majority, got.settled == MutationSettled::short_of_majority) << where;
   EXPECT_EQ(got.stopped, got.settled == MutationSettled::stopped) << where;
-  if (got.settled == MutationSettled::refused) EXPECT_FALSE(got.outcome) << where << ": a refusal wrote nothing";
+  if (got.settled == MutationSettled::refused) {
+    EXPECT_FALSE(got.outcome) << where << ": a refusal wrote nothing";
+  }
 }
 
 // Each of the three ways to commit, Heads' mutate and mutate_delta and Registers' commit, says how
