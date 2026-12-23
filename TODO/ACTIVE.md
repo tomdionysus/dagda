@@ -1,6 +1,6 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-22 (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-23 (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
@@ -10,14 +10,11 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 Next, in order:
 1. **develop is at cbe0fbf78** (2026-12-23), CI run 51428665413 green (all seven jobs); the coordinator, Lir and Louhi told. Louhi maps all five MutationSettled values at its 0.9.0 repin.
-2. **In progress: the advert-cap mend** (0.9.0), `feature/advert-cap` off develop in build/wt-first, nothing written yet. Design:
-   - ExchangeStatus gains `adverts_refused` (refused advertise attempts), `advert_refused_why` (the last reason) and `advert_warnings` (warn lines written). They show as the per-space figures `dagda.heads.<space>.*`, with a node count `dagda.heads.spaces_advert_refused`.
-   - One helper in exchange.cpp serves both drop sites, the write copies at attach (:184-189) and the generation (:1569-1576). It counts, keeps the why, and warns at most once per `ExchangeOptions::advert_warn_interval` (60 s) on `_time`.
-   - SpaceOpened gains `adverts_refused` and `adverts_why`, set in both opens (context.cpp ~600, ~827) from `spaces()->exchange(id)->status()`.
-   - The red test is the sim case `SimStore.ASpaceOpenedPastTheAdvertCapSaysSoAndWarnsAtMostOnceAMinute`. It lowers `config.roster_limits.records.max_adverts` with `nodes.configure`, opens spaces on node 0 until `context().nodes().self().adverts.size()` reaches the cap, then opens one more. It expects that space open, flagged, and committing three times, with one warning, a second after 61 s of the world, and a growing count. heads_exchange_test's figure list (:1680) gets the three new figures.
-   - registers.md states the limit (two adverts a space, a cap of 64, so about 29 spaces with the store's own).
-3. **The 0.9.0 matrix and cut**, once, on fresh yeses from the maintainer and the coordinator. No tag, bump or announcement before that.
-4. After 0.9.0, all waiting:
+2. **In progress: the advert-cap mend** (0.9.0), `feature/advert-cap` off develop in build/wt-first: the red test 610913a00, the mend 68b1c10c2, neither pushed, **neither built yet**. Trees are staged on mars as `/root/dagda-w015/trees/advred` and `trees/adv`. Next: claim cores, see `SimStore.ASpaceOpenedPastTheAdvertCapSaysSoAndWarnsAtMostOnceAMinute` and the heads_exchange status-figures case red on `advred` and green on `adv`, the whole suite once on `adv`, squash onto develop, push both remotes, one CI wait, counts to the coordinator.
+   - What it does: `Exchange::advert_refused` (exchange.cpp) serves both drop sites, counts, keeps the why and warns at most once per `ExchangeOptions::advert_warn_interval` (60 s) on the injected clock. ExchangeStatus gains `adverts_refused`, `advert_refused_why`, `advert_warnings` (published per space, with `dagda.heads.spaces_advert_refused`). SpaceOpened gains `adverts_refused` and `adverts_why`, set in both opens by `note_adverts` (context.cpp). registers.md ("How many spaces a node can open") and the changelog state the limit.
+3. **The large-object design** (0.10.0), before stage 2's code: inputs complete in `2026-12-23-large-objects.md` except Mimir's shape for collections past 1 MiB (tell Mimir when the design begins) and its Valkey figures. To the maintainer through the coordinator before any code.
+4. **The 0.9.0 matrix and cut**, once, on fresh yeses from the maintainer and the coordinator. No tag, bump or announcement before that.
+5. After 0.9.0, all waiting:
    - **The owed-lanes mend** (`feature/owed-lanes`, build/wt-lanes, 0d4cd79cd, not pushed; red cases `OwedPastASilentPeer.*`, `OwedPastASilentCheck.*`, 4/4 red). Serial sites in dagda/store/distributed_store.cpp: `settle_owed` :2246-2287, `owed_loop` :2289-2316, `settle_control_owed` :2328. The mend: a lane per peer, all at once, each call with its own deadline. Silence sends nothing and ends that peer's lane for the pass. A debt is settled only from every lane's answer. A shared bound on the bodies held.
    - The claim walk.
    - P0 stage 2 (0.10.0), with Hearth's reader port needs in its red tests (below).
@@ -34,7 +31,7 @@ Next, in order:
 
 **Advert cap finding (the coordinator, 2026-12-23), for 0.9.0 after the first-commit bound and ci-tidy:** each exchanged space uses two Dannan adverts on its node (generation and write-copies, heads/exchange.cpp:180-182); the store and wrap about four; Dannan caps a node at 64, so about 29 spaces. The generation drop logs at debug on every advertise (exchange.cpp:1507-1514). Ilmarinen: 16 shards plus its directory by default (17), up to 1024 at init; others 1 to 5 each; hosts sharing one node add up. Mend: red sim test first (open spaces past the cap, commit, expect the drop counted); then warn, at most once per space per interval on the injected clock; a count and last reason in heads Status (write-copies drop too); registers.md states the limit. **Accepted by the coordinator for 0.9.0, with the answer at open:** SpaceOpened carries the refusal as an additive flag with its why; if that proves more than small, say so and it moves to 0.10.0 with (c). (c), the advert aggregate, now has a real dependant (Ilmarinen, up to 1024 shards); the coordinator takes its placement to the maintainer.
 
-**Large objects are in 0.10.0 (the maintainer, 2026-12-23: "In Dagda 0.10.0").** The design comes after the advert-cap mend and before stage 2's code, and goes to the maintainer through the coordinator before any code. Inputs, Mimir's needs in full, and the open points: `2026-12-23-large-objects.md`. Aonbharr was asked for its current needs; no answer yet. The older lines below that place the lifecycle after 0.10.0 are superseded.
+**Large objects are in 0.10.0 (the maintainer, 2026-12-23: "In Dagda 0.10.0").** The design comes after the advert-cap mend and before stage 2's code, and goes to the maintainer through the coordinator before any code. Inputs, Mimir's needs in full, and the open points: `2026-12-23-large-objects.md`. Aonbharr and Mimir have both sent their needs (2026-12-23); Aonbharr has a multipart upload, a decision for the maintainer in the design. The older lines below that place the lifecycle after 0.10.0 are superseded.
 
 **Hearth (2026-12-23, via the coordinator):** Tom ruled Hearth builds its own graph database on Dannan and Dagda, so the scale gaps (placement, group commit, aggregate, reverse list) are not its asks; (c) the advert aggregate has Ilmarinen as a dependant, placement with the maintainer through the coordinator. For **stage 2's reader port red tests (0.10.0)**: (a) a paged answer with cursor and budget; (b) answered at a root the host names, held for the whole answer; (c) "not answerable now, ask again" within the deadline frees nothing; silence or refusal never counts as names none. Until 0.10.0 Hearth deletes its own dead segments (Objects::remove). **Queued after 0.9.0, low priority:** bench replicated object writes at 256 KiB, 1 MiB and an extent, deferred and not, on a Pi, for Hearth's limits table.
 
@@ -866,6 +863,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **Large objects ship in 0.10.0 (the maintainer, 2026-12-23, through the coordinator: "In Dagda 0.10.0").** Mimir 0.3.0 takes large values on it, with Mimir's inline limit about 1 MiB. One design for Mimir, Aonbharr's G1 and G2 and Ilmarinen's requirements, written after the advert-cap mend and before stage 2's code, and seen by the maintainer before any code. Reason: Mimir 0.3.0 cannot hold values past a round's size without it. My recommendation to keep it out of 0.10.0 was turned down.
+- **The advert cap is answered at the open, in 0.9.0 (the coordinator, 2026-12-23).** SpaceOpened carries the refusal as an additive flag and why; the aggregate advert, (c), is placed by the maintainer. Reason: a host must learn it at the call, not from a log.
+- **Dannan and Dagda have build priority (the maintainer, 2026-12-23).** The scheduler serves Dannan, then Dagda.
 
 - **2026-12-23: third-party dependencies to their latest, low priority** (the maintainer: "update common packages and dependencies to their latest versions. There are a lot of exploits in the wild right now"; scope set by the coordinator): own-stack pins excluded, no tag without a fresh yes, a reachable fixed CVE in something deployed goes to the coordinator at once.
 - **2026-12-23: MutationEvidence gets a `settled` enum defaulting to may_land** (the coordinator, for Louhi): safe by default; rides the first-commit bound in 0.9.0.
