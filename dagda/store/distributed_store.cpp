@@ -881,6 +881,21 @@ DistributedStore::~DistributedStore() {
 
 std::vector<NodeRecord> DistributedStore::hosting(const std::vector<NodeRecord>& nodes) const { return dannan::placement::with_advert(nodes, extents_advert); }
 
+void DistributedStore::drop_retired(dannan::RosterSnapshot& roster) const {
+  // Nobody away, as nearly always: nobody to drop.
+  if (roster.all.size() == roster.active.size()) return;
+  const auto members = _context.nodes().members();
+  std::erase_if(roster.all, [&](const NodeRecord& node) {
+    return !members.contains(node.id) && std::none_of(roster.active.begin(), roster.active.end(), [&](const NodeRecord& live) { return live.id == node.id; });
+  });
+}
+
+std::vector<NodeRecord> DistributedStore::cluster() const {
+  auto roster = _context.nodes().snapshot();
+  drop_retired(roster);
+  return std::move(roster.all);
+}
+
 std::vector<NodeRecord> DistributedStore::ranked(const ObjectId& id) const {
   // The one choke point for DATA placement: owners, fallbacks, claims and
   // prompt replication all use it, so only nodes that host extents are ever
@@ -892,6 +907,7 @@ DistributedStore::WritePlacement DistributedStore::write_placement(const ObjectI
   // One snapshot, narrowed in place: a write ranked twice from two roster reads
   // copied every record four times over (the side-by-side harness, 2026-11-15).
   auto roster = _context.nodes().snapshot();
+  drop_retired(roster);
   const auto not_hosting = [](const NodeRecord& node) { return !node.adverts.contains(extents_advert); };
   std::erase_if(roster.all, not_hosting);
   std::erase_if(roster.active, not_hosting);
@@ -939,8 +955,10 @@ DistributedStore::LogicalCapacity DistributedStore::logical_capacity() const {
   return {total, std::min(used, total)};
 }
 
-std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id) const {
-  auto set = dannan::placement::by_capacity(id.bytes, hosting(_context.nodes().roster()), _options.replication, data_scheme());
+std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id) const { return replication_set(id, cluster()); }
+
+std::vector<NodeRecord> DistributedStore::replication_set(const ObjectId& id, const std::vector<NodeRecord>& nodes) const {
+  auto set = dannan::placement::by_capacity(id.bytes, hosting(nodes), _options.replication, data_scheme());
   if (set.size() > _options.replication) set.resize(_options.replication);
   return set;
 }
@@ -1455,6 +1473,9 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
   if (success > 0 && success < target) queue_prompt_replication(id);
   // Recorded before the write answers, so a debt outlives this node's restart; the drain
   // pays it as the members come back (owed_loop).
+  // A set short of the copies kept, while a member is forgotten or still opening its store, may be
+  // short for want of it.
+  if (!owes && success > 0 && set.size() < _options.replication) owes = !unheard_members(cluster()).empty();
   if (owes && success > 0) note_owed(id);
   // Macha's slow-write line (distributed_store.cpp:279-289 at 98b816d): a write of
   // half a second or more says where its time went.
@@ -2205,22 +2226,32 @@ void DistributedStore::wake_owed() {
 
 size_t DistributedStore::owed_count() const { return _owed ? _owed->size() : 0; }
 
-std::set<NodeId> DistributedStore::unheard_members() const {
+std::set<NodeId> DistributedStore::everyone() const {
+  // The nodes known first, so a member forgotten between the two readings is in one of them.
+  std::set<NodeId> out{_self};
+  for (const auto& node : cluster()) out.insert(node.id);
+  out.merge(_context.nodes().members());
+  return out;
+}
+
+std::set<NodeId> DistributedStore::unheard_members(const std::vector<NodeRecord>& known) const {
   auto unheard = _context.nodes().members();
   unheard.erase(_self);
-  for (const auto& departed : _context.nodes().partition().departed) unheard.erase(departed);
-  for (const auto& node : _context.nodes().roster()) unheard.erase(node.id);
+  // One that will hold DATA and has not opened its store is in no set yet: still to be heard from.
+  for (const auto& node : known)
+    if (!node.adverts.contains(hosting_advert) || node.adverts.contains(extents_advert)) unheard.erase(node.id);
   return unheard;
 }
 
 bool DistributedStore::settle_owed(const ObjectId& id) {
-  // Read before the set, so a member heard of in between is still counted as unheard.
-  const bool all_heard = unheard_members().empty();
+  // One reading for both, so a member forgotten meanwhile is in the set or unheard, never neither.
+  const auto known = cluster();
+  const bool all_heard = unheard_members(known).empty();
   std::set<NodeId> present;
   for (const auto& node : _context.nodes().active()) present.insert(node.id);
   ObjectData data;
   bool looked = false;
-  const auto set = replication_set(id);
+  const auto set = replication_set(id, known);
   bool settled = all_heard || set.size() >= _options.replication;
   for (const auto& member : set) {
     if (_stopping.load(std::memory_order_acquire)) return false;
@@ -2305,14 +2336,11 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
       _logger.debug("owed copies CONTROL id=" + to_string(debt.id) + " error=" + error.what());
     }
   };
-  // Read before the roster, so a member heard of in between is counted twice, never missed.
-  const auto unheard = unheard_members().size();
-  const auto roster = _context.nodes().roster();
+  const auto all = everyone();
   const auto active = _context.nodes().active();
   std::set<NodeId> present;
   for (const auto& node : active) present.insert(node.id);
-  const bool all_present =
-      !unheard && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) { return node.id == _self || present.contains(node.id); });
+  const bool all_present = std::all_of(all.begin(), all.end(), [&](const NodeId& node) { return node == _self || present.contains(node); });
 
   std::set<ObjectId> lost;
   std::vector<ledger::ControlDebt> offers;
@@ -2336,7 +2364,7 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
     return ids;
   };
 
-  // The offers: paid once every node known holds them, and no member is unheard of.
+  // The offers: paid once everyone holds them.
   if (!offers.empty()) {
     const auto ids = ids_of(offers);
     bool settled = all_present;
@@ -2372,7 +2400,7 @@ void DistributedStore::settle_control_owed(const std::stop_token& stop) {
       continue;
     }
     const auto ids = ids_of(group);
-    const size_t target = sought == ledger::ControlDebt::every_node ? roster.size() + unheard : std::min<size_t>(sought, roster.size() + unheard);
+    const size_t target = sought == ledger::ControlDebt::every_node ? all.size() : std::min<size_t>(sought, all.size());
     size_t retained = 0;
     for (const auto& candidate : ordered) {
       if (stopping()) return;
@@ -2409,9 +2437,9 @@ void DistributedStore::recover_lost_control(const std::set<ObjectId>& lost, cons
         continue;
       }
       // Read after the answers, so a node learned of meanwhile counts as one that has not said.
-      const auto roster = _context.nodes().roster();
-      const bool gone = !local.lacking.empty() && unheard_members().empty() && std::all_of(roster.begin(), roster.end(), [&](const NodeRecord& node) {
-        return node.id == _self || std::binary_search(local.lacking.begin(), local.lacking.end(), node.id);
+      const auto all = everyone();
+      const bool gone = !local.lacking.empty() && std::all_of(all.begin(), all.end(), [&](const NodeId& node) {
+        return node == _self || std::binary_search(local.lacking.begin(), local.lacking.end(), node);
       });
       if (gone) (void)_owed->forget_control({id}, [this](const ObjectId& owed) { return !_control.has(owed); });
     } catch (const std::exception& error) {
@@ -2473,8 +2501,8 @@ void DistributedStore::copies(const ObjectId& id, std::chrono::milliseconds dead
 DistributedStore::CopyCount DistributedStore::control_copies(const ObjectId& id, std::chrono::milliseconds deadline) {
   CopyCount out;
   out.id = id;
-  const auto roster = _context.nodes().roster();
-  out.wanted = roster.size();
+  const auto all = everyone();
+  out.wanted = all.size();
   out.owed = _owed && _owed->control_contains(id);
   std::set<NodeId> asked{_self};
   if (_control.has(id)) out.holders.push_back(_self);
@@ -2501,8 +2529,8 @@ DistributedStore::CopyCount DistributedStore::control_copies(const ObjectId& id,
     else if (*holds)
       out.holders.push_back(targets[i]);
   }
-  for (const auto& member : roster)
-    if (!asked.contains(member.id)) out.absent.push_back(member.id);
+  for (const auto& member : all)
+    if (!asked.contains(member)) out.absent.push_back(member);
   std::sort(out.holders.begin(), out.holders.end());
   std::sort(out.unanswered.begin(), out.unanswered.end());
   std::sort(out.absent.begin(), out.absent.end());
@@ -2978,6 +3006,16 @@ std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(con
   return fetch;
 }
 
+bool DistributedStore::whole_cluster() const {
+  if (!_options.founder) return false;
+  // The agreed roster outlives a restart and a peer forgotten for its silence; only a retire
+  // shortens it. The known nodes as well: a join reaches the agreed roster's file a little later.
+  const auto alone = [&](const NodeId& id) { return id == _self; };
+  const auto members = _context.nodes().members();
+  const auto known = _context.nodes().roster();
+  return std::all_of(members.begin(), members.end(), alone) && std::all_of(known.begin(), known.end(), [&](const NodeRecord& node) { return alone(node.id); });
+}
+
 void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
   NodeRecord target;
   ReplicaWorkClass work = ReplicaWorkClass::speculative;
@@ -3010,8 +3048,9 @@ void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
         // Nobody else to ask; one asked may still answer.
         if (!fetch->active.empty()) return;
         conclude = true;
-        // Not found needs every candidate asked and every one saying so.
-        not_found = fetch->asked && fetch->all_absent;
+        // Not found needs every candidate asked and every one saying so, or no other
+        // node to have ever been a member.
+        not_found = fetch->asked ? fetch->all_absent : whole_cluster();
       } else {
         work = fetch->foreground ? ReplicaWorkClass::foreground : ReplicaWorkClass::speculative;
         const auto ordered =
@@ -3653,7 +3692,7 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input,
   const std::function<std::chrono::milliseconds()> remaining = [&] {
     return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
   };
-  const auto roster = _context.nodes().roster();
+  const auto all = everyone();
   std::vector<NodeRecord> peers;
   std::set<NodeId> present;
   for (const auto& node : _context.nodes().active()) {
@@ -3663,8 +3702,8 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input,
     else
       peers.push_back(node);
   }
-  for (const auto& member : roster)
-    if (!present.contains(member.id)) out.absent.push_back(member.id);
+  for (const auto& member : all)
+    if (!present.contains(member)) out.absent.push_back(member);
   std::sort(out.absent.begin(), out.absent.end());
   if (ids.empty()) {
     out.held_by += peers.size();
@@ -3759,9 +3798,9 @@ ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input,
       ++out.held_by;
   }
   std::sort(out.given_up.begin(), out.given_up.end());
-  // Short of every node known (away, cut off, or failing its puts): the rest is owed, and paid
+  // Short of everyone (away, cut off, or failing its puts): the rest is owed, and paid
   // as they return (contract 8).
-  if (out.held_by < roster.size()) {
+  if (out.held_by < all.size()) {
     std::vector<ledger::ControlDebt> debts;
     for (const auto& id : ids) {
       ledger::ControlDebt debt;
@@ -3880,8 +3919,7 @@ ControlClaim DistributedStore::retain_control(const std::vector<ObjectId>& input
   }
   std::sort(out.given_up.begin(), out.given_up.end());
   if (scope != ClaimScope::here) {
-    const auto known = _context.nodes().roster().size();
-    if (retained < std::min(sought, known)) {
+    if (retained < std::min(sought, everyone().size())) {
       out.owed = true;
       dannan::net::Writer encoded;
       message::encode_principal(encoded, writer);
@@ -3923,7 +3961,13 @@ void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectI
         outcome.given_up = std::move(claim.given_up);
       } else {
         auto claim = retain_control(ids, dot, scope, writer, deadline);
-        outcome.held_here = claim.held_here;
+        // The barrier lets a commit pass with every object dropped; a caller is told that
+        // nothing was claimed, and which objects were not.
+        std::vector<ObjectId> asked = ids;
+        std::sort(asked.begin(), asked.end());
+        asked.erase(std::unique(asked.begin(), asked.end()), asked.end());
+        outcome.held_here = claim.held_here && (asked.empty() || claim.not_local.size() < asked.size());
+        outcome.unheld = std::move(claim.not_local);
         outcome.given_up = std::move(claim.given_up);
         outcome.owed = claim.owed;
       }

@@ -179,7 +179,9 @@ Where this differs from "Shape" above, this holds.
 - **A batch never spans segments.** At open the sequences must run on without a gap from the marker's first. A gap above
   every last-synced sequence read anywhere, the note included, is a torn tail: cut there, synced. Any other, or a missing segment, or a
   live value in a frame that is gone, is loss: what can be read is kept (a name whose value is gone is dropped), copied
-  into new segments, and the store is not ready. What is read at open is synced before anything is answered from it. A
+  into new segments, and the store is not ready. What is read at open is synced before anything is answered from it. A sync alone is
+  not enough: after one that failed, Linux may mark the pages clean and keep them, so the frames after the last sequence vouched for are written again first; if that sync fails the store does
+  not open. The directory is synced too, since a process may have died between the marker's rename and its sync. A
   read that fails refuses the open and cuts nothing. No frame opening and the marker not either is the wrong key: refused.
 - **Compaction is oldest first only**, when the files exceed twice the live bytes plus one segment: names, values and
   slot records with anything in the oldest segment are written whole to the newest in steps of about 4 MiB, between

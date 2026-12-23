@@ -279,6 +279,59 @@ TEST(HeadsSurvey, AReadByMajorityDoesNotCountAPeerThatHasNotOpenedTheSpace) {
   EXPECT_FALSE(read.by_majority());
 }
 
+// A member that has not opened the space is no holder of it: nothing is owed to it, so a round that
+// reached every holder is complete, and what waits on converged heads (the tombstone marks, repair's
+// inventory) goes on.
+TEST(HeadsSurvey, AMemberThatHasNotOpenedTheSpaceDoesNotHoldConvergenceBack) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  auto& without = cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_FALSE(without.dagda_node().spaces() && without.dagda_node().spaces()->find(space_of(a))) << "the case's premise";
+
+  const auto turn = exchange_on(a).repair_turn({}, true);
+  EXPECT_TRUE(turn.ran);
+  EXPECT_FALSE(turn.failed) << turn.why;
+  EXPECT_FALSE(turn.dirty) << "demand stands for ever on a node that was never to hold the head";
+}
+
+// A holder that refuses the head for any other reason, or says nothing, still holds the round back.
+TEST(HeadsSurvey, AHolderThatRefusesTheHeadStillHoldsConvergenceBack) {
+  Three three;
+  ASSERT_TRUE(three.start());
+  refuses(three.c, {numbers().put_history_entry, numbers().put_commit, numbers().accept_commit, numbers().has_history_entry});
+  const auto turn = exchange_on(three.a).repair_turn({}, true);
+  EXPECT_TRUE(turn.failed);
+  EXPECT_TRUE(turn.dirty);
+}
+
+// Once that member opens the space it is a holder: demand stands again at the others, and a round is
+// complete with the head on it.
+TEST(HeadsSurvey, AMemberThatOpensTheSpaceLaterIsOfferedItsHead) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto open = [](ClusterNode& node) { return node.api().registers().open("test/later", Context::Registers::defaults(), contract_deadline); };
+  const auto opened = open(a);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  const auto put = a.api().registers().commit(opened.space, {heads::RegisterOp::put("k", store::Bytes{1})}, contract_deadline);
+  ASSERT_TRUE(put.mutation.finished) << put.mutation.why;
+  auto& exchange = *a.dagda_node().spaces()->exchange(opened.space);
+  ASSERT_TRUE(wait_until([&] { return !exchange.repair_turn({}, true).dirty; }, 20s)) << "the round never completed without b";
+
+  ASSERT_TRUE(open(b).opened);
+  // B asks for nothing here: it is a's round that offers it the head.
+  ASSERT_TRUE(wait_until([&] { return exchange.repair_turn({}, true).ran; }, 20s)) << "b opened the space and a never offered it the head";
+  const auto head = [&](ClusterNode& node) { return node.dagda_node().spaces()->find(opened.space)->replica().committed().hash; };
+  EXPECT_TRUE(wait_until([&] { return !exchange.repair_turn({}, true).dirty && head(b) == head(a); }, 20s));
+}
+
 // The far node of three costs a read by majority nothing: with survey_call far past what the contract allows,
 // the read returns while the third node still holds its answer, and nothing is held against that node.
 TEST(HeadsSurvey, AReadByMajorityGoesOnWithoutTheNodeItDoesNotNeed) {

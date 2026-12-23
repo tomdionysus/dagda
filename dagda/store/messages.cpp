@@ -339,7 +339,7 @@ RemoveRequest decode_remove(std::span<const uint8_t> payload) {
   Reader reader(payload);
   RemoveRequest out;
   const auto clocks = reader.u32();
-  if (clocks > max_remove_batch) throw DecodeError("too many observed clock entries");
+  if (clocks > max_remove_clock) throw DecodeError("too many observed clock entries");
   for (uint32_t i = 0; i < clocks; ++i) {
     contract::NodeId node{reader.fixed<16>()};
     const auto sequence = reader.u64();
