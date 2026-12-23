@@ -12,6 +12,7 @@
 #include <boost/asio/post.hpp>
 #include <future>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 #include "dagda/contract/stopping.h"
