@@ -580,6 +580,19 @@ lease::Standing Context::Leases::standing(const std::string& scope, const std::s
 
 // ---- Heads ------------------------------------------------------------------
 
+namespace {
+
+// Whether Dannan refused the opened space an advert here, as its exchange counts them.
+void note_adverts(dagda::Node& node, SpaceOpened& out) {
+  const auto* exchange = node.spaces()->exchange(out.space);
+  if (!exchange) return;
+  const auto status = exchange->status();
+  out.adverts_refused = status.adverts_refused > 0;
+  out.adverts_why = status.advert_refused_why;
+}
+
+}  // namespace
+
 heads::SpaceId Context::Heads::id_of(std::string_view name) const { return heads::space_id(_node.options().domain.id, name); }
 
 void Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Opened done) {
@@ -600,6 +613,7 @@ void Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadl
         auto& space = node->spaces()->open(std::move(*shared_spec));
         out.generation = space.replica().generation();
         out.opened = true;
+        note_adverts(*node, out);
       } catch (const std::exception& error) {
         out.why = error.what();
       }
@@ -827,6 +841,7 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
             auto& space = node->spaces()->open(std::move(*shared_spec));
             out.generation = space.replica().generation();
             out.opened = true;
+            note_adverts(*node, out);
           } catch (const std::exception& error) {
             out.why = error.what();
           }

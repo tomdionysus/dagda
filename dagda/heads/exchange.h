@@ -214,7 +214,7 @@ struct DAGDA_EXPORT RepairTurn {
 /// Thread-safe, except that repair_turn() and turn_due() have one owner at a time, the holder of the
 /// node's convergence lock: its convergence thread, or a pass asked for by hand.
 /// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
-/// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
+/// _owed_mutex, _stalled_mutex, _unacceptable_mutex or _advert_mutex, each a leaf. No lock here is held
 /// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
 /// a publish, as Macha's does (the plan's D6), and the reconciliation's, across a merge's.
 class DAGDA_EXPORT Exchange {
@@ -624,6 +624,14 @@ class DAGDA_EXPORT Exchange {
   std::atomic_bool _status_write_available{false};
   std::atomic_uint64_t _head_holders{0};
   std::atomic_uint64_t _head_present{0};
+
+  // The adverts Dannan refused this space, and the warning's pace. A leaf; nothing runs under it.
+  void advert_refused(std::string_view which, std::string_view why) DANNAN_EXCLUDES(_advert_mutex);
+  std::atomic_uint64_t _adverts_refused{0};
+  std::atomic_uint64_t _advert_warnings{0};
+  mutable dannan::contract::Mutex _advert_mutex;
+  std::string _advert_refused_why DANNAN_GUARDED_BY(_advert_mutex);
+  std::optional<dannan::contract::TimePoint> _advert_warned DANNAN_GUARDED_BY(_advert_mutex);
 
   // The turn's: repair_turn() alone reads and writes these.
   ConvergenceDemand _demand;
