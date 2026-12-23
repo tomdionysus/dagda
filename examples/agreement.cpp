@@ -58,7 +58,8 @@ class Process {
   Process(const std::filesystem::path& directory, uint8_t epoch, bool fresh)
       : _agreement(
             _io.get_executor(), _self, id_of(epoch), agree::Agreement::Table{agree::default_slots, agree::ReplicaSet::of({_self}, 0)},
-            [](const NodeId&, dannan::net::MessageType, dannan::net::Bytes, std::chrono::milliseconds, auto done) { done(std::nullopt, "no other node"); },
+            [](const NodeId&, dannan::net::MessageType, dannan::net::Bytes, std::chrono::milliseconds, std::chrono::milliseconds, dannan::net::Progress,
+               auto done) { done(std::nullopt, "no other node"); },
             [](const NodeId&, const std::string&) { return true; }, &_steady) {
     DurableStoreOptions options;
     options.fresh = fresh;
