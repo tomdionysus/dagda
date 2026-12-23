@@ -465,4 +465,4 @@ in place of an inventory, and the unclaimed rule asks it too. No reader, or no a
 why. Rejected: parsing references from agreement values (a format in Dannan's opaque values), a global
 reachability provider (a view of the domain), mirroring into register spaces (writes twice). Rides stage 2
 (0.10.0, v20). Until then the rule, documented from 0.9.0: an object named from an agreement register is
-also named from a Dagda register or head space, or claimed. Awaiting the coordinator's yes.
+also named from a Dagda register or head space, or claimed. Accepted by the coordinator 2026-12-23: the reader's port goes in stage 2's red tests; the interim rule is documented on develop (9bb8adb20).
