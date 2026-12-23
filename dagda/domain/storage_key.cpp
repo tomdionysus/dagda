@@ -33,4 +33,12 @@ StorageKey::StorageKey(dannan::identity::Secret key) : _key(std::move(key)) {
   if (_key.size() != 32) throw std::invalid_argument("a storage key is 32 bytes");
 }
 
+StorageKey::StorageKey(StorageKey&& other) noexcept : _key(std::move(other._key)), _seals(other._seals.load(std::memory_order_relaxed)) {}
+
+StorageKey& StorageKey::operator=(StorageKey&& other) noexcept {
+  _key = std::move(other._key);
+  _seals.store(other._seals.load(std::memory_order_relaxed), std::memory_order_relaxed);
+  return *this;
+}
+
 }  // namespace dagda::domain

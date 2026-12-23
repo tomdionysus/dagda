@@ -3006,6 +3006,16 @@ std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(con
   return fetch;
 }
 
+bool DistributedStore::whole_cluster() const {
+  if (!_options.founder) return false;
+  // The agreed roster outlives a restart and a peer forgotten for its silence; only a retire
+  // shortens it. The known nodes as well: a join reaches the agreed roster's file a little later.
+  const auto alone = [&](const NodeId& id) { return id == _self; };
+  const auto members = _context.nodes().members();
+  const auto known = _context.nodes().roster();
+  return std::all_of(members.begin(), members.end(), alone) && std::all_of(known.begin(), known.end(), [&](const NodeRecord& node) { return alone(node.id); });
+}
+
 void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
   NodeRecord target;
   ReplicaWorkClass work = ReplicaWorkClass::speculative;
@@ -3038,8 +3048,9 @@ void DistributedStore::fetch_next(const std::shared_ptr<SharedFetch>& fetch) {
         // Nobody else to ask; one asked may still answer.
         if (!fetch->active.empty()) return;
         conclude = true;
-        // Not found needs every candidate asked and every one saying so.
-        not_found = fetch->asked && fetch->all_absent;
+        // Not found needs every candidate asked and every one saying so, or no other
+        // node to have ever been a member.
+        not_found = fetch->asked ? fetch->all_absent : whole_cluster();
       } else {
         work = fetch->foreground ? ReplicaWorkClass::foreground : ReplicaWorkClass::speculative;
         const auto ordered =
@@ -3950,7 +3961,13 @@ void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectI
         outcome.given_up = std::move(claim.given_up);
       } else {
         auto claim = retain_control(ids, dot, scope, writer, deadline);
-        outcome.held_here = claim.held_here;
+        // The barrier lets a commit pass with every object dropped; a caller is told that
+        // nothing was claimed, and which objects were not.
+        std::vector<ObjectId> asked = ids;
+        std::sort(asked.begin(), asked.end());
+        asked.erase(std::unique(asked.begin(), asked.end()), asked.end());
+        outcome.held_here = claim.held_here && (asked.empty() || claim.not_local.size() < asked.size());
+        outcome.unheld = std::move(claim.not_local);
         outcome.given_up = std::move(claim.given_up);
         outcome.owed = claim.owed;
       }

@@ -60,14 +60,45 @@ Changed:
 
 Added:
 
+- **`agree::DurableStore`**, a durable `dannan::agree::AcceptorStore`: one agreement space's promises and values on
+  disk, so a node that restarts still holds every vote it answered for: each file has a salt of its own and is sealed
+  under a key drawn from it and the node-local key, by the `dannan::crypto::Suite` given in `Parts`. It takes the
+  place of Dannan's `MemoryStore`, whose votes end with the process. A store that cannot show it is whole does not vote
+  until `caught_up()`.
+  **A node moving from `MemoryStore` opens it with `fresh` false**: it has voted, and has no files to say so.
+  `DurableStore::Figures::seals` counts its frames sealed. The node's status counts the seals made under each root key
+  since it opened, `dagda.keys.domain.seals` and `dagda.keys.node_local.seals`, from `StorageKey::seals()`.
+  `DurableStoreOptions::max_value_bytes` is 16 MiB by default; `max_queued_bytes` (twice that by default) bounds the keeps
+  waiting for the disk, and one past it is refused and asked again. No frame is longer than `chunk_bytes` and 1 MiB. `docs/guide/agreement.md` is the guide, and
+  `examples/agreement.cpp` a node that stops and comes back. A node restored from a backup removes its stores'
+  directories first (`docs/guide/restore.md`), so that it denies no vote.
+- `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
 - **`Context::Objects::unreferenced` lists what a node holds that nothing names** (contract version 9): DATA objects
   its inventory does not refer to, no claim holds and nobody has touched for the orphan grace, or for the age the
   caller gives, never less than the collector's retry window. A page at a time, in id order, each with its size and
   age. It deletes nothing: a host that wants the space before the grace has run passes what it chooses to
   `Objects::remove`. It is refused, with the reason, while the inventory is missing, incomplete or behind.
+- A guide to upgrading a cluster (`docs/guide/upgrade.md`): a node at a time within 0.7.0 to 0.8.6, what to wait for
+  between nodes, what does not go back, and the claims a node before 0.8.0 never recorded; the move to 0.9.0 stops
+  every node.
+- **`DistributedStoreOptions::founder`**: the host's word that a node is configured with no peers to join. While such a
+  node has never met another, a read of what it does not hold ends `not_found`, where it ended `unavailable` for ever
+  (Ath's finding on 0.8.2). Off by default, and every other node's reads are unchanged.
+- A node publishes `dagda.store.owed`, the objects whose copies it still owes nodes that were away, and
+  `dagda.store.owed_control`, the same for CONTROL offers and claims. Both at 0 means it has no such debt on
+  record. The counts were kept before and not published.
 
 Fixed:
 
+- **A claim's record no longer grows with the space's authors.** Releasing an object's claims copied the head's whole
+  clock into its record. Past 682 authors the record did not fit, and since the release was journalled first, the node
+  refused to open its store afterwards. A record now names only the origins whose claims were released, and no change is
+  journalled that cannot be applied. A store stopped by such a frame opens with this version.
+- **A CONTROL claim says what it left out.** `Context::Claims::retain` skipped an object this node lacked and could not
+  fetch, and answered `held_here` true with nothing named, even when it had claimed nothing. `ClaimEvidence::unheld` now
+  names those objects for CONTROL as for DATA, and `held_here` is false when none was claimed. Commits are unchanged.
+- **A delete works whatever the length of the clock.** Other nodes refused a delete whose clock named more than 4,096
+  authors. They now read any clock a head can carry (65,536).
 - **What is owed to a member away past Dannan's horizon stays owed.** The pass that pays owed copies worked out who
   was owed from the nodes it knew, and Dannan forgets a node away for `forget_after` (30 days). A debt to such a
   member was found paid and forgotten, DATA and CONTROL, and the member was never given the copies when it returned.

@@ -508,6 +508,7 @@ void Node::open() {
   step("open distributed-store");
   auto store_options = _options.store;
   store_options.domain = _options.domain;
+  if (_options.exchange.joiner) store_options.founder = false;
   if (!store_options.repair_trace) store_options.repair_trace = _options.maintenance.trace;
   // The copies this node's writes still owe, kept across a restart (none without the
   // node-local key that seals it).
@@ -1545,6 +1546,7 @@ void Node::stop_maintenance() {
 // Every figure is under "dagda.":
 //   context_version; domain, domain.name, domain.role;
 //   restored.marks (restores found of the state directory, not cleared);
+//   keys.domain.seals, keys.node_local.seals (seals under each root key since the node opened);
 //   storage.used, storage.limit, storage.backends_online, storage.degraded,
 //   storage.barriers (the DATA pool); control.used, control.limit;
 //   data_store.loose_reaffirmation_fast_paths,
@@ -1622,6 +1624,9 @@ void Node::publish_status() {
   put("control.limit", u64(_control->limit()));
 
   put("restored.marks", u64(own_files().marks().size()));
+  // Seals under each root key since the node opened (the nonce finding): a key takes about 2^32.
+  if (_key) put("keys.domain.seals", u64(_key->seals()));
+  if (_node_local) put("keys.node_local.seals", u64(_node_local->seals()));
 
   if (_spaces) {
     const auto exchanges = _spaces->exchanges();
@@ -1715,6 +1720,10 @@ void Node::publish_status() {
   const auto totals = _references->totals();
   put("references.entries", u64(totals.entries));
   put("references.extents", u64(totals.extent_count));
+
+  // What this node's writes, offers and claims still owe the nodes that were away.
+  put("store.owed", u64(_store->owed_count()));
+  put("store.owed_control", u64(_store->control_owed_count()));
 
   const auto repair = _store->repair_diagnostics();
   put("repair.passes", u64(repair.passes_completed));

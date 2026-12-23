@@ -20,6 +20,9 @@ target_link_libraries(dagda-restamp PRIVATE dagda dagda_warnings)
 # installed.
 add_executable(dagda-bench dagda_bench.cpp)
 target_link_libraries(dagda-bench PRIVATE dannan::dannan dagda_warnings)
+# dagda-agree-bench: the same, for agree::DurableStore on one disk.
+add_executable(dagda-agree-bench dagda_agree_bench.cpp)
+target_link_libraries(dagda-agree-bench PRIVATE dagda dagda_warnings)
 
 # Installed: Macha's install carries it to the nodes for the flag day.
 install(TARGETS dagda-migrate dagda-restamp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

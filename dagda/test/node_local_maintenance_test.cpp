@@ -82,6 +82,21 @@ TEST(NodeLocalMaintenance, TheVerifysRateIsMachas) {
   EXPECT_DOUBLE_EQ(ledger_verify_credit(250, 1000, false), 256.0);
 }
 
+// The status hosts read carries the seals made under each of the node's two root keys since it
+// opened (the nonce finding, the coordinator, 2026-12-13): every object put is a seal under the
+// domain key; the node's own ledgers seal under the node-local key.
+TEST(NodeLocalMaintenance, TheStatusCountsTheSealsUnderEachRootKey) {
+  Cluster cluster;
+  auto& node = cluster.add("node", fast_link());
+  cluster.start_all();
+  const auto domain_before = figure(node, "dagda.keys.domain.seals");
+  const auto local_before = figure(node, "dagda.keys.node_local.seals");
+  for (uint64_t n = 0; n < 4; ++n) put_one(node, n);
+  EXPECT_GE(figure(node, "dagda.keys.domain.seals"), domain_before + 4);
+  (void)node.run_maintenance_once();
+  EXPECT_GT(figure(node, "dagda.keys.node_local.seals"), local_before);
+}
+
 // A backend added later: copies that prefer it move there, every object still
 // reads, and rebalance then waits for an event.
 TEST(NodeLocalMaintenance, RebalanceMovesCopiesOntoTheirPreferredBackend) {
