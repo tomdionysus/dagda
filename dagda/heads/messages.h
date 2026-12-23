@@ -11,6 +11,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
@@ -24,45 +25,61 @@
 // class, as the callers choose control, read-ahead and speculative; the three that
 // change a replica run in arrival order per peer, on Dannan's ordered pool.
 //
-// A type's number is the owner's to name (`Numbers`): a node with an owner whose own
-// numbers are already in use keeps them, so a mixed roll works. `register_types` adds
-// exactly what it is given, and a node with NodeOptions::heads off adds nothing, so a
-// registration its owner keeps through an earlier stage of a port stands alone.
+// A type is its name, and the name is the owner's to give (`Types`): Dannan registers a
+// type by its name and works its number out from it, so an owner that calls these
+// messages something of its own says so and agrees nothing with Dagda. `register_types`
+// adds exactly what it is given, and a node with NodeOptions::heads off adds nothing, so
+// a registration its owner makes itself stands alone.
 namespace dagda::heads::message {
 
 using dannan::net::MessageType;
 
-// Dagda's own, from `first`, in the order below. An owner replaces any of them. The
-// reply to the two puts, the accept and has_history_entry is the store's bool_reply,
-// which they share.
-struct DAGDA_EXPORT Numbers {
-  static constexpr uint16_t first = 784;
+// A message type by its name, "system/message", with the number the name gives, worked
+// out once. It stands wherever a MessageType does.
+class DAGDA_EXPORT Named {
+ public:
+  // Throws std::invalid_argument for a name that is not well formed (Dannan's rule:
+  // printable ASCII, no space, a '/' with something on both sides).
+  Named(std::string name) : _name(std::move(name)), _type(dannan::net::message_type(_name)) {}  // NOLINT(google-explicit-constructor)
+  Named(const char* name) : Named(std::string(name)) {}                                          // NOLINT(google-explicit-constructor)
 
-  // Change a replica, in arrival order per peer.
-  MessageType put_history_entry{first + 0};
-  MessageType put_commit{first + 1};
-  MessageType accept_commit{first + 2};
-  // Read one.
-  MessageType get_history_entry{first + 3};
-  MessageType has_history_entry{first + 4};
-  MessageType get_heads{first + 5};
-  MessageType get_history_record{first + 6};
-  MessageType get_committed{first + 7};
-  MessageType get_current{first + 8};
-  MessageType get_identity{first + 9};
-  // One way, to every peer.
-  MessageType notice{first + 10};
-  // Replies.
-  MessageType record_reply{first + 11};
-  MessageType identity_reply{first + 12};
-  MessageType history_entry_reply{first + 13};
-  MessageType heads_reply{first + 14};
+  const std::string& name() const noexcept { return _name; }
+  MessageType type() const noexcept { return _type; }
+  operator MessageType() const noexcept { return _type; }  // NOLINT(google-explicit-constructor)
+
+ private:
+  std::string _name;
+  MessageType _type;
 };
 
-// Registers each type's wire rules (not their handlers) on `routes`. Before the node
-// starts: Dannan refuses registration after. Throws as Routes::add does, so a number
-// already taken refuses the node.
-DAGDA_EXPORT void register_types(dannan::Routes& routes, const Numbers& numbers);
+// Dagda's own names. An owner replaces any of them. The reply to the two puts, the
+// accept and has_history_entry is the store's bool_reply, which they share.
+struct DAGDA_EXPORT Types {
+  // Change a replica, in arrival order per peer.
+  Named put_history_entry{"dagda/heads/put_history_entry"};
+  Named put_commit{"dagda/heads/put_commit"};
+  Named accept_commit{"dagda/heads/accept_commit"};
+  // Read one.
+  Named get_history_entry{"dagda/heads/get_history_entry"};
+  Named has_history_entry{"dagda/heads/has_history_entry"};
+  Named get_heads{"dagda/heads/get_heads"};
+  Named get_history_record{"dagda/heads/get_history_record"};
+  Named get_committed{"dagda/heads/get_committed"};
+  Named get_current{"dagda/heads/get_current"};
+  Named get_identity{"dagda/heads/get_identity"};
+  // One way, to every peer.
+  Named notice{"dagda/heads/notice"};
+  // Replies.
+  Named record_reply{"dagda/heads/record_reply"};
+  Named identity_reply{"dagda/heads/identity_reply"};
+  Named history_entry_reply{"dagda/heads/history_entry_reply"};
+  Named heads_reply{"dagda/heads/heads_reply"};
+};
+
+// Registers each type's wire rules (not their handlers) on `routes`, by its name. Before
+// the node starts: Dannan refuses registration after. Throws as Routes::add does, so a
+// name already taken, or one whose number another name holds, refuses the node.
+DAGDA_EXPORT void register_types(dannan::Routes& routes, const Types& types);
 
 // get_history_entry, get_history_record, has_history_entry: the hash.
 DAGDA_EXPORT Bytes encode_hash(const Hash256& hash);
