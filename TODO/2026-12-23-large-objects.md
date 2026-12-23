@@ -120,3 +120,7 @@ This is where the thinking stood when the session's context ran out. It is a dra
 **Decisions to put to the maintainer, each with a recommendation:** multipart by `assemble` in 0.10.0; extents claimed through the root (a) over (b); the read window over segment seals unless v20 makes segments cheap; the large object's id is the manifest's, with the content digest a checked field; the hold as above.
 
 **Then:** the red tests by stage (hold, manifest and writer, assemble, ranged read, the collector over manifests), and the build order.
+
+## A third caller (the coordinator, 2026-12-23)
+
+Epona (a new marketplace system, pinning Dagda 0.10.0) planned its own resumable uploads in 8 MiB parts, for pictures up to 32 MiB and video up to 150 MiB; the coordinator told it to write none and to send its needs here. Hearth will need the same for media. So resumable numbered parts have three callers (Aonbharr, Epona, Hearth): weigh that in the multipart recommendation. Still to settle from Epona's needs when they come: whether "resumable" needs anything `assemble` plus the hold does not give (a part list a client can ask for after a crash is the host's own record under this design).
