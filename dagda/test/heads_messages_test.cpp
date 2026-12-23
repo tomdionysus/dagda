@@ -45,6 +45,7 @@
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/store.h"
+#include "dannan/contract/names.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/cluster_key.h"
 #include "dannan/identity/crypto.h"
