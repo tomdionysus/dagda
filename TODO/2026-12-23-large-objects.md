@@ -87,7 +87,7 @@ G1 and G2 as written (spec 5.1 to 5.6), with one change: **it has a multipart up
 - The rule that an object not yet on a majority is collected only by the node holding its reference.
 - Collections past 1 MiB, as a section, once Mimir sends the shape.
 
-## The design's direction (2026-12-23; reasoning only, nothing checked in code yet, nothing sent)
+## The design's direction (2026-12-23; reasoning only, written before the code was read; "What the code does today" below corrects it)
 
 This is where the thinking stood when the session's context ran out. It is a draft to write the design from, not the design.
 
@@ -109,7 +109,7 @@ This is where the thinking stood when the session's context ran out. It is a dra
    - The retain learns an id is a manifest from the holders' answer, so register entries and host pages carry bare ids: no typed references.
 3. **Ranged, streamed reads.** `read_range(id, offset, length)` on plain objects and manifests alike; `stat(id)` for the length; pull by `next()`, one piece handed out at a time.
    - The seal is per extent (AES-256-GCM over the whole object), so a one-byte range decrypts its extent. Two candidates, to decide: a shared, bounded, evictable window of decrypted extents on the node's retained-memory budget, pieces copied out, with a ranged remote get so the wire carries only the range; or extents sealed in segments as part of v20, so a range decrypts only what it touches. Check what v20 already rewrites (`2026-12-06-layout-v20.md`) before recommending.
-   - G6's merged misses belong here: concurrent reads of one extent that miss make one fetch.
+   - G6's merged misses are already built (`SharedFetch`, below): a ranged read of an extent joins the same fetch.
 4. **The host's reader (stage 2's port, not redesigned here).** Dagda never infers absence. A claim is released only on the space's word that it has seen the claim's dot and does not name the id. The answer must be true for the space, not the node: how the host knows (Mimir's union over a majority of each slot's set) is the host's, so Dagda learns nothing of slots. A merging write's dot is not covered by a node that has not received its run, which gives Mimir's rule for `ephemeral` with no special case.
    - Open with Mimir: for a voted change, "covered" must mean settled (chosen or dead for good). A value accepted on a minority may be chosen much later by a recovery, so a union over a majority does not by itself cover an in-flight accept. Mimir must say how a node knows a dot is settled (Dannan 0.16.0's per-slot stamp floor may be the hook); until it can, it answers "cannot say" and nothing is freed.
    - The hosts described the port as an enumeration (paged, with a cursor, at a root); stage 2's audit asks about a page of the holder's ids. Reconcile in stage 2: the host's enumeration builds the node's inventory of the space, as a head walk does for a register.
@@ -174,3 +174,20 @@ readings and why each costs an object write per member write; the design carries
 
 Still owed by Mimir: the Valkey SET figures (1 to 16 MiB) when it holds cores; its 2026-12-15 proposal brought up to the
 one-piece shape when Dagda asks.
+
+## What the code does today (read 2026-12-23 on `feature/dannan-0160`; lines are that branch's)
+
+Read by an agent and spot-checked here where a recommendation rests on it (the seal, the ephemeral queue, the unclaimed rule, v20's re-seal, the merged fetch).
+
+- **The host's calls** (`Context::Objects`, dagda/context.h:391-555): write (throws past one extent), read (the whole plaintext), put_here, put_deferred_here, locally_available, cache_local, hydrate, ensure_local, has, copies, remove, unreferenced; `Claims::retain` (:581, :584), retained, retain_data_here. **There is no stat or length call, no ranged read, no manifest, no streamed writer and no hold.** Inside, `StoragePool::payload_size(id)` (storage_pool.h:244) gives the plaintext length without a read.
+- **Durability** (distributed_store.h:69-83): ephemeral, persisted, replicated, durable. docs/guide/objects.md lists three and leaves out ephemeral: a docs gap to mend with the design.
+- **Sizes:** `extent_size` 16 MiB (distributed_store.h:370); `message::max_object_bytes` 128 MiB (store/messages.h:85); `check_write` refuses past `extent_size` (distributed_store.cpp:1075-1078); the server answers 413 (storage_server.cpp:502).
+- **The seal is one AES-256-GCM seal over the whole object** (sealing.cpp:22-47), under "dagda/seal/19", the domain and the id; an open checks the tag, the size and that the plaintext hashes to the id. No part of an object can be opened alone. On the wire an object travels as plaintext in one put_object message, which Dannan fragments.
+- **The id** is SHA-256 of the plaintext, unsalted; SHA-384 in v20.
+- **v20 re-seals every object** (`2026-12-06-layout-v20.md`, "The migration": per object read, open under the v19 key, seal under the v20 key and associated data, write the new file). It says nothing of segments. So a segmented seal costs no second rewrite if it is part of the v20 form, and a whole rewrite of its own if it comes later: the input for "segment seals or a read window".
+- **The unclaimed rule:** `Collector::data_step` (ledger/collector.cpp:215-255), orphan grace max(garbage_grace 30 days, retry_window 300 s); `StoragePool::gc_step` (storage_pool.cpp:1264-1324) frees by `remove_if_older_than`, and a put of an object already held refreshes its age (:1309-1313).
+- **Ephemeral:** the write is copied and queued (`submit`, distributed_store.cpp:1515-1551), acknowledged at once with every replica "queued", bounded by `ephemeral_queue_bytes` (64 MiB). The queue is not indexed by id: **no path was found by which a read sees a queued ephemeral object** before its job runs. Mimir's read-after-acknowledgement needs one.
+- **Retain** (storage_server.cpp:449-468): class, dot, ids (at most 1,000,000), an optional principal; the reply is an empty "processed" or 409 "not_present". It tells nothing of an id's size or kind. Claims ledger operations are add, release, prune (ledger/retention.h:36-88); a trie record holds at most 682 origins. `RegisterMap::refs_max` 4096, `value_max_bytes` 64 KiB (heads/register_map.h:313-315).
+- **G6 is built:** concurrent remote gets of one id share one `SharedFetch` (distributed_store.cpp:511, :2924-2972). The plan's older lines that list it as owed are corrected.
+- **Memory:** `DataResourceArbiter` (`data_inflight_bytes` 128 MiB, `foreground_reserve` 32 MiB); a remote get takes a lease of `extent_size`. `PersistentBlockCache` holds sealed loose objects, `max_blocks` 0 (off) by default.
+- **The direction's two slips:** "an optional SHA-256 of the whole content" (v20's digest is SHA-384, while Aonbharr and Ilmarinen hash SHA-256 themselves: the manifest must name the digest's algorithm, not assume the id's); "the seal is per extent" is true only because every object is one extent today.
