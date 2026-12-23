@@ -1,6 +1,8 @@
-# Large objects: the design for 0.10.0 (draft 1, 2026-12-23)
+# Large objects: the design for 0.10.0 (draft 2, 2026-12-23)
 
-**State: a draft for Mimir and Aonbharr to correct, then for the maintainer through the coordinator. No code is
+**State: draft 2. Aonbharr has corrected draft 1 (its points are marked A1 to A3, B1 to B5, C1 to C4 where they
+land) and agrees with recommendations 1(a), 2(a), 3 and 4; Mimir's corrections are owed. Then to the maintainer
+through the coordinator. No code is
 written and none starts before the maintainer has answered the decisions at the end.** The inputs, each caller's needs
 in full and what the code does today are in `2026-12-23-large-objects.md`; this file does not repeat them.
 
@@ -53,7 +55,9 @@ claims, so a caller that names from a Dagda register has nothing to add.
 clock is ever compared with a holder's. Holds are kept in the claims ledger (a new operation in the v20 format), so
 a holder that restarts still frees what was only held; a clock that jumps forward ends a hold early, which the retain
 then reports, and one that jumps back keeps a copy longer: both are the safe direction. A hold has a most
-(`hold_most`, an option; a day by default), so nothing is held for ever by a writer that died.
+(`hold_most`, an option; a day by default), so nothing is held for ever by a writer that died. The most bounds the
+time since the hold's last extend, not its whole life (C3): a very large PUT on a slow line may run for days, and
+the Writer extends its own hold while it is fed.
 
 **What it answers.** Mimir: the reference is not collectable between the write and the key's commit for a time Mimir
 states, and a declined guard or a dropped client frees the bytes at once (drop). Aonbharr and Ilmarinen: nothing is
@@ -70,7 +74,8 @@ structure, so equal content cut the same way gives the equal manifest.
   cheap to replicate, to keep in memory and to fetch for a seek. The running offsets make a seek a binary search in
   each node.
 - **One canonical shape.** The writer fills nodes left to right, so the id of a streamed object is a function of its
-  bytes alone. A value of one extent or less is never given a manifest: it is the plain object.
+  bytes alone. A value of one extent or less from the Writer is never given a manifest: it is the plain object. `assemble` is
+  different, since it copies no bytes (C1): see below.
 - **Hosts never see a manifest's bytes.** `read` of a large object's id answers the content, not the list.
 
 **The kind must be part of the id (decision 3).** If "is this a manifest" were a mark beside the object, a caller
@@ -94,6 +99,10 @@ any lengths, in the order given, copying no bytes. It checks that each id is hel
 length is what the caller says (a stat, section 3), writes the nodes under the caller's hold, and answers the root's
 id with evidence. The same entries give the same id however often it is asked, on any node. This is everything
 multipart needs of the store (Aonbharr's (a) to (d)).
+- Empty entries are dropped (C2). None left: the plain empty object. One left: that piece's own id. More than one:
+  a manifest, whatever their sizes (C1), so two 10-byte parts give a manifest and not a 20-byte plain object. The
+  same bytes can therefore have two ids, by layout; a caller that needs one id for one content writes through the
+  Writer. There is no least piece size.
 
 **How the pieces stay alive (decision 1).** Two candidates.
 - **(a) Recommended: the root's claims reach every piece.** A retain of a manifest's id walks the tree and claims
@@ -104,6 +113,11 @@ multipart needs of the store (Aonbharr's (a) to (d)).
   named: a retain carries up to a million ids a message, so a 5 TiB object is 327,680 ids in a few messages a node,
   and about 100 MiB of claims ledger across a cluster holding 15 TiB of its copies. COPY of a key or a collection is
   one retain of many ids, never a call an object (Mimir's ask).
+  - **The walk is not in the space's commit lane (C4).** The caller's retain of the root (claim, then name) walks
+    and claims before the commit that names it, and a register commit that names a root does its walk before it
+    takes the lane; the commit itself carries one id. Required, with a test: other commits in the space finish
+    while a 327,680-piece root is being claimed. The deadline such a retain needs is owed by measurement on the
+    Pis before stage 6 is called done; it is not guessed here.
 - **(b) The manifest claims its own pieces.** One claim a naming. But a piece's holder must then learn that the
   manifest is gone from the manifest's holders, a second kind of audit, and one that must hear from every member
   known: a member away may hold the manifest's only live claim. That is the shape P0 was opened to remove.
@@ -115,11 +129,19 @@ multipart needs of the store (Aonbharr's (a) to (d)).
 - `Objects::read(id, offset, length, ...)` answers any range of a plain object or a large one, from any node, a
   holder or not. A non-holder asks a holder for the range alone (a new message), so the wire and the memory are the
   size of the range, not of the extent; concurrent misses on one piece share one fetch, as whole reads already do.
-- `Objects::reader(id)` gives a `Reader`: `next(most, deadline, executor, done)` hands out one piece at a time with
-  a bounded read-ahead, so a slow consumer holds one piece. Each `next` has its own deadline and evidence; what a
+- `Objects::reader(id, offset, length)` (A1) gives a `Reader` over that range, the whole object by default:
+  `next(most, deadline, executor, done)` hands out one piece at a time with
+  a bounded read-ahead, so a slow consumer holds one piece and a 206 for 1 GiB of a 3 GiB file holds no more. Each `next` has its own deadline and evidence; what a
   started reply does when one fails (close the connection) is the host's.
 - `read(id)` with no range stays the whole-object read; for a large object past one extent it is refused with a why
   that names the reader, so nothing ever assembles a whole large object in memory by accident.
+- **A reader whose object loses its name meanwhile (A2).** It needs no hold. A node frees a copy only after it
+  has seen it unreferenced and unclaimed for `NodeOptions::garbage_grace` (30 days by default, and never set
+  shorter than the longest time a node may be away: docs/guide/objects.md). A released root releases its pieces'
+  claims at that moment and not before, so every piece of a replaced or deleted object stays readable for the
+  grace from the release: a download under way finishes, as it does from a file held open. Past the grace a `next`
+  answers absent with evidence and the host closes the connection. Only a copy that exists by holds alone is freed
+  sooner, and no reader can have its id: it was never named.
 - **Nowhere is not the same as unreachable** (Mimir). Read and stat evidence says, for each node asked, has, absent,
   queued or silent; `nowhere` is true only when every member of the id's set that is still an agreed member has
   answered absent. Read options take the nodes to ask besides the set (the reference's author, for an `ephemeral`
@@ -183,30 +205,47 @@ Aonbharr had designed its own; Epona was told to write none.
 **Recommended: `dagda::upload::Uploads`, a component in Dagda over its own registers, holds and `assemble`,
 constructed by the host's composition root over a register space the host names.** It is Aonbharr's own shape,
 shared:
-- `begin(keep, rule)` gives an upload id (256 random bits) and records the start and the keep time.
-- `put_part(upload, number, bytes or a Writer, level)`: the part is an ordinary object (or a manifest, past one
-  extent), written under a hold, then named by one register entry `<upload>/<number>` holding its length and id,
-  with the id as its one reference. It is durable, with evidence, when the call answers. Any node takes any part.
+- The uploads space is opened with `majority` (B2), and one space serves many tenants: every key begins with a
+  prefix the host gives at each call (B5), so the space count does not grow with tenants.
+- `begin(keep, rule, host_bytes)` gives an upload id (256 random bits) and records the rule and the keep time.
+  `host_bytes` are opaque to Dagda and readable on any node (B1): bounded by one register value
+  (`RegisterMap::value_max_bytes`) less the entry's own fields, and kept in an entry of their own written once at
+  begin, so no part rewrites them. `keep` may be none (no expiry, as S3's default).
+- `put_part(upload, number, bytes or a Writer, level, host_bytes)`: the part is an ordinary object (or a manifest,
+  past one extent), written under a hold, then named by one register entry `<upload>/<number>` holding its length,
+  its id and up to 256 host bytes (a checked digest, B1), with the id as its one reference. When the call answers,
+  the bytes are at the asked level **and** the entry is committed at a majority, and the evidence says both (B2):
+  an acknowledged part survives its node. Any node takes any part.
 - `parts(upload)` answers the list from the space, on any node.
 - `complete(upload, [(number, id)])` checks the named parts against the record, assembles, and answers the
-  manifest's id; the caller names it in its own commit, and the upload's entries are then tombstoned. Asked again
-  with the same parts it answers the same id.
-- `abandon(upload)` and expiry tombstone the entries; the collector frees what nothing names. Expiry is judged on
-  the clock of the node that sweeps, against the keep time given at begin.
+  manifest's id and the host bytes. It tombstones nothing (A3): asked again with the same parts, on any node, it
+  answers the same id, so a crash before the host's own commit loses nothing.
+- `named(upload)` is the host's word that its own commit, the one that names the object, has finished: only then
+  are the upload's entries tombstoned.
+- `abandon(upload)` and expiry tombstone the entries; the collector frees what nothing names.
+- **Expiry compares no host clock with another's (B4).** Each node counts `keep` on its own steady clock from when
+  it first saw the upload's latest entry (the begin, or its last part), and only a node whose own count has run
+  out may expire it. A restart begins the count again: longer, never shorter. A node whose wall clock is a day
+  ahead ends nobody's upload.
+- **A part with no upload (B3).** A part may land after the abandon, the expiry or `named`, through a node that
+  had not yet seen it, or before its begin has arrived. The sweep removes an entry whose upload is tombstoned, and
+  one whose upload it has never seen only after the same count from first sight, so a begin still on its way is
+  not raced. Nothing stays named for ever.
 - The first bytes of part 1 are readable before complete (a ranged read of the part's id: Epona's type check).
 - Figures: open uploads and their bytes, by space.
 - **A part sent again.** Aonbharr wants a later part of the same number to replace (S3); Epona wants different
   bytes refused. `rule` chooses at begin. Refusal is exact on one node and by last-writer-wins between two nodes
   racing with different bytes, until registers have a cluster-decided expectation (G3); complete is exact always,
   because it is given the ids.
-- No least part size but one byte. No bound on the object's size or on open uploads but the caller's own.
+- No least part size: an upload of one empty part gives the plain empty object (C2). No bound on the object's
+  size or on open uploads but the caller's own.
 
 **The alternatives:** hosts keep their own part lists over `assemble` (three copies of one mechanism); or the
 component follows in a later minor, in which case Aonbharr, Epona and Hearth wait for it.
 
-**A consequence to know:** an uploads space is one more register space a host or tenant opens, and a node can
-exchange about 29 spaces today (the advert cap). Per-tenant uploads spaces need the advert aggregate, which the
-coordinator is already placing with the maintainer.
+**A consequence to know:** an uploads space is one more register space a host opens, and a node can exchange
+about 29 spaces today (the advert cap). One space serves every tenant by key prefix (B5), so `Uploads` adds one
+space a host, not one a tenant.
 
 ## 7. Collections past 1 MiB (decision 5; Mimir's recommendation, not settled)
 
@@ -261,16 +300,20 @@ tagged claim and the reader port), which it stands on.
    holder; a retain keeps it; a copy also put with no hold keeps the ordinary rule; a holder restarted still frees;
    a retain after an early lapse says not present.
 3. Stat and the ranged read, local and from a non-holder; the reader. Red: one byte from an extent moves one
-   segment's worth on the wire; 256 readers stay inside the budget; nowhere and unreachable are told apart.
+   segment's worth on the wire; 256 readers stay inside the budget; nowhere and unreachable are told apart; a
+   reader over a range of an object whose root is released meanwhile reads to its end inside the grace.
 4. The manifest and `assemble`. Red: the same entries give the same id on two nodes; a length that is not the
    part's is refused; a read across entry and node boundaries.
 5. The writer. Red: memory stays inside the window for an object of many extents; refusal after the last byte
    leaves no claim and no copy after the drop; a redone upload sends no extent already held.
 6. Claims over manifests: the retain's walk, the audit by root, remove, repair and `ensure_local`. Red: a named
-   large object loses no piece through a collector pass with a holder away; a released root frees every piece.
+   large object loses no piece through a collector pass with a holder away; a released root frees every piece;
+   other commits in a space finish while a root of very many pieces is claimed.
 7. The `ephemeral` queue's index. Red: a read on the accepting node and a peer's fetch are answered while the job
    is queued.
-8. `Uploads`. Red: Aonbharr's and Epona's eleven needs, one test each.
+8. `Uploads`. Red: Aonbharr's and Epona's eleven needs, one test each; complete asked twice on two nodes before
+   `named`; an acknowledged part read after its node is lost; a part landing after abandon is swept and one before
+   its begin is not; a node with its wall clock a day ahead expires nothing.
 9. The guides, the examples and the contract's fake, with each stage (the docs gate). The objects guide also gains
    the `ephemeral` level it leaves out today.
 
