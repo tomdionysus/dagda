@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.10.0 (not released)
+
+**The move to 0.10.0 is one way and stops the whole cluster.** It is on Dannan 0.16.0, which speaks wire version 4
+alone: a 0.10.0 node and an earlier one refuse each other at the handshake, each saying why where it can (Dannan's
+`docs/upgrading.md`, "To 0.16.0"). Stop every node, upgrade each, start them.
+
+- **Message types and the memory owner are names.** Dannan 0.16.0 gives a message type its number from its name, so
+  Dagda's numbered ranges are gone. The store's types are `dagda/<message>` (`dagda/put_object`, `dagda/get_object`
+  and the rest of `dagda/store/messages.h`), the wrap keys' `dagda/get_wrap_key` and `dagda/wrap_key_reply`, heads'
+  `dagda/heads/<message>`, and the payload's memory owner `dagda/object_payload`, which appears by that name in
+  Dannan's `RetainedMemoryStats::owner_names`. Logs and evidence give a type by its name. Nothing changes for a host
+  that only calls the contract.
+- **A host that runs heads under its own types names them.** `heads::Numbers` (a first number and offsets) is
+  `heads::Types`, one name per message, and `ExchangeOptions::numbers` is `ExchangeOptions::types`
+  (`NodeOptions::exchange.types`). Each field is a `heads::Named`: the name, with the number Dannan gives it, usable
+  wherever a `net::MessageType` is wanted. A host that set `numbers.first` sets each name instead, as
+  `"my-system/heads/<message>"`; two owners' names cannot collide where their numbers could.
+- **The device slots wait on Dannan's `sched::ClassWaits`,** served by class and then by arrival, so a newcomer no
+  longer takes a slot that a waiter of its class or higher is owed. The DATA credit arbiter is unchanged.
+
 ## 0.9.0 (not released)
 
 **The move to 0.9.0 is one way and stops the whole cluster.** The domain key wrap is wrap/2 only (below), with no
