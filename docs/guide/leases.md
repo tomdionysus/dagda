@@ -120,7 +120,9 @@ The cost is that no lease is taken, released or taken over while half or more of
 move when one node is lost needs three members. A lease already held stays held: `standing` asks nobody.
 
 A member that has gone for good keeps its place in the count until an operator retires it
-(`Nodes::retire()`), on each node that is left. Retire only a node that will not come back: retiring one that is
+(`Nodes::retire()`), on each node that is left. Retiring needs no lease and no majority: it is local to the node it
+runs on, so a host whose own retirement step is fenced by a lease must let the operator retire first, or a cluster of
+two that has lost one can never take that lease again. Retire only a node that will not come back: retiring one that is
 merely cut off gives both sides a majority again. Join new nodes to a whole cluster, not to one side of a split, for
 the same reason. Standing a member down (`Nodes::stand_down()`) does not take it out of this count.
 
