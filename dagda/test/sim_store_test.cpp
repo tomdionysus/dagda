@@ -1536,9 +1536,8 @@ TEST(SimStore, AFirstCommitWhoseDeadlineCutsTheFoundingSurveyShortIsRefusedAndFo
   // Healed, node 0's next commit stands on node 1's history, not a founding of its own.
   nodes.network().heal();
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
-  const auto after = call<RegisterEvidence>(world, [&](auto executor, auto done) {
-    stores.api(0).registers().commit(space, {heads::RegisterOp::put("b", bytes("0"))}, deadline, executor, done);
-  });
+  const auto after = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("b", bytes("0"))}, deadline, executor, done); });
   ASSERT_TRUE(after && after->mutation.finished) << (after ? after->mutation.why : "never answered");
   const auto got = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "a", deadline, executor, done); });
   ASSERT_TRUE(got && got->finished);

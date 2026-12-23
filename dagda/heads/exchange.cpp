@@ -1411,14 +1411,20 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   formed.previous = base.hash;
   formed.payload = _space->codec()->encode_full(state);
   formed.hash = record_hash(formed.generation, formed.previous, formed.payload);
-  (void)publish_commit(active, formed, {}, FrameType::control);
+  // Stored here alone, waiting on no peer: every founder builds this one commit (R3), and a peer
+  // meets it in the adverts and the history of the commit made on it.
+  std::vector<Peer> here;
+  std::copy_if(active.begin(), active.end(), std::back_inserter(here), [me = self()](const Peer& peer) { return peer.id == me; });
+  (void)publish_commit(here, formed, {}, FrameType::control);
   _logger.info("metadata replica set formed active=" + std::to_string(active.size()));
   return _space->cache_record(formed, std::move(state));
 }
 
-ConvergedRecord Exchange::read_base() {
+ConvergedRecord Exchange::read_base(dannan::contract::TimePoint by) {
   const auto now = _time.now();
-  ReadBound read{now + _options.survey_call, {}, now};
+  auto until = now + _options.survey_call;
+  if (by != dannan::contract::TimePoint{} && by < until) until = by;
+  ReadBound read{until, {}, now};
   auto record = _space->replica().committed().generation <= 1 ? discover_or_form({}, nullptr, &read)
                                                               : read_group(_context.nodes().active(), FrameType::control, {}, nullptr, &read);
   return {std::move(record), read.why()};

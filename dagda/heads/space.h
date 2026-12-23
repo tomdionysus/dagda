@@ -39,10 +39,20 @@ namespace dagda::heads {
 
 /// A mutation or a read this node cannot serve now, and may on another try: Macha's
 /// MetadataNotReady. A commit's own refusal says which floor failed.
-class DAGDA_EXPORT HeadsNotReady final : public std::runtime_error {
+class DAGDA_EXPORT HeadsNotReady : public std::runtime_error {
  public:
   /// Takes the reason as std::runtime_error does.
   using std::runtime_error::runtime_error;
+};
+
+/// A commit that failed after this node took one of its attempts: it may stand here, and may yet
+/// reach the peers, so the caller reads before writing again. Every other exception out of a
+/// commit, CommitNotReplicated and contract::MaintenanceStopping aside, means nothing was written
+/// by it or an earlier attempt of it. A HeadsNotReady, as it always was.
+class DAGDA_EXPORT CommitMayLand final : public HeadsNotReady {
+ public:
+  /// Takes the reason as std::runtime_error does.
+  using HeadsNotReady::HeadsNotReady;
 };
 
 class Exchange;
@@ -485,8 +495,9 @@ struct DAGDA_EXPORT SpaceServices {
   std::function<uint64_t()> membership_stamp;
   /// What a read or a mutation with no usable head stands on: the exchange's survey, its
   /// import, its founding and its fold of what they find, all by one time point; a read that
-  /// left something by it says what. None: this node's own head.
-  std::function<ConvergedRecord()> converge;
+  /// left something by it says what. That time point is `by` when it is sooner than the read's
+  /// own (a commit's deadline); the epoch is none. None: this node's own head.
+  std::function<ConvergedRecord(dannan::contract::TimePoint by)> converge;
   /// A commit was accepted here, and whether the head set and the committed record moved,
   /// for the exchange's adverts and notices. HeadsNotReady from here is an acceptance
   /// interrupted, which the mutation path retries with the same dot; nothing at Macha's
@@ -837,13 +848,18 @@ class DAGDA_EXPORT Space {
   // A held head's tree root; none for a head with no tree. Throws HeadsNotReady for a
   // head this node does not hold.
   std::optional<ObjectId> root_of(const HeadIdentity& head) const;
-  ConvergedRecord read_base();
+  // `by`, when not the epoch, cuts the exchange's read off there (a commit's deadline).
+  ConvergedRecord read_base(dannan::contract::TimePoint by = {});
   // A read cut short commits nothing: no policy, and recovery stays owed.
-  ConvergedRecord read_uncached();
+  ConvergedRecord read_uncached(dannan::contract::TimePoint by = {});
   ConvergedRecord read_record();
   Record maybe_reconfigure(const Record& initial);
-  CommitOutcome commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
-                            bool supplied);
+  // `by`: the caller's deadline, less what answering takes; the epoch is none. Anything thrown
+  // once an attempt has reached the replica is CommitMayLand.
+  CommitOutcome commit_path(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause, bool supplied,
+                            dannan::contract::TimePoint by);
+  CommitOutcome commit_attempts(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
+                                bool supplied, dannan::contract::TimePoint by, bool& reached);
   // `outcome`, once a majority hold its head when the spec asks for one.
   CommitOutcome confirmed(CommitOutcome outcome);
   CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,

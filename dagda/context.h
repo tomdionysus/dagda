@@ -190,13 +190,13 @@ enum class MutationSettled : uint8_t {
 /// here that a majority holds confirms it too.
 struct DAGDA_EXPORT MutationEvidence {
   MutationSettled settled = MutationSettled::may_land;  ///< How it settled; agrees with the flags below.
-  bool finished = false;                        ///< The mutation ran to its end before the deadline.
-  bool stopped = false;                         ///< A long walk was told to stop (contract::MaintenanceStopping).
-  std::optional<heads::CommitOutcome> outcome;  ///< What it did, when finished or short of its majority.
-  std::string why;                              ///< What refused it, or that the deadline passed.
-  bool short_of_majority = false;               ///< It stands on this node, and no majority was seen to hold it.
-  size_t held = 0;                              ///< With `short_of_majority`, the nodes that held it, this one included.
-  size_t needed = 0;                            ///< With `short_of_majority`, the nodes a majority needed.
+  bool finished = false;                                ///< The mutation ran to its end before the deadline.
+  bool stopped = false;                                 ///< A long walk was told to stop (contract::MaintenanceStopping).
+  std::optional<heads::CommitOutcome> outcome;          ///< What it did, when finished or short of its majority.
+  std::string why;                                      ///< What refused it, or that the deadline passed.
+  bool short_of_majority = false;                       ///< It stands on this node, and no majority was seen to hold it.
+  size_t held = 0;                                      ///< With `short_of_majority`, the nodes that held it, this one included.
+  size_t needed = 0;                                    ///< With `short_of_majority`, the nodes a majority needed.
 };
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and
