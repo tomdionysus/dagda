@@ -105,6 +105,9 @@ struct DAGDA_EXPORT ExchangeOptions {
   /// and no_progress_backoff.
   std::chrono::milliseconds retry_backoff{30000};
   std::chrono::milliseconds retry_backoff_most{300000};  ///< The most the backoff doubles to.
+  /// A space whose advert Dannan refuses (its cap on a node's adverts) warns once, then at most
+  /// once in this long, however often the refusal recurs; every refusal is counted (ExchangeStatus).
+  std::chrono::milliseconds advert_warn_interval{60000};
   /// History truncation's thresholds. No key on either side.
   size_t truncate_records = 256;
   uint64_t truncate_bytes = 64ULL * 1024 * 1024;  ///< History truncation's byte threshold.
@@ -143,6 +146,11 @@ struct DAGDA_EXPORT ExchangeStatus {
   bool write_available = false;                           ///< Whether a write can be taken now.
   uint64_t head_holders = 0;                              ///< Of the active nodes repair last offered the head, those that took it.
   uint64_t head_present = 0;                              ///< The active nodes repair last offered the head.
+  /// The space's adverts Dannan refused here since it opened (its cap on a node's adverts): each
+  /// refused generation or write-copies advert, counted.
+  uint64_t adverts_refused = 0;
+  std::string advert_refused_why;  ///< The last refusal: which advert, and Dannan's words.
+  uint64_t advert_warnings = 0;    ///< The warnings written for them: at most one an advert_warn_interval.
 };
 
 /// What history transfers have done since start.
