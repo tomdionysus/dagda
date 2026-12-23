@@ -1467,6 +1467,88 @@ TEST(SimStore, TheFirstCommitInANewSpaceUnderASplitLands) {
   EXPECT_TRUE(split->mutation.finished) << split->mutation.why;
 }
 
+// The first commit into a new space on either side of a two-node split made a moment ago finishes
+// within a 5 s deadline (Lir's heal test, 2026-12-23: it took 5 s, the founding survey's 2.5 s and
+// the founding record's offer to the peer cut off, 2.5 s more). Each side founds on its own (R3):
+// the survey and the founding share the caller's deadline, and the founding waits on no peer.
+TEST(SimStore, TheFirstCommitOnEachSideOfAFreshSplitFinishesWithinItsDeadline) {
+  World world(19);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+  nodes.network().partition({{0}, {1}});
+  for (size_t on = 0; on < 2; ++on) {
+    const auto start = world.now_ms();
+    const auto written = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(on).registers().commit(space, {heads::RegisterOp::put("k" + std::to_string(on), bytes("v"))}, std::chrono::milliseconds(5000), executor, done);
+    });
+    const auto took = world.now_ms() - start;
+    ASSERT_TRUE(written) << "on node " << on;
+    EXPECT_EQ(written->mutation.settled, MutationSettled::finished) << "on node " << on << ": " << written->mutation.why;
+    EXPECT_LT(took, 4000u) << "on node " << on << ": the founding survey, 2.5 s, and the commit";
+  }
+  nodes.network().heal();
+}
+
+// A deadline too short for the founding survey refuses the first commit, and the node founds
+// nothing (the coordinator's condition, 2026-12-23): a peer it could not hear in that time may hold
+// the space, so a founding here could fork it. The refusal says so in time, and the space is
+// founded later from the peer that holds it.
+TEST(SimStore, AFirstCommitWhoseDeadlineCutsTheFoundingSurveyShortIsRefusedAndFoundsNothing) {
+  World world(20);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
+  nodes.network().partition({{0}, {1}});
+  // Node 1 is still on node 0's roster, silent: its answer may yet say it holds the space. Once
+  // node 0 counts it absent, founding alone is right (present nodes found), so the commit comes first.
+  const auto roster = nodes.node(0).context().nodes().active();
+  ASSERT_TRUE(std::any_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); }))
+      << "node 1 left node 0's roster before the commit; the case needs it present and silent";
+  const auto start = world.now_ms();
+  const auto refused = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(space, {heads::RegisterOp::put("b", bytes("0"))}, std::chrono::milliseconds(1500), executor, done);
+  });
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->mutation.settled, MutationSettled::refused) << refused->mutation.why;
+  EXPECT_FALSE(refused->mutation.outcome);
+  EXPECT_NE(refused->mutation.why.find("not founded"), std::string::npos) << refused->mutation.why;
+  EXPECT_LT(world.now_ms() - start, 1500u) << "refused before the deadline, not answered by it";
+
+  // Node 1 founds on its side, with time enough.
+  const auto there = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(1).registers().commit(space, {heads::RegisterOp::put("a", bytes("1"))}, std::chrono::milliseconds(5000), executor, done);
+  });
+  ASSERT_TRUE(there && there->mutation.finished) << (there ? there->mutation.why : "never answered");
+  // Nothing founded here, then or later: no work of that commit runs on past its answer.
+  const auto settle_from = world.now_ms();
+  ASSERT_TRUE(test::run_paced(world, [&] { return world.now_ms() - settle_from >= 10000; }));
+  // The heads as held, which reads no peer and so founds nothing itself.
+  const auto here = stores.api(0).heads().heads(space);
+  ASSERT_TRUE(here.known) << here.why;
+  EXPECT_LE(here.report.preferred.generation, 1u) << "node 0 founded the space it was refused";
+
+  // Healed, node 0's next commit stands on node 1's history, not a founding of its own.
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto after = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("b", bytes("0"))}, deadline, executor, done); });
+  ASSERT_TRUE(after && after->mutation.finished) << (after ? after->mutation.why : "never answered");
+  const auto got = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "a", deadline, executor, done); });
+  ASSERT_TRUE(got && got->finished);
+  EXPECT_TRUE(got->value) << "node 0's commit did not stand on node 1's founding";
+}
+
 // A node stops promptly whatever its peers do (law 4: an ordinary stop always works). Stopped in
 // the middle of a split, with the head replicator offering a commit's claims to a peer cut off,
 // the stop cancels that call rather than waiting out its deadline (it waited up to the exchange's

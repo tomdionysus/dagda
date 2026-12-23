@@ -60,6 +60,11 @@ Changed:
 
 Added:
 
+- **`MutationEvidence::settled`**, how a commit settled in one value: `finished`, `short_of_majority`,
+  `refused` (nothing was written), `stopped` or `may_land` (the default: the deadline passed, or it failed after
+  this node took it). Set by `Registers::commit`, `Heads::mutate` and `Heads::mutate_delta`; the flags agree with
+  it. The table is in docs/guide/registers.md. `heads::CommitMayLand`, a `HeadsNotReady`, is what `heads::Space`
+  throws for a commit that failed after its replica took an attempt; every other throw means nothing was written.
 - **`agree::DurableStore`**, a durable `dannan::agree::AcceptorStore`: one agreement space's promises and values on
   disk, so a node that restarts still holds every vote it answered for: each file has a salt of its own and is sealed
   under a key drawn from it and the node-local key, by the `dannan::crypto::Suite` given in `Parts`. It takes the
@@ -89,6 +94,14 @@ Added:
   record. The counts were kept before and not published.
 
 Fixed:
+
+- **A first commit into a new space no longer outlives its deadline across a split.** A node holding a space only
+  at genesis reads its peers before its first commit, and founds the space when none holds it: a survey of
+  `founding_survey_call` and then the founding commit stored on every active peer, each waiting out a peer cut off
+  by the split, about 5 s together. The read is now bounded by the commit's deadline less a reserve (a tenth, 500 ms
+  at most), a founding it cuts short founds nothing and is refused with its reason, and the founding commit is
+  stored on this node and the peers that answered the survey, not waited for again on one that was silent (every
+  founder builds the same one).
 
 - **A member that has not opened a head space no longer holds its convergence back.** A node offers each space's head
   to every active member, and counted one that answered `space_not_open` as one still to be reached. So where members

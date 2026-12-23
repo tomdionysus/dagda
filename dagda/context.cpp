@@ -12,6 +12,7 @@
 #include <boost/asio/post.hpp>
 #include <future>
 #include <memory>
+#include <type_traits>
 #include <utility>
 
 #include "dagda/contract/stopping.h"
@@ -104,6 +105,7 @@ template <class T>
 T stopping_answer() {
   T out;
   out.why = node_stopping;
+  if constexpr (std::is_same_v<T, MutationEvidence>) out.settled = MutationSettled::refused;
   return out;
 }
 
@@ -674,11 +676,36 @@ namespace {
 
 // A commit that stands here and no majority was seen to hold: not finished, and not refused.
 void say_short(MutationEvidence& out, const heads::CommitNotReplicated& short_of) {
+  out.settled = MutationSettled::short_of_majority;
   out.short_of_majority = true;
   out.held = short_of.held();
   out.needed = short_of.needed();
   out.outcome = short_of.outcome();
   out.why = short_of.what();
+}
+
+// How a commit that threw settled: stopped, may land (heads::CommitMayLand: an attempt reached
+// this node's replica), or refused, with nothing written.
+void say_thrown(MutationEvidence& out, const std::exception& error) {
+  out.why = error.what();
+  if (dynamic_cast<const contract::MaintenanceStopping*>(&error)) {
+    out.settled = MutationSettled::stopped;
+    out.stopped = true;
+  } else if (dynamic_cast<const heads::CommitMayLand*>(&error)) {
+    out.settled = MutationSettled::may_land;
+  } else {
+    out.settled = MutationSettled::refused;
+  }
+}
+
+// The commit's work, bounded by its deadline less what answering takes (a tenth, 500 ms at
+// most), or by the caller's own if sooner: a first commit's read of its peers, a founding survey
+// among it, ends there and refuses rather than answering late (heads::Space::mutate).
+dannan::sched::WorkContext bounded(Node& node, std::chrono::milliseconds deadline, const dannan::sched::WorkContext& work) {
+  const auto reserve = std::min<std::chrono::milliseconds>(deadline / 10, std::chrono::milliseconds(500));
+  auto by = node.dannan().time().source().now() + (deadline - reserve);
+  if (work.deadline() != dannan::contract::TimePoint{} && work.deadline() < by) by = work.deadline();
+  return dannan::sched::WorkContext(work.frame_type(), by, work.cancellation(), work.origin(), work.allowed());
 }
 
 }  // namespace
@@ -692,29 +719,29 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
   // The guard is taken here, once, for mutate() and mutate_delta().
   if (!NodeAlive::run(_node, [&] {
         MutationEvidence refused;
+        refused.settled = MutationSettled::refused;
         refused.why = _node.spaces() ? node_stopping : heads_off;
-        run_on_spaces<MutationEvidence>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused),
-                                        [node = &_node, space, mutation = std::move(mutation), identity, retries, work, supplied] {
-                                          MutationEvidence out;
-                                          auto* found = node->spaces()->find(space);
-                                          if (!found) {
-                                            out.why = space_not_open;
-                                            return out;
-                                          }
-                                          try {
-                                            out.outcome = supplied ? found->mutate_delta(work, mutation, retries, identity)
-                                                                   : found->mutate(work, mutation, retries, identity);
-                                            out.finished = true;
-                                          } catch (const heads::CommitNotReplicated& short_of) {
-                                            say_short(out, short_of);
-                                          } catch (const contract::MaintenanceStopping& stopping) {
-                                            out.stopped = true;
-                                            out.why = stopping.what();
-                                          } catch (const std::exception& error) {
-                                            out.why = error.what();
-                                          }
-                                          return out;
-                                        });
+        run_on_spaces<MutationEvidence>(
+            _node, deadline, executor, std::move(done), std::move(late), std::move(refused),
+            [node = &_node, space, mutation = std::move(mutation), identity, retries, work = bounded(_node, deadline, work), supplied] {
+              MutationEvidence out;
+              auto* found = node->spaces()->find(space);
+              if (!found) {
+                out.settled = MutationSettled::refused;
+                out.why = space_not_open;
+                return out;
+              }
+              try {
+                out.outcome = supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity);
+                out.settled = MutationSettled::finished;
+                out.finished = true;
+              } catch (const heads::CommitNotReplicated& short_of) {
+                say_short(out, short_of);
+              } catch (const std::exception& error) {
+                say_thrown(out, error);
+              }
+              return out;
+            });
       }))
     refuse(executor, std::move(done), stopping_answer<MutationEvidence>());
 }
@@ -823,46 +850,52 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
   late.mutation.why = "the deadline passed with the commit still running; it may yet land";
   const bool ran = NodeAlive::run(_node, [&] {
     RegisterEvidence refused;
+    refused.mutation.settled = MutationSettled::refused;
     refused.mutation.why = _node.spaces() ? node_stopping : heads_off;
     std::string why;
     auto map = map_of(space, why);
     if (!map) {
       RegisterEvidence unknown;
+      unknown.mutation.settled = MutationSettled::refused;
       unknown.mutation.why = why;
       refuse(executor, std::move(done), std::move(unknown));
       return;
     }
-    run_on_spaces<RegisterEvidence>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused),
-                                    [node = &_node, space, map, ops = std::move(ops)]() mutable {
-                                      RegisterEvidence out;
-                                      auto* found = node->spaces()->find(space);
-                                      if (!found) {
-                                        out.mutation.why = space_not_open;
-                                        return out;
-                                      }
-                                      const auto written = std::make_shared<heads::RegisterWritten>();
-                                      try {
-                                        out.mutation.outcome = found->mutate_delta(map->mutation(std::move(ops), written));
-                                        out.mutation.finished = true;
-                                        out.written = written->versions;
-                                      } catch (const heads::CommitNotReplicated& short_of) {
-                                        say_short(out.mutation, short_of);
-                                        out.written = written->versions;
-                                      } catch (const heads::RegisterConflict& conflict) {
-                                        out.conflict = conflict.key();
-                                        out.found = conflict.found();
-                                        out.mutation.why = conflict.what();
-                                      } catch (const contract::MaintenanceStopping& stopping) {
-                                        out.mutation.stopped = true;
-                                        out.mutation.why = stopping.what();
-                                      } catch (const std::exception& error) {
-                                        out.mutation.why = error.what();
-                                      }
-                                      return out;
-                                    });
+    run_on_spaces<RegisterEvidence>(
+        _node, deadline, executor, std::move(done), std::move(late), std::move(refused),
+        [node = &_node, space, map, ops = std::move(ops),
+         work = bounded(_node, deadline,
+                        dannan::sched::WorkContext(dannan::sched::FrameType::loader, {}, nullptr, "dagda::Context::Registers::commit"))]() mutable {
+          RegisterEvidence out;
+          auto* found = node->spaces()->find(space);
+          if (!found) {
+            out.mutation.settled = MutationSettled::refused;
+            out.mutation.why = space_not_open;
+            return out;
+          }
+          const auto written = std::make_shared<heads::RegisterWritten>();
+          try {
+            out.mutation.outcome = found->mutate_delta(work, map->mutation(std::move(ops), written));
+            out.mutation.settled = MutationSettled::finished;
+            out.mutation.finished = true;
+            out.written = written->versions;
+          } catch (const heads::CommitNotReplicated& short_of) {
+            say_short(out.mutation, short_of);
+            out.written = written->versions;
+          } catch (const heads::RegisterConflict& conflict) {
+            out.conflict = conflict.key();
+            out.found = conflict.found();
+            out.mutation.settled = MutationSettled::refused;
+            out.mutation.why = conflict.what();
+          } catch (const std::exception& error) {
+            say_thrown(out.mutation, error);
+          }
+          return out;
+        });
   });
   if (!ran) {
     RegisterEvidence stopped;
+    stopped.mutation.settled = MutationSettled::refused;
     stopped.mutation.why = node_stopping;
     refuse(executor, std::move(done), std::move(stopped));
   }
