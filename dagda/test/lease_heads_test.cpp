@@ -116,6 +116,7 @@ TEST(LeaseHeads, ATakeoverPastTheAbsenceWindowAndTheFenceOnTheContract) {
   options.leases.absence = std::chrono::milliseconds(500);
   auto& a = cluster.add("a", options);
   auto& b = cluster.add("b", options);
+  cluster.add("c", options);  // with A away, B needs one more member to make a majority
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
@@ -167,6 +168,7 @@ TEST(LeaseHeads, ATakeoverOnANodeThatNeverReadTheRecordStillRaisesTheEpoch) {
   options.leases.absence = std::chrono::milliseconds(500);
   auto& a = cluster.add("a", options);
   auto& b = cluster.add("b", options);
+  cluster.add("c", options);  // with a away, b needs one more member to make a majority
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
 
@@ -193,8 +195,8 @@ TEST(LeaseHeads, ATakeoverOnANodeThatNeverReadTheRecordStillRaisesTheEpoch) {
   }
 }
 
-// A claim is taken only once a majority of the active nodes hold it (the maintainer,
-// 2026-11-29: "Majority, opt-in"; the lease space always asks). With b present but refusing
+// A claim is taken only once a majority of the members hold it (the maintainer, 2026-11-29:
+// "Majority, opt-in"; the lease space always asks). With b present but refusing
 // every head a offers, a's claim stands on a alone: acquire fails, saying so, and a does not
 // read the claim as its own, so a second acquire cannot answer `held` for it. Once b accepts
 // again, the next acquire confirms the same claim and takes it at epoch 1.
@@ -333,6 +335,7 @@ TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
     Cluster cluster;
     auto& a = cluster.add("a");
     auto& b = cluster.add("b");
+    auto& c = cluster.add("c");  // with a away, b needs one more member to make a majority
     cluster.start_all();
     ASSERT_TRUE(cluster.converged());
     const auto first = a.api().leases().acquire("test", "work", deadline);
@@ -360,11 +363,12 @@ TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
     std::filesystem::remove_all(a.state());
     std::filesystem::copy(saved.path() / "state", a.state(), std::filesystem::copy_options::recursive);
     const auto get_heads = a.options().exchange.numbers.get_heads;
-    b.interpose(
-        [get_heads](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
-          if (type == get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
-          return std::nullopt;
-        });
+    for (auto* peer : {&b, &c})
+      peer->interpose([get_heads](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                  const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+        if (type == get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+        return std::nullopt;
+      });
     a.start();
     ASSERT_TRUE(cluster.converged());
     ASSERT_TRUE(test::wait_until([&] { return a.api().leases().read("test", "work") == let_go.lease; }, settle))
@@ -378,12 +382,13 @@ TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
     }
     // It could not compare its records with a majority, so it says so and writes nothing.
     EXPECT_EQ(again.outcome, Acquisition::Outcome::failed) << lease::outcome_name(again.outcome);
-    EXPECT_NE(again.why.find("compared with 1 of 2 active nodes, and a claim needs 2"), std::string::npos) << again.why;
+    EXPECT_NE(again.why.find("compared with 1 of 3 members, and a claim needs 2"), std::string::npos) << again.why;
     EXPECT_EQ(a.api().leases().read("test", "work"), let_go.lease) << "a refused claim changed the record";
 
     // Heard again, a decides on its own record and writes, and the join finds b's claim standing: lost. Once it holds
     // b's record, it does not write: held elsewhere.
     b.interpose({});
+    c.interpose({});
     const auto joined = a.api().leases().acquire("test", "work", deadline);
     EXPECT_EQ(joined.outcome, Acquisition::Outcome::lost) << lease::outcome_name(joined.outcome) << ": " << joined.why;
     const auto after = a.api().leases().acquire("test", "work", deadline);

@@ -221,7 +221,13 @@ Fixed:
 - **Also in 0.8.6:** the lease's majority read, the converged read bounded by one time point and the commit refused on a
   head stamped past `max_ahead` (the next three entries) shipped first in 0.8.6, whose notes below describe them; the
   entries here add what 0.9.0 has beyond that.
-- **A lease is claimed only on a record compared with a majority of the active nodes.** `acquire` and `take_over` can
+- **A lease's majority is of the cluster's agreed members, not of the nodes active just then.** After about 30 s of a
+  split each side counted itself as the whole cluster, and both could be granted one lease at one epoch. Now a member
+  that is down or cut off still counts, so at most one side can. **The cost: no lease is taken, released or taken over
+  while half or more of the members are away, so in a cluster of two nodes neither takes over from the other while it
+  is down.** `Nodes::retire()` takes a node gone for good out of the count. Only the lease space counts so
+  (`SpaceSpec::majority_of_members`); a host's own majority spaces keep the active nodes (`docs/guide/leases.md`).
+- **A lease is claimed only on a record compared with a majority.** `acquire` and `take_over` can
   now answer `failed`, with nothing written, where they claimed before. `docs/guide/leases.md` says when and what to do.
 - **A converged read holds its space for one `survey_call` at most.** A peer that never answers could hold a converged
   read, and every call queued behind it on the space, for several survey calls. One time point now bounds the whole

@@ -82,15 +82,14 @@ A `failed` acquisition whose deadline passed may still land. Reading the record 
 ### The record is compared with a majority before a claim is written
 
 From 0.9.0 a claim, by `acquire` or `take_over`, is written only once this node's record has been compared
-with the heads of a majority of the active nodes, itself counted. Before, a node just restored from an older
+with the heads of a majority of the cluster's members, itself counted. Before, a node just restored from an older
 copy, or just back from a cut, could claim at an epoch already given out. What this changes for a caller:
 
 - When too few answer, the outcome is `failed`, nothing has been written and no epoch is used up. `why`
   gives the count and names each node left out with its reason:
-  `the lease's record was compared with 1 of 3 active nodes, and a claim needs 2; not <host> (<why>); not ...`
+  `the lease's record was compared with 1 of 3 members, and a claim needs 2; not <host> (<why>); not ...`
 - It is an ordinary passing failure. Try again later, with a pause, as for any commit that did not get its
-  majority. A node that is down leaves the active nodes after Dannan's `dead_after` (30 s by default), and
-  is then no longer counted.
+  majority. A member that is down still counts, and is named as "a member that is not active".
 - The comparison ends as soon as a majority has answered, so a slow node beyond it costs nothing. A node
   that is needed and does not answer costs up to 2.5 s, within the caller's deadline.
 - A commit made on another node meanwhile does not disturb it.
@@ -101,7 +100,33 @@ copy, or just back from a cut, could claim at an epoch already given out. What t
 - An acquire, take-over or release queues nothing ahead of its own read: it starts from the record held
   here and does not wait for a refresh of it, so its deadline is spent on the read that decides.
 
-The majority is of the active nodes, not of all members, so a node cut off alone can still claim (below).
+### The majority is of the members, not of the nodes that can be heard
+
+From 0.9.0 the majority is of the cluster's *agreed members*: every node that has joined, up or down
+(Dannan's `Nodes::members()`). Before, it was of the nodes active just then, so after about 30 s of a split each
+side counted itself as the whole cluster, and both could be granted one lease. Now at most one side can.
+
+The cost is that no lease is taken, released or taken over while half or more of the members are away:
+
+| Members | May be away |
+|---------|-------------|
+| 1       | 0           |
+| 2       | 0           |
+| 3       | 1           |
+| 4       | 1           |
+| 5       | 2           |
+
+**In a cluster of two nodes, neither can take over the other's lease while the other is down.** Work that must
+move when one node is lost needs three members. A lease already held stays held: `standing` asks nobody.
+
+A member that has gone for good keeps its place in the count until an operator retires it
+(`Nodes::retire()`), on each node that is left. Retiring needs no lease and no majority: it is local to the node it
+runs on, so a host whose own retirement step is fenced by a lease must let the operator retire first, or a cluster of
+two that has lost one can never take that lease again. Retire only a node that will not come back: retiring one that is
+merely cut off gives both sides a majority again. Join new nodes to a whole cluster, not to one side of a split, for
+the same reason. Standing a member down (`Nodes::stand_down()`) does not take it out of this count.
+
+Only leases count this way. A space opened with `RegisterOptions::majority` still counts the active nodes.
 
 `rank` orders several candidate takers: a node the owner ranks `r` waits `r` times the rank step
 (`LeaseOptions::rank_step`, 30 s by default) from when it first found the lease free, so the
@@ -129,11 +154,10 @@ was cut off rather than stopped still believes it holds the lease until its view
 takeover. So two nodes can both believe they hold a lease until their views fold together. Code
 that acts under a lease must allow for that, and the fence below is how it does.
 
-This is not only a matter of a moment. Take two nodes that reach each other only through a third.
-When the third is away for longer than about 30 s, each of the two counts itself as the whole cluster,
-and both can be granted a free lease, at the same epoch, for as long as the third stays away. A fence by epoch does
-not tell those two apart. Work done under a lease must bear being done twice, or must not start
-while a member cannot be reached.
+A holder that is cut off can go on believing for as long as the split lasts. The larger side takes the lease
+over at the next epoch once the absence window has passed, and the fence refuses the old one. Up to 0.8.6 two sides
+could also both be granted a free lease, at one epoch, which no fence tells apart; from 0.9.0 a claim needs a majority
+of the members, so they cannot.
 
 A known fault makes a holder lose a lease it was rightly granted. A release is written at the old epoch plus one. If it
 does not reach a majority, it stays on the node that made it and is offered again when the cluster
@@ -214,18 +238,15 @@ of a client's connection rather than a node's absence (Lir's client ids and will
   and then the window; a window below `dead_after` adds nothing.
 
 Each is a majority commit, as `acquire` is: a lease is taken, released or taken over only where a
-majority of the active nodes holds the record. *Active* is as each node sees it: a node that has
-heard nothing from its peers for Dannan's `dead_after` (30 s by default) counts only the nodes it
-still hears. So the majority refuses a minority side at the start of a split, and not for long: a
-node cut off alone is then a majority of one, and may take a lease whose holder has been absent for
-the window. Until the heal, both sides can hold one name, which is the case the epoch and its fence
-are for.
+majority of the members holds the record. A minority side is refused for as long as the split lasts. A
+holder on that side may still believe it holds its lease after the larger side has taken it over,
+until the heal, which is the case the epoch and its fence are for.
 
-From 0.8.6 a claim first reads the lease's record from a majority of the active nodes, the same
+A claim first reads the lease's record from a majority of the members, the same
 majority its commit needs, so an epoch already given out elsewhere is seen before this node proposes
-one. The read asks every active peer at once and goes on as soon as a majority has answered with
+one. The read asks every active member at once and goes on as soon as a majority has answered with
 heads this node's view covers, within half the call's deadline. Short of that the claim is `failed`,
-`why` names each node left out and the reason, and nothing is written. A node alone is its own majority.
+`why` names each node left out and the reason, and nothing is written. A cluster of one node is its own majority.
 
 Where that is not enough, use one of these instead:
 
