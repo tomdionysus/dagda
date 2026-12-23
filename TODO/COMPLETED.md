@@ -4706,3 +4706,7 @@ the coordinator gets that list.
 ## 2026-12-21: met-majority merged (develop f57e99351)
 
 A deferred replicated write short of its level's floor is no longer `met`; what landed is `landed_durable`. Release build at -j1 on jupiter. Red tree d5c907621 (tests only): `StoreDurabilityBarrier.AWriteThatEndedShortIsDurableAtWhatLandedButNotMet` and `.AContractWriteShortOfAMajorityIsNotMet` both FAIL. Green b8a6e1b10: both pass. Suite (Macha fixtures): 1569 passed, 3 skipped, 1 failed (`NodeMaintenance.APeerGivenANewIdReleasesNothingItClaimedHereUnderTheOldOne`, :1257, author guard; a finding, not met's by reading). Counts sent to the coordinator for Anghammarad.
+
+## 2026-12-23: leases count a majority of the agreed members
+
+`feature/lease-majority` merged into develop at 087326d6f (`--no-ff`, tree identical to the gated head plus the leases.md paragraph 68112d752). Gate on mars, Release, Dannan 0.15.0, develop taken in (4370d48be): whole suite with the examples 1649 passed, 0 failed, 3 skipped; the permission cases 3/3 unprivileged. A lease takes a majority of `Nodes::members()`, departed and stood-down included; a node alone takes none; an even split of four gives neither side one; two nodes with one down take none until `retire()`. Register majority spaces still count the active nodes. Seen before landing by the coordinator, Manannan and Ilmarinen; none held it. leases.md adds that `retire()` needs no lease, so a host must not fence its retire step behind one (Manannan's two-member cycle).
