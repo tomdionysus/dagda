@@ -296,6 +296,78 @@ std::optional<lease::Acquisition> acquire(World& world, test::SimStore& stores, 
   return call<lease::Acquisition>(world, [&](auto executor, auto done) { stores.api(i).leases().acquire("test", name, deadline, executor, done); });
 }
 
+// "Kept, not yet safe" (the maintainer, 2026-12-23): a register commit that stands says how many nodes
+// were seen to hold it, how many its answer needed and how many members the cluster has, whether it
+// finished or not and whether its space asks for a majority or not. A node cut off long enough to count
+// itself alone keeps the write on its own disk and says 1 of 3: no answer claims more than is true.
+TEST(SimStore, ARegisterCommitSaysHowManyNodesHoldItAndOfHowManyMembers) {
+  World world(67);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto asking = Context::Registers::defaults();
+  asking.majority = true;
+  heads::SpaceId majority;
+  heads::SpaceId plain;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto first =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/evidence-majority", asking, deadline, executor, done); });
+    ASSERT_TRUE(first && first->opened) << (first ? first->why : "never answered");
+    majority = first->space;
+    const auto second = call<SpaceOpened>(world, [&](auto executor, auto done) {
+      stores.api(i).registers().open("test/evidence-plain", Context::Registers::defaults(), deadline, executor, done);
+    });
+    ASSERT_TRUE(second && second->opened) << (second ? second->why : "never answered");
+    plain = second->space;
+  }
+  const auto put = [&](const heads::SpaceId& space, const char* value) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes(value))}, deadline, executor, done);
+    });
+  };
+
+  // The cluster whole: a majority of three was needed and seen, and the answer says of how many.
+  const auto whole = put(majority, "whole");
+  ASSERT_TRUE(whole && whole->mutation.finished) << (whole ? whole->mutation.why : "never answered");
+  EXPECT_GE(whole->mutation.held, 2u);
+  EXPECT_LE(whole->mutation.held, 3u);
+  EXPECT_EQ(whole->mutation.needed, 2u);
+  EXPECT_EQ(whole->mutation.members, 3u);
+
+  // No majority asked: this node's disk is all the answer needed, and all it saw hold the commit.
+  const auto unasked = put(plain, "unasked");
+  ASSERT_TRUE(unasked && unasked->mutation.finished) << (unasked ? unasked->mutation.why : "never answered");
+  EXPECT_EQ(unasked->mutation.held, 1u);
+  EXPECT_EQ(unasked->mutation.needed, 1u);
+  EXPECT_EQ(unasked->mutation.members, 3u);
+
+  // Cut off at once, so node 0 still counts all three as active: it stands here, short, 1 of 3.
+  nodes.network().partition({{0}, {1, 2}});
+  const auto cut = put(majority, "cut");
+  ASSERT_TRUE(cut) << "never answered";
+  ASSERT_TRUE(cut->mutation.short_of_majority) << cut->mutation.why;
+  EXPECT_EQ(cut->mutation.held, 1u);
+  EXPECT_EQ(cut->mutation.needed, 2u);
+  EXPECT_EQ(cut->mutation.members, 3u);
+
+  // Cut off long enough to count itself alone: the write is kept, and the answer says one disk of three.
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  const auto alone = put(majority, "alone");
+  ASSERT_TRUE(alone) << "never answered";
+  ASSERT_TRUE(alone->mutation.outcome) << alone->mutation.why;
+  EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.members, 3u);
+  const auto alone_plain = put(plain, "alone");
+  ASSERT_TRUE(alone_plain) << "never answered";
+  ASSERT_TRUE(alone_plain->mutation.outcome) << alone_plain->mutation.why;
+  EXPECT_EQ(alone_plain->mutation.held, 1u);
+  EXPECT_EQ(alone_plain->mutation.needed, 1u);
+  EXPECT_EQ(alone_plain->mutation.members, 3u);
+}
+
 TEST(SimStore, ANodeCutOffAloneTakesNoLeaseAndTheLargerSideDoes) {
   World world(51);
   NetworkFaults faults;
