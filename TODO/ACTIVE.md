@@ -19,6 +19,8 @@ Next, in order:
 
 **Hearth questions (the coordinator, 2026-12-23, low priority, after the first-commit bound, nothing ahead of 0.9.0):** a TAO-shaped graph on registers, an edge a key (source, type, order, destination), about 10^9 edges, thousands of writes a second: keys per space and commit cost, commits a second per space under many writers, spaces open per node, partial placement, reverse listing, a 10^7-key prefix. Answer as of 0.10.0, "not yet, and what it takes" where so; real gaps become Dagda items placed with the maintainer.
 
+**Advert cap finding (the coordinator, 2026-12-23), for 0.9.0 after the first-commit bound and ci-tidy:** each exchanged space uses two Dannan adverts on its node (generation and write-copies, heads/exchange.cpp:180-182); the store and wrap about four; Dannan caps a node at 64, so about 29 spaces. The generation drop logs at debug on every advertise (exchange.cpp:1507-1514). Ilmarinen: 16 shards plus its directory by default (17), up to 1024 at init; others 1 to 5 each; hosts sharing one node add up. Mend: red sim test first (open spaces past the cap, commit, expect the drop counted); then warn, at most once per space per interval on the injected clock; a count and last reason in heads Status (write-copies drop too); registers.md states the limit. Asked the coordinator whether SpaceOpened should also report it (a contract addition), for 0.9.0 or 0.10.0.
+
 Waits on others: Lir is told the renumbering by the coordinator when it opens. Tir ML reported saturn's run 3 node back with 17 DATA and 4 CONTROL debts; asked to send the owe and settle lines if they stay flat for an hour with every peer up.
 
 ### P0: a holder with no word on what is referenced frees nothing (the maintainer, 2026-12-21)
