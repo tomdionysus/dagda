@@ -451,3 +451,18 @@ inside the grace and gone after it, a claimed copy kept: `NodeMaintenance.AHolde
   maintainer rejected that, and why.
 - Mimir, Anghammarad and Ilmarinen should not design round this: it is Dagda's fault and is fixed here.
 - Fix (2) of the push-back work (tombstones to absent members) waits on this: it is the same question.
+
+## References held in agreement registers (recommended to the coordinator, 2026-12-23)
+
+A Dannan agreement register's value is opaque to Dagda, so a reference held only there is invisible to the
+collector: kept for ever today, and freed while still named once stage 1 (an object also claimed, every claim
+released) or stage 3 (the unclaimed rule) lands. Every system naming objects from agreement is reached
+(Anghammarad, Kvasir's manifests, Mimir's ranges, Lugh). Recommended: an agreement space is a claim space
+like any other, and its host answers the audit. The host claims what an agreement change names before
+committing it; on each node serving the space the host gives Dagda, in the composition root, a reader that
+says which of a page of ids the space still names at its chosen value, with that version; the audit asks it
+in place of an inventory, and the unclaimed rule asks it too. No reader, or no answer: holders keep and say
+why. Rejected: parsing references from agreement values (a format in Dannan's opaque values), a global
+reachability provider (a view of the domain), mirroring into register spaces (writes twice). Rides stage 2
+(0.10.0, v20). Until then the rule, documented from 0.9.0: an object named from an agreement register is
+also named from a Dagda register or head space, or claimed. Awaiting the coordinator's yes.
