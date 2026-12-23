@@ -275,6 +275,123 @@ TEST(SimStore, ALeaseTakenOnOneNodeIsRefusedOnAnother) {
   EXPECT_EQ(there->outcome, lease::Acquisition::Outcome::held_elsewhere) << there->why;
 }
 
+// A lease's majority is of the cluster's agreed members, not of the nodes a node can still hear
+// (the maintainer, 2026-12-21): after a split both sides drop the other from their roster, and a
+// count of what is left would let each side take the same lease.
+
+// Every node knows every other, and has it in its agreed members.
+bool everyone_is_a_member(SimNodes& nodes) {
+  if (!everyone_knows_everyone(nodes)) return false;
+  for (size_t i = 0; i < nodes.size(); ++i)
+    if (nodes.node(i).context().nodes().members().size() != nodes.size()) return false;
+  return true;
+}
+
+// Paces the world until node `i`'s roster holds `count` nodes, itself included.
+bool roster_falls_to(World& world, SimNodes& nodes, size_t i, size_t count) {
+  return test::run_paced(world, [&] { return nodes.node(i).context().nodes().active().size() == count; }, std::chrono::seconds(120));
+}
+
+std::optional<lease::Acquisition> acquire(World& world, test::SimStore& stores, size_t i, const std::string& name) {
+  return call<lease::Acquisition>(world, [&](auto executor, auto done) { stores.api(i).leases().acquire("test", name, deadline, executor, done); });
+}
+
+TEST(SimStore, ANodeCutOffAloneTakesNoLeaseAndTheLargerSideDoes) {
+  World world(51);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+
+  const auto alone = acquire(world, stores, 0, "writer");
+  ASSERT_TRUE(alone) << "never answered";
+  EXPECT_EQ(alone->outcome, lease::Acquisition::Outcome::failed) << lease::outcome_name(alone->outcome) << ": " << alone->why;
+  EXPECT_FALSE(stores.api(0).leases().read("test", "writer")) << "a refused claim was written";
+
+  const auto larger = acquire(world, stores, 1, "writer");
+  ASSERT_TRUE(larger) << "never answered";
+  EXPECT_EQ(larger->outcome, lease::Acquisition::Outcome::taken) << lease::outcome_name(larger->outcome) << ": " << larger->why;
+  nodes.network().heal();
+}
+
+// Neither half of an even split is a majority, so neither takes it.
+TEST(SimStore, NeitherHalfOfAnEvenSplitTakesALease) {
+  World world(52);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 4, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+
+  nodes.network().partition({{0, 1}, {2, 3}});
+  for (size_t i = 0; i < 4; ++i) ASSERT_TRUE(roster_falls_to(world, nodes, i, 2)) << "node " << i << " still lists the other half";
+  for (const size_t i : {size_t{0}, size_t{2}}) {
+    const auto half = acquire(world, stores, i, "writer");
+    ASSERT_TRUE(half) << "node " << i << " never answered";
+    EXPECT_EQ(half->outcome, lease::Acquisition::Outcome::failed) << "node " << i << " " << lease::outcome_name(half->outcome) << ": " << half->why;
+  }
+  nodes.network().heal();
+}
+
+// The cost, and its way out: with one of two members gone no lease is taken, until an operator
+// retires the one that has gone for good.
+TEST(SimStore, OneOfTwoMembersTakesALeaseOnlyOnceTheOtherIsRetired) {
+  World world(53);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+
+  nodes.network().partition({{0}, {1}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists node 1";
+  const auto before = acquire(world, stores, 0, "writer");
+  ASSERT_TRUE(before) << "never answered";
+  EXPECT_EQ(before->outcome, lease::Acquisition::Outcome::failed) << lease::outcome_name(before->outcome) << ": " << before->why;
+
+  ASSERT_TRUE(nodes.node(0).context().nodes().retire(nodes.id(1)));
+  const auto after = acquire(world, stores, 0, "writer");
+  ASSERT_TRUE(after) << "never answered";
+  EXPECT_EQ(after->outcome, lease::Acquisition::Outcome::taken) << lease::outcome_name(after->outcome) << ": " << after->why;
+}
+
+// The control: a host's own majority space keeps its rule, a majority of the active nodes, so a
+// node long cut off still finishes a register commit there.
+TEST(SimStore, AMajorityRegisterSpaceStillCountsTheActiveNodes) {
+  World world(54);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto options = Context::Registers::defaults();
+  options.majority = true;
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/active-majority", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  const auto put = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done); });
+  ASSERT_TRUE(put) << "never answered";
+  EXPECT_TRUE(put->mutation.finished) << put->mutation.why;
+  nodes.network().heal();
+}
+
 // A register list runs on the node's clock (Dannan: a hosted system takes every clock from
 // context.time()). Its budget's deadline is set on the node's time source, so the map checks it
 // there too; checked against the process's steady clock, under the world's it stopped at once,

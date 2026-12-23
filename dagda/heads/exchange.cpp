@@ -875,17 +875,28 @@ PublishedCommit Exchange::publish_commit(const std::vector<Peer>& nodes, const R
 
 PublishedCommit Exchange::publish_to_active(const Record& record) { return publish_commit(_context.nodes().active(), record, {}, FrameType::control); }
 
+std::set<NodeId> Exchange::majority_nodes(const std::vector<Peer>& active) const {
+  std::set<NodeId> out;
+  if (_space->spec().majority_of_members)
+    out = _context.nodes().members();
+  else
+    for (const auto& peer : active) out.insert(peer.id);
+  if (out.empty()) out.insert(self());
+  return out;
+}
+
 std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
   const auto active = _context.nodes().active();
+  const auto counted = majority_nodes(active);
   const auto me = self();
-  const size_t count = std::max<size_t>(active.size(), 1);
+  const size_t count = counted.size();
   const size_t needed = count / 2 + 1;
   const auto acceptance = _space->replica().acceptance(record.hash);
   // Not accepted here: nothing to offer, and this node is not yet one of its holders.
   if (!acceptance) return {0, count};
   if (needed <= 1) return {1, count};
 
-  // Every active peer is offered it at once, each offer on a thread of its own and bounded by
+  // Every active peer that counts is offered it at once, each offer on a thread of its own and bounded by
   // majority_offer_call, and the first majority answers: a peer that takes an offer and never
   // answers it holds the commit that long at most, whichever peer it is (Ilmarinen's finding,
   // the maintainer's decision, 2026-12-02). The calls of the offers still running then are
@@ -902,7 +913,7 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
   std::vector<std::jthread> offers;
   offers.reserve(active.size());
   for (const auto& owner : active) {
-    if (owner.id == me) continue;
+    if (owner.id == me || !counted.contains(owner.id)) continue;
     offers.emplace_back([this, owner, &record, &acceptance, &bound, &tally] {
       current_offer = &bound;
       bool took = false;
@@ -1421,7 +1432,8 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
   if (replica.committed().generation <= 1) (void)discover_or_form({}, nullptr, &read);
   read.left.clear();
   const auto active = _context.nodes().active();
-  const size_t count = std::max<size_t>(active.size(), 1);
+  auto silent = majority_nodes(active);  // those not asked below: members that are not active
+  const size_t count = silent.size();
   const size_t needed = count / 2 + 1;
 
   // One node of the read: its call while that is out, then its heads, or why it gave none.
@@ -1450,6 +1462,7 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
 
   const auto arrivals = std::make_shared<contract::CallArrivals>();
   for (const auto& peer : active) {
+    if (!silent.erase(peer.id)) continue;
     auto& one = asked.emplace_back();
     one.peer = peer;
     if (peer.id == self()) {
@@ -1527,8 +1540,18 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
         else
           out.left_out.push_back({one.peer.host, !one.answered ? one.why : late ? too_late : "its head could not be had here"});
       }
-      if (out.compared >= needed) out.left_out.clear();
-      if (all || out.compared >= needed) return out;
+      if (out.compared >= needed) {
+        out.left_out.clear();
+        return out;
+      }
+      if (all) {
+        if (!silent.empty()) {
+          for (const auto& known : _context.nodes().roster())
+            if (silent.erase(known.id)) out.left_out.push_back({known.host, "a member that is not active"});
+          for (const auto& id : silent) out.left_out.push_back({dannan::identity::to_string(id), "a member that is not active"});
+        }
+        return out;
+      }
     }
     arrivals->wait_past(seen);
   }

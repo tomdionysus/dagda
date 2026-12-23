@@ -115,7 +115,7 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
       auto read = space.converged_by_majority(by);
       if (!read.by_majority()) {
         out.failure = "the lease's record was compared with " + std::to_string(read.compared) + " of " + std::to_string(read.active) +
-                      " active nodes, and a claim needs " + std::to_string(read.needed());
+                      " members, and a claim needs " + std::to_string(read.needed());
         for (const auto& node : read.left_out) out.failure += "; not " + node.host + " (" + node.why + ")";
         return out;
       }
