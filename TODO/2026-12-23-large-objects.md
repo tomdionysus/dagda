@@ -86,3 +86,37 @@ G1 and G2 as written (spec 5.1 to 5.6), with one change: **it has a multipart up
 - Who takes the union over a slot's majority for Mimir's reader port: the collector, or a Mimir node.
 - The rule that an object not yet on a majority is collected only by the node holding its reference.
 - Collections past 1 MiB, as a section, once Mimir sends the shape.
+
+## The design's direction (2026-12-23; reasoning only, nothing checked in code yet, nothing sent)
+
+This is where the thinking stood when the session's context ran out. It is a draft to write the design from, not the design.
+
+**The principle.** Dagda needs no upload state machine. Mimir's lease and piece list are replaced by three small things, each built on P0 stages 2 and 3: a hold, a manifest, and a ranged read. The store alone knows which objects are manifests.
+
+1. **The hold (G7's staged hold).** One hold per upload session, named (writer node, serial), time-bounded on each holder's own clock.
+   - `Objects::hold(duration)` gives one; `WriteOptions::hold` puts a write under it; each put carries it, so the holder records copy and hold together. `extend(hold, duration)` and `drop(hold)` are one small message a node, whatever the number of extents.
+   - A copy written under a hold and never claimed is freed when its last hold ends or is dropped, with no grace and no vote. This is safe only because, from stage 2, every reference is preceded by a retain on the holders (a register commit's own claims; a host's `Claims::retain` before an agreement change). A retain on a held copy makes an ordinary tagged claim; the hold then just ends.
+   - Several objects for one EXEC go under one hold and are dropped together.
+   - Holds are persisted in the claims ledger (a new operation, in the v20 format). A hold lost with its ledger leaves the copy to the ordinary unclaimed rule, the safe direction.
+   - A write of content that already exists takes the hold on the holders and copies no bytes.
+   - No host clock is ever compared with a holder's clock.
+2. **The manifest.** An ordinary content-addressed object, flagged as a manifest when written, listing (id, length, kind: bytes or manifest) with the total length, a format version, and an optional SHA-256 of the whole content.
+   - A value of one extent or less is a plain object; its id is its SHA-256. Above that the id is the manifest's. So the same bytes written the same way give the same id (a retry rewrites nothing), and no salt is needed, since claims are per space and dot.
+   - A tree (an entry may name a manifest), so there is no size bound: one 16 MiB manifest lists about 400,000 extents.
+   - `LargeWriter`: feed under backpressure, a bounded window of extents in flight, fixed cuts at `extent_size`, each extent an ordinary write under the session's hold at the asked level; finish writes the manifest, checks the caller's expected whole-content SHA-256 (Ilmarinen), and answers with summed evidence and the evidence of any extent not met. Refusal comes after the last byte and drops the hold.
+   - `Objects::assemble(entries)` builds a manifest over ids already written, of any lengths, copying no bytes: this is all multipart needs. Parts are ordinary objects named by Aonbharr's own entries.
+   - **How extents stay alive: two candidates, to decide.** (a) Recommended: a retain of a manifest expands it and claims every extent for the same space and dot, with the claim recording the root it came by ("via"); the audit asks the space about the root. One kind of audit, and absent nodes do not matter; the cost is a claim per extent each time the object is named (batched a node: a 5 TiB object is about 327,000 ids in a few messages). (b) Extents claimed by the manifest itself, freed when no member holds a claim or copy of it: one claim per naming, but a second kind of audit that must wait for every member known, since a member away may hold the manifest's only claim and none of its extents.
+   - The retain learns an id is a manifest from the holders' answer, so register entries and host pages carry bare ids: no typed references.
+3. **Ranged, streamed reads.** `read_range(id, offset, length)` on plain objects and manifests alike; `stat(id)` for the length; pull by `next()`, one piece handed out at a time.
+   - The seal is per extent (AES-256-GCM over the whole object), so a one-byte range decrypts its extent. Two candidates, to decide: a shared, bounded, evictable window of decrypted extents on the node's retained-memory budget, pieces copied out, with a ranged remote get so the wire carries only the range; or extents sealed in segments as part of v20, so a range decrypts only what it touches. Check what v20 already rewrites (`2026-12-06-layout-v20.md`) before recommending.
+   - G6's merged misses belong here: concurrent reads of one extent that miss make one fetch.
+4. **The host's reader (stage 2's port, not redesigned here).** Dagda never infers absence. A claim is released only on the space's word that it has seen the claim's dot and does not name the id. The answer must be true for the space, not the node: how the host knows (Mimir's union over a majority of each slot's set) is the host's, so Dagda learns nothing of slots. A merging write's dot is not covered by a node that has not received its run, which gives Mimir's rule for `ephemeral` with no special case.
+   - Open with Mimir: for a voted change, "covered" must mean settled (chosen or dead for good). A value accepted on a minority may be chosen much later by a recovery, so a union over a majority does not by itself cover an in-flight accept. Mimir must say how a node knows a dot is settled (Dannan 0.16.0's per-slot stamp floor may be the hook); until it can, it answers "cannot say" and nothing is freed.
+   - The hosts described the port as an enumeration (paged, with a cursor, at a root); stage 2's audit asks about a page of the holder's ids. Reconcile in stage 2: the host's enumeration builds the node's inventory of the space, as a head walk does for a register.
+5. **`ephemeral` for Mimir:** check that a read finds a queued `ephemeral` object at once on the accepting node; its state is the ticket's evidence and `copies()`.
+6. **Not in Dagda:** Mimir's extent list in the key (APPEND, SETRANGE), its small-tail inlining, per-client caps. Manifest entries that slice an object are left out until a host needs them; the format has a version.
+7. **Formats, all riding the v20 cut:** the manifest flag on an object; hold records; the claim's root; new message numbers (put under a hold, extend and drop, ranged get, stat, a retain reply that flags manifests). Contract version 10.
+
+**Decisions to put to the maintainer, each with a recommendation:** multipart by `assemble` in 0.10.0; extents claimed through the root (a) over (b); the read window over segment seals unless v20 makes segments cheap; the large object's id is the manifest's, with the content digest a checked field; the hold as above.
+
+**Then:** the red tests by stage (hold, manifest and writer, assemble, ranged read, the collector over manifests), and the build order.
