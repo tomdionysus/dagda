@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <set>
@@ -72,8 +73,8 @@ struct DAGDA_EXPORT ControlDebt {
 /// out: at once while 1024 DATA debts or fewer are held, or else by a later payment or the next
 /// open.
 ///
-/// Thread-safe. owe(), paid(), owe_control() and paid_control() wait on the state device when
-/// they change something; the reads wait on nothing.
+/// Thread-safe. owe(), paid(), owe_control(), paid_control() and forget_control() wait on the
+/// state device when they change something; the reads wait on nothing.
 class DAGDA_EXPORT OwedCopies {
  public:
   /// The journal's associated data: what it is, and its version.
@@ -113,6 +114,11 @@ class DAGDA_EXPORT OwedCopies {
   /// The debt of `debt`'s id, kind and dot is paid, or can no longer be: forgotten, durably.
   /// False when there was none. Throws std::runtime_error when the write fails.
   bool paid_control(const ControlDebt& debt) DANNAN_EXCLUDES(_mutex);
+  /// Every CONTROL debt of each of `ids` that `gone` answers true for is void, its object being
+  /// gone: forgotten, durably, with one sync for them all; how many were. `gone` is asked under
+  /// this record's lock, so a debt recorded after the object was put again stands: it takes only
+  /// locks that are never held on a call here. Throws std::runtime_error when the write fails.
+  size_t forget_control(const std::vector<store::ObjectId>& ids, const std::function<bool(const store::ObjectId&)>& gone) DANNAN_EXCLUDES(_mutex);
   /// Every CONTROL debt, ordered by id, kind and dot.
   std::vector<ControlDebt> owed_control() const DANNAN_EXCLUDES(_mutex);
   /// Whether `id` owes any CONTROL copies.

@@ -15,6 +15,8 @@ What it keeps:
   logical clock stamp and the writer's node id. See @ref registers "Registers".
 - **Leases**: one holder per name, cluster-wide, with an epoch that fences a holder that has
   lost it. See @ref leases "Leases".
+- **Agreement's votes**: what a node promised and accepted in Dannan's agreement, kept on disk for
+  a hosted system that decides by majority. See @ref agreement "Agreement kept on disk".
 
 **Before deploying: every node's clock must be synchronised, and the store must not start until
 it is.** Two nodes more than a few seconds apart stop taking each other's register writes, and a
@@ -47,6 +49,8 @@ what happened, never as a bare yes or no.
 - @ref objects "Objects": where an object lives, the copies a write owes, and the copy count.
 - @ref registers "Registers": the register map, its order, and reading at a head.
 - @ref leases "Leases": holding a name, epochs, and fencing writes with them.
+- @ref agreement "Agreement kept on disk": a durable store for Dannan's agreement, and when it votes.
 - @ref simulation "Testing on simulated nodes": the SimStore fixture.
 - @ref caught_up "Caught up": whether a node holds what its peers hold, watched or asked.
 - @ref restore "Restoring a node from a backup": what to do before a node put back from an old copy starts.
+- @ref upgrade "Upgrading a cluster": one node at a time, what to wait for, and what does not go back.
