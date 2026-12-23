@@ -8,16 +8,19 @@
 // The store's messages: protocol 23's payloads byte for byte (requirements
 // 4.2), pinned by known answers computed outside both codebases (Python's
 // hashlib and struct, big-endian, from the layout in storage_server.cpp and
-// distributed_store.cpp at Macha develop 5a06d3c), and Dagda's numbers from
-// 512 on Dannan's routes.
+// distributed_store.cpp at Macha develop 5a06d3c), and Dagda's types by name
+// on Dannan's routes.
 
 #include <gtest/gtest.h>
 
+#include <map>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "dagda/ledger/trie_diff.h"
 #include "dagda/store/messages.h"
+#include "dannan/contract/names.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/crypto.h"
 #include "dannan/net/routes.h"
@@ -245,8 +248,8 @@ TEST(StoreMessages, RepairsMessagesAreProtocol23s) {
 struct RecordingRoutes final : dannan::Routes {
   explicit RecordingRoutes(dannan::net::RouteTable& t) : table(t) {}
   dannan::net::RouteTable& table;
-  void add(dannan::net::MessageType type, dannan::net::Registration registration, dannan::net::RequestHandler) override { table.add(type, registration); }
-  void retire(dannan::net::MessageType) override {}
+  dannan::net::MessageType add(dannan::net::Registration registration, dannan::net::RequestHandler) override { return table.add(std::move(registration)); }
+  void retire(const std::string&) override {}
   void bind(dannan::net::MessageType, dannan::net::RequestHandler) override {}
   void bind_deferred(dannan::net::MessageType, dannan::net::DeferringHandler) override {}
   void unbind(dannan::net::MessageType) override {}
@@ -268,35 +271,56 @@ struct RecordingRoutes final : dannan::Routes {
   }
 };
 
-// Dagda's numbers: 512 plus protocol 23's, all of them user types, none of
-// them two things.
-TEST(StoreMessages, TheNumbersAre512PlusProtocol23s) {
-  EXPECT_EQ(static_cast<uint16_t>(have_object), 512 + 3);
-  EXPECT_EQ(static_cast<uint16_t>(get_object), 512 + 4);
-  EXPECT_EQ(static_cast<uint16_t>(put_object), 512 + 5);
-  EXPECT_EQ(static_cast<uint16_t>(get_control_object), 512 + 19);
-  EXPECT_EQ(static_cast<uint16_t>(put_control_object), 512 + 20);
-  EXPECT_EQ(static_cast<uint16_t>(put_object_deferred), 512 + 22);
-  EXPECT_EQ(static_cast<uint16_t>(object_durability_barrier), 512 + 23);
-  EXPECT_EQ(static_cast<uint16_t>(retain_objects), 512 + 32);
-  EXPECT_EQ(static_cast<uint16_t>(have_objects), 512 + 40);
-  EXPECT_EQ(static_cast<uint16_t>(have_control_objects), 512 + 45);
-  EXPECT_EQ(static_cast<uint16_t>(bool_reply), 512 + 103);
-  EXPECT_EQ(static_cast<uint16_t>(object_reply), 512 + 104);
-  EXPECT_EQ(static_cast<uint16_t>(control_object_reply), 512 + 107);
-  EXPECT_EQ(static_cast<uint16_t>(have_objects_reply), 512 + 118);
-  EXPECT_EQ(static_cast<uint16_t>(have_control_objects_reply), 512 + 121);
-  EXPECT_EQ(static_cast<uint16_t>(delete_object), 512 + 13);
-  EXPECT_EQ(static_cast<uint16_t>(have_valid_objects), 512 + 47);
-  EXPECT_EQ(static_cast<uint16_t>(trie_diff), 512 + 49);
-  EXPECT_EQ(static_cast<uint16_t>(have_valid_objects_reply), 512 + 123);
-  EXPECT_EQ(static_cast<uint16_t>(trie_diff_reply), 512 + 125);
+// Dagda's types: each is the number its name gives (the maintainer's decision of
+// 2026-12-20: types by name, so no table of numbers), all of them past Dannan's own,
+// none of them two things, and registered under that name.
+TEST(StoreMessages, EachTypeIsItsNamesNumber) {
+  const std::map<std::string, dannan::net::MessageType> named{
+      {"dagda/have_object", have_object},
+      {"dagda/get_object", get_object},
+      {"dagda/put_object", put_object},
+      {"dagda/delete_object", delete_object},
+      {"dagda/get_control_object", get_control_object},
+      {"dagda/put_control_object", put_control_object},
+      {"dagda/put_object_deferred", put_object_deferred},
+      {"dagda/object_durability_barrier", object_durability_barrier},
+      {"dagda/retain_objects", retain_objects},
+      {"dagda/have_objects", have_objects},
+      {"dagda/have_control_objects", have_control_objects},
+      {"dagda/have_valid_objects", have_valid_objects},
+      {"dagda/trie_diff", trie_diff},
+      {"dagda/durability_covered", durability_covered},
+      {"dagda/remove_objects", remove_objects},
+      {"dagda/remove_objects_reply", remove_objects_reply},
+      {"dagda/offer_objects", offer_objects},
+      {"dagda/offer_objects_reply", offer_objects_reply},
+      {"dagda/get_objects", get_objects},
+      {"dagda/get_objects_reply", get_objects_reply},
+      {"dagda/bool_reply", bool_reply},
+      {"dagda/object_reply", object_reply},
+      {"dagda/control_object_reply", control_object_reply},
+      {"dagda/have_objects_reply", have_objects_reply},
+      {"dagda/have_control_objects_reply", have_control_objects_reply},
+      {"dagda/have_valid_objects_reply", have_valid_objects_reply},
+      {"dagda/trie_diff_reply", trie_diff_reply},
+  };
+  EXPECT_EQ(named.size(), 27u);
+  std::set<dannan::net::MessageType> seen;
+  for (const auto& [name, type] : named) {
+    EXPECT_EQ(type, dannan::net::message_type(name)) << name;
+    EXPECT_GE(static_cast<uint64_t>(type), dannan::contract::first_named_number) << name;
+    EXPECT_TRUE(seen.insert(type).second) << name;
+  }
 
   // Registered on a table as Dannan's node registers them, with the lanes
   // protocol 23 gave each.
   auto table = dannan::net::RouteTable::with_dannan_types();
   RecordingRoutes routes(table);
   register_types(routes);
+  for (const auto& [name, type] : named) {
+    EXPECT_FALSE(table.is_core(type)) << name;
+    EXPECT_EQ(table.name(type), name);
+  }
   using dannan::net::Lane;
   using dannan::sched::FrameType;
   for (const auto type : {get_object, put_object, put_object_deferred, object_durability_barrier}) {

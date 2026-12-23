@@ -74,6 +74,7 @@ class RosterNodes final : public dannan::Nodes {
   std::optional<std::chrono::milliseconds> latency(const dannan::identity::NodeId&) const override { return std::nullopt; }
   std::map<dannan::identity::NodeId, std::chrono::milliseconds> latencies() const override { return {}; }
   std::optional<std::chrono::milliseconds> clock_offset(const dannan::identity::NodeId&) const override { return std::nullopt; }
+  std::optional<dannan::membership::ClockOffsets::Measured> clock_sample(const dannan::identity::NodeId&) const override { return std::nullopt; }
   bool clock_in_bounds() const override { return true; }
   dannan::membership::StandDown stand_down(const dannan::identity::NodeId&) override { return {}; }
   std::vector<dannan::membership::IdentityReset> identity_resets() const override { return {}; }
