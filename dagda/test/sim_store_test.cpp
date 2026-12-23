@@ -1510,12 +1510,11 @@ TEST(SimStore, AFirstCommitWhoseDeadlineCutsTheFoundingSurveyShortIsRefusedAndFo
   heads::SpaceId space;
   for (size_t i = 0; i < 2; ++i) space = open_registers(world, stores, i);
   nodes.network().partition({{0}, {1}});
-  // Node 1 founds on its side, with time enough.
-  const auto there = call<RegisterEvidence>(world, [&](auto executor, auto done) {
-    stores.api(1).registers().commit(space, {heads::RegisterOp::put("a", bytes("1"))}, std::chrono::milliseconds(5000), executor, done);
-  });
-  ASSERT_TRUE(there && there->mutation.finished) << (there ? there->mutation.why : "never answered");
-
+  // Node 1 is still on node 0's roster, silent: its answer may yet say it holds the space. Once
+  // node 0 counts it absent, founding alone is right (present nodes found), so the commit comes first.
+  const auto roster = nodes.node(0).context().nodes().active();
+  ASSERT_TRUE(std::any_of(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); }))
+      << "node 1 left node 0's roster before the commit; the case needs it present and silent";
   const auto start = world.now_ms();
   const auto refused = call<RegisterEvidence>(world, [&](auto executor, auto done) {
     stores.api(0).registers().commit(space, {heads::RegisterOp::put("b", bytes("0"))}, std::chrono::milliseconds(1500), executor, done);
@@ -1525,6 +1524,12 @@ TEST(SimStore, AFirstCommitWhoseDeadlineCutsTheFoundingSurveyShortIsRefusedAndFo
   EXPECT_FALSE(refused->mutation.outcome);
   EXPECT_NE(refused->mutation.why.find("not founded"), std::string::npos) << refused->mutation.why;
   EXPECT_LT(world.now_ms() - start, 1500u) << "refused before the deadline, not answered by it";
+
+  // Node 1 founds on its side, with time enough.
+  const auto there = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(1).registers().commit(space, {heads::RegisterOp::put("a", bytes("1"))}, std::chrono::milliseconds(5000), executor, done);
+  });
+  ASSERT_TRUE(there && there->mutation.finished) << (there ? there->mutation.why : "never answered");
   // Nothing founded here, then or later: no work of that commit runs on past its answer.
   const auto settle_from = world.now_ms();
   ASSERT_TRUE(test::run_paced(world, [&] { return world.now_ms() - settle_from >= 10000; }));
