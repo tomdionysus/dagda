@@ -201,6 +201,7 @@ struct DAGDA_EXPORT MutationEvidence {
   bool short_of_majority = false;                       ///< It stands on this node, and no majority was seen to hold it.
   size_t held = 0;                                      ///< With `short_of_majority`, the nodes that held it, this one included.
   size_t needed = 0;                                    ///< With `short_of_majority`, the nodes a majority needed.
+  size_t members = 0;                                   ///< The cluster's agreed members when it answered.
 };
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and
