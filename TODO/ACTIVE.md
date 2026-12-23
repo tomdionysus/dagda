@@ -15,7 +15,7 @@ Next, in order:
 4. **Sent: the coordinator has DurableStore's constructor and options after the rebase** (Anghammarad, Manannan and Mimir build to them), and counts as each step lands.
 5. The whole suite, then the 0.9.0 matrix once; no tag, bump or announcement without the maintainer's and the coordinator's fresh yes.
 
-**On develop (2026-12-23):** DurableStore at 991539310; space-members at 16ab5108f (develop taken in, suite on mars 1645 passed, 3 skipped, permission cases 3/3 unprivileged, the fixture cases run). In gaps: `feature/lease-majority`, develop taken in (4370d48be), whole suite with the examples running on mars; then tell the coordinator, Manannan and Ilmarinen before it lands. Waiting behind DurableStore: the owed-lanes mend (`feature/owed-lanes`, lanesred 4/4 red), the claim walk, P0 stage 2's code (claimsred red), `feature/virgin-founder` (red), `feature/return-pushback` (ret4: 168 passed, 5 failed, causes to read; only with Dannan 0.16.0).
+**On develop (2026-12-23):** DurableStore at 991539310; space-members at 16ab5108f (develop taken in, suite on mars 1645 passed, 3 skipped, permission cases 3/3 unprivileged, the fixture cases run). **Next: land `feature/lease-majority`** (4370d48be, develop taken in, pushed; whole suite with the examples on mars 2026-12-23 01:17Z: 1649 passed, 3 skipped, permission cases 3/3). The coordinator, Manannan and Ilmarinen were told 01:20Z and asked to say if anything should hold it; merge with `--no-ff` into develop (build/wt-retry) once they have seen it, then COMPLETED.md. After it: the owed-lanes mend (`feature/owed-lanes`, take develop in first), the claim walk, P0 stage 2. Waiting behind DurableStore: the owed-lanes mend (`feature/owed-lanes`, lanesred 4/4 red), the claim walk, P0 stage 2's code (claimsred red), `feature/virgin-founder` (red), `feature/return-pushback` (ret4: 168 passed, 5 failed, causes to read; only with Dannan 0.16.0).
 
 Waits on others: Lir is told the renumbering by the coordinator when it opens. Tir ML reported saturn's run 3 node back with 17 DATA and 4 CONTROL debts; asked to send the owe and settle lines if they stay flat for an hour with every peer up.
 
@@ -845,6 +845,9 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on neptune and venus removed 2026-12-07.)
 
 ## Decisions
+
+- **2026-12-23: finished branches land on develop by their own suite, run with develop taken in** (the maintainer's "merge finished ones in gaps", 2026-12-22): DurableStore (991539310) and space-members (16ab5108f) landed so. Hosts named in a branch's plan entry are told before it lands; a merged tree that differs from the gated one only in docs is not re-gated.
+- **2026-12-23: the bench reopens a store only after its disk executor has drained**: the store's queued work outlives it and holds the lock (documented in durable_store.h); hosts were told the same.
 
 - **2026-12-22 (the maintainer): DurableStore comes forward as its own 0.9.0**, ahead of the v20 cut, because the real cluster is the priority and Anghammarad, Kvasir, Ath and Lugh wait on it. The v20 layout and P0 stages 2 to 4 become 0.10.0. Both moves are one way (0.9.0 by wrap/2 and custody v2). Finished branches merge in gaps, each by its own gate.
 - **2026-12-22: a node that will hold DATA says so with `dagda/hosts` only until its store opens**; then `dagda/extents` stands in its place and the hosting advert is withdrawn (extents first), so a record keeps the maintainer's 2026-11-15 bound on adverts.
