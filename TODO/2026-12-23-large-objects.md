@@ -57,12 +57,32 @@ G1 and G2 as written (spec 5.1 to 5.6), with one change: **it has a multipart up
 - **The streamed writer:** feed under backpressure, a bounded number of extents in memory; an optional expected id checked at finish (it hashes SHA-256 as it streams); refusal after the last byte, claiming nothing.
 - **No duplication:** one manifest format and one writer for Macha, Ilmarinen, Mimir and Aonbharr.
 
+### Aonbharr's answers on multipart (2026-12-23, later)
+
+- **The ETag may be the manifest's id.** The same bytes uploaded two ways may have two ids. Needed: the id is a collision-resistant function of the content (bytes plus part layout is fine), the same on every node, never changing, never reused. Aonbharr checks Content-Digest itself, per part for parts. A wish only: content-addressed extents, so the same bytes uploaded two ways share extents.
+- **Aonbharr names the upload, one register entry per part** in a per-tenant uploads space: key `<upload>/<part number>`, value {length, digest, part id}, the part id its one ref. A re-sent part number replaces its entry. Not one record listing every part (last writer wins would drop parallel parts, and 4096 refs would cap the parts).
+- Complete is Aonbharr's namespace commit naming the manifest, then its tombstones of the part entries. Abort and expiry are its own tombstones. The collector frees what nothing names.
+- What it needs of Dagda:
+  - (a) the manifest's one ref keeps every extent and part it lists alive;
+  - (b) the manifest is assembled at complete from part ids written as separate objects, in any order and of any length, with no bytes copied;
+  - (c) a part written and not yet named is freed if the commit never comes (G7, the staged hold; the same window as a PUT);
+  - (d) each part write returns durability evidence at the asked level.
+
+### Mimir's page (2026-12-23, later)
+
+- A Mimir node answers its page from its own acceptor store (Dagda's DurableStore) with no round. It gives accepted and committed values alike. It resumes from a name, and from (name, index within the name) if one key can name more references than a page holds; Mimir would have that from the start. The page's bound, by count or bytes of references, is Dagda's to name.
+- Three conditions:
+  1. A node whose store is not ready says so (503 not_ready); the collector counts it as silent.
+  2. The stamp is taken before the first load of the pass. The collector collects nothing created after the stamp of the oldest page it relies on. A page is never a snapshot of the slot.
+  3. A record that does not decode makes its slot "unsure"; the page flags the slot and the collector counts that node as silent for it.
+- Cost: loading a slot's names is memory in proportion to its names. A ranged load on the store (names after X, at most N) would make a page's cost flat; not needed to start. That is Dannan's AcceptorStore interface and Dagda's DurableStore.
+
 ## Open points for the design
 
 - The references live in Mimir's Dannan space, which the collector cannot read: the same hole as the agreement-register one. The reader port of P0 stage 2 (the host answers what its space names) is the intended answer; check it covers the window between write and commit.
 - The hold between write and commit: a bounded, unclaimed grace on every holder.
 - The local-then-replicated object and its visible state.
-- Multipart: numbered parts durable as they land, a manifest with entries of any length, the upload outliving its node. A decision for the maintainer.
+- Multipart: parts are ordinary objects named by Aonbharr's own entries; Dagda adds only a manifest assembled from existing object ids with entries of any length. So multipart needs no upload state in Dagda. Still a decision for the maintainer.
 - Who takes the union over a slot's majority for Mimir's reader port: the collector, or a Mimir node.
 - The rule that an object not yet on a majority is collected only by the node holding its reference.
 - Collections past 1 MiB, as a section, once Mimir sends the shape.
