@@ -25,60 +25,61 @@
 #include "dannan/net/routes.h"
 
 // The store's messages on Dannan (requirements 4.2, S30). Each type is Dagda's
-// own registration from 512, numbered 512 plus the protocol-23 number Macha
-// gave it, so a trace reads across; Dannan's framing, lanes and refusals
-// carry them, and the payloads are protocol 23's byte for byte. Protocol 23's
-// framing, handshake and numbers are gone (the maintainer, 2026-11-04): only the payload
-// bytes are kept. Refusals are Dannan's error replies; a reply of nothing
-// more than "done" is Dannan's ok.
+// own, registered by its name, "dagda/<message>", which is what the type is:
+// Dannan works its 64-bit number out from the name (wire version 4), so no
+// block of numbers is agreed with anyone. Dannan's framing, lanes and refusals
+// carry them, and the payloads are protocol 23's byte for byte: its framing,
+// handshake and numbers are gone (the maintainer, 2026-11-04), only the
+// payload bytes are kept. Refusals are Dannan's error replies; a reply of
+// nothing more than "done" is Dannan's ok.
 namespace dagda::store::message {
 
 using dannan::net::MessageType;
 
 // Requests. DATA lane: get_object, put_object, put_object_deferred,
 // object_durability_barrier and durability_covered; CONTROL lane: the rest.
-inline constexpr MessageType have_object{515};
-inline constexpr MessageType get_object{516};
-inline constexpr MessageType put_object{517};
-inline constexpr MessageType delete_object{525};
-inline constexpr MessageType get_control_object{531};
-inline constexpr MessageType put_control_object{532};
-inline constexpr MessageType put_object_deferred{534};
-inline constexpr MessageType object_durability_barrier{535};
-inline constexpr MessageType retain_objects{544};
-inline constexpr MessageType have_objects{552};
-inline constexpr MessageType have_control_objects{557};
-inline constexpr MessageType have_valid_objects{559};
+inline constexpr MessageType have_object = dannan::net::message_type("dagda/have_object");
+inline constexpr MessageType get_object = dannan::net::message_type("dagda/get_object");
+inline constexpr MessageType put_object = dannan::net::message_type("dagda/put_object");
+inline constexpr MessageType delete_object = dannan::net::message_type("dagda/delete_object");
+inline constexpr MessageType get_control_object = dannan::net::message_type("dagda/get_control_object");
+inline constexpr MessageType put_control_object = dannan::net::message_type("dagda/put_control_object");
+inline constexpr MessageType put_object_deferred = dannan::net::message_type("dagda/put_object_deferred");
+inline constexpr MessageType object_durability_barrier = dannan::net::message_type("dagda/object_durability_barrier");
+inline constexpr MessageType retain_objects = dannan::net::message_type("dagda/retain_objects");
+inline constexpr MessageType have_objects = dannan::net::message_type("dagda/have_objects");
+inline constexpr MessageType have_control_objects = dannan::net::message_type("dagda/have_control_objects");
+inline constexpr MessageType have_valid_objects = dannan::net::message_type("dagda/have_valid_objects");
 // A question to the peer's held trie (ledger/trie_diff.h's encodings).
-inline constexpr MessageType trie_diff{561};
-// Dagda's own, with no protocol-23 number: whether a durability ticket's
+inline constexpr MessageType trie_diff = dannan::net::message_type("dagda/trie_diff");
+// Dagda's own, not one of protocol 23's: whether a durability ticket's
 // generation is durable now, answered without waiting (a ticket's status, as
 // object_durability_barrier is its wait). The request is a ticket in its
 // protocol-23 form; the reply a bool_reply.
-inline constexpr MessageType durability_covered{768};
+inline constexpr MessageType durability_covered = dannan::net::message_type("dagda/durability_covered");
 // The instant delete (remove.h): the caller's observed clock, the ids and
 // the writer; the reply is remove_objects_reply.
-inline constexpr MessageType remove_objects{769};
-inline constexpr MessageType remove_objects_reply{770};
+inline constexpr MessageType remove_objects = dannan::net::message_type("dagda/remove_objects");
+inline constexpr MessageType remove_objects_reply = dannan::net::message_type("dagda/remove_objects_reply");
 // Repair's offer (the repair redesign, stage 3): the ids a holder is about to
 // send this node, asked before any byte moves; the reply says of each whether
 // it is wanted. Not a probe: repair still finds its work by diff alone.
-inline constexpr MessageType offer_objects{771};
-inline constexpr MessageType offer_objects_reply{772};
+inline constexpr MessageType offer_objects = dannan::net::message_type("dagda/offer_objects");
+inline constexpr MessageType offer_objects_reply = dannan::net::message_type("dagda/offer_objects_reply");
 // Repair's fetch of many (the repair redesign, stage 4): the ids a puller wants from one
 // holder; the reply carries as many as an extent holds, in order, and says of each of
 // the rest why not. DATA lane.
-inline constexpr MessageType get_objects{773};
-inline constexpr MessageType get_objects_reply{774};
+inline constexpr MessageType get_objects = dannan::net::message_type("dagda/get_objects");
+inline constexpr MessageType get_objects_reply = dannan::net::message_type("dagda/get_objects_reply");
 
 // Replies.
-inline constexpr MessageType bool_reply{615};
-inline constexpr MessageType object_reply{616};
-inline constexpr MessageType control_object_reply{619};
-inline constexpr MessageType have_objects_reply{630};
-inline constexpr MessageType have_control_objects_reply{633};
-inline constexpr MessageType have_valid_objects_reply{635};
-inline constexpr MessageType trie_diff_reply{637};
+inline constexpr MessageType bool_reply = dannan::net::message_type("dagda/bool_reply");
+inline constexpr MessageType object_reply = dannan::net::message_type("dagda/object_reply");
+inline constexpr MessageType control_object_reply = dannan::net::message_type("dagda/control_object_reply");
+inline constexpr MessageType have_objects_reply = dannan::net::message_type("dagda/have_objects_reply");
+inline constexpr MessageType have_control_objects_reply = dannan::net::message_type("dagda/have_control_objects_reply");
+inline constexpr MessageType have_valid_objects_reply = dannan::net::message_type("dagda/have_valid_objects_reply");
+inline constexpr MessageType trie_diff_reply = dannan::net::message_type("dagda/trie_diff_reply");
 
 // Bounds every handler checks, Macha's (storage_server.cpp, net.hpp).
 inline constexpr size_t max_object_bytes = 128ULL * 1024 * 1024;
@@ -97,9 +98,9 @@ inline constexpr uint32_t max_remove_clock = 65536;
 inline constexpr uint32_t max_offer_batch = 4096;
 inline constexpr uint32_t max_fetch_batch = max_offer_batch;
 
-// Registers every store type's wire rules (not their handlers) on `routes`.
-/// Before the node starts: Dannan refuses registration after. Throws as
-/// Routes::add does.
+/// Registers every store type's wire rules (not their handlers) on `routes`,
+/// each by its name. Before the node starts: Dannan refuses registration after.
+/// Throws as Routes::add does.
 DAGDA_EXPORT void register_types(dannan::Routes& routes);
 
 /// have_object, get_object, get_control_object, delete_object: the id.

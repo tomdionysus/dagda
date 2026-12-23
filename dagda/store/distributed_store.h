@@ -213,10 +213,11 @@ struct DAGDA_EXPORT WriteOptions {
 };
 
 /// Dagda's owner on the node's retained-memory budget for object bytes a read or
-/// a queued copy holds (Macha's MemoryOwner::object_payload): the first of the
-/// range Dannan gives Dagda (dagda_owners_first to dagda_owners_last), which a
-/// static_assert there keeps apart from every other hosted system's.
-inline constexpr dannan::sched::MemoryOwner object_payload_owner = static_cast<dannan::sched::MemoryOwner>(dannan::sched::dagda_owners_first);
+/// a queued copy holds (Macha's MemoryOwner::object_payload), by its name, which
+/// is what the owner is: Dannan works its number out from it. dagda::Node takes
+/// the name into use (Budget::add_owner), so the node's figures give it by name.
+inline constexpr std::string_view object_payload_owner_name = "dagda/object_payload";
+inline constexpr dannan::sched::MemoryOwner object_payload_owner = dannan::sched::memory_owner(object_payload_owner_name);
 
 /// An object as read, and the memory its bytes hold (a reply's retained
 /// frame, or the reader's class of the node's budget) until the last reader

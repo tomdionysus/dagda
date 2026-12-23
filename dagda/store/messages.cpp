@@ -22,6 +22,13 @@ using dannan::net::Writer;
 
 ObjectId read_id(Reader& reader) { return ObjectId{reader.fixed<32>()}; }
 
+// Registers `name` with its rules. The constant beside it is that name's number, or
+// a call under the constant would go out as a type nobody registered.
+void add(dannan::Routes& routes, MessageType type, std::string name, Lanes lanes, Frames frames) {
+  if (dannan::net::message_type(name) != type) throw std::logic_error("dagda: the constant for " + name + " is not that name's number");
+  routes.add({std::move(name), lanes, frames});
+}
+
 }  // namespace
 
 void register_types(dannan::Routes& routes) {
@@ -30,40 +37,40 @@ void register_types(dannan::Routes& routes) {
   // (speculative by default, as protocol 23 sent them). have_control_objects
   // is control work and travels only in the control frame. Replies inherit
   // their request's class.
-  routes.add(have_object, {"dagda.have_object", Lanes::control, Frames::any});
-  routes.add(get_object, {"dagda.get_object", Lanes::data, Frames::not_control});
-  routes.add(put_object, {"dagda.put_object", Lanes::data, Frames::not_control});
-  routes.add(get_control_object, {"dagda.get_control_object", Lanes::control, Frames::any});
-  routes.add(put_control_object, {"dagda.put_control_object", Lanes::control, Frames::any});
-  routes.add(put_object_deferred, {"dagda.put_object_deferred", Lanes::data, Frames::not_control});
-  routes.add(object_durability_barrier, {"dagda.object_durability_barrier", Lanes::data, Frames::not_control});
-  routes.add(retain_objects, {"dagda.retain_objects", Lanes::control, Frames::any});
-  routes.add(have_objects, {"dagda.have_objects", Lanes::control, Frames::any});
-  routes.add(have_control_objects, {"dagda.have_control_objects", Lanes::control, Frames::control_only});
-  routes.add(durability_covered, {"dagda.durability_covered", Lanes::data, Frames::not_control});
+  add(routes, have_object, "dagda/have_object", Lanes::control, Frames::any);
+  add(routes, get_object, "dagda/get_object", Lanes::data, Frames::not_control);
+  add(routes, put_object, "dagda/put_object", Lanes::data, Frames::not_control);
+  add(routes, get_control_object, "dagda/get_control_object", Lanes::control, Frames::any);
+  add(routes, put_control_object, "dagda/put_control_object", Lanes::control, Frames::any);
+  add(routes, put_object_deferred, "dagda/put_object_deferred", Lanes::data, Frames::not_control);
+  add(routes, object_durability_barrier, "dagda/object_durability_barrier", Lanes::data, Frames::not_control);
+  add(routes, retain_objects, "dagda/retain_objects", Lanes::control, Frames::any);
+  add(routes, have_objects, "dagda/have_objects", Lanes::control, Frames::any);
+  add(routes, have_control_objects, "dagda/have_control_objects", Lanes::control, Frames::control_only);
+  add(routes, durability_covered, "dagda/durability_covered", Lanes::data, Frames::not_control);
   // Repair's: a validated presence and a delete each take DATA credit on the
   // peer, so never the control frame; a trie question reads only the state
   // device.
-  routes.add(delete_object, {"dagda.delete_object", Lanes::control, Frames::not_control});
-  routes.add(have_valid_objects, {"dagda.have_valid_objects", Lanes::control, Frames::not_control});
-  routes.add(trie_diff, {"dagda.trie_diff", Lanes::control, Frames::any});
+  add(routes, delete_object, "dagda/delete_object", Lanes::control, Frames::not_control);
+  add(routes, have_valid_objects, "dagda/have_valid_objects", Lanes::control, Frames::not_control);
+  add(routes, trie_diff, "dagda/trie_diff", Lanes::control, Frames::any);
   // A delete journals claims and unlinks files, never reads an object: the
   // control lane, any class but control.
-  routes.add(remove_objects, {"dagda.remove_objects", Lanes::control, Frames::not_control});
-  routes.add(remove_objects_reply, {"dagda.remove_objects_reply", Lanes::control, Frames::any});
+  add(routes, remove_objects, "dagda/remove_objects", Lanes::control, Frames::not_control);
+  add(routes, remove_objects_reply, "dagda/remove_objects_reply", Lanes::control, Frames::any);
   // An offer is answered from the index, as a presence is: the control lane.
-  routes.add(offer_objects, {"dagda.offer_objects", Lanes::control, Frames::any});
-  routes.add(offer_objects_reply, {"dagda.offer_objects_reply", Lanes::control, Frames::any});
+  add(routes, offer_objects, "dagda/offer_objects", Lanes::control, Frames::any);
+  add(routes, offer_objects_reply, "dagda/offer_objects_reply", Lanes::control, Frames::any);
   // A fetch of many reads DATA, as get_object does.
-  routes.add(get_objects, {"dagda.get_objects", Lanes::data, Frames::not_control});
-  routes.add(get_objects_reply, {"dagda.get_objects_reply", Lanes::data, Frames::any});
-  routes.add(bool_reply, {"dagda.bool_reply", Lanes::both, Frames::any});
-  routes.add(object_reply, {"dagda.object_reply", Lanes::data, Frames::any});
-  routes.add(control_object_reply, {"dagda.control_object_reply", Lanes::control, Frames::any});
-  routes.add(have_objects_reply, {"dagda.have_objects_reply", Lanes::control, Frames::any});
-  routes.add(have_control_objects_reply, {"dagda.have_control_objects_reply", Lanes::control, Frames::any});
-  routes.add(have_valid_objects_reply, {"dagda.have_valid_objects_reply", Lanes::control, Frames::any});
-  routes.add(trie_diff_reply, {"dagda.trie_diff_reply", Lanes::control, Frames::any});
+  add(routes, get_objects, "dagda/get_objects", Lanes::data, Frames::not_control);
+  add(routes, get_objects_reply, "dagda/get_objects_reply", Lanes::data, Frames::any);
+  add(routes, bool_reply, "dagda/bool_reply", Lanes::both, Frames::any);
+  add(routes, object_reply, "dagda/object_reply", Lanes::data, Frames::any);
+  add(routes, control_object_reply, "dagda/control_object_reply", Lanes::control, Frames::any);
+  add(routes, have_objects_reply, "dagda/have_objects_reply", Lanes::control, Frames::any);
+  add(routes, have_control_objects_reply, "dagda/have_control_objects_reply", Lanes::control, Frames::any);
+  add(routes, have_valid_objects_reply, "dagda/have_valid_objects_reply", Lanes::control, Frames::any);
+  add(routes, trie_diff_reply, "dagda/trie_diff_reply", Lanes::control, Frames::any);
 }
 
 Bytes encode_id(const ObjectId& id) {

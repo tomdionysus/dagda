@@ -39,11 +39,11 @@ using dannan::net::MessageType;
 
 // Dagda's own, beside the store's: a request with no payload, answered by the reply below. CONTROL
 // lane, any class.
-inline constexpr MessageType get_wrap_key{775};
+inline constexpr MessageType get_wrap_key = dannan::net::message_type("dagda/get_wrap_key");
 // The KEM id (u16) and the public key as a blob.
-inline constexpr MessageType wrap_key_reply{776};
+inline constexpr MessageType wrap_key_reply = dannan::net::message_type("dagda/wrap_key_reply");
 
-// Registers both types' wire rules (not the handler) on `routes`. Before the node starts; throws
+// Registers both types' wire rules (not the handler) on `routes`, by name. Before the node starts; throws
 // as Routes::add does.
 DAGDA_EXPORT void register_wrap_types(dannan::Routes& routes);
 

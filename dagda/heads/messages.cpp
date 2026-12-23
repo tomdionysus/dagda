@@ -19,31 +19,31 @@ using dannan::net::Reader;
 using dannan::net::Registration;
 using dannan::net::Writer;
 
-void register_types(dannan::Routes& routes, const Numbers& numbers) {
-  const auto add = [&](MessageType type, const char* name, bool ordered = false, bool notification = false) {
+void register_types(dannan::Routes& routes, const Types& types) {
+  const auto add = [&](const Named& type, bool ordered = false, bool notification = false) {
     Registration registration;
-    registration.name = name;
+    registration.name = type.name();
     registration.lanes = Lanes::control;
     registration.frames = Frames::any;
     registration.ordered = ordered;
     registration.notification = notification;
-    routes.add(type, std::move(registration));
+    routes.add(std::move(registration));
   };
-  add(numbers.put_history_entry, "dagda.heads.put_history_entry", true);
-  add(numbers.put_commit, "dagda.heads.put_commit", true);
-  add(numbers.accept_commit, "dagda.heads.accept_commit", true);
-  add(numbers.get_history_entry, "dagda.heads.get_history_entry");
-  add(numbers.has_history_entry, "dagda.heads.has_history_entry");
-  add(numbers.get_heads, "dagda.heads.get_heads");
-  add(numbers.get_history_record, "dagda.heads.get_history_record");
-  add(numbers.get_committed, "dagda.heads.get_committed");
-  add(numbers.get_current, "dagda.heads.get_current");
-  add(numbers.get_identity, "dagda.heads.get_identity");
-  add(numbers.notice, "dagda.heads.notice", false, true);
-  add(numbers.record_reply, "dagda.heads.record_reply");
-  add(numbers.identity_reply, "dagda.heads.identity_reply");
-  add(numbers.history_entry_reply, "dagda.heads.history_entry_reply");
-  add(numbers.heads_reply, "dagda.heads.heads_reply");
+  add(types.put_history_entry, true);
+  add(types.put_commit, true);
+  add(types.accept_commit, true);
+  add(types.get_history_entry);
+  add(types.has_history_entry);
+  add(types.get_heads);
+  add(types.get_history_record);
+  add(types.get_committed);
+  add(types.get_current);
+  add(types.get_identity);
+  add(types.notice, false, true);
+  add(types.record_reply);
+  add(types.identity_reply);
+  add(types.history_entry_reply);
+  add(types.heads_reply);
 }
 
 Bytes encode_hash(const Hash256& hash) {
