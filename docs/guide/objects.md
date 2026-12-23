@@ -24,6 +24,28 @@ a later `tickets().wait`) that could get no further copy promptly ends short. It
 at what landed, and the rest is owed, as below, but it is not met. `landed_durable` says every copy
 that landed is on disk. A host that answers its own client on durability answers on `met`.
 
+## Seals under each key
+
+Every object, every heads file and frame, and every one of the node's own ledgers is sealed with
+AES-256-GCM under a fresh random 12-byte nonce, under one of the node's two root keys: the domain's
+storage key for what any member may read, the node-local key for what is this node's alone. Such a
+key takes about 2^32 seals before two nonces are likely to meet. A node counts them, since it
+opened, in its status: `dagda.keys.domain.seals` and `dagda.keys.node_local.seals`. The count is
+kept on the key object, so a host that seals with a `StorageKey` of its own counts on that one. An
+acceptor store's frames are under keys drawn per file, and count in its own figures.
+
+## What a read that brings nothing means
+
+`ReadResult::end` says why. `not_found` is every node online that might hold the object saying it
+does not, so asking again will not help; `unavailable` is that nothing which answered could settle
+it now: a peer failed or was busy, or every peer is down.
+
+A cluster of one has no peer to ask. A host that configures a node with no peers to join sets
+`DistributedStoreOptions::founder`, and while that node has never met another, what it does not
+hold is `not_found`. Without `founder` the read is `unavailable`, since a node that has yet to meet
+its peers looks the same. Once a peer has joined, its silence is never read as an absence, across
+restarts too, until an operator retires it and its record is gone.
+
 ## Copies owed and counted
 
 A write that ends with a member of its set holding no copy, because the member was down, cut off,
@@ -157,7 +179,8 @@ if (count.owed) {
 A node older than 0.8.0 refuses an owed-copies journal that holds a frame of a CONTROL debt, paid or not.
 From 0.8.5 on, those frames go once the last is paid, so let the node owe nothing, DATA or CONTROL,
 before going back to such a version. Versions 0.8.0 to 0.8.4 left them in the journal for good: from
-those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed.
+those, going back to one before 0.8.0 is not supported once a CONTROL debt has existed
+(@ref upgrade "Upgrading a cluster").
 
 ## Finding what nothing names
 

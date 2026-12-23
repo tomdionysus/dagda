@@ -20,7 +20,7 @@ Bytes SealingScheme::associated_data(const ObjectId& id) const {
 }
 
 dannan::identity::SealedData seal_object(const domain::StorageKey& key, const SealingScheme& scheme, const ObjectId& id, std::span<const uint8_t> plaintext) {
-  return dannan::identity::aes_gcm_seal(key.bytes(), plaintext, scheme.associated_data(id));
+  return dannan::identity::aes_gcm_seal(key.sealing(), plaintext, scheme.associated_data(id));
 }
 
 Bytes open_object(const domain::StorageKey& key, const SealingScheme& scheme, const ObjectId& id, std::span<const uint8_t, 12> nonce,
@@ -31,12 +31,12 @@ Bytes open_object(const domain::StorageKey& key, const SealingScheme& scheme, co
 }
 
 dannan::identity::GcmSeal seal_object_in_place(const domain::StorageKey& key, const SealingScheme& scheme, const ObjectId& id, std::span<uint8_t> bytes) {
-  return dannan::identity::aes_gcm_seal_into(key.bytes(), bytes, bytes, scheme.associated_data(id));
+  return dannan::identity::aes_gcm_seal_into(key.sealing(), bytes, bytes, scheme.associated_data(id));
 }
 
 dannan::identity::GcmSeal seal_object_into(const domain::StorageKey& key, const SealingScheme& scheme, const ObjectId& id, std::span<const uint8_t> plaintext,
                                            std::span<uint8_t> out) {
-  return dannan::identity::aes_gcm_seal_into(key.bytes(), plaintext, out, scheme.associated_data(id));
+  return dannan::identity::aes_gcm_seal_into(key.sealing(), plaintext, out, scheme.associated_data(id));
 }
 
 void open_object_in_place(const domain::StorageKey& key, const SealingScheme& scheme, const ObjectId& id, std::span<const uint8_t, 12> nonce,
