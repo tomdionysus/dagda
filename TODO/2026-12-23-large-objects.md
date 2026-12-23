@@ -140,3 +140,37 @@ Epona is the marketplace on Dannan and Dagda (`../epona`). People upload photogr
 9. Who may write, complete or abandon is Epona's decision, made before it calls Dagda (the account that began it); Dagda need only hold the upload under the caller's domain and an id that cannot be guessed.
 10. A count of open uploads and their bytes, readable, so an operator can see them; no bound on how many are open that Epona cannot set.
 11. A fake for tests, and waits and thread safety declared as Dagda's other contracts are.
+
+### Mimir's shape for collections past 1 MiB (received 2026-12-23, a proposal)
+
+Mimir's file: `../mimir/build/designs/collections-past-1mib.md` (about 110 lines; nothing built; it stands on Mimir's
+unapproved write-path redesign and on Dannan 0.17.0's one-slot accept). Read it whole before writing the design.
+
+The short of it: a large collection's structure never enters Dagda. Dagda's objects are immutable and found by content, and
+a collection changes a member at a time, so an object per write would make HSET cost an object write. Mimir splits a
+collection over several registers in the key's own slot (a small root under the key's name, parts of 64 to 256 KiB under
+reserved names computed from key, generation and part number); a write is one accept of root and part.
+
+What it asks of Dagda:
+
+1. No new kind of object and nothing new in the upload lifecycle.
+2. A single element past Mimir's limit (a hash field's value, a list element, a stream field, a set or sorted-set member) is
+   by reference exactly as a string is. One key may so name thousands of references, sitting in its parts, which are
+   ordinary names to the page; the (name, index) resume covers it. COPY of a collection adds an owner to every object it
+   names in one go: **counting owners must not need a call per object.** Mimir identifies a large member by its own digest
+   and does not rely on the object id being equal for equal bytes.
+3. The hold between an object's write and the commit naming it stays short however large the command: a RESTORE of many
+   large elements writes each staged part (a value in Mimir's space, not yet named by a root) as soon as its objects are
+   written, and the page reports every value a node holds, named by a root or not. No hold lasts a whole command.
+4. DurableStore: a 10 GiB hash is 40,000 to 160,000 names in one slot, so **the ranged load (names after X, at most N) is
+   needed** (Dannan 0.16.0's `load_page`, which DurableStore does not yet override: see the repin item in ACTIVE.md); the
+   fold rule suits a part when it is in proportion to the value's size (Mimir set `fold_bytes`; it asks whether a
+   proportional rule is better made Dagda's). `max_value_bytes` at the inline limit then holds for every name.
+
+**To put to the maintainer in the design, as an open decision, marked Mimir's recommendation and not settled:** the ruling's
+words are "a larger value lives in Dagda by reference". For a collection Mimir reads that as its large elements in Dagda and
+its structure split over registers, none past the limit, no message past a round. Mimir's file has a table of the two other
+readings and why each costs an object write per member write; the design carries that section.
+
+Still owed by Mimir: the Valkey SET figures (1 to 16 MiB) when it holds cores; its 2026-12-15 proposal brought up to the
+one-piece shape when Dagda asks.
