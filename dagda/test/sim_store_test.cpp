@@ -392,6 +392,83 @@ TEST(SimStore, AMajorityRegisterSpaceStillCountsTheActiveNodes) {
   nodes.network().heal();
 }
 
+// What the active rule gives when a split outlasts dead_after and both sides write (the
+// coordinator's question, 2026-12-23). Three nodes, a majority register space, node 0 cut off from
+// the pair until each side's roster holds only its own nodes. Each side then changes the same key
+// on the condition that it still holds the version all three last agreed, and each is answered as
+// finished: the node alone is a majority of one, the pair a majority of two. A second key, written
+// only by the node alone and answered as finished, is held by no other node while the split
+// lasts. Once healed, the three converge on one of the two values, and the other, though it was
+// answered as finished under the same condition, is read nowhere.
+TEST(SimStore, BothSidesOfALongSplitFinishTheSameConditionalMajorityCommitAndTheHealKeepsOne) {
+  World world(61);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto options = Context::Registers::defaults();
+  options.majority = true;
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/split-majority", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto put = [&](size_t node, const std::string& key, const char* value, heads::RegisterExpect expect = {}) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(node).registers().commit(space, {heads::RegisterOp::put(key, bytes(value), {}, {}, expect)}, deadline, executor, done);
+    });
+  };
+
+  const auto before = put(0, "k", "before");
+  ASSERT_TRUE(before && before->mutation.finished) << (before ? before->mutation.why : "never answered");
+  ASSERT_TRUE(before->written.contains("k"));
+  const auto agreed_version = before->written.at("k");
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(reads(world, stores, i, space, "k", bytes("before"))) << "node " << i;
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 2, 2)) << "node 2 still lists node 0";
+  EXPECT_EQ(nodes.node(0).context().nodes().members().size(), 3u) << "the agreed members still count all three";
+
+  const auto alone = put(0, "k", "alone", heads::RegisterExpect::at(agreed_version));
+  ASSERT_TRUE(alone) << "never answered";
+  EXPECT_TRUE(alone->mutation.finished) << alone->mutation.why;
+  EXPECT_FALSE(alone->mutation.short_of_majority);
+  const auto pair = put(1, "k", "pair", heads::RegisterExpect::at(agreed_version));
+  ASSERT_TRUE(pair) << "never answered";
+  EXPECT_TRUE(pair->mutation.finished) << pair->mutation.why;
+  EXPECT_FALSE(pair->mutation.short_of_majority);
+  const auto only = put(0, "only", "on node 0");
+  ASSERT_TRUE(only) << "never answered";
+  EXPECT_TRUE(only->mutation.finished) << only->mutation.why;
+  for (size_t i = 1; i < 3; ++i) EXPECT_FALSE(read(world, stores, i, space, "only")) << "node " << i << " holds what only node 0 could have taken";
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  std::optional<store::Bytes> kept;
+  for (int attempt = 0; attempt < 200 && !kept; ++attempt) {
+    std::optional<heads::Register> found[3];
+    for (size_t i = 0; i < 3; ++i) {
+      (void)call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(i).heads().read(space, HeadRead::converged, deadline, executor, done); });
+      found[i] = read(world, stores, i, space, "k");
+    }
+    if (found[0] && found[1] && found[2] && found[0]->value == found[1]->value && found[1]->value == found[2]->value && found[0]->value != bytes("before"))
+      kept = found[0]->value;
+    else
+      test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(kept) << "the three never converged on one value";
+  EXPECT_TRUE(*kept == bytes("alone") || *kept == bytes("pair"));
+  GTEST_LOG_(INFO) << "kept after the heal: " << std::string(kept->begin(), kept->end())
+                   << "; the other, answered as finished on the same condition, is read nowhere";
+  for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "only", bytes("on node 0"))) << "node " << i;
+}
+
 // A register list runs on the node's clock (Dannan: a hosted system takes every clock from
 // context.time()). Its budget's deadline is set on the node's time source, so the map checks it
 // there too; checked against the process's steady clock, under the world's it stopped at once,
