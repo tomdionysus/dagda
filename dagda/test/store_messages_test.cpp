@@ -403,8 +403,8 @@ TEST(StoreMessages, APutOrAClaimCarriesItsPrincipalAfterMachasFields) {
 // writer; the reply a replica's refusal (its generation and reason) or each
 // object's state with the claims that remain.
 TEST(StoreMessages, ADeleteCarriesItsClockIdsAndWriterAndItsAnswerEachObjectsState) {
-  EXPECT_EQ(static_cast<uint16_t>(remove_objects), 769);
-  EXPECT_EQ(static_cast<uint16_t>(remove_objects_reply), 770);
+  EXPECT_EQ(remove_objects, dannan::net::message_type("dagda/remove_objects"));
+  EXPECT_EQ(remove_objects_reply, dannan::net::message_type("dagda/remove_objects_reply"));
   const WritePrincipal alice{{dannan::contract::Principal::Kind::directory, "alice"}, "lugh/secrets"};
   contract::NodeId origin;
   origin.bytes.fill(0x11);
@@ -467,8 +467,8 @@ TEST(StoreMessages, ADeleteCarriesItsClockIdsAndWriterAndItsAnswerEachObjectsSta
 // request is the ids as a presence names them; the reply a byte each, one of four
 // answers, on the control lane in any class.
 TEST(StoreMessages, AnOfferNamesItsIdsAndItsAnswerSaysOfEachWhetherItIsWanted) {
-  EXPECT_EQ(static_cast<uint16_t>(offer_objects), 771);
-  EXPECT_EQ(static_cast<uint16_t>(offer_objects_reply), 772);
+  EXPECT_EQ(offer_objects, dannan::net::message_type("dagda/offer_objects"));
+  EXPECT_EQ(offer_objects_reply, dannan::net::message_type("dagda/offer_objects_reply"));
   const std::vector<ObjectId> ids{id_a, id_b};
   const auto request = encode_ids(ids);
   EXPECT_EQ(hex(request), "00000002" + to_string(id_a) + to_string(id_b));
@@ -502,8 +502,8 @@ TEST(StoreMessages, AnOfferNamesItsIdsAndItsAnswerSaysOfEachWhetherItIsWanted) {
 // the reply a byte each and, for one sent, its bytes. On the DATA lane, never in the
 // control class, as get_object.
 TEST(StoreMessages, AFetchOfManyNamesItsIdsAndItsReplyCarriesEachOrSaysWhyNot) {
-  EXPECT_EQ(static_cast<uint16_t>(get_objects), 773);
-  EXPECT_EQ(static_cast<uint16_t>(get_objects_reply), 774);
+  EXPECT_EQ(get_objects, dannan::net::message_type("dagda/get_objects"));
+  EXPECT_EQ(get_objects_reply, dannan::net::message_type("dagda/get_objects_reply"));
   EXPECT_EQ(max_fetch_batch, max_offer_batch);
   const std::vector<ObjectId> ids{id_a, id_b};
   EXPECT_EQ(decode_ids(encode_ids(ids), max_fetch_batch), ids);
