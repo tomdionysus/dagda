@@ -91,24 +91,24 @@ struct Bench {
   RegisterWritten commit(BenchNode& node, std::vector<RegisterOp> ops) { return commit_with(map, node, std::move(ops)); }
 
   // A commit through another map over the same heads: a node that opened the space with other options.
-  RegisterWritten commit_with(const RegisterMap& map, BenchNode& node, std::vector<RegisterOp> ops) {
+  RegisterWritten commit_with(const RegisterMap& through, BenchNode& node, std::vector<RegisterOp> ops) {
     auto written = std::make_shared<RegisterWritten>();
-    const auto fields = map.codec()->head_fields(node.state);
+    const auto fields = through.codec()->head_fields(node.state);
     const auto mine = fields.clock.find(node.chain);
     const Dot dot{node.chain, mine == fields.clock.end() ? 1 : mine->second + 1};
     const std::optional<ExternalIdentity> identity;
     const TreePause pause;
-    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, map.now(), pause, node.id};
-    auto mutation = map.mutation(std::move(ops), written)(node.state);
+    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, through.now(), pause, node.id};
+    auto mutation = through.mutation(std::move(ops), written)(node.state);
     mutation->edit(context);
     mutation->stamp(context);
     mutation->advance_clock(context);
     mutation->apply(context);
     auto next = mutation->state();
-    const auto payload = map.codec()->encode_full(next);
+    const auto payload = through.codec()->encode_full(next);
     last_delta = mutation->delta();
     // A peer's replica takes the delta: it must replay to the same record.
-    EXPECT_EQ(map.codec()->encode_full(map.codec()->apply_delta(node.state, mutation->delta(), &store)), payload);
+    EXPECT_EQ(through.codec()->encode_full(through.codec()->apply_delta(node.state, mutation->delta(), &store)), payload);
     node.record = test::record_after(node.record, payload);
     node.state = std::move(next);
     return *written;
@@ -1242,8 +1242,8 @@ std::vector<Bytes> sorted(std::vector<Bytes> values) {
   return values;
 }
 
-std::string magic_of(std::span<const uint8_t> bytes) {
-  return std::string(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(bytes.size(), 8)));
+std::string magic_of(std::span<const uint8_t> bytes) { return std::string(reinterpret_cast<const char*>(bytes.data()), std::min<size_t>(bytes.size(), 8)); }
+return std::string(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(bytes.size(), 8)));
 }
 
 std::vector<RegisterToken> tokens_of(const std::optional<Register>& read) { return read ? RegisterMap::tokens(*read) : std::vector<RegisterToken>{}; }
