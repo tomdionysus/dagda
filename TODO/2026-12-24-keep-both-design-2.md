@@ -210,6 +210,8 @@ count.
   paged, bounded per call by leaves read as well as by `limit`. The head's count says
   how many without a walk. An index is the mend if a host needs the list cheap on a
   large space; not in the first cut.
+- Status, per node: the members counted in a majority and how many of them show Dagda
+  (every member of the roster counts whether or not it runs Dagda; the guide says so).
 - Status, per space: `registers_unsettled`, `registers_unsettled_widest`, since when the
   tombstone sweep is held and by which members, and heads refused as an unknown form.
   The unsettled count is of entries as stored; an expired sibling counts until swept.
@@ -236,12 +238,13 @@ It rewrites no leaf and waits for nobody's acceptance.
   wants the space now on the old rule asks for that by name. The refusal is a value on
   the open's own answer too (Louhi's ask), so a host tells "wait and retry" from a
   failure without reading text.
-- **Which members the check counts (Louhi's question; proposed, for the coordinator).**
+- **Which members the check counts (Louhi's question; accepted by the coordinator).**
   The word is the node's, not a space's, so a member that has not opened the space
   counts by its build like any other. A member of the roster that runs no Dagda never
   says anything of Dagda and must not block for ever: the check blocks on a member that
-  shows any Dagda advert without the word (an older Dagda), and on none that shows
-  nothing of Dagda. An old Dagda that shows nothing at that moment can then meet the
+  shows any Dagda advert without the word (an older Dagda), on a member not yet heard
+  (it may be an older Dagda that is down: it blocks until heard or retired, Louhi's
+  mend), and not on a member that has been heard and shows nothing of Dagda. An old Dagda that shows nothing at that moment can then meet the
   head later; that is section 10's case, safe and mended by its upgrade. The check is a
   courtesy against that, never what the design's safety rests on.
 - **A member that said so and comes back on an older build** (rolled back): what a node
