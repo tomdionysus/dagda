@@ -280,6 +280,12 @@ its stamps and takes it. The other node then reads the same register with the sa
 
 @snippet registers.cpp peer
 
+A node takes only the forms its build knows. A head written by a later build, in a rule this
+build does not know, is not stored and is not taken as corrupt: the node counts it in the space's
+`unknown_form_refused` status figure and warns on the first and then every hundredth. Nothing is
+remembered against it, so the peer keeps offering the head and the node takes it once its build
+knows the form. Upgrade every member before a space is given a rule older builds cannot read.
+
 ### Before a node goes for good
 
 A commit returns once the node that made it holds the new head and the tree under it. The peers
