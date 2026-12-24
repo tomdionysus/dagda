@@ -33,6 +33,8 @@
 #include "dagda/store/placement.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/sim_nodes.h"
+#include "dannan/contract/hlc.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
 namespace {
@@ -503,6 +505,90 @@ TEST(SimStore, AMajorityRegisterSpaceCountsTheAgreedMembersAndFollowsARetirement
   EXPECT_EQ(after->mutation.held, 2u);
   EXPECT_EQ(after->mutation.needed, 2u);
   EXPECT_EQ(after->mutation.members, 2u);
+}
+
+// A register space's hybrid clock on a wall the case moves, in place of the node's.
+struct SteppedHlc {
+  struct Ceiling final : dannan::contract::HlcCeiling {
+    uint64_t value = 0;
+    uint64_t load() override { return value; }
+    void raise(uint64_t unix_ms) override { value = unix_ms; }
+  };
+  dannan::test::SteppedWall wall;
+  Ceiling ceiling;
+  dannan::contract::HybridClock clock;
+  explicit SteppedHlc(uint64_t start_ms) : wall(start_ms), clock(wall, ceiling, std::chrono::seconds(5)) {}
+};
+
+// Keep-both's test 19: a head refused by HLC admission is merged once the wall passes its
+// stamp, its write the value or a sibling. Node 0's space stamps a minute ahead of the others';
+// cut off, it and node 1 each put the key. At the heal node 1 refuses node 0's head and keeps
+// its own value alone; once its wall has passed the stamp it takes the head, and the key holds
+// both writes, never node 0's dropped.
+TEST(SimStore, AKeepBothHeadRefusedByAdmissionIsMergedOnceTheWallPassesItsStamp) {
+  constexpr uint64_t start = 1793700000000ull;  // Behind the real wall: no node calls its own head ahead.
+  std::vector<std::unique_ptr<SteppedHlc>> clocks;
+  clocks.push_back(std::make_unique<SteppedHlc>(start + 60'000));
+  clocks.push_back(std::make_unique<SteppedHlc>(start));
+  clocks.push_back(std::make_unique<SteppedHlc>(start));
+  World world(63);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    auto options = Context::Registers::defaults();
+    options.hlc = &clocks[i]->clock;
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/admitted-later", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto commit = [&](size_t node, heads::RegisterOp op) {
+    return call<RegisterEvidence>(world,
+                                  [&](auto executor, auto done) { stores.api(node).registers().commit(space, {std::move(op)}, deadline, executor, done); });
+  };
+  const auto read = [&](size_t node) {
+    return call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(node).registers().get(space, "k", deadline, executor, done); });
+  };
+  const auto holds = [](const std::optional<RegisterRead>& got, const Bytes& value) {
+    return got && got->finished &&
+           ((got->value && got->value->value == value) ||
+            std::any_of(got->siblings.begin(), got->siblings.end(), [&](const auto& sibling) { return sibling.value == value; }));
+  };
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the pair";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+  const auto ahead = commit(0, heads::RegisterOp::put("k", bytes("ahead")));
+  ASSERT_TRUE(ahead && ahead->mutation.finished) << (ahead ? ahead->mutation.why : "never answered");
+  const auto here = commit(1, heads::RegisterOp::put("k", bytes("here")));
+  ASSERT_TRUE(here && here->mutation.finished) << (here ? here->mutation.why : "never answered");
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto healed_at = world.now_ms();
+  while (world.now_ms() - healed_at < 5000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+  const auto refused = read(1);
+  ASSERT_TRUE(refused && refused->finished);
+  EXPECT_FALSE(holds(refused, bytes("ahead"))) << "node 1 took a head stamped a minute past its wall";
+  EXPECT_TRUE(holds(refused, bytes("here")));
+
+  clocks[1]->wall.advance(std::chrono::milliseconds(61'000));
+  clocks[2]->wall.advance(std::chrono::milliseconds(61'000));
+  std::optional<RegisterRead> got;
+  const auto passed_at = world.now_ms();
+  while (world.now_ms() - passed_at < 90'000) {
+    got = read(1);
+    if (holds(got, bytes("ahead"))) break;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
+  }
+  ASSERT_TRUE(holds(got, bytes("ahead"))) << "node 1 never took node 0's head once its wall passed the stamp";
+  EXPECT_TRUE(holds(got, bytes("here"))) << "node 1's own write was dropped at the merge";
+  EXPECT_EQ(got->siblings.size(), 1u) << "the two writes are the value and one sibling";
 }
 
 // Keep-both's test 12: a tombstone past its window is not swept while a member is away. Node 2
