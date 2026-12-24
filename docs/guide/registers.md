@@ -136,6 +136,24 @@ Both nodes open the space under one name with the same options, `Registers::defa
 
 @snippet registers.cpp open
 
+### How many spaces a node can open
+
+Each space a node opens takes two of the node's Dannan adverts: its generation and its write
+copies. Dannan caps a node at 64 adverts (`RecordLimits::max_adverts`), and the store uses about
+four of its own, so about 29 spaces fit on a node, over every hosted system sharing it.
+
+A space opened past that still opens, commits and converges: its peers are told of each commit
+by notice. What they lose is the advert, so a peer that missed a notice learns of the newer
+generation only at its next maintenance pass, not from the roster. Dagda says so three ways:
+
+- `SpaceOpened::adverts_refused` is set, and `adverts_why` names the advert and gives Dannan's words.
+- `HeadsEvidence::status` counts every refusal in `adverts_refused` and keeps the last in
+  `advert_refused_why`. The same figures are published as `dagda.heads.<space>.adverts_refused`,
+  `.advert_refused_why` and `.advert_warnings`, with `dagda.heads.spaces_advert_refused` for the node.
+- The space's log warns once, then at most once a minute (`ExchangeOptions::advert_warn_interval`).
+
+A host that needs more spaces than fit should put several keys in one space rather than open more.
+
 A commit (`Registers::commit`) takes a list of `heads::RegisterOp`, puts and removes, and
 applies them all or none. A put or a remove past the bounds (an empty key, a key past the
 tree's key bound, a value past 64 KiB, more than 4,096 refs) throws `std::invalid_argument`

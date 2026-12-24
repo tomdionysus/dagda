@@ -1631,6 +1631,7 @@ void Node::publish_status() {
   if (_spaces) {
     const auto exchanges = _spaces->exchanges();
     put("heads.spaces", u64(exchanges.size()));
+    uint64_t advert_refused_spaces = 0;
     for (const auto* exchange_const : exchanges) {
       auto* exchange = const_cast<heads::Exchange*>(exchange_const);
       const auto head = [&](const std::string& name, dannan::status::Surface::Value value) { put("heads." + exchange->name() + "." + name, std::move(value)); };
@@ -1681,6 +1682,10 @@ void Node::publish_status() {
       head("replicas_online", u64(status.replicas_online));
       head("write_replicas_required", u64(status.write_replicas_required));
       head("observed_unix_ms", u64(status.observed_unix_ms));
+      head("adverts_refused", u64(status.adverts_refused));
+      head("advert_refused_why", status.advert_refused_why);
+      head("advert_warnings", u64(status.advert_warnings));
+      if (status.adverts_refused > 0) ++advert_refused_spaces;
       const auto transfers = exchange->transfers();
       head("history_transfers", u64(transfers.transfers));
       head("history_entries_submitted", u64(transfers.entries_submitted));
@@ -1698,6 +1703,8 @@ void Node::publish_status() {
       if (const auto& owner = space.spec().status)
         for (const auto& [name, value] : owner()) head(name, u64(value));
     }
+    // The spaces whose peers do not see their generation: Dannan's cap on a node's adverts.
+    put("heads.spaces_advert_refused", u64(advert_refused_spaces));
   }
 
   const auto data_store = _data->diagnostics();
