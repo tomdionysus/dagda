@@ -1374,18 +1374,25 @@ RegisterRestampOutcome RegisterMap::restamp(const State& state, const Hash256& h
   std::set<uint64_t> stamps;
   std::optional<uint64_t> highest_in_ms;
   uint64_t highest_kept = 0;
-  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string& key, const Register& value) {
+  // Every register is judged, a sibling as the value is: one left ahead would put the space
+  // back ahead the day its entry is settled or it becomes the value.
+  const auto judge = [&](const Register& value) {
     out.highest_before = std::max(out.highest_before, value.stamp);
     if (value.stamp > threshold) {
-      ahead.emplace(key, value);
       stamps.insert(value.stamp);
-      return;
+      ++out.restamped;
+      return true;
     }
     ++out.kept;
     highest_kept = std::max(highest_kept, value.stamp);
     if ((value.stamp >> 16) == at_ms) highest_in_ms = std::max(highest_in_ms.value_or(0), value.stamp);
+    return false;
+  };
+  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string& key, const Register& stored) {
+    bool any = judge(stored);
+    for (const auto& sibling : stored.siblings) any = judge(sibling) || any;
+    if (any) ahead.emplace(key, stored);
   });
-  out.restamped = ahead.size();
   out.distinct = stamps.size();
 
   // Consecutive from just above what is kept in --at's millisecond, spilling into later ones,
@@ -1400,10 +1407,17 @@ RegisterRestampOutcome RegisterMap::restamp(const State& state, const Hash256& h
   uint64_t next = start;
   for (const auto stamp : stamps) mapped[stamp] = next++;
 
+  // One table for every register, so two holders rewrite alike. The map keeps the order of
+  // any two stamps; an entry is sorted again only for a pair of equal version, whose order is
+  // their tokens', and a token names the stamp.
+  const bool wins = head.form.tombstone_wins;
   Tree<Register>::Changes changes;
-  for (auto& [key, value] : ahead) {
-    value.stamp = mapped.at(value.stamp);
-    changes[key] = value;
+  for (const auto& [key, stored] : ahead) {
+    auto registers = entry_registers(stored);
+    for (auto& value : registers)
+      if (value.stamp > threshold) value.stamp = mapped.at(value.stamp);
+    std::stable_sort(registers.begin(), registers.end(), [wins](const Register& a, const Register& b) { return register_above(a, b, wins); });
+    changes[key] = entry_record(std::move(registers));
   }
   auto rewritten = std::make_shared<RegisterHead>(head);
   rewritten->root = _tree->update(*head.root, nodes, changes);
@@ -1423,9 +1437,13 @@ RegisterMap::StampsPast RegisterMap::stamps_past(const State& state, uint64_t wa
   out.highest = head.lamport;
   if (!head.root) return out;
   const uint64_t limit = (wall_ms << 16) | 0xFFFF;
-  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string&, const Register& value) {
+  const auto judge = [&](const Register& value) {
     out.highest = std::max(out.highest, value.stamp);
     if (value.stamp > limit) ++out.registers;
+  };
+  _tree->for_each_with_prefix(*head.root, nodes, "", [&](const std::string&, const Register& stored) {
+    judge(stored);
+    for (const auto& sibling : stored.siblings) judge(sibling);
   });
   return out;
 }
