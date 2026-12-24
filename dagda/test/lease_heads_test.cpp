@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <future>
 #include <optional>
 #include <string>
 #include <vector>
@@ -395,6 +396,73 @@ TEST(LeaseHeads, ARestoredNodeTakesNoLeaseAtAnEpochGivenOutSince) {
     EXPECT_EQ(after.outcome, Acquisition::Outcome::held_elsewhere) << lease::outcome_name(after.outcome) << ": " << after.why;
     EXPECT_TRUE(reads(a, "test", "work", b.api().leases().read("test", "work"))) << "the two never agreed on the holder";
   }
+}
+
+// How each answer settled through the contract (Epona's L1, L2 and L5; contract version 9).
+// A claim no majority was seen to hold is short of its majority and names the claim; one with no
+// majority to compare the record with is refused; one past its deadline may yet land, naming the
+// claim; an empty name is invalid, with nothing written.
+TEST(LeaseHeads, EachUnfinishedAnswerSaysHowItSettled) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)a.api().leases().read("test", "work");
+  (void)b.api().leases().read("test", "work");
+  ASSERT_TRUE(test::wait_until(
+      [&] { return a.api().heads().current(a.api().heads().id_of("lease")).view && b.api().heads().current(b.api().heads().id_of("lease")).view; }));
+  const auto accept_commit = a.options().exchange.numbers.accept_commit;
+  const auto get_heads = a.options().exchange.numbers.get_heads;
+
+  // Short of a majority: b refuses every head offered.
+  std::atomic<bool> refusing{true};
+  b.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == accept_commit && refusing.load()) return dannan::net::Handled::failed(503, "refused", "this case refuses every head offered");
+    return std::nullopt;
+  });
+  const auto short_of = a.api().leases().acquire("test", "work", deadline);
+  EXPECT_EQ(short_of.outcome, Acquisition::Outcome::failed) << short_of.why;
+  EXPECT_EQ(short_of.settled, lease::Settled::short_of_majority) << lease::settled_name(short_of.settled) << ": " << short_of.why;
+  ASSERT_TRUE(short_of.proposed);
+  EXPECT_EQ(short_of.proposed->holder, a.id());
+  EXPECT_EQ(short_of.proposed->epoch, 1u);
+  EXPECT_FALSE(a.api().leases().standing("test", "work", *short_of.proposed).holds) << "a claim no majority holds stands";
+
+  // Refused: b answers no heads, so the record cannot be compared with a majority.
+  b.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type == get_heads) return dannan::net::Handled::failed(503, "silenced", "silenced by the test");
+    return std::nullopt;
+  });
+  const auto refused = a.api().leases().acquire("test", "other", deadline);
+  EXPECT_EQ(refused.outcome, Acquisition::Outcome::failed) << refused.why;
+  EXPECT_EQ(refused.settled, lease::Settled::refused) << lease::settled_name(refused.settled) << ": " << refused.why;
+  b.interpose({});
+
+  // May land: the spaces' thread held past the deadline.
+  std::promise<void> release;
+  auto released = release.get_future().share();
+  std::promise<void> holding;
+  ASSERT_TRUE(a.dagda_node().spaces()->submit([released, &holding] {
+    holding.set_value();
+    released.wait();
+  }));
+  holding.get_future().wait();
+  auto late = std::async(std::launch::async, [&] { return a.api().leases().acquire("test", "late", std::chrono::milliseconds(50)); });
+  const bool answered = late.wait_for(std::chrono::seconds(30)) == std::future_status::ready;
+  release.set_value();
+  ASSERT_TRUE(answered) << "the deadline did not answer while the spaces' thread was held";
+  const auto may_land = late.get();
+  EXPECT_EQ(may_land.outcome, Acquisition::Outcome::failed) << may_land.why;
+  EXPECT_EQ(may_land.settled, lease::Settled::may_land) << lease::settled_name(may_land.settled) << ": " << may_land.why;
+  ASSERT_TRUE(may_land.proposed) << "a claim that may yet land names the lease";
+  EXPECT_EQ(may_land.proposed->holder, a.id());
+
+  // Invalid: an empty name, nothing written.
+  const auto empty = a.api().leases().acquire("test", "", deadline);
+  EXPECT_EQ(empty.outcome, Acquisition::Outcome::failed) << empty.why;
+  EXPECT_EQ(empty.settled, lease::Settled::invalid) << lease::settled_name(empty.settled) << ": " << empty.why;
+  EXPECT_FALSE(a.api().leases().read("test", ""));
 }
 
 // A node alone is its own majority: it compares its records with nobody's, and takes.
