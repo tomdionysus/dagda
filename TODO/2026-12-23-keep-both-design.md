@@ -377,3 +377,23 @@ dot plus the commit's hash, and coverage is asked of the head's history, not its
 or the chain's author is renewed at every open (closes it, and grows the clock by one
 entry per restart, which needs a removal rule). To read next: replica.cpp:1860-1895,
 what `_options.identity` is, and `clock[identity->origin]` (register_map.cpp:751-754).
+
+## Louhi on draft 1 (2026-12-24; for draft 2)
+
+- **Correction:** its stop key will show siblings: the meaning is equal, the bytes are
+  not (who asked, why, when); projects and quotas hold a time too. Louhi settles those by
+  a fixed rule, so two nodes settling at once write equal bytes. Strike the draft's
+  "Louhi's stop key" as an example of equal content.
+- **A conflict needs no split:** by the merge rule two nodes writing one key before
+  either sees the other's commit is enough, in a healthy cluster. True, and intended by
+  the ruling (both were acknowledged); the guide must say it in its first paragraph, and
+  it is the second reason, with Lir's, that a space may need to ask for `greater`.
+- Needs: (1) a refusal carries every register of the entry with version and value,
+  tombstones included; (2) one commit may settle one key and put another, all or
+  nothing; (3) list, list_at and changed carry the siblings' values and versions (it
+  serves reads from a mirror built from those three); (4) `settling` accepts a set whose
+  registers all name one node id (a node that lost its disk meets its own old register
+  held by a peer): a further reason the settle names per-register tokens, finding 3.
+- Question: who makes the `reform` commit on an existing space, the host at start or an
+  operator. Louhi's plan: its TODO/2026-12-24-settling-records.md, feature/dagda-090.
+  Owed: tell Louhi when draft 2 or the API is on develop.
