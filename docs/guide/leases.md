@@ -131,7 +131,7 @@ the same reason. Standing a member down (`Nodes::stand_down()`) does not take it
 
 Every majority counts this way. A space opened with `RegisterOptions::majority` counts the agreed members too (0.9.0):
 a commit there that half or more of the members cannot take stands on its node, short of its majority
-([Registers](registers.md), "A commit that outlives its node").
+("A commit that outlives its node" in registers.md).
 
 `rank` orders several candidate takers: a node the owner ranks `r` waits `r` times the rank step
 (`LeaseOptions::rank_step`, 30 s by default) from when it first found the lease free, so the

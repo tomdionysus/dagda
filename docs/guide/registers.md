@@ -371,7 +371,7 @@ members are away no commit in such a space finishes: each stands on its node, sh
 majority. An operator takes a lost member out with `dannan::Nodes::retire()`, on each node that is
 left, and the rest are a majority again. Retire only a node that will not come back: retiring one
 that is merely cut off lets both sides of the split finish commits. Leases count the same way
-([Leases](leases.md)). Until it is retired, drained or stood down included, it also holds back the dropping of tombstones in every
+(see leases.md). Until it is retired, drained or stood down included, it also holds back the dropping of tombstones in every
 `keep_both` space with a window (see "Tombstones and expiry").
 
 Every member of the roster counts, whether or not it runs Dagda. Which nodes run Dagda is something
