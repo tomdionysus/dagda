@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -502,6 +503,99 @@ TEST(SimStore, AMajorityRegisterSpaceCountsTheAgreedMembersAndFollowsARetirement
   EXPECT_EQ(after->mutation.held, 2u);
   EXPECT_EQ(after->mutation.needed, 2u);
   EXPECT_EQ(after->mutation.members, 2u);
+}
+
+// A long split with the same key written on both sides (the maintainer, 2026-12-23: "Kept, not
+// yet safe"; nothing dropped at the heal). Three nodes, a majority register space, node 0 cut off
+// from the pair until each side's roster holds only its own nodes. Each side then changes the same
+// key on the condition that it still holds the version all three last agreed. The pair's commit
+// finishes, 2 held of 2 needed; node 0's is kept and answered short, 1 held of 2. Once healed,
+// every node holds both: each reads the same one value for the key, with the other beside it as
+// its sibling, and neither is read nowhere. Before 0.9.0 the heal kept the greater and dropped the
+// other without a word (this case as it was written first, 2026-12-23).
+TEST(SimStore, BothSidesOfALongSplitWriteTheSameKeyAndTheHealKeepsBoth) {
+  World world(61);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto options = Context::Registers::defaults();
+  options.majority = true;
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/split-keeps-both", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto put = [&](size_t node, const std::string& key, const char* value, heads::RegisterExpect expect = {}) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(node).registers().commit(space, {heads::RegisterOp::put(key, bytes(value), {}, {}, expect)}, deadline, executor, done);
+    });
+  };
+
+  const auto before = put(0, "k", "before");
+  ASSERT_TRUE(before && before->mutation.finished) << (before ? before->mutation.why : "never answered");
+  ASSERT_TRUE(before->written.contains("k"));
+  const auto agreed_version = before->written.at("k");
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(reads(world, stores, i, space, "k", bytes("before"))) << "node " << i;
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 2, 2)) << "node 2 still lists node 0";
+
+  const auto alone = put(0, "k", "alone", heads::RegisterExpect::at(agreed_version));
+  ASSERT_TRUE(alone) << "never answered";
+  EXPECT_FALSE(alone->mutation.finished);
+  EXPECT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.needed, 2u);
+  ASSERT_TRUE(alone->written.contains("k")) << "the write kept on node 0 names its version";
+  const auto pair = put(1, "k", "pair", heads::RegisterExpect::at(agreed_version));
+  ASSERT_TRUE(pair) << "never answered";
+  EXPECT_TRUE(pair->mutation.finished) << pair->mutation.why;
+  EXPECT_EQ(pair->mutation.held, 2u);
+  ASSERT_TRUE(pair->written.contains("k"));
+  const auto only = put(0, "only", "on node 0");
+  ASSERT_TRUE(only) << "never answered";
+  EXPECT_TRUE(only->mutation.short_of_majority) << only->mutation.why;
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto entry = [&](size_t i) {
+    (void)call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(i).heads().read(space, HeadRead::converged, deadline, executor, done); });
+    return call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(i).registers().get(space, "k", deadline, executor, done); });
+  };
+  // Every node past the value all three agreed before the split, and the three reading alike.
+  std::optional<RegisterRead> got[3];
+  bool settled = false;
+  for (int attempt = 0; attempt < 200 && !settled; ++attempt) {
+    for (size_t i = 0; i < 3; ++i) got[i] = entry(i);
+    settled = true;
+    for (size_t i = 0; i < 3; ++i)
+      settled = settled && got[i] && got[i]->finished && got[i]->value && got[i]->value->value != bytes("before") && got[i]->at.hash == got[0]->at.hash;
+    if (!settled) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(settled) << "the three never reached one head past the split";
+  for (size_t i = 0; i < 3; ++i) {
+    ASSERT_TRUE(got[i]->value) << "node " << i;
+    EXPECT_EQ(got[i]->value->value, got[0]->value->value) << "node " << i << " reads another value than node 0";
+    ASSERT_EQ(got[i]->siblings.size(), 1u) << "node " << i << " holds " << got[i]->siblings.size() << " siblings: the write the order placed second is gone";
+    const auto& value = got[i]->value->value;
+    const auto& sibling = got[i]->siblings[0].value;
+    EXPECT_TRUE((value == bytes("alone") && sibling == bytes("pair")) || (value == bytes("pair") && sibling == bytes("alone")))
+        << "node " << i << " reads " << std::string(value.begin(), value.end()) << " beside " << std::string(sibling.begin(), sibling.end());
+    // The value is the greater by the order; the sibling keeps its own version.
+    const auto first = got[i]->value->version();
+    const auto second = got[i]->siblings[0].version();
+    EXPECT_GT(first, second) << "node " << i;
+    const auto versions = std::set<heads::RegisterVersion>{alone->written.at("k"), pair->written.at("k")};
+    EXPECT_EQ((std::set<heads::RegisterVersion>{first, second}), versions) << "node " << i;
+  }
+  for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "only", bytes("on node 0"))) << "node " << i;
 }
 
 // A register list runs on the node's clock (Dannan: a hosted system takes every clock from
