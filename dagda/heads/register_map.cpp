@@ -1188,7 +1188,7 @@ class RegisterMutation final : public Mutation {
         value.dot = context.dot;
         // Every register without a dot the write takes out leaves its mark, so an old head
         // that still holds it does not bring it back (design section 9).
-        if (const auto& held = parent_register(op.key, context)) {
+        if (const auto& held = parent_register(op.key, context); held && !marks_go(context)) {
           auto marks = held->answered;
           for (const auto& taken : entry_registers(*held))
             if (!taken.dot) marks.push_back({taken.stamp, RegisterMap::token(taken)});
@@ -1200,6 +1200,12 @@ class RegisterMutation final : public Mutation {
     }
     _next->lamport = stamp_now;
     _delta.lamport = stamp_now;
+  }
+
+  // Once every holder's head covers the reform no member holds the old form: a commit writes no
+  // mark and sweeps those in the leaves it touches (design section 9). Not known: kept.
+  bool marks_go(const MutationContext& context) const {
+    return _parent.reform.author == NodeId{} || (context.covered && clock_covers(*context.covered, _parent.reform));
   }
 
   void advance_clock(const MutationContext& context) override {
@@ -1221,6 +1227,8 @@ class RegisterMutation final : public Mutation {
     const bool windowed = _form.tombstones.kind == TombstonePolicy::Kind::window;
     std::set<ObjectId> swept;
     std::set<std::string> dropped;
+    std::map<std::string, Register> unmarked;
+    const bool marks_go = !_delta.keep || this->marks_go(context);
     uint64_t settled = 0;
     for (const auto& [key, value] : _delta.upsert) {
       if (const auto& held = parent_register(key, context); held && !held->siblings.empty()) ++settled;
@@ -1235,11 +1243,27 @@ class RegisterMutation final : public Mutation {
         // never saw the remove would otherwise come back alone.
         const bool seen = !_delta.keep || held.dot.author == NodeId{} || (context.covered && clock_covers(*context.covered, held.dot));
         const bool aged = held.siblings.empty() && windowed && held.tombstone && context.now_ns - held.written_ns > window_ns && seen;
+        // An entry holding marks stays, shown to no read, until its marks go: a member may still
+        // hold the old form, and an old head merged again would bring the register back.
+        if (!held.answered.empty() && marks_go) {
+          if (!lapsed && !aged) {
+            auto bare = held;
+            bare.answered.clear();
+            unmarked.emplace(neighbour, std::move(bare));
+            continue;
+          }
+        } else if (!held.answered.empty()) {
+          continue;
+        }
         if (!lapsed && !aged) continue;
         if (dropped.insert(neighbour).second && !held.siblings.empty()) ++settled;
       }
     }
     _delta.erase.assign(dropped.begin(), dropped.end());
+    for (auto& [key, bare] : unmarked) {
+      _unmarked.insert(key);
+      _delta.upsert.emplace(key, std::move(bare));
+    }
     Tree<Register>::Changes changes;
     for (const auto& key : _delta.erase) changes[key] = std::nullopt;
     for (const auto& [key, value] : _delta.upsert) changes[key] = value;
@@ -1259,6 +1283,7 @@ class RegisterMutation final : public Mutation {
   Introduced introduced(const MutationContext& context) const override {
     Introduced out;
     for (const auto& [key, value] : _delta.upsert) {
+      if (_unmarked.contains(key)) continue;
       out.data.insert(out.data.end(), value.refs.begin(), value.refs.end());
       out.brought.insert(out.brought.end(), value.refs.begin(), value.refs.end());
       if (const auto found = _parents.find(key); found != _parents.end() && found->second) add_refs(out.carried, *found->second);
@@ -1296,6 +1321,8 @@ class RegisterMutation final : public Mutation {
   // The map's judge of a head past the bound; none for Lamport.
   const std::shared_ptr<StampWatch> _watch;
   std::map<std::string, std::optional<Register>> _parents;
+  // Neighbours rewritten only to drop their marks: nothing written, nothing introduced.
+  std::set<std::string> _unmarked;
   RegisterDelta _delta;
 };
 
