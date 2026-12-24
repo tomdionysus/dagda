@@ -276,12 +276,27 @@ It rewrites no leaf and waits for nobody's acceptance.
   adopted register is known by its token, which for a register without a dot is the hash
   of the old form's own record: the same on every node that adopts it, so two adoptions
   of one register are one register.
+- **The token's input, exactly.** SHA-256 over the domain string
+  `dagda/register/token/v1`, then the register's flat encoding as a `DGRGDLT1` delta
+  carries it (register_map.cpp, `write_flat`): the flags byte (tombstone, expiry), the
+  stamp (u64), the writing node's id (32 bytes), the commit's wall time (i64), the
+  expiry (i64) when the flag says so, the value with its length, the count of refs (u32)
+  and the refs in the register's order; then, for a register that bears a dot, the dot
+  (author 32 bytes, sequence u64). The key is not in it (a token names a register within
+  its entry), nor is the adopted mark, nor anything of siblings. An old build never
+  computes one: only a 0.9.0 node does, from the old form's fields as it decodes them,
+  so two builds cannot differ on it. The once-by-hand run with a real 0.8.6 binary
+  includes one adoption and reads its token on two 0.9.0 nodes.
 - **Answered marks: how a settle of a register without a dot carries.** A clock cannot
   say that a register without a dot was replaced. So when a commit on a keep-both head
   replaces or settles a register that bears no dot (an adopted one, or one the reform
   held), the entry keeps an **answered mark** for it: its stamp and its token, 40 bytes.
   A mark is not a register: it is never read, listed, counted as a sibling or claimed
-  for. Then:
+  for. **A remove is a replacement like any other:** a put, a settle and a remove each
+  leave a mark for every register without a dot they take out of the entry, so a removed
+  adopted register does not return from the next old-form merge, before or after the
+  tombstone is swept (the tombstone's own dot says nothing of a register that had none).
+  Then:
   - against an old-form head, a register whose token the keep-both entry has marked is
     dropped as answered. This is the coordinator's case: `r` is adopted, the owner
     settles it, a cut-off node writes another key on the old side, and its head, which
@@ -303,8 +318,10 @@ It rewrites no leaf and waits for nobody's acceptance.
   register come back as a sibling once more, never drop one. A commit writes no mark,
   and sweeps those in the leaves it touches, once every holder's last reported head
   covers `R` (the caught-up tracker's table, as the tombstone sweep asks): no member
-  then holds the old form. A member away on the old form holds that sweep, shown in
-  status with the tombstones' hold, until it returns or is retired. A space founded
+  then holds the old form. A member away on the old form holds that sweep; status names
+  the members holding it and since when, as it does for the tombstones' hold, until each
+  returns or is retired. The cap of eight is metadata whose overflow costs one extra
+  settle, not a limit on a user; the limits doc says so in those words. A space founded
   keep-both never writes one: no old-form head of it exists.
 - **What still over-keeps:** a register the keep-both side's history replaced on the old
   form, before the reform (nothing was marked then), comes back as a sibling at the
@@ -450,8 +467,9 @@ Each is forced, not waited for, and written before its code.
     writes again under its node id while a cut-off peer alone holds its earlier write:
     that write is adopted at the peer's heal, not dropped as answered; (g) the ninth
     mark on one entry pushes out the least, and the marks are swept once every holder's
-    reported head covers `R`, held and shown in status while a member is away on the
-    old form.
+    reported head covers `R`, held while a member is away on the old form with status
+    naming that member; (h) an adopted register removed, the tombstone swept, the old
+    head that still holds it merged again: it does not return.
 21. A head of a rule byte this build does not know: not stored, own head serves,
     counted, taken once the build knows it.
 22. A space opened before the reform reads and writes after it; later-write-wins asked
