@@ -449,9 +449,11 @@ TEST(SimStore, OneOfTwoMembersTakesALeaseOnlyOnceTheOtherIsRetired) {
   EXPECT_EQ(after->outcome, lease::Acquisition::Outcome::taken) << lease::outcome_name(after->outcome) << ": " << after->why;
 }
 
-// The control: a host's own majority space keeps its rule, a majority of the active nodes, so a
-// node long cut off still finishes a register commit there.
-TEST(SimStore, AMajorityRegisterSpaceStillCountsTheActiveNodes) {
+// A host's own majority space counts the agreed members as the lease space does (the maintainer,
+// 2026-12-24: "Count the agreed members"; until then it counted the active nodes, and this case said
+// so). A node long cut off keeps its commit and answers short of a majority; the larger side finishes;
+// and the count follows the members: with the node that has gone retired, two of two are needed.
+TEST(SimStore, AMajorityRegisterSpaceCountsTheAgreedMembersAndFollowsARetirement) {
   World world(54);
   NetworkFaults faults;
   faults.max_delay_ms = 10;
@@ -468,14 +470,38 @@ TEST(SimStore, AMajorityRegisterSpaceStillCountsTheActiveNodes) {
     ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
     space = opened->space;
   }
+  const auto put = [&](size_t i, const char* key) {
+    return call<RegisterEvidence>(
+        world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put(key, bytes("v"))}, deadline, executor, done); });
+  };
 
   nodes.network().partition({{0}, {1, 2}});
   ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
-  const auto put = call<RegisterEvidence>(
-      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done); });
-  ASSERT_TRUE(put) << "never answered";
-  EXPECT_TRUE(put->mutation.finished) << put->mutation.why;
-  nodes.network().heal();
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+
+  const auto alone = put(0, "alone");
+  ASSERT_TRUE(alone) << "never answered";
+  ASSERT_TRUE(alone->mutation.outcome) << alone->mutation.why;
+  EXPECT_FALSE(alone->mutation.finished) << "one node of three finished a majority commit";
+  EXPECT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.needed, 2u);
+  EXPECT_EQ(alone->mutation.members, 3u);
+
+  const auto larger = put(1, "larger");
+  ASSERT_TRUE(larger) << "never answered";
+  EXPECT_TRUE(larger->mutation.finished) << larger->mutation.why;
+  EXPECT_EQ(larger->mutation.held, 2u);
+  EXPECT_EQ(larger->mutation.needed, 2u);
+  EXPECT_EQ(larger->mutation.members, 3u);
+
+  ASSERT_TRUE(nodes.node(1).context().nodes().retire(nodes.id(0)));
+  const auto after = put(1, "after");
+  ASSERT_TRUE(after) << "never answered";
+  EXPECT_TRUE(after->mutation.finished) << after->mutation.why;
+  EXPECT_EQ(after->mutation.held, 2u);
+  EXPECT_EQ(after->mutation.needed, 2u);
+  EXPECT_EQ(after->mutation.members, 2u);
 }
 
 // A register list runs on the node's clock (Dannan: a hosted system takes every clock from
