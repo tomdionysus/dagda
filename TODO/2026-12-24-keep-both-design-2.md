@@ -224,6 +224,15 @@ count.
 - Status, per space: `registers_unsettled`, `registers_unsettled_widest`, since when the
   tombstone sweep is held and by which members, and heads refused as an unknown form.
   The unsettled count is of entries as stored; an expired sibling counts until swept.
+- What a reader may conclude from `registers_unsettled_widest` (the head's `widest`): no
+  entry in the space holds more registers than it says. It is an upper bound, a high-water
+  mark, not the size of any entry now: a merge raises it to the widest entry it formed, a
+  mutation never raises it (a write never widens an entry), and a settle does not lower it
+  while any entry stays unsettled, since finding the new widest would need a walk. It is
+  zero exactly when `registers_unsettled` is zero, and set to zero by the commit or merge
+  that settles the last entry. So a reader may size a buffer or a page of one entry's
+  registers by it, and may not read it as how wide any entry is now (pinned by
+  `TheWidestIsAHighWaterMarkUntilNothingIsUnsettled`).
 - `conflicts_created` keeps its meaning (equal versions, different bytes).
 
 ## 9. The reform
