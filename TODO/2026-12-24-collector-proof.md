@@ -1,0 +1,64 @@
+# How the collector learns that an author is a space's own
+
+Draft 1, 2026-12-24, by reading develop 73c2c9e16. Nothing here is built. It follows `2026-12-11-forgotten-node.md`, whose rules stand:
+an author not proven is clocked at zero, and disproof wins over proof.
+
+## The fault (0.8.5 and 0.8.6)
+
+`RegisterReachability::prove` (heads/register_reachability.cpp:137-152) proves only the author of the head being read, against that head's
+parent, and keeps the proof in memory. So a peer's garbage stays with no bound:
+
+1. after a restart, when another node commits last and the peer stays quiet (`AQuietPeersGarbageGoesAfterARestartHere`);
+2. when the head's parent was missed, because a whole body is imported without it (`ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed`,
+   and the intermittent `ALivePeersGarbageGoesOnceItWritesAgain`);
+3. on a newcomer, which never saw the author's commit as a head.
+
+## Proposed for 0.9.0: no change to a space's format or to the wire
+
+**A. Keep what was proven.** One file for each register space, in the space's own directory, sealed under the node-local key: the authors
+proven, and the node ids that registers have named (the disproof, `_known_nodes`). Both, because a proof kept without what contradicts it
+could release wrongly after a restart. Only ids the space's clock lists are kept, so it grows no further than the clock and goes with the
+space. A file that cannot be read counts as empty: garbage waits, nothing is released wrongly. Closes 1.
+
+**B. Ask for the missed parent by its hash.** The head names its parent's hash. Where the parent is not held, the pass asks peers for that
+record with `get_history_record`, which exists. The record's hash is checked over its fields (`valid_record`, record.h:160), so a peer can
+withhold it but cannot forge it. Needs a deadline and must not hold up the pass. Closes 2 while any peer still has the parent.
+
+**C. In a keep-both space, read the proof from the registers.** Each register there bears the dot of the commit that wrote it and the node
+that wrote it (register_map.h:113-122). A standing register whose dot's author differs from its node proves that author; an equal pair
+disproves it. No parent, no history, no peer. A register without a dot (adopted, or from before a reform) says nothing. Closes 3 in a
+keep-both space for every author with a register standing.
+
+## What stays open after A, B and C
+
+A node that never proved the author, where the author stays quiet, and:
+- in a later-write-wins space, the author's commit is not the head, or its parent is gone from every peer (history cuts);
+- in a keep-both space, no register of the author's stands.
+
+There the garbage waits until the author commits again and that commit is read as the head: no bound. It is safe, and it is to be said in
+registers.md and the changelog.
+
+## The newcomer's options compared
+
+| Option | Bound | A node that lies | A node that is behind |
+|---|---|---|---|
+| History held here | Only while the author's commit, its parent and its tree are still here; a newcomer has little of it | As today: a false proof needs a false commit | Proves nothing |
+| B, a parent asked for by hash | One pass, while any peer holds it | Can withhold, cannot forge | Has no record; the next peer is asked |
+| Asking a peer "is this author proven?" | One round | **Can cause a wrong release** | Says no |
+| C, a keep-both register's dot and node | One pass | As today: a false proof needs a false commit | Proves nothing |
+| The author's kind named in every head (v20) | One pass, every author | As today, by a false commit | Proves nothing |
+
+"As today": any member that can commit can already commit a head that makes a false proof. None of A, B and C widens that.
+
+**Recommendation:** A, B and C in 0.9.0; never the peer's word; and the author named in the head weighed for v20 in 0.10.0, which is what
+closes the rest.
+
+**Weighed and refused:** treating a head founded keep-both (`reform` empty) as proof of every author in its clock. A merge of a
+later-write-wins head with a founded keep-both one joins the clocks and leaves `reform` empty (register_map.cpp:836-860), so an author
+from before the keep-both rule could be in it.
+
+## Tests
+
+The two red cases on `feature/collector-parent`; then, each red first: a newcomer to a keep-both space proves a quiet author by its
+register; a node id named as a writer before a restart still overrides a proof after it; a damaged file releases nothing; a peer that
+answers with another record proves nothing.
