@@ -4,6 +4,17 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## Four branches landed on develop (2026-12-24, develop ccef11f14)
+
+Squashed one commit per branch onto develop cbe0fbf78, the tree identical to the one the suite ran (`feature/land-four`, ae51f663a):
+
+- 0bf7387c2 the advert cap: a space past Dannan's advert cap says so at the open (`SpaceOpened::adverts_refused`, `adverts_why`), in status (`ExchangeStatus::adverts_refused`, `advert_refused_why`, `advert_warnings`, published per space) and in a warning at most once per `ExchangeOptions::advert_warn_interval` (60 s). Red 86232bdda, 0 of 2 by expectation (neptune, about 07:35Z).
+- 51f4bee7b commit evidence: every register commit says how many nodes hold it and of how many; majorities count the agreed members; the objects guide says what each durability level promises.
+- 7daed2f1d lease standing: a lease stands and releases only as the exact record the claim answered (Epona's L3).
+- ccef11f14 the package check: tools/build-deb.sh refuses a release whose Dannan floor is not tools/dannan-gated.
+
+**Gate (neptune, Release, the whole suite once, ended about 08:30Z): 1659 ran, 1656 passed, 3 skipped (the two NodeSeams stop cases and `StoreRepair.ARootQuestionWhileHoldingsSeedIsRefused`, as before), 0 red.** Lugh's -j2 compile shared the machine 08:01Z to 08:25Z; nothing failed. CI run 51550422493 on ccef11f14.
+
 ## Keep-both, the night of 2026-12-24 (the plan's Resume here as it stood at 03:35Z, kept as the record)
 
 Moved from the plan at compaction (2026-12-24):
