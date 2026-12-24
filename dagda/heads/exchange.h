@@ -318,11 +318,13 @@ class DAGDA_EXPORT Exchange {
   /// A policy commit, published to the active set on the control frame (R2).
   PublishedCommit publish_to_active(const Record& record);
   /// `record`, accepted here, offered on the control frame, at once, to every active peer among the
-  /// nodes a majority is of (majority_nodes()) until a majority, this node counted, hold it
-  /// (SpaceSpec::majority): how many held it, and how many nodes the majority is of. A peer that already holds it counts. Each offer is
+  /// cluster's agreed members until a majority of the members, this node counted, hold it
+  /// (SpaceSpec::majority): how many held it, and how many members there are. A peer that already holds it counts. Each offer is
   /// bounded by majority_offer_call, and those still running once a majority holds it are
   /// cancelled; a peer that fails is passed over. Waits on the peers, majority_offer_call at most.
   std::pair<size_t, size_t> confirm(const Record& record);
+  /// The cluster's agreed members, this node counted: what a majority here is of. Waits on nothing.
+  size_t members() const;
   /// What this node knows of the peers' heads, for the space's reads.
   RemoteKnown remote_known() const noexcept;
   /// Nothing, or why `writer` may not commit to this space as the peers see it.
@@ -441,9 +443,9 @@ class DAGDA_EXPORT Exchange {
   bool set_aside(const NodeId& peer) const DANNAN_EXCLUDES(_stalled_mutex);
 
   NodeId self() const;
-  // The nodes a majority in this space is of: the agreed members with SpaceSpec::majority_of_members,
-  // else those of `active`; never none.
-  std::set<NodeId> majority_nodes(const std::vector<Peer>& active) const;
+  // The nodes a majority is of: the cluster's agreed members (the maintainer, 2026-12-24), present or
+  // not; never none.
+  std::set<NodeId> majority_nodes() const;
   Bytes addressed(Bytes payload) const;
   PendingCall start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
                          dannan::net::CallWatch watch = {}, std::shared_ptr<contract::CallArrivals> arrivals = {});

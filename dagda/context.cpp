@@ -694,8 +694,19 @@ void say_short(MutationEvidence& out, const heads::CommitNotReplicated& short_of
   out.short_of_majority = true;
   out.held = short_of.held();
   out.needed = short_of.needed();
+  out.members = short_of.members();
   out.outcome = short_of.outcome();
   out.why = short_of.what();
+}
+
+// A commit that ran to its end: what it did, and how many nodes hold it of how many it needed.
+void say_finished(MutationEvidence& out, heads::CommitOutcome outcome) {
+  out.settled = MutationSettled::finished;
+  out.finished = true;
+  out.held = outcome.held;
+  out.needed = outcome.needed;
+  out.members = outcome.members;
+  out.outcome = std::move(outcome);
 }
 
 // How a commit that threw settled: stopped, may land (heads::CommitMayLand: an attempt reached
@@ -746,9 +757,7 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
                 return out;
               }
               try {
-                out.outcome = supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity);
-                out.settled = MutationSettled::finished;
-                out.finished = true;
+                say_finished(out, supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity));
               } catch (const heads::CommitNotReplicated& short_of) {
                 say_short(out, short_of);
               } catch (const std::exception& error) {
@@ -890,9 +899,7 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
           }
           const auto written = std::make_shared<heads::RegisterWritten>();
           try {
-            out.mutation.outcome = found->mutate_delta(work, map->mutation(std::move(ops), written));
-            out.mutation.settled = MutationSettled::finished;
-            out.mutation.finished = true;
+            say_finished(out.mutation, found->mutate_delta(work, map->mutation(std::move(ops), written)));
             out.written = written->versions;
           } catch (const heads::CommitNotReplicated& short_of) {
             say_short(out.mutation, short_of);
