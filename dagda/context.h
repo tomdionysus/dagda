@@ -667,8 +667,9 @@ class DAGDA_EXPORT Context {
     lease::Release release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline);
     /// The record as this node holds it; nothing when it holds none. Waits on nothing.
     std::optional<lease::Lease> read(const std::string& scope, const std::string& name) const;
-    /// Whether `mine` still stands against the record this node holds, by the lease
-    /// keeper's rule. Waits on nothing.
+    /// Whether `mine` still stands against the record this node holds: only while the record is
+    /// that very lease, this node's at its epoch and claim time (the lease keeper's rule). Waits
+    /// on nothing.
     lease::Standing standing(const std::string& scope, const std::string& name, const lease::Lease& mine) const;
 
    private:

@@ -82,6 +82,36 @@ END
 
 dpkg-buildpackage -us -uc -b "$@"
 
+# The library takes its Dannan floor from the Dannan installed here (shlibs), and the
+# development package's is written in debian/control. A release's packages ask for the
+# same Dannan on every architecture, the one in tools/dannan-gated: each machine that
+# builds them refuses anything else, so two architectures cannot differ. A build between
+# tags may be against another Dannan, and only says so.
+gated=$(cat tools/dannan-gated)
+floor() {
+    dpkg-deb -f "$1" Depends | tr ',' '\n' | sed -nE "s/^ *$2 \(>= ([^)]+)\).*/\1/p" | head -n 1
+}
+library_floor=$(floor ../"$library"_"$version"_*.deb 'libdannan[0-9.]+')
+dev_floor=$(floor ../libdagda-dev_"$version"_*.deb 'libdannan-dev')
+differs=
+if [ "$library_floor" != "$gated" ]; then
+    differs="$library asks for Dannan >= ${library_floor:-nothing}"
+fi
+if [ "$dev_floor" != "$gated" ]; then
+    differs="${differs:+$differs; }libdagda-dev asks for libdannan-dev >= ${dev_floor:-nothing}"
+fi
+if [ -n "$differs" ]; then
+    case "$version" in
+        *+git* | *.dirty)
+            echo "build-deb.sh: warning: $differs; tools/dannan-gated says $gated" >&2
+            ;;
+        *)
+            echo "build-deb.sh: $differs; tools/dannan-gated says $gated (tools/install-dannan.sh --gated installs it)" >&2
+            exit 1
+            ;;
+    esac
+fi
+
 mkdir -p build-deb
 for f in ../libdagda*_"$version"_*.deb ../dagda*_"$version"_*.deb ../dagda_"$version"_*.buildinfo ../dagda_"$version"_*.changes; do
     if [ -e "$f" ]; then mv "$f" build-deb/; fi
