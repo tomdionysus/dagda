@@ -2204,7 +2204,8 @@ void Replica::compact() {
                 " journal_bytes=" + std::to_string(bytes) + " snapshot_bytes=" + std::to_string(checkpoint.payload.size()));
 }
 
-bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_threshold) {
+bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_threshold, std::chrono::milliseconds keep_unaccepted) {
+  (void)keep_unaccepted;
   Lock durable(_durable_mutex);
   Lock lock(_mutex);
   if ((_history_records < record_threshold && _history_bytes < byte_threshold) || _current.generation != _committed.generation ||

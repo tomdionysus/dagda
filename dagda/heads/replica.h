@@ -269,9 +269,12 @@ class DAGDA_EXPORT Replica {
 
   // Checkpoints and empties the journal past 128 records or 8 MiB.
   void compact() DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  // How long a cut keeps a commit stored here and never accepted, by default: the exchange passes its own.
+  static constexpr std::chrono::milliseconds default_unaccepted_kept{std::chrono::minutes(31)};
   // Re-roots history at the sole accepted head once it is the committed record and
   // a threshold is met. Never with two heads. Each node does so alone.
-  bool compact_history_if_safe(size_t record_threshold = 256, uint64_t byte_threshold = 64ULL * 1024 * 1024) DANNAN_EXCLUDES(_mutex, _durable_mutex);
+  bool compact_history_if_safe(size_t record_threshold = 256, uint64_t byte_threshold = 64ULL * 1024 * 1024,
+                               std::chrono::milliseconds keep_unaccepted = default_unaccepted_kept) DANNAN_EXCLUDES(_mutex, _durable_mutex);
 
  private:
   struct HistoryIndexEntry {
