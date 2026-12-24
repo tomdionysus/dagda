@@ -1243,8 +1243,6 @@ std::vector<Bytes> sorted(std::vector<Bytes> values) {
 }
 
 std::string magic_of(std::span<const uint8_t> bytes) { return std::string(reinterpret_cast<const char*>(bytes.data()), std::min<size_t>(bytes.size(), 8)); }
-return std::string(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(bytes.size(), 8)));
-}
 
 std::vector<RegisterToken> tokens_of(const std::optional<Register>& read) { return read ? RegisterMap::tokens(*read) : std::vector<RegisterToken>{}; }
 
