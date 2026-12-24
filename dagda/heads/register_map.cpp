@@ -1260,6 +1260,7 @@ SpaceSpec RegisterMap::spec(std::string name) const {
   spec.merge = _merge;
   spec.policy = _options.policy;
   spec.majority = _options.majority;
+  spec.sweep_after_holders = keeps_both(_options.form) && _options.form.tombstones.kind == TombstonePolicy::Kind::window;
   spec.magics = register_magics();
   spec.seed_magic = register_seed_magic;
   spec.tree = _tree;

@@ -452,6 +452,10 @@ struct DAGDA_EXPORT SpaceSpec {
   /// or an operator retires those gone for good (Nodes::retire()). Only a member's holding counts.
   /// A cluster of one member is its own majority; two members need both.
   bool majority = false;
+  /// A tombstone here is swept only once every holder of the space has its dot
+  /// (SpaceServices::held_by_all, MutationContext::covered): a keep-both register space with a
+  /// tombstone window sets it, so a put on a side that never saw a remove is not left alone.
+  bool sweep_after_holders = false;
 };
 
 /// A commit that stands on this node but did not reach the majority its space asks for
@@ -532,6 +536,10 @@ struct DAGDA_EXPORT SpaceServices {
   /// Why this node may not write the space now, as every replica that counts checks its
   /// writer before storing (H29). None: it may.
   std::function<std::optional<std::string>()> scope_refusal;
+  /// What every holder of the space is known to have (CaughtUpTracker::held_by_all), for a space
+  /// that sets SpaceSpec::sweep_after_holders; none when not known. None of this: this node is
+  /// the only holder.
+  std::function<std::optional<HeadClock>()> held_by_all;
   /// Offers `record`, accepted here, to the active peers until a majority of the cluster's agreed
   /// members, this node counted, hold it, and answers how many held it and how many members there
   /// are. None: this node alone, one of one.

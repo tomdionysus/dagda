@@ -347,6 +347,11 @@ class DAGDA_EXPORT Exchange {
   // ---- The caught-up signal ------------------------------------------------
   /// This space's, once attached; nothing before.
   CaughtUpTracker* caught_up() noexcept { return _caught_up.get(); }
+  /// Keeps this space's caught-up table from attach to stop, for held_by_all(): a space whose
+  /// tombstones wait for every holder (SpaceSpec::sweep_after_holders). Call once, after attach.
+  void keep_holders_table();
+  /// CaughtUpTracker::held_by_all(), waiting on nothing; none before attach.
+  std::optional<HeadClock> held_by_all();
 
   // ---- The replica's answers, remote's and known generations ---------------
   /// The highest generation a peer has advertised or announced.
