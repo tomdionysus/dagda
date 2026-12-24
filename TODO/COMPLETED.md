@@ -4,6 +4,16 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+
+## 2026-12-24 11:23Z: keep-both case 18, the fork rule (feature/keep-both, local)
+
+Tests 074bfdbf5, rule 5f20b4e5a (`Replica::forked`, `MergeHeads::fork`, `Merge::reads_fork()`). jupiter, -j2: red 3 failed
+(`HeadsRegisterKeepBoth.AtAForkARegisterWhoseDotTheOtherClockCoversIsKept`, `HeadsReplica.ADotIssuedAgainOnAnotherBranchIsAFork`,
+`HeadsReplica.AForkOfItsOwnNumberTurnsTheAuthor`), 2 passed (18a's pin, and the reads_fork test, which the red tree's stub already met);
+green over `HeadsRegister*:HeadsReplica.*:HeadsReconcile.*` 173 passed, 1 failed (case 24's worst leaf, red until e57fd7317). Limits told to the
+coordinator: a host retry taken by two nodes in a split counts as a fork (both kept, nothing lost); a commit under the other's cut is skipped;
+a node with less history may make a non-fork sibling, and folding those drops what the fork kept.
+
 ## Four branches landed on develop (2026-12-24, develop ccef11f14)
 
 Squashed one commit per branch onto develop cbe0fbf78, the tree identical to the one the suite ran (`feature/land-four`, ae51f663a):
