@@ -279,10 +279,11 @@ whole from there. Never go on at another head with the pages already read.
 Once loaded at one head, a host follows the space from there. `Context::heads().watch()` on
 the space's id posts a notice (`heads::HeadMoved`, a `before` and an `after`) to the
 executor given, never inline, each time this node's committed head moves, by a commit here or
-one taken from a peer. The notices form one chain: each one's `before` is the `after` of the one
-before it. Follow them by those names, not by arrival, since two moves made close together on two
-threads can be posted the other way round: a notice whose `before` is not the head the host stands
-at is early, and waits for the one it follows.
+one taken from a peer. The notices form one chain, each one's `before` the `after` of the one
+before it, and from 0.9.0 they are delivered one at a time in that order, whichever threads moved
+the head and on any executor. Before 0.9.0 two moves made close together on two threads could be
+delivered the other way round; a host built against an older Dagda that follows by the names, a
+notice whose `before` is not the head it stands at waiting for the one it follows, keeps working.
 
 Read at the head the notice names, its `after`, with `get_at`, `get_register_at`, `list_at` or
 `changed`. Do not read the current view for it, with `get`, `list` or a `local` read of the head: a notice can
