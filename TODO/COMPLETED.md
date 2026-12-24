@@ -6,6 +6,10 @@ shipped and the gate counts.
 
 
 
+## Lease L1, L2 and L5, on develop at 73c2c9e16 (2026-12-24, about 21:20Z)
+
+Fast-forward from b7b9fd8de, pushed to origin and forge. Red 4e87a5edd: 17 passed, 7 failed. Mend 41d9ba28a: 24 of 24. 73c2c9e16 is docs only. Suite once on neptune: 1724 ran, 1650 passed, 71 skipped, 3 failed, none of them lease code. HeadsCaughtUp.TheHoldersClockIsNotKnownWhileAMemberIsAwayAndRetiringItReleasesIt and DistributedStore.APutToASilentReplicaReturnsOnTheLocalCopy each passed on a rerun; neptune was at load 7.6. NodeMaintenance.ALivePeersGarbageGoesOnceItWritesAgain is a finding, open in ACTIVE.md. Outside lease code the diff is one line in context.cpp. The counts went to LDC, and the notice to the thirteen Leases users.
+
 ## The evening of 2026-12-24 (moved from ACTIVE.md at the tidy, about 19:40Z)
 
 
