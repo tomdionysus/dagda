@@ -162,7 +162,7 @@ On an entry holding **one** register, `settling` naming that register's token pa
 is a conditional write by token, stricter than `at(version)` since it names the bytes.
 Naming any other set is refused as `stale`. It is one rule in every case (the entry holds
 exactly these registers), and it holds in a later-write-wins space too, where an entry
-never holds more than one.
+never holds more than one. Naming no token is `absent`.
 
 On a key whose entry holds more than one register:
 
@@ -233,7 +233,17 @@ It rewrites no leaf and waits for nobody's acceptance.
   It is retryable and nothing is written: the host retries once those members are
   upgraded and heard, or retired. **The node never founds it as `later_write_wins`
   instead**: a space's rule is only ever what its founder asked for, and a host that
-  wants the space now on the old rule asks for that by name.
+  wants the space now on the old rule asks for that by name. The refusal is a value on
+  the open's own answer too (Louhi's ask), so a host tells "wait and retry" from a
+  failure without reading text.
+- **Which members the check counts (Louhi's question; proposed, for the coordinator).**
+  The word is the node's, not a space's, so a member that has not opened the space
+  counts by its build like any other. A member of the roster that runs no Dagda never
+  says anything of Dagda and must not block for ever: the check blocks on a member that
+  shows any Dagda advert without the word (an older Dagda), and on none that shows
+  nothing of Dagda. An old Dagda that shows nothing at that moment can then meet the
+  head later; that is section 10's case, safe and mended by its upgrade. The check is a
+  courtesy against that, never what the design's safety rests on.
 - **A member that said so and comes back on an older build** (rolled back): what a node
   remembers of a member is its latest advert, so from that advert on it counts as not
   reading the form and blocks a later reform or founding. A space already keep-both is
@@ -312,19 +322,36 @@ That write bears a dot the peers' clocks already cover.
 
 ## 13. The consumers' spaces
 
-An existing space stays as it is until its owner asks; the column is what each owner has
-said or what the rule gives. Each owner confirms its row before it reforms anything.
+Each owner's own answer, 2026-12-24 (Macha has not answered). An existing space stays
+later-write-wins until its owner asks. Where an owner's settling rule is its session's
+proposal and not yet the maintainer's, the row says "proposed".
 
-| Consumer | Space | Writes | Rule |
+| Consumer | Space | Writes | Rule and settle |
 |---|---|---|---|
-| Lugh | scope, secrets | versioned, never blind, from every node | reform to keep-both; settles by a per-field merge |
-| Louhi | stop key, projects, quotas | records carrying who and when | reform to keep-both; settles by a fixed rule, so two settlers write equal bytes |
-| Lir | retained messages, client ids | blind puts from any node; up to 1,000 claims in one commit | later-write-wins, by name |
-| Lir | wills | one writer per key; asks a majority | either: two removes are equal content |
-| Kvasir | manifests | each side writes the same manifest | keep-both: every sibling's references held |
-| Epona | every space it opens (all new, founded on 0.9.0 or later; nothing to reform) | versioned, from every node, a majority asked; blind only for records derived again from Agreement | keep-both for every space; settles by a fixed rule per kind of record (a per-field merge, or derived again), so two settlers write equal bytes. Proposed by its session, open to the maintainer |
-| Manannan, Aonbharr, Mimir, Tir ML, Anghammarad, Ath, Hearth | not yet said | | later-write-wins until asked; new spaces keep both |
+| Lugh | every space it opens, in the domains lugh/scope and lugh/secrets; none holds data today, all founded on 0.9.0 or later | versioned, never blind, from every node | keep-both as founded. A fixed rule per kind, equal bytes from two settlers: attributes merge per field; removed, disabled and revoked are live values that win (no `tombstone_wins` space); a credential change keeps the newest and revokes the losing branches' sessions in the same commit. Applies the same merge on read while siblings are present |
+| Louhi | one records space: projects, quotas, task definitions, tasks, task stops, task and node statuses | projects, quotas, definitions and stops blind from any node; each task from the node that took the call; statuses from the node they describe | keep-both, by a reform made only by a Louhi release that serves settling (waits on Dannan 0.16.0's kit). Fixed rule with equal bytes only where versions mean the same (two stops, records alike but for times); a node settles its own statuses with its next report; projects, quotas and definitions that differ wait for a person, so entries can stay unsettled long |
+| Lir | retained messages | blind put or remove, one key a commit, any node, no majority | later-write-wins by name |
+| Lir | client ids | claim blind (up to 1,000 a commit), refresh `at(version)`, reclaim `absent`; no majority | later-write-wins by name |
+| Lir | wills | one writer per key, a majority asked | keep-both (proposed; the wills design is to be redone and goes to the maintainer, the settle with it) |
+| Kvasir | one head space, founded on 0.9.0 or later: `manifest/<range>` | conditional, never blind, by whichever node folds; either side may fold and the manifests may differ | keep-both. Settles itself: reads the range's agreement register (a majority), writes the manifest it names, naming every token; if out of reach or none named, nothing is settled and every reference stays held |
+| Epona | every space it opens, all new on 0.9.0 or later | versioned, from every node, a majority asked; blind only for records derived again from Agreement | keep-both. A fixed rule per kind (a per-field merge, or derived again), equal bytes. Proposed |
+| Manannan | manannan/keys, zones, upstream, nodes, admin | coordinator keys by the lease holder (blind but for fence/retire), per-node keys one writer, zone heads and update keys versioned from many nodes, materialised sets blind and deterministic | keep-both for all, by reform at its 0.9.0 one-way stop. Per key kind: recompute (materialised sets), keep the greater generation (keystate), union (retired), drop both and ask again (sign), to the operator (a zone head, an update key, a target). A first reading, to be confirmed key by key |
+| Aonbharr | a tenant's paths, one space per tenant | PUT `at(version)` or `absent` with a bounded retry, DELETE blind; a majority asked | later-write-wins by name: two PUTs at once, one stands, HTTP's meaning. Cost accepted by name. Proposed |
+| Aonbharr | the tenants' records, one space | never blind, a majority asked, under a lease | keep-both. A retired record beats any other; otherwise the value is served, each node warns, and the operator's next change names every token. Proposed |
+| Tir ML | `tirml.checkpoints`: `run/<run>/latest` | one blind put per checkpoint by the leading learner (each side's in a split); no majority | the existing space stays later-write-wins, no reform asked. Founded on 0.9.0: keep-both, every put a settle naming the tokens read, the record with the highest masters' version kept, ties by its SHA-256. Proposed |
+| Anghammarad | ang.agreement, ang.mail.0, ang.keep, ang.dir, ang.queue, all founded on 0.8.6, one writer node today | versioned (agreement, refresh tokens) and blind (the rest) | later-write-wins until it runs across nodes, then a reform to keep-both with a fixed rule per space: greater (epoch, node) with maxima of the counters; re-applied as a late change; the union of refs; per kind in the directory; a remove wins in the queue |
+| Hearth | credentials (one key a person); the cluster's settings; both new | versioned, never blind, any node, a majority asked | keep-both. A fixed per-field rule, a revocation beating a value. Proposed. What must happen once only is on Dannan agreement, not here |
+| Mimir | none: everything is under agreement on DurableStore | | |
+| Ath | none: head spaces with its own merge, no register space | | |
+| Macha | not yet answered | | later-write-wins until asked |
 | Dagda | leases | not a register space: one head, a majority of the members | unchanged |
+
+What the answers rely on, all as designed: a later-write-wins space is founded without
+the form check and its bytes are today's; naming `later_write_wins` when opening a space
+founded before 0.9.0 is accepted; `settling` works in both kinds of space; held, needed
+and members come on every commit in both; a `get` is a read of this node's own head and
+answers the entry with its siblings without waiting on anyone; a register does not
+record whether its commit reached its majority.
 
 ## 14. What a host that never settles pays
 
