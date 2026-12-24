@@ -531,6 +531,39 @@ TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
   EXPECT_TRUE(notices.last_is(true));
 }
 
+// Keep-both's test 12, the holders' clock: a keep-both space sweeps a tombstone only under what
+// every holder is known to have. Not known while nobody keeps the table, nor while a member is
+// unheard, however long it is away; known again, without it, once it is retired for good.
+TEST(HeadsCaughtUp, TheHoldersClockIsNotKnownWhileAMemberIsAwayAndRetiringItReleasesIt) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  auto& c = cluster.add("c", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  auto& exchange = exchange_on(c);
+  EXPECT_FALSE(exchange.held_by_all()) << "known with no table kept";
+  exchange.keep_holders_table();
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 20s)) << "never known with every holder heard";
+  const auto all = *exchange.held_by_all();
+  EXPECT_FALSE(all.empty()) << "a's commit, held by all three, is in no author's count";
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(c, b.id()));
+  EXPECT_FALSE(exchange.held_by_all()) << "known while a member is away";
+  write_key(a, "second");
+  ASSERT_TRUE(catches_up(c, a));
+  EXPECT_FALSE(exchange.held_by_all()) << "known while a member is away";
+
+  ASSERT_TRUE(c.context().nodes().retire(b.id()));
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 20s)) << "a retired member still holds the sweep";
+}
+
 // ---- Cost -----------------------------------------------------------------------
 
 TEST(HeadsCaughtUp, NobodyAskingOrWatchingAsksNoPeer) {

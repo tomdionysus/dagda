@@ -505,6 +505,72 @@ TEST(SimStore, AMajorityRegisterSpaceCountsTheAgreedMembersAndFollowsARetirement
   EXPECT_EQ(after->mutation.members, 2u);
 }
 
+// Keep-both's test 12: a tombstone past its window is not swept while a member is away. Node 2
+// is cut off; the pair removes a key, waits past the window and writes again, which would sweep
+// it; node 2 puts the key, never having seen the remove. At the heal both are kept, the put and
+// the remove, one the value and the other its sibling. Swept, the put would come back alone.
+TEST(SimStore, AKeepBothTombstonePastItsWindowIsNotSweptWhileAMemberIsAway) {
+  World world(62);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto options = Context::Registers::defaults();
+  options.form.tombstones = heads::TombstonePolicy::within(std::chrono::seconds(2));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/sweep-waits", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto commit = [&](size_t node, heads::RegisterOp op) {
+    return call<RegisterEvidence>(world,
+                                  [&](auto executor, auto done) { stores.api(node).registers().commit(space, {std::move(op)}, deadline, executor, done); });
+  };
+  const auto before = commit(0, heads::RegisterOp::put("k", bytes("before")));
+  ASSERT_TRUE(before && before->mutation.finished) << (before ? before->mutation.why : "never answered");
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(reads(world, stores, i, space, "k", bytes("before"))) << "node " << i;
+
+  nodes.network().partition({{2}, {0, 1}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 2)) << "node 0 still lists node 2";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 2, 1)) << "node 2 still lists the pair";
+  const auto removed = commit(0, heads::RegisterOp::remove("k"));
+  ASSERT_TRUE(removed && removed->mutation.finished) << (removed ? removed->mutation.why : "never answered");
+  const auto removed_at = world.now_ms();
+  while (world.now_ms() - removed_at < 4000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+  const auto later = commit(0, heads::RegisterOp::put("other", bytes("o")));
+  ASSERT_TRUE(later && later->mutation.finished) << (later ? later->mutation.why : "never answered");
+  const auto theirs = commit(2, heads::RegisterOp::put("k", bytes("theirs")));
+  ASSERT_TRUE(theirs && theirs->mutation.finished) << (theirs ? theirs->mutation.why : "never answered");
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  std::optional<RegisterRead> got;
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    (void)call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(0).heads().read(space, HeadRead::converged, deadline, executor, done); });
+    got = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "k", deadline, executor, done); });
+    const bool put_seen = got && got->finished &&
+                          ((got->value && got->value->value == bytes("theirs")) ||
+                           std::any_of(got->siblings.begin(), got->siblings.end(), [](const auto& sibling) { return sibling.value == bytes("theirs"); }));
+    if (put_seen) break;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(got && got->finished) << "node 0 never read the key";
+  // The greater of the two is the value, whichever it is; the remove kept beside the put either way.
+  ASSERT_EQ(got->siblings.size(), 1u) << "the remove was swept while node 2 was away, and the put came back alone";
+  const auto& sibling = got->siblings.front();
+  if (sibling.tombstone) {
+    ASSERT_TRUE(got->value);
+    EXPECT_EQ(got->value->value, bytes("theirs"));
+  } else {
+    EXPECT_EQ(sibling.value, bytes("theirs"));
+    EXPECT_TRUE(!got->value || got->value->tombstone);
+  }
+}
+
 // A long split with the same key written on both sides (the maintainer, 2026-12-23: "Kept, not
 // yet safe"; nothing dropped at the heal). Three nodes, a majority register space, node 0 cut off
 // from the pair until each side's roster holds only its own nodes. Each side then changes the same

@@ -155,6 +155,13 @@ class DAGDA_EXPORT CaughtUpTracker {
   /// withdrawn as unwatch() withdraws it. Waits as unwatch() does. Idempotent.
   void stop() DANNAN_EXCLUDES(_mutex);
 
+  /// The clock every holder is known to have, waiting on nothing: for each author the least
+  /// that this node's committed head and every holder's reported heads cover (a holder covers
+  /// what any of its heads does). None when it is not known: nobody watches or asks, so no table
+  /// is kept; a holder is unheard, a member away included until it is retired; or a reported head
+  /// is not held here. A keep-both register space sweeps a tombstone only under it. Lock order:
+  /// a space's mutation lock, then this.
+  std::optional<HeadClock> held_by_all() DANNAN_EXCLUDES(_mutex);
   /// Asks made since construction, for tests and Status.
   uint64_t asks() const DANNAN_EXCLUDES(_mutex);
 

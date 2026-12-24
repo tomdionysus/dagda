@@ -278,6 +278,50 @@ void CaughtUpTracker::stop() {
   for (auto& gate : gates) gate->close();
 }
 
+std::optional<HeadClock> CaughtUpTracker::held_by_all() {
+  Withdrawal withdrawal{*this};
+  Lock lock(_mutex);
+  if (!_active || _stopped) return std::nullopt;
+  // A member retired since the last roster event is no longer a holder.
+  members_locked();
+  against_locked();
+  try {
+    auto& replica = _services.space.replica();
+    const auto& codec = *_services.space.codec();
+    const auto clock_of = [&](const Hash256& hash) -> std::optional<HeadClock> {
+      const auto held = replica.materialized(hash);
+      if (!held) return std::nullopt;
+      return codec.head_fields(held->state).clock;
+    };
+    auto least = clock_of(_covered_against);
+    if (!least) return std::nullopt;
+    const auto departed = departed_locked();
+    for (const auto& [id, peer] : _peers) {
+      if (!holder_locked(id, peer, departed)) continue;
+      if (!peer.heads) return std::nullopt;
+      HeadClock theirs;
+      for (const auto& head : *peer.heads) {
+        const auto clock = clock_of(head.hash);
+        if (!clock) return std::nullopt;
+        for (const auto& [author, sequence] : *clock) theirs[author] = std::max(theirs[author], sequence);
+      }
+      for (auto at = least->begin(); at != least->end();) {
+        const auto found = theirs.find(at->first);
+        if (found == theirs.end()) {
+          at = least->erase(at);
+          continue;
+        }
+        at->second = std::min(at->second, found->second);
+        ++at;
+      }
+    }
+    return least;
+  } catch (const std::exception& error) {
+    _logger.debug(std::string("the holders' clock could not be had: ") + error.what());
+    return std::nullopt;
+  }
+}
+
 // ---- The table --------------------------------------------------------------
 
 void CaughtUpTracker::activate_locked() {

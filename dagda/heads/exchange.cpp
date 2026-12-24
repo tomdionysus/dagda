@@ -234,6 +234,14 @@ void Exchange::attach(Space& space) {
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.replicator", stop, [this, stop] { replication_loop(stop); }); });
 }
 
+void Exchange::keep_holders_table() {
+  // The notice is nothing: the watch only keeps the table, which held_by_all() reads. stop()
+  // withdraws it with the tracker's other watches.
+  if (_caught_up) (void)_caught_up->watch(_context.time().executor(), [](CaughtUpReport) {});
+}
+
+std::optional<HeadClock> Exchange::held_by_all() { return _caught_up ? _caught_up->held_by_all() : std::nullopt; }
+
 void Exchange::begin_stop() noexcept {
   _stopping.store(true, std::memory_order_release);
   _calls.stop();

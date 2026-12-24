@@ -552,7 +552,12 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     if (_spec.tree && !parent_fields.root) throw std::logic_error("metadata head carries no namespace tree");
     const auto reader = _services.read_nodes();
     const auto nodes = _services.commit_nodes();
-    const MutationContext context{current, parent_state, parent_fields, *dot, identity, *reader, *nodes, wall_ns(*_services.wall), pause, _services.self};
+    // What every holder has, for a space whose tombstones wait for them; asked here, under the
+    // mutation lock, so a sweep never stands on an older table than the head it edits.
+    std::optional<HeadClock> holders;
+    if (_spec.sweep_after_holders) holders = _services.held_by_all ? _services.held_by_all() : std::optional<HeadClock>(parent_fields.clock);
+    const MutationContext context{
+        current, parent_state, parent_fields, *dot, identity, *reader, *nodes, wall_ns(*_services.wall), pause, _services.self, holders ? &*holders : nullptr};
     const auto mutation = make(parent_state);
     mutation->edit(context);
     const auto edited = _spec.codec->head_fields(mutation->state());
