@@ -131,7 +131,10 @@ sibling marked `adopted`; nothing is judged by its stamp.
 When the owner settles, replaces or removes a register that bears no dot (an adopted one, or one
 the reform held), the entry keeps an answered mark for it, so an old-form head that still holds it
 does not bring it back. A mark is never read, listed or counted; an entry keeps at most eight,
-and they go once every holder's last reported head covers the reform. An entry removed while it
+and they go once every holder's last reported head covers the reform. The cap of eight is
+metadata whose overflow costs one extra settle, not a limit on a user: a register whose mark was
+pushed out comes back as a sibling once more, and is never dropped. A space founded keep-both
+never writes a mark. An entry removed while it
 carries marks keeps its tombstone until then.
 
 Every Dagda node advertises that it reads the keep-both form (`heads::forms_advert`). Founding a
