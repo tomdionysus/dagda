@@ -25,6 +25,13 @@ of it. A host that promises its client a write survives the loss of a node asks 
 A write that answers before every member holds a copy leaves the rest to the store, not to the
 caller.
 
+`replication` is `DistributedStoreOptions::replication`, read when the store is made: a node takes
+a new value at its restart, and every node is given the same one. Raised, each node copies what it
+holds to the owners that now lack it, in repair's own time; lowered, a node drops a copy it no
+longer keeps only once the keepers are known to hold theirs. A set is never larger than the nodes
+there are. While the nodes differ, as in a restart one at a time, each works to its own number:
+restart them all before relying on the new count.
+
 The evidence's `met` says the level holds, and nothing less: for `replicated`, `acknowledged()` has
 reached `sought`, a majority of the set. A *deferred* write (`WriteOptions::deferred`, made durable by
 a later `tickets().wait`) that could get no further copy promptly ends short. It is still made durable
