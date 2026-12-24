@@ -1603,7 +1603,9 @@ RegisterRestampOutcome RegisterMap::restamp(const State& state, const Hash256& h
     for (auto& value : registers)
       if (value.stamp > threshold) value.stamp = mapped.at(value.stamp);
     std::stable_sort(registers.begin(), registers.end(), [wins](const Register& a, const Register& b) { return register_above(a, b, wins); });
-    changes[key] = entry_record(std::move(registers));
+    auto record = entry_record(std::move(registers));
+    if (record) record->answered = stored.answered;
+    changes[key] = std::move(record);
   }
   auto rewritten = std::make_shared<RegisterHead>(head);
   rewritten->root = _tree->update(*head.root, nodes, changes);
