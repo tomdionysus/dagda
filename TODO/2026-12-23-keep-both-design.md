@@ -761,7 +761,7 @@ coordinator accepts (a), (b), (c) with their forced tests, the over-keep across 
 spanning the reform, no dots in every space, and for the sweep gate "held back since
 when and by which members". Draft 2 is written whole as its own file.
 
-## Read for draft 2 (2026-12-24 00:30Z)
+## Read for draft 2 (2026-12-24 00:20Z)
 
 - **Restamp** (register_map.cpp:981-1038, :900-923). `dagda-restamp` is offline and
   per holder: it rewrites the stamps ahead of `--at` in one head, in order, bumps a
