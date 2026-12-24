@@ -760,3 +760,45 @@ author in 0.9.0; the docs state the limit; the lineage proof goes into v20. The
 coordinator accepts (a), (b), (c) with their forced tests, the over-keep across a fork
 spanning the reform, no dots in every space, and for the sweep gate "held back since
 when and by which members". Draft 2 is written whole as its own file.
+
+## Read for draft 2 (2026-12-24 00:30Z)
+
+- **Restamp** (register_map.cpp:981-1038, :900-923). `dagda-restamp` is offline and
+  per holder: it rewrites the stamps ahead of `--at` in one head, in order, bumps a
+  fixed author (`restamp_author`, so two copies of one head restamped alike give the same
+  bytes), clears the merge parents and records `{rewrote, at_ms}` in the head. A head
+  restamped and a holder of the head it rewrote **refuse each other**, each saying which
+  command to run on the other; nothing merges across a restamp until both are rewritten
+  alike. So there is no merge rule to write for it. What keep-both owes: restamp walks
+  every register of an entry, siblings included, maps their stamps by the same table
+  (order kept), and leaves dots, adopted marks and the reform dot alone; a token is the
+  hash of the record with its stamp, so tokens read before a restamp are stale and a
+  settle naming them is refused as stale. Test: restamp a head holding a conflicted
+  entry on two holders, the same bytes on both, the siblings and their order kept.
+- **A leaf's limits** (tree.h:63-78, register_map.h:312-315, node_pack.h:48). A leaf
+  holds 32 entries on average and at most 128 (`entry_max_fanout`); a key is at most
+  8,192 bytes; a register's value at most 64 KiB inline, its refs at most 4,096, kept in
+  the leaf up to 8 (`child_inline_max`) and past that in a child sequence of their own;
+  a node is at most 16 MiB (`NodePack::max_node_bytes`). Today's worst leaf is therefore
+  128 x (8,192 + 65,536 + 8 x 32 + about 70 of fields) = about 9.5 MiB, under the bound
+  with 6.5 MiB to spare. With siblings inline the worst leaf is that times the registers
+  per entry: two registers of 64 KiB on every key of a full leaf is 19 MiB, over the
+  bound. **So siblings cannot all be inline.** The rule for draft 2: an entry keeps
+  inline its value and as many siblings as fit in 1 KiB together (the common case: small
+  records, two registers); the rest of its siblings go to one child object the record
+  names, itself bounded (a count; past it a child sequence). A leaf then grows by at
+  most 128 x (1 KiB + one child name) = about 135 KiB over today's worst. The threshold
+  is a form constant of keep-both spaces, fixed at the reform; to confirm by a test that
+  writes the worst leaf.
+- **Where "reads the form" can ride.** The contract version (`context_version`,
+  context.cpp:182-194) is checked between a host and its own node, not between peers;
+  nothing in Dagda tells a node a peer's build today. So the word rides the node's
+  advert (a byte under Dagda's own advert key, which Dannan's `Nodes::advertise`
+  carries and every member remembers): proposed, to settle in the code. Mixed running
+  of 0.8.6 and 0.9.0 is served for later-write-wins spaces exactly as now; a keep-both
+  space is founded or reformed only when every agreed member's advert says it reads the
+  form.
+- **The head clock has no removal** (register_map.cpp:512 joins, :1033 adds; nothing
+  erases an author): the growth is one entry per restore or lost author file. Not
+  widened by 0.9.0 now that the provisional author is not taken; the removal goes with
+  the lineage proof in v20.
