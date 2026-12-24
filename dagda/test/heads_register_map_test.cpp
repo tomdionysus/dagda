@@ -41,6 +41,13 @@ using test::fake_object;
 
 Bytes text(std::string_view value) { return Bytes(value.begin(), value.end()); }
 
+// A space whose concurrent writes resolve to the later one, asked for by name.
+RegisterOptions later_write_wins() {
+  RegisterOptions options;
+  options.form.concurrent = ConcurrentRule::later_write_wins;
+  return options;
+}
+
 RegisterOptions windowed(std::chrono::milliseconds window) {
   RegisterOptions options;
   options.form.tombstones = TombstonePolicy::within(window);
@@ -259,9 +266,10 @@ TEST(HeadsRegisterMap, DisjointKeysFromTwoBranchesAreBothKept) {
 }
 
 // The order's tie: equal (stamp, node id) with different bytes cannot come from one node.
-// Should it, the merge takes the lexically greater bytes, deterministically, and counts it.
+// Should it, a later-write-wins space's merge takes the lexically greater bytes,
+// deterministically, and counts it. (A keep-both space keeps both: test 14.)
 TEST(HeadsRegisterMap, AnEqualOrderWithOtherBytesTakesTheGreaterBytesAndIsAConflict) {
-  Bench bench;
+  Bench bench(later_write_wins());
   auto a = bench.node(1);
   auto again = bench.node(1);
   const auto one = bench.commit(a, {RegisterOp::put("k", text("aaa"))}).versions.at("k");
@@ -564,21 +572,32 @@ TEST(HeadsRegisterMap, UnderNeverWithTombstoneWinsARemovedKeyIsNotReused) {
   EXPECT_EQ(windowed_bench.get(w, "k")->value, text("again"));
 }
 
-// 18. A branch older than the window revives a removed key: a stated limit, as such a node is
-// also past Dannan's forget and rejoins as new.
+// 18. A branch older than the window: in a later-write-wins space it revives a removed key, a
+// stated limit, as such a node is also past Dannan's forget and rejoins as new. In a keep-both
+// space it does not: the node that removed the key has seen the old write's dot, so the merge
+// knows the write as superseded, not as one it never saw.
 TEST(HeadsRegisterMap, ABranchOlderThanTheWindowRevivesARemovedKey) {
-  Bench bench(windowed(1h));
-  auto a = bench.node(1);
-  (void)bench.commit(a, {RegisterOp::put("k", text("old"))});
-  auto away = a;
-  away.id = away.chain = author(2);
-  (void)bench.commit(a, {RegisterOp::remove("k")});
-  bench.wall.advance(2h);
-  (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
-  ASSERT_FALSE(bench.held(a, "k"));
-  bench.fold(a, away);
-  ASSERT_TRUE(bench.get(a, "k"));
-  EXPECT_EQ(bench.get(a, "k")->value, text("old"));
+  for (const bool keep : {false, true}) {
+    auto options = windowed(1h);
+    if (!keep) options.form.concurrent = ConcurrentRule::later_write_wins;
+    Bench bench(options);
+    auto a = bench.node(1);
+    (void)bench.commit(a, {RegisterOp::put("k", text("old"))});
+    auto away = a;
+    away.id = away.chain = author(2);
+    (void)bench.commit(a, {RegisterOp::remove("k")});
+    bench.wall.advance(2h);
+    (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
+    ASSERT_FALSE(bench.held(a, "k")) << keep;
+    bench.fold(a, away);
+    if (keep) {
+      EXPECT_FALSE(bench.held(a, "k")) << "a write the remover had seen came back";
+      EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 0U);
+      continue;
+    }
+    ASSERT_TRUE(bench.get(a, "k"));
+    EXPECT_EQ(bench.get(a, "k")->value, text("old"));
+  }
 }
 
 // 19. The keys a commit or a fold changed are listed with both sides, and nothing else.
@@ -1221,12 +1240,6 @@ TEST(HeadsRegisterMap, ARestampAndAnUnrewrittenHolderRefuseEachOther) {
 
 // ---- Keep both ------------------------------------------------------------------
 // TODO/2026-12-24-keep-both-design-2.md; each case carries its number in section 15.
-
-RegisterOptions later_write_wins() {
-  RegisterOptions options;
-  options.form.concurrent = ConcurrentRule::later_write_wins;
-  return options;
-}
 
 // What a read answered: the value, then its siblings.
 std::vector<Bytes> values_of(const std::optional<Register>& read) {
