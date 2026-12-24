@@ -554,7 +554,7 @@ TEST(SimStore, AKeepBothHeadRefusedByAdmissionIsMergedOnceTheWallPassesItsStamp)
   const auto read = [&](size_t node) {
     return call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(node).registers().get(space, "k", deadline, executor, done); });
   };
-  const auto holds = [](const std::optional<RegisterRead>& got, const Bytes& value) {
+  const auto holds = [](const std::optional<RegisterRead>& got, const std::vector<uint8_t>& value) {
     return got && got->finished &&
            ((got->value && got->value->value == value) ||
             std::any_of(got->siblings.begin(), got->siblings.end(), [&](const auto& sibling) { return sibling.value == value; }));
