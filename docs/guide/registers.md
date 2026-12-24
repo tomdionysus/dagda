@@ -111,6 +111,15 @@ highest stamp in its parent's map. It needs no clock and orders writes causally,
 time across nodes. It is the seam's stand-in for the tests and for a space with no clock; no
 space is opened on it in a release.
 
+### How many siblings an entry holds
+
+In a `keep_both` space an entry holds one register for each author chain that wrote it without
+seeing the others, so at most one per member in a split. A node refuses a blind write to an
+unsettled entry, showing both, so its own writes never widen it. It grows past the member count
+only when a node loses or restores its disk while the entry stays unsettled, which starts a new
+chain: the node warns, once for each new width past the members (every roster member counts),
+and the remedy is to settle the entry.
+
 ## Tombstones and expiry
 
 How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
