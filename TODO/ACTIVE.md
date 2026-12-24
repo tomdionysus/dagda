@@ -570,6 +570,8 @@ there is none (confirmed in the code). Dannan waits for nothing of ours.
 
 ## Later work, in order
 
+- **DurableStore last sync time (Mimir's ask, 2026-12-24, accepted for 0.10.0, behind keep-both):** `DurableStore::Figures::last_sync_ms`, `std::optional<int64_t>`, Unix ms from the injected wall clock at each completed sync (an open that syncs counts), empty until one completes. Serves the maintainer's "Answer as Valkey" LASTSAVE ruling for Mimir; general as a figure. Red first; tell Mimir the commit when on develop.
+
 Nothing here starts before 0.8.5 is tagged, unless "Resume here" names it.
 
 **0. First: state that only grows (the maintainer, 2026-12-10).** "unbounded growth with a hard limit is just, stupid ... I
