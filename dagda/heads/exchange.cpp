@@ -238,7 +238,10 @@ void Exchange::keep_holders_table() {
   // The notice is nothing: the watch only keeps the table, which held_by_all() reads. stop()
   // withdraws it with the tracker's other watches.
   if (_caught_up) (void)_caught_up->watch(_context.time().executor(), [](CaughtUpReport) {});
+  _holders_kept.store(true, std::memory_order_release);
 }
+
+CaughtUpTracker::Holding Exchange::sweep_holding() { return _caught_up ? _caught_up->holding() : CaughtUpTracker::Holding{}; }
 
 std::optional<HeadClock> Exchange::held_by_all() { return _caught_up ? _caught_up->held_by_all() : std::nullopt; }
 

@@ -151,7 +151,7 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
     if (_services.context.nodes().members().contains(change.node.id)) {
       // Still a member: a holder this node cannot hear, not one that has gone (absence is no leave).
       peer.active = false;
-      peer.heads.reset();
+      unheard_locked(peer);
       peer.stale = true;
       peer.again = false;
       peer.backoff = std::chrono::milliseconds(0);
@@ -322,6 +322,13 @@ std::optional<HeadClock> CaughtUpTracker::held_by_all() {
   }
 }
 
+CaughtUpTracker::Holding CaughtUpTracker::holding() { return {}; }
+
+void CaughtUpTracker::unheard_locked(Peer& peer) {
+  if (peer.heads) peer.unheard_since = _services.time.now();
+  peer.heads.reset();
+}
+
 // ---- The table --------------------------------------------------------------
 
 void CaughtUpTracker::activate_locked() {
@@ -373,7 +380,9 @@ void CaughtUpTracker::forget_locked(Peer& peer) {
 }
 
 CaughtUpTracker::Peer& CaughtUpTracker::add_peer_locked(const dannan::membership::NodeRecord& record) {
-  auto& peer = _peers[record.id];
+  const auto [at, added] = _peers.try_emplace(record.id);
+  auto& peer = at->second;
+  if (added) peer.unheard_since = _services.time.now();
   peer.record = record;
   peer.advertised = record.advert_u64(_services.generation_advert);
   peer.active = true;
@@ -388,6 +397,7 @@ void CaughtUpTracker::members_locked() {
     auto& peer = _peers[id];
     peer.record.id = id;
     peer.active = false;
+    peer.unheard_since = _services.time.now();
   }
   // Retired: out of the agreed roster, so no longer a holder.
   for (auto at = _peers.begin(); at != _peers.end();) {
@@ -473,7 +483,7 @@ void CaughtUpTracker::ended_locked(Peer& peer, uint64_t round, bool answered) {
   }
   // Unheard: asked again on a doubling backoff while it stays active, the one timer that runs
   // when no event does.
-  peer.heads.reset();
+  unheard_locked(peer);
   peer.stale = true;
   peer.backoff = peer.backoff.count() == 0 ? _services.retry_first : std::min(peer.backoff * 2, _services.retry_most);
   peer.wait = TimeWait::start(_executor, _services.time, _services.time.now() + peer.backoff,
