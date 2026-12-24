@@ -1726,6 +1726,96 @@ TEST(HeadsRegisterKeepBoth, ARemovedAdoptedRegisterDoesNotReturnAfterItsTombston
   ASSERT_TRUE(bed.read(d, "other"));
 }
 
+// (c) and (d) ask every member whether it reads the keep-both form: its node advert says so
+// (forms_advert), remembered as the latest record of it the roster holds.
+dannan::membership::NodeRecord member(uint8_t id, std::map<std::string, dannan::net::Bytes> adverts, bool heard = true) {
+  dannan::membership::NodeRecord record;
+  record.id = author(id);
+  if (heard) record.incarnation = author(static_cast<uint8_t>(id + 100));
+  record.adverts = std::move(adverts);
+  return record;
+}
+
+// The check blocks on a member showing a Dagda advert without the word (an older Dagda, or one
+// rolled back), on one not yet heard, and never on one heard showing nothing of Dagda.
+TEST(HeadsRegisterKeepBoth, TheFormCheckBlocksOnAnOlderDagdaAndOnAMemberNotHeardAndNotOnOneWithNoDagda) {
+  const auto reads = dannan::membership::u64_advert(forms_keep_both);
+  const std::vector<dannan::membership::NodeRecord> roster{
+      member(1, {}, false),                                            // this node, never counted
+      member(2, {{forms_advert, reads}, {"dagda.wrap", {1}}}),         // reads the form
+      member(3, {{"dagda.wrap", {1}}}),                                // an older Dagda
+      member(4, {{"dagda/extents", {1}}}),                             // an older Dagda, by its store's advert
+      member(5, {}, false),                                            // never heard
+      member(6, {{"lir/inbox", {1}}}),                                 // heard, nothing of Dagda
+      member(7, {{forms_advert, dannan::membership::u64_advert(0)}}),  // a word without keep-both
+  };
+  EXPECT_EQ(members_not_reading_keep_both(roster, author(1)), (std::vector<NodeId>{author(3), author(4), author(5), author(7)}));
+}
+
+// (c) The reform is refused, naming them, while a member has not said it reads the form, and
+// writes nothing; once it has, the reform goes. A member that comes back on an older build then
+// blocks a next reform, and the space already reformed stands, read and written.
+TEST(HeadsRegisterKeepBoth, TheReformIsRefusedNamingAMemberThatHasNotSaidItReadsTheForm) {
+  auto unread = std::make_shared<std::vector<NodeId>>(std::vector<NodeId>{author(3)});
+  RegisterOptions options;
+  options.unread = [unread] { return *unread; };
+  Reformed bed(options);
+  auto a = bed.old.node(1);
+  (void)bed.old.commit(a, {RegisterOp::put("k", text("v"))});
+  const auto before = a.record.hash;
+  try {
+    bed.old.reform(bed.opened, a);
+    ADD_FAILURE() << "the reform went with member 3 not heard";
+  } catch (const FormNotRead& refused) {
+    EXPECT_EQ(refused.members(), *unread);
+    EXPECT_NE(std::string(refused.what()).find(to_string(author(3))), std::string::npos) << refused.what();
+    EXPECT_NE(dynamic_cast<const HeadsNotReady*>(&refused), nullptr) << "retryable";
+  }
+  EXPECT_EQ(a.record.hash, before) << "nothing written";
+  EXPECT_EQ(RegisterMap::head_of(a.state).form.concurrent, ConcurrentRule::later_write_wins);
+
+  unread->clear();
+  bed.old.reform(bed.opened, a);
+  ASSERT_EQ(RegisterMap::head_of(a.state).form.concurrent, ConcurrentRule::keep_both);
+
+  unread->push_back(author(3));  // member 3 back on an older build
+  (void)bed.old.commit_with(bed.opened, a, {RegisterOp::put("k", text("after"))});
+  ASSERT_TRUE(bed.read(a, "k"));
+  EXPECT_EQ(bed.read(a, "k")->value, text("after")) << "a space already reformed stands";
+  EXPECT_THROW(bed.old.reform(bed.opened, a), RegisterRefused) << "a head already keep-both is refused as before";
+}
+
+// (d) Founding a keep-both space by default is refused while a member has not said it reads the
+// form, naming it, retryable, with no head built and never a later-write-wins one instead; it
+// founds once the member is heard. A later-write-wins space asked for by name founds regardless.
+TEST(HeadsRegisterKeepBoth, FoundingAKeepBothSpaceIsRefusedNamingAMemberThatHasNotSaidItReadsTheForm) {
+  dannan::test::SteppedWall wall;
+  dannan::test::SteppedTime time;
+  MemoryTreeNodeStore store;
+  auto unread = std::make_shared<std::vector<NodeId>>(std::vector<NodeId>{author(5)});
+  RegisterOptions options;
+  options.founding = {{"seed", text("s")}};
+  options.unread = [unread] { return *unread; };
+  const RegisterMap map(options, wall, time);
+  const auto spec = map.spec("test/founding");
+  try {
+    (void)spec.founding(store);
+    ADD_FAILURE() << "founded with member 5 not heard";
+  } catch (const FormNotRead& refused) {
+    EXPECT_EQ(refused.members(), *unread);
+    EXPECT_NE(dynamic_cast<const HeadsNotReady*>(&refused), nullptr) << "retryable";
+  }
+  unread->clear();
+  const auto founded = spec.founding(store);
+  EXPECT_EQ(RegisterMap::head_of(founded).form.concurrent, ConcurrentRule::keep_both);
+
+  unread->push_back(author(5));
+  auto by_name = options;
+  by_name.form.concurrent = ConcurrentRule::later_write_wins;
+  const RegisterMap old(by_name, wall, time);
+  EXPECT_EQ(RegisterMap::head_of(old.spec("test/by-name").founding(store)).form.concurrent, ConcurrentRule::later_write_wins);
+}
+
 // 21. A head of a rule byte this build does not know is a form it does not know, not a corrupt
 // record: its decode says so (UnknownForm), and a replica answers it not stored, counts it apart
 // and warns, serving its own head still.

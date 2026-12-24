@@ -24,6 +24,7 @@
 #include "dagda/heads/tree.h"
 #include "dannan/contract/hlc.h"
 #include "dannan/contract/time_source.h"
+#include "dannan/membership/node_record.h"
 #include "dannan/sched/walk.h"
 #include "dannan/status/log.h"
 
@@ -179,6 +180,10 @@ struct DAGDA_EXPORT RegisterOptions {
   /// warns through `logger`, once per new width. Context::Registers::open fills it when it is
   /// none; none warns of nothing.
   std::function<size_t()> members;
+  /// The members that have not said they read the keep-both form (members_not_reading_keep_both
+  /// over the roster): founding a keep-both space and the reform are refused with FormNotRead
+  /// while it names any. Context::Registers::open fills it when it is none; none asks nobody.
+  std::function<std::vector<NodeId>()> unread;
 };
 
 /// What dagda-restamp records in the head it writes: the head it rewrote and the `--at` it was
@@ -324,6 +329,31 @@ class DAGDA_EXPORT RegisterRefused final : public std::runtime_error {
 /// time than the clock's max_ahead: every peer would refuse the head it made, so nothing is
 /// written (TODO/2026-12-13-future-stamp.md, item 2). It clears when the wall passes the stamp,
 /// or when dagda-restamp rewrites the space. Not a RegisterRefused, which is a form mismatch.
+/// Founding a keep-both space, or the reform, refused while members have not said they read the
+/// form (design section 9, the check): nothing is written, and it is retried once they are
+/// upgraded and heard, or retired. Never founded as later-write-wins instead.
+class DAGDA_EXPORT FormNotRead final : public HeadsNotReady {
+ public:
+  /// The refusal naming `members`.
+  explicit FormNotRead(std::vector<NodeId> members);
+  /// The members not yet heard to read the form, in roster order.
+  const std::vector<NodeId>& members() const noexcept { return _members; }
+
+ private:
+  std::vector<NodeId> _members;
+};
+
+/// The node advert saying which register forms this build reads: a u64 of flags.
+inline constexpr const char* forms_advert = "dagda/forms";
+/// The flag in forms_advert for the keep-both form.
+inline constexpr uint64_t forms_keep_both = 1;
+
+/// The members of `roster` other than `self` that have not said they read the keep-both form:
+/// one whose record shows a Dagda advert (a key starting "dagda") without the word, and one
+/// never heard (no incarnation in its record). One heard that shows nothing of Dagda runs no
+/// Dagda and is never counted. In roster order; waits on nothing.
+DAGDA_EXPORT std::vector<NodeId> members_not_reading_keep_both(const std::vector<dannan::membership::NodeRecord>& roster, const NodeId& self);
+
 class RegisterStampAhead final : public std::runtime_error {
  public:
   /// The refusal in `space`, its head `ahead` of the wall, past `bound`.

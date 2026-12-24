@@ -3105,5 +3105,75 @@ TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
   EXPECT_EQ(read_object(world, stores, 0, id), data);
 }
 
+// Keep-both case 20 (c) and (d) at the host's calls: every node advertises that it reads the
+// keep-both form. Node 2 withdraws the word, as an older Dagda shows; a keep-both space founded
+// by default on node 0 is refused, naming node 2, on the open's answer and the commit's, with
+// nothing written; a reform of a later-write-wins space is refused alike. Once node 2 says it
+// again, both go.
+TEST(SimStore, AKeepBothFoundingAndAReformWaitForEveryMemberToSayItReadsTheForm) {
+  World world(83);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.up(i));
+  const auto says = [&](size_t i, size_t j) {
+    for (const auto& record : nodes.node(i).context().nodes().roster())
+      if (record.id == nodes.id(j)) return record.advert_u64(heads::forms_advert).value_or(0) & heads::forms_keep_both;
+    return uint64_t{0};
+  };
+  ASSERT_TRUE(test::run_paced(world, [&] { return says(0, 1) && says(0, 2) && says(1, 2); })) << "a node never said it reads the form";
+
+  // The old space, founded later-write-wins by name while every member reads the form.
+  auto old = Context::Registers::defaults();
+  old.form.concurrent = heads::ConcurrentRule::later_write_wins;
+  const auto old_opened =
+      call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(0).registers().open("test/old", old, deadline, executor, done); });
+  ASSERT_TRUE(old_opened && old_opened->opened);
+  const auto old_written = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(old_opened->space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(old_written && old_written->mutation.finished) << (old_written ? old_written->mutation.why : "never answered");
+  const auto joined = open_registers(world, stores, 1, "test/old");
+  ASSERT_TRUE(reads(world, stores, 1, joined, "k", bytes("v")));
+
+  nodes.node(2).context().nodes().withdraw(heads::forms_advert);
+  ASSERT_TRUE(test::run_paced(world, [&] { return !says(0, 2) && !says(1, 2); })) << "node 2's withdrawal never arrived";
+
+  const auto opened = call<SpaceOpened>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().open("test/new", Context::Registers::defaults(), deadline, executor, done); });
+  ASSERT_TRUE(opened);
+  EXPECT_EQ(opened->form_not_read, std::vector<heads::NodeId>{nodes.id(2)}) << opened->why;
+  const auto refused = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(opened->space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->mutation.settled, MutationSettled::refused) << refused->mutation.why;
+  EXPECT_EQ(refused->form_not_read, std::vector<heads::NodeId>{nodes.id(2)});
+  EXPECT_TRUE(refused->written.empty()) << "nothing written";
+
+  const auto reform = [&] {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) { stores.api(1).registers().reform(joined, deadline, executor, done); });
+  };
+  const auto not_yet = reform();
+  ASSERT_TRUE(not_yet);
+  EXPECT_EQ(not_yet->mutation.settled, MutationSettled::refused) << not_yet->mutation.why;
+  EXPECT_EQ(not_yet->form_not_read, std::vector<heads::NodeId>{nodes.id(2)});
+
+  nodes.node(2).context().nodes().advertise(heads::forms_advert, dannan::membership::u64_advert(heads::forms_keep_both));
+  ASSERT_TRUE(test::run_paced(world, [&] { return says(0, 2) && says(1, 2); })) << "node 2's word never came back";
+  const auto founded = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(opened->space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(founded);
+  EXPECT_TRUE(founded->mutation.finished) << founded->mutation.why;
+  EXPECT_TRUE(founded->form_not_read.empty());
+  const auto reformed = reform();
+  ASSERT_TRUE(reformed);
+  EXPECT_TRUE(reformed->mutation.finished) << reformed->mutation.why;
+}
+
 }  // namespace
 }  // namespace dagda
