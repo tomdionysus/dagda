@@ -1268,7 +1268,9 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   // `left` is the primary parent, the lower hash, so every reconciler of the same head pair
   // produces the same merge commit. A merge is a pure join, not a mutation: a fresh dot of this
   // node's in its clock would make simultaneous reconcilers mint sibling merges for ever.
-  auto result = merge.merge(base, MergeHeads{left, right, left_materialized->state, right_materialized->state, *reader, *commit_nodes, pause});
+  // A fork found turns this node's author where the dot issued twice is its own.
+  const bool fork = merge.reads_fork() && local.forked(left.hash, right.hash);
+  auto result = merge.merge(base, MergeHeads{left, right, left_materialized->state, right_materialized->state, *reader, *commit_nodes, pause, fork});
   if (!result.state) throw MergeUnavailable(result.why.empty() ? "the owner's merge gave no state" : result.why);
   const auto merged_fields = codec.head_fields(result.state);
   if (merged_fields.merge_parents != std::vector<Hash256>{right.hash}) throw std::logic_error("a merge names exactly its secondary as its merge parent");

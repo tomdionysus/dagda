@@ -138,12 +138,12 @@ struct Bench {
 
   // What a reconciler of the pair mints, writing through `nodes`: the lower hash is the
   // primary, as MergeHeads takes them.
-  Merge::Result fold_on(const BenchNode& a, const BenchNode& b, TreeNodeStore& nodes, Record& record) const {
+  Merge::Result fold_on(const BenchNode& a, const BenchNode& b, TreeNodeStore& nodes, Record& record, bool fork = false) const {
     const bool a_primary = a.record.hash < b.record.hash;
     const auto& primary = a_primary ? a : b;
     const auto& secondary = a_primary ? b : a;
     const TreePause pause;
-    const MergeHeads heads{primary.record, secondary.record, primary.state, secondary.state, nodes, nodes, pause};
+    const MergeHeads heads{primary.record, secondary.record, primary.state, secondary.state, nodes, nodes, pause, fork};
     auto result = map.merge()->merge(std::nullopt, heads);
     if (result.state)
       record = test::make_record(std::max(a.record.generation, b.record.generation) + 1, primary.record.hash, map.codec()->encode_full(result.state));
@@ -2057,6 +2057,44 @@ TEST(HeadsRegisterKeepBoth, AnEntryHoldsAtMostOneRegisterPerAuthorChainOverRepea
   }
 }
 
+// Keep-both design section 12, case 18b: node 1 is put back from a reverted snapshot and writes
+// k2 under the number its write of k1 had, which node 2's head already covers. Told the heads
+// fork, the merge trusts no coverage: k2 is kept, beside k1.
+TEST(HeadsRegisterKeepBoth, AtAForkARegisterWhoseDotTheOtherClockCoversIsKept) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  auto reverted = a;
+  (void)bench.commit(a, {RegisterOp::put("k1", text("first"))});
+  const auto first = bench.get_register(a, "k1");
+  (void)bench.commit(b, {RegisterOp::put("b", text("b"))});
+  bench.fold(a, b);
+  (void)bench.commit(reverted, {RegisterOp::put("k2", text("again"))});
+  const auto again = bench.get_register(reverted, "k2");
+  ASSERT_TRUE(first && again);
+  ASSERT_EQ(again->dot, first->dot) << "the reverted node issues its number again; the case proves nothing";
+  Record record;
+  const auto result = bench.fold_on(b, reverted, bench.store, record, true);
+  ASSERT_TRUE(result.state) << result.why;
+  BenchNode merged = b;
+  merged.record = record;
+  merged.state = result.state;
+  const auto k2 = bench.get(merged, "k2");
+  ASSERT_TRUE(k2) << "the write made after the revert is lost";
+  EXPECT_EQ(k2->value, text("again"));
+  const auto k1 = bench.get(merged, "k1");
+  ASSERT_TRUE(k1);
+  EXPECT_EQ(k1->value, text("first"));
+}
+
+// The walk that tells a fork is asked for only by a space that keeps both: a later-write-wins
+// one never holds a keep-both head, so no fork changes its merge.
+TEST(HeadsRegisterKeepBoth, OnlyASpaceThatKeepsBothAsksWhetherTheHeadsFork) {
+  dannan::test::SteppedWall wall;
+  dannan::test::SteppedTime time;
+  EXPECT_TRUE(RegisterMap({}, wall, time).merge()->reads_fork());
+  EXPECT_FALSE(RegisterMap(later_write_wins(), wall, time).merge()->reads_fork());
+}
 // 2. A three-way split with a partial heal first: three registers, one value on every node.
 TEST(HeadsRegisterKeepBoth, AThreeWaySplitWithAPartialHealHoldsThreeRegisters) {
   Bench bench;

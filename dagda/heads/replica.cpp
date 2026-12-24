@@ -2010,6 +2010,12 @@ std::optional<Hash256> Replica::history_common_ancestor(const Hash256& left, con
   return history_common_ancestor_locked(left, right);
 }
 
+bool Replica::forked(const Hash256& left, const Hash256& right) {
+  (void)left;
+  (void)right;
+  return false;
+}
+
 std::optional<Record> Replica::historical(const Hash256& hash) const {
   const auto value = materialized(hash);
   if (!value) return std::nullopt;
