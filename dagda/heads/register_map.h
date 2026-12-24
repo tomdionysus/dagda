@@ -203,16 +203,26 @@ struct DAGDA_EXPORT RegisterExpect {
   enum class Kind : uint8_t {
     any,      ///< Nothing: the write is unconditional.
     version,  ///< The key holds `version` (a tombstone's included), not expired.
-    absent    ///< The key holds nothing live: never written, expired, or a tombstone (unless tombstone_wins, where a tombstone fails it).
+    absent,   ///< The key holds nothing live: never written, expired, or a tombstone (unless tombstone_wins, where a tombstone fails it).
+    settling  ///< The key holds exactly the registers `tokens` name, and the write replaces them all.
   };
-  Kind kind = Kind::any;      ///< What is expected.
-  RegisterVersion version{};  ///< The version expected, for Kind::version.
+  Kind kind = Kind::any;              ///< What is expected.
+  RegisterVersion version{};          ///< The version expected, for Kind::version.
+  std::vector<RegisterToken> tokens;  ///< The registers read, for Kind::settling; their order is not looked at.
   /// Unconditional.
   static RegisterExpect any() { return {}; }
   /// The key still holds the version `read`.
-  static RegisterExpect at(RegisterVersion read) { return {Kind::version, read}; }
+  static RegisterExpect at(RegisterVersion read) { return {Kind::version, read, {}}; }
   /// The key holds nothing.
-  static RegisterExpect absent() { return {Kind::absent, {}}; }
+  static RegisterExpect absent() { return {Kind::absent, {}, {}}; }
+  /// The key holds exactly the registers `read` names (RegisterMap::tokens of what a read
+  /// answered), and the write replaces them all: how an owner settles a key that holds more
+  /// than one, and a conditional write by the bytes read on a key that holds one. Naming
+  /// none is absent().
+  static RegisterExpect settling(std::vector<RegisterToken> read) {
+    if (read.empty()) return absent();
+    return {Kind::settling, {}, std::move(read)};
+  }
 };
 
 /// One write in a commit: a put or a remove of one key.
@@ -241,8 +251,35 @@ struct DAGDA_EXPORT RegisterOp {
 
 /// A conditional write refused on this node's view: nothing was committed. what() names the
 /// key and the reason.
+/// Why a write was refused on a key, as a value.
+enum class RegisterConflictKind : uint8_t {
+  stale,      ///< The key moved since it was read: read it again.
+  unsettled,  ///< The key holds more than one register: settle it (RegisterExpect::settling).
+  tombstoned  ///< A tombstone_wins space, where a removed key is never written again: such a key settles only as a remove.
+};
+
+/// One register of a key with the token that names it.
+struct DAGDA_EXPORT RegisterHeld {
+  RegisterToken token{};  ///< Names this register's bytes.
+  Register value;         ///< The register; its siblings are the entry's other items, not repeated here.
+};
+
+/// One key a refused commit touched, with everything it holds on the refusing node's view.
+struct DAGDA_EXPORT RegisterConflicted {
+  std::string key;                                          ///< The key.
+  RegisterConflictKind kind = RegisterConflictKind::stale;  ///< Which refusal.
+  std::vector<RegisterHeld> entry;                          ///< Every live register the key holds, greatest first; empty when it holds none.
+};
+
 class DAGDA_EXPORT RegisterConflict final : public std::runtime_error {
  public:
+  /// Every conflicted key the commit touched; key() and found() speak of the first.
+  explicit RegisterConflict(std::vector<RegisterConflicted> conflicted, const std::string& why);
+  /// Every conflicted key the commit touched, in key order of the commit's ops, each with
+  /// its whole entry: one retry can settle them all.
+  const std::vector<RegisterConflicted>& conflicted() const noexcept { return _conflicted; }
+  /// Which refusal the first key's was.
+  RegisterConflictKind kind() const noexcept { return _conflicted.empty() ? RegisterConflictKind::stale : _conflicted.front().kind; }
   /// The conflict on `key`, the register its parent held, and why.
   RegisterConflict(std::string key, std::optional<Register> found, const std::string& why);
   /// The key whose condition failed.
@@ -253,6 +290,7 @@ class DAGDA_EXPORT RegisterConflict final : public std::runtime_error {
  private:
   std::string _key;
   std::optional<Register> _found;
+  std::vector<RegisterConflicted> _conflicted;
 };
 
 /// A head recording other options than this node opened the space with, or a stamp kind
@@ -453,6 +491,21 @@ class DAGDA_EXPORT RegisterMap {
   bool expired(const Register& value) const noexcept { return expired_at(value, now()); }
   /// Whether `value` has expired by `now_ns`: its expiry is at or before it.
   static bool expired_at(const Register& value, int64_t now_ns) noexcept { return value.expires_ns && *value.expires_ns <= now_ns; }
+
+  /// The token of one register: SHA-256 over the domain "dagda/register/token/v1", the
+  /// register as a later-write-wins delta carries it (flags, stamp, writing node, written
+  /// wall time, expiry when it has one, value with its length, refs with their count), then
+  /// its dot when it bears one. Not the key, not the adopted mark, nothing of its siblings.
+  static RegisterToken token(const Register& value);
+  /// The tokens of a register as a read answered it, its own first and then its siblings':
+  /// what RegisterExpect::settling takes to settle the key.
+  static std::vector<RegisterToken> tokens(const Register& read);
+  /// The keys under `prefix` that hold more than one register, in key order, each with its
+  /// value and siblings; RegisterHead::unsettled says how many without a walk. Costs one
+  /// operation of the budget per key passed, held one or many.
+  dannan::sched::Page<std::pair<std::string, Register>, std::string> unsettled(const SpaceView& view, std::string_view prefix,
+                                                                               dannan::sched::Cursor<std::string> cursor, dannan::sched::Budget& budget,
+                                                                               const TreeNodeStore& nodes) const;
 
  private:
   std::optional<Register> held(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const;
