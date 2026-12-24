@@ -983,7 +983,13 @@ void read_key(Node& node, std::shared_ptr<const heads::RegisterMap> map, std::st
   register_read<RegisterRead>(node, space, at, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
                               [key = std::move(key), with_tombstones](RegisterRead& out, const heads::RegisterMap& registers, const heads::SpaceView& view,
                                                                       const heads::Space&, const heads::TreeNodeStore& nodes) {
-                                out.value = with_tombstones ? registers.get_register(view, key, nodes) : registers.get(view, key, nodes);
+                                // The entry's live view: its value, and beside it the key's other registers. A
+                                // tombstone above a live sibling reads as absent through get(), the conflict shown.
+                                auto found = registers.get_register(view, key, nodes);
+                                if (!found) return;
+                                out.siblings = std::move(found->siblings);
+                                found->siblings.clear();
+                                if (with_tombstones || !found->tombstone) out.value = std::move(*found);
                               });
 }
 
