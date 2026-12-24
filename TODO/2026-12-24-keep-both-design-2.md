@@ -1,0 +1,378 @@
+# Keep both: no acknowledged register write is dropped at a heal (design, draft 2)
+
+Status: draft 2, 2026-12-24, whole, for the coordinator and then the maintainer. It
+replaces `2026-12-23-keep-both-design.md` (draft 1 and its appended sections), which
+stays as the record of how each answer was reached. No keep-both code exists. Read
+against the 0.9.0 candidate (9f4855d73); file and line references are to it. Names of
+calls and fields here are proposals until the coordinator accepts this draft.
+
+## 1. What is ruled
+
+The maintainer, 2026-12-23 and 2026-12-24, each answered interactively:
+
+1. "accept the loss - no". A node alone "must persist it".
+2. "Kept, not yet safe": a cut-off node persists the write and answers with how many
+   disks hold it. Nothing is dropped at the heal. No answer claims more than is true.
+3. "Keep durable, add evidence".
+4. Siblings go "Only when the owner settles".
+5. A blind write to a conflicted key: "Refuse, showing both".
+6. "Hold 0.9.0 for it": 0.9.0 is not tagged until this is in and gated.
+7. "Count the agreed members": a majority is of the members, never of the nodes present.
+   (Built apart from this design, on `feature/commit-evidence`.)
+8. "Yes, by name, never default": a space may be opened as later-write-wins, asked for
+   by name; every other space keeps both.
+9. The reverted disk: "Stated limit now, close in 0.10.0" (section 12).
+
+The coordinator's, taken: an existing space stays later-write-wins until its owner
+reforms it explicitly; over-keeping across a fork that spans the reform is the right
+price; no dots in spaces that did not ask; for the sweep gate, "held back since when and
+by which members" is enough.
+
+## 2. What happens today
+
+`RegisterMerge::merge` (register_map.cpp:494-565) keeps per key the greater (stamp, node
+id) and nothing else. It cannot tell a replacement from a concurrent pair, so the lesser
+of two concurrent acknowledged writes is discarded with no flag. The forced case
+`SimStore.BothSidesOfALongSplitFinishTheSameConditionalMajorityCommitAndTheHealKeepsOne`
+shows it. A conflict needs no split: two nodes that write one key before either sees the
+other's commit are enough, in a healthy cluster.
+
+## 3. The two rules, and which space has which
+
+A register space's recorded form gains one rule, `concurrent`:
+
+- **`keep_both`**: two acknowledged writes to one key, neither of which had seen the
+  other, are both kept until the owner settles them. This document.
+- **`later_write_wins`**: today's rule, byte for byte. The lesser of a concurrent pair
+  is dropped at the merge. Asked for by name, and the guide's first lines say what it
+  costs.
+
+Which a space has:
+
+- A space **founded by 0.9.0** keeps both unless its founder asks for
+  `later_write_wins` by name.
+- A space **founded before 0.9.0** holds a `DGRGHED1` head and stays later-write-wins
+  whatever a host's options default to. It becomes keep-both only by an explicit
+  **reform** (section 9). No consumer meets a refused write by upgrading.
+- A map reads the rule from the head it is given, not from its options. Opening a
+  keep-both head while asking for `later_write_wins` by name is refused at the open:
+  nothing reforms backwards.
+
+## 4. The encodings
+
+The on-disk layout (v19) is not touched and nothing here needs v20: no journal, ledger,
+AAD or object format changes, no migration, no rewrite of an existing space's nodes. A
+later-write-wins space's head, leaves and deltas are today's bytes exactly.
+
+What the read found: the head already carries a vector, `RegisterHead::clock`, "the
+highest sequence a head has incorporated, per author" (record.h:152), every commit has a
+`Dot` (author, sequence) whose author is a fresh random id per author chain
+(record.h:142-149), and `clock_covers(clock, dot)` exists (record.h:155). What is missing
+is the dot on the register.
+
+| Where | Later-write-wins (unchanged) | Keep-both |
+|---|---|---|
+| Head | `DGRGHED1`; the form is 11 bytes | `DGRGHED2`: the form with its rule byte, then the **reform dot** `R` (40 bytes), the count of unsettled entries and the widest entry (u64, u32) |
+| Leaf record | flags: tombstone, expiry | further flags: the writing commit's dot follows (40 bytes); adopted; siblings follow, inline or as one child object |
+| Delta | `DGRGDLT1`, flat registers | `DGRGDLT2`: the same with dots and siblings |
+| Tree | one child sequence per record | a second child per record: its siblings' object |
+
+- `R` is the dot of the commit that reformed or founded the space. In a keep-both head a
+  register with no dot is one that commit held, and stands as if it bore `R`. Every
+  register written afterwards bears its commit's dot. So a reform rewrites no leaf.
+- **A leaf's size.** Today's worst leaf is 128 entries (`entry_max_fanout`, tree.h:68)
+  of a key of 8,192 bytes, a value of 64 KiB and eight inline refs: about 9.5 MiB,
+  against the node bound of 16 MiB (`NodePack::max_node_bytes`). Two 64 KiB registers on
+  every key of a full leaf would be 19 MiB, so siblings cannot all be inline. An entry
+  keeps inline its value and as many siblings as fit in 1 KiB together (small records
+  with two registers, the common case, cost no extra object); the rest go to one child
+  object the record names, bounded by a count and past it a child sequence. The worst
+  leaf then grows by about 135 KiB. The threshold is a constant of the keep-both form.
+  A test writes the worst leaf.
+- A build that does not know `DGRGHED2` cannot decode it and does not misread it
+  (section 10).
+
+## 5. Entries, tokens and the order
+
+An **entry** is what a key holds: one or more registers. Each register has a **token**,
+32 bytes: the hash of its encoded record with its dot. A token names exactly one
+register's bytes; a host treats it as opaque. (A version, (stamp, node id), does not
+name one register: a node that lost its disk writes again under its node id and Lamport
+stamps can repeat, register_map.cpp:739.)
+
+The order of two registers is: a tombstone first under `tombstone_wins`; then (stamp,
+node id), as ruled 2026-11-20 (`register_before`, register_map.cpp:826-829); then the
+token. It is total and the same on every node. The entry's **value** is its greatest
+register that has not expired; the others are its **siblings**.
+
+## 6. The merge
+
+Per key, with L's entry and head clock and R's:
+
+- a register of L is kept if R's entry holds it too (the same dot), or if R's clock does
+  not cover its dot (R never saw it);
+- otherwise it is dropped: R saw it and no longer holds it, so a later write replaced or
+  settled it;
+- and the same for R's against L.
+
+It reads no common ancestor and nothing of the node that runs it, so every reconciler of
+a pair mints the same commit (H8). It is one rule for a put against a put, a remove
+against a put (a tombstone is a register) and a key one side no longer holds.
+
+- **Equal content** (value, refs, tombstone, expiry) is not a conflict: one register is
+  kept, the greater. Two removes, or two sides writing the same bytes, show no sibling.
+  Equal meaning with different bytes (a record that carries who and when) is a conflict.
+- **One dot with two contents** (a forked author chain) is two registers, two tokens.
+- **Host origins** in the clock (`clock[identity->origin]`, register_map.cpp:751-754)
+  are kept out: coverage is asked only of commit dots.
+- **References.** Every register of an entry keeps its refs claimed: the merge's claims
+  (register_map.cpp:536-537), the mutation's, and the record shape the collector walks
+  all cover siblings. Neither side's objects are collected while the entry is unsettled.
+- **Expiry** works per register: an expired sibling is not shown and is swept as an
+  expired register is; an expired value yields to the greatest live sibling.
+- **Tombstones.** A tombstone is swept only when its window has passed **and** every
+  holder's last reported head covers its dot (the caught-up tracker's table,
+  caught_up.h:65-88). Today the sweep (register_map.cpp:771) asks nobody, so a put from
+  a side that never saw the remove returns alone: a remove is an acknowledged write too.
+  During a split nothing is swept. **A member gone for good holds every sweep in
+  keep-both spaces until it is retired** (`Nodes::retire()`); the guide says so beside
+  how a member is retired, and status says since when the sweep is held and by which
+  members. A tombstone sibling is never dropped by the window while its entry is
+  unsettled.
+- **HLC admission** (`admit_head`, register_map.cpp:419-425) refuses a head stamped
+  further ahead of the receiver's wall than `max_ahead`. That delays the merge and
+  drops nothing: the head stands on its writer, is owed, and is merged once the wall
+  passes the stamp or the space is restamped. Its evidence until then is held 1. Proved
+  by a forced test.
+- **Restamp** is offline and per holder; a restamped head and a holder of the head it
+  rewrote refuse each other until both are rewritten alike (register_map.cpp:900-923),
+  so no merge crosses a restamp. It maps the stamps of every register, siblings
+  included, by one table, and leaves dots, adopted marks and `R` alone. Tokens read
+  before a restamp are stale.
+
+## 7. Writing
+
+A new expectation, `RegisterExpect::settling(tokens)`: the write passes when the entry on
+this node's view holds exactly those registers, and replaces them all. A remove settles
+the same way. A settle may write a value that is none of the registers (a per-field
+merge is that). One commit may settle some keys and put others, all or nothing.
+
+On a key whose entry holds more than one register:
+
+- `at(version)`: refused, even when the version is the value's.
+- `absent`: refused while any register is live.
+- `any` (a blind write): refused.
+
+Every refusal is a `RegisterConflict` carrying, for **every** conflicted key the commit
+touched, the whole entry: each register's token, version, value, tombstone, expiry and
+refs. It says which of three things happened as a value, not text: `stale` (the key
+moved; read again), `unsettled` (settle it), or `tombstoned` (a `tombstone_wins` space,
+where a key once removed is never written again, register_map.cpp:706: such an entry
+settles only as a remove naming every token).
+
+- A commit of several keys with one conflicted is refused whole; one retry can settle
+  them all from the refusal.
+- Automation that never settles has its writes to that key refused until someone does.
+  It is visible: `registers_unsettled` and the widest entry in status, the `unsettled()`
+  list, and a warning at most once per interval per space. A space whose owner wants
+  the later write to win without being asked is the `later_write_wins` form.
+- A settle is a local-view check, as every condition is. Two nodes settling one entry
+  differently in a split make a new conflict of two, never a loss; settling alike makes
+  equal content, one register.
+
+**The bound.** An entry holds at most one register per **author chain** that wrote the
+key unseen by the others: one per member in ordinary running, plus one for each time a
+member lost or restored its disk while the entry stayed unsettled. A node writes nothing
+more to an entry it sees as unsettled, so an entry does not grow on a node's own writes.
+Removed only by a settle or expiry. The node warns when an entry passes the member
+count.
+
+## 8. Reading
+
+- `get`, `list`, `list_at`, `get_at` answer one value per key, the entry's value, the
+  same on every node that holds the same entry, with the siblings beside it (empty for
+  nearly every key). **What a host reading only the value fields sees is what it sees
+  today.**
+- A value that is a tombstone with a live put as its sibling answers absent, with the
+  conflict shown: a host that looks only at the value sees the remove win, and the put
+  is held, claimed, counted and listed. `list` and `list_at` carry such a key as an item
+  with its siblings, so a mirror built from them sees it.
+- `changed(from, to)` and the watch report a key whose entry changed even when its value
+  did not; `RegisterChange` gains the siblings before and after.
+- `unsettled(space, cursor, limit)`: the keys whose entries hold siblings, in key order,
+  paged, bounded per call by leaves read as well as by `limit`. The head's count says
+  how many without a walk. An index is the mend if a host needs the list cheap on a
+  large space; not in the first cut.
+- Status, per space: `registers_unsettled`, `registers_unsettled_widest`, since when the
+  tombstone sweep is held and by which members, and heads refused as an unknown form.
+  The unsettled count is of entries as stored; an expired sibling counts until swept.
+- `conflicts_created` keeps its meaning (equal versions, different bytes).
+
+## 9. The reform
+
+The reform is one ordinary commit, asked for explicitly by a host (a call, never an
+option's default). It writes the head as `DGRGHED2` with `R` its own dot, as a full
+record (`head_delta` already answers none when the form changes, register_map.cpp:243).
+It rewrites no leaf and waits for nobody's acceptance.
+
+- **The check (c).** It is refused, naming them, unless every agreed member has told
+  this node it reads the form. Nothing tells a node a peer's build today (the contract
+  version is between a host and its own node, context.cpp:182-194), so the word rides
+  the node's advert, remembered per member. A member away that said so earlier does not
+  block; one never heard on 0.9.0 blocks until it is heard or retired. Founding a
+  keep-both space asks the same check. The check only keeps an old binary from meeting a
+  head it cannot read; what makes a concurrent old-form write safe is the merge below.
+- **Keep-both against keep-both, same `R`:** section 6, a register without a dot tested
+  as `R`.
+- **Keep-both against keep-both, different `R` (two reforms at once, b):** the lower dot
+  governs, a pure function of the two heads. The other side's registers without dots
+  that the governing side does not hold alike are written with that side's `R`
+  explicitly; those both hold alike stay as they are. A head descended only from the
+  other reform may see a register it replaced return as a sibling: an over-keep.
+- **Later-write-wins against keep-both (a write on the old form across the reform, a):**
+  the old head's clock is not covered by the other's (else it is behind and no merge is
+  made), so it holds commits the other never saw, and which registers they wrote is not
+  recorded. Every register of the old head that the keep-both side does not hold alike
+  (stamp, node, content, tombstone, expiry) is kept as a sibling under the merge
+  commit's dot, marked adopted. Two registers alike but for adopted dots are one; the
+  lower dot is kept. The keep-both side's registers are tested against the old head's
+  clock as always. The result is keep-both with the keep-both side's `R`. Nothing is
+  judged by a stamp: a node cut off before the reform stamps from its own head.
+  **This over-keeps:** across a fork that spans the reform, every key either side wrote
+  becomes a conflict for the owner to settle. It never drops, and it ends at that merge.
+- **Later-write-wins against later-write-wins:** today's rule.
+
+## 10. Mixed versions
+
+- 0.8.6 and 0.9.0 nodes run together for later-write-wins spaces exactly as now.
+- An old binary that meets a `DGRGHED2` head all the same: its codec cannot decode the
+  payload, so the record is not stored and not accepted (`Replica::store_commit` answers
+  false, replica.cpp:1756-1760; the history store :1697-1717), the proposer never counts
+  it a holder and goes on owing it; a merge that cannot decode sets the other head aside
+  until the membership changes, warned and counted (exchange.cpp:1214-1221,
+  space.cpp:316-318). It keeps serving and writing its own head, stale. Its writes reach
+  the upgraded nodes as an old-form head and are kept by section 9. It recovers when
+  upgraded. Nothing acknowledged is lost and nothing is repaired as corrupt.
+- 0.9.0 gains a count and a warning for a head refused as an unknown form, for the next
+  such change.
+
+## 11. Evidence
+
+Built first and apart (`feature/commit-evidence`): every commit's evidence says `held`,
+`needed` and `members`, finished or short. A majority is of the agreed members, so a
+node alone among three keeps its write and answers `short_of_majority`, 1 held of 2
+needed. A space that asks no majority answers 1 of 1. `finished` is false for a short
+commit, as now.
+
+## 12. The stated limit (ruled: documented in 0.9.0, closed in 0.10.0)
+
+The merge is sound only while a dot names one write. A restart, a lost author file, a
+directory copied or put back by cp, tar or rsync (`OwnFiles`, own_files.h:64-73), a
+replaced head set and a head lacking an accepted mutation never reissue a dot; a peer's
+head that shows this node's author numbered past what it reserved turns the author
+(replica.cpp:1866-1894).
+
+**Not detected:** a virtual machine snapshot or a file system snapshot reverted, or a
+disk image written back, on a node that then takes a write before it hears its members.
+That write bears a dot the peers' clocks already cover.
+
+- Inside the history a peer still keeps (re-rooted at 256 records or 64 MiB,
+  exchange.h:112-113: none to about 256 commits of that space, no bound in time), the
+  head is told as a fork for certain (covered by clock, not an ancestor by the links,
+  replica.cpp:1018-1047). The reconciler tells the register merge, coverage is not
+  trusted for that merge, and every register either side holds that the other does not
+  hold alike is kept. The restore mark is raised and the author turned.
+- Outside it the reverted head is pruned as behind by clock, with its write. **This is
+  0.8.6's behaviour too, it is not closed in 0.9.0, and the guide states it plainly.**
+- 0.10.0 closes it in v20: the head clock carries each author's latest commit hash, so a
+  fork is told with no links. The head clock's missing removal (an author entry is
+  never dropped) goes with it.
+
+## 13. The consumers' spaces
+
+An existing space stays as it is until its owner asks; the column is what each owner has
+said or what the rule gives. Each owner confirms its row before it reforms anything.
+
+| Consumer | Space | Writes | Rule |
+|---|---|---|---|
+| Lugh | scope, secrets | versioned, never blind, from every node | reform to keep-both; settles by a per-field merge |
+| Louhi | stop key, projects, quotas | records carrying who and when | reform to keep-both; settles by a fixed rule, so two settlers write equal bytes |
+| Lir | retained messages, client ids | blind puts from any node; up to 1,000 claims in one commit | later-write-wins, by name |
+| Lir | wills | one writer per key; asks a majority | either: two removes are equal content |
+| Kvasir | manifests | each side writes the same manifest | keep-both: every sibling's references held |
+| Epona | records | its adapter chooses per space and carries a settle path | its own to say per space |
+| Manannan, Aonbharr, Mimir, Tir ML, Anghammarad, Ath, Hearth | not yet said | | later-write-wins until asked; new spaces keep both |
+| Dagda | leases | not a register space: one head, a majority of the members | unchanged |
+
+## 14. What a host that never settles pays
+
+Per conflicted key: its registers (section 7's bound) and their objects stay claimed;
+writes to that key are refused; reads show the value with the siblings beside it; status
+and `unsettled()` name it. Unconflicted keys behave as today.
+
+## 15. Tests, red first
+
+Each is forced, not waited for, and written before its code.
+
+1. The split case rewritten: both acknowledged values held after the heal on all three
+   nodes, one value read on each, the other its sibling.
+2. A three-way split with a partial heal first: three registers.
+3. A remove against a put: a conflict, whichever is the value; `get` answers absent with
+   the conflict shown when the tombstone is the value.
+4. A settle: one register on every node after; the settled registers' refs released,
+   the kept one's not.
+5. Two settles of one entry in a split: differently, a conflict of two; alike, one.
+6. A restart between the heal and the settle: the siblings are on disk.
+7. One register per author chain at most, over repeated splits.
+8. Equal content from both sides: no sibling. Equal meaning, different bytes: a sibling.
+9. Each expectation against an entry with siblings: `at`, `absent`, `any` refused with
+   the entry and the reason as a value; `settling` with the wrong tokens refused, with
+   the right ones passes.
+10. The collector frees neither side's objects while the entry is unsettled.
+11. An unsettled tombstone sibling outlives the tombstone window.
+12. A tombstone older than the window on one side of a split, a put on the other: both
+    kept at the heal; a sweep held by a member away, shown in status, released when it
+    is retired.
+13. A multi-key commit with one conflicted key: refused whole, every conflicted entry in
+    the refusal; one commit settling one key and putting another.
+14. Equal versions with different bytes: two tokens, a settle names one of them.
+15. The value expired with a live sibling: the sibling is read.
+16. A member that loses its disk in the middle of a split and rejoins with a fresh
+    author chain: its earlier write, held by a peer, is kept and never mistaken for a
+    new one.
+17. Sibling growth over repeated disk loss: bounded by the author chains, warned past
+    the member count.
+18. A reissued dot inside the peers' history: both writes kept, the restore mark raised.
+19. A head refused by HLC admission is merged once the wall passes its stamp, its write
+    the value or a sibling.
+20. The reform: (a) a node cut off before it, its stamps behind, writes on the old form
+    after it in real time: kept at the heal; (b) two reforms at once on two sides: one
+    head on every node after the heal, nothing dropped; (c) refused while a member has
+    not said it reads the form, naming it.
+21. A head of a rule byte this build does not know: not stored, own head serves,
+    counted, taken once the build knows it.
+22. A space opened before the reform reads and writes after it; later-write-wins asked
+    by name on a keep-both head is refused at the open.
+23. A later-write-wins space founded by name: the lesser of a concurrent pair is dropped
+    at the heal, as today, and its bytes are today's.
+24. The worst leaf: every key of a full leaf conflicted with the largest registers, the
+    node within its bound.
+25. Restamp on two holders of a head with a conflicted entry: the same bytes on both,
+    siblings and their order kept, old tokens refused as stale.
+26. The merge's properties: commutative, associative, idempotent; two reconcilers, one
+    commit.
+27. `get`, `list`, `list_at` for a host that reads only the value fields: unchanged;
+    `changed` and the watch gain a notice when siblings change.
+
+## 16. What it touches
+
+The head, leaf and delta codecs; the merge; the mutation, the sweep and the new
+expectation; the tree's record shape and the collector's walk; the read, list, changed
+and watch answers through `RegisterMap` and `Context::Registers`; the reform and its
+check; the advert byte; restamp; status; the guides; the tests above.
+
+## 17. Open, for the coordinator
+
+- The names: `keep_both`, `later_write_wins`, `settling`, `unsettled`, the reform call.
+- The inline threshold for siblings (1 KiB proposed).
+- Each consumer's row in section 13.
