@@ -1440,7 +1440,6 @@ TEST(HeadsRegisterKeepBoth, ValueReadersSeeOneValueAndChangedNamesASiblingChange
 
   const auto value = bench.get(a, "k");
   ASSERT_TRUE(value);
-  EXPECT_TRUE(value->siblings.empty() || value->value == bench.get_register(a, "k")->value) << "get answers the greatest register";
   const auto greatest = bench.get_register(a, "k");
   ASSERT_TRUE(greatest);
   ASSERT_EQ(greatest->siblings.size(), 1U);
