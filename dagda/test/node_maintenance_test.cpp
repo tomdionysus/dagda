@@ -1403,14 +1403,71 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
   const auto again = commit_refs(a, registers, "again", {});
   ASSERT_EQ(again.author, first.author);
   ASSERT_TRUE(lists(b, registers, again));
+  const auto before = a.dagda_node().spaces()->find(registers)->usable_heads().front().previous;
   collect_for_sixty_days(b, wall, [&](const std::string& when) {
-    EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when;
+    EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage))
+        << when << ", the head before held: " << b.dagda_node().spaces()->find(registers)->replica().history_contains(before);
     EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
   });
   EXPECT_FALSE(b.data().has(garbage));
   EXPECT_TRUE(b.data().has(kept));
   a.stop();
   b.stop();
+}
+
+// As above, where the peer wrote twice while this node was down: the head is read here without the one before it.
+// The peer's garbage still goes, by the commit it takes above.
+TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  auto options = stepped_options(wall, 3);
+  options.store.write_copies = 2;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  auto& c = cluster.add("c", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  ASSERT_EQ(open_registers(c, "test/directory"), registers);
+  const auto garbage = orphan(a, 104);
+  const auto kept = orphan(a, 105);
+  for (auto* node : {&b, &c}) {
+    ASSERT_EQ(orphan(*node, 104), garbage);
+    ASSERT_EQ(orphan(*node, 105), kept);
+  }
+  const auto first = commit_refs(a, registers, "k", {garbage});
+  ASSERT_NE(first.author, a.id());
+  ASSERT_TRUE(commit_refs(a, registers, "kept", {kept}));
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(contract::RetentionClass::data, id).adds.contains(first.author); };
+    return under(garbage) && under(kept);
+  })) << "the peer's claims never reached this node";
+
+  const auto b_id = b.id();
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b_id));
+  ASSERT_TRUE(cluster.dead_to(c, b_id));
+  ASSERT_TRUE(commit_refs(a, registers, "k", {}));
+  const auto again = commit_refs(a, registers, "again", {});
+  ASSERT_EQ(again.author, first.author);
+  const auto heads = a.dagda_node().spaces()->find(registers)->usable_heads();
+  ASSERT_EQ(heads.size(), 1u);
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  registers = open_registers(b, "test/directory");
+  ASSERT_TRUE(lists(b, registers, again));
+  collect_for_sixty_days(b, wall, [&](const std::string& when) {
+    const bool parent = b.dagda_node().spaces()->find(registers)->replica().history_contains(heads.front().previous);
+    EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when << ", the head before held: " << parent;
+    EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
+  });
+  EXPECT_FALSE(b.data().has(garbage));
+  EXPECT_TRUE(b.data().has(kept));
+  a.stop();
+  b.stop();
+  c.stop();
 }
 
 // Two register spaces on one node, the second far past the first in number. What the first holds
