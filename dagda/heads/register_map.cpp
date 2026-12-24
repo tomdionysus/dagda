@@ -41,11 +41,12 @@ constexpr uint8_t flag_siblings = 16;
 constexpr uint8_t flags_known = 31;
 constexpr uint8_t siblings_inline = 1;
 constexpr uint32_t siblings_max = 4096;
-constexpr size_t dot_bytes = 40;
 constexpr uint8_t refs_none = 0;
 constexpr uint8_t refs_inline = 1;
 constexpr uint8_t refs_child = 2;
 constexpr size_t node_bytes = std::tuple_size_v<decltype(NodeId::bytes)>;
+// A dot as written: its author's id and its sequence.
+constexpr size_t dot_bytes = node_bytes + 8;
 
 const ReplicaMagics& register_magics() {
   static const ReplicaMagics magics{{'D', 'G', 'R', 'G', 'C', 'H', 'K', '1'}, {'D', 'G', 'R', 'G', 'J', 'N', 'L', '1'},
