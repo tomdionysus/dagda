@@ -124,6 +124,12 @@ How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
   one: the node that removed the key had seen the old write's dot, so the merge knows that
   write as superseded, whatever its age. A write the remover never saw is concurrent with the
   remove, and is kept beside it for the owner to settle.
+
+  In a `keep_both` space a tombstone past its window is dropped only once every holder of the
+  space is known to have it: each member's last reported heads cover its commit. Nothing is
+  dropped during a split, or while any member is away, however long; a member that has gone for
+  good holds every such drop until an operator retires it (`dannan::Nodes::retire()`, on each
+  node that is left; see "A member that has gone for good keeps its place in the count", below).
 - **Never**: tombstones are kept for good. With `tombstone_wins` as well, a removed key is
   never written again: a put onto its tombstone is refused as a conflict.
 
@@ -320,7 +326,8 @@ members are away no commit in such a space finishes: each stands on its node, sh
 majority. An operator takes a lost member out with `dannan::Nodes::retire()`, on each node that is
 left, and the rest are a majority again. Retire only a node that will not come back: retiring one
 that is merely cut off lets both sides of the split finish commits. Leases count the same way
-([Leases](leases.md)).
+([Leases](leases.md)). Until it is retired it also holds back the dropping of tombstones in every
+`keep_both` space with a window (see "Tombstones and expiry").
 
 Every member of the roster counts, whether or not it runs Dagda. Which nodes run Dagda is something
 each node advertises, not something the members agree, so it cannot be what a majority is counted
