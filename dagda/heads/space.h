@@ -188,6 +188,11 @@ struct DAGDA_EXPORT MutationContext {
   /// The node making the attempt. Not `dot.author`: a node's author id is never its node id
   /// (it is a fresh id per author chain), so an owner that records who wrote names this.
   NodeId node{};
+  /// What every holder of the space is known to have: the clock each holder's last reported
+  /// head covers, the least of them; null when that is not known (a holder unheard, or a head
+  /// it reported not held here). A keep-both register space sweeps a tombstone only once this
+  /// covers its dot, so nothing is swept during a split or while a member is away.
+  const HeadClock* covered = nullptr;
 };
 
 /// What a commit brings in, as the owner reads it from its own change (Macha's
