@@ -1520,6 +1520,44 @@ TEST(SimStore, ANodeIsNotCaughtUpWhileAnActiveHolderHasNotAnswered) {
   EXPECT_TRUE(answered->unheard.empty());
 }
 
+// The ordering the case above met on keep-both (whose sweep keeps the table, as the watch here does):
+// an ask of node 2 sent into the cut is still in flight when the cut heals, for caught_up_call. A fresh
+// call made then is not held by that ask, which began before it: the ask is replaced, and the call
+// answers within a deadline shorter than the old ask's own.
+TEST(SimStore, AnAskStillInFlightIntoAHealedCutDoesNotHoldAFreshCall) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 0);
+  ASSERT_EQ(open_registers(world, stores, 1), space);
+  ASSERT_EQ(open_registers(world, stores, 2), space);
+  ASSERT_TRUE(put_key(world, stores, 0, space, "before"));
+  // The table is kept between the calls, so the ask into the cut outlives the first.
+  const auto watch = stores.api(0).heads().watch_caught_up(space, world.io.get_executor(), [](CaughtUp) {});
+  ASSERT_TRUE(watch.watching) << watch.why;
+
+  nodes.network().partition({{0, 1}, {2}});
+  const auto silent = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(300), executor, done);
+  });
+  ASSERT_TRUE(silent) << "never answered";
+  ASSERT_FALSE(silent->caught_up) << "node 2 was heard through the cut: the case proves nothing";
+  ASSERT_EQ(nodes.node(0).context().nodes().active().size(), 3u) << "node 2 left the roster: the case needs it active";
+
+  nodes.network().heal();
+  const auto answered = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(1000), executor, done);
+  });
+  ASSERT_TRUE(answered) << "never answered";
+  EXPECT_TRUE(answered->caught_up) << "peers compared " << answered->peers_compared << ", unheard " << answered->unheard.size();
+  EXPECT_TRUE(answered->unheard.empty());
+  stores.api(0).heads().unwatch_caught_up(space, watch.token);
+}
+
 // Aonbharr's order as its fixture has it (names_tenant_intake_test.cpp, 0.8.5): node 1 opens the
 // space while both are up; a cut and a heal pass with node 0 making no store call; once the nodes
 // see each other again node 0 opens the space for the first time, takes a lease and commits at once.

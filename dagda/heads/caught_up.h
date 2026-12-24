@@ -222,6 +222,9 @@ class DAGDA_EXPORT CaughtUpTracker {
   void deactivate_if_idle_locked() DANNAN_REQUIRES(_mutex);
   void withdraw_retired() DANNAN_EXCLUDES(_mutex);
   void forget_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
+  // An ask begun before a fresh call is replaced for it, at most once per min_interval.
+  void owe_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
+  void replace_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
   // Clears its heads, noting since when it has been unheard if it was heard.
   void unheard_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
   Peer& add_peer_locked(const dannan::membership::NodeRecord& record) DANNAN_REQUIRES(_mutex);
