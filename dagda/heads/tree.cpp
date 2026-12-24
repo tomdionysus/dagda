@@ -7,6 +7,7 @@
 
 #include "dagda/heads/tree.h"
 
+#include <algorithm>
 #include <iterator>
 #include <limits>
 
@@ -45,6 +46,22 @@ SequenceBranch read_sequence_branch(Reader& reader, unsigned above) {
   }
   return branch;
 }
+
+// A node's magic as an error names it: its letters where they print, else in hex.
+std::string magic_name(const NodeMagic& magic) {
+  if (std::all_of(magic.begin(), magic.end(), [](uint8_t byte) { return byte >= 0x20 && byte <= 0x7e; })) return std::string(magic.begin(), magic.end());
+  static constexpr char digits[] = "0123456789abcdef";
+  std::string out = "0x";
+  for (const auto byte : magic) {
+    out += digits[byte >> 4];
+    out += digits[byte & 15];
+  }
+  return out;
+}
+
+bool spills(const TreeForm& form) { return form.spill_magic != NodeMagic{}; }
+
+bool is_spill_leaf(const TreeForm& form, const NodeMagic& magic) { return spills(form) && magic == form.spill_magic; }
 
 }  // namespace
 
@@ -127,7 +144,67 @@ ObjectId TreeChildWriter::build(std::span<const uint8_t> records) {
   return shape.build_spine(std::move(chunks), _store, false, limits.child_target_fanout, limits.child_max_fanout);
 }
 
+// Spill leaves are filled in order to the byte bound or the count cap, whichever comes
+// first, so the cut depends on the records alone.
+ObjectId TreeChildWriter::spill(const std::vector<Bytes>& records) {
+  if (!spills(_form)) throw std::logic_error("this tree's form spills nothing");
+  if (records.empty()) throw std::logic_error("a spill of no records");
+  const auto& limits = _form.limits;
+  constexpr size_t header = 4 + 4;
+  std::vector<TreeShape::Child> chunks;
+  std::vector<const Bytes*> run;
+  size_t run_bytes = header;
+  const auto flush = [&] {
+    if (run.empty()) return;
+    Writer writer;
+    writer.raw(_form.spill_magic);
+    writer.u32(static_cast<uint32_t>(run.size()));
+    for (const auto* record : run) writer.raw(*record);
+    const auto encoded = writer.take();
+    chunks.push_back(TreeShape::Child{{}, _store.put(encoded), static_cast<uint64_t>(run.size())});
+    run.clear();
+    run_bytes = header;
+  };
+  for (const auto& record : records) {
+    if (record.empty() || header + record.size() > limits.spill_max_bytes) throw std::logic_error("a spilled record past the spill node's bound");
+    if (run_bytes + record.size() > limits.spill_max_bytes || run.size() >= limits.child_max_fanout) flush();
+    run.push_back(&record);
+    run_bytes += record.size();
+  }
+  flush();
+  const TreeShape shape(_records, _form);
+  return shape.build_spine(std::move(chunks), _store, false, limits.child_target_fanout, limits.child_max_fanout);
+}
+
 void TreeChildReader::read(const ObjectId& root, Bytes& out, uint64_t max_records) const { read_node(root, out, max_records, tree_any_level); }
+
+void TreeChildReader::read_spill(const ObjectId& root, uint64_t count, const SpillRecords& records) const {
+  if (!spills(_form)) throw DecodeError("this tree's form spills nothing");
+  auto budget = count;
+  read_spill_node(root, budget, tree_any_level, records);
+  if (budget) throw DecodeError("tree spill short of its count");
+}
+
+void TreeChildReader::read_spill_node(const ObjectId& id, uint64_t& budget, unsigned above, const SpillRecords& records) const {
+  if (!budget) throw DecodeError("tree spill past its count");
+  auto encoded = _store.get(id);
+  if (!encoded) throw DecodeError("tree spill node unavailable: " + store::to_string(id));
+  Reader reader(*encoded);
+  const auto magic = reader.fixed<4>();
+  if (magic == _form.spill_magic) {
+    const auto count = reader.u32();
+    if (!count) throw DecodeError("empty tree spill leaf");
+    if (count > budget) throw DecodeError("tree spill past its count");
+    budget -= count;
+    records(reader, count);
+    reader.finish();
+    return;
+  }
+  if (magic != _form.child_branch_magic) throw DecodeError("not a tree spill node: " + magic_name(magic));
+  const auto branch = read_sequence_branch(reader, above);
+  reader.finish();
+  for (const auto& child : branch.children) read_spill_node(child, budget, branch.level, records);
+}
 
 // `budget` is the records still expected: a leaf past it is refused before it is
 // copied and nothing after it is fetched. A leaf holds at least one record, so a node
@@ -154,7 +231,7 @@ void TreeChildReader::read_node(const ObjectId& id, Bytes& out, uint64_t& budget
     reader.finish();
     return;
   }
-  if (magic != _form.child_branch_magic) throw DecodeError("not a tree child node");
+  if (magic != _form.child_branch_magic) throw DecodeError("not a tree child node: " + magic_name(magic));
   const auto branch = read_sequence_branch(reader, above);
   reader.finish();
   for (const auto& child : branch.children) read_node(child, out, budget, branch.level);
@@ -467,8 +544,8 @@ void TreeShape::walk_child_stats(const ObjectId& id, const TreeNodeStore& store,
   stats.largest_node_bytes = std::max<uint64_t>(stats.largest_node_bytes, encoded->size());
   Reader reader(*encoded);
   const auto magic = reader.fixed<4>();
-  if (magic == _form.child_leaf_magic) return;  // counted through the entry's own total
-  if (magic != _form.child_branch_magic) throw DecodeError("not a tree child node");
+  if (magic == _form.child_leaf_magic || is_spill_leaf(_form, magic)) return;  // counted through the entry's own total
+  if (magic != _form.child_branch_magic) throw DecodeError("not a tree child node: " + magic_name(magic));
   const auto branch = read_sequence_branch(reader, above);
   for (const auto& child : branch.children) walk_child_stats(child, store, stats, branch.level);
 }
@@ -491,11 +568,12 @@ void TreeShape::walk_stats(const ObjectId& id, const TreeNodeStore& store, TreeS
       const auto shape = _records.shape(reader);
       stats.items += shape.items;
       if (shape.child_root) child_roots.push_back(*shape.child_root);
+      if (shape.spill) child_roots.push_back(*shape.spill);
     }
     for (const auto& root : child_roots) walk_child_stats(root, store, stats, tree_any_level);
     return;
   }
-  if (magic != _form.branch_magic) throw DecodeError("not a tree node");
+  if (magic != _form.branch_magic) throw DecodeError("not a tree node: " + magic_name(magic));
   ++stats.branches;
   (void)reader.u8();
   const auto count = reader.u32();
@@ -517,11 +595,11 @@ TreeStats TreeShape::stats(const ObjectId& root, const TreeNodeStore& store) con
 namespace {
 
 // One node's structure, read without fetching anything beyond it: a branch's
-// children, or a leaf's child roots.
+// children, or the roots of a leaf's child sequences and spills.
 struct NodeShape {
   bool leaf = false;
   std::vector<std::pair<std::string, ObjectId>> children;
-  std::vector<std::optional<ObjectId>> child_roots;
+  std::vector<ObjectId> child_roots;
 };
 
 NodeShape read_shape(const ObjectId& id, const TreeNodeStore& store, const TreeForm& form, const TreeRecords& records) {
@@ -535,12 +613,14 @@ NodeShape read_shape(const ObjectId& id, const TreeNodeStore& store, const TreeF
     const auto count = reader.u32();
     for (uint32_t i = 0; i < count; ++i) {
       (void)reader.string(form.limits.key_max_bytes);
-      shape.child_roots.push_back(records.shape(reader).child_root);
+      const auto record = records.shape(reader);
+      if (record.child_root) shape.child_roots.push_back(*record.child_root);
+      if (record.spill) shape.child_roots.push_back(*record.spill);
     }
     reader.finish();
     return shape;
   }
-  if (magic != form.branch_magic) throw DecodeError("not a tree node");
+  if (magic != form.branch_magic) throw DecodeError("not a tree node: " + magic_name(magic));
   (void)reader.u8();
   const auto count = reader.u32();
   for (uint32_t i = 0; i < count; ++i) {
@@ -561,8 +641,8 @@ void TreeShape::collect_child_sequence(const ObjectId& id, const TreeNodeStore& 
   if (!encoded) throw DecodeError("tree child node unavailable: " + store::to_string(id));
   Reader reader(*encoded);
   const auto magic = reader.fixed<4>();
-  if (magic == _form.child_leaf_magic) return;
-  if (magic != _form.child_branch_magic) throw DecodeError("not a tree child node");
+  if (magic == _form.child_leaf_magic || is_spill_leaf(_form, magic)) return;
+  if (magic != _form.child_branch_magic) throw DecodeError("not a tree child node: " + magic_name(magic));
   const auto branch = read_sequence_branch(reader, above);
   for (const auto& child : branch.children) collect_child_sequence(child, store, out, branch.level);
 }
@@ -572,8 +652,7 @@ void TreeShape::collect_all(const ObjectId& id, const TreeNodeStore& store, std:
   out.push_back(id);
   const auto shape = read_shape(id, store, _form, _records);
   if (shape.leaf) {
-    for (const auto& child_root : shape.child_roots)
-      if (child_root) collect_child_sequence(*child_root, store, out, tree_any_level);
+    for (const auto& child_root : shape.child_roots) collect_child_sequence(child_root, store, out, tree_any_level);
     return;
   }
   for (const auto& [_, child] : shape.children) collect_all(child, store, out, pause);
@@ -599,16 +678,14 @@ void TreeShape::collect_changed(const ObjectId& after, const std::optional<Objec
     if (before) {
       try {
         const auto old = read_shape(*before, store, _form, _records);
-        if (old.leaf)
-          for (const auto& child_root : old.child_roots)
-            if (child_root) named.insert(*child_root);
+        if (old.leaf) named.insert(old.child_roots.begin(), old.child_roots.end());
       } catch (const contract::MaintenanceStopping&) {
         throw;
       } catch (const std::exception&) {
       }
     }
     for (const auto& child_root : shape.child_roots)
-      if (child_root && !named.contains(*child_root)) collect_child_sequence(*child_root, store, out, tree_any_level);
+      if (!named.contains(child_root)) collect_child_sequence(child_root, store, out, tree_any_level);
     return;
   }
   std::optional<NodeShape> old;
@@ -657,6 +734,7 @@ std::vector<TreeNodeChild> TreeShape::node_children(std::span<const uint8_t> nod
       const auto shape = _records.shape(reader);
       for (const auto& id : shape.data) children.push_back({true, id});
       if (shape.child_root) children.push_back({false, *shape.child_root});
+      if (shape.spill) children.push_back({false, *shape.spill});
     }
   } else if (magic == _form.branch_magic) {
     (void)reader.u8();
@@ -672,6 +750,11 @@ std::vector<TreeNodeChild> TreeShape::node_children(std::span<const uint8_t> nod
       const auto id = _records.child_data(reader.view(_form.child_record_bytes));
       if (id) children.push_back({true, *id});
     }
+  } else if (is_spill_leaf(_form, magic)) {
+    const auto count = reader.u32();
+    if (!count) throw DecodeError("empty tree spill leaf");
+    for (uint32_t i = 0; i < count; ++i)
+      for (const auto& id : _records.spill_shape(reader).data) children.push_back({true, id});
   } else if (magic == _form.child_branch_magic) {
     (void)reader.u8();
     const auto count = reader.u32();
@@ -680,7 +763,7 @@ std::vector<TreeNodeChild> TreeShape::node_children(std::span<const uint8_t> nod
       (void)reader.u64();
     }
   } else {
-    throw DecodeError("not a tree node");
+    throw DecodeError("not a tree node: " + magic_name(magic));
   }
   reader.finish();
   return children;

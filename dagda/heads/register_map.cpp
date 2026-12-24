@@ -43,7 +43,12 @@ constexpr uint8_t flag_answered = 32;
 constexpr uint8_t flags_known = 63;
 constexpr size_t answered_bytes = 8 + 32;
 constexpr uint8_t siblings_inline = 1;
+// Keep-both only: the siblings that fit beside the value inline, the rest in a spill.
+constexpr uint8_t siblings_spill = 2;
 constexpr uint32_t siblings_max = 4096;
+// The bytes of an entry's leaf record past which its siblings spill; the value and its
+// own refs always stay inline.
+constexpr size_t siblings_inline_bytes = 1024;
 constexpr uint8_t refs_none = 0;
 constexpr uint8_t refs_inline = 1;
 constexpr uint8_t refs_child = 2;
@@ -69,6 +74,7 @@ TreeForm register_form() {
   form.child_domain = "dagda/register/child/v1";
   form.child_branch_domain = "dagda/register/child-branch/v1";
   form.child_record_bytes = sizeof(ObjectId::bytes);
+  form.spill_magic = {'R', 'G', 'S', '1'};
   return form;
 }
 
@@ -479,6 +485,7 @@ void check_bounds(const RegisterOp& op) {
 class RegisterValues final : public TreeValues<Register> {
  public:
   void encode(Writer& out, const Register& value, TreeChildWriter& children) const override {
+    const auto start = out.data().size();
     write_fields(out, value, !value.siblings.empty());
     if (value.refs.empty()) {
       out.u8(refs_none);
@@ -492,8 +499,17 @@ class RegisterValues final : public TreeValues<Register> {
       out.fixed(children.build(flat_refs(value.refs)).bytes);
     }
     if (value.siblings.empty()) return;
-    out.u8(siblings_inline);
-    write_siblings(out, value.siblings);
+    const auto split = split_siblings(value, out.data().size() - start);
+    if (split.spilled.empty()) {
+      out.u8(siblings_inline);
+      write_siblings(out, value.siblings);
+      return;
+    }
+    out.u8(siblings_spill);
+    out.u32(static_cast<uint32_t>(split.inline_count));
+    for (size_t i = 0; i < split.inline_count; ++i) write_one(out, value.siblings[i], false);
+    out.u32(static_cast<uint32_t>(split.spilled.size()));
+    out.fixed(children.spill(split.spilled).bytes);
   }
 
   Register decode(Reader& in, const TreeChildReader& children, bool with_children) const override {
@@ -526,10 +542,25 @@ class RegisterValues final : public TreeValues<Register> {
       default:
         throw DecodeError("bad register refs form");
     }
-    if (flags & flag_siblings) {
-      if (in.u8() != siblings_inline) throw DecodeError("bad register siblings form");
+    if (!(flags & flag_siblings)) return value;
+    const auto form = in.u8();
+    if (form == siblings_inline) {
       read_siblings(in, value);
+      return value;
     }
+    if (form != siblings_spill) throw DecodeError("bad register siblings form");
+    const auto inline_count = in.u32();
+    if (inline_count > siblings_max) throw DecodeError("bad register sibling count");
+    value.siblings.resize(inline_count);
+    for (auto& sibling : value.siblings) read_sibling(in, sibling);
+    const auto spilled = in.u32();
+    if (spilled == 0 || spilled > siblings_max - inline_count) throw DecodeError("bad register sibling count");
+    const ObjectId root{in.fixed<32>()};
+    if (!with_children) return value;
+    // The count bounds the read, as a child sequence's does.
+    children.read_spill(root, spilled, [&](Reader& leaf, uint32_t count) {
+      for (uint32_t i = 0; i < count; ++i) read_sibling(leaf, value.siblings.emplace_back());
+    });
     return value;
   }
 
@@ -538,7 +569,14 @@ class RegisterValues final : public TreeValues<Register> {
     TreeReferences out;
     out.items = value.refs.size();
     out.data = value.refs;
-    if (value.refs.size() > children.inline_max()) (void)children.build(flat_refs(value.refs));
+    if (!value.siblings.empty()) {
+      // The leaf record encode writes, so the split, the refs' sequence and the spill's
+      // nodes are its own.
+      Writer record;
+      encode(record, value, children);
+    } else if (value.refs.size() > children.inline_max()) {
+      (void)children.build(flat_refs(value.refs));
+    }
     for (const auto& sibling : value.siblings) {
       out.items += sibling.refs.size();
       out.data.insert(out.data.end(), sibling.refs.begin(), sibling.refs.end());
@@ -567,18 +605,24 @@ class RegisterValues final : public TreeValues<Register> {
       default:
         throw DecodeError("bad register refs form");
     }
-    if (flags & flag_siblings) {
-      if (in.u8() != siblings_inline) throw DecodeError("bad register siblings form");
-      const auto count = in.u32();
-      if (count == 0 || count > siblings_max) throw DecodeError("bad register sibling count");
-      for (uint32_t sibling = 0; sibling < count; ++sibling) {
-        if (skip_fields(in) & (flag_siblings | flag_answered)) throw DecodeError("a register's sibling holds siblings or marks");
-        const auto refs = in.u32();
-        if (refs > RegisterMap::refs_max) throw DecodeError("register names too many objects");
-        out.items += refs;
-        for (uint32_t i = 0; i < refs; ++i) out.data.push_back(ObjectId{in.fixed<32>()});
-      }
+    if (!(flags & flag_siblings)) return out;
+    const auto form = in.u8();
+    if (form != siblings_inline && form != siblings_spill) throw DecodeError("bad register siblings form");
+    const auto count = in.u32();
+    if ((form == siblings_inline && count == 0) || count > siblings_max) throw DecodeError("bad register sibling count");
+    for (uint32_t sibling = 0; sibling < count; ++sibling) shape_sibling(in, out);
+    if (form == siblings_spill) {
+      const auto spilled = in.u32();
+      if (spilled == 0 || spilled > siblings_max - count) throw DecodeError("bad register sibling count");
+      out.spill = ObjectId{in.fixed<32>()};
     }
+    return out;
+  }
+
+  // A spilled sibling: its fields and its refs inline, as in a leaf.
+  TreeRecordShape spill_shape(Reader& in) const override {
+    TreeRecordShape out;
+    shape_sibling(in, out);
     return out;
   }
 
@@ -590,6 +634,49 @@ class RegisterValues final : public TreeValues<Register> {
   }
 
  private:
+  struct SiblingSplit {
+    size_t inline_count = 0;
+    std::vector<Bytes> spilled;
+  };
+
+  // The siblings that fit inline after `used` bytes of the record, in order, and the
+  // rest as spill records. A record wholly within the bound keeps every sibling inline,
+  // so an entry that spills nothing is written as before the spill.
+  static SiblingSplit split_siblings(const Register& value, size_t used) {
+    SiblingSplit split;
+    std::vector<Bytes> encoded;
+    encoded.reserve(value.siblings.size());
+    size_t total = used + 1 + 4;
+    for (const auto& sibling : value.siblings) {
+      Writer one;
+      write_one(one, sibling, false);
+      total += one.data().size();
+      encoded.push_back(one.take());
+    }
+    if (total <= siblings_inline_bytes) {
+      split.inline_count = encoded.size();
+      return split;
+    }
+    // The spilled form's own fields: both counts and the root.
+    size_t inline_bytes = used + 1 + 4 + 4 + sizeof(ObjectId::bytes);
+    while (split.inline_count < encoded.size() && inline_bytes + encoded[split.inline_count].size() <= siblings_inline_bytes)
+      inline_bytes += encoded[split.inline_count++].size();
+    split.spilled.assign(std::make_move_iterator(encoded.begin() + static_cast<std::ptrdiff_t>(split.inline_count)), std::make_move_iterator(encoded.end()));
+    return split;
+  }
+
+  static void read_sibling(Reader& in, Register& sibling) {
+    if (read_one(in, sibling) & (flag_siblings | flag_answered)) throw DecodeError("a register's sibling holds siblings or marks");
+  }
+
+  static void shape_sibling(Reader& in, TreeRecordShape& out) {
+    if (skip_fields(in) & (flag_siblings | flag_answered)) throw DecodeError("a register's sibling holds siblings or marks");
+    const auto refs = in.u32();
+    if (refs > RegisterMap::refs_max) throw DecodeError("register names too many objects");
+    out.items += refs;
+    for (uint32_t i = 0; i < refs; ++i) out.data.push_back(ObjectId{in.fixed<32>()});
+  }
+
   // Past a register's fields without holding them; answers its flags.
   static uint8_t skip_fields(Reader& in) {
     const auto flags = in.u8();
