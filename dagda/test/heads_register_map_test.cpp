@@ -1422,6 +1422,58 @@ TEST(HeadsRegisterKeepBoth, AnEntryWiderThanTheMembersIsWarnedOfOncePerWidth) {
   }
 }
 
+// 27. A host that reads only the value fields sees what it saw before keep-both: get answers
+// the greatest register, list one item per key. `changed` names a key whose siblings changed,
+// even when its value did not, and again when a settle takes them away.
+TEST(HeadsRegisterKeepBoth, ValueReadersSeeOneValueAndChangedNamesASiblingChange) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("k", text("mine")), RegisterOp::put("other", text("o"))});
+  (void)bench.commit(b, {RegisterOp::put("k", text("theirs"))});
+  const auto before = a.view();
+  const auto value_before = bench.get(a, "k");
+  ASSERT_TRUE(value_before);
+  auto b_copy = b;
+  bench.fold(a, b_copy);
+  const auto split = a.view();
+
+  const auto value = bench.get(a, "k");
+  ASSERT_TRUE(value);
+  EXPECT_TRUE(value->siblings.empty() || value->value == bench.get_register(a, "k")->value) << "get answers the greatest register";
+  const auto greatest = bench.get_register(a, "k");
+  ASSERT_TRUE(greatest);
+  ASSERT_EQ(greatest->siblings.size(), 1U);
+  EXPECT_EQ(value->value, greatest->value);
+  Budget budget;
+  const auto listed = bench.map.list(split, "", {}, budget, bench.store);
+  ASSERT_TRUE(listed.complete());
+  ASSERT_EQ(listed.items.size(), 2U) << "one item per key, siblings or none";
+  EXPECT_EQ(listed.items[0].first, "k");
+  EXPECT_EQ(listed.items[0].second.value, greatest->value);
+
+  Budget changes;
+  const auto came = bench.map.changed(before, split, "", {}, changes, bench.store);
+  ASSERT_TRUE(came.complete());
+  ASSERT_EQ(came.items.size(), 1U) << "only the key the fold changed";
+  EXPECT_EQ(came.items[0].key, "k");
+  ASSERT_TRUE(came.items[0].before && came.items[0].after);
+  EXPECT_TRUE(came.items[0].before->siblings.empty());
+  EXPECT_EQ(came.items[0].after->siblings.size(), 1U) << "the notice carries the sibling";
+  if (value_before->value == value->value) EXPECT_NE(came.items[0].before, came.items[0].after) << "the value stood, the siblings moved";
+
+  (void)settle(bench, a, "k", "settled");
+  const auto settled = a.view();
+  Budget again;
+  const auto went = bench.map.changed(split, settled, "", {}, again, bench.store);
+  ASSERT_TRUE(went.complete());
+  ASSERT_EQ(went.items.size(), 1U);
+  EXPECT_EQ(went.items[0].before->siblings.size(), 1U);
+  ASSERT_TRUE(went.items[0].after);
+  EXPECT_TRUE(went.items[0].after->siblings.empty()) << "the settle's notice shows the siblings gone";
+  EXPECT_EQ(went.items[0].after->value, text("settled"));
+}
+
 // 26. The merge is commutative, associative and idempotent, and two reconcilers of a pair
 // mint one commit.
 TEST(HeadsRegisterKeepBoth, TheMergeIsCommutativeAssociativeAndIdempotent) {
