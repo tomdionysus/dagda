@@ -244,6 +244,8 @@ void Node::prepare() {
   }
   // In this node's first record, so a peer that hears of it while its store opens owes it copies.
   if (_options.server.hosts_extents) _context.nodes().advertise(store::hosting_advert, {1});
+  // That this build reads the keep-both form, which a peer asks before founding or reforming a space to it.
+  _context.nodes().advertise(heads::forms_advert, dannan::membership::u64_advert(heads::forms_keep_both));
 }
 
 void Node::open() {
