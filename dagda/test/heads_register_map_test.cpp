@@ -1760,5 +1760,99 @@ TEST(HeadsRegisterKeepBoth, AWriteFromBeforeADiskLossIsKeptBesideTheSameNodesLat
   }
 }
 
+// Section 6's known non-associativity. Two registers alike in content, one of which a third
+// node saw and overwrote: merging the alike pair first keeps one register, the overwrite;
+// merging the overwrite with the one it saw first keeps the other of the pair beside it.
+// Nothing a writer had not seen is lost in either, and the two results merge to one.
+TEST(HeadsRegisterKeepBoth, AnOverwriteOfOneOfAnAlikePairConvergesWhicheverPairIsMergedFirst) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("k", text("alike"))});
+  (void)bench.commit(b, {RegisterOp::put("k", text("alike"))});
+  // The third node saw the second's write, and overwrote it.
+  BenchNode c{author(3), author(3), b.record, b.state};
+  (void)bench.commit(c, {RegisterOp::put("k", text("over"))});
+
+  auto a1 = a, b1 = b, c1 = c;
+  bench.fold(a1, b1);
+  ASSERT_EQ(bench.get(a1, "k")->node, b.id) << "of the alike pair the greater is kept: the one the third node saw";
+  bench.fold(a1, c1);
+  EXPECT_EQ(values_of(bench.get(a1, "k")), (std::vector<Bytes>{text("over")}));
+  EXPECT_EQ(RegisterMap::head_of(a1.state).unsettled, 0U);
+
+  auto a2 = a, b2 = b, c2 = c;
+  bench.fold(b2, c2);
+  EXPECT_EQ(values_of(bench.get(b2, "k")), (std::vector<Bytes>{text("over")}));
+  bench.fold(a2, b2);
+  EXPECT_EQ(values_of(bench.get(a2, "k")), (std::vector<Bytes>{text("over"), text("alike")})) << "the first node's write was never seen by the overwriter";
+  EXPECT_EQ(RegisterMap::head_of(a2.state).unsettled, 1U);
+
+  // The two groupings' heads, merged: every node converges on the overwrite alone.
+  bench.fold(a1, a2);
+  for (const auto* node : {&a1, &a2}) {
+    EXPECT_EQ(values_of(bench.get(*node, "k")), (std::vector<Bytes>{text("over")}));
+    EXPECT_EQ(RegisterMap::head_of(node->state).unsettled, 0U);
+    EXPECT_EQ(RegisterMap::head_of(node->state).widest, 0U);
+  }
+}
+
+// 25. A restamp of a head with a conflicted entry, on two holders: the same bytes on both,
+// every register of the entry mapped by the one table, their order kept, and a token read
+// before the rewrite stale after it.
+TEST(HeadsRegisterKeepBoth, ARestampRewritesEveryRegisterOfAConflictedEntryAlikeOnEveryHolder) {
+  NodeClock clock(restamp_start);
+  Bench bench(hlc_options(clock.clock));
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("kept", text("kept"))});
+  auto b = bench.node(2);
+  b.record = a.record;
+  b.state = a.state;
+  clock.wall.advance(std::chrono::milliseconds(year_ms));
+  bench.wall.advance(std::chrono::milliseconds(year_ms));
+  (void)bench.commit(a, {RegisterOp::put("k", text("from a"))});
+  (void)bench.commit(b, {RegisterOp::put("x", text("x"))});
+  (void)bench.commit(b, {RegisterOp::put("k", text("from b"))});
+  bench.fold(a, b);
+  const auto before = bench.get_register(a, "k");
+  ASSERT_TRUE(before);
+  ASSERT_EQ(before->siblings.size(), 1U);
+  ASSERT_GT(before->version(), before->siblings.front().version());
+  const auto old_tokens = RegisterMap::tokens(*before);
+  const uint64_t wall_ms = restamp_start + 1000;
+  EXPECT_EQ(bench.map.stamps_past(a.state, wall_ms, bench.store).registers, 3U) << "a sibling past the wall is a register past the wall";
+
+  // Two holders of the head, each rewriting its own copy.
+  MemoryTreeNodeStore other = bench.store;
+  const auto one = bench.map.restamp(a.state, a.record.hash, restamp_start, wall_ms, bench.store);
+  const auto two = bench.map.restamp(b.state, b.record.hash, restamp_start, wall_ms, other);
+  EXPECT_EQ(bench.map.codec()->encode_full(one.state), bench.map.codec()->encode_full(two.state));
+  EXPECT_EQ(one.kept, 1U);
+  EXPECT_EQ(one.restamped, 3U) << "the sibling is a register too";
+  EXPECT_EQ(one.distinct, 3U);
+  EXPECT_EQ(bench.map.stamps_past(one.state, wall_ms, bench.store).registers, 0U);
+  EXPECT_EQ(RegisterMap::head_of(one.state).unsettled, 1U);
+
+  BenchNode rewritten = a;
+  rewritten.record = test::record_after(a.record, bench.map.codec()->encode_full(one.state));
+  rewritten.state = one.state;
+  const auto after = bench.get_register(rewritten, "k");
+  ASSERT_TRUE(after);
+  ASSERT_EQ(after->siblings.size(), 1U);
+  EXPECT_EQ(after->value, before->value);
+  EXPECT_EQ(after->siblings.front().value, before->siblings.front().value);
+  EXPECT_TRUE(after->dot == before->dot) << "a restamp leaves the dots alone";
+  EXPECT_TRUE(after->siblings.front().dot == before->siblings.front().dot);
+  EXPECT_LE(after->stamp, stamp_at(wall_ms, 0xFFFF));
+  EXPECT_LE(after->siblings.front().stamp, stamp_at(wall_ms, 0xFFFF)) << "a sibling left ahead would put the space back ahead";
+  EXPECT_GT(after->version(), after->siblings.front().version());
+
+  const auto stale = refusal_of(bench, rewritten, RegisterOp::put("k", text("s"), {}, {}, RegisterExpect::settling(old_tokens)));
+  ASSERT_TRUE(stale);
+  EXPECT_EQ(stale->kind(), RegisterConflictKind::stale);
+  (void)settle(bench, rewritten, "k", "settled");
+  EXPECT_EQ(values_of(bench.get(rewritten, "k")), (std::vector<Bytes>{text("settled")}));
+}
+
 }  // namespace
 }  // namespace dagda::heads
