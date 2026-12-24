@@ -1089,7 +1089,8 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
     {
       Lock lock(_unacceptable_mutex);
       const auto found = _unacceptable_until.find(hash);
-      if (found != _unacceptable_until.end() && _time.now() < found->second) {
+      if (found != _unacceptable_until.end() && _time.now() < found->second.until) {
+        if (found->second.unadmitted && (!_admit_again || found->second.until < *_admit_again)) _admit_again = found->second.until;
         leave(head);
         continue;
       }
@@ -1151,7 +1152,11 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       leave(head);
       {
         Lock lock(_unacceptable_mutex);
-        _unacceptable_until[hash] = _time.now() + unacceptable_cooldown;
+        const auto now = _time.now();
+        std::erase_if(_unacceptable_until, [&](const auto& entry) { return entry.second.until <= now; });
+        const auto until = now + unacceptable_cooldown;
+        _unacceptable_until[hash] = Unacceptable{until, refused.has_value()};
+        if (refused && (!_admit_again || until < *_admit_again)) _admit_again = until;
       }
       if (refused)
         _logger.warn("not admitting metadata head hash=" + dannan::encoding::hex(hash.bytes) + ": " + *refused);
@@ -2013,6 +2018,10 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
   }
 
   const auto run = _demand.begin();
+  {
+    Lock lock(_unacceptable_mutex);
+    _admit_again.reset();
+  }
   // This run covers every demand so far, but begun within the settle of the last event it has
   // not seen its burst settle: failing, it is retried once the burst has, not after the backoff,
   // even if nothing more arrives. A heal is such a burst, on both sides at once (Lir's finding
@@ -2064,6 +2073,17 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
     turn.ran = true;
     _retry_due = {};
     _retry.succeeded();
+    // A head left unadmitted is owed: the demand stands until it may be tried again.
+    std::optional<dannan::contract::TimePoint> admit_again;
+    {
+      Lock lock(_unacceptable_mutex);
+      admit_again = _admit_again;
+    }
+    if (admit_again) {
+      (void)_demand.request(known_generation());
+      turn.dirty = true;
+      _retry_due = *admit_again;
+    }
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {

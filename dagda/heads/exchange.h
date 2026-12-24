@@ -572,9 +572,18 @@ class DAGDA_EXPORT Exchange {
   mutable dannan::contract::Mutex _stalled_mutex;
   mutable std::map<NodeId, dannan::contract::TimePoint> _stalled_until DANNAN_GUARDED_BY(_stalled_mutex);
   // Peer certificates this replica cannot accept, not tried again for 30 s: read_group
-  // runs on nearly every read, and would reject and log them afresh.
+  // runs on nearly every read, and would reject and log them afresh. Expired ones go as a new
+  // one is added.
+  struct Unacceptable {
+    dannan::contract::TimePoint until;
+    bool unadmitted = false;  ///< Refused by the owner's admission (D6's HLC): owed, so tried again.
+  };
   mutable dannan::contract::Mutex _unacceptable_mutex;
-  std::map<Hash256, dannan::contract::TimePoint> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
+  std::map<Hash256, Unacceptable> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
+  // The earliest a head left unadmitted may be tried again, noted by any settle since maintenance
+  // last looked: a run that took everything else keeps its demand until then, so the head is
+  // merged once the wall passes its stamp with no event to wake it (keep-both, case 19).
+  std::optional<dannan::contract::TimePoint> _admit_again DANNAN_GUARDED_BY(_unacceptable_mutex);
   mutable dannan::contract::Mutex _refusals_mutex;
   std::map<NodeId, std::string> _refusals DANNAN_GUARDED_BY(_refusals_mutex);
   // The peers whose last answer was that they have not opened the space.
