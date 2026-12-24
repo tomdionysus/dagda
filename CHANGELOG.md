@@ -49,6 +49,11 @@ Changed:
   `MigrationOptions::time` and `ManifestOptions::time` are what the progress lines' rate is measured on
   (`dagda-migrate` gives the steady clock); with none, the lines say what was read and no rate. A node's steady time is its Dannan context's, so a test that
   steps a node's clock steps its network too (its dials' retries included).
+- **A release's packages ask for the same Dannan on every architecture, and the package build checks it.** 0.8.6's
+  library asked for Dannan 0.14.2 or newer on arm64 and 0.14.1 on amd64, each from the Dannan on its build machine,
+  and the development package for 0.14.0, so a host pinned to 0.14.1 installed on one architecture and not the
+  other. `tools/build-deb.sh` now reads both floors from the packages it has built and refuses a release build
+  where either is not the version in `tools/dannan-gated`; a build between tags only warns.
 - **The ABI is kept across a minor's patches, and only the public interface is exported.** The library is built
   with `-fvisibility=hidden -fvisibility-inlines-hidden`; the classes and free functions of the installed headers
   carry `DAGDA_EXPORT` (`dagda/export.h`), which the installed fixtures use too. The SONAME is major.minor
@@ -247,6 +252,15 @@ Fixed:
 - **Also in 0.8.6:** the lease's majority read, the converged read bounded by one time point and the commit refused on a
   head stamped past `max_ahead` (the next three entries) shipped first in 0.8.6, whose notes below describe them; the
   entries here add what 0.9.0 has beyond that.
+- **A lease stands, and is released, only as the lease the claim answered.** `Leases::standing` held on the holding
+  node for any lease of the record's epoch or an earlier one, whatever else it said: a default `Lease` stood there and
+  `release` with it let the real lease go, and a lease that had ended (released, or taken over by another node) stood
+  again once its node took the name back at a later epoch, and released the new one. `standing` now holds only when the
+  lease given names this node and equals the record (holder, epoch and claim time), and `release` lets go only a lease
+  that stands. A host that keeps the lease `acquire` or `take_over` answered with and passes that is unaffected; one
+  that builds a `Lease` itself, or passes an older one after a later claim, is answered `holds` false
+  (`LeaseKeeperTest.ALeaseTheHolderWasNeverGivenNeitherStandsNorReleasesThere`,
+  `LeaseKeeperTest.AnEndedLeaseDoesNotStandAgainWhenItsNodeTakesTheNameBack`; `docs/guide/leases.md`).
 - **A lease's majority is of the cluster's agreed members, not of the nodes active just then.** After about 30 s of a
   split each side counted itself as the whole cluster, and both could be granted one lease at one epoch. Now a member
   that is down or cut off still counts, so at most one side can. **The cost: no lease is taken, released or taken over

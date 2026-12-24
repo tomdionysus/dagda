@@ -92,7 +92,10 @@ void LeaseKeeper::forget(const std::string& name) {
 
 Standing LeaseKeeper::standing(const Lease& mine, const std::optional<Lease>& current) const {
   if (!current) return {false, current, "no record"};
-  if (current->holder == _self && current->epoch >= mine.epoch) return {true, current, "held here at epoch " + std::to_string(current->epoch)};
+  // Only the lease itself stands: a lease that ended does not stand again when this node takes
+  // the name back at a later epoch, and one this node was never given stands nowhere.
+  if (mine.holder != _self) return {false, current, "not a lease this node was given"};
+  if (*current == mine) return {true, current, "held here at epoch " + std::to_string(current->epoch)};
   return {false, current, "superseded by " + describe(*current)};
 }
 

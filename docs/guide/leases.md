@@ -63,7 +63,10 @@ never goes back, and the fence depends on that.
 - `read(scope, name)` is the record as this node holds it now, empty when there is none. It waits
   on nothing, and it asks for the lease space to be brought up to the newest head the peers hold,
   so a later read sees what they committed.
-- `standing(scope, name, mine)` says whether the lease `mine` still stands against that record.
+- `standing(scope, name, mine)` says whether the lease `mine` still stands against that record. It
+  stands only while the record is that very lease, so pass the lease `acquire` or `take_over`
+  answered with. A lease that ended does not stand again when its node takes the name back at a
+  later epoch, and `release` lets go only a lease that stands.
 
 `acquire` reports what happened as a `lease::Acquisition`, whose `lease` is the record as this
 node holds it afterwards and whose `why` says how it decided:

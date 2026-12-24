@@ -62,6 +62,12 @@ release's packages are built against the same Dannan on every architecture:
 the one its gate ran on, named in `tools/dannan-gated`. As root,
 `tools/install-dannan.sh --gated` installs it.
 
+`tools/build-deb.sh` checks this on each machine that builds a release's
+packages: it reads the library's Dannan floor and the development package's
+from the packages it has just built, and refuses the build when either is not
+the version in `tools/dannan-gated`. A build between tags only warns, since it
+may be against another Dannan.
+
 ## Versions
 
 The version comes from `git describe`. The tag `0.4.0` gives `0.4.0`; a build
