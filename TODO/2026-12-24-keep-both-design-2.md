@@ -387,10 +387,15 @@ That write bears a dot the peers' clocks already cover.
 
 - Inside the history a peer still keeps (re-rooted at 256 records or 64 MiB,
   exchange.h:112-113: none to about 256 commits of that space, no bound in time), the
-  head is told as a fork for certain (covered by clock, not an ancestor by the links,
-  replica.cpp:1018-1047). The reconciler tells the register merge, coverage is not
-  trusted for that merge, and every register either side holds that the other does not
-  hold alike is kept. The restore mark is raised and the author turned.
+  head is told as a fork for certain only when a non-merge commit in the covered head's
+  history is covered by the other head's clock and is not an ancestor of the other by its
+  links; a cut met inside that walk means not a fork, 0.8.6's behaviour, within this limit.
+  Being covered by clock and not an ancestor by the links (replica.cpp:1018-1047) is not
+  enough alone: after an ordinary three-way heal, Z = merge(P, Q) and Y = merge(P, merge(Q, R))
+  give clock(Y) > clock(Z) with no link from Z, and every register Z alone kept would come
+  back (amended at the coordinator's word, 2026-12-24). The reconciler tells the register
+  merge, coverage is not trusted for that merge, and every register either side holds that
+  the other does not hold alike is kept. The restore mark is raised and the author turned.
 - Outside it the reverted head is pruned as behind by clock, with its write. **This is
   0.8.6's behaviour too, it is not closed in 0.9.0, and the guide states it plainly.**
 - 0.10.0 closes it in v20: the head clock carries each author's latest commit hash, so a
@@ -469,7 +474,7 @@ Each is forced, not waited for, and written before its code.
     new one.
 17. Sibling growth over repeated disk loss: bounded by the author chains, warned past
     the member count.
-18. A reissued dot inside the peers' history: both writes kept, the restore mark raised.
+18. A reissued dot inside the peers' history: both writes kept, the restore mark raised. With it, red first: (18a) the three-way heal (P, Q, then Q merged with R) yields no false sibling and no superseded register comes back; (18b) a reissued dot on another key is kept as a fork.
 19. A head refused by HLC admission is merged once the wall passes its stamp, its write
     the value or a sibling.
 20. The reform: (a) a node cut off before it, its stamps behind, writes on the old form
