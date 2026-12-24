@@ -65,6 +65,17 @@ merge then keeps every register either side holds, for the owner to settle, and 
 new author id. Past that history, and in every other space, the step below is the only guard. The next
 layout, in 0.10.0, lets a peer tell such a commit from the one it holds under the same number.
 
+Three more limits of that rule, until the next layout:
+
+- A head's clock does not tell an author's own commit from a host write it took on another node's behalf, so a
+  host's retry of one write, taken by two nodes while they are apart, is told as a fork too. Both registers are
+  kept, carrying the same write: nothing is lost, and the owner settles them as any other.
+- A commit older than where the other head's history was cut is passed over, and the walk goes on past it.
+- A node that keeps less of that history than the rest may merge the two heads as 0.8.6 did, keeping only the
+  later; when its merge then meets one that kept both, the register only the fork kept goes. That register is
+  a commit the restored node made before it heard its peers, the same commit the paragraph above says can be
+  dropped past the history, or one copy of a host retry, whose other copy stays. No other write is lost.
+
 The step: put an empty file named `author-chain-broken` in each directory under `heads/` of the node's state
 directory. At its first commit in that space the node takes a new author id and starts again from
 one, and removes the file. Its earlier commits are still known as its own.
