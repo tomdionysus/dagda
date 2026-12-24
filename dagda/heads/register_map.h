@@ -75,8 +75,23 @@ struct DAGDA_EXPORT RegisterVersion {
   auto operator<=>(const RegisterVersion&) const = default;
 };
 
+/// What a space does with two writes to one key that neither side saw of the other. Recorded
+/// in every head; a space keeps the rule it was founded or reformed with.
+enum class ConcurrentRule : uint8_t {
+  /// The lesser of the two by (stamp, node id) is dropped at the merge. Only a space asked
+  /// for by this name, and one founded before 0.9.0 until its owner reforms it.
+  later_write_wins = 1,
+  /// Both are kept: the greater is the key's value and the other its sibling, until the
+  /// owner settles them. The default.
+  keep_both = 2
+};
+
+/// Names one register's bytes: what a settle says it read. Opaque to a host.
+using RegisterToken = Hash256;
+
 /// What a key holds: a value or a tombstone, with its version, its expiry and the objects
-/// it names.
+/// it names. In a keep-both space a key may hold more than one: the greatest is the value
+/// and carries the others as its siblings.
 struct DAGDA_EXPORT Register {
   Bytes value;  ///< The value's bytes, at most RegisterMap::value_max_bytes; empty for a tombstone.
   /// Objects the register names, claimed by the commit that writes it; at most
@@ -91,9 +106,17 @@ struct DAGDA_EXPORT Register {
   /// The wall time of the commit that wrote it, in nanoseconds: what the tombstone window
   /// is measured from.
   int64_t written_ns = 0;
+  /// The dot of the commit that wrote it, in a keep-both space; none in a later-write-wins
+  /// space, on a register the space's reform held and on an adopted one.
+  Dot dot{};
+  /// Taken from a later-write-wins head at a merge with a keep-both one.
+  bool adopted = false;
+  /// The key's other registers, greatest first; empty on a sibling and wherever the key
+  /// holds one register. Each names its own refs, claimed until the owner settles.
+  std::vector<Register> siblings;
   /// Its place in the order.
   RegisterVersion version() const noexcept { return {stamp, node}; }
-  /// Equal when every field is.
+  /// Equal when every field is, the siblings' included.
   bool operator==(const Register&) const = default;
 };
 
@@ -110,6 +133,10 @@ struct DAGDA_EXPORT RegisterForm {
   /// A tombstone is above any value of its key. Only with TombstonePolicy::never, under
   /// which a removed key is also never written again.
   bool tombstone_wins = false;
+  /// What becomes of two writes neither side saw of the other. An existing head's rule
+  /// governs: a later-write-wins space opened with the default is served as it is, and a
+  /// keep-both space opened as later_write_wins is refused.
+  ConcurrentRule concurrent = ConcurrentRule::keep_both;
   /// Equal when every field is.
   bool operator==(const RegisterForm&) const = default;
 };
@@ -159,6 +186,11 @@ struct DAGDA_EXPORT RegisterHead {
   /// Set by dagda-restamp and kept after it; none on every head the tool never touched, whose
   /// bytes are then those of a head before it existed.
   std::optional<RegisterRestamp> restamp;
+  /// The dot of the commit that reformed the space to keep both; none on a head founded so
+  /// and on a later-write-wins one. A register without a dot stands as if it bore this.
+  Dot reform{};
+  uint64_t unsettled = 0;  ///< Keys holding more than one register. Keep-both only.
+  uint32_t widest = 0;     ///< The most registers one key holds. Keep-both only.
   /// Equal when every field is.
   bool operator==(const RegisterHead&) const = default;
 };
