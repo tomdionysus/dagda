@@ -322,7 +322,23 @@ std::optional<HeadClock> CaughtUpTracker::held_by_all() {
   }
 }
 
-CaughtUpTracker::Holding CaughtUpTracker::holding() { return {}; }
+CaughtUpTracker::Holding CaughtUpTracker::holding() {
+  Withdrawal withdrawal{*this};
+  Lock lock(_mutex);
+  Holding out;
+  if (!_active || _stopped) return out;
+  members_locked();
+  const auto departed = departed_locked();
+  for (const auto& [id, peer] : _peers) {
+    if (!holder_locked(id, peer, departed) || peer.heads) continue;
+    out.members.push_back(id);
+    if (!out.since || peer.unheard_since < *out.since) out.since = peer.unheard_since;
+  }
+  std::sort(out.members.begin(), out.members.end());
+  if (out.since)
+    out.held_for = std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(_services.time.now() - *out.since));
+  return out;
+}
 
 void CaughtUpTracker::unheard_locked(Peer& peer) {
   if (peer.heads) peer.unheard_since = _services.time.now();
