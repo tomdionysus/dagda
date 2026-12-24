@@ -32,6 +32,14 @@ cmake -S . -B build/release -DCMAKE_BUILD_TYPE=Release \
 cmake --build build/release -j8 && cmake --install build/release
 ```
 
+An installed file keeps its source file's modification time: CMake's install copies it
+across, and Dagda sets none of its own. A tree unpacked from `git archive` carries the
+commit's time, so a newer Dagda installed over an older one in the same prefix can leave
+headers older than a consumer's objects, and an incremental build then skips what it must
+rebuild. After moving to a new Dagda in a prefix, build the consumer clean, or touch the
+installed headers (`find <prefix>/include/dagda -exec touch {} +`). Packages carry
+their files' times too, so the same holds after a package upgrade within one minor.
+
 `test/package` is a consumer of that install: configure it with
 `-DDAGDA_EXPECTED_VERSION=<version>` and both prefixes on `CMAKE_PREFIX_PATH`,
 build it and run `consumer <version>`; it exits 0 when it linked that version.
