@@ -732,8 +732,12 @@ class RegisterCodec final : public Codec {
 // Tombstones are kept whatever their age: only a mutation drops one.
 class RegisterMerge final : public Merge {
  public:
-  RegisterMerge(std::shared_ptr<const RegisterTree> tree, std::function<size_t()> members, std::optional<dannan::status::ScopedLogger> logger)
-      : _tree(std::move(tree)), _members(std::move(members)), _logger(std::move(logger)) {}
+  // `keeps`: the space was opened to keep both; one opened as later_write_wins never holds a
+  // keep-both head (it is refused), so no fork can change its merge and none is looked for.
+  RegisterMerge(std::shared_ptr<const RegisterTree> tree, std::function<size_t()> members, std::optional<dannan::status::ScopedLogger> logger, bool keeps)
+      : _tree(std::move(tree)), _members(std::move(members)), _logger(std::move(logger)), _keeps(keeps) {}
+
+  bool reads_fork() const override { return _keeps; }
 
   Result merge(const std::optional<State>& base, const MergeHeads& heads) const override {
     (void)base;
@@ -781,7 +785,7 @@ class RegisterMerge final : public Merge {
         if (keep) {
           const Side mine{difference.before, primary};
           const Side other{difference.after, secondary};
-          auto kept = both(mine, other, *merged, out.conflicts_created);
+          auto kept = both(mine, other, *merged, heads.fork, out.conflicts_created);
           if (kept.size() > 1) ++came;
           if (difference.before && !difference.before->siblings.empty()) ++went;
           merged->widest = std::max(merged->widest, static_cast<uint32_t>(kept.size()));
@@ -858,12 +862,14 @@ class RegisterMerge final : public Merge {
   // - A register of a later-write-wins head: adopted, unless the keep-both side holds it alike
   //   or has answered it. Which registers its unseen commits wrote is not recorded.
   // - A register with a dot: one the other side's entry still holds by its dot, or one whose dot
-  //   the other side's clock does not cover.
+  //   the other side's clock does not cover, or any at a fork, where coverage proves nothing
+  //   (design section 12).
   // - A register without a dot held alike by the other side stands; an adopted one is kept
   //   unless the other side has answered it; any other stands as its side's reform, written
   //   with that reform's dot where the other reform governs. With no reform it is from the
   //   founding, which every clock covers.
-  static void unseen(const Side& from, const Side& against, const Dot& governing, std::vector<Register>& out) {
+  static void unseen(const Side& from, const Side& against, const Dot& governing, bool fork, std::vector<Register>& out) {
+    (void)fork;
     for (const auto& value : from.entry) {
       const bool alike = std::any_of(against.entry.begin(), against.entry.end(), [&](const Register& other) { return same_register(other, value); });
       if (!from.keep) {
@@ -889,10 +895,10 @@ class RegisterMerge final : public Merge {
   // A key's merged entry, greatest first. Registers alike in content are one, the greatest of
   // them: a host shown either was shown the same thing. A pair of equal order that no one side
   // held together is counted as a conflict, as in a later-write-wins space.
-  static std::vector<Register> both(const Side& mine, const Side& other, const RegisterHead& merged, uint64_t& conflicts) {
+  static std::vector<Register> both(const Side& mine, const Side& other, const RegisterHead& merged, bool fork, uint64_t& conflicts) {
     std::vector<Register> seen;
-    unseen(mine, other, merged.reform, seen);
-    unseen(other, mine, merged.reform, seen);
+    unseen(mine, other, merged.reform, fork, seen);
+    unseen(other, mine, merged.reform, fork, seen);
     const bool wins = merged.form.tombstone_wins;
     std::vector<Register> kept;
     for (auto& value : seen) {
@@ -933,6 +939,7 @@ class RegisterMerge final : public Merge {
   const std::shared_ptr<const RegisterTree> _tree;
   const std::function<size_t()> _members;
   const std::optional<dannan::status::ScopedLogger> _logger;
+  const bool _keeps;
   mutable std::atomic<uint32_t> _warned{0};
 };
 
@@ -1448,7 +1455,7 @@ RegisterMap::RegisterMap(RegisterOptions options, const dannan::contract::WallCl
   for (const auto& [key, value] : _options.founding) (void)RegisterOp::put(key, value);
   _tree = std::make_shared<const RegisterTree>();
   _codec = std::make_shared<const RegisterCodec>(_tree);
-  _merge = std::make_shared<const RegisterMerge>(_tree, _options.members, _options.logger);
+  _merge = std::make_shared<const RegisterMerge>(_tree, _options.members, _options.logger, _options.form.concurrent == ConcurrentRule::keep_both);
   if (_options.form.stamp == StampKind::hlc) _watch = std::make_shared<StampWatch>(_wall, *_options.hlc, _options.logger);
 }
 

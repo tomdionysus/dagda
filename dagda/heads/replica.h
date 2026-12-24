@@ -255,6 +255,12 @@ class DAGDA_EXPORT Replica {
   std::optional<Acceptance> acceptance(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   bool history_is_ancestor(const Hash256& ancestor, const Hash256& descendant) const DANNAN_EXCLUDES(_mutex);
   std::optional<Hash256> history_common_ancestor(const Hash256& left, const Hash256& right) const DANNAN_EXCLUDES(_mutex);
+  // Whether `left` and `right` show one dot issued twice, a snapshot reverted (keep-both design
+  // section 12): a commit that is not a merge, in either's history and not an ancestor of the other
+  // by its links, raised an entry the other's clock covers. A commit whose place this node cannot
+  // tell, its parent's state gone or the other's ancestry cut above it, proves nothing. Where the
+  // entry is this node's own author's, the author is turned, as accept() does for its own commit.
+  bool forked(const Hash256& left, const Hash256& right) DANNAN_EXCLUDES(_mutex);
   std::optional<Record> historical(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   // The record and state at `hash`, one reconstruction at a time; a miss holds one
   // state and one delta body at a time, and caches only the result.

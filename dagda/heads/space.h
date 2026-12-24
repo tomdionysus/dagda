@@ -112,6 +112,10 @@ struct DAGDA_EXPORT MergeHeads {
   const TreeNodeStore& reader;   ///< The node store as it stands, on this node alone.
   TreeNodeStore& nodes;          ///< The node store that writes the merged tree, on this node alone.
   const TreePause& pause;        ///< Called between steps of a long walk; what it throws goes through.
+  /// The two heads show one dot issued twice, a snapshot reverted (Replica::forked): a clock's
+  /// coverage of a dot is no proof the other side saw that write. Told only to a merge that
+  /// reads it (Merge::reads_fork); false otherwise.
+  bool fork = false;
 };
 
 /// The owner's merge of two heads: an owner's type lives behind this, and Dagda knows only
@@ -161,6 +165,8 @@ class DAGDA_EXPORT Merge {
   virtual Result merge(const std::optional<State>& base, const MergeHeads& heads) const = 0;
   /// Whether merge() reads `base`; only then is the walk to the ancestor made. False here.
   virtual bool reads_base() const { return false; }
+  /// Whether merge() reads MergeHeads::fork; only then is the walk that tells it made. False here.
+  virtual bool reads_fork() const { return false; }
   /// Told once the merge is published here, holding the reconciliation's lock: what the owner
   /// says of it, such as its conflicts, in its own words. Does nothing here.
   virtual void published(const Result& result, const Record& commit) const {
