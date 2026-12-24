@@ -1653,6 +1653,7 @@ void Node::publish_status() {
       head("accepted_head_persistence_writes", u64(replica.accepted_head_persistence_writes));
       head("accepted_head_persistence_bytes", u64(replica.accepted_head_persistence_bytes));
       head("accepted_head_persistence_failures", u64(replica.accepted_head_persistence_failures));
+      head("unknown_form_refused", u64(replica.unknown_form_refused));
       const auto status = exchange->status();
       head("head_holders", u64(status.head_holders));
       head("head_holders_present", u64(status.head_present));

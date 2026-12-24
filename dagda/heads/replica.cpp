@@ -1417,6 +1417,7 @@ ReplicaDiagnostics Replica::diagnostics() const {
       _persistence_writes.load(std::memory_order_relaxed),
       _persistence_bytes.load(std::memory_order_relaxed),
       _persistence_failures.load(std::memory_order_relaxed),
+      _unknown_forms.load(std::memory_order_relaxed),
   };
 }
 
@@ -1755,6 +1756,13 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
   entry.previous_known = record.generation > 1 && record.previous != Hash256{} && history_contains(record.previous);
   try {
     entry.merge_parents = _codec->head_fields(decode_counted(record.payload)).merge_parents;
+  } catch (const UnknownForm& error) {
+    // A later build's form: counted apart, warned first and then every hundredth.
+    const auto refused = _unknown_forms.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (refused == 1 || refused % 100 == 0)
+      _logger.warn("not storing metadata record hash=" + dannan::encoding::hex(record.hash.bytes) + ": " + error.what() + " (" + std::to_string(refused) +
+                   " refused so; a build that knows the form takes it)");
+    return false;
   } catch (...) {
     return false;
   }

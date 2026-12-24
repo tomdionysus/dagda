@@ -59,6 +59,8 @@ struct DAGDA_EXPORT ReplicaDiagnostics {
   uint64_t accepted_head_persistence_writes = 0;
   uint64_t accepted_head_persistence_bytes = 0;
   uint64_t accepted_head_persistence_failures = 0;
+  /// Records refused as a form this build does not know (UnknownForm), not as corrupt.
+  uint64_t unknown_form_refused = 0;
 };
 
 // One node's replica of one head space on disk: Macha's MetadataReplica at
@@ -460,6 +462,7 @@ class DAGDA_EXPORT Replica {
   std::atomic_uint64_t _persistence_writes{0};
   std::atomic_uint64_t _persistence_bytes{0};
   std::atomic_uint64_t _persistence_failures{0};
+  std::atomic_uint64_t _unknown_forms{0};
 };
 
 }  // namespace dagda::heads

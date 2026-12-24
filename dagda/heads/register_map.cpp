@@ -237,7 +237,8 @@ RegisterForm read_form(Reader& in, bool keep) {
   form.tombstone_wins = wins != 0;
   form.concurrent = ConcurrentRule::later_write_wins;
   if (keep) {
-    if (in.u8() != static_cast<uint8_t>(ConcurrentRule::keep_both)) throw DecodeError("bad register concurrent rule");
+    if (const auto rule = in.u8(); rule != static_cast<uint8_t>(ConcurrentRule::keep_both))
+      throw UnknownForm("a register head of concurrent rule " + std::to_string(rule) + ", which this build does not know");
     form.concurrent = ConcurrentRule::keep_both;
   }
   return form;
