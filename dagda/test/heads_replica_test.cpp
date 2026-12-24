@@ -14,12 +14,14 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <future>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <random>
@@ -2218,6 +2220,112 @@ TEST(HeadsReplica, TruncationFiresAtItsThresholds) {
   }();
   EXPECT_EQ(reopened->committed().hash, last.hash);
   EXPECT_FALSE(reopened->history_contains(head.hash));
+}
+
+// A history whose one accepted head, at `last`, is the committed record: genesis and the commits after it.
+static Record committed_through(Replica& replica, uint64_t last) {
+  NeutralHead state;
+  Record head = replica.current();
+  for (uint64_t generation = 2; generation <= last; ++generation) {
+    state.notes.set("n", std::to_string(generation));
+    auto next = record_after(head, neutral_payload(state));
+    EXPECT_TRUE(replica.store_commit(next));
+    head = std::move(next);
+  }
+  EXPECT_TRUE(replica.accept_commit(accepted_by_two(head)));
+  return head;
+}
+
+// Lir's finding (2026-12-24): a writer's offer stores a commit on a peer and accepts it there in two
+// calls, and a cut between them took the stored commit with it, so the accept was refused and a
+// healthy commit came back short. A commit stored and not yet accepted outlives the cut, here and
+// after a reopen, for as long as its offer may still be accepted.
+TEST(HeadsReplica, ACutKeepsACommitStoredAndNotYetAccepted) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto head = committed_through(*replica, 255);
+  NeutralHead state;
+  state.notes.set("n", "offered");
+  const auto offered = record_after(head, neutral_payload(state));
+  ASSERT_TRUE(replica->store_commit(offered));
+  ASSERT_EQ(replica->diagnostics().history_records, 256U);
+  bed.time.advance(kept - std::chrono::milliseconds(1));
+
+  EXPECT_TRUE(replica->compact_history_if_safe(256, 64ULL * 1024 * 1024, kept));
+  EXPECT_EQ(replica->diagnostics().history_records, 2U);
+  EXPECT_TRUE(replica->history_contains(offered.hash));
+  EXPECT_FALSE(replica->history_contains(head.previous));
+  replica.reset();
+  replica = bed.open();
+  EXPECT_TRUE(replica->accept_commit(accepted_by_two(offered))) << "the stored commit went with the cut";
+  EXPECT_EQ(replica->committed().hash, offered.hash);
+  EXPECT_EQ(replica->accepted_heads().size(), 1U);
+}
+
+// The same offer from a second writer, made beside a commit of this node's own at the same
+// generation: it is not an ancestor of the committed head, so it is kept, and its accept makes it a
+// second head. Its generation decides nothing.
+TEST(HeadsReplica, ACutKeepsAStoredSiblingOfTheCommittedHead) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto base = committed_through(*replica, 254);
+  const auto theirs = record_after(base, neutral_payload(head_with({"theirs"}, {{author(2), 1}})));
+  ASSERT_TRUE(replica->store_commit(theirs));
+  const auto mine = record_after(base, neutral_payload(head_with({"mine"}, {{author(1), 1}})));
+  ASSERT_TRUE(replica->store_commit(mine));
+  ASSERT_TRUE(replica->accept_commit(accepted_by_two(mine)));
+  ASSERT_EQ(replica->committed().hash, mine.hash);
+  ASSERT_EQ(replica->diagnostics().history_records, 256U);
+
+  EXPECT_TRUE(replica->compact_history_if_safe(256, 64ULL * 1024 * 1024, kept));
+  EXPECT_EQ(replica->diagnostics().history_records, 2U);
+  EXPECT_TRUE(replica->accept_commit(accepted_by_two(theirs))) << "the sibling went with the cut";
+  EXPECT_EQ(replica->accepted_heads().size(), 2U);
+}
+
+// What retires a kept commit is time alone, on this node's steady clock: once its offer can no longer
+// be accepted, the next cut lets it go, and an accept after that is refused and says why.
+TEST(HeadsReplica, ACutLetsGoOfAStoredCommitOnceItsOfferIsOver) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  const auto sink = std::make_shared<test::RecordingSink>();
+  auto options = bed.options();
+  options.logger = test::logger_into(sink);
+  auto replica = std::make_unique<Replica>(std::move(options));
+  const auto head = committed_through(*replica, 255);
+  NeutralHead state;
+  state.notes.set("n", "abandoned");
+  const auto abandoned = record_after(head, neutral_payload(state));
+  ASSERT_TRUE(replica->store_commit(abandoned));
+  bed.time.advance(kept + std::chrono::milliseconds(1));
+
+  EXPECT_TRUE(replica->compact_history_if_safe(256, 64ULL * 1024 * 1024, kept));
+  EXPECT_EQ(replica->diagnostics().history_records, 1U);
+  EXPECT_FALSE(replica->history_contains(abandoned.hash));
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "metadata history cut let go of 1 stored commit"), 1u) << sink->text();
+  EXPECT_FALSE(replica->accept_commit(accepted_by_two(abandoned)));
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "metadata accept refused hash="), 1u) << sink->text();
+  EXPECT_EQ(replica->committed().hash, head.hash);
+}
+
+// A cut that would leave the history no shorter is not made: kept commits alone never rewrite it.
+TEST(HeadsReplica, ACutThatWouldShortenNothingIsNotMade) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto head = committed_through(*replica, 2);
+  NeutralHead state;
+  state.notes.set("n", "offered");
+  const auto offered = record_after(head, neutral_payload(state));
+  ASSERT_TRUE(replica->store_commit(offered));
+  ASSERT_TRUE(replica->compact_history_if_safe(2, std::numeric_limits<uint64_t>::max(), kept));
+  ASSERT_EQ(replica->diagnostics().history_records, 2U);
+  const auto bytes = replica->diagnostics().history_file_bytes;
+  EXPECT_FALSE(replica->compact_history_if_safe(2, std::numeric_limits<uint64_t>::max(), kept));
+  EXPECT_EQ(replica->diagnostics().history_file_bytes, bytes);
+  EXPECT_TRUE(replica->accept_commit(accepted_by_two(offered)));
 }
 
 // C4: across generations and between siblings, live and after reopen; a set-aside
