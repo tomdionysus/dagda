@@ -162,6 +162,16 @@ class DAGDA_EXPORT CaughtUpTracker {
   /// is not held here. A keep-both register space sweeps a tombstone only under it. Lock order:
   /// a space's mutation lock, then this.
   std::optional<HeadClock> held_by_all() DANNAN_EXCLUDES(_mutex);
+  /// Who holds a keep-both sweep back: the holders held_by_all() waits for that are unheard (a
+  /// member away until it is retired), in id order, and since when the earliest of them has been.
+  struct Holding {
+    std::vector<NodeId> members;                       ///< The holders unheard; empty when none holds it.
+    std::optional<dannan::contract::TimePoint> since;  ///< On the tracker's time; none when no member holds it.
+    std::chrono::milliseconds held_for{0};             ///< How long since `since`, on the same time; zero when none.
+  };
+  /// Who holds the sweep now, waiting on nothing. Empty while no table is kept (nobody watches or
+  /// asks): then held_by_all() is unknown for that reason, not for any member. For Status.
+  Holding holding() DANNAN_EXCLUDES(_mutex);
   /// Asks made since construction, for tests and Status.
   uint64_t asks() const DANNAN_EXCLUDES(_mutex);
 
@@ -170,6 +180,7 @@ class DAGDA_EXPORT CaughtUpTracker {
     dannan::membership::NodeRecord record;
     std::optional<uint64_t> advertised;            // its generation advert as last seen
     std::optional<std::vector<Acceptance>> heads;  // none: never answered, or its last ask failed
+    dannan::contract::TimePoint unheard_since{};   // since when `heads` has been none
     bool holds = true;                             // false once it answered that the space is not open
     bool active = true;                            // in Dannan's active roster: only an active peer is asked
     bool asked_once = false;                       // an ask has ended, answered or not
@@ -211,6 +222,8 @@ class DAGDA_EXPORT CaughtUpTracker {
   void deactivate_if_idle_locked() DANNAN_REQUIRES(_mutex);
   void withdraw_retired() DANNAN_EXCLUDES(_mutex);
   void forget_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
+  // Clears its heads, noting since when it has been unheard if it was heard.
+  void unheard_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
   Peer& add_peer_locked(const dannan::membership::NodeRecord& record) DANNAN_REQUIRES(_mutex);
   // Adds each agreed member not yet here, unheard, and drops each peer neither active nor a member.
   void members_locked() DANNAN_REQUIRES(_mutex);

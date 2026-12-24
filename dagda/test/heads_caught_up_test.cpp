@@ -564,6 +564,48 @@ TEST(HeadsCaughtUp, TheHoldersClockIsNotKnownWhileAMemberIsAwayAndRetiringItRele
   ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 20s)) << "a retired member still holds the sweep";
 }
 
+// Keep-both's status (design section 5, case 20 (g) and case 12): the members holding the
+// tombstone and marks' sweep are named, with how long it has been held, on the exchange and in
+// Status; none once the member away is retired.
+TEST(HeadsCaughtUp, TheMembersHoldingTheSweepAreNamedWithHowLongAndInStatus) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  auto& c = cluster.add("c", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  auto& exchange = exchange_on(c);
+  EXPECT_TRUE(exchange.sweep_holding().members.empty()) << "named with no table kept";
+  exchange.keep_holders_table();
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 20s)) << "never known with every holder heard";
+  EXPECT_TRUE(exchange.sweep_holding().members.empty()) << "a member named with every holder heard";
+  EXPECT_FALSE(exchange.sweep_holding().since);
+
+  const auto figure = [&](const std::string& name) {
+    c.dagda_node().publish_status();
+    return c.context().status().snapshot().values.at("dagda.heads." + space_name + "." + name);
+  };
+  EXPECT_EQ(std::get<std::string>(figure("sweep_held_by")), "");
+  EXPECT_EQ(std::get<uint64_t>(figure("sweep_held_ms")), 0u);
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(c, b.id()));
+  const auto held = exchange.sweep_holding();
+  ASSERT_EQ(held.members, std::vector<heads::NodeId>{b.id()}) << "the member away is not named";
+  EXPECT_TRUE(held.since) << "no time the sweep has been held since";
+  EXPECT_EQ(std::get<std::string>(figure("sweep_held_by")), dannan::identity::to_string(b.id()));
+
+  ASSERT_TRUE(c.context().nodes().retire(b.id()));
+  ASSERT_TRUE(wait_until([&] { return exchange.sweep_holding().members.empty(); }, 20s)) << "a retired member still named";
+  EXPECT_FALSE(exchange.sweep_holding().since);
+  EXPECT_EQ(std::get<std::string>(figure("sweep_held_by")), "");
+}
+
 // ---- Cost -----------------------------------------------------------------------
 
 TEST(HeadsCaughtUp, NobodyAskingOrWatchingAsksNoPeer) {

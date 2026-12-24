@@ -352,6 +352,10 @@ class DAGDA_EXPORT Exchange {
   void keep_holders_table();
   /// CaughtUpTracker::held_by_all(), waiting on nothing; none before attach.
   std::optional<HeadClock> held_by_all();
+  /// Whether keep_holders_table() was called: Status names who holds the sweep only then.
+  bool keeps_holders_table() const noexcept { return _holders_kept.load(std::memory_order_acquire); }
+  /// CaughtUpTracker::holding(), waiting on nothing; none holds it before attach.
+  CaughtUpTracker::Holding sweep_holding();
 
   // ---- The replica's answers, remote's and known generations ---------------
   /// The highest generation a peer has advertised or announced.
@@ -663,6 +667,7 @@ class DAGDA_EXPORT Exchange {
   std::optional<dannan::contract::TimePoint> _last_event;
 
   std::unique_ptr<CaughtUpTracker> _caught_up;
+  std::atomic<bool> _holders_kept{false};  // keep_holders_table() was called
   std::jthread _replicator;
 };
 
