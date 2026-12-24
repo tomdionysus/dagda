@@ -608,3 +608,20 @@ in status, logged at most once per interval), never repair against the peer as c
   which after the default changes is every host that does not ask otherwise, so every
   node must run 0.9.0 first: the upgrade note says so and the old node's refusal is
   loud. A host that must not reform yet asks for `greater` by name.
+
+## Ruled 2026-12-24 00:04Z, to fold into the sections above
+
+- **Later-write-wins survives, by name, never default** (the maintainer). The form's rule
+  is asked for at open under a name that says what it does (proposed: `concurrent:
+  later_write_wins`, replacing draft 1's `greater`), and the guide says in its first
+  lines that the other write is dropped at the heal.
+- **A majority space counts the agreed members** (the maintainer): a lone node answers
+  `short_of_majority`, 1 held of 2 needed. Not keep-both's, but the same evidence.
+- **An existing space stays later-write-wins until its owner reforms it** (the
+  coordinator's lean, taken): this replaces "Default and the consumers' spaces" above.
+  A space founded by 0.9.0 keeps both unless its founder asks otherwise; a space
+  founded before 0.9.0 holds a `DGRGHED1` head and stays as it is whatever a host's
+  options default to. The reform happens only when a host opens the space with an
+  explicit reform request (not the default), so no consumer meets a refused write on
+  upgrade. The reform's mechanics are as in "1 and 2" above.
+- Owed: a table, per consumer, of its register spaces and which rule each takes.
