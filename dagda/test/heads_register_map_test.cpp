@@ -1238,7 +1238,13 @@ std::vector<Bytes> values_of(const std::optional<Register>& read) {
 }
 
 std::vector<Bytes> sorted(std::vector<Bytes> values) {
-  std::sort(values.begin(), values.end());
+  // Compared by hand: the library's own comparison of byte vectors trips a string bound warning inside the sort on this compiler.
+  std::sort(values.begin(), values.end(), [](const Bytes& left, const Bytes& right) {
+    for (size_t at = 0; at < left.size() && at < right.size(); ++at) {
+      if (left[at] != right[at]) return left[at] < right[at];
+    }
+    return left.size() < right.size();
+  });
   return values;
 }
 
