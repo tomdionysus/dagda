@@ -73,8 +73,8 @@ is the dot on the register.
 
 | Where | Later-write-wins (unchanged) | Keep-both |
 |---|---|---|
-| Head | `DGRGHED1`; the form is 11 bytes | `DGRGHED2`: the form with its rule byte, then the **reform dot** `R` (40 bytes), the count of unsettled entries and the widest entry (u64, u32) |
-| Leaf record | flags: tombstone, expiry | further flags: the writing commit's dot follows (40 bytes); adopted; siblings follow, inline or as one child object; answered marks follow (section 9; a reformed space only) |
+| Head | `DGRGHED1`; the form is 11 bytes | `DGRGHED2`: the form with its rule byte, then the **reform dot** `R` (24 bytes: the author's 16-byte id and its u64 sequence), the count of unsettled entries and the widest entry (u64, u32) |
+| Leaf record | flags: tombstone, expiry | further flags: the writing commit's dot follows (24 bytes); adopted; siblings follow, inline or as one child object; answered marks follow (section 9; a reformed space only) |
 | Delta | `DGRGDLT1`, flat registers | `DGRGDLT2`: the same with dots and siblings |
 | Tree | one child sequence per record | a second child per record: its siblings' object |
 
