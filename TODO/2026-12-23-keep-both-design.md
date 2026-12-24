@@ -752,3 +752,11 @@ passed and every holder's last reported head covers its dot. Status: the age of 
 oldest unswept tombstone would need a walk of the tree (the sweep sees only the leaves a
 commit touches), so what is free is offered: since when the sweep has been held back and
 by which members. If the true oldest age is wanted, the maintenance walk can compute it.
+
+## Ruled 2026-12-24 00:17Z
+
+The reverted disk: "Stated limit now, close in 0.10.0" (the maintainer). No provisional
+author in 0.9.0; the docs state the limit; the lineage proof goes into v20. The
+coordinator accepts (a), (b), (c) with their forced tests, the over-keep across a fork
+spanning the reform, no dots in every space, and for the sweep gate "held back since
+when and by which members". Draft 2 is written whole as its own file.
