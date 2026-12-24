@@ -20,6 +20,10 @@ The maintainer, 2026-12-23 and 2026-12-24, each answered interactively:
 6. "Hold 0.9.0 for it": 0.9.0 is not tagged until this is in and gated.
 7. "Count the agreed members": a majority is of the members, never of the nodes present.
    (Built apart from this design, on `feature/commit-evidence`.)
+   Under L2 (a space on `replicas: N` holders) the rule becomes "count the space's holders":
+   a majority and a lease are of the holders of that space, never the roster (the
+   coordinator, 2026-12-24, with the maintainer's storage order). An every-node space's
+   holders are the roster, so nothing in this design changes until L2 places holders.
 8. "Yes, by name, never default": a space may be opened as later-write-wins, asked for
    by name; every other space keeps both.
 9. The reverted disk: "Stated limit now, close in 0.10.0" (section 12).

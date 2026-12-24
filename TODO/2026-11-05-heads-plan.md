@@ -424,6 +424,14 @@ branch, because only Macha's codec can apply Macha's deltas and Dagda holds none
 | L4 | Generic `conflicts(space)`, `resolve` | **No.** Macha's stay in its blob (H11) |
 | L5 | Node-local spaces | **No** |
 | L6 | Scale to Lir's load | **No.** Macha's one space fits the advert cap (F5) |
+
+**L2's holder rule (the coordinator, 2026-12-24, from the maintainer's storage order: any number of
+nodes, nodes come and go and add capacity, no node or permanent role special).** Under `replicas: N` a
+register majority, a lease and the collector's sweep answers count the space's holders, not the
+domain's roster; a departed holder is replaced by placement (by capacity) with its history moved
+before it stops counting. Every-node spaces stay right for small data every node reads (catalogues,
+settings, index lists; the maintainer: "there are valid cases for full replication"); L2 is for
+spaces that grow with people, content or traffic. The lease records go under the same rule.
 | L7 | Retained values | **No** |
 | L8 | Domain catalogue as a head space; blind replicas; several providers | **No.** Macha is one domain, and the provider union is step 6's |
 | L9 | Lugh's no-rollback on node-local spaces | **No.** H30's case is Macha's (C20) |
