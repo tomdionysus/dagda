@@ -34,6 +34,7 @@
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/sim_nodes.h"
 #include "dannan/contract/hlc.h"
+#include "dannan/encoding/base.h"
 #include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
@@ -586,7 +587,21 @@ TEST(SimStore, AKeepBothHeadRefusedByAdmissionIsMergedOnceTheWallPassesItsStamp)
     if (holds(got, bytes("ahead"))) break;
     test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
   }
-  ASSERT_TRUE(holds(got, bytes("ahead"))) << "node 1 never took node 0's head once its wall passed the stamp";
+  // What each node held, for a failure: its heads, how its exchange stood and its clock's refusals.
+  const auto evidence = [&] {
+    std::string out;
+    for (size_t i = 0; i < 3; ++i) {
+      const auto held = stores.api(i).heads().heads(space);
+      out += "\nnode " + std::to_string(i) + ": known=" + std::to_string(held.known) + " preferred=" + std::to_string(held.report.preferred.generation) +
+             " usable=";
+      for (const auto& head : held.report.usable) out += std::to_string(head.generation) + ":" + dannan::encoding::hex(head.hash.bytes).substr(0, 8) + " ";
+      out += "stable=" + std::to_string(held.status.stable) + " holders=" + std::to_string(held.status.head_holders) + "/" +
+             std::to_string(held.status.head_present) + " recovery=" + std::to_string(held.report.recovery_required) +
+             " not_merged=" + std::to_string(clocks[i]->clock.stats().not_merged);
+    }
+    return out;
+  };
+  ASSERT_TRUE(holds(got, bytes("ahead"))) << "node 1 never took node 0's head once its wall passed the stamp" << evidence();
   EXPECT_TRUE(holds(got, bytes("here"))) << "node 1's own write was dropped at the merge";
   EXPECT_EQ(got->siblings.size(), 1u) << "the two writes are the value and one sibling";
 }
@@ -759,10 +774,14 @@ void a_long_split_keeps_both(bool restart) {
   const auto reopened =
       call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(0).registers().open("test/split-keeps-both", options, deadline, executor, done); });
   ASSERT_TRUE(reopened && reopened->opened) << (reopened ? reopened->why : "never answered");
-  // Still cut off: whatever it reads is from its own disk. Read until the reopened space has a
-  // head decoded, as every restart case here does.
+  // Still cut off: whatever it reads is from its own disk. A register read takes the head already
+  // decoded and asks no one, and a node alone decodes nothing by itself, so its own head is read
+  // first: every commit it made or accepted, no peer asked.
   std::optional<RegisterRead> again;
   for (int attempt = 0; attempt < 200; ++attempt) {
+    const auto own =
+        call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(0).heads().read(space, HeadRead::local, deadline, executor, done); });
+    ASSERT_TRUE(own && own->finished) << "node 0 could not read its own head after its restart: " << (own ? own->why : "never answered");
     again = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "k", deadline, executor, done); });
     if (again && again->finished) break;
     test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
