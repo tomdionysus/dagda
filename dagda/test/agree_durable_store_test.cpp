@@ -11,6 +11,7 @@
 #include <atomic>
 #include <boost/asio/io_context.hpp>
 #include <cerrno>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -662,6 +663,112 @@ TEST(AgreeDurableStore, AFrameFromANewerVersionRefusesTheOpen) {
   const auto size = file->size().or_throw();
   EXPECT_THROW(rig.open(), std::runtime_error);
   EXPECT_EQ(rig.disk.stat(rig.segments().at(0)).or_throw().size, size) << "cut";
+}
+
+// Format 2 reserves Dannan 0.16.0's two slot floors in every slot record, after `promised`: the stamp
+// floor (u64) and the forget floor (a ballot). This version keeps neither, so it writes both as zero
+// and refuses a file that holds either, as a step back from a store that kept them would drop a floor
+// without a word, and a lost floor is lost state. Where the floors begin in a keep's plaintext:
+// version, kind, sequence, synced, then the slot and its record's two sets and promise.
+size_t floors_at(const Bytes& keep) {
+  dannan::net::Reader in(keep);
+  EXPECT_EQ(in.u8(), 2u) << "format";
+  EXPECT_EQ(in.u8(), 1u) << "kind";
+  in.u64();
+  in.u64();
+  in.u32();
+  for (int set = 0; set < 2; ++set) {
+    if (in.u8() == 0) continue;
+    in.u64();
+    const auto count = in.u32();
+    for (uint32_t i = 0; i < count; ++i) in.fixed<16>();
+  }
+  in.u64();
+  in.fixed<16>();
+  in.fixed<16>();
+  return keep.size() - in.remaining();
+}
+
+struct LastKeep {
+  Bytes plain;
+  uint64_t at = 0;
+};
+LastKeep last_keep(Rig& rig, dannan::storage::File& file, const dannan::crypto::Secret& key, const Bytes& aad) {
+  LastKeep out;
+  const auto size = file.size().or_throw();
+  for (uint64_t at = 16; at < size;) {
+    auto [plain, next] = opened_frame(*rig.suite, key, aad, file, at);
+    out = {std::move(plain), at};
+    at = next;
+  }
+  return out;
+}
+
+// The store's last keep with `patch` applied to its plaintext, sealed again in its place.
+void rewrite_last_keep(Rig& rig, const std::function<void(Bytes&)>& patch) {
+  auto file = rig.disk.open(rig.segments().at(0), dannan::storage::OpenMode::writing()).or_throw();
+  const auto aad = segment_aad(1);
+  const auto key = file_key(*rig.suite, *file, aad);
+  auto last = last_keep(rig, *file, key, aad);
+  patch(last.plain);
+  file->truncate(last.at).or_throw();
+  file->append(sealed_frame(*rig.suite, key, aad, last.plain)).or_throw();
+  file->sync().or_throw();
+}
+
+std::string refusal_of(Rig& rig) {
+  try {
+    rig.open();
+  } catch (const std::runtime_error& error) {
+    return error.what();
+  }
+  return "";
+}
+
+TEST(AgreeDurableStore, EverySlotRecordItWritesHoldsBothFloorsAsZero) {
+  Rig rig;
+  rig.options.segment_bytes = 1 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  rig.store.reset();
+  rig.run();
+  auto file = rig.disk.open(rig.segments().at(0), dannan::storage::OpenMode::reading()).or_throw();
+  const auto aad = segment_aad(1);
+  const auto last = last_keep(rig, *file, file_key(*rig.suite, *file, aad), aad);
+  const auto at = floors_at(last.plain);
+  ASSERT_LE(at + 8 + 40, last.plain.size());
+  EXPECT_EQ(Bytes(last.plain.begin() + static_cast<std::ptrdiff_t>(at), last.plain.begin() + static_cast<std::ptrdiff_t>(at + 48)), Bytes(48, 0));
+}
+
+TEST(AgreeDurableStore, AFileHoldingAStampFloorIsRefusedByName) {
+  Rig rig;
+  rig.options.segment_bytes = 1 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  rig.store.reset();
+  rig.run();
+  const auto size = rig.disk.stat(rig.segments().at(0)).or_throw().size;
+  rewrite_last_keep(rig, [](Bytes& plain) { plain[floors_at(plain) + 7] = 7; });
+  const auto refusal = refusal_of(rig);
+  EXPECT_NE(refusal.find("stamp floor"), std::string::npos) << refusal;
+  EXPECT_NE(refusal.find("nothing was changed"), std::string::npos) << refusal;
+  EXPECT_FALSE(rig.store) << "opened over a floor it would drop";
+  EXPECT_EQ(rig.disk.stat(rig.segments().at(0)).or_throw().size, size) << "cut";
+}
+
+TEST(AgreeDurableStore, AFileHoldingAForgetFloorIsRefusedByName) {
+  Rig rig;
+  rig.options.segment_bytes = 1 << 20;
+  rig.open();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  rig.store.reset();
+  rig.run();
+  // The forget floor's node, past its counter.
+  rewrite_last_keep(rig, [](Bytes& plain) { plain[floors_at(plain) + 8 + 8] = 1; });
+  const auto refusal = refusal_of(rig);
+  EXPECT_NE(refusal.find("forget floor"), std::string::npos) << refusal;
+  EXPECT_NE(refusal.find("nothing was changed"), std::string::npos) << refusal;
+  EXPECT_FALSE(rig.store) << "opened over a floor it would drop";
 }
 
 // Case 6: no frame is longer than max_frame_bytes (4 + 28 + 18 + chunk_bytes + 1 MiB), and the reader
