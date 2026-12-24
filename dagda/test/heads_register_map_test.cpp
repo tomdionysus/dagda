@@ -345,7 +345,9 @@ TEST(HeadsRegisterMap, AWindowedTombstoneIsDroppedByAMutationAndNeverByAMerge) {
   ASSERT_TRUE(bench.held(a, "k"));
   EXPECT_TRUE(bench.held(a, "k")->tombstone);
 
-  // The next mutation touching its leaf drops it.
+  // The next mutation touching its leaf drops it, once every holder is known to have the remove
+  // (the default is keep-both, whose tombstones wait for that).
+  bench.covered = bench.map.codec()->head_fields(a.state).clock;
   (void)bench.commit(a, {RegisterOp::put("another", text("x"))});
   EXPECT_FALSE(bench.held(a, "k"));
 }
@@ -602,6 +604,9 @@ TEST(HeadsRegisterMap, ABranchOlderThanTheWindowRevivesARemovedKey) {
     away.id = away.chain = author(2);
     (void)bench.commit(a, {RegisterOp::remove("k")});
     bench.wall.advance(2h);
+    // Every holder present has the remove, so keep-both sweeps it too: the away node is a branch
+    // older than the window, not a member counted (retired, or past Dannan's forget).
+    bench.covered = bench.map.codec()->head_fields(a.state).clock;
     (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
     ASSERT_FALSE(bench.held(a, "k")) << keep;
     bench.fold(a, away);
@@ -1718,13 +1723,18 @@ TEST(HeadsRegisterKeepBoth, ARemovedAdoptedRegisterDoesNotReturnAfterItsTombston
   const auto mine = bed.old.map.codec()->head_fields(d.state).clock;
   bed.old.covered = HeadClock{{d.chain, mine.at(d.chain)}};
   bed.old.wall.advance(2h);
+  // Removed reads as no register, or as the lone tombstone get_register shows.
+  const auto removed = [&](const BenchNode& node) {
+    const auto got = bed.read(node, "k");
+    return !got || (got->tombstone && got->siblings.empty());
+  };
   (void)bed.old.commit_with(bed.opened, d, {RegisterOp::put("kk", text("same leaf"))});
-  EXPECT_FALSE(bed.read(d, "k"));
+  EXPECT_TRUE(removed(d));
   EXPECT_TRUE(bed.old.held(d, "k")) << "the entry went with its marks";
 
   (void)bed.old.commit(b, {RegisterOp::put("other", text("o"))});
   bed.heal(d, b);
-  EXPECT_FALSE(bed.read(d, "k")) << "the removed adopted register came back from the old side";
+  EXPECT_TRUE(removed(d)) << "the removed adopted register came back from the old side";
   ASSERT_TRUE(bed.read(d, "other"));
 }
 
@@ -1822,7 +1832,10 @@ TEST(HeadsRegisterKeepBoth, FoundingAKeepBothSpaceIsRefusedNamingAMemberThatHasN
 // record: its decode says so (UnknownForm), and a replica answers it not stored, counts it apart
 // and warns, serving its own head still.
 TEST(HeadsRegisterKeepBoth, AHeadOfAnUnknownRuleIsRefusedAsAnUnknownFormAndCounted) {
-  Bench bench;
+  // Tombstones kept for ever, so the window is zero and its bytes read the same in either order.
+  RegisterOptions kept;
+  kept.form.tombstones = TombstonePolicy::never();
+  Bench bench(kept);
   auto a = bench.node(1);
   (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
   Bytes payload(a.record.payload.begin(), a.record.payload.end());
