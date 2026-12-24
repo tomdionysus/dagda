@@ -578,15 +578,6 @@ TEST(SimStore, AKeepBothHeadRefusedByAdmissionIsMergedOnceTheWallPassesItsStamp)
   EXPECT_FALSE(holds(refused, bytes("ahead"))) << "node 1 took a head stamped a minute past its wall";
   EXPECT_TRUE(holds(refused, bytes("here")));
 
-  clocks[1]->wall.advance(std::chrono::milliseconds(61'000));
-  clocks[2]->wall.advance(std::chrono::milliseconds(61'000));
-  std::optional<RegisterRead> got;
-  const auto passed_at = world.now_ms();
-  while (world.now_ms() - passed_at < 90'000) {
-    got = read(1);
-    if (holds(got, bytes("ahead"))) break;
-    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
-  }
   // What each node held, for a failure: its heads, how its exchange stood and its clock's refusals.
   const auto evidence = [&] {
     std::string out;
@@ -597,11 +588,25 @@ TEST(SimStore, AKeepBothHeadRefusedByAdmissionIsMergedOnceTheWallPassesItsStamp)
       for (const auto& head : held.report.usable) out += std::to_string(head.generation) + ":" + dannan::encoding::hex(head.hash.bytes).substr(0, 8) + " ";
       out += "stable=" + std::to_string(held.status.stable) + " holders=" + std::to_string(held.status.head_holders) + "/" +
              std::to_string(held.status.head_present) + " recovery=" + std::to_string(held.report.recovery_required) +
-             " not_merged=" + std::to_string(clocks[i]->clock.stats().not_merged);
+             " not_merged=" + std::to_string(clocks[i]->clock.stats().not_merged) + " events=" + std::to_string(held.convergence.events_received) +
+             " runs=" + std::to_string(held.convergence.runs_scheduled) + "/" + std::to_string(held.convergence.runs_completed) +
+             " epoch=" + std::to_string(held.convergence.requested_epoch) + "/" + std::to_string(held.convergence.completed_epoch) +
+             " latest=" + std::to_string(held.convergence.latest_generation) + " scheduled=" + std::to_string(held.convergence.scheduled);
     }
     return out;
   };
-  ASSERT_TRUE(holds(got, bytes("ahead"))) << "node 1 never took node 0's head once its wall passed the stamp" << evidence();
+  const auto before_the_wall = evidence();
+  clocks[1]->wall.advance(std::chrono::milliseconds(61'000));
+  clocks[2]->wall.advance(std::chrono::milliseconds(61'000));
+  std::optional<RegisterRead> got;
+  const auto passed_at = world.now_ms();
+  while (world.now_ms() - passed_at < 90'000) {
+    got = read(1);
+    if (holds(got, bytes("ahead"))) break;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
+  }
+  ASSERT_TRUE(holds(got, bytes("ahead"))) << "node 1 never took node 0's head once its wall passed the stamp\nbefore the wall moved:" << before_the_wall
+                                          << "\nat the end:" << evidence();
   EXPECT_TRUE(holds(got, bytes("here"))) << "node 1's own write was dropped at the merge";
   EXPECT_EQ(got->siblings.size(), 1u) << "the two writes are the value and one sibling";
 }
