@@ -192,6 +192,25 @@ std::optional<Register> live_view(const Register& stored, int64_t now_ns) {
   return entry_record(std::move(live));
 }
 
+// Greatest first: by the space's order, then by the greater token where the order is equal.
+bool register_above(const Register& a, const Register& b, bool tombstone_wins) {
+  if (register_before(b, a, tombstone_wins)) return true;
+  if (register_before(a, b, tombstone_wins)) return false;
+  return RegisterMap::token(a).bytes > RegisterMap::token(b).bytes;
+}
+
+// What a host cannot tell apart: the stamp, the writer, the dot and the written time aside.
+bool alike_in_content(const Register& a, const Register& b) {
+  return a.tombstone == b.tombstone && a.expires_ns == b.expires_ns && a.value == b.value && a.refs == b.refs;
+}
+
+bool holds(const std::vector<Register>& entry, const Register& value) { return std::find(entry.begin(), entry.end(), value) != entry.end(); }
+
+void add_refs(std::vector<ObjectId>& out, const Register& stored) {
+  out.insert(out.end(), stored.refs.begin(), stored.refs.end());
+  for (const auto& sibling : stored.siblings) out.insert(out.end(), sibling.refs.begin(), sibling.refs.end());
+}
+
 // The twelfth byte, the rule, is written only for keep-both: a later-write-wins form is the
 // eleven bytes of before.
 void write_form(Writer& out, const RegisterForm& form) {
@@ -654,9 +673,10 @@ class RegisterCodec final : public Codec {
 
 // ---- The merge --------------------------------------------------------------
 
-// Per key, the greater register, and nothing else: no base, no clock of this node's, so
-// every reconciler of a pair mints one commit (H8). Tombstones are kept whatever their
-// age: only a mutation drops one.
+// Per key and nothing else: no base, no clock of this node's, so every reconciler of a pair
+// mints one commit (H8). In a later-write-wins space the greater register; in a keep-both
+// one every register the other side had not seen, the greatest first and the rest beside it.
+// Tombstones are kept whatever their age: only a mutation drops one.
 class RegisterMerge final : public Merge {
  public:
   explicit RegisterMerge(std::shared_ptr<const RegisterTree> tree) : _tree(std::move(tree)) {}
@@ -677,27 +697,45 @@ class RegisterMerge final : public Merge {
     merged->form = primary.floor ? primary.form : secondary.form;
     merged->lamport = std::max(primary.lamport, secondary.lamport);
     merged->restamp = primary.restamp ? primary.restamp : secondary.restamp;
+    const bool keep = keeps_both(merged->form);
+    if (keep) {
+      merged->reform = primary.reform ? primary.reform : secondary.reform;
+      merged->unsettled = primary.root || !secondary.root ? primary.unsettled : secondary.unsettled;
+      merged->widest = std::max(primary.widest, secondary.widest);
+    }
 
     Tree<Register>::Changes changes;
     if (primary.root && secondary.root) {
       const bool wins = merged->form.tombstone_wins;
+      uint64_t came = 0;
+      uint64_t went = 0;
       for (auto& [key, difference] : _tree->diff(*primary.root, *secondary.root, heads.reader, heads.pause)) {
         if (heads.pause) heads.pause();
         std::optional<Register> winner;
-        if (difference.before && difference.after) {
+        if (keep) {
+          auto kept = both(difference.before, difference.after, *merged, primary.clock, secondary.clock, out.conflicts_created);
+          if (kept.size() > 1) ++came;
+          if (difference.before && !difference.before->siblings.empty()) ++went;
+          merged->widest = std::max(merged->widest, static_cast<uint32_t>(kept.size()));
+          winner = entry_record(std::move(kept));
+        } else if (difference.before && difference.after) {
           winner = greater(*difference.before, *difference.after, wins, out.conflicts_created);
         } else {
           winner = difference.before ? difference.before : difference.after;
         }
         if (winner != difference.before) changes[key] = std::move(winner);
       }
+      merged->unsettled += came;
+      merged->unsettled -= std::min(went, merged->unsettled);
       merged->root = _tree->update(*primary.root, heads.nodes, changes);
     } else {
       merged->root = primary.root ? primary.root : secondary.root;
     }
+    if (merged->unsettled == 0) merged->widest = 0;
 
+    // Every register of a changed entry keeps its objects, the siblings' too.
     for (const auto& [key, value] : changes)
-      if (value) out.claims.data.insert(out.claims.data.end(), value->refs.begin(), value->refs.end());
+      if (value) add_refs(out.claims.data, *value);
     if (primary.root || !secondary.root) {
       if (auto delta = head_delta(primary, *merged)) {
         for (const auto& [key, value] : changes) {
@@ -722,6 +760,48 @@ class RegisterMerge final : public Merge {
     if (a == b) return a;
     ++conflicts;
     return flat_bytes(a) > flat_bytes(b) ? a : b;
+  }
+
+  // The registers of `from` the other side had not overwritten: one the other side's entry
+  // still holds by its dot, or one whose dot the other side's clock does not cover. A register
+  // with no dot stands as the reform's; with no reform either it is from the founding, which
+  // every clock covers.
+  static void unseen(const std::vector<Register>& from, const std::vector<Register>& against, const Dot& reform, const HeadClock& clock,
+                     std::vector<Register>& out) {
+    for (const auto& value : from) {
+      const bool held = std::any_of(against.begin(), against.end(), [&](const Register& other) { return other.dot == value.dot; });
+      const Dot stands = value.dot ? value.dot : reform;
+      if (held || (stands && !clock_covers(clock, stands))) out.push_back(value);
+    }
+  }
+
+  // A key's merged entry, greatest first. Registers alike in content are one, the greatest of
+  // them: a host shown either was shown the same thing. A pair of equal order that no one side
+  // held together is counted as a conflict, as in a later-write-wins space.
+  static std::vector<Register> both(const std::optional<Register>& ours, const std::optional<Register>& theirs, const RegisterHead& merged,
+                                    const HeadClock& our_clock, const HeadClock& their_clock, uint64_t& conflicts) {
+    const auto mine = entry_registers(ours);
+    const auto other = entry_registers(theirs);
+    std::vector<Register> seen;
+    unseen(mine, other, merged.reform, their_clock, seen);
+    unseen(other, mine, merged.reform, our_clock, seen);
+    const bool wins = merged.form.tombstone_wins;
+    std::vector<Register> kept;
+    for (auto& value : seen) {
+      const auto same = std::find_if(kept.begin(), kept.end(), [&](const Register& held) { return alike_in_content(held, value); });
+      if (same == kept.end())
+        kept.push_back(std::move(value));
+      else if (register_above(value, *same, wins))
+        *same = std::move(value);
+    }
+    std::stable_sort(kept.begin(), kept.end(), [wins](const Register& a, const Register& b) { return register_above(a, b, wins); });
+    for (size_t i = 0; i < kept.size(); ++i)
+      for (size_t j = i + 1; j < kept.size(); ++j) {
+        if (kept[i].version() != kept[j].version()) continue;
+        const bool together = (holds(mine, kept[i]) && holds(mine, kept[j])) || (holds(other, kept[i]) && holds(other, kept[j]));
+        if (!together) ++conflicts;
+      }
+    return kept;
   }
 
   const std::shared_ptr<const RegisterTree> _tree;
@@ -842,45 +922,78 @@ namespace {
 
 class RegisterMutation final : public Mutation {
  public:
+  // `form` is what the node opened the space with; a head's own rule governs it (served_form).
   RegisterMutation(const State& parent, std::shared_ptr<const RegisterTree> tree, RegisterForm form, std::shared_ptr<const std::vector<RegisterOp>> ops,
                    std::shared_ptr<RegisterWritten> written, dannan::contract::HlcClock* hlc, std::shared_ptr<StampWatch> watch)
       : _parent(head_cast(parent)),
         _next(std::make_shared<RegisterHead>(_parent)),
         _tree(std::move(tree)),
-        _form(form),
+        _form(_parent.floor ? served_form(_parent.form, form) : form),
         _ops(std::move(ops)),
         _written(std::move(written)),
         _hlc(form.stamp == StampKind::hlc ? hlc : nullptr),
         _watch(_hlc ? std::move(watch) : nullptr) {
     _delta.lamport = _parent.lamport;
+    _delta.keep = keeps_both(_form);
+    _delta.unsettled = _parent.unsettled;
+    _delta.widest = _parent.widest;
   }
 
-  // Every conditional op checked against this node's parent, before anything is written.
+  // Every conditional op checked against this node's parent, before anything is written, and
+  // every key that fails gathered into one refusal, so one retry can answer them all.
   void edit(const MutationContext& context) override {
     if (_parent.floor && !(_parent.form == _form)) throw RegisterRefused(form_refusal(_parent.form, _form));
     _next->merge_parents.clear();
     if (!_parent.merge_parents.empty()) _delta.merge_parents = _next->merge_parents;
     const bool never_reused = _form.tombstones.kind == TombstonePolicy::Kind::never && _form.tombstone_wins;
+    std::vector<RegisterConflicted> conflicted;
+    std::set<std::string> refused;
+    std::string why;
     for (const auto& op : *_ops) {
-      const auto& held = parent_register(op.key, context);
+      const auto stored = entry_registers(parent_register(op.key, context));
       // What a read of the parent says: an expired register is absent.
-      std::optional<Register> readable;
-      if (held && !RegisterMap::expired_at(*held, context.now_ns)) readable = held;
-      if (op.kind == RegisterOp::Kind::put && never_reused && held && held->tombstone)
-        throw RegisterConflict(op.key, readable, "a removed key is never written again in this space");
-      switch (op.expect.kind) {
-        case RegisterExpect::Kind::any:
-          break;
-        case RegisterExpect::Kind::absent:
-          if (readable && (!readable->tombstone || never_reused)) throw RegisterConflict(op.key, readable, "expected the key absent");
-          break;
-        case RegisterExpect::Kind::version:
-          if (!readable || readable->version() != op.expect.version) throw RegisterConflict(op.key, readable, "expected another version");
-          break;
-        case RegisterExpect::Kind::settling:
-          break;
+      std::vector<Register> live;
+      for (const auto& value : stored)
+        if (!RegisterMap::expired_at(value, context.now_ns)) live.push_back(value);
+      std::optional<RegisterConflictKind> kind;
+      std::string reason;
+      const auto fail = [&](RegisterConflictKind as, const char* text) {
+        kind = as;
+        reason = text;
+      };
+      const bool removed = std::any_of(stored.begin(), stored.end(), [](const Register& value) { return value.tombstone; });
+      if (op.kind == RegisterOp::Kind::put && never_reused && removed) {
+        fail(RegisterConflictKind::tombstoned, "a removed key is never written again in this space");
+      } else if (live.size() > 1) {
+        if (op.expect.kind != RegisterExpect::Kind::settling)
+          fail(RegisterConflictKind::unsettled, "the key holds more than one register: settle it");
+        else if (!names(op.expect.tokens, live))
+          fail(RegisterConflictKind::stale, "expected other registers than the key holds");
+      } else {
+        switch (op.expect.kind) {
+          case RegisterExpect::Kind::any:
+            break;
+          case RegisterExpect::Kind::absent:
+            if (!live.empty() && (!live.front().tombstone || never_reused)) fail(RegisterConflictKind::stale, "expected the key absent");
+            break;
+          case RegisterExpect::Kind::version:
+            if (live.empty() || live.front().version() != op.expect.version) fail(RegisterConflictKind::stale, "expected another version");
+            break;
+          case RegisterExpect::Kind::settling:
+            if (!names(op.expect.tokens, live)) fail(RegisterConflictKind::stale, "expected other registers than the key holds");
+            break;
+        }
       }
+      if (!kind || !refused.insert(op.key).second) continue;
+      if (why.empty()) why = reason;
+      RegisterConflicted entry{op.key, *kind, {}};
+      for (auto& value : live) {
+        auto token = RegisterMap::token(value);
+        entry.entry.push_back({token, std::move(value)});
+      }
+      conflicted.push_back(std::move(entry));
     }
+    if (!conflicted.empty()) throw RegisterConflict(std::move(conflicted), why);
   }
 
   void stamp(const MutationContext& context) override {
@@ -903,6 +1016,8 @@ class RegisterMutation final : public Mutation {
       // 2026-11-20), never the dot's author, which is a fresh id per author chain.
       value.node = context.node;
       value.written_ns = context.now_ns;
+      // What a merge knows the other side by: whether its clock covers the write.
+      if (_delta.keep) value.dot = context.dot;
       if (_written) _written->versions[op.key] = value.version();
       _delta.upsert[op.key] = std::move(value);
     }
@@ -919,22 +1034,29 @@ class RegisterMutation final : public Mutation {
     }
   }
 
-  // The ops, and in each leaf they touch the expired registers and the tombstones past the
-  // window, dropped: the merge never drops one.
+  // The ops, each replacing all its key held, and in each leaf they touch the keys whose every
+  // register has expired and the lone tombstones past the window, dropped: the merge never
+  // drops one. A key that holds more than one register is never dropped for a tombstone's age:
+  // its owner settles it.
   void apply(const MutationContext& context) override {
     if (_delta.upsert.empty()) return;
     const auto window_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(_form.tombstones.window).count();
     const bool windowed = _form.tombstones.kind == TombstonePolicy::Kind::window;
     std::set<ObjectId> swept;
     std::set<std::string> dropped;
+    uint64_t settled = 0;
     for (const auto& [key, value] : _delta.upsert) {
+      if (const auto& held = parent_register(key, context); held && !held->siblings.empty()) ++settled;
       auto leaf = _tree->leaf_of(*_parent.root, key, context.reader);
       if (!swept.insert(leaf.id).second) continue;
       for (const auto& [neighbour, held] : leaf.items) {
         if (_delta.upsert.contains(neighbour)) continue;
-        const bool lapsed = RegisterMap::expired_at(held, context.now_ns);
-        const bool aged = windowed && held.tombstone && context.now_ns - held.written_ns > window_ns;
-        if (lapsed || aged) dropped.insert(neighbour);
+        const bool lapsed =
+            RegisterMap::expired_at(held, context.now_ns) &&
+            std::all_of(held.siblings.begin(), held.siblings.end(), [&](const Register& sibling) { return RegisterMap::expired_at(sibling, context.now_ns); });
+        const bool aged = held.siblings.empty() && windowed && held.tombstone && context.now_ns - held.written_ns > window_ns;
+        if (!lapsed && !aged) continue;
+        if (dropped.insert(neighbour).second && !held.siblings.empty()) ++settled;
       }
     }
     _delta.erase.assign(dropped.begin(), dropped.end());
@@ -942,26 +1064,39 @@ class RegisterMutation final : public Mutation {
     for (const auto& key : _delta.erase) changes[key] = std::nullopt;
     for (const auto& [key, value] : _delta.upsert) changes[key] = value;
     _next->root = _tree->update(*_parent.root, context.nodes, changes);
+    if (!_delta.keep) return;
+    _next->unsettled = _parent.unsettled - std::min(settled, _parent.unsettled);
+    _next->widest = _next->unsettled ? _parent.widest : 0;
+    _delta.unsettled = _next->unsettled;
+    _delta.widest = _next->widest;
   }
 
   State state() const override { return _next; }
   Bytes delta() const override { return encode_delta_bytes(_delta); }
 
   // What the registers written name, claimed under the dot; what the parent's named for
-  // the same keys is carried, not sought.
+  // the same keys, its siblings' included, is carried, not sought.
   Introduced introduced(const MutationContext& context) const override {
     Introduced out;
     for (const auto& [key, value] : _delta.upsert) {
       out.data.insert(out.data.end(), value.refs.begin(), value.refs.end());
       out.brought.insert(out.brought.end(), value.refs.begin(), value.refs.end());
-      if (const auto found = _parents.find(key); found != _parents.end() && found->second)
-        out.carried.insert(out.carried.end(), found->second->refs.begin(), found->second->refs.end());
+      if (const auto found = _parents.find(key); found != _parents.end() && found->second) add_refs(out.carried, *found->second);
     }
     (void)context;
     return out;
   }
 
  private:
+  // Whether `tokens` name exactly the registers of `live`, in any order.
+  static bool names(const std::vector<RegisterToken>& tokens, const std::vector<Register>& live) {
+    std::set<std::array<uint8_t, 32>> named;
+    for (const auto& token : tokens) named.insert(token.bytes);
+    std::set<std::array<uint8_t, 32>> held;
+    for (const auto& value : live) held.insert(RegisterMap::token(value).bytes);
+    return named == held;
+  }
+
   const std::optional<Register>& parent_register(const std::string& key, const MutationContext& context) {
     const auto found = _parents.find(key);
     if (found != _parents.end()) return found->second;
@@ -1060,13 +1195,37 @@ std::vector<RegisterToken> RegisterMap::tokens(const Register& read) {
 dannan::sched::Page<std::pair<std::string, Register>, std::string> RegisterMap::unsettled(const SpaceView& view, std::string_view prefix,
                                                                                           dannan::sched::Cursor<std::string> cursor,
                                                                                           dannan::sched::Budget& budget, const TreeNodeStore& nodes) const {
-  (void)view;
-  (void)prefix;
-  (void)cursor;
-  (void)budget;
-  (void)nodes;
+  check(view);
   dannan::sched::Page<std::pair<std::string, Register>, std::string> page;
-  page.stopped = Stop::end;
+  page.next = cursor;
+  const auto& head = head_of(view);
+  bool stopped = false;
+  if (head.root) {
+    std::string from(prefix);
+    if (cursor.after && *cursor.after >= from) from = *cursor.after + std::string(1, '\0');
+    const auto now_ns = now();
+    _tree->walk_from(*head.root, nodes, from, [&](const std::string& key, const Register& value) {
+      if (!key.starts_with(prefix)) return false;
+      if (const auto stop = budget.must_stop(_time.now())) {
+        page.stopped = *stop;
+        stopped = true;
+        return false;
+      }
+      if (!budget.take_operation()) {
+        page.stopped = Stop::budget;
+        stopped = true;
+        return false;
+      }
+      page.next.after = key;
+      if (value.siblings.empty()) return true;
+      if (auto live = live_view(value, now_ns); live && !live->siblings.empty()) page.items.emplace_back(key, std::move(*live));
+      return true;
+    });
+  }
+  if (!stopped) {
+    page.next = {};
+    page.stopped = Stop::end;
+  }
   return page;
 }
 
@@ -1177,8 +1336,11 @@ RegisterCommit RegisterMap::commit(Space& space, std::vector<RegisterOp> ops, st
 
 std::optional<std::string> RegisterMap::refusal(const SpaceView& view) const {
   const auto& head = head_of(view);
-  if (head.floor == 0 || head.form == _options.form) return std::nullopt;
-  return form_refusal(head.form, _options.form);
+  if (head.floor == 0) return std::nullopt;
+  // The head's rule governs: a later-write-wins space is served as it is under the default.
+  const auto served = served_form(head.form, _options.form);
+  if (head.form == served) return std::nullopt;
+  return form_refusal(head.form, served);
 }
 
 void RegisterMap::check(const SpaceView& view) const {
@@ -1278,15 +1440,15 @@ std::optional<Register> RegisterMap::held(const SpaceView& view, std::string_vie
 }
 
 std::optional<Register> RegisterMap::get(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const {
-  auto value = held(view, key, nodes);
-  if (!value || value->tombstone || expired(*value)) return std::nullopt;
+  auto value = get_register(view, key, nodes);
+  if (!value || value->tombstone) return std::nullopt;
   return value;
 }
 
 std::optional<Register> RegisterMap::get_register(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const {
-  auto value = held(view, key, nodes);
-  if (!value || expired(*value)) return std::nullopt;
-  return value;
+  const auto stored = held(view, key, nodes);
+  if (!stored) return std::nullopt;
+  return live_view(*stored, now());
 }
 
 dannan::sched::Page<std::pair<std::string, Register>, std::string> RegisterMap::list(const SpaceView& view, std::string_view prefix,
@@ -1314,7 +1476,8 @@ dannan::sched::Page<std::pair<std::string, Register>, std::string> RegisterMap::
         return false;
       }
       page.next.after = key;
-      if (!value.tombstone && !expired_at(value, now_ns)) page.items.emplace_back(key, value);
+      // A tombstone above live siblings is listed: the key is unsettled, not absent.
+      if (auto live = live_view(value, now_ns); live && (!live->tombstone || !live->siblings.empty())) page.items.emplace_back(key, std::move(*live));
       return true;
     });
   }
@@ -1373,10 +1536,15 @@ std::vector<ObjectId> RegisterMap::named_objects(const SpaceView& view, const Tr
   _tree->walk(
       *head.root, nodes,
       [&](const std::string&, const Register& value) {
-        out.insert(out.end(), value.refs.begin(), value.refs.end());
-        if (!writers || value.node == NodeId{}) return;
-        writers->all.insert(value.node);
-        if (value.stamp == head.lamport) writers->newest.insert(value.node);
+        add_refs(out, value);
+        if (!writers) return;
+        const auto note = [&](const Register& one) {
+          if (one.node == NodeId{}) return;
+          writers->all.insert(one.node);
+          if (one.stamp == head.lamport) writers->newest.insert(one.node);
+        };
+        note(value);
+        for (const auto& sibling : value.siblings) note(sibling);
       },
       pause);
   std::sort(out.begin(), out.end());
