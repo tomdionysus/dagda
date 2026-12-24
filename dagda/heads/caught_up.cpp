@@ -295,9 +295,10 @@ std::optional<HeadClock> CaughtUpTracker::held_by_all() {
     };
     auto least = clock_of(_covered_against);
     if (!least) return std::nullopt;
-    const auto departed = departed_locked();
+    // Every agreed member holding the space counts, unlike the caught-up rule: one drained or stood
+    // down (departed) is away, not gone, and holds the sweep until it is retired (keep-both, case 12).
     for (const auto& [id, peer] : _peers) {
-      if (!holder_locked(id, peer, departed)) continue;
+      if (!peer.holds) continue;
       if (!peer.heads) return std::nullopt;
       HeadClock theirs;
       for (const auto& head : *peer.heads) {
@@ -328,9 +329,9 @@ CaughtUpTracker::Holding CaughtUpTracker::holding() {
   Holding out;
   if (!_active || _stopped) return out;
   members_locked();
-  const auto departed = departed_locked();
+  // As held_by_all(): a departed member holds the sweep too.
   for (const auto& [id, peer] : _peers) {
-    if (!holder_locked(id, peer, departed) || peer.heads) continue;
+    if (!peer.holds || peer.heads) continue;
     out.members.push_back(id);
     if (!out.since || peer.unheard_since < *out.since) out.since = peer.unheard_since;
   }
