@@ -1470,6 +1470,66 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   c.stop();
 }
 
+// A peer's author known here for a space's stays known after a restart, though another node commits last and the peer
+// never writes again: what the peer let go of before is still collected.
+TEST(NodeMaintenance, AQuietPeersGarbageGoesAfterARestartHere) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 2));
+  auto& b = cluster.add("b", stepped_options(wall, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  const auto early = orphan(a, 106);
+  ASSERT_EQ(orphan(b, 106), early);
+  const auto garbage = orphan(a, 107);
+  ASSERT_EQ(orphan(b, 107), garbage);
+  const auto kept = orphan(a, 108);
+  ASSERT_EQ(orphan(b, 108), kept);
+  // Each read at b before the next is made, so b holds every head and the one before it.
+  const auto commit_seen = [&](const std::string& key, const std::vector<store::ObjectId>& ids) {
+    const auto dot = commit_refs(a, registers, key, ids);
+    EXPECT_TRUE(lists(b, registers, dot)) << key;
+    return dot;
+  };
+  const auto first = commit_seen("early", {early});
+  ASSERT_NE(first.author, a.id());
+  commit_seen("k", {garbage});
+  commit_seen("kept", {kept});
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(contract::RetentionClass::data, id).adds.contains(first.author); };
+    return under(early) && under(garbage) && under(kept);
+  })) << "the peer's claims never reached this node";
+  commit_seen("early", {});
+  const auto retained = [&](const store::ObjectId& id) { return b.claims().retained(contract::RetentionClass::data, id); };
+  for (int pass = 0; pass < 2; ++pass) {
+    const auto report = b.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+  }
+  ASSERT_FALSE(retained(early)) << "the peer's author was never known here, so nothing is tested";
+
+  // The peer's last commit, then one of this node's above it. No pass runs between them and the restart.
+  commit_seen("k", {});
+  const auto mine = commit_refs(b, registers, "mine", {});
+  ASSERT_NE(mine.author, first.author);
+  ASSERT_TRUE(retained(garbage)) << "collected before the restart, so nothing is tested";
+
+  b.restart();
+  ASSERT_TRUE(cluster.converged());
+  registers = open_registers(b, "test/directory");
+  ASSERT_TRUE(lists(b, registers, mine));
+  collect_for_sixty_days(b, wall, [&](const std::string& when) {
+    EXPECT_FALSE(retained(garbage)) << when;
+    EXPECT_TRUE(retained(kept)) << when;
+  });
+  EXPECT_FALSE(b.data().has(garbage));
+  EXPECT_TRUE(b.data().has(kept));
+  a.stop();
+  b.stop();
+}
+
 // Two register spaces on one node, the second far past the first in number. What the first holds
 // stays, and so does the claim of a commit of its own still in flight, whoever wrote both.
 void what_each_register_space_claimed_stays(Authors authors) {
