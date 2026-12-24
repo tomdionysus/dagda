@@ -65,6 +65,13 @@ Changed:
 
 Added:
 
+- **`Context::Registers::reform()`**, which makes a space founded as `later_write_wins` keep both, by name: one commit
+  that rewrites the head and no register. A write on the old form across it is kept at the heal as an `adopted`
+  sibling. Every Dagda node advertises that it reads the keep-both form (`heads::forms_advert`, "dagda/forms"); founding
+  a keep-both space and the reform wait until every roster member has said so, and while one has not, the open's
+  answer (`SpaceOpened::form_not_read`) and the commit's (`RegisterEvidence::form_not_read`, from
+  `heads::FormNotRead`) name the members and nothing is written. A member running no Dagda does not block
+  (docs/guide/registers.md).
 - **`MutationEvidence::settled`**, how a commit settled in one value: `finished`, `short_of_majority`,
   `refused` (nothing was written), `stopped` or `may_land` (the default: the deadline passed, or it failed after
   this node took it). Set by `Registers::commit`, `Heads::mutate` and `Heads::mutate_delta`; the flags agree with
@@ -106,6 +113,13 @@ Added:
 
 Fixed:
 
+- **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
+  sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
+  for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.
+  The tracker now replaces such an ask, at most once per `caught_up_min_interval`, and a failed ask that a later call
+  is owed is asked again at once (`SimStore.AnAskStillInFlightIntoAHealedCutDoesNotHoldAFreshCall`).
+- **`heads::RegisterStampAhead` is exported**, so a host can build it and catch it by type across the library's
+  boundary (`HeadsRegisterMap.AHostBuildsAndCatchesAStampAheadRefusal`).
 - **A first commit into a new space no longer outlives its deadline across a split.** A node holding a space only
   at genesis reads its peers before its first commit, and founds the space when none holds it: a survey of
   `founding_survey_call` and then the founding commit stored on every active peer, each waiting out a peer cut off

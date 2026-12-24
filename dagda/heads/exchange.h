@@ -347,6 +347,15 @@ class DAGDA_EXPORT Exchange {
   // ---- The caught-up signal ------------------------------------------------
   /// This space's, once attached; nothing before.
   CaughtUpTracker* caught_up() noexcept { return _caught_up.get(); }
+  /// Keeps this space's caught-up table from attach to stop, for held_by_all(): a space whose
+  /// tombstones wait for every holder (SpaceSpec::sweep_after_holders). Call once, after attach.
+  void keep_holders_table();
+  /// CaughtUpTracker::held_by_all(), waiting on nothing; none before attach.
+  std::optional<HeadClock> held_by_all();
+  /// Whether keep_holders_table() was called: Status names who holds the sweep only then.
+  bool keeps_holders_table() const noexcept { return _holders_kept.load(std::memory_order_acquire); }
+  /// CaughtUpTracker::holding(), waiting on nothing; none holds it before attach.
+  CaughtUpTracker::Holding sweep_holding();
 
   // ---- The replica's answers, remote's and known generations ---------------
   /// The highest generation a peer has advertised or announced.
@@ -563,9 +572,18 @@ class DAGDA_EXPORT Exchange {
   mutable dannan::contract::Mutex _stalled_mutex;
   mutable std::map<NodeId, dannan::contract::TimePoint> _stalled_until DANNAN_GUARDED_BY(_stalled_mutex);
   // Peer certificates this replica cannot accept, not tried again for 30 s: read_group
-  // runs on nearly every read, and would reject and log them afresh.
+  // runs on nearly every read, and would reject and log them afresh. Expired ones go as a new
+  // one is added.
+  struct Unacceptable {
+    dannan::contract::TimePoint until;
+    bool unadmitted = false;  ///< Refused by the owner's admission (D6's HLC): owed, so tried again.
+  };
   mutable dannan::contract::Mutex _unacceptable_mutex;
-  std::map<Hash256, dannan::contract::TimePoint> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
+  std::map<Hash256, Unacceptable> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
+  // The earliest a head left unadmitted may be tried again, noted by any settle since maintenance
+  // last looked: a run that took everything else keeps its demand until then, so the head is
+  // merged once the wall passes its stamp with no event to wake it (keep-both, case 19).
+  std::optional<dannan::contract::TimePoint> _admit_again DANNAN_GUARDED_BY(_unacceptable_mutex);
   mutable dannan::contract::Mutex _refusals_mutex;
   std::map<NodeId, std::string> _refusals DANNAN_GUARDED_BY(_refusals_mutex);
   // The peers whose last answer was that they have not opened the space.
@@ -658,6 +676,7 @@ class DAGDA_EXPORT Exchange {
   std::optional<dannan::contract::TimePoint> _last_event;
 
   std::unique_ptr<CaughtUpTracker> _caught_up;
+  std::atomic<bool> _holders_kept{false};  // keep_holders_table() was called
   std::jthread _replicator;
 };
 

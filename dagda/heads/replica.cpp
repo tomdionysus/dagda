@@ -1417,6 +1417,7 @@ ReplicaDiagnostics Replica::diagnostics() const {
       _persistence_writes.load(std::memory_order_relaxed),
       _persistence_bytes.load(std::memory_order_relaxed),
       _persistence_failures.load(std::memory_order_relaxed),
+      _unknown_forms.load(std::memory_order_relaxed),
   };
 }
 
@@ -1755,6 +1756,13 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
   entry.previous_known = record.generation > 1 && record.previous != Hash256{} && history_contains(record.previous);
   try {
     entry.merge_parents = _codec->head_fields(decode_counted(record.payload)).merge_parents;
+  } catch (const UnknownForm& error) {
+    // A later build's form: counted apart, warned first and then every hundredth.
+    const auto refused = _unknown_forms.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (refused == 1 || refused % 100 == 0)
+      _logger.warn("not storing metadata record hash=" + dannan::encoding::hex(record.hash.bytes) + ": " + error.what() + " (" + std::to_string(refused) +
+                   " refused so; a build that knows the form takes it)");
+    return false;
   } catch (...) {
     return false;
   }
@@ -2000,6 +2008,72 @@ bool Replica::history_is_ancestor(const Hash256& ancestor, const Hash256& descen
 std::optional<Hash256> Replica::history_common_ancestor(const Hash256& left, const Hash256& right) const {
   Lock lock(_mutex);
   return history_common_ancestor_locked(left, right);
+}
+
+bool Replica::forked(const Hash256& left, const Hash256& right) {
+  Lock lock(_mutex);
+  bool fork = false;
+  bool own = false;
+  const auto traversable = [&](const HistoryIndexEntry& entry)
+                               DANNAN_REQUIRES(_mutex) { return entry.previous_known || (entry.previous != Hash256{} && _history.contains(entry.previous)); };
+  const auto side = [&](const Hash256& from, const Hash256& against) DANNAN_REQUIRES(_mutex) {
+    const auto other = materialized_locked(against);
+    if (!other) return;
+    // The other's ancestors by their links. Below a cut its ancestry is unknown: a commit of
+    // `from` under the highest cut may be one of them.
+    std::set<Hash256> ancestors;
+    uint64_t cut_at = 0;
+    std::vector<Hash256> pending{against};
+    while (!pending.empty()) {
+      pause_walk();
+      const auto current = pending.back();
+      pending.pop_back();
+      if (!ancestors.insert(current).second) continue;
+      const auto found = _history.find(current);
+      if (found == _history.end()) continue;
+      const auto& entry = found->second;
+      if (traversable(entry))
+        pending.push_back(entry.previous);
+      else if (entry.previous != Hash256{})
+        cut_at = std::max(cut_at, entry.generation);
+      for (const auto& parent : entry.merge_parents) {
+        if (_history.contains(parent))
+          pending.push_back(parent);
+        else
+          cut_at = std::max(cut_at, entry.generation);
+      }
+    }
+    pending = {from};
+    std::set<Hash256> seen;
+    while (!pending.empty()) {
+      pause_walk();
+      const auto current = pending.back();
+      pending.pop_back();
+      if (ancestors.contains(current) || !seen.insert(current).second) continue;
+      const auto found = _history.find(current);
+      if (found == _history.end()) continue;
+      const auto entry = found->second;
+      if (traversable(entry)) pending.push_back(entry.previous);
+      for (const auto& parent : entry.merge_parents)
+        if (_history.contains(parent)) pending.push_back(parent);
+      if (!entry.merge_parents.empty() || entry.previous == Hash256{} || entry.generation < cut_at) continue;
+      const auto commit = materialized_locked(current);
+      const auto parent = materialized_locked(entry.previous);
+      if (!commit || !parent) continue;
+      for (const auto& [author, sequence] : commit->fields.clock) {
+        const auto before = parent->fields.clock.find(author);
+        if (before != parent->fields.clock.end() && before->second >= sequence) continue;
+        const auto shown = other->fields.clock.find(author);
+        if (shown == other->fields.clock.end() || shown->second < sequence) continue;
+        fork = true;
+        if (_author_loaded && author == _author.id) own = true;
+      }
+    }
+  };
+  side(left, right);
+  side(right, left);
+  if (own && _own_files.looks()) leave_restored_author_locked();
+  return fork;
 }
 
 std::optional<Record> Replica::historical(const Hash256& hash) const {

@@ -244,6 +244,8 @@ void Node::prepare() {
   }
   // In this node's first record, so a peer that hears of it while its store opens owes it copies.
   if (_options.server.hosts_extents) _context.nodes().advertise(store::hosting_advert, {1});
+  // That this build reads the keep-both form, which a peer asks before founding or reforming a space to it.
+  _context.nodes().advertise(heads::forms_advert, dannan::membership::u64_advert(heads::forms_keep_both));
 }
 
 void Node::open() {
@@ -1653,6 +1655,15 @@ void Node::publish_status() {
       head("accepted_head_persistence_writes", u64(replica.accepted_head_persistence_writes));
       head("accepted_head_persistence_bytes", u64(replica.accepted_head_persistence_bytes));
       head("accepted_head_persistence_failures", u64(replica.accepted_head_persistence_failures));
+      head("unknown_form_refused", u64(replica.unknown_form_refused));
+      if (exchange->keeps_holders_table()) {
+        // Keep-both's sweep: the members holding it back, and for how long (design section 5).
+        const auto held = exchange->sweep_holding();
+        std::string by;
+        for (const auto& member : held.members) by += (by.empty() ? "" : ",") + dannan::identity::to_string(member);
+        head("sweep_held_by", by);
+        head("sweep_held_ms", u64(uint64_t(held.held_for.count())));
+      }
       const auto status = exchange->status();
       head("head_holders", u64(status.head_holders));
       head("head_holders_present", u64(status.head_present));

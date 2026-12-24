@@ -112,6 +112,10 @@ struct DAGDA_EXPORT MergeHeads {
   const TreeNodeStore& reader;   ///< The node store as it stands, on this node alone.
   TreeNodeStore& nodes;          ///< The node store that writes the merged tree, on this node alone.
   const TreePause& pause;        ///< Called between steps of a long walk; what it throws goes through.
+  /// The two heads show one dot issued twice, a snapshot reverted (Replica::forked): a clock's
+  /// coverage of a dot is no proof the other side saw that write. Told only to a merge that
+  /// reads it (Merge::reads_fork); false otherwise.
+  bool fork = false;
 };
 
 /// The owner's merge of two heads: an owner's type lives behind this, and Dagda knows only
@@ -161,6 +165,8 @@ class DAGDA_EXPORT Merge {
   virtual Result merge(const std::optional<State>& base, const MergeHeads& heads) const = 0;
   /// Whether merge() reads `base`; only then is the walk to the ancestor made. False here.
   virtual bool reads_base() const { return false; }
+  /// Whether merge() reads MergeHeads::fork; only then is the walk that tells it made. False here.
+  virtual bool reads_fork() const { return false; }
   /// Told once the merge is published here, holding the reconciliation's lock: what the owner
   /// says of it, such as its conflicts, in its own words. Does nothing here.
   virtual void published(const Result& result, const Record& commit) const {
@@ -188,6 +194,11 @@ struct DAGDA_EXPORT MutationContext {
   /// The node making the attempt. Not `dot.author`: a node's author id is never its node id
   /// (it is a fresh id per author chain), so an owner that records who wrote names this.
   NodeId node{};
+  /// What every holder of the space is known to have: the clock each holder's last reported
+  /// head covers, the least of them; null when that is not known (a holder unheard, or a head
+  /// it reported not held here). A keep-both register space sweeps a tombstone only once this
+  /// covers its dot, so nothing is swept during a split or while a member is away.
+  const HeadClock* covered = nullptr;
 };
 
 /// What a commit brings in, as the owner reads it from its own change (Macha's
@@ -447,6 +458,10 @@ struct DAGDA_EXPORT SpaceSpec {
   /// or an operator retires those gone for good (Nodes::retire()). Only a member's holding counts.
   /// A cluster of one member is its own majority; two members need both.
   bool majority = false;
+  /// A tombstone here is swept only once every holder of the space has its dot
+  /// (SpaceServices::held_by_all, MutationContext::covered): a keep-both register space with a
+  /// tombstone window sets it, so a put on a side that never saw a remove is not left alone.
+  bool sweep_after_holders = false;
 };
 
 /// A commit that stands on this node but did not reach the majority its space asks for
@@ -527,6 +542,10 @@ struct DAGDA_EXPORT SpaceServices {
   /// Why this node may not write the space now, as every replica that counts checks its
   /// writer before storing (H29). None: it may.
   std::function<std::optional<std::string>()> scope_refusal;
+  /// What every holder of the space is known to have (CaughtUpTracker::held_by_all), for a space
+  /// that sets SpaceSpec::sweep_after_holders; none when not known. None of this: this node is
+  /// the only holder.
+  std::function<std::optional<HeadClock>()> held_by_all;
   /// Offers `record`, accepted here, to the active peers until a majority of the cluster's agreed
   /// members, this node counted, hold it, and answers how many held it and how many members there
   /// are. None: this node alone, one of one.
