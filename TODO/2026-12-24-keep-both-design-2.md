@@ -123,6 +123,15 @@ against a put (a tombstone is a register) and a key one side no longer holds.
 - **Equal content** (value, refs, tombstone, expiry) is not a conflict: one register is
   kept, the greater. Two removes, or two sides writing the same bytes, show no sibling.
   Equal meaning with different bytes (a record that carries who and when) is a conflict.
+  **A known non-associativity (accepted by the coordinator, 2026-12-24).** With x at A
+  and y at B alike in content, and C having seen y and overwritten it with z: (A,B)
+  then C gives {z}, since the one kept of x and y may be y, which C's clock covers; A
+  then (B,C) gives {x, z}, since x was never seen by C. Nothing a writer had not seen
+  is lost in either: z's writer saw that content. The two results merged give {z} (the
+  first holds no register of x's dot and its clock covers it), so every node converges.
+  Keeping both of an equal pair stored and hiding one from reads would be strictly
+  associative, but a token would then no longer name what a host was shown. A named
+  case asserts both groupings and their merge.
 - **One dot with two contents** (a forked author chain) is two registers, two tokens.
 - **Host origins** in the clock (`clock[identity->origin]`, register_map.cpp:751-754)
   are kept out: coverage is asked only of commit dots.
