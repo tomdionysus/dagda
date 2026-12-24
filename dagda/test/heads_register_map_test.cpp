@@ -91,6 +91,8 @@ struct Bench {
   // What every holder is known to have (MutationContext::covered); none: not known, so no
   // keep-both tombstone is swept.
   std::optional<HeadClock> covered;
+  // The host's identity the next commits carry (Space::mutate's), as a host's retry does; none by default.
+  std::optional<ExternalIdentity> identity;
 
   explicit Bench(RegisterOptions options = {}, MemoryTreeNodeStore* shared = nullptr)
       : store(shared ? *shared : own_store), map(std::move(options), wall, time) {
@@ -118,7 +120,6 @@ struct Bench {
     const auto fields = through.codec()->head_fields(node.state);
     const auto mine = fields.clock.find(node.chain);
     const Dot dot{node.chain, mine == fields.clock.end() ? 1 : mine->second + 1};
-    const std::optional<ExternalIdentity> identity;
     const TreePause pause;
     const MutationContext context{node.record, node.state, fields, dot, identity, store, store, through.now(), pause, node.id, covered ? &*covered : nullptr};
     auto mutation = factory(node.state);
@@ -2220,6 +2221,51 @@ TEST(HeadsRegisterKeepBoth, OnlyASpaceThatKeepsBothAsksWhetherTheHeadsFork) {
   dannan::test::SteppedTime time;
   EXPECT_TRUE(RegisterMap({}, wall, time).merge()->reads_fork());
   EXPECT_FALSE(RegisterMap(later_write_wins(), wall, time).merge()->reads_fork());
+}
+
+// docs/guide/restore.md, the fork rule's limits 1 and 3: a host's retry of one write, taken by two
+// nodes while they are apart, raises the host's entry of both clocks, so the heads are told as a
+// fork. A node that keeps less history merges them as no fork; when its merge meets one that kept
+// both, the write is still held: each register bears its own node's dot, which the other side's
+// clock does not cover, so neither merge has a register to drop.
+TEST(HeadsRegisterKeepBoth, AHostRetryToldAsAForkKeepsItsWriteThroughANonForkMerge) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  bench.identity = ExternalIdentity{author(9), 1};
+  (void)bench.commit(a, {RegisterOp::put("k", text("the write"))});
+  (void)bench.commit(b, {RegisterOp::put("k", text("the write"))});
+  bench.identity.reset();
+  for (const auto* node : {&a, &b}) {
+    const auto clock = bench.map.codec()->head_fields(node->state).clock;
+    const auto host = clock.find(author(9));
+    ASSERT_TRUE(host != clock.end() && host->second == 1U) << "the retry did not raise the host's entry; the case proves nothing";
+  }
+  const auto from_a = bench.get_register(a, "k");
+  const auto from_b = bench.get_register(b, "k");
+  ASSERT_TRUE(from_a && from_b);
+  ASSERT_FALSE(from_a->dot == from_b->dot) << "each node writes under its own dot";
+
+  const auto merged = [&](const BenchNode& left, const BenchNode& right, bool fork) {
+    Record record;
+    const auto result = bench.fold_on(left, right, bench.store, record, fork);
+    EXPECT_TRUE(result.state) << result.why;
+    BenchNode out = left;
+    out.record = record;
+    out.state = result.state;
+    return out;
+  };
+  const auto expect_the_write = [&](const BenchNode& node, const std::string& where) {
+    const auto read = bench.get(node, "k");
+    ASSERT_TRUE(read) << where << ": the write is lost";
+    for (const auto& value : values_of(read)) EXPECT_EQ(value, text("the write")) << where;
+  };
+  const auto kept = merged(a, b, true);
+  expect_the_write(kept, "the merge told the fork");
+  const auto lesser = merged(a, b, false);
+  expect_the_write(lesser, "the merge of the node with less history");
+  expect_the_write(merged(kept, lesser, false), "the two merges folded as no fork");
+  expect_the_write(merged(kept, lesser, true), "the two merges folded as a fork");
 }
 // 2. A three-way split with a partial heal first: three registers, one value on every node.
 TEST(HeadsRegisterKeepBoth, AThreeWaySplitWithAPartialHealHoldsThreeRegisters) {
