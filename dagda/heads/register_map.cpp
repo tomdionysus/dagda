@@ -680,7 +680,8 @@ class RegisterCodec final : public Codec {
 // Tombstones are kept whatever their age: only a mutation drops one.
 class RegisterMerge final : public Merge {
  public:
-  explicit RegisterMerge(std::shared_ptr<const RegisterTree> tree) : _tree(std::move(tree)) {}
+  RegisterMerge(std::shared_ptr<const RegisterTree> tree, std::function<size_t()> members, std::optional<dannan::status::ScopedLogger> logger)
+      : _tree(std::move(tree)), _members(std::move(members)), _logger(std::move(logger)) {}
 
   Result merge(const std::optional<State>& base, const MergeHeads& heads) const override {
     (void)base;
@@ -733,6 +734,7 @@ class RegisterMerge final : public Merge {
       merged->root = primary.root ? primary.root : secondary.root;
     }
     if (merged->unsettled == 0) merged->widest = 0;
+    if (keep) warn_if_wide(merged->widest);
 
     // Every register of a changed entry keeps its objects, the siblings' too.
     for (const auto& [key, value] : changes)
@@ -805,7 +807,28 @@ class RegisterMerge final : public Merge {
     return kept;
   }
 
+  // Design section 7: an entry wider than the members means disk losses while it stayed
+  // unsettled. Once per new width past the count; a width at or under it rearms.
+  void warn_if_wide(uint32_t widest) const {
+    if (!_members || !_logger) return;
+    const auto members = _members();
+    if (widest <= members) {
+      _warned.store(0, std::memory_order_relaxed);
+      return;
+    }
+    auto last = _warned.load(std::memory_order_relaxed);
+    while (widest > last)
+      if (_warned.compare_exchange_weak(last, widest, std::memory_order_relaxed)) {
+        _logger->warn("a keep-both entry holds " + std::to_string(widest) + " registers, more registers than the cluster has members (" +
+                      std::to_string(members) + "): disks were lost or restored while it stayed unsettled; settle it");
+        return;
+      }
+  }
+
   const std::shared_ptr<const RegisterTree> _tree;
+  const std::function<size_t()> _members;
+  const std::optional<dannan::status::ScopedLogger> _logger;
+  mutable std::atomic<uint32_t> _warned{0};
 };
 
 }  // namespace
@@ -1245,7 +1268,7 @@ RegisterMap::RegisterMap(RegisterOptions options, const dannan::contract::WallCl
   for (const auto& [key, value] : _options.founding) (void)RegisterOp::put(key, value);
   _tree = std::make_shared<const RegisterTree>();
   _codec = std::make_shared<const RegisterCodec>(_tree);
-  _merge = std::make_shared<const RegisterMerge>(_tree);
+  _merge = std::make_shared<const RegisterMerge>(_tree, _options.members, _options.logger);
   if (_options.form.stamp == StampKind::hlc) _watch = std::make_shared<StampWatch>(_wall, *_options.hlc, _options.logger);
 }
 
