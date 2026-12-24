@@ -168,6 +168,22 @@ bool catches_up(ClusterNode& node, ClusterNode& peer) {
       20s);
 }
 
+// A tracker of its own over `node`'s space, as the exchange builds one; this node alone asks no peer.
+heads::CaughtUpTracker::Services services_of(ClusterNode& node, std::function<void()> noticed = {}) {
+  return heads::CaughtUpTracker::Services{.context = node.context(),
+                                          .space = space_on(node),
+                                          .time = node.context().time().source(),
+                                          .ask = [](const dannan::membership::NodeRecord&, std::chrono::milliseconds, boost::asio::any_io_executor,
+                                                    std::function<void(dannan::net::CallOutcome)>) -> std::shared_ptr<dannan::net::CallHandle> {
+                                            throw std::runtime_error("this case has no peer to ask");
+                                          },
+                                          .heads_of = [](const dannan::net::Message&) { return std::vector<heads::Acceptance>{}; },
+                                          .not_open = [](const dannan::net::Message&) { return false; },
+                                          .generation_advert = "test/caught-up/generation",
+                                          .behind = [](const heads::Acceptance&) {},
+                                          .noticed = std::move(noticed)};
+}
+
 // ---- Alone ------------------------------------------------------------------
 
 TEST(HeadsCaughtUp, ANodeWithNoPeerHoldingTheSpaceIsCaughtUpHavingComparedNone) {
@@ -555,7 +571,8 @@ TEST(HeadsCaughtUp, TheHoldersClockIsNotKnownWhileAMemberIsAwayAndRetiringItRele
 
   b.stop();
   ASSERT_TRUE(cluster.dead_to(c, b.id()));
-  EXPECT_FALSE(exchange.held_by_all()) << "known while a member is away";
+  // The roster read drops a silent member on time alone; the exchange is told on the node's next health pass.
+  ASSERT_TRUE(wait_until([&] { return !exchange.held_by_all(); }, 20s)) << "known while a member is away";
   write_key(a, "second");
   ASSERT_TRUE(catches_up(c, a));
   EXPECT_FALSE(exchange.held_by_all()) << "known while a member is away";
@@ -595,6 +612,8 @@ TEST(HeadsCaughtUp, TheMembersHoldingTheSweepAreNamedWithHowLongAndInStatus) {
 
   b.stop();
   ASSERT_TRUE(cluster.dead_to(c, b.id()));
+  // Told on the node's next health pass, not as the roster read drops the member.
+  ASSERT_TRUE(wait_until([&] { return !exchange.sweep_holding().members.empty(); }, 20s)) << "the member away is not named";
   const auto held = exchange.sweep_holding();
   ASSERT_EQ(held.members, std::vector<heads::NodeId>{b.id()}) << "the member away is not named";
   EXPECT_TRUE(held.since) << "no time the sweep has been held since";
@@ -604,6 +623,48 @@ TEST(HeadsCaughtUp, TheMembersHoldingTheSweepAreNamedWithHowLongAndInStatus) {
   ASSERT_TRUE(wait_until([&] { return exchange.sweep_holding().members.empty(); }, 20s)) << "a retired member still named";
   EXPECT_FALSE(exchange.sweep_holding().since);
   EXPECT_EQ(std::get<std::string>(figure("sweep_held_by")), "");
+}
+
+// The time between a member's falling silent and this node's being told, held open: the tracker has
+// no roster but what the case hands it. The clock known then is what that member itself answered, so
+// a sweep under it drops nothing the member had not already covered; told, it is not known.
+TEST(HeadsCaughtUp, AMemberGoneSilentCountsAsItLastAnsweredUntilItsLeavingIsTold) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+
+  std::optional<dannan::membership::NodeRecord> member;
+  for (const auto& record : a.context().nodes().active())
+    if (record.id == b.id()) member = record;
+  ASSERT_TRUE(member);
+  auto services = services_of(a);
+  services.ask = [](const dannan::membership::NodeRecord&, std::chrono::milliseconds, boost::asio::any_io_executor executor,
+                    std::function<void(dannan::net::CallOutcome)> done) -> std::shared_ptr<dannan::net::CallHandle> {
+    boost::asio::post(executor, [done = std::move(done)] {
+      dannan::net::CallOutcome outcome;
+      outcome.reply = dannan::net::Message{};
+      done(std::move(outcome));
+    });
+    return nullptr;
+  };
+  services.heads_of = [answered = exchange_on(b).certificates()](const dannan::net::Message&) { return answered; };
+  heads::CaughtUpTracker tracker(std::move(services));
+  (void)tracker.watch(a.context().time().executor(), [](heads::CaughtUpReport) {});
+  ASSERT_TRUE(wait_until([&] { return tracker.held_by_all().has_value(); }, 20s));
+  const auto answered = tracker.held_by_all();
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  write_key(a, "second");
+  EXPECT_EQ(tracker.held_by_all(), answered) << "a member not heard since counts past what it answered";
+
+  tracker.roster({dannan::RosterChange::Kind::left, *member});
+  EXPECT_FALSE(tracker.held_by_all()) << "known once told that a member is away";
 }
 
 // ---- Cost -----------------------------------------------------------------------
@@ -774,22 +835,6 @@ CaughtUp caught_up_of(const heads::CaughtUpReport& report) {
   CaughtUp out;
   out.caught_up = report.caught_up;
   return out;
-}
-
-// A tracker of its own over `node`'s space, as the exchange builds one; this node alone asks no peer.
-heads::CaughtUpTracker::Services services_of(ClusterNode& node, std::function<void()> noticed = {}) {
-  return heads::CaughtUpTracker::Services{.context = node.context(),
-                                          .space = space_on(node),
-                                          .time = node.context().time().source(),
-                                          .ask = [](const dannan::membership::NodeRecord&, std::chrono::milliseconds, boost::asio::any_io_executor,
-                                                    std::function<void(dannan::net::CallOutcome)>) -> std::shared_ptr<dannan::net::CallHandle> {
-                                            throw std::runtime_error("this case has no peer to ask");
-                                          },
-                                          .heads_of = [](const dannan::net::Message&) { return std::vector<heads::Acceptance>{}; },
-                                          .not_open = [](const dannan::net::Message&) { return false; },
-                                          .generation_advert = "test/caught-up/generation",
-                                          .behind = [](const heads::Acceptance&) {},
-                                          .noticed = std::move(noticed)};
 }
 
 TEST(HeadsCaughtUp, ANoticeHeldWhenTheWatchIsWithdrawnIsNotDelivered) {

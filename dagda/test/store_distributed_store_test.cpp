@@ -927,6 +927,8 @@ TEST(DistributedStore, APutToASilentReplicaReturnsOnTheLocalCopy) {
   EXPECT_GE(evidence.holders(), 1u);
   EXPECT_EQ(evidence.on(peer.id())->state, ReplicaState::pending);
 
+  // The put returned on its stall, which runs from the send: the call may not have reached the peer yet.
+  ASSERT_TRUE(held.wait_for_entries(1));
   held.open();
   const auto before = peer.calls_of(message::put_object_deferred);
   const auto more = pattern(64 * 1024, 4);
