@@ -90,6 +90,16 @@ is the dot on the register.
   object the record names, bounded by a count and past it a child sequence. The worst
   leaf then grows by about 135 KiB. The threshold is a constant of the keep-both form.
   A test writes the worst leaf.
+- **Measured (test 24, `TheWorstLeafConflictedOnEveryKeyStaysWithinTheNodeBound`,
+  jupiter, 2026-12-24).** Without the spill, two registers on every key of the worst
+  leaf made one node of 17,909,256 bytes against the bound of 16,777,216 (red at
+  8505f828d). With it (e57fd7317): one register a key, the largest node 9,478,920 bytes
+  and the tree the same; two, the largest node 9,484,168 bytes (5,248 more, the leaf's
+  spill references) and the tree 17,914,888 bytes over 128 spill nodes, each within
+  `TreeLimits::spill_max_bytes` (1 MiB). The other conditions held: a later-write-wins
+  leaf of the largest register is today's bytes (a); a spilled sibling is counted,
+  collected and claimed (b, c); siblings past one spill node's bound go to a second (d).
+  Case 24's green: `HeadsRegister*:HeadsTree*:HeadsReplica.*:HeadsReconcile.*`, 210 of 210.
 - A build that does not know `DGRGHED2` cannot decode it and does not misread it
   (section 10).
 
