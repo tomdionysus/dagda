@@ -27,11 +27,21 @@ namespace {
 
 constexpr Magic head_magic{'D', 'G', 'R', 'G', 'H', 'E', 'D', '1'};
 constexpr Magic delta_magic{'D', 'G', 'R', 'G', 'D', 'L', 'T', '1'};
+constexpr Magic head_magic_keep{'D', 'G', 'R', 'G', 'H', 'E', 'D', '2'};
+constexpr Magic delta_magic_keep{'D', 'G', 'R', 'G', 'D', 'L', 'T', '2'};
 constexpr Magic genesis_payload{'D', 'G', 'R', 'G', 'G', 'E', 'N', '1'};
 constexpr Magic register_seed_magic{'D', 'G', 'R', 'G', 'S', 'E', 'E', 'D'};
 
 constexpr uint8_t flag_tombstone = 1;
 constexpr uint8_t flag_expiry = 2;
+// Keep-both only: a later-write-wins register sets none of these, so its bytes are those of before.
+constexpr uint8_t flag_dot = 4;
+constexpr uint8_t flag_adopted = 8;
+constexpr uint8_t flag_siblings = 16;
+constexpr uint8_t flags_known = 31;
+constexpr uint8_t siblings_inline = 1;
+constexpr uint32_t siblings_max = 4096;
+constexpr size_t dot_bytes = 40;
 constexpr uint8_t refs_none = 0;
 constexpr uint8_t refs_inline = 1;
 constexpr uint8_t refs_child = 2;
@@ -59,27 +69,42 @@ TreeForm register_form() {
 }
 
 // The fields every form of a register shares, before its refs.
-void write_fields(Writer& out, const Register& value) {
+void write_fields(Writer& out, const Register& value, bool with_siblings = false) {
   uint8_t flags = 0;
   if (value.tombstone) flags = flag_tombstone;
   if (value.expires_ns) flags = static_cast<uint8_t>(flags | flag_expiry);
+  if (value.dot) flags = static_cast<uint8_t>(flags | flag_dot);
+  if (value.adopted) flags = static_cast<uint8_t>(flags | flag_adopted);
+  if (with_siblings) flags = static_cast<uint8_t>(flags | flag_siblings);
   out.u8(flags);
   out.u64(value.stamp);
   out.fixed(value.node.bytes);
   out.i64(value.written_ns);
   if (value.expires_ns) out.i64(*value.expires_ns);
+  if (value.dot) {
+    out.fixed(value.dot.author.bytes);
+    out.u64(value.dot.sequence);
+  }
   out.bytes(value.value);
 }
 
-void read_fields(Reader& in, Register& value) {
+// Answers the flags, for what follows the refs.
+uint8_t read_fields(Reader& in, Register& value) {
   const auto flags = in.u8();
-  if (flags & ~(flag_tombstone | flag_expiry)) throw DecodeError("bad register flags");
+  if (flags & ~flags_known) throw DecodeError("bad register flags");
   value.tombstone = (flags & flag_tombstone) != 0;
+  value.adopted = (flags & flag_adopted) != 0;
   value.stamp = in.u64();
   value.node.bytes = in.fixed<node_bytes>();
   value.written_ns = in.i64();
   if (flags & flag_expiry) value.expires_ns = in.i64();
+  if (flags & flag_dot) {
+    value.dot.author.bytes = in.fixed<node_bytes>();
+    value.dot.sequence = in.u64();
+    if (value.dot.sequence == 0) throw DecodeError("bad register dot");
+  }
   value.value = in.bytes(RegisterMap::value_max_bytes);
+  return flags;
 }
 
 Bytes flat_refs(const std::vector<ObjectId>& refs) {
@@ -88,20 +113,44 @@ Bytes flat_refs(const std::vector<ObjectId>& refs) {
   return out.take();
 }
 
-// A register whole, refs inline: what a delta carries and what an equal order is settled by.
-void write_flat(Writer& out, const Register& value) {
-  write_fields(out, value);
+// One register, refs inline, nothing of its siblings.
+void write_one(Writer& out, const Register& value, bool with_siblings) {
+  write_fields(out, value, with_siblings);
   out.u32(static_cast<uint32_t>(value.refs.size()));
   out.raw(flat_refs(value.refs));
 }
 
-Register read_flat(Reader& in) {
-  Register value;
-  read_fields(in, value);
+uint8_t read_one(Reader& in, Register& value) {
+  const auto flags = read_fields(in, value);
   const auto count = in.u32();
   if (count > RegisterMap::refs_max) throw DecodeError("register names too many objects");
   value.refs.reserve(count);
   for (uint32_t i = 0; i < count; ++i) value.refs.push_back(ObjectId{in.fixed<32>()});
+  return flags;
+}
+
+void write_siblings(Writer& out, const std::vector<Register>& siblings) {
+  out.u32(static_cast<uint32_t>(siblings.size()));
+  for (const auto& sibling : siblings) write_one(out, sibling, false);
+}
+
+void read_siblings(Reader& in, Register& value) {
+  const auto count = in.u32();
+  if (count == 0 || count > siblings_max) throw DecodeError("bad register sibling count");
+  value.siblings.resize(count);
+  for (auto& sibling : value.siblings)
+    if (read_one(in, sibling) & flag_siblings) throw DecodeError("a register's sibling holds siblings");
+}
+
+// A key's entry whole, refs inline: what a delta carries and what an equal order is settled by.
+void write_flat(Writer& out, const Register& value) {
+  write_one(out, value, !value.siblings.empty());
+  if (!value.siblings.empty()) write_siblings(out, value.siblings);
+}
+
+Register read_flat(Reader& in) {
+  Register value;
+  if (read_one(in, value) & flag_siblings) read_siblings(in, value);
   return value;
 }
 
@@ -111,14 +160,49 @@ Bytes flat_bytes(const Register& value) {
   return out.take();
 }
 
+bool keeps_both(const RegisterForm& form) { return form.concurrent == ConcurrentRule::keep_both; }
+
+// A stored entry as its registers, the value first, none carrying siblings.
+std::vector<Register> entry_registers(const Register& stored) {
+  std::vector<Register> out;
+  out.reserve(1 + stored.siblings.size());
+  out.push_back(stored);
+  out.front().siblings.clear();
+  out.insert(out.end(), stored.siblings.begin(), stored.siblings.end());
+  return out;
+}
+
+std::vector<Register> entry_registers(const std::optional<Register>& stored) { return stored ? entry_registers(*stored) : std::vector<Register>{}; }
+
+// Registers in their order as one stored entry: the first with the rest beside it.
+std::optional<Register> entry_record(std::vector<Register> registers) {
+  if (registers.empty()) return std::nullopt;
+  Register out = std::move(registers.front());
+  out.siblings.assign(std::make_move_iterator(registers.begin() + 1), std::make_move_iterator(registers.end()));
+  return out;
+}
+
+// What a read shows of a stored entry: its registers that have not expired, the greatest of
+// them as the value.
+std::optional<Register> live_view(const Register& stored, int64_t now_ns) {
+  if (stored.siblings.empty()) return RegisterMap::expired_at(stored, now_ns) ? std::nullopt : std::optional<Register>(stored);
+  std::vector<Register> live;
+  for (auto& value : entry_registers(stored))
+    if (!RegisterMap::expired_at(value, now_ns)) live.push_back(std::move(value));
+  return entry_record(std::move(live));
+}
+
+// The twelfth byte, the rule, is written only for keep-both: a later-write-wins form is the
+// eleven bytes of before.
 void write_form(Writer& out, const RegisterForm& form) {
   out.u8(static_cast<uint8_t>(form.stamp));
   out.u8(static_cast<uint8_t>(form.tombstones.kind));
   out.u64(static_cast<uint64_t>(form.tombstones.window.count()));
   out.u8(form.tombstone_wins ? 1 : 0);
+  if (keeps_both(form)) out.u8(static_cast<uint8_t>(ConcurrentRule::keep_both));
 }
 
-RegisterForm read_form(Reader& in) {
+RegisterForm read_form(Reader& in, bool keep) {
   RegisterForm form;
   const auto stamp = in.u8();
   if (stamp != static_cast<uint8_t>(StampKind::lamport) && stamp != static_cast<uint8_t>(StampKind::hlc)) throw DecodeError("bad register stamp kind");
@@ -131,6 +215,11 @@ RegisterForm read_form(Reader& in) {
   const auto wins = in.u8();
   if (wins > 1) throw DecodeError("bad register tombstone rule");
   form.tombstone_wins = wins != 0;
+  form.concurrent = ConcurrentRule::later_write_wins;
+  if (keep) {
+    if (in.u8() != static_cast<uint8_t>(ConcurrentRule::keep_both)) throw DecodeError("bad register concurrent rule");
+    form.concurrent = ConcurrentRule::keep_both;
+  }
   return form;
 }
 
@@ -139,6 +228,7 @@ std::string form_text(const RegisterForm& form) {
   out += form.tombstones.kind == TombstonePolicy::Kind::never ? " tombstones=never"
                                                               : " tombstones=window:" + std::to_string(form.tombstones.window.count()) + "ms";
   out += form.tombstone_wins ? " tombstone_wins=true" : " tombstone_wins=false";
+  out += keeps_both(form) ? " concurrent=keep_both" : " concurrent=later_write_wins";
   return out;
 }
 
@@ -146,12 +236,20 @@ std::string form_refusal(const RegisterForm& recorded, const RegisterForm& opene
   return "register map head records " + form_text(recorded) + " and this node opened it with " + form_text(opened);
 }
 
+// What a node that opened with `opened` serves a head recording `recorded` by: a
+// later-write-wins space keeps its rule until its owner reforms it, whatever the default.
+RegisterForm served_form(const RegisterForm& recorded, RegisterForm opened) {
+  if (!keeps_both(recorded)) opened.concurrent = ConcurrentRule::later_write_wins;
+  return opened;
+}
+
 const RegisterHead& head_cast(const State& state) { return *std::static_pointer_cast<const RegisterHead>(state); }
 
 Bytes encode_head(const RegisterHead& head) {
   if (head.floor == 0) return Bytes(genesis_payload.begin(), genesis_payload.end());
   Writer out;
-  out.raw(head_magic);
+  const bool keep = keeps_both(head.form);
+  out.raw(keep ? head_magic_keep : head_magic);
   out.u32(head.floor);
   encode_clock(out, head.clock);
   encode_merge_parents(out, head.merge_parents);
@@ -159,6 +257,12 @@ Bytes encode_head(const RegisterHead& head) {
   if (head.root) out.fixed(head.root->bytes);
   write_form(out, head.form);
   out.u64(head.lamport);
+  if (keep) {
+    out.fixed(head.reform.author.bytes);
+    out.u64(head.reform.sequence);
+    out.u64(head.unsettled);
+    out.u32(head.widest);
+  }
   // A trailing record, written only when present, so every other head is unchanged.
   if (head.restamp) {
     out.fixed(head.restamp->rewrote.bytes);
@@ -175,14 +279,21 @@ RegisterHead decode_head(std::span<const uint8_t> payload) {
   }
   Reader in(payload);
   const auto magic = in.view(head_magic.size());
-  if (!std::equal(magic.begin(), magic.end(), head_magic.begin())) throw DecodeError("bad register map head");
+  const bool keep = std::equal(magic.begin(), magic.end(), head_magic_keep.begin());
+  if (!keep && !std::equal(magic.begin(), magic.end(), head_magic.begin())) throw DecodeError("bad register map head");
   head.floor = in.u32();
   if (head.floor == 0) throw DecodeError("bad register map floor");
   head.clock = decode_clock(in);
   head.merge_parents = decode_merge_parents(in);
   if (in.u8() != 0) head.root = ObjectId{in.fixed<32>()};
-  head.form = read_form(in);
+  head.form = read_form(in, keep);
   head.lamport = in.u64();
+  if (keep) {
+    head.reform.author.bytes = in.fixed<node_bytes>();
+    head.reform.sequence = in.u64();
+    head.unsettled = in.u64();
+    head.widest = in.u32();
+  }
   if (in.remaining() > 0) {
     RegisterRestamp restamp;
     restamp.rewrote.bytes = in.fixed<32>();
@@ -199,17 +310,25 @@ struct RegisterDelta {
   HeadClock clock;
   std::optional<std::vector<Hash256>> merge_parents;
   uint64_t lamport = 0;
+  // A keep-both head's: written DGRGDLT2, with the head's two counts as they come to be.
+  bool keep = false;
+  uint64_t unsettled = 0;
+  uint32_t widest = 0;
   std::map<std::string, Register> upsert;
   std::vector<std::string> erase;
 };
 
 Bytes encode_delta_bytes(const RegisterDelta& delta) {
   Writer out;
-  out.raw(delta_magic);
+  out.raw(delta.keep ? delta_magic_keep : delta_magic);
   encode_clock(out, delta.clock);
   out.u8(delta.merge_parents ? 1 : 0);
   if (delta.merge_parents) encode_merge_parents(out, *delta.merge_parents);
   out.u64(delta.lamport);
+  if (delta.keep) {
+    out.u64(delta.unsettled);
+    out.u32(delta.widest);
+  }
   out.u32(static_cast<uint32_t>(delta.upsert.size()));
   for (const auto& [key, value] : delta.upsert) {
     out.string(key);
@@ -223,14 +342,21 @@ Bytes encode_delta_bytes(const RegisterDelta& delta) {
 RegisterDelta decode_delta_bytes(std::span<const uint8_t> bytes, size_t key_max) {
   Reader in(bytes);
   const auto magic = in.view(delta_magic.size());
-  if (!std::equal(magic.begin(), magic.end(), delta_magic.begin())) throw DecodeError("bad register map delta");
   RegisterDelta delta;
+  delta.keep = std::equal(magic.begin(), magic.end(), delta_magic_keep.begin());
+  if (!delta.keep && !std::equal(magic.begin(), magic.end(), delta_magic.begin())) throw DecodeError("bad register map delta");
   delta.clock = decode_clock(in);
   if (in.u8() != 0) delta.merge_parents = decode_merge_parents(in);
   delta.lamport = in.u64();
+  if (delta.keep) {
+    delta.unsettled = in.u64();
+    delta.widest = in.u32();
+  }
   for (uint32_t i = 0, n = in.u32(); i < n; ++i) {
     auto key = in.string(key_max);
-    delta.upsert[std::move(key)] = read_flat(in);
+    auto value = read_flat(in);
+    if (!delta.keep && (value.dot || value.adopted || !value.siblings.empty())) throw DecodeError("a later-write-wins delta carries a keep-both register");
+    delta.upsert[std::move(key)] = std::move(value);
   }
   for (uint32_t i = 0, n = in.u32(); i < n; ++i) delta.erase.push_back(in.string(key_max));
   in.finish();
@@ -238,10 +364,13 @@ RegisterDelta decode_delta_bytes(std::span<const uint8_t> bytes, size_t key_max)
 }
 
 // The delta from `before` to `after`, the tree aside; nothing if a clock goes back or a
-// floor, a form or the restamp record changes.
+// floor, a form, the reform or the restamp record changes.
 std::optional<RegisterDelta> head_delta(const RegisterHead& before, const RegisterHead& after) {
-  if (before.floor != after.floor || !(before.form == after.form) || before.restamp != after.restamp) return std::nullopt;
+  if (before.floor != after.floor || !(before.form == after.form) || before.restamp != after.restamp || !(before.reform == after.reform)) return std::nullopt;
   RegisterDelta delta;
+  delta.keep = keeps_both(after.form);
+  delta.unsettled = after.unsettled;
+  delta.widest = after.widest;
   for (const auto& [author, sequence] : before.clock) {
     const auto found = after.clock.find(author);
     if (found == after.clock.end() || found->second < sequence) return std::nullopt;
@@ -283,25 +412,26 @@ void check_bounds(const RegisterOp& op) {
 class RegisterValues final : public TreeValues<Register> {
  public:
   void encode(Writer& out, const Register& value, TreeChildWriter& children) const override {
-    write_fields(out, value);
+    write_fields(out, value, !value.siblings.empty());
     if (value.refs.empty()) {
       out.u8(refs_none);
-      return;
-    }
-    if (value.refs.size() <= children.inline_max()) {
+    } else if (value.refs.size() <= children.inline_max()) {
       out.u8(refs_inline);
       out.u32(static_cast<uint32_t>(value.refs.size()));
       out.raw(flat_refs(value.refs));
-      return;
+    } else {
+      out.u8(refs_child);
+      out.u64(value.refs.size());
+      out.fixed(children.build(flat_refs(value.refs)).bytes);
     }
-    out.u8(refs_child);
-    out.u64(value.refs.size());
-    out.fixed(children.build(flat_refs(value.refs)).bytes);
+    if (value.siblings.empty()) return;
+    out.u8(siblings_inline);
+    write_siblings(out, value.siblings);
   }
 
   Register decode(Reader& in, const TreeChildReader& children, bool with_children) const override {
     Register value;
-    read_fields(in, value);
+    const auto flags = read_fields(in, value);
     switch (in.u8()) {
       case refs_none:
         break;
@@ -329,14 +459,23 @@ class RegisterValues final : public TreeValues<Register> {
       default:
         throw DecodeError("bad register refs form");
     }
+    if (flags & flag_siblings) {
+      if (in.u8() != siblings_inline) throw DecodeError("bad register siblings form");
+      read_siblings(in, value);
+    }
     return value;
   }
 
+  // Every register of the entry keeps its objects named, the siblings' too.
   TreeReferences references(const Register& value, TreeChildWriter& children) const override {
     TreeReferences out;
     out.items = value.refs.size();
     out.data = value.refs;
     if (value.refs.size() > children.inline_max()) (void)children.build(flat_refs(value.refs));
+    for (const auto& sibling : value.siblings) {
+      out.items += sibling.refs.size();
+      out.data.insert(out.data.end(), sibling.refs.begin(), sibling.refs.end());
+    }
     return out;
   }
 
@@ -344,10 +483,7 @@ class RegisterValues final : public TreeValues<Register> {
 
   TreeRecordShape shape(Reader& in) const override {
     TreeRecordShape out;
-    const auto flags = in.u8();
-    if (flags & ~(flag_tombstone | flag_expiry)) throw DecodeError("bad register flags");
-    (void)in.view(8 + node_bytes + 8 + ((flags & flag_expiry) ? 8 : 0));
-    (void)in.view_bytes(RegisterMap::value_max_bytes);
+    const auto flags = skip_fields(in);
     switch (in.u8()) {
       case refs_none:
         break;
@@ -364,6 +500,18 @@ class RegisterValues final : public TreeValues<Register> {
       default:
         throw DecodeError("bad register refs form");
     }
+    if (flags & flag_siblings) {
+      if (in.u8() != siblings_inline) throw DecodeError("bad register siblings form");
+      const auto count = in.u32();
+      if (count == 0 || count > siblings_max) throw DecodeError("bad register sibling count");
+      for (uint32_t sibling = 0; sibling < count; ++sibling) {
+        if (skip_fields(in) & flag_siblings) throw DecodeError("a register's sibling holds siblings");
+        const auto refs = in.u32();
+        if (refs > RegisterMap::refs_max) throw DecodeError("register names too many objects");
+        out.items += refs;
+        for (uint32_t i = 0; i < refs; ++i) out.data.push_back(ObjectId{in.fixed<32>()});
+      }
+    }
     return out;
   }
 
@@ -372,6 +520,16 @@ class RegisterValues final : public TreeValues<Register> {
   std::optional<ObjectId> child_data(std::span<const uint8_t> record) const override {
     Reader reader(record);
     return ObjectId{reader.fixed<32>()};
+  }
+
+ private:
+  // Past a register's fields without holding them; answers its flags.
+  static uint8_t skip_fields(Reader& in) {
+    const auto flags = in.u8();
+    if (flags & ~flags_known) throw DecodeError("bad register flags");
+    (void)in.view(8 + node_bytes + 8 + ((flags & flag_expiry) ? 8 : 0) + ((flags & flag_dot) ? dot_bytes : 0));
+    (void)in.view_bytes(RegisterMap::value_max_bytes);
+    return flags;
   }
 };
 
@@ -452,6 +610,11 @@ class RegisterCodec final : public Codec {
     for (const auto& [author, sequence] : delta.clock) next->clock[author] = sequence;
     if (delta.merge_parents) next->merge_parents = *delta.merge_parents;
     next->lamport = delta.lamport;
+    if (next->floor != 0 && delta.keep != keeps_both(next->form)) throw DecodeError("a register map delta of another rule than its head");
+    if (delta.keep) {
+      next->unsettled = delta.unsettled;
+      next->widest = delta.widest;
+    }
     if (!delta.upsert.empty() || !delta.erase.empty()) {
       if (!next->root) throw DecodeError("a register map delta names keys of a head with no tree");
       if (tree == nullptr) throw DecodeError("a register map delta needs a node store");
@@ -464,7 +627,7 @@ class RegisterCodec final : public Codec {
   }
 
   Bytes encode_after_delta(std::span<const uint8_t> delta, const State& state) const override {
-    if (form_version(delta, "DGRGDLT") != 1) throw DecodeError("bad register map delta");
+    if (const auto version = form_version(delta, "DGRGDLT"); version != 1 && version != 2) throw DecodeError("bad register map delta");
     return encode_head(head_cast(state));
   }
 
