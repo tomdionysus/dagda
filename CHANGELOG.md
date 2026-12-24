@@ -60,6 +60,13 @@ Changed:
 
 Added:
 
+- **`Context::Registers::reform()`**, which makes a space founded as `later_write_wins` keep both, by name: one commit
+  that rewrites the head and no register. A write on the old form across it is kept at the heal as an `adopted`
+  sibling. Every Dagda node advertises that it reads the keep-both form (`heads::forms_advert`, "dagda/forms"); founding
+  a keep-both space and the reform wait until every roster member has said so, and while one has not, the open's
+  answer (`SpaceOpened::form_not_read`) and the commit's (`RegisterEvidence::form_not_read`, from
+  `heads::FormNotRead`) name the members and nothing is written. A member running no Dagda does not block
+  (docs/guide/registers.md).
 - **`MutationEvidence::settled`**, how a commit settled in one value: `finished`, `short_of_majority`,
   `refused` (nothing was written), `stopped` or `may_land` (the default: the deadline passed, or it failed after
   this node took it). Set by `Registers::commit`, `Heads::mutate` and `Heads::mutate_delta`; the flags agree with
