@@ -126,7 +126,9 @@ two that has lost one can never take that lease again. Retire only a node that w
 merely cut off gives both sides a majority again. Join new nodes to a whole cluster, not to one side of a split, for
 the same reason. Standing a member down (`Nodes::stand_down()`) does not take it out of this count.
 
-Only leases count this way. A space opened with `RegisterOptions::majority` still counts the active nodes.
+Every majority counts this way. A space opened with `RegisterOptions::majority` counts the agreed members too (0.9.0):
+a commit there that half or more of the members cannot take stands on its node, short of its majority
+([Registers](registers.md), "A commit that outlives its node").
 
 `rank` orders several candidate takers: a node the owner ranks `r` waits `r` times the rank step
 (`LeaseOptions::rank_step`, 30 s by default) from when it first found the lease free, so the

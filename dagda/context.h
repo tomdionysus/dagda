@@ -191,7 +191,9 @@ enum class MutationSettled : uint8_t {
 /// heads::RegisterOptions::majority), a commit fewer nodes took by then is unfinished with
 /// `short_of_majority`, and `outcome` is the commit that stands on this node: it is owed to the
 /// peers and may reach them all the same, but may not yet outlive this node. The next commit
-/// here that a majority holds confirms it too.
+/// here that a majority holds confirms it too. The majority is of the cluster's agreed members,
+/// those away included. `held`, `needed` and `members` count the nodes for every commit, finished
+/// or short, so no answer claims more nodes than hold it.
 struct DAGDA_EXPORT MutationEvidence {
   MutationSettled settled = MutationSettled::may_land;  ///< How it settled; agrees with the flags below.
   bool finished = false;                                ///< The mutation ran to its end before the deadline.
@@ -199,9 +201,11 @@ struct DAGDA_EXPORT MutationEvidence {
   std::optional<heads::CommitOutcome> outcome;          ///< What it did, when finished or short of its majority.
   std::string why;                                      ///< What refused it, or that the deadline passed.
   bool short_of_majority = false;                       ///< It stands on this node, and no majority was seen to hold it.
-  size_t held = 0;                                      ///< With `short_of_majority`, the nodes that held it, this one included.
-  size_t needed = 0;                                    ///< With `short_of_majority`, the nodes a majority needed.
-  size_t members = 0;                                   ///< The cluster's agreed members when it answered.
+  /// With an `outcome`: the nodes seen to hold the commit, this one included. It answers as soon as
+  /// `needed` hold it, so it is not a count of all that do; 1 where the space asks no majority.
+  size_t held = 0;
+  size_t needed = 0;   ///< With an `outcome`: the nodes that had to hold it, a majority of `members` where the space asks one, else 1.
+  size_t members = 0;  ///< With an `outcome`: the cluster's agreed members when it answered, those away included.
 };
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and

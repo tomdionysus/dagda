@@ -326,8 +326,8 @@ struct NodeNotCompared {
   std::string why;   ///< No answer, a refusal, a head that could not be had, or a member that is not active.
 };
 
-/// A view, and how many of the nodes a majority is of it was compared with: the active nodes, or the
-/// agreed members in a space with SpaceSpec::majority_of_members.
+/// A view, and how many of the nodes a majority is of it was compared with: the cluster's agreed
+/// members (Dannan's Nodes::members()), present or not.
 struct ComparedView {
   SpaceView view;       ///< The view.
   size_t compared = 1;  ///< The nodes whose every head the view holds, this one included.
@@ -364,6 +364,11 @@ struct DAGDA_EXPORT CommitOutcome {
   HistoryEntry::Body body = HistoryEntry::Body::full;  ///< Whether the frame carried the delta or the whole record.
   size_t attempts = 0;                                 ///< Attempts made, the last included.
   CommitClaims claims;                                 ///< What the commit claimed.
+  /// The nodes seen to hold the head, this one included. It answers as soon as `needed` hold it, so
+  /// it is not a count of all that do. 1 where the space asks no majority: the peers get it after.
+  size_t held = 0;
+  size_t needed = 0;   ///< The nodes that had to hold it: a majority of `members` with SpaceSpec::majority, else 1.
+  size_t members = 0;  ///< The cluster's agreed members when it was confirmed, those away included.
 };
 
 /// The heads as this node holds them, as evidence.
@@ -430,17 +435,18 @@ struct DAGDA_EXPORT SpaceSpec {
   /// majority, this node counted, store and accept it, and throws CommitNotReplicated if they
   /// do not; the commit stands here all the same, owed to the rest.
   /// Off: a commit is acknowledged once this node holds it, the further copies best effort.
-  /// A node alone is its own majority; two nodes need both. For a record that must outlive
-  /// the node that wrote it: a lease, a ref a client was told is pushed.
-  bool majority = false;
+  /// For a record that must outlive the node that wrote it: a lease, a ref a client was told is
+  /// pushed.
+  ///
   /// The majority, a commit's and a read's (Space::converged_by_majority), is of the cluster's
-  /// agreed members (Dannan's Nodes::members()) rather than of the active nodes (the maintainer,
-  /// 2026-12-21). A member that is down or cut off still counts, so of two sides of a split at
-  /// most one has a majority, however long the split lasts; with half or more of the members away
-  /// nobody has one, until they are back or an operator retires those gone for good
-  /// (Nodes::retire()). Only a member's holding counts. For what two sides must never both be
-  /// granted: the lease space sets it. Off: the active nodes.
-  bool majority_of_members = false;
+  /// agreed members (Dannan's Nodes::members()), never of the nodes active just then (leases, the
+  /// maintainer, 2026-12-21; every space, 2026-12-24). A member that is down or cut off still
+  /// counts, so of two sides of a split at most one has a majority, however long the split lasts,
+  /// and no answer claims more nodes than hold the commit. With half or more of the members away
+  /// nobody has one: a commit then stands on its node, short of its majority, until they are back
+  /// or an operator retires those gone for good (Nodes::retire()). Only a member's holding counts.
+  /// A cluster of one member is its own majority; two members need both.
+  bool majority = false;
 };
 
 /// A commit that stands on this node but did not reach the majority its space asks for
@@ -448,12 +454,15 @@ struct DAGDA_EXPORT SpaceSpec {
 /// owes it to the peers, but it may not yet outlive this node. Asking again confirms it.
 class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
  public:
-  /// Says how many held it of how many were needed.
-  CommitNotReplicated(const std::string& why, size_t held, size_t needed) : std::runtime_error(why), _held(held), _needed(needed) {}
+  /// Says how many held it of how many were needed, a majority of `members`.
+  CommitNotReplicated(const std::string& why, size_t held, size_t needed, size_t members)
+      : std::runtime_error(why), _held(held), _needed(needed), _members(members) {}
   /// The nodes that held it, this one included.
   size_t held() const noexcept { return _held; }
   /// The nodes a majority needed.
   size_t needed() const noexcept { return _needed; }
+  /// The cluster's agreed members the majority was of, those away included.
+  size_t members() const noexcept { return _members; }
   /// The commit that stands here, for a mutation's; none when confirm_majority() was asked
   /// outright.
   const std::optional<CommitOutcome>& outcome() const noexcept { return _outcome; }
@@ -462,6 +471,7 @@ class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
   friend class Space;
   size_t _held;
   size_t _needed;
+  size_t _members;
   std::optional<CommitOutcome> _outcome;
 };
 
@@ -517,10 +527,12 @@ struct DAGDA_EXPORT SpaceServices {
   /// Why this node may not write the space now, as every replica that counts checks its
   /// writer before storing (H29). None: it may.
   std::function<std::optional<std::string>()> scope_refusal;
-  /// Offers `record`, accepted here, to the active peers until a majority, this node counted, hold
-  /// it, and answers how many held it and how many nodes the majority is of.
-  /// None: this node alone, one of one.
+  /// Offers `record`, accepted here, to the active peers until a majority of the cluster's agreed
+  /// members, this node counted, hold it, and answers how many held it and how many members there
+  /// are. None: this node alone, one of one.
   std::function<std::pair<size_t, size_t>(const Record& record)> confirm;
+  /// The cluster's agreed members, this node counted, waiting on nothing. None: one.
+  std::function<size_t()> members;
   /// What `converge` answers, read from the peers now, and how many of the nodes a majority is of it
   /// was compared with, asking nothing past the time point given. None: this node alone, one of one.
   std::function<ComparedHead(dannan::contract::TimePoint by)> compare;
@@ -625,8 +637,8 @@ class DAGDA_EXPORT Space {
   SpaceView converged() DANNAN_EXCLUDES(_view_mutex);
   /// converged(), checked against `work`.
   SpaceView converged(const dannan::sched::WorkContext& work) DANNAN_EXCLUDES(_view_mutex);
-  /// The view read from the peers now, whatever is cached, and how many of the active nodes (of the
-  /// agreed members, with SpaceSpec::majority_of_members) it was compared with: one counts when it answered with its heads and the view holds each in
+  /// The view read from the peers now, whatever is cached, and how many of the cluster's agreed
+  /// members it was compared with: one counts when it answered with its heads and the view holds each in
   /// its history, so not when it did not answer, has not opened the space, or holds a head that
   /// could not be had or folded here. It answers as soon as a majority counts, so `compared` is
   /// then not a count of all that agree. A peer whose head moves meanwhile still counts: the head
@@ -698,8 +710,8 @@ class DAGDA_EXPORT Space {
   CommitOutcome mutate(const dannan::sched::WorkContext& work, const MutationFactory& mutation, size_t retries = default_retries,
                        std::optional<ExternalIdentity> identity = {}, const TreePause& pause = {}) DANNAN_EXCLUDES(_view_mutex, _owed_mutex);
 
-  /// Acknowledges `record`, a head accepted here, only once a majority of the active nodes (of the
-  /// agreed members, with SpaceSpec::majority_of_members), this one counted, hold it: offers it to the active peers in turn until they do, and
+  /// Acknowledges `record`, a head accepted here, only once a majority of the cluster's agreed
+  /// members, this one counted, hold it: offers it to the active peers among them until they do, and
   /// answers how many held it. What a space with SpaceSpec::majority does after every
   /// commit, and what any owner may ask of one commit of its own. Throws
   /// CommitNotReplicated, saying how many held it of how many were needed, when the peers
@@ -860,8 +872,11 @@ class DAGDA_EXPORT Space {
                             dannan::contract::TimePoint by);
   CommitOutcome commit_attempts(const MutationFactory& make, size_t retries, const std::optional<ExternalIdentity>& identity, const TreePause& pause,
                                 bool supplied, dannan::contract::TimePoint by, bool& reached);
-  // `outcome`, once a majority hold its head when the spec asks for one.
+  // `outcome`, once a majority hold its head when the spec asks for one, saying how many nodes
+  // hold it, how many had to and how many members there are.
   CommitOutcome confirmed(CommitOutcome outcome);
+  // confirm_majority(): the nodes that held `record`, and the members a majority is of.
+  std::pair<size_t, size_t> confirm_of_members(const Record& record);
   CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
                      const TreePause& pause);
   // False, and nothing taken, only for a commit under `own`: see Replica::accept_own_commit. `taken` names the commit once the
