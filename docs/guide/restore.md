@@ -58,8 +58,12 @@ holding the host's writes back does not prevent it.
 This is a limit of 0.9.0, stated and not closed: a file system snapshot, a virtual machine snapshot or a disk
 image put back is not told from the node's own files, and a commit such a node makes before it hears its
 peers can be dropped by them as one they already have, with no warning on either side, though it finished
-where it was made. The step below is the only guard. The next layout, in 0.10.0, lets a peer tell such a
-commit from the one it holds under the same number.
+where it was made. In a `keep_both` register space the peers tell such a commit while they still keep
+the history where the number was first used (about 256 commits of that space): a commit outside the
+other head's links that raised a number the other head's clock already counts is a fork for certain, the
+merge then keeps every register either side holds, for the owner to settle, and the restored node takes a
+new author id. Past that history, and in every other space, the step below is the only guard. The next
+layout, in 0.10.0, lets a peer tell such a commit from the one it holds under the same number.
 
 The step: put an empty file named `author-chain-broken` in each directory under `heads/` of the node's state
 directory. At its first commit in that space the node takes a new author id and starts again from
