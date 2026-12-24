@@ -951,6 +951,19 @@ TEST(HeadsRegisterMap, ACommitOnAHeadStampedAYearAheadIsRefused) {
   EXPECT_EQ(right.get(b, "k")->value, text("from the future"));
 }
 
+// A host builds and catches the refusal across the library's boundary: the type is exported, as
+// every error Dagda throws is (it was not, its export lost beside keep-both's FormNotRead).
+TEST(HeadsRegisterMap, AHostBuildsAndCatchesAStampAheadRefusal) {
+  try {
+    throw RegisterStampAhead("test/registers", std::chrono::milliseconds(9'000), std::chrono::milliseconds(5'000));
+  } catch (const std::runtime_error& refused) {
+    const auto* ahead = dynamic_cast<const RegisterStampAhead*>(&refused);
+    ASSERT_NE(ahead, nullptr);
+    EXPECT_EQ(ahead->space(), "test/registers");
+    EXPECT_EQ(ahead->ahead(), std::chrono::milliseconds(9'000));
+  }
+}
+
 // 26. (Design test 6.) A head a few seconds past the bound, through a real Space: the commit that
 // made it stands, the next commits are refused with one error line between them, status says how
 // far and how many; once the wall passes the head, one info line, status back to 0, and commits
