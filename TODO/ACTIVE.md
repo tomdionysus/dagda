@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-24 about 22:28Z (before a compaction):**
+**At 2026-12-24 about 22:40Z (before a compaction).** On neptune, in turn: notice-order green (building), cutred, cutgreen, parentred, cases. Asked of LDC, not answered: whether item 4's finding goes into 0.9.0 after item 3 (recommended: yes).
 - **0.9.0's remaining code, in LDC's order. Every step red first; no reruns as evidence.** (Lease L1, L2, L5 is on develop 73c2c9e16.)
   1. **Head notices in order**, `feature/notice-order` (build/wt-notice: red 39e7e121c, fix 1cee8873d, packaging doc 6e4d4fc96). Red seen: 9 ran, 1 failed as designed. **Green building on neptune** (notice-run.sh, detached; result in /root/dagda-w015/notice-run.out, notice-green-tests.log; claim until 23:18Z; local waiter bt3ttsalt). Then: release the claim, counts to LDC and Hearth, rebase onto develop 73c2c9e16, merge, push both.
   2. **History cut keeps a stored, unaccepted commit** (Lir's finding), `feature/history-cut` (build/wt-cut, off 73c2c9e16). Red committed 61e4f4b25, local. The fix is uncommitted in the worktree and never built. On neptune: trees/cutred, then trees/cutgreen, `HeadsReplica.*` and the exchange tests. Commit (what it must say is in COMPLETED.md, "The evening's findings"), then Lir (takeover reruns) and LDC.
