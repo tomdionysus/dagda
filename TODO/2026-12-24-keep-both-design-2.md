@@ -74,7 +74,7 @@ is the dot on the register.
 | Where | Later-write-wins (unchanged) | Keep-both |
 |---|---|---|
 | Head | `DGRGHED1`; the form is 11 bytes | `DGRGHED2`: the form with its rule byte, then the **reform dot** `R` (40 bytes), the count of unsettled entries and the widest entry (u64, u32) |
-| Leaf record | flags: tombstone, expiry | further flags: the writing commit's dot follows (40 bytes); adopted; siblings follow, inline or as one child object |
+| Leaf record | flags: tombstone, expiry | further flags: the writing commit's dot follows (40 bytes); adopted; siblings follow, inline or as one child object; answered marks follow (section 9; a reformed space only) |
 | Delta | `DGRGDLT1`, flat registers | `DGRGDLT2`: the same with dots and siblings |
 | Tree | one child sequence per record | a second child per record: its siblings' object |
 
@@ -264,13 +264,52 @@ It rewrites no leaf and waits for nobody's acceptance.
   the old head's clock is not covered by the other's (else it is behind and no merge is
   made), so it holds commits the other never saw, and which registers they wrote is not
   recorded. Every register of the old head that the keep-both side does not hold alike
-  (stamp, node, content, tombstone, expiry) is kept as a sibling under the merge
-  commit's dot, marked adopted. Two registers alike but for adopted dots are one; the
-  lower dot is kept. The keep-both side's registers are tested against the old head's
-  clock as always. The result is keep-both with the keep-both side's `R`. Nothing is
-  judged by a stamp: a node cut off before the reform stamps from its own head.
-  **This over-keeps:** across a fork that spans the reform, every key either side wrote
-  becomes a conflict for the owner to settle. It never drops, and it ends at that merge.
+  (stamp, node, content, tombstone, expiry) and has not answered (below) is kept as a
+  sibling, marked adopted. The keep-both side's registers are tested against the old
+  head's clock as always. The result is keep-both with the keep-both side's `R`. Nothing
+  is judged by a stamp: a node cut off before the reform stamps from its own head.
+- **An adopted register bears no dot (the fifth mend; the coordinator, 2026-12-24).**
+  Draft 2 put it "under the merge commit's dot". A merge has none to give: the merged
+  state is a function of the two heads alone, with nothing of the merging node in it
+  (H8, R3; space.h:120-122), so a dot minted there would make two reconcilers mint two
+  commits, and a dot in no clock is never covered, so a settle would never carry. An
+  adopted register is known by its token, which for a register without a dot is the hash
+  of the old form's own record: the same on every node that adopts it, so two adoptions
+  of one register are one register.
+- **Answered marks: how a settle of a register without a dot carries.** A clock cannot
+  say that a register without a dot was replaced. So when a commit on a keep-both head
+  replaces or settles a register that bears no dot (an adopted one, or one the reform
+  held), the entry keeps an **answered mark** for it: its stamp and its token, 40 bytes.
+  A mark is not a register: it is never read, listed, counted as a sibling or claimed
+  for. Then:
+  - against an old-form head, a register whose token the keep-both entry has marked is
+    dropped as answered. This is the coordinator's case: `r` is adopted, the owner
+    settles it, a cut-off node writes another key on the old side, and its head, which
+    still holds `r` untouched, is merged again; `r` is marked, and does not come back.
+  - between keep-both heads, an adopted register of one side is kept if the other holds
+    it alike, dropped if the other's entry has its mark, and kept otherwise (the other
+    never saw it). The marks of the two entries are joined. A register without a dot
+    that is not adopted stands as `R`, as section 6 has it.
+  - an entry may be marks alone (its key removed and the tombstone swept): it is kept in
+    the leaf, shown to no read.
+- **Why not the old register's own stamp as a cover** (the coordinator's two ways, both
+  read): a per-node highest stamp answers "this head's history held every write of that
+  node up to here" only while a node's writes are one chain. A node that loses its disk
+  writes again under the same node id (section 5), so a write of its that only a cut-off
+  peer still holds would sit under the cover and be dropped unseen. Marks name one
+  register each and err only towards keeping.
+- **The marks are bounded and removed.** An entry keeps at most eight, the greatest by
+  (stamp, token), the same choice on every node; one pushed out can only let an old
+  register come back as a sibling once more, never drop one. A commit writes no mark,
+  and sweeps those in the leaves it touches, once every holder's last reported head
+  covers `R` (the caught-up tracker's table, as the tombstone sweep asks): no member
+  then holds the old form. A member away on the old form holds that sweep, shown in
+  status with the tombstones' hold, until it returns or is retired. A space founded
+  keep-both never writes one: no old-form head of it exists.
+- **What still over-keeps:** a register the keep-both side's history replaced on the old
+  form, before the reform (nothing was marked then), comes back as a sibling at the
+  first merge with an old head that still holds it; and a register whose mark was pushed
+  out or swept. Each is settled once and is then marked. It never drops.
 - **Later-write-wins against later-write-wins:** today's rule.
 
 ## 10. Mixed versions
@@ -344,7 +383,7 @@ proposal and not yet the maintainer's, the row says "proposed".
 | Tir ML | `tirml.checkpoints`: `run/<run>/latest` | one blind put per checkpoint by the leading learner (each side's in a split); no majority | the existing space stays later-write-wins, no reform asked. Founded on 0.9.0: keep-both, every put a settle naming the tokens read, the record with the highest masters' version kept, ties by its SHA-256. Proposed |
 | Anghammarad | ang.agreement, ang.mail.0, ang.keep, ang.dir, ang.queue, all founded on 0.8.6, one writer node today | versioned (agreement, refresh tokens) and blind (the rest) | later-write-wins until it runs across nodes, then a reform to keep-both with a fixed rule per space: greater (epoch, node) with maxima of the counters; re-applied as a late change; the union of refs; per kind in the directory; a remove wins in the queue |
 | Hearth | credentials (one key a person); the cluster's settings; both new | versioned, never blind, any node, a majority asked | keep-both. A fixed per-field rule, a revocation beating a value. Proposed. What must happen once only is on Dannan agreement, not here |
-| Mimir | none: everything is under agreement on DurableStore | | |
+| Mimir | none in what it ships: everything is under agreement on DurableStore. (Checkpoint pointers: a stopped branch, no space founded in any deployment; if ever revived it would be founded on 0.9.0 or later, written per shard by whichever node checkpoints, and its rule and settle are not designed: it would go to the maintainer with the revival.) | | |
 | Ath | none: head spaces with its own merge, no register space | | |
 | Macha | none: it opens Dagda with heads off, so no register space exists | | a space it ever opened would be new and keep both |
 | Dagda | leases | not a register space: one head, a majority of the members | unchanged |
@@ -404,7 +443,15 @@ Each is forced, not waited for, and written before its code.
     not said it reads the form, naming it; a member that said so and returns on an older
     build blocks the next reform, and a space already reformed stands; (d) founding a
     default space refused with the member named, nothing written and no later-write-wins
-    space made, then passing once the member is heard.
+    space made, then passing once the member is heard; (e) the coordinator's case: an
+    adopted register settled, another key written on the old side, that head merged
+    again: the settled register does not come back, on any node, and two reconcilers of
+    each merge mint one commit; (f) a node that wrote on the old form loses its disk and
+    writes again under its node id while a cut-off peer alone holds its earlier write:
+    that write is adopted at the peer's heal, not dropped as answered; (g) the ninth
+    mark on one entry pushes out the least, and the marks are swept once every holder's
+    reported head covers `R`, held and shown in status while a member is away on the
+    old form.
 21. A head of a rule byte this build does not know: not stored, own head serves,
     counted, taken once the build knows it.
 22. A space opened before the reform reads and writes after it; later-write-wins asked
