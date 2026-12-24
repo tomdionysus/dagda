@@ -105,6 +105,9 @@ struct DAGDA_EXPORT ExchangeOptions {
   /// and no_progress_backoff.
   std::chrono::milliseconds retry_backoff{30000};
   std::chrono::milliseconds retry_backoff_most{300000};  ///< The most the backoff doubles to.
+  /// A space whose advert Dannan refuses (its cap on a node's adverts) warns once, then at most
+  /// once in this long, however often the refusal recurs; every refusal is counted (ExchangeStatus).
+  std::chrono::milliseconds advert_warn_interval{60000};
   /// History truncation's thresholds. No key on either side.
   size_t truncate_records = 256;
   uint64_t truncate_bytes = 64ULL * 1024 * 1024;  ///< History truncation's byte threshold.
@@ -143,6 +146,11 @@ struct DAGDA_EXPORT ExchangeStatus {
   bool write_available = false;                           ///< Whether a write can be taken now.
   uint64_t head_holders = 0;                              ///< Of the active nodes repair last offered the head, those that took it.
   uint64_t head_present = 0;                              ///< The active nodes repair last offered the head.
+  /// The space's adverts Dannan refused here since it opened (its cap on a node's adverts): each
+  /// refused generation or write-copies advert, counted.
+  uint64_t adverts_refused = 0;
+  std::string advert_refused_why;  ///< The last refusal: which advert, and Dannan's words.
+  uint64_t advert_warnings = 0;    ///< The warnings written for them: at most one an advert_warn_interval.
 };
 
 /// What history transfers have done since start.
@@ -206,7 +214,7 @@ struct DAGDA_EXPORT RepairTurn {
 /// Thread-safe, except that repair_turn() and turn_due() have one owner at a time, the holder of the
 /// node's convergence lock: its convergence thread, or a pass asked for by hand.
 /// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
-/// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
+/// _owed_mutex, _stalled_mutex, _unacceptable_mutex or _advert_mutex, each a leaf. No lock here is held
 /// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
 /// a publish, as Macha's does (the plan's D6), and the reconciliation's, across a merge's.
 class DAGDA_EXPORT Exchange {
@@ -616,6 +624,14 @@ class DAGDA_EXPORT Exchange {
   std::atomic_bool _status_write_available{false};
   std::atomic_uint64_t _head_holders{0};
   std::atomic_uint64_t _head_present{0};
+
+  // The adverts Dannan refused this space, and the warning's pace. A leaf; nothing runs under it.
+  void advert_refused(std::string_view which, std::string_view why) DANNAN_EXCLUDES(_advert_mutex);
+  std::atomic_uint64_t _adverts_refused{0};
+  std::atomic_uint64_t _advert_warnings{0};
+  mutable dannan::contract::Mutex _advert_mutex;
+  std::string _advert_refused_why DANNAN_GUARDED_BY(_advert_mutex);
+  std::optional<dannan::contract::TimePoint> _advert_warned DANNAN_GUARDED_BY(_advert_mutex);
 
   // The turn's: repair_turn() alone reads and writes these.
   ConvergenceDemand _demand;

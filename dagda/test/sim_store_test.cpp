@@ -1549,6 +1549,67 @@ TEST(SimStore, AFirstCommitWhoseDeadlineCutsTheFoundingSurveyShortIsRefusedAndFo
   EXPECT_TRUE(got->value) << "node 0's commit did not stand on node 1's founding";
 }
 
+// Dannan caps the adverts a node carries (64 on 0.15.0), and each exchanged space takes two: its
+// generation and its write copies. A space opened past the cap still opens and commits, by notice,
+// but its peers no longer see its generation. The open says so; the space's status counts every
+// refused advert with the last reason; and the warning is written at most once a minute, however
+// often the space commits, on the world's clock. The minute is ExchangeOptions' default; the case
+// runs with ten seconds of it, so the world need not be paced through a whole minute.
+TEST(SimStore, ASpaceOpenedPastTheAdvertCapSaysSoAndWarnsAtMostOnceAMinute) {
+  World world(21);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  constexpr size_t cap = 24;
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.roster_limits.records.max_adverts = cap; };
+  EXPECT_EQ(heads::ExchangeOptions{}.advert_warn_interval, std::chrono::minutes(1));
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) { node.exchange.advert_warn_interval = std::chrono::seconds(10); };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto adverts = [&] { return nodes.node(0).context().nodes().self().adverts.size(); };
+  ASSERT_LT(adverts() + 2, cap) << "the node's own adverts leave no room for a space";
+  const auto open_on_0 = [&](const std::string& name) {
+    return call<SpaceOpened>(world,
+                             [&](auto executor, auto done) { stores.api(0).registers().open(name, Context::Registers::defaults(), deadline, executor, done); });
+  };
+  // Filled to the cap. A space with room for both its adverts is not flagged.
+  for (size_t s = 0; adverts() < cap; ++s) {
+    ASSERT_LT(s, cap) << "the spaces took no adverts";
+    const bool room = adverts() + 2 <= cap;
+    const auto opened = open_on_0("test/fits-" + std::to_string(s));
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    if (room) {
+      EXPECT_FALSE(opened->adverts_refused) << opened->adverts_why;
+    }
+  }
+
+  const auto over = open_on_0("test/over");
+  ASSERT_TRUE(over && over->opened) << (over ? over->why : "never answered");
+  EXPECT_TRUE(over->adverts_refused) << "the open did not say its adverts were refused";
+  EXPECT_NE(over->adverts_why.find("advert"), std::string::npos) << over->adverts_why;
+  (void)open_registers(world, stores, 1, "test/over");
+  const auto at_open = stores.api(0).heads().heads(over->space);
+  ASSERT_TRUE(at_open.known) << at_open.why;
+  EXPECT_GE(at_open.status.adverts_refused, 2u) << "the generation and the write copies were both refused";
+  EXPECT_FALSE(at_open.status.advert_refused_why.empty());
+
+  // It commits all the same, three times inside the interval: each commit's generation is refused
+  // again and counted, and no second warning is written.
+  for (int i = 0; i < 3; ++i) ASSERT_TRUE(put_key(world, stores, 0, over->space, "v" + std::to_string(i)));
+  const auto committed = stores.api(0).heads().heads(over->space);
+  EXPECT_GT(committed.status.adverts_refused, at_open.status.adverts_refused) << "a commit's refused generation was not counted";
+  EXPECT_EQ(committed.status.advert_warnings, 1u) << "warned more than once inside the interval";
+  EXPECT_TRUE(reads(world, stores, 1, over->space, "k", bytes("v2"))) << "the peer did not see the commit by notice";
+
+  // The interval on, by the world's clock, the next refusal warns once more.
+  const auto from = world.now_ms();
+  ASSERT_TRUE(test::run_paced(world, [&] { return world.now_ms() - from >= 11000; }));
+  ASSERT_TRUE(put_key(world, stores, 0, over->space, "v3"));
+  EXPECT_EQ(stores.api(0).heads().heads(over->space).status.advert_warnings, 2u);
+}
+
 // A node stops promptly whatever its peers do (law 4: an ordinary stop always works). Stopped in
 // the middle of a split, with the head replicator offering a commit's claims to a peer cut off,
 // the stop cancels that call rather than waiting out its deadline (it waited up to the exchange's

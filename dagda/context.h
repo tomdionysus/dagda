@@ -146,6 +146,10 @@ struct DAGDA_EXPORT SpaceOpened {
   heads::SpaceId space{};   ///< The space's id in this node's domain, set whether or not it opened.
   uint64_t generation = 0;  ///< The generation it stands at once open.
   std::string why;          ///< What stopped it, or that the deadline passed; empty when opened.
+  /// Opened, but Dannan refused one of the space's adverts here (its cap on a node's adverts): the
+  /// space works, by notice, and its peers do not see its generation. `adverts_why` says which and why.
+  bool adverts_refused = false;
+  std::string adverts_why;  ///< With `adverts_refused`, the advert refused and Dannan's words.
 };
 
 /// How much a head read is asked to do: heads::Space's three.

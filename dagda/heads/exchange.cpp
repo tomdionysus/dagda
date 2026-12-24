@@ -184,8 +184,8 @@ void Exchange::attach(Space& space) {
   try {
     nodes.advertise(_services.write_copies_advert, dannan::membership::u64_advert(_options.write_copies));
   } catch (const std::invalid_argument& error) {
-    // Dannan's cap on a node's adverts; Macha's one space is well under it (the plan's F5).
-    _logger.warn("metadata write copies not advertised: " + std::string(error.what()));
+    // Dannan's cap on a node's adverts: peers take this node's copies as the default.
+    advert_refused("write copies advert", error.what());
   }
   _roster_hold = std::make_shared<RosterHold>();
   {
@@ -1571,8 +1571,28 @@ void Exchange::advertise_generation(uint64_t generation) {
   try {
     _context.nodes().advertise(_services.generation_advert, dannan::membership::u64_advert(generation));
   } catch (const std::invalid_argument& error) {
-    _logger.debug("metadata generation not advertised: " + std::string(error.what()));
+    // Dannan's cap on a node's adverts: the space goes on by notice, and says so.
+    advert_refused("generation advert", error.what());
   }
+}
+
+void Exchange::advert_refused(std::string_view which, std::string_view why) {
+  _adverts_refused.fetch_add(1, std::memory_order_relaxed);
+  const auto now = _time.now();
+  std::string said = std::string(which) + " refused: " + std::string(why);
+  bool warn = false;
+  {
+    Lock lock(_advert_mutex);
+    _advert_refused_why = said;
+    if (!_advert_warned || now - *_advert_warned >= _options.advert_warn_interval) {
+      _advert_warned = now;
+      warn = true;
+    }
+  }
+  if (!warn) return;
+  _advert_warnings.fetch_add(1, std::memory_order_relaxed);
+  _logger.warn("the space's " + said + "; its peers learn its generation by notice alone until this node carries fewer adverts (" +
+               std::to_string(_adverts_refused.load(std::memory_order_relaxed)) + " refused so far)");
 }
 
 void Exchange::notify_metadata() {
@@ -2105,6 +2125,12 @@ ExchangeStatus Exchange::status() const noexcept {
   out.write_available = _status_write_available.load(std::memory_order_acquire);
   out.head_holders = _head_holders.load(std::memory_order_relaxed);
   out.head_present = _head_present.load(std::memory_order_relaxed);
+  out.adverts_refused = _adverts_refused.load(std::memory_order_relaxed);
+  out.advert_warnings = _advert_warnings.load(std::memory_order_relaxed);
+  {
+    Lock lock(_advert_mutex);
+    out.advert_refused_why = _advert_refused_why;
+  }
   return out;
 }
 
