@@ -120,6 +120,29 @@ only when a node loses or restores its disk while the entry stays unsettled, whi
 chain: the node warns, once for each new width past the members (every roster member counts),
 and the remedy is to settle the entry.
 
+### Spaces founded before 0.9.0, and the reform
+
+A space keeps the rule it was founded with. One founded before 0.9.0 is `later_write_wins`, and a
+0.9.0 node opening it with the defaults serves it as it is. Its owner makes it keep both by name,
+with `Context::Registers::reform()`: one commit that rewrites the head and no register. A write
+made on the old form across the reform, by a node cut off before it, is kept at the heal as a
+sibling marked `adopted`; nothing is judged by its stamp.
+
+When the owner settles, replaces or removes a register that bears no dot (an adopted one, or one
+the reform held), the entry keeps an answered mark for it, so an old-form head that still holds it
+does not bring it back. A mark is never read, listed or counted; an entry keeps at most eight,
+and they go once every holder's last reported head covers the reform. An entry removed while it
+carries marks keeps its tombstone until then.
+
+Every Dagda node advertises that it reads the keep-both form (`heads::forms_advert`). Founding a
+keep-both space, and the reform, wait for every roster member to say so: a member showing a
+Dagda advert without the word (an older Dagda, or one rolled back), or never heard, blocks; one
+heard that runs no Dagda does not. While one blocks, the open's answer and the commit's carry
+`form_not_read` naming the members, nothing is written, and the host retries once they are
+upgraded and heard, or retired. The space is never founded as `later_write_wins` instead: a
+host that wants the old rule asks for it by name. A space already keep-both is not undone by a
+member that comes back on an older build.
+
 ## Tombstones and expiry
 
 How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
