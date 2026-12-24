@@ -55,6 +55,12 @@ no harm. Without it such a node goes on under its old numbers until a peer's hea
 it wrote before that can be lost as above. Dagda makes commits of its own, for leases and when it merges, so
 holding the host's writes back does not prevent it.
 
+This is a limit of 0.9.0, stated and not closed: a file system snapshot, a virtual machine snapshot or a disk
+image put back is not told from the node's own files, and a commit such a node makes before it hears its
+peers can be dropped by them as one they already have, with no warning on either side, though it finished
+where it was made. The step below is the only guard. The next layout, in 0.10.0, lets a peer tell such a
+commit from the one it holds under the same number.
+
 The step: put an empty file named `author-chain-broken` in each directory under `heads/` of the node's state
 directory. At its first commit in that space the node takes a new author id and starts again from
 one, and removes the file. Its earlier commits are still known as its own.

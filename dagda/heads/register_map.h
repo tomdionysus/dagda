@@ -120,8 +120,9 @@ struct DAGDA_EXPORT RegisterOptions {
   /// The founding entries' values, written with stamp zero and no node.
   std::map<std::string, Bytes> founding;
   Policy policy;  ///< Where the space's heads are kept.
-  /// A commit this node makes here returns only once a majority of the active nodes hold it, and
-  /// otherwise throws CommitNotReplicated with the write standing here (SpaceSpec::majority).
+  /// A commit this node makes here returns only once a majority of the cluster's agreed members
+  /// hold it, and otherwise throws CommitNotReplicated with the write standing here
+  /// (SpaceSpec::majority, which says what a majority is of).
   /// Not recorded in the head: it binds the commits of the node that opens with it, so every
   /// node that writes the space sets it alike. Off: a commit returns once this node holds it.
   bool majority = false;
