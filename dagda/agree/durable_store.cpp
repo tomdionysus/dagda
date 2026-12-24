@@ -47,7 +47,10 @@ using dannan::storage::Path;
 using dannan::storage::StorageError;
 using Kept = dannan::agree::AcceptorStore::Kept;
 
-constexpr uint8_t format_version = 1;
+// 2: every slot record also holds Dannan 0.16.0's stamp floor and forget floor, kept as zero here.
+constexpr uint8_t format_version = 2;
+// The oldest this version reads: 1, whose records hold no floors.
+constexpr uint8_t oldest_format = 1;
 constexpr uint8_t kind_keep = 1;
 constexpr uint8_t kind_chunk = 2;
 // Version, kind, sequence, last synced.
@@ -179,16 +182,27 @@ std::optional<ReplicaSet> read_set(Reader& in) {
   return out;
 }
 
+// The record's floors (format 2) follow its promise. This version keeps neither: it writes both as zero
+// and refuses either when it is not, since a store that kept them is stepped back from only by losing
+// a floor, and a lost floor is lost state. Dagda on Dannan 0.16.0 keeps them in these bytes.
 void write(Writer& out, const SlotState& record) {
   write(out, record.served);
   write(out, record.pending_from);
   write(out, record.promised);
+  out.u64(0);
+  write(out, Ballot{});
 }
-SlotState read_record(Reader& in) {
+SlotState read_record(Reader& in, uint8_t version) {
   SlotState out;
   out.served = read_set(in);
   out.pending_from = read_set(in);
   out.promised = read_ballot(in);
+  if (version < 2) return out;
+  if (const auto stamp_floor = in.u64(); stamp_floor != 0)
+    throw dannan::net::DecodeError("a slot record holds a stamp floor of " + std::to_string(stamp_floor) +
+                                   ", kept by a Dagda on Dannan 0.16.0 or later, which this version would drop");
+  if (read_ballot(in) != Ballot{})
+    throw dannan::net::DecodeError("a slot record holds a forget floor, kept by a Dagda on Dannan 0.16.0 or later, which this version would drop");
   return out;
 }
 
@@ -1347,7 +1361,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   }
 
   static void require_version(uint8_t version, const Path& path, uint64_t offset) {
-    if (version != format_version)
+    if (version < oldest_format || version > format_version)
       throw std::runtime_error(path.string() + " holds, at offset " + std::to_string(offset) + ", format " + std::to_string(version) +
                                ", which this version cannot read; nothing was changed");
   }
@@ -1398,7 +1412,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       }
       try {
         Reader in(*plain);
-        require_version(in.u8(), path, offset);
+        const auto version = in.u8();
+        require_version(version, path, offset);
         const auto kind = in.u8();
         const auto sequence = in.u64();
         out.vouched = std::max(out.vouched, in.u64());
@@ -1416,7 +1431,7 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
         if (!out.gap || everything) {
           out.frames[index].emplace_back(offset, frame_bytes);
           if (kind == kind_keep)
-            replay_keep(in, *plain, {.segment = index, .offset = offset, .frame_bytes = static_cast<uint32_t>(frame_bytes)});
+            replay_keep(in, version, *plain, {.segment = index, .offset = offset, .frame_bytes = static_cast<uint32_t>(frame_bytes)});
           else if (kind != kind_chunk)
             throw std::runtime_error(path.string() + " holds, at offset " + std::to_string(offset) + ", a frame of kind " + std::to_string(kind) +
                                      ", which this version cannot read; nothing was changed");
@@ -1442,9 +1457,9 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     return std::nullopt;
   }
 
-  void replay_keep(Reader& in, const Bytes& plain, const Piece& frame) {
+  void replay_keep(Reader& in, uint8_t version, const Bytes& plain, const Piece& frame) {
     const auto slot = in.u32();
-    const auto record = read_record(in);
+    const auto record = read_record(in, version);
     const auto floor = read_ballot(in);
     const auto count = in.u32();
     Lock lock(_mutex);
