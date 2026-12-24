@@ -536,7 +536,10 @@ TEST(SimStore, AKeepBothHeadRefusedByAdmissionIsMergedOnceTheWallPassesItsStamp)
   NetworkFaults faults;
   faults.max_delay_ms = 10;
   SimNodes nodes(world, 3, faults, 0, 0, false);
-  test::SimStore stores(nodes);
+  // The retry is maintenance's, with no event to wake it: the nodes run their own passes.
+  test::SimStoreOptions store_options;
+  store_options.maintenance = true;
+  test::SimStore stores(nodes, store_options);
   nodes.start_all();
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
   heads::SpaceId space;
