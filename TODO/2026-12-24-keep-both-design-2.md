@@ -1,10 +1,11 @@
 # Keep both: no acknowledged register write is dropped at a heal (design, draft 2)
 
-Status: draft 2, 2026-12-24, whole, for the coordinator and then the maintainer. It
+Status: draft 2, 2026-12-24, whole. **Accepted by the coordinator 2026-12-24 with four
+mends, written in below (sections 7, 9, 10 and tests 9, 20, 28); the names and the 1 KiB
+threshold (subject to test 24 as a measured run) are accepted.** It
 replaces `2026-12-23-keep-both-design.md` (draft 1 and its appended sections), which
 stays as the record of how each answer was reached. No keep-both code exists. Read
-against the 0.9.0 candidate (9f4855d73); file and line references are to it. Names of
-calls and fields here are proposals until the coordinator accepts this draft.
+against the 0.9.0 candidate (9f4855d73); file and line references are to it.
 
 ## 1. What is ruled
 
@@ -157,6 +158,12 @@ this node's view holds exactly those registers, and replaces them all. A remove 
 the same way. A settle may write a value that is none of the registers (a per-field
 merge is that). One commit may settle some keys and put others, all or nothing.
 
+On an entry holding **one** register, `settling` naming that register's token passes: it
+is a conditional write by token, stricter than `at(version)` since it names the bytes.
+Naming any other set is refused as `stale`. It is one rule in every case (the entry holds
+exactly these registers), and it holds in a later-write-wins space too, where an entry
+never holds more than one.
+
 On a key whose entry holds more than one register:
 
 - `at(version)`: refused, even when the version is the value's.
@@ -219,8 +226,19 @@ It rewrites no leaf and waits for nobody's acceptance.
   this node it reads the form. Nothing tells a node a peer's build today (the contract
   version is between a host and its own node, context.cpp:182-194), so the word rides
   the node's advert, remembered per member. A member away that said so earlier does not
-  block; one never heard on 0.9.0 blocks until it is heard or retired. Founding a
-  keep-both space asks the same check. The check only keeps an old binary from meeting a
+  block; one never heard on 0.9.0 blocks until it is heard or retired.
+- **Founding in a mixed-version roll.** Founding a keep-both space asks the same check.
+  A 0.9.0 host that founds a space by default while a member has not said it reads the
+  form is refused with a value (`form_not_read`) that carries the members not yet heard.
+  It is retryable and nothing is written: the host retries once those members are
+  upgraded and heard, or retired. **The node never founds it as `later_write_wins`
+  instead**: a space's rule is only ever what its founder asked for, and a host that
+  wants the space now on the old rule asks for that by name.
+- **A member that said so and comes back on an older build** (rolled back): what a node
+  remembers of a member is its latest advert, so from that advert on it counts as not
+  reading the form and blocks a later reform or founding. A space already keep-both is
+  not undone: that member is the old binary of section 10 (it stores nothing of the
+  space, serves its own stale head, is owed, and recovers when upgraded). The check only keeps an old binary from meeting a
   head it cannot read; what makes a concurrent old-form write safe is the merge below.
 - **Keep-both against keep-both, same `R`:** section 6, a register without a dot tested
   as `R`.
@@ -255,6 +273,10 @@ It rewrites no leaf and waits for nobody's acceptance.
   upgraded. Nothing acknowledged is lost and nothing is repaired as corrupt.
 - 0.9.0 gains a count and a warning for a head refused as an unknown form, for the next
   such change.
+- **This section is from reading 0.8.6's code.** It is checked once with a real 0.8.6
+  binary beside a 0.9.0 node holding a keep-both space, by hand on a build machine: the
+  old node stores nothing of it, serves its own head, and its write is kept after it is
+  upgraded. Seen once and reported with the commands; not a standing test (28).
 
 ## 11. Evidence
 
@@ -300,7 +322,7 @@ said or what the rule gives. Each owner confirms its row before it reforms anyth
 | Lir | retained messages, client ids | blind puts from any node; up to 1,000 claims in one commit | later-write-wins, by name |
 | Lir | wills | one writer per key; asks a majority | either: two removes are equal content |
 | Kvasir | manifests | each side writes the same manifest | keep-both: every sibling's references held |
-| Epona | records | its adapter chooses per space and carries a settle path | its own to say per space |
+| Epona | every space it opens (all new, founded on 0.9.0 or later; nothing to reform) | versioned, from every node, a majority asked; blind only for records derived again from Agreement | keep-both for every space; settles by a fixed rule per kind of record (a per-field merge, or derived again), so two settlers write equal bytes. Proposed by its session, open to the maintainer |
 | Manannan, Aonbharr, Mimir, Tir ML, Anghammarad, Ath, Hearth | not yet said | | later-write-wins until asked; new spaces keep both |
 | Dagda | leases | not a register space: one head, a majority of the members | unchanged |
 
@@ -327,7 +349,8 @@ Each is forced, not waited for, and written before its code.
 8. Equal content from both sides: no sibling. Equal meaning, different bytes: a sibling.
 9. Each expectation against an entry with siblings: `at`, `absent`, `any` refused with
    the entry and the reason as a value; `settling` with the wrong tokens refused, with
-   the right ones passes.
+   the right ones passes. `settling` on an entry of one register: its token passes, any
+   other is refused as stale.
 10. The collector frees neither side's objects while the entry is unsettled.
 11. An unsettled tombstone sibling outlives the tombstone window.
 12. A tombstone older than the window on one side of a split, a put on the other: both
@@ -348,7 +371,10 @@ Each is forced, not waited for, and written before its code.
 20. The reform: (a) a node cut off before it, its stamps behind, writes on the old form
     after it in real time: kept at the heal; (b) two reforms at once on two sides: one
     head on every node after the heal, nothing dropped; (c) refused while a member has
-    not said it reads the form, naming it.
+    not said it reads the form, naming it; a member that said so and returns on an older
+    build blocks the next reform, and a space already reformed stands; (d) founding a
+    default space refused with the member named, nothing written and no later-write-wins
+    space made, then passing once the member is heard.
 21. A head of a rule byte this build does not know: not stored, own head serves,
     counted, taken once the build knows it.
 22. A space opened before the reform reads and writes after it; later-write-wins asked
@@ -363,6 +389,8 @@ Each is forced, not waited for, and written before its code.
     commit.
 27. `get`, `list`, `list_at` for a host that reads only the value fields: unchanged;
     `changed` and the watch gain a notice when siblings change.
+28. Not a standing test: section 10 run once with a real 0.8.6 binary, by hand, reported
+    with its commands.
 
 ## 16. What it touches
 
@@ -371,8 +399,11 @@ expectation; the tree's record shape and the collector's walk; the read, list, c
 and watch answers through `RegisterMap` and `Context::Registers`; the reform and its
 check; the advert byte; restamp; status; the guides; the tests above.
 
-## 17. Open, for the coordinator
+## 17. Settled and open
 
-- The names: `keep_both`, `later_write_wins`, `settling`, `unsettled`, the reform call.
-- The inline threshold for siblings (1 KiB proposed).
-- Each consumer's row in section 13.
+- Accepted by the coordinator: the names `keep_both`, `later_write_wins`, `settling`,
+  `unsettled`; the 1 KiB inline threshold, subject to test 24 as a measured run.
+- Open: each consumer's row in section 13 (Dagda collects them; the coordinator chases
+  who has not answered). Two things Epona relies on, both as sections 5 and 7 say: a
+  token is opaque and the same on every node for one register's bytes; one retry can
+  settle every conflicted key of a commit from its refusal.
