@@ -466,6 +466,7 @@ and those offered to it as they were made.
 | `defaults()` | The options a hosted system opens with: HLC stamps, a 30-day tombstone window, every node. |
 | `open(name, options)` | Opens or joins the space; a head recording other options is refused, saying so. The node's HLC clock is filled in for an HLC space. |
 | `commit(space, ops)` | The ops in one commit, all or nothing, with each key's new version or the conflict. |
+| `reform(space)` | Makes a `later_write_wins` space keep both, by name; refused with `form_not_read` while a member has not said it reads the form. |
 | `get`, `get_register`, `list` | Reads at the current view, each naming the head it read. |
 | `get_at`, `get_register_at`, `list_at` | The same reads at a named head this node holds. |
 | `changed(space, before, after, ...)` | The keys whose registers differ between two held heads, both sides. |
