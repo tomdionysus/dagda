@@ -128,7 +128,9 @@ struct Bench {
     const auto payload = through.codec()->encode_full(next);
     last_delta = mutation->delta();
     // A peer's replica takes the delta: it must replay to the same record. None: the record whole.
-    if (!last_delta.empty()) EXPECT_EQ(through.codec()->encode_full(through.codec()->apply_delta(node.state, last_delta, &store)), payload);
+    if (!last_delta.empty()) {
+      EXPECT_EQ(through.codec()->encode_full(through.codec()->apply_delta(node.state, last_delta, &store)), payload);
+    }
     node.record = test::record_after(node.record, payload);
     node.state = std::move(next);
     return *written;
