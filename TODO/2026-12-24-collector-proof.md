@@ -1,6 +1,6 @@
 # How the collector learns that an author is a space's own
 
-Draft 1, 2026-12-24, by reading develop 73c2c9e16. Nothing here is built. It follows `2026-12-11-forgotten-node.md`, whose rules stand:
+Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). By reading develop 73c2c9e16; nothing here is built yet. It follows `2026-12-11-forgotten-node.md`, whose rules stand:
 an author not proven is clocked at zero, and disproof wins over proof.
 
 ## The fault (0.8.5 and 0.8.6)
