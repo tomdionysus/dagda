@@ -325,10 +325,6 @@ class DAGDA_EXPORT RegisterRefused final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
-/// A commit refused in an hlc space whose head carries a stamp further past this node's wall
-/// time than the clock's max_ahead: every peer would refuse the head it made, so nothing is
-/// written (TODO/2026-12-13-future-stamp.md, item 2). It clears when the wall passes the stamp,
-/// or when dagda-restamp rewrites the space. Not a RegisterRefused, which is a form mismatch.
 /// Founding a keep-both space, or the reform, refused while members have not said they read the
 /// form (design section 9, the check): nothing is written, and it is retried once they are
 /// upgraded and heard, or retired. Never founded as later-write-wins instead.
@@ -354,7 +350,11 @@ inline constexpr uint64_t forms_keep_both = 1;
 /// Dagda and is never counted. In roster order; waits on nothing.
 DAGDA_EXPORT std::vector<NodeId> members_not_reading_keep_both(const std::vector<dannan::membership::NodeRecord>& roster, const NodeId& self);
 
-class RegisterStampAhead final : public std::runtime_error {
+/// A commit refused in an hlc space whose head carries a stamp further past this node's wall
+/// time than the clock's max_ahead: every peer would refuse the head it made, so nothing is
+/// written (TODO/2026-12-13-future-stamp.md, item 2). It clears when the wall passes the stamp,
+/// or when dagda-restamp rewrites the space. Not a RegisterRefused, which is a form mismatch.
+class DAGDA_EXPORT RegisterStampAhead final : public std::runtime_error {
  public:
   /// The refusal in `space`, its head `ahead` of the wall, past `bound`.
   RegisterStampAhead(std::string space, std::chrono::milliseconds ahead, std::chrono::milliseconds bound);

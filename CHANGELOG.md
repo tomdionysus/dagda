@@ -113,6 +113,13 @@ Added:
 
 Fixed:
 
+- **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
+  sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
+  for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.
+  The tracker now replaces such an ask, at most once per `caught_up_min_interval`, and a failed ask that a later call
+  is owed is asked again at once (`SimStore.AnAskStillInFlightIntoAHealedCutDoesNotHoldAFreshCall`).
+- **`heads::RegisterStampAhead` is exported**, so a host can build it and catch it by type across the library's
+  boundary (`HeadsRegisterMap.AHostBuildsAndCatchesAStampAheadRefusal`).
 - **A first commit into a new space no longer outlives its deadline across a split.** A node holding a space only
   at genesis reads its peers before its first commit, and founds the space when none holds it: a survey of
   `founding_survey_call` and then the founding commit stored on every active peer, each waiting out a peer cut off
