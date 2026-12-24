@@ -397,3 +397,45 @@ what `_options.identity` is, and `clock[identity->origin]` (register_map.cpp:751
 - Question: who makes the `reform` commit on an existing space, the host at start or an
   operator. Louhi's plan: its TODO/2026-12-24-settling-records.md, feature/dagda-090.
   Owed: tell Louhi when draft 2 or the API is on develop.
+
+## Finding 4, read further (2026-12-24; conclusions for draft 2, to check by test)
+
+- The replica already catches a restored author two more ways. A head arriving that
+  shows this node's author numbered past what it reserved turns the author
+  (replica.cpp:1866-1870). And when this node accepts its own commit while it holds a
+  head that does not descend from it yet bears its number, that is "certain evidence;
+  the commit is made again" under a fresh author (:1877-1894, `numbered_elsewhere`).
+- **The remaining case, exactly:** a directory reverted in place (file identity
+  unchanged), the node cut off, a write acknowledged alone under a reissued dot (A, n),
+  then the heal. The peer's clock covers (A, n); by the draft's rule the write is
+  dropped. The evidence is there to be used: the reverted head's clock is covered by
+  the peer's, yet the head is not the peer's ancestor by history
+  (`accepted_head_is_ancestor_locked`, `Behind::by_clock` against `by_history`). With
+  unique dots a covered clock implies ancestry, so "covered and not an ancestor" is a
+  forked author chain.
+- **Mend proposed for draft 2:** the reconciler hands the register merge the fact
+  "these two heads fork an author"; the merge then keeps every register of either side
+  that the other does not hold byte for byte (coverage is not trusted for that merge),
+  the restore mark is raised and the author turned. It over-keeps (a replaced register
+  can return as a sibling) and never drops; the event is a revert, which is rare and
+  loud. One dot with two contents is two registers always.
+- **What this does not close, to say plainly to the coordinator:** a reverted head
+  older than the peers' history floor cannot be told from a stale ancestor, there or
+  here: it is dropped whole today as behind, and would be under keep-both. To read:
+  `accepted_head_is_ancestor_locked` and what a head below the floor does. If it stands,
+  it is a stated limit for the maintainer (a node reverted past the history window that
+  takes writes while cut off), not something this design closes.
+- Host origins (`clock[identity->origin]`, register_map.cpp:751-754): the coverage test
+  must use the commit's dot only; a register never carries an origin, so origins in the
+  clock cannot cover a register's dot unless a host names an origin equal to an author
+  id (16 random bytes): to refuse at the API if an origin may be chosen by the host.
+
+## Finding 8's HLC case, read (2026-12-24)
+
+`admit_head` (register_map.cpp:419-425) refuses a peer's head whose highest stamp is
+further ahead of the receiver's wall than `max_ahead`. The head is not merged then; it
+is not dropped either: it stands on its writer, is owed, and is admitted once the
+receiver's wall passes the stamp or `dagda-restamp` rewrites the space
+(register_map.h:233-236). Until then its evidence is held 1. To prove by a red test
+(a head refused for its stamp is merged after the wall passes it, and its write is a
+sibling or the value, never gone), and to check that restamp keeps dots and siblings.
