@@ -1461,9 +1461,17 @@ FormNotRead::FormNotRead(std::vector<NodeId> members)
       _members(std::move(members)) {}
 
 std::vector<NodeId> members_not_reading_keep_both(const std::vector<dannan::membership::NodeRecord>& roster, const NodeId& self) {
-  (void)roster;
-  (void)self;
-  return {};
+  std::vector<NodeId> out;
+  for (const auto& record : roster) {
+    if (record.id == self) continue;
+    if (record.incarnation == NodeId{}) {
+      out.push_back(record.id);
+      continue;
+    }
+    const bool dagda = std::any_of(record.adverts.begin(), record.adverts.end(), [](const auto& advert) { return advert.first.starts_with("dagda"); });
+    if (dagda && !(record.advert_u64(forms_advert).value_or(0) & forms_keep_both)) out.push_back(record.id);
+  }
+  return out;
 }
 
 RegisterMap::~RegisterMap() = default;
@@ -1482,7 +1490,10 @@ SpaceSpec RegisterMap::spec(std::string name) const {
   spec.seed_magic = register_seed_magic;
   spec.tree = _tree;
   // A function of the options alone, so founders configured alike build one commit.
-  spec.founding = [tree = _tree, form = _options.form, founding = _options.founding](TreeNodeStore& nodes) -> State {
+  spec.founding = [tree = _tree, form = _options.form, founding = _options.founding, unread = _options.unread](TreeNodeStore& nodes) -> State {
+    // A keep-both space is founded only once every member reads its form; never as later-write-wins instead.
+    if (keeps_both(form) && unread)
+      if (auto members = unread(); !members.empty()) throw FormNotRead(std::move(members));
     auto head = std::make_shared<RegisterHead>();
     head->floor = 1;
     head->form = form;
@@ -1541,7 +1552,12 @@ SpaceSpec RegisterMap::spec(std::string name, RegisterOptions options, const dan
 
 MutationFactory RegisterMap::reform(std::shared_ptr<RegisterWritten> written) const {
   (void)written;
-  return [](const State& parent) -> std::unique_ptr<Mutation> { return std::make_unique<RegisterReform>(parent); };
+  return [unread = _options.unread](const State& parent) -> std::unique_ptr<Mutation> {
+    // A head already keep-both is the mutation's own refusal; the check asks only of a real reform.
+    if (unread && !keeps_both(head_cast(parent).form))
+      if (auto members = unread(); !members.empty()) throw FormNotRead(std::move(members));
+    return std::make_unique<RegisterReform>(parent);
+  };
 }
 
 MutationFactory RegisterMap::mutation(std::vector<RegisterOp> ops, std::shared_ptr<RegisterWritten> written) const {

@@ -820,6 +820,11 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   if (!options.logger) options.logger = _node.dannan().logger("dagda.registers");
   // Every roster member counts (the split rulings); Dannan's context outlives the node's spaces.
   if (!options.members) options.members = [&dannan = _node.dannan()] { return dannan.nodes().roster().size(); };
+  // The check before a keep-both founding or a reform (design section 9): the members' word, from
+  // the latest record of each the roster holds.
+  if (!options.unread)
+    options.unread = [&dannan = _node.dannan()] { return heads::members_not_reading_keep_both(dannan.nodes().roster(), dannan.nodes().self().id); };
+  const auto unread = options.form.concurrent == heads::ConcurrentRule::keep_both ? options.unread : std::function<std::vector<heads::NodeId>()>{};
   std::shared_ptr<const heads::RegisterMap> map;
   try {
     // Both clocks the node's: a read's budget deadline is set on the node's time source, so the
@@ -846,13 +851,15 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
         auto refused = base;
         refused.why = _node.spaces() ? node_stopping : heads_off;
         auto shared_spec = std::make_shared<heads::SpaceSpec>(std::move(spec));
-        run_on_spaces<SpaceOpened>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &_node, base, shared_spec] {
+        run_on_spaces<SpaceOpened>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &_node, base, shared_spec, unread] {
           auto out = base;
           try {
             auto& space = node->spaces()->open(std::move(*shared_spec));
             out.generation = space.replica().generation();
             out.opened = true;
             note_adverts(*node, out);
+            // No head here yet: its founding waits on these members (the open itself writes nothing).
+            if (unread && out.generation <= 1) out.form_not_read = unread();
           } catch (const std::exception& error) {
             out.why = error.what();
           }
