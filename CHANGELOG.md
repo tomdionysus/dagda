@@ -127,6 +127,11 @@ Fixed:
 - **A lease with an empty name, a scope holding a NUL, or a key past `max_lease_name` is `invalid` at once.** An
   empty name was written as a lease keyed by its scope alone, and an over-long one failed only after the
   majority read had been spent; now acquire, take-over and release answer `invalid` and ask nothing of any node.
+- **Head notices arrive in the order of the moves.** Two moves of a space's head told on two threads close together
+  (a commit here and a peer's taken by the exchange) could reach the watcher's executor the other way round, and
+  were then delivered out of order, though `heads::Space::watch` promised the order of the moves. Each watch now keeps
+  its moves in order and each post delivers the oldest not yet delivered, so notices arrive one at a time and chained,
+  on any executor. A host that follows by the names, as `docs/guide/registers.md` advised, needs no change.
 - **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
   sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
   for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.

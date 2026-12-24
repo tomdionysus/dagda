@@ -799,8 +799,8 @@ class DAGDA_EXPORT Space {
 
   /// The change notice (D4). `notice` is posted to `executor`, never called inline, each
   /// time this node's committed head moves: a commit here, or one taken from a peer. The
-  /// notices are posted in the order of the moves, each one's `before` the last one's
-  /// `after`; a watcher on an executor of several threads orders them by generation. The
+  /// notices are delivered one at a time and in the order of the moves, each one's `before`
+  /// the last one's `after`, whichever threads told of the moves and on any executor. The
   /// executor must outlive the watch. Waits on nothing. Returns the token unwatch() takes.
   uint64_t watch(boost::asio::any_io_executor executor, std::function<void(HeadMoved)> notice) DANNAN_EXCLUDES(_watch_mutex);
   /// Once it returns, nothing more is delivered for the token: a notice already posted and
@@ -870,11 +870,19 @@ class DAGDA_EXPORT Space {
 
  private:
   friend class Exchange;
+  // A watch's moves in the order they were told, appended under _watch_mutex and taken one
+  // per posted notice inside the gate, so delivery follows the moves whatever order the posts
+  // reach the executor. A leaf: taken after _watch_mutex or the gate, never before either.
+  struct Moves {
+    dannan::contract::Mutex mutex;
+    std::deque<HeadMoved> queue DANNAN_GUARDED_BY(mutex);
+  };
   struct Watch {
     boost::asio::any_io_executor executor;
     std::function<void(HeadMoved)> notice;
     // Fences delivery against unwatch(): every posted notice runs through it.
     std::shared_ptr<WatchGate> gate;
+    std::shared_ptr<Moves> moves;
   };
   // A held head's tree root; none for a head with no tree. Throws HeadsNotReady for a
   // head this node does not hold.
@@ -965,8 +973,8 @@ class DAGDA_EXPORT Space {
   std::atomic_uint64_t _available_revision{0};
 
   // The watches (D4) and the head they were last told of, none while nobody watches.
-  // Taken before the replica's own locks, and never held while anything is posted, nor
-  // while a watch's gate is taken.
+  // Taken before the replica's own locks and before a watch's Moves mutex, and never held
+  // while anything is posted, nor while a watch's gate is taken.
   mutable dannan::contract::Mutex _watch_mutex;
   std::map<uint64_t, Watch> _watches DANNAN_GUARDED_BY(_watch_mutex);
   uint64_t _next_watch DANNAN_GUARDED_BY(_watch_mutex) = 1;
