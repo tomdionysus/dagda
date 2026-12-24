@@ -1397,6 +1397,31 @@ TEST(HeadsRegisterKeepBoth, SiblingsOverRepeatedDiskLossAreOnePerAuthorChain) {
   EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 1U);
 }
 
+// 17, the warning: a node warns when an entry passes the member count, once for each new
+// width past it, and not again for a width it has warned of.
+TEST(HeadsRegisterKeepBoth, AnEntryWiderThanTheMembersIsWarnedOfOncePerWidth) {
+  auto sink = std::make_shared<dannan::test::RecordingSink>();
+  RegisterOptions options;
+  options.logger = dannan::status::ScopedLogger(sink, "dagda.registers");
+  options.members = [] { return size_t{2}; };
+  Bench bench(options);
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("chain 1"))});
+  std::vector<BenchNode> lost;
+  const auto warned = [&] { return sink->count(dannan::status::LogLevel::warn, "more registers than the cluster has members"); };
+  for (uint8_t chain = 2; chain <= 4; ++chain) {
+    auto fresh = bench.node(1, static_cast<uint8_t>(10 + chain));
+    (void)bench.commit(fresh, {RegisterOp::put("k", text("chain " + std::to_string(chain)))});
+    lost.push_back(fresh);
+    bench.fold(a, fresh);
+    for (auto& earlier : lost) {
+      auto again = earlier;
+      bench.fold(a, again);
+    }
+    EXPECT_EQ(warned(), chain <= 2 ? 0u : chain - 2u) << "width " << int(chain) << ": " << sink->text();
+  }
+}
+
 // 26. The merge is commutative, associative and idempotent, and two reconcilers of a pair
 // mint one commit.
 TEST(HeadsRegisterKeepBoth, TheMergeIsCommutativeAssociativeAndIdempotent) {

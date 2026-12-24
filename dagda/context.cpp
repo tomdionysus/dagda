@@ -818,6 +818,8 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   check_deadline(deadline);
   if (options.form.stamp == heads::StampKind::hlc && !options.hlc) options.hlc = &_node.dannan().hlc();
   if (!options.logger) options.logger = _node.dannan().logger("dagda.registers");
+  // Every roster member counts (the split rulings); Dannan's context outlives the node's spaces.
+  if (!options.members) options.members = [&dannan = _node.dannan()] { return dannan.nodes().roster().size(); };
   std::shared_ptr<const heads::RegisterMap> map;
   try {
     // Both clocks the node's: a read's budget deadline is set on the node's time source, so the

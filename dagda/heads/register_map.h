@@ -160,6 +160,12 @@ struct DAGDA_EXPORT RegisterOptions {
   /// Where an hlc space says its head is stamped past the bound, and that it no longer is.
   /// Context::Registers::open fills it with the node's when it is none; none writes nothing.
   std::optional<dannan::status::ScopedLogger> logger;
+  /// The cluster's agreed members, counted (Dannan's Nodes::members()). A keep-both entry holds
+  /// one register per author chain that wrote it unseen, so more than the members only after
+  /// disk losses or restores while it stayed unsettled: a fold that widens an entry past them
+  /// warns through `logger`, once per new width. Context::Registers::open fills it when it is
+  /// none; none warns of nothing.
+  std::function<size_t()> members;
 };
 
 /// What dagda-restamp records in the head it writes: the head it rewrote and the `--at` it was
