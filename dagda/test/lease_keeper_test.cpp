@@ -365,6 +365,75 @@ TEST_F(LeaseKeeperTest, OnlyAStandingHolderReleasesAndTheNextTakerGoesAtOnce) {
   EXPECT_EQ(taken.lease->epoch, mine.epoch + 2);
 }
 
+// A lease stands, and is let go, only as the lease it is. On the node that holds the name, a lease
+// it was never given (none at all, or another node's at the same epoch) neither stands nor
+// releases, and the refused release writes nothing.
+TEST_F(LeaseKeeperTest, ALeaseTheHolderWasNeverGivenNeitherStandsNorReleasesThere) {
+  Node node_a(a, time, wall);
+  Node node_b(b, time, wall);
+  node_a.members.join(b);
+  node_b.members.join(a);
+  MemoryLeaseRecords head;
+  boost::asio::thread_pool pool(1);
+
+  const auto held = dagda::test::acquire(node_a.keeper, head, "athena", "will/client-7", pool.get_executor());
+  ASSERT_EQ(held.outcome, Acquisition::Outcome::taken) << held.why;
+  const auto mine = *held.lease;
+  ASSERT_TRUE(node_a.keeper.standing(mine, head.read("athena", "will/client-7")).holds);
+
+  const Lease none{};
+  const Lease anothers{b, mine.epoch, mine.since_unix_ms};
+  const auto joins = head.joins();
+  for (const auto& given : {none, anothers}) {
+    const auto stands = node_a.keeper.standing(given, head.read("athena", "will/client-7"));
+    EXPECT_FALSE(stands.holds) << "a lease of epoch " << given.epoch << " that a was never given stands there: " << stands.why;
+    const auto let_go = release(node_a.keeper, head, "will/client-7", given, pool.get_executor());
+    EXPECT_FALSE(let_go.released) << "a lease of epoch " << given.epoch << " that a was never given released a's: " << let_go.why;
+  }
+  EXPECT_EQ(head.joins(), joins) << "a refused release wrote";
+  EXPECT_EQ(head.read("athena", "will/client-7"), mine);
+  EXPECT_TRUE(node_a.keeper.standing(mine, head.read("athena", "will/client-7")).holds);
+}
+
+// A lease that ended stays ended. Its node taking the name again, after letting it go or after
+// another node took it over, is given a new lease; the old one does not stand beside it and does
+// not release it.
+TEST_F(LeaseKeeperTest, AnEndedLeaseDoesNotStandAgainWhenItsNodeTakesTheNameBack) {
+  Node node_a(a, time, wall);
+  Node node_b(b, time, wall);
+  node_a.members.join(b);
+  node_b.members.join(a);
+  MemoryLeaseRecords head;
+  boost::asio::thread_pool pool(1);
+
+  // Let go, then taken again by the same node.
+  const auto first = dagda::test::acquire(node_a.keeper, head, "athena", "will/client-7", pool.get_executor());
+  ASSERT_EQ(first.outcome, Acquisition::Outcome::taken) << first.why;
+  const auto let_go = release(node_a.keeper, head, "will/client-7", *first.lease, pool.get_executor());
+  ASSERT_TRUE(let_go.released) << let_go.why;
+  const auto second = dagda::test::acquire(node_a.keeper, head, "athena", "will/client-7", pool.get_executor());
+  ASSERT_EQ(second.outcome, Acquisition::Outcome::taken) << second.why;
+  ASSERT_EQ(second.lease->epoch, first.lease->epoch + 2);
+  EXPECT_TRUE(node_a.keeper.standing(*second.lease, head.read("athena", "will/client-7")).holds);
+  EXPECT_FALSE(node_a.keeper.standing(*first.lease, head.read("athena", "will/client-7")).holds) << "the lease a let go stands again";
+
+  // Taken over by b, then taken back by a.
+  const auto theirs = take_over(node_b.keeper, head, "will/client-7", pool.get_executor());
+  ASSERT_EQ(theirs.outcome, Acquisition::Outcome::taken) << theirs.why;
+  const auto third = take_over(node_a.keeper, head, "will/client-7", pool.get_executor());
+  ASSERT_EQ(third.outcome, Acquisition::Outcome::taken) << third.why;
+  const auto record = head.read("athena", "will/client-7");
+  EXPECT_TRUE(node_a.keeper.standing(*third.lease, record).holds);
+  EXPECT_FALSE(node_a.keeper.standing(*second.lease, record).holds) << "the lease b took over stands again on a";
+  EXPECT_FALSE(node_a.keeper.standing(*first.lease, record).holds);
+
+  const auto joins = head.joins();
+  const auto stale = release(node_a.keeper, head, "will/client-7", *second.lease, pool.get_executor());
+  EXPECT_FALSE(stale.released) << "an ended lease released the one that stands: " << stale.why;
+  EXPECT_EQ(head.joins(), joins);
+  EXPECT_EQ(head.read("athena", "will/client-7"), *third.lease);
+}
+
 // A take-over moves a present holder's lease at once, and the old holder is fenced by the epoch.
 TEST_F(LeaseKeeperTest, ATakeOverTakesAPresentHoldersLeaseAndFencesIt) {
   Node node_a(a, time, wall);

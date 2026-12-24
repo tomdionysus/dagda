@@ -176,8 +176,9 @@ class DAGDA_EXPORT LeaseKeeper {
   /// As decide(), when the owner itself says nobody is doing the work (Macha's
   /// request awaiting a node): takeable whoever the record names.
   Decision vacant(const std::string& name, const std::optional<Lease>& current, size_t rank = 0);
-  /// `mine` stands while the record names this node at its epoch or a later
-  /// one of its own; otherwise the holder stands down.
+  /// `mine` stands while it is the record: this node's, at its epoch and claim time. A lease
+  /// this node was never given, and one that ended before this node took the name again at a
+  /// later epoch, do not stand; otherwise the holder stands down.
   Standing standing(const Lease& mine, const std::optional<Lease>& current) const;
   /// This node's claim over `current`: {self, epoch + 1 (or 1), now}. Also a
   /// holder's own re-claim (requirement E8).
