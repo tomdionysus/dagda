@@ -869,7 +869,6 @@ class RegisterMerge final : public Merge {
   //   with that reform's dot where the other reform governs. With no reform it is from the
   //   founding, which every clock covers.
   static void unseen(const Side& from, const Side& against, const Dot& governing, bool fork, std::vector<Register>& out) {
-    (void)fork;
     for (const auto& value : from.entry) {
       const bool alike = std::any_of(against.entry.begin(), against.entry.end(), [&](const Register& other) { return same_register(other, value); });
       if (!from.keep) {
@@ -879,12 +878,12 @@ class RegisterMerge final : public Merge {
         out.push_back(std::move(adopted));
       } else if (value.dot) {
         const bool held = std::any_of(against.entry.begin(), against.entry.end(), [&](const Register& other) { return other.dot == value.dot; });
-        if (held || !clock_covers(against.clock, value.dot)) out.push_back(value);
+        if (held || fork || !clock_covers(against.clock, value.dot)) out.push_back(value);
       } else if (alike) {
         out.push_back(value);
       } else if (value.adopted) {
         if (!answered(against.marks, RegisterMap::token(value))) out.push_back(value);
-      } else if (from.reform && !clock_covers(against.clock, from.reform)) {
+      } else if (from.reform && (fork || !clock_covers(against.clock, from.reform))) {
         auto stands = value;
         if (!(from.reform == governing)) stands.dot = from.reform;
         out.push_back(std::move(stands));
