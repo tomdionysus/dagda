@@ -61,12 +61,14 @@ Ballot ballot(uint64_t counter) {
 
 // A delta is what to append; an empty one cannot be applied.
 DurableStore::Codec appending() {
-  return {{}, [](const Bytes& value, const Bytes& delta) -> std::optional<Bytes> {
+  return {{},
+          [](const Bytes& value, const Bytes& delta) -> std::optional<Bytes> {
             if (delta.empty()) return std::nullopt;
             auto out = value;
             out.insert(out.end(), delta.begin(), delta.end());
             return out;
-          }};
+          },
+          {}};  // no chain: Dannan 0.16.0's codec chain is not adopted
 }
 
 SlotState record_of(uint64_t version) {
