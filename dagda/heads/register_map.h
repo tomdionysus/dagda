@@ -249,8 +249,6 @@ struct DAGDA_EXPORT RegisterOp {
   static RegisterOp remove(std::string name, RegisterExpect expected = {});
 };
 
-/// A conditional write refused on this node's view: nothing was committed. what() names the
-/// key and the reason.
 /// Why a write was refused on a key, as a value.
 enum class RegisterConflictKind : uint8_t {
   stale,      ///< The key moved since it was read: read it again.
@@ -271,6 +269,8 @@ struct DAGDA_EXPORT RegisterConflicted {
   std::vector<RegisterHeld> entry;                          ///< Every live register the key holds, greatest first; empty when it holds none.
 };
 
+/// A conditional write refused on this node's view: nothing was committed. what() names the
+/// key and the reason.
 class DAGDA_EXPORT RegisterConflict final : public std::runtime_error {
  public:
   /// Every conflicted key the commit touched; key() and found() speak of the first.
