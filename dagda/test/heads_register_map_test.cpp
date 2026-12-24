@@ -1726,6 +1726,28 @@ TEST(HeadsRegisterKeepBoth, AnExpiredValueYieldsToItsLiveSibling) {
   EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 0U);
 }
 
+// 10. The collector frees neither side's objects while the entry is unsettled: the head names
+// every register's refs, which is what the register spaces' provider answers the collector
+// (NodeMaintenance.TheRegisterSpacesAnswerWhatTheirHeadsName), and a settle releases only what
+// it did not keep.
+TEST(HeadsRegisterKeepBoth, TheObjectsOfEverySideStayNamedWhileTheEntryIsUnsettled) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto mine = fake_object(41);
+  const auto theirs = fake_object(42);
+  (void)bench.commit(a, {RegisterOp::put("k", text("mine"), {mine})});
+  (void)bench.commit(b, {RegisterOp::put("k", text("theirs"), {theirs})});
+  bench.fold(a, b);
+  bench.fold(b, a);
+  const std::vector<ObjectId> both{std::min(mine, theirs), std::max(mine, theirs)};
+  EXPECT_EQ(bench.map.named_objects(a.view(), bench.store), both) << "a side's objects went unnamed at the heal";
+  EXPECT_EQ(bench.map.named_objects(b.view(), bench.store), both);
+
+  (void)settle(bench, a, "k", "settled", {theirs});
+  EXPECT_EQ(bench.map.named_objects(a.view(), bench.store), std::vector<ObjectId>{theirs});
+}
+
 // 11. A tombstone in an unsettled entry outlives the tombstone window, as the value or as
 // a sibling: the window never settles a key.
 TEST(HeadsRegisterKeepBoth, ATombstoneInAnUnsettledEntryOutlivesTheTombstoneWindow) {

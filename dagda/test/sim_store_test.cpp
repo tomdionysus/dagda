@@ -513,7 +513,9 @@ TEST(SimStore, AMajorityRegisterSpaceCountsTheAgreedMembersAndFollowsARetirement
 // every node holds both: each reads the same one value for the key, with the other beside it as
 // its sibling, and neither is read nowhere. Before 0.9.0 the heal kept the greater and dropped the
 // other without a word (this case as it was written first, 2026-12-23).
-TEST(SimStore, BothSidesOfALongSplitWriteTheSameKeyAndTheHealKeepsBoth) {
+// With restart, keep-both's test 6: node 0 is then cut off and restarted between the heal and any
+// settle, and reads the same value and sibling from its own disk.
+void a_long_split_keeps_both(bool restart) {
   World world(61);
   NetworkFaults faults;
   faults.max_delay_ms = 10;
@@ -596,7 +598,26 @@ TEST(SimStore, BothSidesOfALongSplitWriteTheSameKeyAndTheHealKeepsBoth) {
     EXPECT_EQ((std::set<heads::RegisterVersion>{first, second}), versions) << "node " << i;
   }
   for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "only", bytes("on node 0"))) << "node " << i;
+  if (!restart) return;
+
+  // Cut off, so nothing it reads after the restart can come from a peer.
+  nodes.network().partition({{0}, {1, 2}});
+  nodes.restart(0);
+  ASSERT_TRUE(stores.up(0));
+  const auto reopened =
+      call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(0).registers().open("test/split-keeps-both", options, deadline, executor, done); });
+  ASSERT_TRUE(reopened && reopened->opened) << (reopened ? reopened->why : "never answered");
+  const auto again = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "k", deadline, executor, done); });
+  ASSERT_TRUE(again && again->value) << "node 0 read nothing for the key after its restart";
+  EXPECT_EQ(again->value->value, got[0]->value->value);
+  ASSERT_EQ(again->siblings.size(), 1u) << "the sibling was not on node 0's disk";
+  EXPECT_EQ(again->siblings[0].value, got[0]->siblings[0].value);
+  EXPECT_EQ(again->siblings[0].version(), got[0]->siblings[0].version());
 }
+
+TEST(SimStore, BothSidesOfALongSplitWriteTheSameKeyAndTheHealKeepsBoth) { a_long_split_keeps_both(false); }
+
+TEST(SimStore, TheSiblingsOfALongSplitAreOnDiskAcrossARestartBeforeTheSettle) { a_long_split_keeps_both(true); }
 
 // A register list runs on the node's clock (Dannan: a hosted system takes every clock from
 // context.time()). Its budget's deadline is set on the node's time source, so the map checks it
