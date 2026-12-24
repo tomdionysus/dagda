@@ -181,8 +181,10 @@ was absent), so the caller can decide again without another read:
 @snippet registers.cpp conflict
 
 The condition is checked against this node's view only. Two nodes can each pass the same
-condition at once, and the merge then decides by the order. It prevents a stale overwrite
-through one node; it is not a lock. Anything that must be unique across the cluster belongs
+condition at once, and the merge then decides by the order: it keeps the greater register and
+drops the other, though that one's commit finished and its condition held where it was made.
+Nothing tells the node whose write went, short of reading the key again. It prevents a stale
+overwrite through one node; it is not a lock. Anything that must be unique across the cluster belongs
 on an agreement, not on a conditional write.
 
 ## Reading at the current view
@@ -315,6 +317,12 @@ majority. An operator takes a lost member out with `dannan::Nodes::retire()`, on
 left, and the rest are a majority again. Retire only a node that will not come back: retiring one
 that is merely cut off lets both sides of the split finish commits. Leases count the same way
 ([Leases](leases.md)).
+
+Every member of the roster counts, whether or not it runs Dagda. Which nodes run Dagda is something
+each node advertises, not something the members agree, so it cannot be what a majority is counted
+of. A cluster in which the nodes running Dagda are not a majority of the members finishes no commit
+in such a space and grants no lease. Run Dagda on every member of the cluster it shares, or give it
+a cluster of its own.
 
 When the deadline passes first, neither flag is set and the commit may or may not have landed, as
 in any space: read the key before writing again.
