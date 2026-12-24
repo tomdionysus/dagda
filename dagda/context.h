@@ -340,8 +340,11 @@ struct DAGDA_EXPORT RegisterEvidence {
 struct DAGDA_EXPORT RegisterRead {
   bool finished = false;                 ///< The read could happen.
   std::optional<heads::Register> value;  ///< What it found; none for nothing.
-  heads::HeadIdentity at;                ///< The head it read.
-  std::string why;                       ///< Why not, or that the deadline passed.
+  /// The key's other registers, in a space that keeps both of two writes neither of which had
+  /// seen the other: held until the owner settles them. Empty for nearly every key.
+  std::vector<heads::Register> siblings;
+  heads::HeadIdentity at;  ///< The head it read.
+  std::string why;         ///< Why not, or that the deadline passed.
 };
 
 /// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
