@@ -759,8 +759,16 @@ void a_long_split_keeps_both(bool restart) {
   const auto reopened =
       call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(0).registers().open("test/split-keeps-both", options, deadline, executor, done); });
   ASSERT_TRUE(reopened && reopened->opened) << (reopened ? reopened->why : "never answered");
-  const auto again = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "k", deadline, executor, done); });
-  ASSERT_TRUE(again && again->value) << "node 0 read nothing for the key after its restart";
+  // Still cut off: whatever it reads is from its own disk. Read until the reopened space has a
+  // head decoded, as every restart case here does.
+  std::optional<RegisterRead> again;
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    again = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "k", deadline, executor, done); });
+    if (again && again->finished) break;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(again && again->finished) << "node 0 could not read after its restart: " << (again ? again->why : "never answered");
+  ASSERT_TRUE(again->value) << "node 0 read nothing for the key after its restart";
   EXPECT_EQ(again->value->value, got[0]->value->value);
   ASSERT_EQ(again->siblings.size(), 1u) << "the sibling was not on node 0's disk";
   EXPECT_EQ(again->siblings[0].value, got[0]->siblings[0].value);
