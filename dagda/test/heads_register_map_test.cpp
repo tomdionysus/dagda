@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <iostream>
 #include <memory>
 #include <optional>
 #include <span>
@@ -23,6 +24,7 @@
 #include <string_view>
 #include <vector>
 
+#include "dagda/heads/node_pack.h"
 #include "dagda/heads/register_map.h"
 #include "dagda/heads/space.h"
 #include "dagda/test/fixtures/heads.h"
@@ -1506,6 +1508,67 @@ TEST(HeadsRegisterKeepBoth, AHeadOfAnUnknownRuleIsRefusedAsAnUnknownFormAndCount
   EXPECT_EQ(bed.space->replica().diagnostics().unknown_form_refused, 1U);
   EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, "which this build does not know"), 1U) << sink->text();
   EXPECT_EQ(bed.space->replica().committed().hash, own.hash) << "its own head serves";
+}
+
+// 24. The worst leaf: every key of a full leaf (entry_max_fanout keys, each as long as the tree
+// allows) conflicted between two nodes with the largest registers, eight refs each. The fold's
+// every node stays within the node bound, and every key reads its value with the other as its
+// sibling. The sizes are reported: they settle the inline threshold of siblings (design section 4).
+TEST(HeadsRegisterKeepBoth, TheWorstLeafConflictedOnEveryKeyStaysWithinTheNodeBound) {
+  Bench bench;
+  const auto& form = bench.map.tree().form();
+  const auto fanout = form.limits.entry_max_fanout;
+  std::vector<std::string> keys;
+  for (uint32_t n = 0; keys.size() < fanout; ++n) {
+    auto key = "worst/" + std::to_string(n) + "/";
+    key.resize(form.limits.key_max_bytes, 'k');
+    const auto bytes = std::span(reinterpret_cast<const uint8_t*>(key.data()), key.size());
+    if (!is_tree_boundary(tree_boundary_hash(form.entry_domain, 0, bytes), form.limits.entry_target_fanout)) keys.push_back(std::move(key));
+  }
+  // Eight, the most a register keeps in its leaf.
+  const auto inline_refs = form.limits.child_inline_max;
+  auto refs = [&](uint8_t node, size_t key) {
+    std::vector<ObjectId> out(inline_refs);
+    for (size_t i = 0; i < out.size(); ++i) {
+      out[i].bytes[0] = node;
+      out[i].bytes[1] = static_cast<uint8_t>(i);
+      out[i].bytes[2] = static_cast<uint8_t>(key);
+      out[i].bytes[3] = static_cast<uint8_t>(key >> 8);
+    }
+    return out;
+  };
+  auto write_all = [&](BenchNode& node, uint8_t fill) {
+    for (size_t at = 0; at < keys.size(); at += 32) {
+      std::vector<RegisterOp> ops;
+      for (size_t i = at; i < std::min(keys.size(), at + 32); ++i)
+        ops.push_back(RegisterOp::put(keys[i], Bytes(RegisterMap::value_max_bytes, fill), refs(fill, i)));
+      (void)bench.commit(node, std::move(ops));
+    }
+  };
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  write_all(a, 'a');
+  write_all(b, 'b');
+  ASSERT_EQ(bench.leaves(a), 1U) << "the keys must make one full leaf";
+  const auto one = bench.map.tree().stats(*RegisterMap::head_of(a.state).root, bench.store);
+
+  (void)bench.fold(a, b);
+  const auto two = bench.map.tree().stats(*RegisterMap::head_of(a.state).root, bench.store);
+  std::cout << "[ worst leaf ] one register a key: largest node " << one.largest_node_bytes << " bytes, tree " << one.bytes << " bytes; two: largest node "
+            << two.largest_node_bytes << " bytes, tree " << two.bytes << " bytes, " << two.child_nodes << " child nodes; the bound " << NodePack::max_node_bytes
+            << " bytes\n";
+  EXPECT_LE(two.largest_node_bytes, NodePack::max_node_bytes);
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, keys.size());
+  for (size_t i = 0; i < keys.size(); i += 17) {
+    const auto got = bench.get_register(a, keys[i]);
+    ASSERT_TRUE(got) << i;
+    ASSERT_EQ(got->siblings.size(), 1U) << i;
+    EXPECT_EQ(got->value.size(), RegisterMap::value_max_bytes);
+    EXPECT_EQ(got->siblings[0].value.size(), RegisterMap::value_max_bytes);
+    EXPECT_NE(got->value[0], got->siblings[0].value[0]);
+    EXPECT_EQ(got->refs.size(), inline_refs);
+    EXPECT_EQ(got->siblings[0].refs.size(), inline_refs);
+  }
 }
 
 // 26. The merge is commutative, associative and idempotent, and two reconcilers of a pair
