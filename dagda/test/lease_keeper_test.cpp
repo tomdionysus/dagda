@@ -24,10 +24,12 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "dagda/lease/fence.h"
 #include "dagda/lease/keeper.h"
+#include "dagda/lease/lease_table.h"
 #include "dagda/test/fixtures/lease.h"
 #include "dannan/test/fixtures/stepped_time.h"
 
@@ -477,6 +479,166 @@ TEST_F(LeaseKeeperTest, ALeaseCarriesItsOwnAbsenceWindow) {
   EXPECT_EQ(decision.proposed->epoch, 3u);
   // Another lease without one keeps the node's window.
   EXPECT_EQ(node_b.keeper.decide("sweep", held).kind, Decision::Kind::held_elsewhere);
+}
+
+// ---- How each answer settled (Epona's L1, L2 and L5; contract version 9) ----------
+// A host decides what to do next from a typed value, never from `why`, and an answer that may yet
+// land names the lease that may stand, so the host can ask standing() with it.
+
+// The answer `start` gives its completion, waited for.
+template <class T, class Start>
+T answered(Start start) {
+  auto promise = std::make_shared<std::promise<T>>();
+  auto future = promise->get_future();
+  start([promise](T out) { promise->set_value(std::move(out)); });
+  EXPECT_EQ(future.wait_for(10s), std::future_status::ready);
+  return future.get();
+}
+
+// Every answer that ran to its end says finished: held, taken, held elsewhere, waiting and lost,
+// a release, and a release of a lease that was not this node's.
+TEST_F(LeaseKeeperTest, EveryAnswerThatRanToItsEndSaysFinished) {
+  Node node_a(a, time, wall, LeaseOptions{10min, 30s});
+  Node node_b(b, time, wall, LeaseOptions{10min, 30s});
+  node_a.members.join(b);
+  node_b.members.join(a);
+  MemoryLeaseRecords records;
+  boost::asio::thread_pool pool(1);
+  const auto run = [&](Node& node, size_t rank = 0) { return dagda::test::acquire(node.keeper, records, "athena", "shard/7", pool.get_executor(), rank); };
+  const auto expect_finished = [](const Acquisition& out, Acquisition::Outcome outcome) {
+    EXPECT_EQ(out.outcome, outcome) << out.why;
+    EXPECT_EQ(out.settled, Settled::finished) << outcome_name(out.outcome) << ": " << settled_name(out.settled);
+  };
+
+  expect_finished(run(node_b, 1), Acquisition::Outcome::waiting);
+  const auto taken = run(node_a);
+  expect_finished(taken, Acquisition::Outcome::taken);
+  ASSERT_TRUE(taken.lease);
+  EXPECT_EQ(taken.proposed, taken.lease) << "the claim it joined";
+  expect_finished(run(node_a), Acquisition::Outcome::held);
+  expect_finished(run(node_b), Acquisition::Outcome::held_elsewhere);
+
+  // Lost: a lagging node proposes below the record.
+  struct Lagging final : LeaseRecords {
+    explicit Lagging(MemoryLeaseRecords& records) : inner(records) {}
+    std::optional<Lease> read(const std::string&, const std::string&) const override { return std::nullopt; }
+    void join(const std::string& scope, const std::string& name, const Lease& proposed, std::chrono::milliseconds deadline,
+              boost::asio::any_io_executor executor, JoinDone done) override {
+      inner.join(scope, name, proposed, deadline, std::move(executor), std::move(done));
+    }
+    MemoryLeaseRecords& inner;
+  } lagging(records);
+  step(1ms);
+  const auto lost = dagda::test::acquire(node_b.keeper, lagging, "athena", "shard/7", pool.get_executor());
+  expect_finished(lost, Acquisition::Outcome::lost);
+  EXPECT_EQ(lost.proposed, (Lease{b, 1, wall.unix_ms()}));
+
+  const auto not_mine = release(node_b.keeper, records, "shard/7", *taken.lease, pool.get_executor());
+  EXPECT_FALSE(not_mine.released);
+  EXPECT_EQ(not_mine.settled, Settled::finished) << not_mine.why;
+  EXPECT_FALSE(not_mine.proposed) << "nothing was proposed";
+  const auto let_go = release(node_a.keeper, records, "shard/7", *taken.lease, pool.get_executor());
+  EXPECT_TRUE(let_go.released) << let_go.why;
+  EXPECT_EQ(let_go.settled, Settled::finished) << settled_name(let_go.settled);
+  EXPECT_EQ(let_go.proposed, (Lease{NodeId{}, taken.lease->epoch + 1, wall.unix_ms()}));
+  pool.join();
+}
+
+// A join whose deadline answered first may yet land: the claim it joined is named, and standing()
+// answers for it once the record says.
+TEST_F(LeaseKeeperTest, AClaimPastItsDeadlineMayLandAndNamesTheLeaseItProposed) {
+  Node node_a(a, time, wall);
+  MemoryLeaseRecords records;
+  boost::asio::thread_pool pool(1);
+  records.fail_next("the deadline passed with the join still running", Settled::may_land);
+  const auto late = dagda::test::acquire(node_a.keeper, records, "athena", "work", pool.get_executor());
+  EXPECT_EQ(late.outcome, Acquisition::Outcome::failed);
+  EXPECT_EQ(late.settled, Settled::may_land) << settled_name(late.settled);
+  ASSERT_TRUE(late.proposed) << "a claim that may yet land names the lease";
+  EXPECT_EQ(*late.proposed, (Lease{a, 1, wall.unix_ms()}));
+  // The host asks standing() with it: no record yet, so it does not stand.
+  EXPECT_FALSE(node_a.keeper.standing(*late.proposed, records.read("athena", "work")).holds);
+
+  const auto taken = dagda::test::acquire(node_a.keeper, records, "athena", "work", pool.get_executor());
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  records.fail_next("the deadline passed with the join still running", Settled::may_land);
+  const auto release_late = release(node_a.keeper, records, "work", *taken.lease, pool.get_executor());
+  EXPECT_FALSE(release_late.released);
+  EXPECT_EQ(release_late.settled, Settled::may_land) << settled_name(release_late.settled);
+  EXPECT_EQ(release_late.proposed, (Lease{NodeId{}, taken.lease->epoch + 1, wall.unix_ms()}));
+  pool.join();
+}
+
+// A claim that stands on this node and that no majority was seen to hold says so, naming the claim.
+TEST_F(LeaseKeeperTest, AClaimShortOfAMajoritySaysSoAndNamesTheLeaseItProposed) {
+  Node node_a(a, time, wall);
+  MemoryLeaseRecords records;
+  boost::asio::thread_pool pool(1);
+  records.fail_next("held by 1 of 2 members, and a majority is 2", Settled::short_of_majority);
+  const auto short_of = dagda::test::acquire(node_a.keeper, records, "athena", "work", pool.get_executor());
+  EXPECT_EQ(short_of.outcome, Acquisition::Outcome::failed);
+  EXPECT_EQ(short_of.settled, Settled::short_of_majority) << settled_name(short_of.settled);
+  EXPECT_EQ(short_of.proposed, (Lease{a, 1, wall.unix_ms()}));
+
+  const auto taken = dagda::test::acquire(node_a.keeper, records, "athena", "work", pool.get_executor());
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  records.fail_next("held by 1 of 2 members, and a majority is 2", Settled::short_of_majority);
+  const auto release_short = release(node_a.keeper, records, "work", *taken.lease, pool.get_executor());
+  EXPECT_EQ(release_short.settled, Settled::short_of_majority) << settled_name(release_short.settled);
+  EXPECT_EQ(release_short.proposed, (Lease{NodeId{}, taken.lease->epoch + 1, wall.unix_ms()}));
+  pool.join();
+}
+
+// A join that wrote nothing, as one with no majority to compare the record with, is refused.
+TEST_F(LeaseKeeperTest, AClaimWithNoMajorityToCompareWithIsRefused) {
+  Node node_a(a, time, wall);
+  MemoryLeaseRecords records;
+  boost::asio::thread_pool pool(1);
+  records.fail_next("the lease's record was compared with 1 of 3 members, and a claim needs 2", Settled::refused);
+  const auto refused = dagda::test::acquire(node_a.keeper, records, "athena", "work", pool.get_executor());
+  EXPECT_EQ(refused.outcome, Acquisition::Outcome::failed);
+  EXPECT_EQ(refused.settled, Settled::refused) << settled_name(refused.settled);
+  EXPECT_NE(refused.why.find("compared with 1 of 3"), std::string::npos) << refused.why;
+
+  const auto taken = dagda::test::acquire(node_a.keeper, records, "athena", "work", pool.get_executor());
+  ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
+  records.fail_next("the node is stopping", Settled::refused);
+  const auto release_refused = release(node_a.keeper, records, "work", *taken.lease, pool.get_executor());
+  EXPECT_EQ(release_refused.settled, Settled::refused) << settled_name(release_refused.settled);
+  pool.join();
+}
+
+// Epona's L5: a lease needs a name. An empty one, a scope holding a NUL, and the two past
+// max_lease_name are refused as invalid with nothing joined, by acquire, take-over and release.
+TEST_F(LeaseKeeperTest, AnEmptyNameAScopeWithANulAndANamePastTheBoundAreInvalid) {
+  Node node_a(a, time, wall);
+  MemoryLeaseRecords records;
+  boost::asio::thread_pool pool(1);
+  const Lease mine{a, 1, wall.unix_ms()};
+  const std::string scope = "athena";
+  const std::vector<std::pair<std::string, std::string>> bad{
+      {scope, ""},
+      {std::string("ath\0ena", 7), "work"},
+      {scope, std::string(max_lease_name - scope.size(), 'x')},
+  };
+  for (const auto& [in_scope, name] : bad) {
+    SCOPED_TRACE("scope of " + std::to_string(in_scope.size()) + " bytes, name of " + std::to_string(name.size()));
+    const auto acquired = answered<Acquisition>([&](LeaseKeeper::Done done) { node_a.keeper.acquire(records, in_scope, name, 5s, pool.get_executor(), done); });
+    EXPECT_EQ(acquired.outcome, Acquisition::Outcome::failed);
+    EXPECT_EQ(acquired.settled, Settled::invalid) << settled_name(acquired.settled) << ": " << acquired.why;
+    EXPECT_FALSE(acquired.proposed);
+    const auto taken = answered<Acquisition>([&](LeaseKeeper::Done done) { node_a.keeper.take_over(records, in_scope, name, 5s, pool.get_executor(), done); });
+    EXPECT_EQ(taken.settled, Settled::invalid) << settled_name(taken.settled) << ": " << taken.why;
+    const auto released =
+        answered<Release>([&](LeaseKeeper::Released done) { node_a.keeper.release(records, in_scope, name, mine, 5s, pool.get_executor(), done); });
+    EXPECT_FALSE(released.released);
+    EXPECT_EQ(released.settled, Settled::invalid) << settled_name(released.settled) << ": " << released.why;
+  }
+  EXPECT_EQ(records.joins(), 0) << "an invalid name was joined";
+  // The longest that fits is a lease like any other.
+  const auto longest = dagda::test::acquire(node_a.keeper, records, scope, std::string(max_lease_name - scope.size() - 1, 'x'), pool.get_executor());
+  EXPECT_EQ(longest.outcome, Acquisition::Outcome::taken) << longest.why;
+  pool.join();
 }
 
 }  // namespace

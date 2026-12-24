@@ -24,6 +24,22 @@ std::string ms(milliseconds value) { return std::to_string(value.count()) + " ms
 
 }  // namespace
 
+const char* settled_name(Settled settled) noexcept {
+  switch (settled) {
+    case Settled::may_land:
+      return "may_land";
+    case Settled::finished:
+      return "finished";
+    case Settled::short_of_majority:
+      return "short_of_majority";
+    case Settled::refused:
+      return "refused";
+    case Settled::invalid:
+      return "invalid";
+  }
+  return "unknown";
+}
+
 const char* outcome_name(Acquisition::Outcome outcome) noexcept {
   switch (outcome) {
     case Acquisition::Outcome::held:
