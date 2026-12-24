@@ -344,7 +344,16 @@ TEST(SimStore, ARegisterCommitSaysHowManyNodesHoldItAndOfHowManyMembers) {
   EXPECT_EQ(unasked->mutation.needed, 1u);
   EXPECT_EQ(unasked->mutation.members, 3u);
 
-  // Cut off at once, so node 0 still counts all three as active: it stands here, short, 1 of 3.
+  // One member gone and counted gone: two of the three agreed members are still a majority, and say so.
+  nodes.network().partition({{0, 1}, {2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 2)) << "node 0 still lists the node it is cut off from";
+  const auto two = put(majority, "two");
+  ASSERT_TRUE(two && two->mutation.finished) << (two ? two->mutation.why : "never answered");
+  EXPECT_EQ(two->mutation.held, 2u);
+  EXPECT_EQ(two->mutation.needed, 2u);
+  EXPECT_EQ(two->mutation.members, 3u);
+
+  // Cut off from the last peer at once, before the roster says so: it stands here, short, 1 of 3.
   nodes.network().partition({{0}, {1, 2}});
   const auto cut = put(majority, "cut");
   ASSERT_TRUE(cut) << "never answered";
@@ -353,12 +362,17 @@ TEST(SimStore, ARegisterCommitSaysHowManyNodesHoldItAndOfHowManyMembers) {
   EXPECT_EQ(cut->mutation.needed, 2u);
   EXPECT_EQ(cut->mutation.members, 3u);
 
-  // Cut off long enough to count itself alone: the write is kept, and the answer says one disk of three.
+  // Cut off long enough to count itself alone. A majority is of the agreed members, never of the nodes
+  // in reach (the maintainer, 2026-12-24: "Count the agreed members"): the write is kept, and the answer
+  // is short of majority, one disk of the two needed, of three members.
   ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
   const auto alone = put(majority, "alone");
   ASSERT_TRUE(alone) << "never answered";
   ASSERT_TRUE(alone->mutation.outcome) << alone->mutation.why;
+  EXPECT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_FALSE(alone->mutation.finished);
   EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.needed, 2u);
   EXPECT_EQ(alone->mutation.members, 3u);
   const auto alone_plain = put(plain, "alone");
   ASSERT_TRUE(alone_plain) << "never answered";
