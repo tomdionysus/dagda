@@ -322,7 +322,7 @@ That write bears a dot the peers' clocks already cover.
 
 ## 13. The consumers' spaces
 
-Each owner's own answer, 2026-12-24 (Macha has not answered). An existing space stays
+Each owner's own answer, 2026-12-24; every owner asked has answered. An existing space stays
 later-write-wins until its owner asks. Where an owner's settling rule is its session's
 proposal and not yet the maintainer's, the row says "proposed".
 
@@ -343,7 +343,7 @@ proposal and not yet the maintainer's, the row says "proposed".
 | Hearth | credentials (one key a person); the cluster's settings; both new | versioned, never blind, any node, a majority asked | keep-both. A fixed per-field rule, a revocation beating a value. Proposed. What must happen once only is on Dannan agreement, not here |
 | Mimir | none: everything is under agreement on DurableStore | | |
 | Ath | none: head spaces with its own merge, no register space | | |
-| Macha | not yet answered | | later-write-wins until asked |
+| Macha | none: it opens Dagda with heads off, so no register space exists | | a space it ever opened would be new and keep both |
 | Dagda | leases | not a register space: one head, a majority of the members | unchanged |
 
 What the answers rely on, all as designed: a later-write-wins space is founded without
