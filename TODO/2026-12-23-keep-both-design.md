@@ -439,3 +439,172 @@ receiver's wall passes the stamp or `dagda-restamp` rewrites the space
 (register_map.h:233-236). Until then its evidence is held 1. To prove by a red test
 (a head refused for its stamp is merged after the wall passes it, and its write is a
 sibling or the value, never gone), and to check that restamp keeps dots and siblings.
+
+# Draft 2: the answers to the findings (working, 2026-12-24 00:05Z)
+
+Each answer says whether it is read from the code or proposed. Where an answer changes
+draft 1, draft 1's text above is superseded by it. Still to read before this is sent as
+draft 2 whole: what the exchange does with a DecodeError from a peer's record (9); what
+a space knows of what each member holds, for the tombstone gate (7); how a head from
+before a restamp merges with one after (8); the leaf measurement (5).
+
+## 1 and 2. The reform: no ceremony, no fence, and the forms merge one way
+
+Draft 1's reform (a commit every member must hold) is withdrawn: the reader is right
+that it strands a write made on the old form meanwhile, and a member away blocks it.
+
+- **A map no longer has one form.** It reads the form of the head in the view it is
+  given. Its options say what it founds a space with and what it asks for. `refusal`,
+  `check`, `edit` (register_map.cpp:697, :960-966) refuse only a head whose stamp kind or
+  tombstone policy differs from the options, or whose rule this build does not know; a
+  head in `greater` under options asking `keep` is not refused.
+- **The reform is the first commit made on a `greater` head by a node whose options ask
+  for `keep`.** That commit writes the form `keep` and records `reform_at`, the parent's
+  highest stamp, in the head (kept by every later head, as the restamp record is). It
+  travels as a full record: `head_delta` already answers none when the form changes
+  (:243). Nobody runs anything: Louhi's question is answered "the host, by opening the
+  space asking for `keep`".
+- **Why no fence is needed.** Every commit's stamp is above its parent's highest
+  (`next_stamp`, :412-415, Lamport and HLC alike). So a register without a dot whose
+  stamp is at or below a head's `reform_at` is one that head descends from: seen. A
+  register without a dot above it can only have been written on the old form past that
+  reform: not seen. The merge therefore takes a `greater` head and a `keep` head
+  together (the result is `keep`): the old side's registers without dots follow the
+  rule with "the other side's clock covers its dot" read as "its stamp is at or below
+  the other side's `reform_at`". An old-form write acknowledged while the reform was in
+  flight is kept as a sibling, never stranded and never dropped.
+- Two nodes reforming at once make two `keep` heads with their own `reform_at`; the
+  merge keeps the lower. Two registers without dots, each seen by neither side's reform,
+  are both kept. Between two registers that both predate both reforms the old rule
+  applied when they met, before any reform: nothing new is lost.
+- It can over-keep: a register without a dot written after one side's reform, merged
+  into it and then replaced there, returns as a sibling at a later merge with a head
+  that still holds it. Safe, bounded by the old-form writes made during the changeover,
+  and ends when every node has committed on the new form.
+- Precondition unchanged: every node runs the release before any host asks for `keep`.
+  `dagda-restamp` must carry `reform_at` through its mapping (to write).
+- Tests: a reform racing an old-form write on another node (both kept); two reforms at
+  once; a map opened before the reform reads and writes after it.
+
+## 3. A settle names tokens, and the order has no ties
+
+Read: `RegisterVersion` is (stamp, node id) (`register_before`, :826-829); a node that
+lost its disk writes again under its node id (:739) and Lamport stamps can repeat, so
+two siblings can share a version. Accepted as found.
+
+- Each register has a **token**: 32 bytes, the hash of its encoded record with its dot.
+  Opaque to hosts. It names exactly one register's bytes, so one dot with two contents
+  (a forked chain) is two tokens, and a register without a dot has one too.
+- `RegisterExpect::settling(tokens)` names tokens. Every read and every refusal gives
+  each register's token beside its version. Louhi's need 4 (a set whose registers all
+  name one node id) holds.
+- The order is (tombstone under `tombstone_wins`), then (stamp, node id) as ruled
+  2026-11-20, then the token: total, the same on every node.
+- A restamp changes stamps, so tokens read before it are stale: a settle naming them is
+  refused as any stale condition is, and the host reads again.
+
+## 4. A dot names one write, except after a revert; what catches that, and what does not
+
+Read (above, "Finding 4, read further"; replica.cpp:487-512, :1018-1047, :1866-1894;
+own_files.cpp:250-265). A restart, a lost author file, a copied directory, a replaced
+head set and a head lacking an accepted mutation never reissue a dot. The code already
+says where clocks lie: "a head whose clock covers another's ... has incorporated every
+mutation the other holds. That is so only while no author numbers two commits alike,
+which a node put back from an older copy can do, so the clocks are asked only where the
+links cannot answer" (replica.cpp:1030-1034).
+
+- **Within the history both nodes keep:** a head covered by another's clock and not its
+  ancestor by the links is a forked chain, certainly. The reconciler tells the register
+  merge so, and for that merge coverage is not trusted: every register either side holds
+  that the other does not hold byte for byte is kept. The restore mark is raised and the
+  author turned, as now. Nothing acknowledged is dropped. Test: a reissued dot.
+- **Past the history a peer keeps (the links are cut):** the peer cannot tell the
+  reverted head from an ancestor it has truncated; it is pruned as behind by clock
+  (:1035-1046), whole, with the write it carries. **This is today's behaviour, it is not
+  closed by this design, and it should go to the maintainer as a stated limit:** a
+  node whose state directory is reverted in place to before the peers' history floor,
+  which then takes a write while cut off from every peer, loses that write at the heal.
+  What would close it is a head that proves its own lineage past the floor (the latest
+  commit hash per author in the clock), which changes the head for every space and is
+  v20-sized. How long the window is, in commits and time at the default settings, is to
+  be measured and stated beside it.
+- Host origins (:751-754) are kept out: coverage is asked only of commit dots.
+
+## 5. The bound, truly
+
+At most one register per **author chain** that wrote the key unseen by the others: one
+per member in ordinary running, plus one for each time a member lost or restored its
+disk while the entry stayed unsettled. Removed only by a settle (or expiry). Not bounded
+by the members alone: draft 1 was wrong to say so. Status shows the largest entry
+(`registers_unsettled_widest`) beside the count, and the node warns, at most once per
+interval per space, when an entry passes the member count.
+
+A leaf's size: a record's siblings are held out of line, in one child object the record
+names, once their encoded size passes a threshold, so a leaf stays within today's bound
+(128 records of at most 64 KiB inline). The threshold and whether the first sibling
+stays inline wait on the measurement.
+
+## 6. What refusing a blind write does, case by case
+
+- **A commit of several keys with one conflicted:** refused whole (commits are all or
+  nothing), and the refusal carries the entry of **every** conflicted key the commit
+  touched, so one retry can settle them all. One commit may settle some keys and put
+  others (Louhi's need 2).
+- **An `at()` retry loop:** the refusal says which of two things happened, as a value
+  and not text: `stale` (the key moved; read again) or `unsettled` (the key holds more
+  than one register; settle it). `RegisterConflict` carries the whole entry, with
+  tokens, values, versions and tombstones (Louhi's need 1, Lir's b).
+- **Automation that never settles:** its writes to that key are refused until someone
+  does. Visible as `registers_unsettled` per space in status, the paged `unsettled()`
+  list, and a warning at most once per interval. A space whose owner wants the later
+  write to win without being asked is the `greater` form, if the maintainer allows it.
+- **A `tombstone_wins` space:** a key once removed is never written again there (:706),
+  so an entry that holds a tombstone settles only as a remove naming every token; a put
+  settling it is refused with that reason.
+
+## 7. A remove is not swept until every member holds it
+
+Found right: the mutation's sweep drops a tombstone past its window (:771) with no
+regard to who has seen it, so a put from a side that never saw the remove returns alone.
+In a `keep` space a tombstone is swept only when the window has passed **and** every
+member holds a head that covers it (this node owes that head to no member). During a
+split nothing is swept, so tombstones made in it are held until the heal; a member gone
+for ever holds the sweep until it is removed from the members, as it holds other things.
+Proposed; what the space knows of each member's head is still to read. Test: a tombstone
+older than the window on one side of a split, a put on the other, both kept at the heal.
+
+## 8. The rest
+
+- **What a read answers.** The value is the greatest register of the entry that is not
+  expired. Expiry works per register: an expired sibling is not shown and is swept as an
+  expired register is; an expired value yields to the greatest live sibling. If the
+  value is a tombstone and a live put is its sibling, `get` answers absent, with the
+  conflict flag and the siblings beside it: a host that looks only at the value sees the
+  remove win, as it would today, and the put is held, claimed, listed by `unsettled()`
+  and counted. `list` and `list_at` carry a conflicted key whose value is a tombstone as
+  an item with its siblings, so a mirror built from them (Louhi's need 3) sees it.
+- The unsettled count is of entries holding more than one register as stored; an
+  expired sibling counts until it is swept.
+- `RegisterConflict::found` (one register) is joined by the entry.
+- Test 15 is reworded: what a host reading only the value fields of get, list and
+  list_at sees is unchanged; changed and the watch gain notices when siblings change.
+- **HLC admission:** read above; not a drop, to be proved by a test.
+- **Restamp:** to read; the token rule above already makes stale tokens refuse.
+- A conflict needs no split (Louhi): said in the guide's first paragraph.
+
+## 9. Mixed versions
+
+The head table, corrected: a `keep` space's head is `DGRGHED2` (the form's rule byte,
+`reform_at`, the unsettled count and widest entry); a `greater` space's head stays
+`DGRGHED1`, byte for byte. What a node does with a peer's record it cannot decode is
+still to read; the requirement is a loud refusal of that space on that node (counted,
+in status, logged at most once per interval), never repair against the peer as corrupt.
+
+## Default and the consumers' spaces
+
+- A register space founded by 0.9.0 takes `keep` unless its owner asks for `greater`
+  (if `greater` survives: the maintainer's, asked 2026-12-24).
+- An existing space reforms itself at the first commit by a host that asks for `keep`,
+  which after the default changes is every host that does not ask otherwise, so every
+  node must run 0.9.0 first: the upgrade note says so and the old node's refusal is
+  loud. A host that must not reform yet asks for `greater` by name.
