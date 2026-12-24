@@ -251,11 +251,11 @@ void Node::prepare() {
 void Node::open() {
   const auto scheme = store::SealingScheme::v19(_options.domain.id);
   // The bridges (layout v20's design, "The store key"; TODO/ACTIVE.md, "the node-local
-  // bridge"): until the cut, the store is sealed under a key from the cluster key's SHA-256
-  // master and its ledgers under 0.14's HKDF-SHA256 node-local key.
+  // bridge"): until the cut, the store's ledgers are sealed under 0.14's HKDF-SHA256
+  // node-local key. The store key is whatever the root gave, so the line claims no master.
   _logger.warn("store " + _options.state.string() + " is layout v" + std::to_string(store::layout_version) +
-               ", sealed under the bridge key from the SHA-256 cluster master and its ledgers under the node-local bridge key (HKDF-SHA256); "
-               "dagda-migrate --to-v20 moves both to the v2 keys");
+               ", sealed under the storage key the root gave and its ledgers under the node-local bridge key (HKDF-SHA256); "
+               "the move to the v2 keys comes with layout v20 in Dagda 0.10.0");
 
   // The state first: its lock, then nothing else on it until its layout is
   // accepted. A v18 backend is refused here too, before anything is written.

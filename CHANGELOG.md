@@ -32,8 +32,8 @@ Changed:
 - **Built on Dannan 0.15.0** (its crypto ports and custody v2). The root builds Dannan's `StandardSuite` and gives
   it to `dannan::Node` and custody. The node-local key stays on the bridge until the v20 cut: HKDF-SHA256 from the
   seal root (`Identity::derive_local_v1`), which the ledgers and node-local heads on disk are sealed under, and the
-  node's startup WARN names it; `dagda-migrate --to-v20` re-seals them under Dannan's HKDF-SHA384 `derive_local`,
-  so the cut runs on Dannan 0.15.x. The wrap key moves to `derive_local` now (nothing persisted is wrapped to it).
+  node's startup WARN names it and says the move comes with layout v20 in Dagda 0.10.0, whose migration re-seals
+  them under Dannan's HKDF-SHA384 `derive_local`. The wrap key moves to `derive_local` now (nothing persisted is wrapped to it).
   **`migrate_state`, `migrate_state_back` and `write_manifest` take the node-local key from the root**, not
   custody; `StorageKey::derive_node_local(custody, kdf_v1)` makes it, through the suite's `kdf_v1`. An operator
   runs `dannan-custody upgrade` before `dagda-migrate` on a node whose custody is still v1
@@ -344,8 +344,10 @@ New:
 - **Layout v20's storage key label**, `domain::storage_key_label_v2` ("dagda/storage/2"): the key the v20 cut
   re-seals the store under, `StorageKey(v2.derive(storage_key_label_v2, 32))`, pinned to Dannan's known answer
   (`DomainStorageKey.MatchesDannansVersionTwoKnownAnswer`).
-- **A WARN at startup while the store is on the bridge key**: a v19 store is sealed under a key from the SHA-256
-  cluster master, and the node says so once per store, naming `dagda-migrate --to-v20`
+- **A WARN at startup while the store is on the bridge key**: a v19 store's ledgers are sealed under the node-local
+  bridge key, and the node says so once per store, saying the move to the v2 keys comes with layout v20 in Dagda
+  0.10.0. It names no tool this release lacks and claims nothing of which master the root's storage key came from,
+  so a cluster founded on the v2 storage key is not told it is on the SHA-256 bridge
   (`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`).
 - **Layout v20's ids, computed beside v19's**: `store::object_id_v20`, `heads::space_id_v20`, `domain::domain_v2`
   and `domain::node_local_domain_v2`, SHA-384 through the Hash port the root chose, as Dannan's
