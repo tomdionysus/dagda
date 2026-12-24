@@ -15,9 +15,11 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -1925,6 +1927,130 @@ TEST(HeadsRegisterKeepBoth, TheWorstLeafConflictedOnEveryKeyStaysWithinTheNodeBo
     EXPECT_EQ(got->refs.size(), inline_refs);
     EXPECT_EQ(got->siblings[0].refs.size(), inline_refs);
   }
+}
+
+// Every node of a head's tree that bears `magic`.
+std::vector<ObjectId> nodes_bearing(Bench& bench, const BenchNode& node, std::string_view magic) {
+  std::vector<ObjectId> nodes;
+  bench.map.tree().collect_nodes(*RegisterMap::head_of(node.state).root, bench.store, nodes);
+  std::vector<ObjectId> out;
+  for (const auto& id : nodes) {
+    const auto bytes = bench.store.get(id);
+    if (bytes && bytes->size() >= 4 && std::string_view(reinterpret_cast<const char*>(bytes->data()), 4) == magic) out.push_back(id);
+  }
+  return out;
+}
+
+// 24 (the spill, a). A later-write-wins leaf holding the largest register is today's bytes,
+// written out here field by field: the spill is a keep-both form's alone.
+TEST(HeadsRegisterKeepBoth, ALaterWriteWinsLeafOfTheLargestRegisterIsTodaysBytes) {
+  Bench bench(later_write_wins());
+  auto a = bench.node(1);
+  const std::vector<ObjectId> refs{fake_object(1), fake_object(2)};
+  (void)bench.commit(a, {RegisterOp::put("k", Bytes(RegisterMap::value_max_bytes, 'v'), refs)});
+  const auto held = bench.held(a, "k");
+  ASSERT_TRUE(held);
+  ASSERT_FALSE(held->dot);
+  dannan::net::Writer want;
+  want.raw(std::array<uint8_t, 4>{'R', 'G', 'L', '1'});
+  want.u32(1);
+  want.string("k");
+  want.u8(0);  // no flag
+  want.u64(held->stamp);
+  want.fixed(held->node.bytes);
+  want.i64(held->written_ns);
+  want.bytes(Bytes(RegisterMap::value_max_bytes, 'v'));
+  want.u8(1);  // refs inline
+  want.u32(2);
+  for (const auto& ref : refs) want.fixed(ref.bytes);
+  const auto leaf = bench.store.get(*RegisterMap::head_of(a.state).root);
+  ASSERT_TRUE(leaf);
+  EXPECT_EQ(*leaf, want.take());
+}
+
+// 24 (the spill, b and c). Siblings past the inline threshold go to a spill node the leaf
+// names: its objects are counted with the entry and its node is collected and claimed with
+// the tree, so nothing spilled is swept; a walk that meets a node it does not know refuses it
+// by its magic rather than stepping past it.
+TEST(HeadsRegisterKeepBoth, ASpilledSiblingIsCountedCollectedAndClaimed) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("k", Bytes(RegisterMap::value_max_bytes, 'a'), {fake_object(1)})});
+  (void)bench.commit(b, {RegisterOp::put("k", Bytes(RegisterMap::value_max_bytes, 'b'), {fake_object(2)})});
+  const auto before = *RegisterMap::head_of(a.state).root;
+  (void)bench.fold(a, b);
+  const auto root = *RegisterMap::head_of(a.state).root;
+
+  const auto spills = nodes_bearing(bench, a, "RGS1");
+  ASSERT_EQ(spills.size(), 1U) << "a 64 KiB sibling is past the inline threshold";
+  const auto leaf = bench.store.get(root);
+  ASSERT_TRUE(leaf);
+  EXPECT_LT(leaf->size(), RegisterMap::value_max_bytes + 4096U) << "the leaf holds one value, not two";
+
+  const auto held = bench.held(a, "k");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(held->siblings.size(), 1U);
+  const auto references = bench.map.tree().references(*held);
+  for (const auto seed : {1, 2}) EXPECT_NE(std::find(references.data.begin(), references.data.end(), fake_object(seed)), references.data.end()) << seed;
+  EXPECT_NE(std::find(references.children.begin(), references.children.end(), spills[0]), references.children.end()) << "the census counts the spill node";
+
+  std::vector<ObjectId> claimed;
+  bench.map.tree().collect_changes(before, root, bench.store, claimed);
+  EXPECT_NE(std::find(claimed.begin(), claimed.end(), spills[0]), claimed.end()) << "the commit claims the spill node";
+  const auto children = bench.map.tree().node_children(*leaf);
+  EXPECT_NE(std::find(children.begin(), children.end(), TreeNodeChild{false, spills[0]}), children.end());
+  const auto spill = bench.store.get(spills[0]);
+  ASSERT_TRUE(spill);
+  const auto spilled = bench.map.tree().node_children(*spill);
+  const auto sibling_ref = held->siblings[0].refs.at(0);
+  EXPECT_NE(std::find(spilled.begin(), spilled.end(), TreeNodeChild{true, sibling_ref}), spilled.end());
+
+  auto refused = [](const std::function<void()>& run, std::string_view magic) {
+    try {
+      run();
+      ADD_FAILURE() << "a node of " << magic << " was not refused";
+    } catch (const DecodeError& error) {
+      EXPECT_NE(std::string(error.what()).find(magic), std::string::npos) << error.what();
+    }
+  };
+  Bytes unknown = text("QQQ1");
+  unknown.resize(64);
+  refused([&] { (void)bench.map.tree().node_children(unknown); }, "QQQ1");
+  refused(
+      [&] {
+        Bytes out;
+        TreeChildReader(bench.store, bench.map.tree().form()).read(spills[0], out, 1);
+      },
+      "RGS1");
+}
+
+// 24 (the spill, d). One key with more siblings than one spill node holds: the spill is a
+// sequence of two nodes or more, each within its bound, and every sibling reads back.
+TEST(HeadsRegisterKeepBoth, SiblingsPastOneSpillNodesBoundGoToASecond) {
+  constexpr size_t spill_bound = 1U << 20;  // the keep-both form's spill node
+  constexpr uint8_t writers = 18;           // seventeen 64 KiB siblings pass the bound
+  Bench bench;
+  std::vector<BenchNode> nodes;
+  for (uint8_t n = 1; n <= writers; ++n) {
+    nodes.push_back(bench.node(n));
+    (void)bench.commit(nodes.back(), {RegisterOp::put("k", Bytes(RegisterMap::value_max_bytes, static_cast<uint8_t>('A' + n)), {fake_object(n)})});
+  }
+  for (size_t n = 1; n < nodes.size(); ++n) (void)bench.fold(nodes[0], nodes[n]);
+  const auto spills = nodes_bearing(bench, nodes[0], "RGS1");
+  EXPECT_GE(spills.size(), 2U);
+  for (const auto& id : spills) EXPECT_LE(bench.store.get(id)->size(), spill_bound);
+  const auto got = bench.get_register(nodes[0], "k");
+  ASSERT_TRUE(got);
+  ASSERT_EQ(got->siblings.size(), writers - 1U);
+  std::set<uint8_t> fills{got->value.at(0)};
+  for (const auto& sibling : got->siblings) {
+    EXPECT_EQ(sibling.value.size(), RegisterMap::value_max_bytes);
+    fills.insert(sibling.value.at(0));
+  }
+  EXPECT_EQ(fills.size(), writers) << "every writer's value is held once";
+  const auto references = bench.map.tree().references(*bench.held(nodes[0], "k"));
+  for (uint8_t n = 1; n <= writers; ++n) EXPECT_NE(std::find(references.data.begin(), references.data.end(), fake_object(n)), references.data.end()) << int(n);
 }
 
 // 26. The merge is commutative, associative and idempotent, and two reconcilers of a pair
