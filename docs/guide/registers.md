@@ -249,7 +249,9 @@ node that has not arrived yet.
 - `list(space, prefix, from, operations)` answers a page of live registers under `prefix`,
   in key order, after the cursor `from`. Each key visited costs one of `operations`,
   tombstones and expired registers included though they are not answered, and the walk also
-  stops at the call's deadline. A page that stopped before the end carries `page.next`, the
+  stops at the call's deadline. A key whose greatest register is a tombstone with a live
+  sibling is answered, the tombstone with its flag and its siblings: the key is unsettled,
+  not absent, and a load from `list` or `list_at` sees what `changed` would carry. A page that stopped before the end carries `page.next`, the
   cursor to pass as `from` for the next page.
 
 A remove writes a tombstone, which the two reads tell apart:

@@ -1022,7 +1022,9 @@ class DAGDA_EXPORT Context {
     /// The same, waited for on this thread.
     RegisterRead get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline);
     /// Live registers under `prefix` after `from`, one budget operation per key visited, at
-    /// most `operations` of them, the walk also bounded by the deadline.
+    /// most `operations` of them, the walk also bounded by the deadline. A tombstone above a
+    /// live sibling is listed with its flag and siblings (RegisterMap::list), so a load sees
+    /// the conflict that changed() would carry.
     /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, Listed done);

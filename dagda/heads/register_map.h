@@ -498,8 +498,9 @@ class DAGDA_EXPORT RegisterMap {
   /// The register with its tombstone flag; absent for none or an expired one.
   std::optional<Register> get_register(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const;
   /// Live registers under `prefix` after the cursor, in key order, one budget operation per
-  /// key visited, tombstones and expired ones passed over but paid for. A page stopped by
-  /// the budget carries the cursor to go on from; the last says Stop::end.
+  /// key visited, tombstones and expired ones passed over but paid for. A tombstone above a
+  /// live sibling is listed, with its flag and its siblings: the key is unsettled, not absent.
+  /// A page stopped by the budget carries the cursor to go on from; the last says Stop::end.
   dannan::sched::Page<std::pair<std::string, Register>, std::string> list(const SpaceView& view, std::string_view prefix,
                                                                           dannan::sched::Cursor<std::string> cursor, dannan::sched::Budget& budget,
                                                                           const TreeNodeStore& nodes) const;
