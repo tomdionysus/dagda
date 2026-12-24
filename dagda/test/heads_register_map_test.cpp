@@ -2228,6 +2228,9 @@ TEST(HeadsRegisterKeepBoth, OnlyASpaceThatKeepsBothAsksWhetherTheHeadsFork) {
 // fork. A node that keeps less history merges them as no fork; when its merge meets one that kept
 // both, the write is still held: each register bears its own node's dot, which the other side's
 // clock does not cover, so neither merge has a register to drop.
+// A pin, never red: it holds because a register bears its own node's dot and never the host's
+// identity. A change that makes a register carry the host's identity makes the two retried
+// registers share a dot the other clock covers, and must make this test fail first.
 TEST(HeadsRegisterKeepBoth, AHostRetryToldAsAForkKeepsItsWriteThroughANonForkMerge) {
   Bench bench;
   auto a = bench.node(1);
