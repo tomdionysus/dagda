@@ -244,8 +244,8 @@ Fixed:
   split each side counted itself as the whole cluster, and both could be granted one lease at one epoch. Now a member
   that is down or cut off still counts, so at most one side can. **The cost: no lease is taken, released or taken over
   while half or more of the members are away, so in a cluster of two nodes neither takes over from the other while it
-  is down.** `Nodes::retire()` takes a node gone for good out of the count. Only the lease space counts so
-  (`SpaceSpec::majority_of_members`); a host's own majority spaces keep the active nodes (`docs/guide/leases.md`).
+  is down.** `Nodes::retire()` takes a node gone for good out of the count. Every majority counts so, a host's own
+  majority spaces included (the entry on `heads::RegisterOptions::majority` below; `docs/guide/leases.md`).
 - **A lease is claimed only on a record compared with a majority.** `acquire` and `take_over` can
   now answer `failed`, with nothing written, where they claimed before. `docs/guide/leases.md` says when and what to do.
 - **A converged read holds its space for one `survey_call` at most.** A peer that never answers could hold a converged
@@ -289,11 +289,20 @@ New:
   page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
   roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.
 - **A register commit that outlives its node** (`heads::RegisterOptions::majority`). A commit in a space opened with it
-  finishes only once a majority of the active nodes hold it. One that fewer took is unfinished, with
-  `MutationEvidence::short_of_majority`, `held` and `needed`, and the commit that stands on this node in `outcome` (a
-  register commit's versions in `written`); a head space's mutation with `SpaceSpec::majority` says the same, where it
-  gave only a reason before. Guide: Registers, "A commit that outlives its node". Test:
+  finishes only once a majority of the cluster's agreed members hold it. One that fewer took is unfinished, with
+  `MutationEvidence::short_of_majority`, and the commit that stands on this node in `outcome` (a register commit's
+  versions in `written`); a head space's mutation with `SpaceSpec::majority` says the same, where it gave only a reason
+  before. **The majority is of the members, never of the nodes present** (the maintainer, 2026-12-24): a node cut off
+  from the rest keeps its write and answers short, 1 held of the 2 a cluster of three needs, where it used to count
+  itself the whole cluster after about 30 s and answer finished. **The cost: with half or more of the members away no
+  commit in such a space finishes until they are back or an operator retires those gone for good
+  (`Nodes::retire()`); two members need both.** Guide: Registers, "A commit that outlives its node". Test:
   `SimStore.AMajorityRegisterCommitOutlivesItsNodeAndOneCutOffSaysItStandsHereAlone`.
+- **Every commit says how many nodes hold it.** `MutationEvidence::held`, `needed` and `members` are filled on a
+  finished commit as on a short one (they were filled only on a short one): the nodes seen to hold it, how many had
+  to, and the cluster's agreed members. A space that asks no majority answers held 1, needed 1: the commit is on its
+  node alone when the call returns. `heads::CommitOutcome` and `heads::CommitNotReplicated` carry the same counts.
+  Test: `SimStore.ARegisterCommitSaysHowManyNodesHoldItAndOfHowManyMembers`.
 - **A peer's wrap key, fetched from the node** (`domain::WrapKeys`, `Node::wrap_keys()`). `fetch(peer, deadline,
   executor, done)` asks the node for the key its advert names, over the session Dannan's handshake authenticated,
   checks it against the advertised digest, and keeps it by digest; it gives the key with the certificate Dannan's

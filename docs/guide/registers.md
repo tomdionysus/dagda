@@ -285,16 +285,36 @@ Do this on as many of the nodes that stay as should hold the space.
 ### A commit that outlives its node
 
 Since 0.9.0, `RegisterOptions::majority = true` makes a commit finish only once a majority of the
-active nodes hold it, with the tree nodes it added. Use it for a record that must survive the loss
-of the node that wrote it. It costs a round trip to the peers for each commit. A node alone is its
-own majority, and two nodes need both. The option is not recorded in the head: it binds only the
-commits of the node that opens with it, so every node that writes the space sets it alike.
+cluster's agreed members hold it, with the tree nodes it added. Use it for a record that must
+survive the loss of the node that wrote it. It costs a round trip to the peers for each commit.
+The option is not recorded in the head: it binds only the commits of the node that opens with it,
+so every node that writes the space sets it alike.
 
-When too few nodes take the commit, `finished` is false and `mutation.short_of_majority` is true.
-The write is not undone. It stands on this node, may still reach the peers, and is in
-`mutation.outcome`, with each key's version in `written`; `held` and `needed` count the nodes.
-Write again to confirm it: the next commit here that finishes carries the earlier one with it. A
-conditional write must expect the version in `written`, not the one before.
+The majority is of the members, not of the nodes present just then. A member that is down or cut
+off still counts. In a cluster of three, two nodes that reach each other finish their commits, and
+one cut off from both does not. A cluster of one member is its own majority, and two members need
+both. So no answer claims more nodes than hold the commit.
+
+Every commit's evidence counts the nodes, whether it finished or not: `mutation.held` is how many
+were seen to hold it, this node included, `mutation.needed` how many had to, and
+`mutation.members` how many members the cluster has, those away included. `held` is not a count of
+all that hold it: the call answers as soon as enough do. In a space opened without the option a
+commit answers `held` 1 and `needed` 1: it is on this node alone when the call returns, and the
+peers get it afterwards.
+
+When too few members take the commit, `finished` is false and `mutation.short_of_majority` is
+true. The write is not undone and is never dropped. It stands on this node, is owed to the peers,
+and is in `mutation.outcome`, with each key's version in `written`. A node cut off from both
+others in a cluster of three answers `held` 1 of `needed` 2. Write again to confirm it: the next
+commit here that finishes carries the earlier one with it. A conditional write must expect the
+version in `written`, not the one before.
+
+**A member that has gone for good keeps its place in the count.** While half or more of the
+members are away no commit in such a space finishes: each stands on its node, short of its
+majority. An operator takes a lost member out with `dannan::Nodes::retire()`, on each node that is
+left, and the rest are a majority again. Retire only a node that will not come back: retiring one
+that is merely cut off lets both sides of the split finish commits. Leases count the same way
+([Leases](leases.md)).
 
 When the deadline passes first, neither flag is set and the commit may or may not have landed, as
 in any space: read the key before writing again.
@@ -309,8 +329,8 @@ which agree with it:
 
 | `settled` | What happened | What to do |
 |---|---|---|
-| `finished` | The commit stands here (and on a majority, when the space asks for one), or a commit already there covers it. | Nothing. |
-| `short_of_majority` | It stands here; too few peers were seen to take it. `outcome`, `written`, `held` and `needed` say what and how many. | Write again to confirm it, expecting the version in `written`. |
+| `finished` | The commit stands here (and on a majority of the members, when the space asks for one), or a commit already there covers it. `held`, `needed` and `members` say how many nodes. | Nothing. |
+| `short_of_majority` | It stands here; too few members were seen to take it. `outcome`, `written`, `held`, `needed` and `members` say what and how many. | Write again to confirm it, expecting the version in `written`. |
 | `refused` | Nothing was written: a condition failed (`conflict`), the space or the register space is not open here, the node is stopping or runs with heads off, or the read the commit would stand on was cut short. `why` says which. | Act on `why`; writing again is safe. |
 | `stopped` | A long walk inside it was told to stop. | Try again once the node is running. |
 | `may_land` | The deadline passed with it still running, or it failed after this node took it. | Read the key before writing again. |

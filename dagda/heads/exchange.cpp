@@ -875,19 +875,17 @@ PublishedCommit Exchange::publish_commit(const std::vector<Peer>& nodes, const R
 
 PublishedCommit Exchange::publish_to_active(const Record& record) { return publish_commit(_context.nodes().active(), record, {}, FrameType::control); }
 
-std::set<NodeId> Exchange::majority_nodes(const std::vector<Peer>& active) const {
-  std::set<NodeId> out;
-  if (_space->spec().majority_of_members)
-    out = _context.nodes().members();
-  else
-    for (const auto& peer : active) out.insert(peer.id);
+std::set<NodeId> Exchange::majority_nodes() const {
+  auto out = _context.nodes().members();
   if (out.empty()) out.insert(self());
   return out;
 }
 
+size_t Exchange::members() const { return majority_nodes().size(); }
+
 std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
   const auto active = _context.nodes().active();
-  const auto counted = majority_nodes(active);
+  const auto counted = majority_nodes();
   const auto me = self();
   const size_t count = counted.size();
   const size_t needed = count / 2 + 1;
@@ -1439,7 +1437,7 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
   if (replica.committed().generation <= 1) (void)discover_or_form({}, nullptr, &read);
   read.left.clear();
   const auto active = _context.nodes().active();
-  auto silent = majority_nodes(active);  // those not asked below: members that are not active
+  auto silent = majority_nodes();  // those not asked below: members that are not active
   const size_t count = silent.size();
   const size_t needed = count / 2 + 1;
 
