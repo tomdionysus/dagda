@@ -931,6 +931,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   - One-time, announced whole-cluster stops for format changes stay allowed, with the maintainer's yes and a way back. From 0.10.0, node-by-node upgrades are required, with the mixed-version gate (case 28).
   - Keep-both and 0.9.0 go on as planned.
   - Claims-follow-placement is recorded for v20 in 0.10.0. It goes to the maintainer with the drain round, no code until sequenced.
+  - **Owed to Ilmarinen:** tell it if 0.10.0 changes what `replicated` counts (today a majority of the set as placed at the write, a dead member counted).
   - **L2 lines up with Dannan's placement design:** read the paper when Dannan sends it, and tell the coordinator whether L2 needs more from it.
 - **2026-12-24, about 15:45Z (the coordinator): case 28's result accepted, with two consequences.** 0.8.6 and 0.9.0 never meet (Dannan 0.15.0 speaks wire 3 alone; custody v1 is refused until `dannan-custody upgrade`), so the move to 0.9.0 is a whole-cluster stop with a custody upgrade, as docs/guide/upgrade.md says. (1) Case 28's two-node harness becomes the real mixed-version gate between 0.9.0 and 0.10.0 (Dannan 0.15.0 against 0.16.0 over wire 3), owed at 0.10.0. (2) Reopening 0.8.6 data on 0.9.0, after the custody upgrade and a new CA, joins 0.9.0's upgrade journey, run from a real 0.8.6 directory as Lugh's is.
 - **2026-12-24 (the coordinator's mend): claim waits use `claim-board wait --any`**, never a named machine, unless the tree exists only there; then copy the tree. Never prefer a node.
