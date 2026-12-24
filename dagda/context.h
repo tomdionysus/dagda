@@ -625,6 +625,12 @@ class DAGDA_EXPORT Context {
   /// what a caller gets is cluster-wide and survives a restart. Only a node
   /// with NodeOptions::heads off holds them in its memory alone
   /// (lease::LocalLeaseRecords), seen by no other node and forgotten on restart.
+  /// Every answer of acquire(), take_over() and release() says how it settled
+  /// (lease::Settled, contract version 9) and names the lease it proposed, so a
+  /// host decides from values, never from `why`: a name that cannot be a lease
+  /// is lease::Settled::invalid, a node stopping or stopped answers
+  /// lease::Settled::refused, and a claim that may yet land names the lease to
+  /// ask standing() with.
   class Leases {
    public:
     /// An acquisition's completion, with what it came to.

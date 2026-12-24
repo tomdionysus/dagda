@@ -82,6 +82,24 @@ node holds it afterwards and whose `why` says how it decided:
 
 A `failed` acquisition whose deadline passed may still land. Reading the record tells you.
 
+### How an answer settled (from 0.9.0, contract version 9)
+
+Decide what to do next from `settled`, never from `why`. `lease::Acquisition` and `lease::Release` both
+carry it, a `lease::Settled`, and `proposed`, the lease the call asked to write: this node at the next
+epoch for a claim, no holder at the next epoch for a release. `proposed` is empty when nothing was asked.
+
+| `settled`           | What it means                                                                                  | What to do |
+|---------------------|------------------------------------------------------------------------------------------------|------------|
+| `finished`          | The call ran to its end: every outcome but `failed`, and every release that was answered.      | Act on the outcome. |
+| `may_land`          | The answer came first (the deadline passed, or the fault is not placed): the claim may land.   | Ask `standing(scope, name, *proposed)` later; never claim the name again as if it were free. |
+| `short_of_majority` | The claim was offered and no majority was seen to hold it. It may stand on some nodes.         | As `may_land`: `proposed` names it. Try again after a pause. |
+| `refused`           | Nothing was written: too few members compared, or the node is stopping or stopped.             | Try again later; no epoch was used. |
+| `invalid`           | The name cannot be a lease: it is empty, the scope holds a NUL byte, or the scope, a NUL and the name take more than `max_lease_name` (4096) bytes. | Fix the call. Nothing was asked of any node. |
+
+`may_land` is the value nothing has set, so an answer is never read as refused by mistake. Before 0.9.0 an
+empty name was written as a lease named only by its scope, and a name past the bound failed only after the
+majority read; both are now `invalid` at once.
+
 ### The record is compared with a majority before a claim is written
 
 From 0.9.0 a claim, by `acquire` or `take_over`, is written only once this node's record has been compared

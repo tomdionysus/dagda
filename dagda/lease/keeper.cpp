@@ -8,7 +8,10 @@
 #include "dagda/lease/keeper.h"
 
 #include <boost/asio/post.hpp>
+#include <type_traits>
 #include <utility>
+
+#include "dagda/lease/lease_table.h"
 
 namespace dagda::lease {
 
@@ -21,6 +24,29 @@ namespace {
 std::string describe(const Lease& lease) { return dannan::identity::to_string(lease.holder) + " at epoch " + std::to_string(lease.epoch); }
 
 std::string ms(milliseconds value) { return std::to_string(value.count()) + " ms"; }
+
+// Why a lease's scope and name cannot be written, or empty when they can (Epona's L5). The record's
+// key is the scope, a NUL and the name, so a scope holding a NUL would alias another lease.
+std::string invalid_name(const std::string& scope, const std::string& name) {
+  if (name.empty()) return "a lease name is never empty";
+  if (scope.find('\0') != std::string::npos) return "a lease scope never holds a NUL byte";
+  if (scope.size() + 1 + name.size() > max_lease_name) {
+    return "the lease's scope and name take " + std::to_string(scope.size() + 1 + name.size()) + " bytes, past " + std::to_string(max_lease_name);
+  }
+  return {};
+}
+
+template <class Out, class Done>
+bool refuse_invalid(const std::string& scope, const std::string& name, const boost::asio::any_io_executor& executor, Done& done) {
+  auto why = invalid_name(scope, name);
+  if (why.empty()) return false;
+  Out out;
+  if constexpr (std::is_same_v<Out, Acquisition>) out.outcome = Acquisition::Outcome::failed;
+  out.settled = Settled::invalid;
+  out.why = "not written: " + std::move(why);
+  boost::asio::post(executor, [done = std::move(done), out = std::move(out)]() mutable { done(std::move(out)); });
+  return true;
+}
 
 }  // namespace
 
@@ -119,6 +145,7 @@ Lease LeaseKeeper::next(const std::optional<Lease>& current) const { return Leas
 
 void LeaseKeeper::acquire(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
                           boost::asio::any_io_executor executor, Done done, size_t rank, std::optional<milliseconds> absence) {
+  if (refuse_invalid<Acquisition>(scope, name, executor, done)) return;
   // Rank waits are kept per lease: the scope and name, apart.
   const auto key = scope + std::string(1, '\0') + name;
   // The record held here starts the acquire and never decides a write: a claim is written only on
@@ -130,6 +157,7 @@ void LeaseKeeper::acquire(LeaseRecords& records, const std::string& scope, const
 
 void LeaseKeeper::take_over(LeaseRecords& records, const std::string& scope, const std::string& name, std::chrono::milliseconds deadline,
                             boost::asio::any_io_executor executor, Done done) {
+  if (refuse_invalid<Acquisition>(scope, name, executor, done)) return;
   const auto key = scope + std::string(1, '\0') + name;
   // As acquire(): the record held here starts the take-over, the join's majority view decides it.
   const auto current = records.read_held(scope, name);
@@ -141,6 +169,7 @@ void LeaseKeeper::take_over(LeaseRecords& records, const std::string& scope, con
 
 void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const std::string& name, const Lease& mine, std::chrono::milliseconds deadline,
                           boost::asio::any_io_executor executor, Released done) {
+  if (refuse_invalid<Release>(scope, name, executor, done)) return;
   // As acquire(): the record held here starts the release; the join folds with the converged view
   // before it writes, and a refresh queued now would only stand ahead of that read.
   const auto current = records.read_held(scope, name);
@@ -148,6 +177,7 @@ void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const
   if (!stands.holds) {
     Release out;
     out.lease = current;
+    out.settled = Settled::finished;
     out.why = "not this node's to release: " + stands.why;
     out.from_held_record = true;
     out.record_age = records.held_age();
@@ -158,6 +188,8 @@ void LeaseKeeper::release(LeaseRecords& records, const std::string& scope, const
   records.join(scope, name, proposed, deadline, executor, [proposed, done = std::move(done)](LeaseRecords::Joined joined) {
     Release out;
     out.lease = joined.standing;
+    out.proposed = proposed;
+    out.settled = joined.failure.empty() ? Settled::finished : joined.failed_as;
     if (!joined.failure.empty()) {
       out.why = "not written: " + joined.failure;
     } else if (joined.standing && released(*joined.standing) && joined.standing->epoch == proposed.epoch) {
@@ -178,6 +210,7 @@ void LeaseKeeper::claim(LeaseRecords& records, const std::string& scope, const s
     out.why = std::move(decision.why);
     out.from_held_record = true;
     out.record_age = records.held_age();
+    out.settled = Settled::finished;
     out.outcome = decision.kind == Decision::Kind::held_here ? Acquisition::Outcome::held
                   : decision.kind == Decision::Kind::waiting ? Acquisition::Outcome::waiting
                                                              : Acquisition::Outcome::held_elsewhere;
@@ -189,6 +222,8 @@ void LeaseKeeper::claim(LeaseRecords& records, const std::string& scope, const s
                [self = _self, proposed, why = std::move(decision.why), done = std::move(done)](LeaseRecords::Joined joined) {
                  Acquisition out;
                  out.lease = joined.standing;
+                 out.proposed = proposed;
+                 out.settled = joined.failure.empty() ? Settled::finished : joined.failed_as;
                  if (!joined.failure.empty()) {
                    out.outcome = Acquisition::Outcome::failed;
                    out.why = why + "; not written: " + joined.failure;
