@@ -6,6 +6,14 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
+**State at 2026-12-24 00:01Z (read this first; the detail is below).** 0.9.0 now carries keep-both (the maintainer: "Hold 0.9.0 for it"), which is the critical path of the stack. In order:
+1. **neptune, background task b9kmk9381:** the commit-evidence red (`evidred`, 501961762) is building; when it ends read `evidred-tests.log` over ssh (expected red on `members` and on held/needed when finished) and release neptune at once. Then the mend (described under "The evidence mend" below), its run, and the coordinator's answer on whether a lone node in a majority space may say `finished`.
+2. **Keep-both draft 2, owed to the coordinator; no keep-both code before it has it.** `TODO/2026-12-23-keep-both-design.md` holds draft 1, the rulings, the nine findings, the consumers' needs (Lugh, Lir, Louhi, Kvasir, Manannan) and what is read so far for findings 4 and 8. Still to read and answer: 1, 2, 3, 5, 6, 7, 9, the rest of 8, and `accepted_head_is_ancestor_locked` for the floor case. Red tests may be written meanwhile.
+3. **mars, background wait bgopxfe8a (reserved about 00:38Z):** the repin's two mended cases at c32134309; if green install the prefix once, tell the linkers and give Kvasir its pin. Release at once.
+4. **Land on develop** (advert cap 9f4855d73 with its red 86232bdda, the deb depends check 5fd0d22c1, the docs corrections), one CI wait, counts to the coordinator, COMPLETED.md entry.
+5. Waiting on the coordinator or the maintainer: `finished` for a lone node in a majority space; whether `greater` survives by asking (Lir); the conflict-needs-no-split notice (Louhi); the advert aggregate and the fold rule.
+6. Behind all of it: the Codec-chain reply to Dannan, Mimir's M1 to M8 on large-object draft 3, the fold figures, v20 and P0 stages 2 to 4.
+
 **0.9.0 is DurableStore** (the maintainer, 2026-12-22), on Dannan 0.15.0, carrying what develop holds (wrap/2, P0 stage 1, owed-alone). It is one way: wrap/2 has no wrap/1 path and custody goes to v2, so the whole cluster moves and none goes back. **0.10.0 is the v20 cut and P0 stages 2 to 4**, one way again. Every older "0.9.0" below that names v20 or the P0's later stages means 0.10.0. The changelog says so (develop c5766ec1b).
 
 Next, in order:
