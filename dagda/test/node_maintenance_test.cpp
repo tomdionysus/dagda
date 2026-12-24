@@ -278,8 +278,10 @@ constexpr auto register_deadline = std::chrono::milliseconds(10000);
 store::Bytes bytes_of(std::string_view value) { return store::Bytes(value.begin(), value.end()); }
 
 // A register space opened through the contract, its head read once so it has a view.
-heads::SpaceId open_registers(ClusterNode& node, const std::string& name) {
-  const auto opened = node.api().registers().open(name, Context::Registers::defaults(), register_deadline);
+heads::SpaceId open_registers(ClusterNode& node, const std::string& name, heads::ConcurrentRule rule = heads::ConcurrentRule::keep_both) {
+  auto options = Context::Registers::defaults();
+  options.form.concurrent = rule;
+  const auto opened = node.api().registers().open(name, options, register_deadline);
   EXPECT_TRUE(opened.opened) << opened.why;
   EXPECT_TRUE(node.api().heads().read(opened.space, HeadRead::converged, register_deadline).finished);
   return opened.space;
@@ -1416,7 +1418,8 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
 }
 
 // As above, where the peer wrote twice while this node was down: the head is read here without the one before it.
-// The peer's garbage still goes, by the commit it takes above.
+// The peer's garbage still goes, by the commit it takes above. A later-write-wins space, whose registers do not say
+// which author wrote them, so only the head before can.
 TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   test::TestPorts ports;
   dannan::test::SteppedWall wall(ports.wall().unix_ms());
@@ -1428,9 +1431,9 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   auto& c = cluster.add("c", options);
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  auto registers = open_registers(a, "test/directory");
-  ASSERT_EQ(open_registers(b, "test/directory"), registers);
-  ASSERT_EQ(open_registers(c, "test/directory"), registers);
+  auto registers = open_registers(a, "test/directory", heads::ConcurrentRule::later_write_wins);
+  ASSERT_EQ(open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins), registers);
+  ASSERT_EQ(open_registers(c, "test/directory", heads::ConcurrentRule::later_write_wins), registers);
   const auto garbage = orphan(a, 104);
   const auto kept = orphan(a, 105);
   for (auto* node : {&b, &c}) {
@@ -1456,7 +1459,7 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   ASSERT_EQ(heads.size(), 1u);
   b.start();
   ASSERT_TRUE(cluster.converged());
-  registers = open_registers(b, "test/directory");
+  registers = open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins);
   ASSERT_TRUE(lists(b, registers, again));
   collect_for_sixty_days(b, wall, [&](const std::string& when) {
     const bool parent = b.dagda_node().spaces()->find(registers)->replica().history_contains(heads.front().previous);
@@ -1471,7 +1474,7 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
 }
 
 // A peer's author known here for a space's stays known after a restart, though another node commits last and the peer
-// never writes again: what the peer let go of before is still collected.
+// never writes again: what the peer let go of before is still collected. A later-write-wins space, as above.
 TEST(NodeMaintenance, AQuietPeersGarbageGoesAfterARestartHere) {
   test::TestPorts ports;
   dannan::test::SteppedWall wall(ports.wall().unix_ms());
@@ -1480,8 +1483,8 @@ TEST(NodeMaintenance, AQuietPeersGarbageGoesAfterARestartHere) {
   auto& b = cluster.add("b", stepped_options(wall, 2));
   cluster.start_all();
   ASSERT_TRUE(cluster.converged());
-  auto registers = open_registers(a, "test/directory");
-  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  auto registers = open_registers(a, "test/directory", heads::ConcurrentRule::later_write_wins);
+  ASSERT_EQ(open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins), registers);
   const auto early = orphan(a, 106);
   ASSERT_EQ(orphan(b, 106), early);
   const auto garbage = orphan(a, 107);
@@ -1518,8 +1521,49 @@ TEST(NodeMaintenance, AQuietPeersGarbageGoesAfterARestartHere) {
 
   b.restart();
   ASSERT_TRUE(cluster.converged());
-  registers = open_registers(b, "test/directory");
+  registers = open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins);
   ASSERT_TRUE(lists(b, registers, mine));
+  collect_for_sixty_days(b, wall, [&](const std::string& when) {
+    EXPECT_FALSE(retained(garbage)) << when;
+    EXPECT_TRUE(retained(kept)) << when;
+  });
+  EXPECT_FALSE(b.data().has(garbage));
+  EXPECT_TRUE(b.data().has(kept));
+  a.stop();
+  b.stop();
+}
+
+// In a keep-both space a register says which author wrote it and at which node, so a peer whose commit this node never
+// read as the head is known for a space's by what it has standing: its garbage goes though it never writes again.
+TEST(NodeMaintenance, AQuietPeersGarbageGoesByTheRegistersItHasStanding) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 2));
+  auto& b = cluster.add("b", stepped_options(wall, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  const auto garbage = orphan(a, 109);
+  ASSERT_EQ(orphan(b, 109), garbage);
+  const auto kept = orphan(a, 110);
+  ASSERT_EQ(orphan(b, 110), kept);
+  const auto first = commit_refs(a, registers, "k", {garbage});
+  ASSERT_NE(first.author, a.id());
+  ASSERT_TRUE(commit_refs(a, registers, "kept", {kept}));
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(contract::RetentionClass::data, id).adds.contains(first.author); };
+    return under(garbage) && under(kept);
+  })) << "the peer's claims never reached this node";
+  const auto last = commit_refs(a, registers, "k", {});
+  ASSERT_TRUE(lists(b, registers, last));
+  // Two of this node's above the peer's, so neither the head nor the one before it is the peer's when a pass first runs.
+  ASSERT_TRUE(commit_refs(b, registers, "mine", {}));
+  const auto mine = commit_refs(b, registers, "mine", {});
+  ASSERT_NE(mine.author, first.author);
+  const auto retained = [&](const store::ObjectId& id) { return b.claims().retained(contract::RetentionClass::data, id); };
+  ASSERT_TRUE(retained(garbage)) << "collected before any pass, so nothing is tested";
   collect_for_sixty_days(b, wall, [&](const std::string& when) {
     EXPECT_FALSE(retained(garbage)) << when;
     EXPECT_TRUE(retained(kept)) << when;
