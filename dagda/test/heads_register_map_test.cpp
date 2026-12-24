@@ -1469,7 +1469,9 @@ TEST(HeadsRegisterKeepBoth, ValueReadersSeeOneValueAndChangedNamesASiblingChange
   ASSERT_TRUE(came.items[0].before && came.items[0].after);
   EXPECT_TRUE(came.items[0].before->siblings.empty());
   EXPECT_EQ(came.items[0].after->siblings.size(), 1U) << "the notice carries the sibling";
-  if (value_before->value == value->value) EXPECT_NE(came.items[0].before, came.items[0].after) << "the value stood, the siblings moved";
+  if (value_before->value == value->value) {
+    EXPECT_NE(came.items[0].before, came.items[0].after) << "the value stood, the siblings moved";
+  }
 
   (void)settle(bench, a, "k", "settled");
   const auto settled = a.view();
@@ -1645,7 +1647,7 @@ TEST(HeadsRegisterKeepBoth, AHeadOfAnUnknownRuleIsRefusedAsAnUnknownFormAndCount
   Bench bench;
   auto a = bench.node(1);
   (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
-  auto payload = a.record.payload;
+  Bytes payload(a.record.payload.begin(), a.record.payload.end());
   // The form: stamp, tombstone kind, window (u64), tombstone_wins, then the rule byte.
   const auto& form = RegisterMap::head_of(a.state).form;
   ASSERT_EQ(form.tombstones.window.count(), 0) << "the window's eight bytes are zero in either order";
