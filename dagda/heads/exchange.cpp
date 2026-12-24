@@ -234,6 +234,17 @@ void Exchange::attach(Space& space) {
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.replicator", stop, [this, stop] { replication_loop(stop); }); });
 }
 
+void Exchange::keep_holders_table() {
+  // The notice is nothing: the watch only keeps the table, which held_by_all() reads. stop()
+  // withdraws it with the tracker's other watches.
+  if (_caught_up) (void)_caught_up->watch(_context.time().executor(), [](CaughtUpReport) {});
+  _holders_kept.store(true, std::memory_order_release);
+}
+
+CaughtUpTracker::Holding Exchange::sweep_holding() { return _caught_up ? _caught_up->holding() : CaughtUpTracker::Holding{}; }
+
+std::optional<HeadClock> Exchange::held_by_all() { return _caught_up ? _caught_up->held_by_all() : std::nullopt; }
+
 void Exchange::begin_stop() noexcept {
   _stopping.store(true, std::memory_order_release);
   _calls.stop();
@@ -1078,7 +1089,8 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
     {
       Lock lock(_unacceptable_mutex);
       const auto found = _unacceptable_until.find(hash);
-      if (found != _unacceptable_until.end() && _time.now() < found->second) {
+      if (found != _unacceptable_until.end() && _time.now() < found->second.until) {
+        if (found->second.unadmitted && (!_admit_again || found->second.until < *_admit_again)) _admit_again = found->second.until;
         leave(head);
         continue;
       }
@@ -1140,7 +1152,11 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       leave(head);
       {
         Lock lock(_unacceptable_mutex);
-        _unacceptable_until[hash] = _time.now() + unacceptable_cooldown;
+        const auto now = _time.now();
+        std::erase_if(_unacceptable_until, [&](const auto& entry) { return entry.second.until <= now; });
+        const auto until = now + unacceptable_cooldown;
+        _unacceptable_until[hash] = Unacceptable{until, refused.has_value()};
+        if (refused && (!_admit_again || until < *_admit_again)) _admit_again = until;
       }
       if (refused)
         _logger.warn("not admitting metadata head hash=" + dannan::encoding::hex(hash.bytes) + ": " + *refused);
@@ -1252,7 +1268,9 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   // `left` is the primary parent, the lower hash, so every reconciler of the same head pair
   // produces the same merge commit. A merge is a pure join, not a mutation: a fresh dot of this
   // node's in its clock would make simultaneous reconcilers mint sibling merges for ever.
-  auto result = merge.merge(base, MergeHeads{left, right, left_materialized->state, right_materialized->state, *reader, *commit_nodes, pause});
+  // A fork found turns this node's author where the dot issued twice is its own.
+  const bool fork = merge.reads_fork() && local.forked(left.hash, right.hash);
+  auto result = merge.merge(base, MergeHeads{left, right, left_materialized->state, right_materialized->state, *reader, *commit_nodes, pause, fork});
   if (!result.state) throw MergeUnavailable(result.why.empty() ? "the owner's merge gave no state" : result.why);
   const auto merged_fields = codec.head_fields(result.state);
   if (merged_fields.merge_parents != std::vector<Hash256>{right.hash}) throw std::logic_error("a merge names exactly its secondary as its merge parent");
@@ -2002,6 +2020,10 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
   }
 
   const auto run = _demand.begin();
+  {
+    Lock lock(_unacceptable_mutex);
+    _admit_again.reset();
+  }
   // This run covers every demand so far, but begun within the settle of the last event it has
   // not seen its burst settle: failing, it is retried once the burst has, not after the backoff,
   // even if nothing more arrives. A heal is such a burst, on both sides at once (Lir's finding
@@ -2053,6 +2075,17 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
     turn.ran = true;
     _retry_due = {};
     _retry.succeeded();
+    // A head left unadmitted is owed: the demand stands until it may be tried again.
+    std::optional<dannan::contract::TimePoint> admit_again;
+    {
+      Lock lock(_unacceptable_mutex);
+      admit_again = _admit_again;
+    }
+    if (admit_again) {
+      (void)_demand.request(known_generation());
+      turn.dirty = true;
+      _retry_due = *admit_again;
+    }
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {

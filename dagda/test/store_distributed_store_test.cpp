@@ -24,10 +24,13 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include "dagda/domain/wrap.h"
+#include "dagda/heads/register_map.h"
 #include "dagda/ledger/collector.h"
 #include "dagda/ledger/unreferenced_since.h"
 #include "dagda/store/distributed_store.h"
@@ -809,11 +812,22 @@ TEST(DistributedStore, TheStoresFiguresTravelAsOneAdvert) {
   }));
   const auto seen = record();
   ASSERT_TRUE(seen.has_value());
+  // Four of the store's, the forms this build reads (keep-both), and the lease space's two (its
+  // generation and write copies), which every node with heads holds from its start (D5). Any other
+  // is named here, so the count cannot grow unseen.
+  std::set<std::string> named = {capacity_advert, extents_advert, figures_advert, domain::wrap_advert, heads::forms_advert};
   size_t dagda_adverts = 0;
-  for (const auto& [key, value] : seen->adverts) dagda_adverts += key.rfind("dagda", 0) == 0 ? 1 : 0;
-  // Four of the store's, and the lease space's two (its generation and write copies), which
-  // every node with heads holds from its start (D5).
-  EXPECT_EQ(dagda_adverts, 6u);
+  std::vector<std::string> others;
+  for (const auto& [key, value] : seen->adverts) {
+    if (key.rfind("dagda", 0) != 0) continue;
+    ++dagda_adverts;
+    if (!named.contains(key)) others.push_back(key);
+  }
+  EXPECT_EQ(dagda_adverts, 7u);
+  EXPECT_TRUE(seen->adverts.contains(heads::forms_advert));
+  std::string listed;
+  for (const auto& key : others) listed += " " + key;
+  EXPECT_EQ(others.size(), 2u) << "adverts beyond the named five and the lease space's two:" << listed;
   EXPECT_TRUE(seen->adverts.contains(capacity_advert));
   EXPECT_TRUE(seen->adverts.contains(extents_advert));
   EXPECT_TRUE(seen->adverts.contains(figures_advert));

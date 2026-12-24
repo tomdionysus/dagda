@@ -150,6 +150,11 @@ struct DAGDA_EXPORT SpaceOpened {
   /// space works, by notice, and its peers do not see its generation. `adverts_why` says which and why.
   bool adverts_refused = false;
   std::string adverts_why;  ///< With `adverts_refused`, the advert refused and Dannan's words.
+  /// A keep-both space this node holds no head of yet, while these members have not said they
+  /// read the form: it is open, and its founding is refused (heads::FormNotRead) until they are
+  /// upgraded and heard, or retired. Nothing is written, and it is never founded as
+  /// later-write-wins instead. Empty otherwise.
+  std::vector<heads::NodeId> form_not_read;
 };
 
 /// How much a head read is asked to do: heads::Space's three.
@@ -332,6 +337,9 @@ struct DAGDA_EXPORT RegisterEvidence {
   std::map<std::string, heads::RegisterVersion> written;  ///< Each key written, with its new version.
   std::optional<std::string> conflict;                    ///< The key whose condition failed, when one did.
   std::optional<heads::Register> found;                   ///< The register that key's parent held; none when absent.
+  /// Refused, nothing written, because these members have not said they read the keep-both form:
+  /// a founding or a reform (heads::FormNotRead), retried once they are heard or retired.
+  std::vector<heads::NodeId> form_not_read;
 };
 
 /// A register read (D6). `finished`: it could happen, and `value` is what it found, none
@@ -340,8 +348,11 @@ struct DAGDA_EXPORT RegisterEvidence {
 struct DAGDA_EXPORT RegisterRead {
   bool finished = false;                 ///< The read could happen.
   std::optional<heads::Register> value;  ///< What it found; none for nothing.
-  heads::HeadIdentity at;                ///< The head it read.
-  std::string why;                       ///< Why not, or that the deadline passed.
+  /// The key's other registers, in a space that keeps both of two writes neither of which had
+  /// seen the other: held until the owner settles them. Empty for nearly every key.
+  std::vector<heads::Register> siblings;
+  heads::HeadIdentity at;  ///< The head it read.
+  std::string why;         ///< Why not, or that the deadline passed.
 };
 
 /// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
@@ -984,6 +995,14 @@ class DAGDA_EXPORT Context {
     /// The same, waited for on this thread.
     RegisterEvidence commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline);
 
+    /// The reform (heads::RegisterMap::reform): makes a later-write-wins space keep-both, by name,
+    /// never by default. Refused, filling `form_not_read`, while a member has not said it reads
+    /// the form; refused with `mutation.why` on a head already keep-both.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
+    void reform(const heads::SpaceId& space, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Committed done);
+    /// The same, waited for on this thread.
+    RegisterEvidence reform(const heads::SpaceId& space, std::chrono::milliseconds deadline);
+
     /// At the space's current view (Space::entries_waits): get answers none for a tombstone or an
     /// expired register, get_register a tombstone with its flag. A space with no head
     /// decoded here yet answers unfinished, saying so.
@@ -1043,6 +1062,11 @@ class DAGDA_EXPORT Context {
    private:
     friend class Context;
     Registers(Node& node, heads::RegisterSpaces& spaces) : _node(node), _spaces(spaces) {}
+    // A register commit's work, shared by commit() and reform(): `factory` builds the mutation
+    // from the space's map, filling `written`; `delta` commits it as mutate_delta, else whole.
+    using Build = std::function<heads::MutationFactory(const heads::RegisterMap&, std::shared_ptr<heads::RegisterWritten>)>;
+    void run(const heads::SpaceId& space, Build factory, bool delta, const char* origin, std::chrono::milliseconds deadline,
+             boost::asio::any_io_executor executor, Committed done);
     // The map `space` was opened with here, or none with `why` saying so.
     std::shared_ptr<const heads::RegisterMap> map_of(const heads::SpaceId& space, std::string& why) const;
     Node& _node;

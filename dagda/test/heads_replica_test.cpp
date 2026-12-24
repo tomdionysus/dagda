@@ -1265,6 +1265,79 @@ TEST(HeadsReplica, APeersHeadAtTheLastNumberReservedTellsOfNothing) {
   EXPECT_EQ(replica.reserve_mutation_dot(node, clock), (Dot{own.author, own.sequence + 1}));
 }
 
+// Keep-both design section 12, case 18b: a node put back from a snapshot reverted, which nothing
+// on its disk shows, writes again under a number its peers' heads already cover, on another key.
+// Neither head descends from the other by its links: the reissued dot is told as a fork, from
+// either side.
+TEST(HeadsReplica, ADotIssuedAgainOnAnotherBranchIsAFork) {
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto genesis = bed.genesis();
+  const auto first = record_of(genesis.generation + 1, genesis.hash, head_with({"k1"}, {{author(1), 1}}));
+  const auto peer = record_of(genesis.generation + 1, genesis.hash, head_with({"b"}, {{author(2), 1}}));
+  auto joined = head_with({"k1", "b"}, {{author(1), 1}, {author(2), 1}});
+  joined.merge_parents = {peer.hash};
+  const auto held = record_of(genesis.generation + 2, first.hash, joined);
+  const auto again = record_of(genesis.generation + 1, genesis.hash, head_with({"k2"}, {{author(1), 1}}));
+  for (const auto& record : {first, peer, held, again}) commit_record(*replica, record);
+  ASSERT_EQ(replica->accepted_heads().size(), 2U) << "both heads stand: neither is behind by its links";
+  EXPECT_TRUE(replica->forked(held.hash, again.hash));
+  EXPECT_TRUE(replica->forked(again.hash, held.hash));
+}
+
+// Case 18a: after an ordinary three-way heal, Z = merge(P, Q) and Y = merge(P, merge(Q, R)), Y's
+// clock covers Z's and no link leads from Z to Y. Every commit of Z's that Y lacks is a merge, and
+// R, which Z lacks, raised a number Z has not seen: no fork, so no register Z alone kept comes back.
+TEST(HeadsReplica, AThreeWayHealIsNoFork) {
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto genesis = bed.genesis();
+  const auto p = record_of(genesis.generation + 1, genesis.hash, head_with({"p"}, {{author(1), 1}}));
+  const auto q = record_of(genesis.generation + 1, genesis.hash, head_with({"q"}, {{author(2), 1}}));
+  const auto r = record_of(genesis.generation + 1, genesis.hash, head_with({"r"}, {{author(3), 1}}));
+  auto qr_head = head_with({"q", "r"}, {{author(2), 1}, {author(3), 1}});
+  qr_head.merge_parents = {r.hash};
+  const auto qr = record_of(genesis.generation + 2, q.hash, qr_head);
+  auto y_head = head_with({"p", "q", "r"}, {{author(1), 1}, {author(2), 1}, {author(3), 1}});
+  y_head.merge_parents = {qr.hash};
+  const auto y = record_of(genesis.generation + 3, p.hash, y_head);
+  auto z_head = head_with({"p", "q"}, {{author(1), 1}, {author(2), 1}});
+  z_head.merge_parents = {q.hash};
+  const auto z = record_of(genesis.generation + 2, p.hash, z_head);
+  for (const auto& record : {p, q, r, qr, y, z}) commit_record(*replica, record);
+  ASSERT_EQ(replica->accepted_heads().size(), 2U);
+  EXPECT_FALSE(replica->forked(y.hash, z.hash));
+  EXPECT_FALSE(replica->forked(z.hash, y.hash));
+}
+
+// The node whose number was issued twice turns its author when it finds the fork, as it does
+// when its own commit meets a head bearing its number: no number of the old chain is given again.
+TEST(HeadsReplica, AForkOfItsOwnNumberTurnsTheAuthor) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  auto options = bed.options();
+  options.file_identity = births.reader();
+  Replica replica(std::move(options));
+  const auto node = NodeId::random();
+  const auto own = replica.reserve_mutation_dot(node, {});
+  const auto genesis = bed.genesis();
+  const auto first = record_of(genesis.generation + 1, genesis.hash, head_with({"k1"}, {{own.author, own.sequence}}));
+  const auto peer = record_of(genesis.generation + 1, genesis.hash, head_with({"b"}, {{author(2), 1}}));
+  auto joined = head_with({"k1", "b"}, {{own.author, own.sequence}, {author(2), 1}});
+  joined.merge_parents = {peer.hash};
+  const auto held = record_of(genesis.generation + 2, first.hash, joined);
+  const auto again = record_of(genesis.generation + 1, genesis.hash, head_with({"k2"}, {{own.author, own.sequence}}));
+  for (const auto& record : {first, peer, held, again}) commit_record(replica, record);
+  ASSERT_TRUE(replica.own_files().marks().empty()) << "nothing told of the restore before the fork was looked for";
+  EXPECT_TRUE(replica.forked(held.hash, again.hash));
+  const auto marks = replica.own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].old_author, std::optional(own.author));
+  ASSERT_TRUE(marks[0].new_author);
+  EXPECT_NE(*marks[0].new_author, own.author);
+}
+
 // A merge reserves a number from the clocks it joins, before its head is accepted: the same proof.
 TEST(HeadsReplica, AClockPastTheLastNumberReservedTellsOfARestoreAsTheNextIsGiven) {
   ReplicaBed bed;
