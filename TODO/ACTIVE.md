@@ -922,6 +922,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **2026-12-24, about 12:40Z (the coordinator):** case 24 accepted (red 3, green 210 of 210, sizes in design section 4); the slot-floor reservation accepted (red 3, green 41 of 41); limit 3 of the fork rule is the existing revert limit, not a new fault, provided the host-retry pin shows the write surviving (else a fault, before 0.9.0); the second shared pair is built at Dannan develop 23b3ca39 with Dagda 48b105b7c (one pair for Aonbharr's admin kit and Anghammarad's scope checks), a mend reported. Lugh now comes after Dagda in build priority (the maintainer).
 - **Keep-both's form check at the open (this session's choice, 2026-12-24, to report to the coordinator with the counts):** `Registers::open` founds nothing; when this node holds no head and a member cannot read keep-both, its answer carries `SpaceOpened::form_not_read` and the space stays open. The founding, in the exchange, is refused, and the commit answers `RegisterEvidence::form_not_read`. Reason: joining a keep-both space another node founded must never be refused.
 
 - **2026-12-24: keep-both's member-count warning lives in the register merge** (case 17): the merge is the only place that knows every fold's width, and `RegisterOptions::members` (the roster's size, every member counting) keeps it off the network code. Once per new width past the count, rearmed at or under it.
