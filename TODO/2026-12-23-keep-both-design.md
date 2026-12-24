@@ -625,3 +625,130 @@ in status, logged at most once per interval), never repair against the peer as c
   explicit reform request (not the default), so no consumer meets a refused write on
   upgrade. The reform's mechanics are as in "1 and 2" above.
 - Owed: a table, per consumer, of its register spaces and which rule each takes.
+
+# The coordinator's three arguments on the working answers (2026-12-24 00:10Z), answered
+
+## 1 and 2 again: `reform_at` is withdrawn; nothing is judged by a stamp
+
+The coordinator's case (a) breaks the stamp rule: a node cut off before the reform stamps
+from its own head, so its write made after the reform in real time is stamped below
+`reform_at`, judged seen, and dropped. "Every commit's stamp is above its parent's
+highest" holds only for descendants of the reform's parent, never for a concurrent
+branch. The rule below uses only what a head held: dots and head clocks.
+
+- **Where dots are.** A later-write-wins space is byte for byte today's: `DGRGHED1`, no
+  dots on its registers. A keep-both space's head is `DGRGHED2` and carries one **reform
+  dot** `R`, the dot of the commit that reformed it (or founded it). In a keep-both head
+  a register without a dot is one the reform held, and stands as if it bore `R`. Every
+  register written after the reform bears its commit's dot. (The other choice, every
+  0.9.0 commit writing dots in every register space, makes a later reform exact but
+  costs 40 bytes a register in spaces whose owner asked for no such thing and changes
+  every space's leaves at the upgrade. Not taken; said here so it can be argued.)
+- **The reform** is one ordinary commit by a host that asks for it explicitly: it writes
+  the head as `DGRGHED2` with `R` its own dot, as a full record. It rewrites no leaf.
+- **Keep-both head against keep-both head, same `R`:** draft 1's rule; a register
+  without a dot is tested as `R`.
+- **Keep-both against keep-both, different `R` (two reforms at once, case (b)):** the
+  lower dot governs, a pure function of the two heads, so the same on every node. The
+  other side's registers without dots that the governing side does not hold alike are
+  written with that side's `R` explicitly; those both sides hold alike stay as they
+  are. A head descended only from the other reform may then see a register it replaced
+  come back as a sibling: an over-keep, never a drop.
+- **Later-write-wins head against keep-both head (a write on the old form across the
+  reform, case (a)):** the old head's clock is not covered by the other's (else it is
+  simply behind and no merge is made), so it holds commits the other never saw, and
+  which registers they wrote is not recorded. Every register of the old head that the
+  keep-both side does not hold alike (same stamp, node, content, tombstone, expiry) is
+  therefore **kept as a sibling**, written with the merge commit's dot, marked adopted.
+  Two registers alike but for adopted dots are one register; the lower dot is kept. The
+  keep-both side's registers are tested against the old head's clock as always. The
+  result is keep-both, with the keep-both side's `R`.
+  This over-keeps: across a fork that spans the reform, every key either side wrote
+  becomes a conflict for the owner to settle. It never drops. It is the price of
+  reforming while a member is cut off, and it ends at that one merge.
+- **Later-write-wins against later-write-wins:** today's rule, unchanged.
+- **A map reads the form from the head** it is given. A host whose options ask for
+  later-write-wins by name on a keep-both head is refused at the open: nothing reforms
+  backwards.
+- **Case (c), the check.** The reform is refused, naming them, unless every agreed
+  member has told this node it reads `DGRGHED2` (its version as the exchange learns it,
+  or one byte in the space's advert, remembered per member; where it rides is to settle
+  in the code). A member away that said so earlier does not block; one never heard on
+  0.9.0 blocks until it is heard or retired. No acceptance by all is asked: the merge
+  rule above is what makes a concurrent old-form write safe, the check only keeps an
+  old binary from meeting a head it cannot read.
+- **What an old binary does if it meets one all the same** (read: replica.cpp:1697-1717
+  and :1756-1760; exchange.cpp:1214-1221; space.cpp:316-318): a record whose payload its
+  codec cannot decode is not stored and not accepted (`store_commit` answers false), so
+  the proposer never counts it a holder and goes on owing it; a merge that cannot decode
+  sets the other head aside until the membership changes, warned and counted
+  (`heads_set_aside`). It keeps serving and writing its own head; nothing is repaired as
+  corrupt. Its writes reach the upgraded nodes as an old-form head and are kept by the
+  rule above. Its reads are stale until it is upgraded, when it decodes the head it was
+  owed. Nothing acknowledged is lost. The old binary's refusal is quiet on that node (it
+  cannot be changed now); the upgraded nodes show it as owed. 0.9.0 gains a count and a
+  warning for a head refused as an unknown form, for the next time.
+- Tests, all forced: (a) a node cut off before the reform, its stamps behind, writes on
+  the old form after the reform in real time: kept at the heal; (b) two reforms at once
+  on two sides, the same head on both nodes after the heal, nothing dropped; (c) a
+  reform refused while a member has not said it reads the form, naming it; a head of a
+  rule byte this build does not know, offered: not stored, own head serves, counted, and
+  taken once the build knows it (the same code path an old binary takes).
+
+## 4 again: the four things asked
+
+- **The window.** A peer keeps the links back to where it last re-rooted its history:
+  once it holds one head and the history passes 256 records or 64 MiB
+  (`ExchangeOptions::truncate_records`, `truncate_bytes`; exchange.h:112-113) the head
+  becomes the root. So between none and about 256 commits of that space, and no bound
+  in time: a busy space passes it in minutes. A reverted head inside it is told as a
+  fork for certain (covered by clock, not an ancestor by uncut links); outside it the
+  head is pruned as behind by clock (replica.cpp:1035-1046). It is best taken as: not
+  caught.
+- **How an operator comes to be in it.** Not by a file-level restore: `OwnFiles`
+  (own_files.h:64-73) tells a directory put back by cp, tar or rsync at the open, before
+  the node writes or hears a peer, by its own file's inode and birth time, and the node
+  writes as a new author. What it does not see, in its own words: "a whole file system
+  or virtual machine put back, whose birth times come back with it, and a backup older
+  than own.meta"; and a file system that keeps no birth time. So: a virtual machine
+  snapshot reverted, a file system snapshot rolled back (ZFS, btrfs, LVM), or a disk
+  image written back. Then, as well, the node must take a write before it hears any
+  peer: once a peer's head shows its author numbered past what it reserved, the restore
+  is marked and the author turned (`RestoredBy::peer`, whose own comment names the gap:
+  "commits made between the open and then may bear numbers used before").
+- **Can the open detect it cheaply and refuse to write until a peer is heard?** It
+  cannot detect it: anything in the directory comes back with the directory. A fence
+  (no write after any open until a peer is heard) needs no format change but refuses
+  every write of a node that restarts while cut off, which the maintainer's first ruling
+  forbids (a node alone accepts and persists). **What closes it without refusing
+  anything and without a format change: a node that has not yet heard its members since
+  the open writes as a provisional author.** A fresh random author for the commits made
+  between the open and the moment every agreed member's head has been heard since it
+  (single-member clusters excepted: nobody else holds anything). No peer's clock covers
+  a provisional author's dots, so such a write is never judged seen and its head is
+  never pruned as behind. When the members are heard, the old chain is either shown
+  forked (as now) or proven whole, and the node returns to it. Hearing one peer is not
+  enough: the peer may lack the very commits the revert removed. The cost: one clock
+  entry (40 bytes in every later head of that space) for each open after which a write
+  came before the members were heard. The head clock has no removal today, so this adds
+  to a growth that already exists (every restore and every lost author file adds an
+  author) and must come with a removal: an author entry dropped once every member's
+  head covers it and the author is ended. That removal is new work, the same "every
+  member holds it" gate as finding 7.
+- **Does the lineage proof belong in v20?** It would close it at the merge instead (the
+  clock carrying each author's latest commit hash, so a fork is told with no links),
+  and v20 is the right place for it if it is wanted. It makes the provisional author
+  unnecessary but not wrong. Recommendation: the provisional author with clock removal
+  in 0.9.0 if the maintainer wants the hole closed before keep-both ships; otherwise
+  stated as a limit in 0.9.0 and the lineage proof in v20 (0.10.0).
+
+## 7 again
+
+Taken: a member gone for good stops all sweeping in keep-both spaces until it is retired
+(`Nodes::retire()`), said in the docs beside how a member is removed. What the gate reads
+is the caught-up tracker's table (caught_up.h:65-88): the heads each holder last
+reported, fetched, so their clocks are here; a tombstone is swept when its window has
+passed and every holder's last reported head covers its dot. Status: the age of the
+oldest unswept tombstone would need a walk of the tree (the sweep sees only the leaves a
+commit touches), so what is free is offered: since when the sweep has been held back and
+by which members. If the true oldest age is wanted, the maintenance walk can compute it.
