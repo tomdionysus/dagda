@@ -433,6 +433,11 @@ class DAGDA_EXPORT RegisterMap {
   /// The same through Space::mutate_delta with its default retries, with each key's new
   /// version. Throws what mutation() and Space::mutate_delta throw. mutate_waits.
   RegisterCommit commit(Space& space, std::vector<RegisterOp> ops, std::optional<ExternalIdentity> identity = {}) const;
+  /// The reform (design section 9): one commit that makes a later-write-wins space keep-both,
+  /// its own dot the head's `reform`, writing the head whole and no leaf. Refused
+  /// (RegisterRefused) on genesis and on a head already keep-both. Asked for by a host by
+  /// name, never by an option's default.
+  MutationFactory reform(std::shared_ptr<RegisterWritten> written = nullptr) const;
 
   /// Nothing, or why this node may not read or write `view` with these options. Genesis
   /// records no options and is never refused. Waits on nothing.

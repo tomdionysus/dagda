@@ -1346,6 +1346,11 @@ SpaceSpec RegisterMap::spec(std::string name, RegisterOptions options, const dan
   return map.spec(std::move(name));
 }
 
+MutationFactory RegisterMap::reform(std::shared_ptr<RegisterWritten> written) const {
+  (void)written;
+  return [](const State&) -> std::unique_ptr<Mutation> { throw std::logic_error("the reform is not written yet"); };
+}
+
 MutationFactory RegisterMap::mutation(std::vector<RegisterOp> ops, std::shared_ptr<RegisterWritten> written) const {
   for (const auto& op : ops) check_bounds(op);
   auto shared = std::make_shared<const std::vector<RegisterOp>>(std::move(ops));

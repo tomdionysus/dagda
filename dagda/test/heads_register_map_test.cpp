@@ -22,6 +22,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 #include "dagda/heads/node_pack.h"
@@ -102,13 +103,20 @@ struct Bench {
   // A commit through another map over the same heads: a node that opened the space with other options.
   RegisterWritten commit_with(const RegisterMap& through, BenchNode& node, std::vector<RegisterOp> ops) {
     auto written = std::make_shared<RegisterWritten>();
+    return run(through, node, through.mutation(std::move(ops), written), written);
+  }
+
+  // The owner's reform, through `through`: a full record, so no delta to replay.
+  void reform(const RegisterMap& through, BenchNode& node) { (void)run(through, node, through.reform(), std::make_shared<RegisterWritten>()); }
+
+  RegisterWritten run(const RegisterMap& through, BenchNode& node, const MutationFactory& factory, const std::shared_ptr<RegisterWritten>& written) {
     const auto fields = through.codec()->head_fields(node.state);
     const auto mine = fields.clock.find(node.chain);
     const Dot dot{node.chain, mine == fields.clock.end() ? 1 : mine->second + 1};
     const std::optional<ExternalIdentity> identity;
     const TreePause pause;
     const MutationContext context{node.record, node.state, fields, dot, identity, store, store, through.now(), pause, node.id};
-    auto mutation = through.mutation(std::move(ops), written)(node.state);
+    auto mutation = factory(node.state);
     mutation->edit(context);
     mutation->stamp(context);
     mutation->advance_clock(context);
@@ -116,8 +124,8 @@ struct Bench {
     auto next = mutation->state();
     const auto payload = through.codec()->encode_full(next);
     last_delta = mutation->delta();
-    // A peer's replica takes the delta: it must replay to the same record.
-    EXPECT_EQ(through.codec()->encode_full(through.codec()->apply_delta(node.state, mutation->delta(), &store)), payload);
+    // A peer's replica takes the delta: it must replay to the same record. None: the record whole.
+    if (!last_delta.empty()) EXPECT_EQ(through.codec()->encode_full(through.codec()->apply_delta(node.state, last_delta, &store)), payload);
     node.record = test::record_after(node.record, payload);
     node.state = std::move(next);
     return *written;
@@ -1473,6 +1481,161 @@ TEST(HeadsRegisterKeepBoth, ValueReadersSeeOneValueAndChangedNamesASiblingChange
   ASSERT_TRUE(went.items[0].after);
   EXPECT_TRUE(went.items[0].after->siblings.empty()) << "the settle's notice shows the siblings gone";
   EXPECT_EQ(went.items[0].after->value, text("settled"));
+}
+
+// 20. The reform (design section 9). The old space is later-write-wins; `opened` is a node
+// on 0.9.0 opening it with the default, which serves it as it is until the owner reforms it.
+struct Reformed {
+  Bench old{later_write_wins()};
+  RegisterMap opened{RegisterOptions{}, old.wall, old.time};
+  std::optional<Register> read(const BenchNode& node, std::string_view key) { return opened.get_register(node.view(), key, old.store); }
+  // Settles `key` on `node` to `value`, naming every register it holds.
+  void settle(BenchNode& node, std::string_view key, std::string_view value) {
+    const auto held = read(node, key);
+    ASSERT_TRUE(held);
+    (void)old.commit_with(opened, node, {RegisterOp::put(std::string(key), text(value), {}, {}, RegisterExpect::settling(RegisterMap::tokens(*held)))});
+  }
+  // `into` takes the merge of itself and `from`; `from` keeps its own head, still cut off.
+  void heal(BenchNode& into, const BenchNode& from) {
+    Record record;
+    auto result = old.fold_on(into, from, old.store, record);
+    ASSERT_TRUE(result.state) << result.why;
+    into.record = record;
+    into.state = result.state;
+  }
+};
+
+size_t adopted_in(const Register& read) {
+  size_t n = read.adopted ? 1 : 0;
+  for (const auto& sibling : read.siblings) n += sibling.adopted ? 1 : 0;
+  return n;
+}
+
+bool holds_value(const Register& read, std::string_view value) {
+  if (read.value == text(value)) return true;
+  return std::any_of(read.siblings.begin(), read.siblings.end(), [&](const Register& sibling) { return sibling.value == text(value); });
+}
+
+// (a) A node cut off before the reform, its stamps behind, writes on the old form after it in
+// real time: its write is kept at the heal, adopted, beside the reformed side's own.
+TEST(HeadsRegisterKeepBoth, AWriteOnTheOldFormAcrossTheReformIsAdoptedAtTheHeal) {
+  Reformed bed;
+  auto a = bed.old.node(1);
+  auto b = bed.old.node(2);
+  (void)bed.old.commit(a, {RegisterOp::put("k", text("before")), RegisterOp::put("same", text("s"))});
+  bed.old.fold(a, b);
+  bed.old.reform(bed.opened, a);
+  EXPECT_EQ(magic_of(a.record.payload), "DGRGHED2");
+  EXPECT_EQ(RegisterMap::head_of(a.state).reform.author, a.chain);
+  for (int i = 0; i < 3; ++i) (void)bed.old.commit_with(bed.opened, a, {RegisterOp::put("busy", text(std::to_string(i)))});
+  (void)bed.old.commit(b, {RegisterOp::put("k", text("old form"))});
+  ASSERT_LT(RegisterMap::head_of(b.state).lamport, RegisterMap::head_of(a.state).lamport) << "b's stamps are behind";
+
+  bed.heal(a, b);
+  EXPECT_EQ(magic_of(a.record.payload), "DGRGHED2");
+  const auto k = bed.read(a, "k");
+  ASSERT_TRUE(k);
+  ASSERT_EQ(k->siblings.size(), 1U);
+  EXPECT_TRUE(holds_value(*k, "old form"));
+  EXPECT_TRUE(holds_value(*k, "before")) << "b's clock never saw the reform: the reformed side's register stands";
+  EXPECT_EQ(adopted_in(*k), 1U);
+  const auto same = bed.read(a, "same");
+  ASSERT_TRUE(same);
+  EXPECT_TRUE(same->siblings.empty()) << "a register both hold alike is one";
+}
+
+// (b) Two reforms at once on two sides: one head after the heal whichever node mints it, the
+// lower reform governing, nothing dropped.
+TEST(HeadsRegisterKeepBoth, TwoReformsAtOnceHealToOneHeadAndDropNothing) {
+  Reformed bed;
+  auto a = bed.old.node(1);
+  auto b = bed.old.node(2);
+  (void)bed.old.commit(a, {RegisterOp::put("k", text("before")), RegisterOp::put("same", text("s"))});
+  bed.old.fold(a, b);
+  bed.old.reform(bed.opened, a);
+  bed.old.reform(bed.opened, b);
+  (void)bed.old.commit_with(bed.opened, a, {RegisterOp::put("x", text("from a"))});
+  (void)bed.old.commit_with(bed.opened, b, {RegisterOp::put("k", text("from b")), RegisterOp::put("y", text("from b"))});
+  const auto lower = std::min(RegisterMap::head_of(a.state).reform, RegisterMap::head_of(b.state).reform,
+                              [](const Dot& l, const Dot& r) { return std::tie(l.author.bytes, l.sequence) < std::tie(r.author.bytes, r.sequence); });
+
+  Record one;
+  Record two;
+  const auto first = bed.old.fold_on(a, b, bed.old.store, one);
+  const auto second = bed.old.fold_on(b, a, bed.old.store, two);
+  ASSERT_TRUE(first.state) << first.why;
+  ASSERT_TRUE(second.state) << second.why;
+  EXPECT_EQ(one.hash, two.hash) << "two reconcilers mint one commit";
+  EXPECT_EQ(RegisterMap::head_of(first.state).reform, lower);
+  a.record = one;
+  a.state = first.state;
+  ASSERT_TRUE(bed.read(a, "x"));
+  ASSERT_TRUE(bed.read(a, "y"));
+  const auto k = bed.read(a, "k");
+  ASSERT_TRUE(k);
+  EXPECT_EQ(k->siblings.size(), 1U) << "b replaced a register a's reform held, which b's clock never covered: both stand";
+  EXPECT_TRUE(holds_value(*k, "before"));
+  EXPECT_TRUE(holds_value(*k, "from b"));
+  const auto same = bed.read(a, "same");
+  ASSERT_TRUE(same);
+  EXPECT_TRUE(same->siblings.empty());
+}
+
+// (e) The coordinator's case: an adopted register settled, another key written on the old
+// side, that head merged again: the settled register does not come back, and the merge
+// is one commit whoever mints it.
+TEST(HeadsRegisterKeepBoth, ASettledAdoptedRegisterDoesNotComeBackFromTheOldSide) {
+  Reformed bed;
+  auto a = bed.old.node(1);
+  auto b = bed.old.node(2);
+  bed.old.reform(bed.opened, a);
+  (void)bed.old.commit(b, {RegisterOp::put("k", text("r"))});
+  bed.heal(a, b);
+  const auto adopted = bed.read(a, "k");
+  ASSERT_TRUE(adopted);
+  ASSERT_TRUE(adopted->adopted);
+  bed.settle(a, "k", "settled");
+  (void)bed.old.commit(b, {RegisterOp::put("other", text("o"))});
+
+  Record one;
+  Record two;
+  const auto first = bed.old.fold_on(a, b, bed.old.store, one);
+  const auto second = bed.old.fold_on(b, a, bed.old.store, two);
+  ASSERT_TRUE(first.state) << first.why;
+  EXPECT_EQ(one.hash, two.hash);
+  a.record = one;
+  a.state = first.state;
+  const auto k = bed.read(a, "k");
+  ASSERT_TRUE(k);
+  EXPECT_EQ(k->value, text("settled"));
+  EXPECT_TRUE(k->siblings.empty()) << "r is answered by its mark";
+  ASSERT_TRUE(bed.read(a, "other"));
+}
+
+// (f) A node that wrote on the old form loses its disk and writes again under its node id
+// while a cut-off peer alone holds its earlier write: that write is adopted at the peer's
+// heal, not dropped as answered (a mark names one register, never a stamp's span).
+TEST(HeadsRegisterKeepBoth, AnEarlierWriteOfANodeThatLostItsDiskIsAdoptedNotAnswered) {
+  Reformed bed;
+  auto a = bed.old.node(1);
+  auto c = bed.old.node(3);
+  auto peer = bed.old.node(4);
+  (void)bed.old.commit(c, {RegisterOp::put("k", text("first"))});
+  bed.old.fold(peer, c);
+  auto again = bed.old.node(3, 30);
+  (void)bed.old.commit(again, {RegisterOp::put("k", text("second"))});
+  bed.old.reform(bed.opened, a);
+  bed.heal(a, again);
+  ASSERT_TRUE(bed.read(a, "k"));
+  bed.settle(a, "k", "settled");
+
+  bed.heal(a, peer);
+  const auto k = bed.read(a, "k");
+  ASSERT_TRUE(k);
+  EXPECT_EQ(k->siblings.size(), 1U);
+  EXPECT_TRUE(holds_value(*k, "first")) << "the cut-off peer's copy of c's first write is adopted";
+  EXPECT_TRUE(holds_value(*k, "settled"));
+  EXPECT_FALSE(holds_value(*k, "second")) << "the write the owner settled stays answered";
 }
 
 // 21. A head of a rule byte this build does not know is a form it does not know, not a corrupt
