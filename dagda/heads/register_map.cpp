@@ -714,6 +714,8 @@ class RegisterMutation final : public Mutation {
         case RegisterExpect::Kind::version:
           if (!readable || readable->version() != op.expect.version) throw RegisterConflict(op.key, readable, "expected another version");
           break;
+        case RegisterExpect::Kind::settling:
+          break;
       }
     }
   }
@@ -851,6 +853,59 @@ RegisterOp RegisterOp::remove(std::string name, RegisterExpect expected) {
 
 RegisterConflict::RegisterConflict(std::string key, std::optional<Register> found, const std::string& why)
     : std::runtime_error("register conflict on " + key + ": " + why), _key(std::move(key)), _found(std::move(found)) {}
+
+RegisterConflict::RegisterConflict(std::vector<RegisterConflicted> conflicted, const std::string& why)
+    : std::runtime_error("register conflict on " + (conflicted.empty() ? std::string() : conflicted.front().key) + ": " + why),
+      _conflicted(std::move(conflicted)) {
+  if (_conflicted.empty()) return;
+  _key = _conflicted.front().key;
+  if (!_conflicted.front().entry.empty()) _found = _conflicted.front().entry.front().value;
+}
+
+RegisterToken RegisterMap::token(const Register& value) {
+  static constexpr std::string_view domain = "dagda/register/token/v1";
+  // The later-write-wins flat form whatever the space's rule, so one register has one token
+  // on a build that reads it from an old head and on one that reads it from a new one.
+  Register plain;
+  plain.value = value.value;
+  plain.refs = value.refs;
+  plain.tombstone = value.tombstone;
+  plain.stamp = value.stamp;
+  plain.node = value.node;
+  plain.expires_ns = value.expires_ns;
+  plain.written_ns = value.written_ns;
+  Writer out;
+  write_flat(out, plain);
+  if (value.dot) {
+    out.fixed(value.dot.author.bytes);
+    out.u64(value.dot.sequence);
+  }
+  dannan::identity::Sha256Hasher hash;
+  hash.update(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(domain.data()), domain.size()));
+  hash.update(out.take());
+  return hash.finish();
+}
+
+std::vector<RegisterToken> RegisterMap::tokens(const Register& read) {
+  std::vector<RegisterToken> out;
+  out.reserve(1 + read.siblings.size());
+  out.push_back(token(read));
+  for (const auto& sibling : read.siblings) out.push_back(token(sibling));
+  return out;
+}
+
+dannan::sched::Page<std::pair<std::string, Register>, std::string> RegisterMap::unsettled(const SpaceView& view, std::string_view prefix,
+                                                                                          dannan::sched::Cursor<std::string> cursor,
+                                                                                          dannan::sched::Budget& budget, const TreeNodeStore& nodes) const {
+  (void)view;
+  (void)prefix;
+  (void)cursor;
+  (void)budget;
+  (void)nodes;
+  dannan::sched::Page<std::pair<std::string, Register>, std::string> page;
+  page.stopped = Stop::end;
+  return page;
+}
 
 RegisterMap::RegisterMap(RegisterOptions options, const dannan::contract::WallClock& wall, const dannan::contract::TimeSource& time)
     : _options(std::move(options)), _wall(wall), _time(time) {

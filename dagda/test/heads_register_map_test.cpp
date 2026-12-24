@@ -57,6 +57,8 @@ RegisterOptions never_reused() {
 // A node's head as a mutation and a reconciler see it.
 struct BenchNode {
   NodeId id{};
+  // Its author chain: the id unless a case gives it another, as a node that lost its disk has.
+  NodeId chain{};
   Record record;
   State state;
   SpaceView view() const { return {record.generation, 0, record.hash, state, {}}; }
@@ -73,6 +75,7 @@ struct Bench {
   RegisterMap map;
   Record founded;
   State founded_state;
+  Bytes last_delta;  // the last commit's, as a peer would take it
 
   explicit Bench(RegisterOptions options = {}, MemoryTreeNodeStore* shared = nullptr)
       : store(shared ? *shared : own_store), map(std::move(options), wall, time) {
@@ -81,13 +84,18 @@ struct Bench {
     founded = test::make_record(2, genesis.hash, map.codec()->encode_full(founded_state));
   }
 
-  BenchNode node(uint8_t id) const { return {author(id), founded, founded_state}; }
+  BenchNode node(uint8_t id) const { return {author(id), author(id), founded, founded_state}; }
+  // The same node after losing its disk: its node id, a fresh author chain, the founding head.
+  BenchNode node(uint8_t id, uint8_t chain) const { return {author(id), author(chain), founded, founded_state}; }
 
-  RegisterWritten commit(BenchNode& node, std::vector<RegisterOp> ops) {
+  RegisterWritten commit(BenchNode& node, std::vector<RegisterOp> ops) { return commit_with(map, node, std::move(ops)); }
+
+  // A commit through another map over the same heads: a node that opened the space with other options.
+  RegisterWritten commit_with(const RegisterMap& map, BenchNode& node, std::vector<RegisterOp> ops) {
     auto written = std::make_shared<RegisterWritten>();
     const auto fields = map.codec()->head_fields(node.state);
-    const auto mine = fields.clock.find(node.id);
-    const Dot dot{node.id, mine == fields.clock.end() ? 1 : mine->second + 1};
+    const auto mine = fields.clock.find(node.chain);
+    const Dot dot{node.chain, mine == fields.clock.end() ? 1 : mine->second + 1};
     const std::optional<ExternalIdentity> identity;
     const TreePause pause;
     const MutationContext context{node.record, node.state, fields, dot, identity, store, store, map.now(), pause, node.id};
@@ -98,6 +106,7 @@ struct Bench {
     mutation->apply(context);
     auto next = mutation->state();
     const auto payload = map.codec()->encode_full(next);
+    last_delta = mutation->delta();
     // A peer's replica takes the delta: it must replay to the same record.
     EXPECT_EQ(map.codec()->encode_full(map.codec()->apply_delta(node.state, mutation->delta(), &store)), payload);
     node.record = test::record_after(node.record, payload);
@@ -292,7 +301,7 @@ TEST(HeadsRegisterMap, AWindowedTombstoneIsDroppedByAMutationAndNeverByAMerge) {
   auto a = bench.node(1);
   (void)bench.commit(a, {RegisterOp::put("k", text("old"))});
   auto b = a;
-  b.id = author(2);
+  b.id = b.chain = author(2);
   (void)bench.commit(a, {RegisterOp::remove("k")});
 
   bench.wall.advance(30min);
@@ -562,7 +571,7 @@ TEST(HeadsRegisterMap, ABranchOlderThanTheWindowRevivesARemovedKey) {
   auto a = bench.node(1);
   (void)bench.commit(a, {RegisterOp::put("k", text("old"))});
   auto away = a;
-  away.id = author(2);
+  away.id = away.chain = author(2);
   (void)bench.commit(a, {RegisterOp::remove("k")});
   bench.wall.advance(2h);
   (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
@@ -629,7 +638,7 @@ TEST(HeadsRegisterMap, AnObjectNoRegisterNamesIsNoLongerReachable) {
   const auto replacement = fake_object(3);
   (void)bench.commit(a, {RegisterOp::put("k", text("v"), {superseded}), RegisterOp::put("kept", text("v"), {kept})});
   auto b = a;
-  b.id = author(2);
+  b.id = b.chain = author(2);
   (void)bench.commit(b, {RegisterOp::put("k", text("v2"), {replacement})});
   bench.fold(a, b);
   EXPECT_EQ(bench.map.named_objects(a.view(), bench.store), (std::vector<ObjectId>{std::min(kept, replacement), std::max(kept, replacement)}));
@@ -1208,6 +1217,543 @@ TEST(HeadsRegisterMap, ARestampAndAnUnrewrittenHolderRefuseEachOther) {
   EXPECT_NE(refused->find("run dagda-restamp there with --head " + head_hex), std::string::npos) << *refused;
   EXPECT_EQ(status_of(node.bed.spec, "stamp_ahead_peer"), 2u);
   EXPECT_EQ(node.view().hash, rewrite.hash) << "neither head goes back ahead";
+}
+
+// ---- Keep both ------------------------------------------------------------------
+// TODO/2026-12-24-keep-both-design-2.md; each case carries its number in section 15.
+
+RegisterOptions later_write_wins() {
+  RegisterOptions options;
+  options.form.concurrent = ConcurrentRule::later_write_wins;
+  return options;
+}
+
+// What a read answered: the value, then its siblings.
+std::vector<Bytes> values_of(const std::optional<Register>& read) {
+  std::vector<Bytes> out;
+  if (!read) return out;
+  out.push_back(read->value);
+  for (const auto& sibling : read->siblings) out.push_back(sibling.value);
+  return out;
+}
+
+std::vector<Bytes> sorted(std::vector<Bytes> values) {
+  std::sort(values.begin(), values.end());
+  return values;
+}
+
+std::string magic_of(std::span<const uint8_t> bytes) {
+  return std::string(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(std::min<size_t>(bytes.size(), 8)));
+}
+
+std::vector<RegisterToken> tokens_of(const std::optional<Register>& read) { return read ? RegisterMap::tokens(*read) : std::vector<RegisterToken>{}; }
+
+// The owner's settle: everything the key holds on this node's view, replaced by one value.
+RegisterWritten settle(Bench& bench, BenchNode& node, const std::string& key, std::string_view value, std::vector<ObjectId> refs = {}) {
+  const auto read = bench.get_register(node, key);
+  EXPECT_TRUE(read) << key;
+  return bench.commit(node, {RegisterOp::put(key, text(value), std::move(refs), {}, RegisterExpect::settling(tokens_of(read)))});
+}
+
+// The refusal of one op on a node's view, the node left as it was; none when the op passes.
+std::optional<RegisterConflict> refusal_of(Bench& bench, const BenchNode& node, RegisterOp op) {
+  auto copy = node;
+  try {
+    (void)bench.commit(copy, {std::move(op)});
+  } catch (const RegisterConflict& conflict) {
+    return conflict;
+  }
+  return std::nullopt;
+}
+
+// 23. A later-write-wins space founded by name: the lesser of a concurrent pair is dropped
+// at the heal, as before 0.9.0, and its head and delta are the forms of before 0.9.0.
+TEST(HeadsRegisterKeepBoth, ALaterWriteWinsSpaceByNameDropsTheLesserInTheOldForms) {
+  Bench bench(later_write_wins());
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto from_a = bench.commit(a, {RegisterOp::put("k", text("from a"))}).versions.at("k");
+  EXPECT_EQ(magic_of(bench.last_delta), "DGRGDLT1");
+  const auto from_b = bench.commit(b, {RegisterOp::put("k", text("from b"))}).versions.at("k");
+  const auto greater = std::max(from_a, from_b);
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) {
+    const auto held = bench.get(*node, "k");
+    ASSERT_TRUE(held);
+    EXPECT_EQ(held->version(), greater);
+    EXPECT_TRUE(held->siblings.empty());
+    EXPECT_FALSE(held->dot);
+    EXPECT_EQ(magic_of(node->record.payload), "DGRGHED1");
+    EXPECT_EQ(bench.map.codec()->head_fields(node->state).policy.size(), 11U);
+    EXPECT_EQ(RegisterMap::head_of(node->state).unsettled, 0U);
+  }
+}
+
+// 22 (the open). A head of the old form is served as it is to a node that opens it with
+// the default; later-write-wins asked by name on a keep-both head is refused at the open.
+TEST(HeadsRegisterKeepBoth, AnOldHeadIsServedAsItIsAndLaterWriteWinsByNameOnAKeepBothHeadIsRefused) {
+  Bench old(later_write_wins());
+  auto a = old.node(1);
+  auto b = old.node(2);
+  const RegisterMap opened(RegisterOptions{}, old.wall, old.time);
+  EXPECT_FALSE(opened.refusal(a.view())) << *opened.refusal(a.view());
+  (void)old.commit_with(opened, a, {RegisterOp::put("k", text("from a"))});
+  (void)old.commit_with(opened, b, {RegisterOp::put("k", text("from b"))});
+  EXPECT_EQ(magic_of(a.record.payload), "DGRGHED1");
+  old.fold(a, b);
+  const auto read = opened.get(a.view(), "k", old.store);
+  ASSERT_TRUE(read);
+  EXPECT_TRUE(read->siblings.empty()) << "the space keeps the rule it was founded with until its owner reforms it";
+  EXPECT_EQ(magic_of(a.record.payload), "DGRGHED1");
+
+  Bench kept;
+  auto c = kept.node(1);
+  (void)kept.commit(c, {RegisterOp::put("k", text("v"))});
+  EXPECT_EQ(magic_of(c.record.payload), "DGRGHED2");
+  const RegisterMap named(later_write_wins(), kept.wall, kept.time);
+  const auto refused = named.refusal(c.view());
+  ASSERT_TRUE(refused);
+  EXPECT_NE(refused->find("concurrent=keep_both"), std::string::npos) << *refused;
+  EXPECT_NE(refused->find("concurrent=later_write_wins"), std::string::npos) << *refused;
+  EXPECT_THROW((void)kept.commit_with(named, c, {RegisterOp::put("k", text("w"))}), RegisterRefused);
+}
+
+// 8. Equal content from both sides is one register. Equal meaning in other bytes is two.
+TEST(HeadsRegisterKeepBoth, EqualContentFromBothSidesIsNoSiblingAndOtherBytesAreOne) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto object = fake_object(1);
+  (void)bench.commit(a, {RegisterOp::put("same", text("v"), {object}), RegisterOp::put("other", text("v by a"))});
+  (void)bench.commit(b, {RegisterOp::put("same", text("v"), {object}), RegisterOp::put("other", text("v by b"))});
+  bench.fold(a, b);
+  (void)bench.commit(a, {RegisterOp::remove("gone")});
+  (void)bench.commit(b, {RegisterOp::remove("gone")});
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) {
+    const auto same = bench.get(*node, "same");
+    ASSERT_TRUE(same);
+    EXPECT_TRUE(same->siblings.empty());
+    EXPECT_EQ(same->node, std::max(a.id, b.id)) << "the greater of the two is the one kept";
+    const auto other = bench.get(*node, "other");
+    ASSERT_TRUE(other);
+    EXPECT_EQ(other->siblings.size(), 1U);
+    const auto gone = bench.get_register(*node, "gone");
+    ASSERT_TRUE(gone);
+    EXPECT_TRUE(gone->tombstone);
+    EXPECT_TRUE(gone->siblings.empty()) << "two removes are equal content";
+    EXPECT_EQ(RegisterMap::head_of(node->state).unsettled, 1U);
+    EXPECT_EQ(RegisterMap::head_of(node->state).widest, 2U);
+  }
+}
+
+// 26. The merge is commutative, associative and idempotent, and two reconcilers of a pair
+// mint one commit.
+TEST(HeadsRegisterKeepBoth, TheMergeIsCommutativeAssociativeAndIdempotent) {
+  Bench bench;
+  const auto a = [&] {
+    auto node = bench.node(1);
+    (void)bench.commit(node, {RegisterOp::put("k", text("a")), RegisterOp::put("ka", text("a"))});
+    return node;
+  }();
+  const auto b = [&] {
+    auto node = bench.node(2);
+    (void)bench.commit(node, {RegisterOp::put("k", text("b")), RegisterOp::put("kb", text("b"), {fake_object(2)})});
+    return node;
+  }();
+  const auto c = [&] {
+    auto node = bench.node(3);
+    (void)bench.commit(node, {RegisterOp::put("k", text("c")), RegisterOp::remove("ka")});
+    return node;
+  }();
+
+  MemoryTreeNodeStore one = bench.store;
+  MemoryTreeNodeStore other = bench.store;
+  Record first;
+  Record second;
+  const auto result = bench.fold_on(a, b, one, first);
+  (void)bench.fold_on(b, a, other, second);
+  ASSERT_TRUE(result.state) << result.why;
+  EXPECT_EQ(first.hash, second.hash);
+  const auto& primary = a.record.hash < b.record.hash ? a : b;
+  ASSERT_FALSE(result.delta.empty());
+  EXPECT_EQ(magic_of(result.delta), "DGRGDLT2");
+  EXPECT_EQ(bench.map.codec()->encode_full(bench.map.codec()->apply_delta(primary.state, result.delta, &one)),
+            Bytes(first.payload.begin(), first.payload.end()));
+
+  auto a1 = a, b1 = b, c1 = c;
+  bench.fold(a1, b1);
+  bench.fold(a1, c1);
+  auto a2 = a, b2 = b, c2 = c;
+  bench.fold(b2, c2);
+  bench.fold(a2, b2);
+  const auto& left = RegisterMap::head_of(a1.state);
+  const auto& right = RegisterMap::head_of(a2.state);
+  EXPECT_EQ(left.root, right.root);
+  EXPECT_EQ(left.clock, right.clock);
+  EXPECT_EQ(left.unsettled, right.unsettled);
+  EXPECT_EQ(left.unsettled, 2U);
+  EXPECT_EQ(left.widest, 3U);
+  EXPECT_EQ(sorted(values_of(bench.get(a1, "k"))), (std::vector<Bytes>{text("a"), text("b"), text("c")}));
+  EXPECT_EQ(values_of(bench.get(a1, "k")), values_of(bench.get(a2, "k")));
+  EXPECT_FALSE(bench.get(a1, "ka") && bench.get(a1, "ka")->siblings.empty()) << "a put against a remove is a conflict";
+
+  // A head merged again with one it already holds changes nothing of the tree.
+  auto a3 = a1, b3 = b;
+  bench.fold(a3, b3);
+  EXPECT_EQ(RegisterMap::head_of(a3.state).root, left.root);
+  EXPECT_EQ(RegisterMap::head_of(a3.state).unsettled, left.unsettled);
+}
+
+// 3. A remove against a put is a conflict whichever is the value; where the tombstone is
+// the value a get answers absent, and the entry is read and listed with the put beside it.
+TEST(HeadsRegisterKeepBoth, ARemoveAgainstAPutIsAConflictWhicheverIsTheValue) {
+  {
+    Bench bench;
+    auto a = bench.node(1);
+    auto b = bench.node(2);
+    (void)bench.commit(a, {RegisterOp::put("x", text("x"))});
+    const auto removed = bench.commit(a, {RegisterOp::remove("k")}).versions.at("k");
+    const auto written = bench.commit(b, {RegisterOp::put("k", text("the put"))}).versions.at("k");
+    ASSERT_LT(written, removed);
+    bench.fold(a, b);
+    for (const auto* node : {&a, &b}) {
+      EXPECT_FALSE(bench.get(*node, "k")) << "the remove is the value: a host reading only the value sees it win";
+      const auto entry = bench.get_register(*node, "k");
+      ASSERT_TRUE(entry);
+      EXPECT_TRUE(entry->tombstone);
+      ASSERT_EQ(entry->siblings.size(), 1U);
+      EXPECT_EQ(entry->siblings.front().value, text("the put"));
+      Budget budget;
+      const auto page = bench.map.list(node->view(), "k", {}, budget, bench.store);
+      ASSERT_EQ(page.items.size(), 1U) << "a mirror built from the list sees the held put";
+      EXPECT_TRUE(page.items.front().second.tombstone);
+      EXPECT_EQ(page.items.front().second.siblings.size(), 1U);
+    }
+  }
+  {
+    Bench bench;
+    auto a = bench.node(1);
+    auto b = bench.node(2);
+    const auto removed = bench.commit(a, {RegisterOp::remove("k")}).versions.at("k");
+    (void)bench.commit(b, {RegisterOp::put("y", text("y"))});
+    const auto written = bench.commit(b, {RegisterOp::put("k", text("the put"))}).versions.at("k");
+    ASSERT_LT(removed, written);
+    bench.fold(a, b);
+    for (const auto* node : {&a, &b}) {
+      const auto held = bench.get(*node, "k");
+      ASSERT_TRUE(held);
+      EXPECT_EQ(held->value, text("the put"));
+      ASSERT_EQ(held->siblings.size(), 1U);
+      EXPECT_TRUE(held->siblings.front().tombstone);
+    }
+  }
+}
+
+// 7. An entry holds at most one register per author chain, over repeated splits: a node
+// writes nothing more to an entry it sees unsettled, and each settle replaces what it saw.
+TEST(HeadsRegisterKeepBoth, AnEntryHoldsAtMostOneRegisterPerAuthorChainOverRepeatedSplits) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  auto c = bench.node(3);
+  (void)bench.commit(a, {RegisterOp::put("k", text("0 a"))});
+  (void)bench.commit(b, {RegisterOp::put("k", text("0 b"))});
+  (void)bench.commit(c, {RegisterOp::put("k", text("0 c"))});
+  for (int round = 0; round < 4; ++round) {
+    bench.fold(a, b);
+    bench.fold(a, c);
+    bench.fold(b, c);
+    const auto tag = std::to_string(round);
+    for (auto* node : {&a, &b, &c}) {
+      EXPECT_EQ(sorted(values_of(bench.get(*node, "k"))), (std::vector<Bytes>{text(tag + " a"), text(tag + " b"), text(tag + " c")})) << "round " << round;
+      EXPECT_TRUE(refusal_of(bench, *node, RegisterOp::put("k", text("blind")))) << "round " << round;
+      EXPECT_EQ(RegisterMap::head_of(node->state).widest, 3U);
+    }
+    const auto next = std::to_string(round + 1);
+    (void)settle(bench, a, "k", next + " a");
+    (void)settle(bench, b, "k", next + " b");
+    (void)settle(bench, c, "k", next + " c");
+  }
+}
+
+// 2. A three-way split with a partial heal first: three registers, one value on every node.
+TEST(HeadsRegisterKeepBoth, AThreeWaySplitWithAPartialHealHoldsThreeRegisters) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  auto c = bench.node(3);
+  const auto from_a = bench.commit(a, {RegisterOp::put("k", text("from a"), {fake_object(1)})}).versions.at("k");
+  const auto from_b = bench.commit(b, {RegisterOp::put("k", text("from b"), {fake_object(2)})}).versions.at("k");
+  const auto from_c = bench.commit(c, {RegisterOp::put("k", text("from c"), {fake_object(3)})}).versions.at("k");
+  bench.fold(a, b);
+  EXPECT_EQ(values_of(bench.get(a, "k")).size(), 2U);
+  bench.fold(a, c);
+  bench.fold(b, c);
+  const auto expected = values_of(bench.get(a, "k"));
+  ASSERT_EQ(expected.size(), 3U);
+  for (const auto* node : {&a, &b, &c}) {
+    const auto read = bench.get(*node, "k");
+    ASSERT_TRUE(read);
+    EXPECT_EQ(read->version(), std::max({from_a, from_b, from_c}));
+    EXPECT_EQ(values_of(read), expected) << "one value and one order on every node";
+    EXPECT_EQ(sorted(values_of(read)), (std::vector<Bytes>{text("from a"), text("from b"), text("from c")}));
+    ASSERT_EQ(read->siblings.size(), 2U);
+    EXPECT_GT(read->siblings[0].version(), read->siblings[1].version());
+    EXPECT_EQ(RegisterMap::head_of(node->state).unsettled, 1U);
+    EXPECT_EQ(RegisterMap::head_of(node->state).widest, 3U);
+    auto named = bench.map.named_objects(node->view(), bench.store);
+    EXPECT_EQ(named.size(), 3U) << "every register of the entry keeps its objects named";
+    Budget budget;
+    const auto page = bench.map.unsettled(node->view(), "", {}, budget, bench.store);
+    ASSERT_EQ(page.items.size(), 1U);
+    EXPECT_EQ(page.items.front().first, "k");
+    EXPECT_EQ(values_of(page.items.front().second), expected);
+  }
+}
+
+// 9. Each expectation against an entry with siblings is refused with the entry and the
+// reason as a value; a settle naming exactly its registers passes. On an entry of one
+// register its token passes and any other is stale.
+TEST(HeadsRegisterKeepBoth, EveryExpectationAgainstAnUnsettledEntryIsRefusedButASettleNamingItsRegisters) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("k", text("from a"))});
+  (void)bench.commit(b, {RegisterOp::put("k", text("from b"))});
+  bench.fold(a, b);
+  const auto read = bench.get_register(a, "k");
+  ASSERT_TRUE(read);
+  ASSERT_EQ(read->siblings.size(), 1U);
+  const auto tokens = RegisterMap::tokens(*read);
+  ASSERT_EQ(tokens.size(), 2U);
+  EXPECT_NE(tokens[0], tokens[1]);
+
+  const auto unsettled_with_the_entry = [&](const std::optional<RegisterConflict>& conflict, const char* what) {
+    ASSERT_TRUE(conflict) << what;
+    EXPECT_EQ(conflict->kind(), RegisterConflictKind::unsettled) << what;
+    EXPECT_EQ(conflict->key(), "k");
+    ASSERT_TRUE(conflict->found()) << what;
+    EXPECT_EQ(conflict->found()->value, read->value);
+    ASSERT_EQ(conflict->conflicted().size(), 1U) << what;
+    const auto& entry = conflict->conflicted().front().entry;
+    ASSERT_EQ(entry.size(), 2U) << what;
+    EXPECT_EQ(entry[0].token, tokens[0]);
+    EXPECT_EQ(entry[1].token, tokens[1]);
+    EXPECT_EQ(entry[0].value.value, read->value);
+    EXPECT_EQ(entry[1].value.value, read->siblings.front().value);
+  };
+  unsettled_with_the_entry(refusal_of(bench, a, RegisterOp::put("k", text("blind"))), "any");
+  unsettled_with_the_entry(refusal_of(bench, a, RegisterOp::put("k", text("at"), {}, {}, RegisterExpect::at(read->version()))), "at the value's version");
+  unsettled_with_the_entry(refusal_of(bench, a, RegisterOp::put("k", text("absent"), {}, {}, RegisterExpect::absent())), "absent");
+  unsettled_with_the_entry(refusal_of(bench, a, RegisterOp::remove("k")), "a blind remove");
+
+  const auto partial = refusal_of(bench, a, RegisterOp::put("k", text("half"), {}, {}, RegisterExpect::settling({tokens[0]})));
+  ASSERT_TRUE(partial);
+  EXPECT_EQ(partial->kind(), RegisterConflictKind::stale);
+  ASSERT_EQ(partial->conflicted().size(), 1U);
+  EXPECT_EQ(partial->conflicted().front().entry.size(), 2U);
+
+  (void)bench.commit(a, {RegisterOp::put("k", text("settled"), {}, {}, RegisterExpect::settling({tokens[1], tokens[0]}))});
+  const auto after = bench.get_register(a, "k");
+  ASSERT_TRUE(after);
+  EXPECT_EQ(after->value, text("settled"));
+  EXPECT_TRUE(after->siblings.empty());
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 0U);
+  EXPECT_EQ(RegisterMap::head_of(a.state).widest, 0U);
+
+  const auto one = RegisterMap::tokens(*after);
+  ASSERT_EQ(one.size(), 1U);
+  const auto stale = refusal_of(bench, a, RegisterOp::put("k", text("stale"), {}, {}, RegisterExpect::settling({tokens[0]})));
+  ASSERT_TRUE(stale);
+  EXPECT_EQ(stale->kind(), RegisterConflictKind::stale);
+  ASSERT_EQ(stale->conflicted().size(), 1U);
+  ASSERT_EQ(stale->conflicted().front().entry.size(), 1U);
+  EXPECT_EQ(stale->conflicted().front().entry.front().token, one.front());
+  (void)bench.commit(a, {RegisterOp::put("k", text("again"), {}, {}, RegisterExpect::settling(one))});
+  EXPECT_EQ(bench.get(a, "k")->value, text("again"));
+  EXPECT_EQ(RegisterExpect::settling({}).kind, RegisterExpect::Kind::absent);
+  EXPECT_TRUE(refusal_of(bench, a, RegisterOp::put("k", text("none"), {}, {}, RegisterExpect::settling({}))));
+}
+
+// 13. A commit of several keys with conflicted ones is refused whole, every conflicted
+// entry in the refusal; one commit settles them and puts another key.
+TEST(HeadsRegisterKeepBoth, ACommitWithConflictedKeysIsRefusedWholeNamingEachAndOneCommitSettlesThem) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("k1", text("a1")), RegisterOp::put("k2", text("a2"))});
+  (void)bench.commit(b, {RegisterOp::put("k1", text("b1")), RegisterOp::put("k2", text("b2"))});
+  bench.fold(a, b);
+  try {
+    auto copy = a;
+    (void)bench.commit(copy, {RegisterOp::put("free", text("f")), RegisterOp::put("k1", text("x")), RegisterOp::put("k2", text("y"))});
+    ADD_FAILURE() << "a commit touching unsettled keys passed";
+  } catch (const RegisterConflict& conflict) {
+    ASSERT_EQ(conflict.conflicted().size(), 2U);
+    EXPECT_EQ(conflict.conflicted()[0].key, "k1");
+    EXPECT_EQ(conflict.conflicted()[1].key, "k2");
+    for (const auto& conflicted : conflict.conflicted()) {
+      EXPECT_EQ(conflicted.kind, RegisterConflictKind::unsettled);
+      EXPECT_EQ(conflicted.entry.size(), 2U);
+    }
+  }
+  EXPECT_FALSE(bench.get(a, "free"));
+
+  (void)bench.commit(a, {RegisterOp::put("k1", text("s1"), {}, {}, RegisterExpect::settling(tokens_of(bench.get_register(a, "k1")))),
+                         RegisterOp::remove("k2", RegisterExpect::settling(tokens_of(bench.get_register(a, "k2")))), RegisterOp::put("free", text("f"))});
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) {
+    EXPECT_EQ(values_of(bench.get(*node, "k1")), (std::vector<Bytes>{text("s1")}));
+    EXPECT_FALSE(bench.get(*node, "k2"));
+    const auto removed = bench.get_register(*node, "k2");
+    ASSERT_TRUE(removed);
+    EXPECT_TRUE(removed->tombstone);
+    EXPECT_TRUE(removed->siblings.empty());
+    EXPECT_TRUE(bench.get(*node, "free"));
+    EXPECT_EQ(RegisterMap::head_of(node->state).unsettled, 0U);
+  }
+}
+
+// 14. Equal versions with different bytes are two registers with two tokens: a version
+// names neither, a settle names both. One dot with two contents (a forked chain) likewise.
+TEST(HeadsRegisterKeepBoth, EqualVersionsWithOtherBytesAreTwoTokensAndASettleNamesThem) {
+  for (const bool forked : {false, true}) {
+    Bench bench;
+    auto a = bench.node(1);
+    auto again = forked ? bench.node(1) : bench.node(1, 9);
+    const auto one = bench.commit(a, {RegisterOp::put("k", text("aaa"))}).versions.at("k");
+    const auto two = bench.commit(again, {RegisterOp::put("k", text("zzz"))}).versions.at("k");
+    ASSERT_EQ(one, two);
+    const auto result = bench.fold(a, again);
+    EXPECT_EQ(result.conflicts_created, 1U) << forked;
+    const auto read = bench.get(a, "k");
+    ASSERT_TRUE(read);
+    ASSERT_EQ(read->siblings.size(), 1U) << forked;
+    EXPECT_EQ(read->version(), read->siblings.front().version());
+    const auto tokens = RegisterMap::tokens(*read);
+    EXPECT_GT(tokens[0], tokens[1]) << "past the version the order is the token's";
+    EXPECT_EQ(values_of(bench.get(again, "k")), values_of(read));
+    const auto by_version = refusal_of(bench, a, RegisterOp::put("k", text("x"), {}, {}, RegisterExpect::at(one)));
+    ASSERT_TRUE(by_version);
+    EXPECT_EQ(by_version->kind(), RegisterConflictKind::unsettled);
+    (void)bench.commit(a, {RegisterOp::put("k", text("zzz"), {}, {}, RegisterExpect::settling(tokens))});
+    EXPECT_EQ(values_of(bench.get(a, "k")), (std::vector<Bytes>{text("zzz")}));
+  }
+}
+
+// 4. A settle: one register on every node after, and only what it kept is named.
+TEST(HeadsRegisterKeepBoth, ASettleLeavesOneRegisterAndNamesOnlyWhatItKept) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto of_a = fake_object(1);
+  const auto of_b = fake_object(2);
+  (void)bench.commit(a, {RegisterOp::put("k", text("a"), {of_a})});
+  (void)bench.commit(b, {RegisterOp::put("k", text("b"), {of_b})});
+  const auto result = bench.fold(a, b);
+  const auto& claimed = result.claims.data;
+  EXPECT_NE(std::find(claimed.begin(), claimed.end(), of_a), claimed.end()) << "the merge claims both sides' objects";
+  EXPECT_NE(std::find(claimed.begin(), claimed.end(), of_b), claimed.end());
+  EXPECT_EQ(bench.map.named_objects(a.view(), bench.store), (std::vector<ObjectId>{std::min(of_a, of_b), std::max(of_a, of_b)}));
+
+  (void)settle(bench, a, "k", "kept", {of_a});
+  EXPECT_EQ(bench.map.named_objects(a.view(), bench.store), (std::vector<ObjectId>{of_a}));
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) {
+    EXPECT_EQ(values_of(bench.get(*node, "k")), (std::vector<Bytes>{text("kept")}));
+    EXPECT_EQ(bench.map.named_objects(node->view(), bench.store), (std::vector<ObjectId>{of_a}));
+    EXPECT_EQ(RegisterMap::head_of(node->state).unsettled, 0U);
+  }
+}
+
+// 5. Two settles of one entry in a split: differently, a conflict of the two settles and
+// nothing of what they settled; alike, one register.
+TEST(HeadsRegisterKeepBoth, TwoSettlesOfOneEntryInASplitAreAConflictOfTwoAndAlikeAreOne) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("k", text("from a"))});
+  (void)bench.commit(b, {RegisterOp::put("k", text("from b"))});
+  bench.fold(a, b);
+  (void)settle(bench, a, "k", "settled by a");
+  (void)settle(bench, b, "k", "settled by b");
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) EXPECT_EQ(sorted(values_of(bench.get(*node, "k"))), (std::vector<Bytes>{text("settled by a"), text("settled by b")}));
+  (void)settle(bench, a, "k", "alike");
+  (void)settle(bench, b, "k", "alike");
+  bench.fold(a, b);
+  for (const auto* node : {&a, &b}) {
+    EXPECT_EQ(values_of(bench.get(*node, "k")), (std::vector<Bytes>{text("alike")}));
+    EXPECT_EQ(RegisterMap::head_of(node->state).unsettled, 0U);
+  }
+}
+
+// 15. The value expired with a live sibling: the sibling is read, and is the one register
+// a write then meets.
+TEST(HeadsRegisterKeepBoth, AnExpiredValueYieldsToItsLiveSibling) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto expiry = bench.map.now() + std::chrono::duration_cast<std::chrono::nanoseconds>(1min).count();
+  (void)bench.commit(b, {RegisterOp::put("x", text("x"))});
+  const auto stays = bench.commit(a, {RegisterOp::put("k", text("stays"))}).versions.at("k");
+  const auto lapses = bench.commit(b, {RegisterOp::put("k", text("lapses"), {}, expiry)}).versions.at("k");
+  ASSERT_LT(stays, lapses);
+  bench.fold(a, b);
+  EXPECT_EQ(values_of(bench.get(a, "k")), (std::vector<Bytes>{text("lapses"), text("stays")}));
+  bench.wall.advance(2min);
+  for (const auto* node : {&a, &b}) EXPECT_EQ(values_of(bench.get(*node, "k")), (std::vector<Bytes>{text("stays")}));
+  (void)bench.commit(a, {RegisterOp::put("k", text("next"))});
+  EXPECT_EQ(values_of(bench.get(a, "k")), (std::vector<Bytes>{text("next")}));
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 0U);
+}
+
+// 11. A tombstone in an unsettled entry outlives the tombstone window, as the value or as
+// a sibling: the window never settles a key.
+TEST(HeadsRegisterKeepBoth, ATombstoneInAnUnsettledEntryOutlivesTheTombstoneWindow) {
+  Bench bench(windowed(1h));
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::remove("sibling")});
+  (void)bench.commit(a, {RegisterOp::remove("value")});
+  (void)bench.commit(b, {RegisterOp::put("sibling", text("put")), RegisterOp::put("value", text("put"))});
+  bench.fold(a, b);
+  ASSERT_TRUE(bench.held(a, "sibling"));
+  ASSERT_FALSE(bench.held(a, "sibling")->tombstone);
+  ASSERT_TRUE(bench.held(a, "value")->tombstone);
+  bench.wall.advance(2h);
+  (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
+  ASSERT_EQ(bench.leaves(a), 1U) << "the commit swept the leaf both keys are in";
+  for (const char* key : {"sibling", "value"}) {
+    const auto held = bench.held(a, key);
+    ASSERT_TRUE(held) << key;
+    EXPECT_EQ(held->siblings.size(), 1U) << key;
+  }
+}
+
+// 16. A member that loses its disk and writes again under its node id with a fresh author
+// chain: its earlier write, held by a peer, is kept beside the new one though their
+// versions are equal.
+TEST(HeadsRegisterKeepBoth, AWriteFromBeforeADiskLossIsKeptBesideTheSameNodesLaterWrite) {
+  Bench bench;
+  auto b = bench.node(2);
+  auto c = bench.node(3);
+  const auto earlier = bench.commit(b, {RegisterOp::put("k", text("before the loss"))}).versions.at("k");
+  (void)bench.commit(c, {RegisterOp::put("other", text("c"))});
+  bench.fold(b, c);
+  auto reborn = bench.node(2, 22);
+  const auto later = bench.commit(reborn, {RegisterOp::put("k", text("after the loss"))}).versions.at("k");
+  ASSERT_EQ(earlier, later) << "the stamp repeats: a version does not tell the two apart";
+  bench.fold(reborn, c);
+  for (const auto* node : {&reborn, &c}) {
+    const auto read = bench.get(*node, "k");
+    ASSERT_TRUE(read);
+    EXPECT_EQ(sorted(values_of(read)), (std::vector<Bytes>{text("after the loss"), text("before the loss")}));
+    const auto tokens = RegisterMap::tokens(*read);
+    ASSERT_EQ(tokens.size(), 2U);
+    EXPECT_NE(tokens[0], tokens[1]);
+  }
 }
 
 }  // namespace
