@@ -90,7 +90,8 @@ write for as long as it stood. So a peer's head is admitted when it is offered f
 acceptance, by the highest stamp it carries, through `HlcClock::admit`: if the highest is
 within the clock's `max_ahead` of this node's wall time, every stamp in the head is. A head
 refused there (its stamp too far ahead, or this node's own clock out of bounds and unable to
-judge) stays out of the head set and is offered again later. The admission is made at
+judge) stays out of the head set and is tried again once a 30-second cooldown ends, by
+maintenance with no event needed, until this node's wall passes its stamp. The admission is made at
 acceptance, never in the merge, because it depends on this node's clock and the merge must
 not.
 
@@ -370,7 +371,7 @@ members are away no commit in such a space finishes: each stands on its node, sh
 majority. An operator takes a lost member out with `dannan::Nodes::retire()`, on each node that is
 left, and the rest are a majority again. Retire only a node that will not come back: retiring one
 that is merely cut off lets both sides of the split finish commits. Leases count the same way
-([Leases](leases.md)). Until it is retired it also holds back the dropping of tombstones in every
+([Leases](leases.md)). Until it is retired, drained or stood down included, it also holds back the dropping of tombstones in every
 `keep_both` space with a window (see "Tombstones and expiry").
 
 Every member of the roster counts, whether or not it runs Dagda. Which nodes run Dagda is something
