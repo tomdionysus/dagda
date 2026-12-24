@@ -1473,6 +1473,41 @@ TEST(HeadsRegisterKeepBoth, ValueReadersSeeOneValueAndChangedNamesASiblingChange
   EXPECT_EQ(went.items[0].after->value, text("settled"));
 }
 
+// 21. A head of a rule byte this build does not know is a form it does not know, not a corrupt
+// record: its decode says so (UnknownForm), and a replica answers it not stored, counts it apart
+// and warns, serving its own head still.
+TEST(HeadsRegisterKeepBoth, AHeadOfAnUnknownRuleIsRefusedAsAnUnknownFormAndCounted) {
+  Bench bench;
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("v"))});
+  auto payload = a.record.payload;
+  // The form: stamp, tombstone kind, window (u64), tombstone_wins, then the rule byte.
+  const auto& form = RegisterMap::head_of(a.state).form;
+  ASSERT_EQ(form.tombstones.window.count(), 0) << "the window's eight bytes are zero in either order";
+  std::vector<uint8_t> pattern{static_cast<uint8_t>(form.stamp), static_cast<uint8_t>(form.tombstones.kind)};
+  pattern.insert(pattern.end(), 8, 0);
+  pattern.push_back(form.tombstone_wins ? 1 : 0);
+  pattern.push_back(static_cast<uint8_t>(ConcurrentRule::keep_both));
+  const auto at = std::search(payload.begin(), payload.end(), pattern.begin(), pattern.end());
+  ASSERT_NE(at, payload.end()) << "the head's form was not found";
+  *(at + static_cast<std::ptrdiff_t>(pattern.size() - 1)) = 7;
+  EXPECT_THROW((void)bench.map.codec()->decode_full(payload), UnknownForm);
+
+  MapBed bed;
+  const auto& sink = bed.bed.sink;
+  (void)bed.map.commit(*bed.space, {RegisterOp::put("mine", text("m"))});
+  const auto own = bed.space->replica().committed();
+  Record later;
+  later.generation = own.generation + 1;
+  later.previous = own.hash;
+  later.payload = payload;
+  later.hash = record_hash(later.generation, later.previous, later.payload);
+  EXPECT_FALSE(bed.space->replica().store_commit(later, {}));
+  EXPECT_EQ(bed.space->replica().diagnostics().unknown_form_refused, 1U);
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::warn, "which this build does not know"), 1U) << sink->text();
+  EXPECT_EQ(bed.space->replica().committed().hash, own.hash) << "its own head serves";
+}
+
 // 26. The merge is commutative, associative and idempotent, and two reconcilers of a pair
 // mint one commit.
 TEST(HeadsRegisterKeepBoth, TheMergeIsCommutativeAssociativeAndIdempotent) {
