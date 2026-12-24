@@ -1452,6 +1452,20 @@ RegisterMap::RegisterMap(RegisterOptions options, const dannan::contract::WallCl
   if (_options.form.stamp == StampKind::hlc) _watch = std::make_shared<StampWatch>(_wall, *_options.hlc, _options.logger);
 }
 
+FormNotRead::FormNotRead(std::vector<NodeId> members)
+    : HeadsNotReady([&] {
+        std::string out = "members not yet heard to read the keep-both form:";
+        for (const auto& member : members) out += " " + to_string(member);
+        return out + "; retry once they are upgraded and heard, or retired";
+      }()),
+      _members(std::move(members)) {}
+
+std::vector<NodeId> members_not_reading_keep_both(const std::vector<dannan::membership::NodeRecord>& roster, const NodeId& self) {
+  (void)roster;
+  (void)self;
+  return {};
+}
+
 RegisterMap::~RegisterMap() = default;
 
 const Tree<Register>& RegisterMap::tree() const noexcept { return *_tree; }

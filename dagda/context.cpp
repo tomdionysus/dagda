@@ -871,6 +871,27 @@ SpaceOpened Context::Registers::open(std::string name, heads::RegisterOptions op
 
 void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline,
                                 boost::asio::any_io_executor executor, Committed done) {
+  auto shared = std::make_shared<std::vector<heads::RegisterOp>>(std::move(ops));
+  run(
+      space,
+      [shared](const heads::RegisterMap& map, std::shared_ptr<heads::RegisterWritten> written) { return map.mutation(std::move(*shared), std::move(written)); },
+      true, "dagda::Context::Registers::commit", deadline, std::move(executor), std::move(done));
+}
+
+void Context::Registers::reform(const heads::SpaceId& space, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Committed done) {
+  run(
+      space, [](const heads::RegisterMap& map, std::shared_ptr<heads::RegisterWritten> written) { return map.reform(std::move(written)); }, false,
+      "dagda::Context::Registers::reform", deadline, std::move(executor), std::move(done));
+}
+
+RegisterEvidence Context::Registers::reform(const heads::SpaceId& space, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<RegisterEvidence>(_node, deadline,
+                                 [&](boost::asio::any_io_executor executor, Committed done) { reform(space, deadline, std::move(executor), std::move(done)); });
+}
+
+void Context::Registers::run(const heads::SpaceId& space, Build factory, bool delta, const char* origin, std::chrono::milliseconds deadline,
+                             boost::asio::any_io_executor executor, Committed done) {
   check_deadline(deadline);
   RegisterEvidence late;
   late.mutation.why = "the deadline passed with the commit still running; it may yet land";
@@ -889,9 +910,8 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
     }
     run_on_spaces<RegisterEvidence>(
         _node, deadline, executor, std::move(done), std::move(late), std::move(refused),
-        [node = &_node, space, map, ops = std::move(ops),
-         work = bounded(_node, deadline,
-                        dannan::sched::WorkContext(dannan::sched::FrameType::loader, {}, nullptr, "dagda::Context::Registers::commit"))]() mutable {
+        [node = &_node, space, map, factory = std::move(factory), delta,
+         work = bounded(_node, deadline, dannan::sched::WorkContext(dannan::sched::FrameType::loader, {}, nullptr, origin))]() mutable {
           RegisterEvidence out;
           auto* found = node->spaces()->find(space);
           if (!found) {
@@ -901,7 +921,8 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
           }
           const auto written = std::make_shared<heads::RegisterWritten>();
           try {
-            say_finished(out.mutation, found->mutate_delta(work, map->mutation(std::move(ops), written)));
+            auto mutation = factory(*map, written);
+            say_finished(out.mutation, delta ? found->mutate_delta(work, std::move(mutation)) : found->mutate(work, std::move(mutation)));
             out.written = written->versions;
           } catch (const heads::CommitNotReplicated& short_of) {
             say_short(out.mutation, short_of);
@@ -911,6 +932,9 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
             out.found = conflict.found();
             out.mutation.settled = MutationSettled::refused;
             out.mutation.why = conflict.what();
+          } catch (const heads::FormNotRead& unread) {
+            out.form_not_read = unread.members();
+            say_thrown(out.mutation, unread);
           } catch (const std::exception& error) {
             say_thrown(out.mutation, error);
           }
