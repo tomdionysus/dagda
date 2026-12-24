@@ -1055,7 +1055,10 @@ class RegisterMutation final : public Mutation {
         const bool lapsed =
             RegisterMap::expired_at(held, context.now_ns) &&
             std::all_of(held.siblings.begin(), held.siblings.end(), [&](const Register& sibling) { return RegisterMap::expired_at(sibling, context.now_ns); });
-        const bool aged = held.siblings.empty() && windowed && held.tombstone && context.now_ns - held.written_ns > window_ns;
+        // A keep-both tombstone also waits until every holder has seen it: one put on a side that
+        // never saw the remove would otherwise come back alone.
+        const bool seen = !_delta.keep || held.dot.author == NodeId{} || (context.covered && clock_covers(*context.covered, held.dot));
+        const bool aged = held.siblings.empty() && windowed && held.tombstone && context.now_ns - held.written_ns > window_ns && seen;
         if (!lapsed && !aged) continue;
         if (dropped.insert(neighbour).second && !held.siblings.empty()) ++settled;
       }

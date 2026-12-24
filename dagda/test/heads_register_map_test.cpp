@@ -1593,6 +1593,39 @@ TEST(HeadsRegisterKeepBoth, EveryExpectationAgainstAnUnsettledEntryIsRefusedButA
   EXPECT_TRUE(refusal_of(bench, a, RegisterOp::put("k", text("none"), {}, {}, RegisterExpect::settling({}))));
 }
 
+// 12. A tombstone older than the window on one side of a split and a put on the other: both
+// kept at the heal, because the tombstone is not swept until every holder's last reported head
+// covers it. Once they all do, the window sweeps it as before.
+TEST(HeadsRegisterKeepBoth, ATombstonePastItsWindowWaitsForEveryHolderAndAPutFromASplitIsKeptBesideIt) {
+  Bench bench(windowed(1h));
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("k", text("old")), RegisterOp::put("gone", text("old"))});
+  bench.fold(a, b);
+  // The split: b holds what both had, and a removes the key.
+  bench.covered = bench.map.codec()->head_fields(b.state).clock;
+  (void)bench.commit(a, {RegisterOp::remove("k")});
+  bench.wall.advance(2h);
+  (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
+  ASSERT_TRUE(bench.held(a, "k")) << "the tombstone was swept while a holder had not seen it";
+  EXPECT_TRUE(bench.held(a, "k")->tombstone);
+
+  (void)bench.commit(b, {RegisterOp::put("k", text("theirs"))});
+  bench.fold(a, b);
+  const auto entry = bench.held(a, "k");
+  ASSERT_TRUE(entry);
+  EXPECT_EQ(entry->siblings.size(), 1U) << "the put and the remove are both kept at the heal";
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 1U);
+
+  // Every holder has covered a's remove of the other key: past the window, it goes.
+  (void)bench.commit(a, {RegisterOp::remove("gone")});
+  bench.covered = bench.map.codec()->head_fields(a.state).clock;
+  bench.wall.advance(2h);
+  (void)bench.commit(a, {RegisterOp::put("another", text("o"))});
+  EXPECT_FALSE(bench.held(a, "gone")) << "a tombstone every holder covered outlived its window";
+  ASSERT_TRUE(bench.held(a, "k")) << "the unsettled entry was swept";
+}
+
 // 13. A commit of several keys with conflicted ones is refused whole, every conflicted
 // entry in the refusal; one commit settles them and puts another key.
 TEST(HeadsRegisterKeepBoth, ACommitWithConflictedKeysIsRefusedWholeNamingEachAndOneCommitSettlesThem) {
