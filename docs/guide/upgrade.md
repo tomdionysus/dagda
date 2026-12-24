@@ -34,6 +34,9 @@ Stop the node and copy its whole state directory, then upgrade it. The copy is t
 - **A node that votes through `dagda::agree::DurableStore` does not go back to a store in memory.** It
   would come up with no votes, having cast some, and could vote against them
   (@ref agreement "Agreement kept on disk").
+- **A store a later Dagda kept slot floors in does not open here.** Dagda on Dannan 0.16.0 keeps each slot's
+  stamp floor and forget floor; this version would drop them, and a lost floor is lost state, so it refuses
+  such a file, naming it and the floor, and changes nothing. Go back only from the copy.
 
 A node put back from its copy has forgotten what it did since: follow @ref restore "Restoring a node from a backup"
 before it starts.
