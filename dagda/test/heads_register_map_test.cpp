@@ -1854,5 +1854,137 @@ TEST(HeadsRegisterKeepBoth, ARestampRewritesEveryRegisterOfAConflictedEntryAlike
   EXPECT_EQ(values_of(bench.get(rewritten, "k")), (std::vector<Bytes>{text("settled")}));
 }
 
+// One refusal for both rules: a later-write-wins commit too names every key its expectations
+// failed on, each with what it holds, and commits nothing.
+TEST(HeadsRegisterKeepBoth, ALaterWriteWinsCommitNamesEveryKeyItsExpectationsFailedOn) {
+  Bench bench(later_write_wins());
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k1", text("1")), RegisterOp::put("k2", text("2"))});
+  try {
+    auto copy = a;
+    (void)bench.commit(copy, {RegisterOp::put("free", text("f")), RegisterOp::put("k1", text("x"), {}, {}, RegisterExpect::absent()),
+                              RegisterOp::put("k2", text("y"), {}, {}, RegisterExpect::absent())});
+    ADD_FAILURE() << "a commit with two failed expectations passed";
+  } catch (const RegisterConflict& conflict) {
+    ASSERT_EQ(conflict.conflicted().size(), 2U);
+    EXPECT_EQ(conflict.conflicted()[0].key, "k1");
+    EXPECT_EQ(conflict.conflicted()[1].key, "k2");
+    for (const auto& conflicted : conflict.conflicted()) {
+      EXPECT_EQ(conflicted.kind, RegisterConflictKind::stale);
+      EXPECT_EQ(conflicted.entry.size(), 1U);
+    }
+    EXPECT_EQ(conflict.key(), "k1") << "key() and found() speak of the first, as before";
+    ASSERT_TRUE(conflict.found());
+    EXPECT_EQ(conflict.found()->value, text("1"));
+  }
+  EXPECT_FALSE(bench.get(a, "free"));
+}
+
+// The sweep: a commit drops a neighbour in its leaf only once every register the neighbour
+// holds has expired. While one is live the entry stays whole, counted as stored.
+TEST(HeadsRegisterKeepBoth, ANeighbourSweepsAnEntryOnlyOnceEveryRegisterOfItHasExpired) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto soon = bench.map.now() + std::chrono::duration_cast<std::chrono::nanoseconds>(1min).count();
+  const auto later = bench.map.now() + std::chrono::duration_cast<std::chrono::nanoseconds>(10min).count();
+  (void)bench.commit(a, {RegisterOp::put("k", text("soon"), {}, soon)});
+  (void)bench.commit(b, {RegisterOp::put("k", text("later"), {}, later)});
+  bench.fold(a, b);
+  ASSERT_EQ(RegisterMap::head_of(a.state).unsettled, 1U);
+
+  bench.wall.advance(2min);
+  (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
+  ASSERT_EQ(bench.leaves(a), 1U) << "the commit swept the leaf the key is in";
+  const auto held = bench.held(a, "k");
+  ASSERT_TRUE(held) << "an entry with a live register was swept";
+  EXPECT_EQ(held->siblings.size(), 1U) << "the expired register stays stored beside the live one";
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 1U) << "the count is of entries as stored";
+  EXPECT_EQ(values_of(bench.get(a, "k")), (std::vector<Bytes>{text("later")}));
+
+  bench.wall.advance(10min);
+  (void)bench.commit(a, {RegisterOp::put("another", text("o"))});
+  EXPECT_FALSE(bench.held(a, "k")) << "every register of it had expired";
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 0U);
+  EXPECT_EQ(RegisterMap::head_of(a.state).widest, 0U);
+}
+
+// The head's widest is a bound, not a count: no entry holds more registers than it says. It
+// is not lowered while any entry is unsettled, and is zero exactly when none is.
+TEST(HeadsRegisterKeepBoth, TheWidestIsAHighWaterMarkUntilNothingIsUnsettled) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  auto c = bench.node(3);
+  (void)bench.commit(a, {RegisterOp::put("narrow", text("a")), RegisterOp::put("wide", text("a"))});
+  (void)bench.commit(b, {RegisterOp::put("narrow", text("b")), RegisterOp::put("wide", text("b"))});
+  (void)bench.commit(c, {RegisterOp::put("wide", text("c"))});
+  bench.fold(a, b);
+  bench.fold(a, c);
+  ASSERT_EQ(RegisterMap::head_of(a.state).unsettled, 2U);
+  ASSERT_EQ(RegisterMap::head_of(a.state).widest, 3U);
+
+  (void)settle(bench, a, "wide", "w");
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 1U);
+  EXPECT_EQ(RegisterMap::head_of(a.state).widest, 3U) << "the widest entry left holds two; the mark stays where it was";
+  ASSERT_TRUE(bench.held(a, "narrow"));
+  EXPECT_EQ(bench.held(a, "narrow")->siblings.size(), 1U);
+
+  (void)settle(bench, a, "narrow", "n");
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 0U);
+  EXPECT_EQ(RegisterMap::head_of(a.state).widest, 0U);
+}
+
+// list and the unsettled page answer what a read would: an expired register is left out of
+// both, though the head's count, of entries as stored, still counts its entry.
+TEST(HeadsRegisterKeepBoth, ListAndTheUnsettledPageLeaveExpiredRegistersOut) {
+  Bench bench;
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  const auto expiry = bench.map.now() + std::chrono::duration_cast<std::chrono::nanoseconds>(1min).count();
+  (void)bench.commit(a, {RegisterOp::put("gone", text("g1"), {}, expiry), RegisterOp::put("k", text("stays"))});
+  (void)bench.commit(b, {RegisterOp::put("gone", text("g2"), {}, expiry), RegisterOp::put("k", text("lapses"), {}, expiry)});
+  bench.fold(a, b);
+  {
+    Budget budget;
+    EXPECT_EQ(bench.map.list(a.view(), "", {}, budget, bench.store).items.size(), 2U);
+    EXPECT_EQ(bench.map.unsettled(a.view(), "", {}, budget, bench.store).items.size(), 2U);
+  }
+  bench.wall.advance(2min);
+  Budget budget;
+  const auto listed = bench.map.list(a.view(), "", {}, budget, bench.store);
+  ASSERT_EQ(listed.items.size(), 1U);
+  EXPECT_EQ(listed.items.front().first, "k");
+  EXPECT_EQ(listed.items.front().second.value, text("stays"));
+  EXPECT_TRUE(listed.items.front().second.siblings.empty());
+  EXPECT_TRUE(bench.map.unsettled(a.view(), "", {}, budget, bench.store).items.empty()) << "no key holds more than one live register";
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 2U) << "the count is of entries as stored";
+}
+
+// A later-write-wins delta whose register carries a keep-both mark is refused as it is
+// decoded, and the refusal names the rule. No holder of before 0.9.0 writes one: its writer
+// sets the tombstone and expiry bits only.
+TEST(HeadsRegisterKeepBoth, ALaterWriteWinsDeltaCarryingAKeepBothMarkIsRefusedByName) {
+  Bench bench(later_write_wins());
+  auto a = bench.node(1);
+  const std::string key = "the-key-found-by-its-name";
+  (void)bench.commit(a, {RegisterOp::put(key, text("v"))});
+  auto delta = bench.last_delta;
+  EXPECT_NO_THROW(bench.map.codec()->check_delta(delta));
+  const auto found = std::search(delta.begin(), delta.end(), key.begin(), key.end());
+  ASSERT_NE(found, delta.end());
+  // The register's flags follow its key. Bit 8, adopted, adds no bytes of its own.
+  const auto flags = static_cast<size_t>(found - delta.begin()) + key.size();
+  ASSERT_LT(flags, delta.size());
+  ASSERT_EQ(delta[flags], 0U);
+  delta[flags] = 8;
+  try {
+    bench.map.codec()->check_delta(delta);
+    ADD_FAILURE() << "a later-write-wins delta with an adopted register was taken";
+  } catch (const DecodeError& refused) {
+    EXPECT_NE(std::string(refused.what()).find("later-write-wins"), std::string::npos) << refused.what();
+  }
+}
+
 }  // namespace
 }  // namespace dagda::heads
