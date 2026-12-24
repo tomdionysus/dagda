@@ -49,6 +49,11 @@ Changed:
   `MigrationOptions::time` and `ManifestOptions::time` are what the progress lines' rate is measured on
   (`dagda-migrate` gives the steady clock); with none, the lines say what was read and no rate. A node's steady time is its Dannan context's, so a test that
   steps a node's clock steps its network too (its dials' retries included).
+- **A release's packages ask for the same Dannan on every architecture, and the package build checks it.** 0.8.6's
+  library asked for Dannan 0.14.2 or newer on arm64 and 0.14.1 on amd64, each from the Dannan on its build machine,
+  and the development package for 0.14.0, so a host pinned to 0.14.1 installed on one architecture and not the
+  other. `tools/build-deb.sh` now reads both floors from the packages it has built and refuses a release build
+  where either is not the version in `tools/dannan-gated`; a build between tags only warns.
 - **The ABI is kept across a minor's patches, and only the public interface is exported.** The library is built
   with `-fvisibility=hidden -fvisibility-inlines-hidden`; the classes and free functions of the installed headers
   carry `DAGDA_EXPORT` (`dagda/export.h`), which the installed fixtures use too. The SONAME is major.minor
