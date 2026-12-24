@@ -339,3 +339,41 @@ sibling growth over repeated disk loss; the value expired with a live sibling.
   "Kept, not yet safe" is in the write's own answer.
 - Louhi: list, list_at and changed for a host that settles nothing; a put against a
   remove. Kvasir: every sibling's references held. Manannan: the API when settled.
+- **Lir (2026-12-23; a real case for the old rule surviving, by asking):** retained
+  messages (key = topic) and client ids (key = client id, up to 1,000 claims in one
+  all-or-nothing commit) are blind puts from any node, both sides of a split writing one
+  key is normal, and Lir's settlement is always "keep the greater (stamp, node id)":
+  MQTT wants the last message. Under `keep` with refused blind writes a topic could not
+  be updated after a heal until settled, and one conflicted client id would refuse every
+  other CONNECT in its commit. Its question (a): may the owner declare that rule when
+  opening the space, so Dagda settles by it. **That is the form's `greater` value, asked
+  for by name; whether it survives is the maintainer's (it touches "only when the owner
+  settles"): put through the coordinator, recommended yes, named for what it does
+  (last writer wins, the loser dropped at the heal), never the default.** Its other
+  questions for draft 2: does a refusal carry every conflicted key of the commit or the
+  first; is a settle one conditional commit naming the versions; two nodes settling one
+  key at once with the same choice (equal content: one register, no conflict); put
+  against remove, two removes (equal content: none), equal bytes (none), an expired
+  value against a live one; what list, get, get_at, changed and heads().watch() show;
+  sibling refs held (yes); whether `finished` stays true for "kept, not yet safe"
+  (Lir accepts a CONNECT on `finished`). Wills: one writer per key, two removes possible.
+
+## Read for finding 4 (2026-12-23; the facts, the answer still to write)
+
+A dot is `{_author.id, _author.reserved}` (replica.cpp:487-512). `reserved` is persisted
+before the dot is returned (:505-506), so a restart never reissues one. An author chain
+is left for a fresh random author when: the author file is missing (:456-468, the node
+id never reused as an author); the head set was replaced (:494-496); the head lacks a
+mutation this node had accepted (:497-498); the directory is a copy, told at open by
+`OwnFiles::settle` comparing the recorded identity of its own file (own_files.cpp:250-265,
+`Opened::copy`, a restore mark and a turn); or a peer's head shows this author numbered
+past what this node reserved (:499-500 and replica.cpp:1860-1895, `found_by_peer`).
+**What is left:** a directory rolled back in place with its file identity unchanged (a
+snapshot revert) on a node that then writes while cut off: it reissues dots the peers'
+clocks cover, and nothing on its own disk can tell. Options to weigh in draft 2: the
+merge treats one dot with two contents as two registers and raises the restore mark
+(catches it only while the peer still holds the original); the register's token is the
+dot plus the commit's hash, and coverage is asked of the head's history, not its clock;
+or the chain's author is renewed at every open (closes it, and grows the clock by one
+entry per restart, which needs a removal rule). To read next: replica.cpp:1860-1895,
+what `_options.identity` is, and `clock[identity->origin]` (register_map.cpp:751-754).
