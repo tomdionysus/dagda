@@ -86,6 +86,9 @@ struct Bench {
   Record founded;
   State founded_state;
   Bytes last_delta;  // the last commit's, as a peer would take it
+  // What every holder is known to have (MutationContext::covered); none: not known, so no
+  // keep-both tombstone is swept.
+  std::optional<HeadClock> covered;
 
   explicit Bench(RegisterOptions options = {}, MemoryTreeNodeStore* shared = nullptr)
       : store(shared ? *shared : own_store), map(std::move(options), wall, time) {
@@ -115,7 +118,7 @@ struct Bench {
     const Dot dot{node.chain, mine == fields.clock.end() ? 1 : mine->second + 1};
     const std::optional<ExternalIdentity> identity;
     const TreePause pause;
-    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, through.now(), pause, node.id};
+    const MutationContext context{node.record, node.state, fields, dot, identity, store, store, through.now(), pause, node.id, covered ? &*covered : nullptr};
     auto mutation = factory(node.state);
     mutation->edit(context);
     mutation->stamp(context);
@@ -1488,8 +1491,13 @@ TEST(HeadsRegisterKeepBoth, ValueReadersSeeOneValueAndChangedNamesASiblingChange
 // 20. The reform (design section 9). The old space is later-write-wins; `opened` is a node
 // on 0.9.0 opening it with the default, which serves it as it is until the owner reforms it.
 struct Reformed {
-  Bench old{later_write_wins()};
-  RegisterMap opened{RegisterOptions{}, old.wall, old.time};
+  static RegisterOptions old_form(RegisterOptions options) {
+    options.form.concurrent = ConcurrentRule::later_write_wins;
+    return options;
+  }
+  explicit Reformed(const RegisterOptions& options = {}) : old(old_form(options)), opened(options, old.wall, old.time) {}
+  Bench old;
+  RegisterMap opened;
   std::optional<Register> read(const BenchNode& node, std::string_view key) { return opened.get_register(node.view(), key, old.store); }
   // Settles `key` on `node` to `value`, naming every register it holds.
   void settle(BenchNode& node, std::string_view key, std::string_view value) {
@@ -1638,6 +1646,84 @@ TEST(HeadsRegisterKeepBoth, AnEarlierWriteOfANodeThatLostItsDiskIsAdoptedNotAnsw
   EXPECT_TRUE(holds_value(*k, "first")) << "the cut-off peer's copy of c's first write is adopted";
   EXPECT_TRUE(holds_value(*k, "settled"));
   EXPECT_FALSE(holds_value(*k, "second")) << "the write the owner settled stays answered";
+}
+
+// (g) The ninth mark on one entry pushes out the least by (stamp, token), the same on every
+// node; the marks are swept by a commit in their leaf once every holder's head covers the
+// reform, and kept while one does not.
+TEST(HeadsRegisterKeepBoth, TheNinthMarkPushesOutTheLeastAndTheMarksGoOnceEveryHolderCoversTheReform) {
+  Reformed bed;
+  auto a = bed.old.node(1);
+  bed.old.reform(bed.opened, a);
+  std::vector<BenchNode> away;
+  for (uint8_t id = 10; id < 10 + RegisterMap::answered_max + 1; ++id) {
+    away.push_back(bed.old.node(id));
+    (void)bed.old.commit(away.back(), {RegisterOp::put("k", text("from " + std::to_string(id)))});
+    bed.heal(a, away.back());
+  }
+  const auto held = bed.read(a, "k");
+  ASSERT_TRUE(held);
+  ASSERT_EQ(adopted_in(*held), RegisterMap::answered_max + 1);
+  std::vector<RegisterAnswered> expected;
+  const auto tokens = RegisterMap::tokens(*held);
+  expected.push_back({held->stamp, tokens[0]});
+  for (size_t i = 0; i < held->siblings.size(); ++i) expected.push_back({held->siblings[i].stamp, tokens[i + 1]});
+  std::sort(expected.begin(), expected.end(),
+            [](const RegisterAnswered& l, const RegisterAnswered& r) { return std::tie(l.stamp, l.token.bytes) > std::tie(r.stamp, r.token.bytes); });
+  expected.resize(RegisterMap::answered_max);
+
+  // b never saw the reform: what every holder has does not cover it.
+  bed.old.covered = bed.old.map.codec()->head_fields(away.front().state).clock;
+  bed.settle(a, "k", "settled");
+  auto entry = bed.old.held(a, "k");
+  ASSERT_TRUE(entry);
+  EXPECT_EQ(entry->answered, expected) << "the eight greatest by (stamp, token) are kept";
+  EXPECT_FALSE(bed.read(a, "k")->answered.size()) << "a mark is shown to no read";
+
+  (void)bed.old.commit_with(bed.opened, a, {RegisterOp::put("kk", text("same leaf"))});
+  entry = bed.old.held(a, "k");
+  ASSERT_TRUE(entry);
+  EXPECT_EQ(entry->answered.size(), RegisterMap::answered_max) << "a holder not past the reform holds the marks";
+
+  bed.old.covered = bed.old.map.codec()->head_fields(a.state).clock;
+  (void)bed.old.commit_with(bed.opened, a, {RegisterOp::put("kk", text("again"))});
+  entry = bed.old.held(a, "k");
+  ASSERT_TRUE(entry);
+  EXPECT_TRUE(entry->answered.empty()) << "every holder covers the reform: no member holds the old form";
+  EXPECT_EQ(entry->value, text("settled"));
+}
+
+// (h) An adopted register removed and the tombstone past its window and covered, the old head
+// that still holds the register merged again: it does not return. The tombstone's own rule
+// would let it go; the entry is kept, shown to no read, while it holds marks, and its marks
+// go only once every holder covers the reform (g). The holders' clock is set by hand to name
+// the remover alone, so the two rules part.
+TEST(HeadsRegisterKeepBoth, ARemovedAdoptedRegisterDoesNotReturnAfterItsTombstoneWindow) {
+  Reformed bed(windowed(1h));
+  auto a = bed.old.node(1);
+  auto b = bed.old.node(2);
+  auto d = bed.old.node(4);
+  bed.old.reform(bed.opened, a);
+  (void)bed.old.commit(b, {RegisterOp::put("k", text("r"))});
+  bed.heal(a, b);
+  ASSERT_TRUE(bed.read(a, "k") && bed.read(a, "k")->adopted);
+  d.record = a.record;
+  d.state = a.state;
+  (void)bed.old.commit_with(bed.opened, d, {RegisterOp::remove("k")});
+  ASSERT_TRUE(bed.old.held(d, "k") && bed.old.held(d, "k")->tombstone);
+  ASSERT_FALSE(bed.old.held(d, "k")->answered.empty()) << "the remove marks the adopted register it takes out";
+
+  const auto mine = bed.old.map.codec()->head_fields(d.state).clock;
+  bed.old.covered = HeadClock{{d.chain, mine.at(d.chain)}};
+  bed.old.wall.advance(2h);
+  (void)bed.old.commit_with(bed.opened, d, {RegisterOp::put("kk", text("same leaf"))});
+  EXPECT_FALSE(bed.read(d, "k"));
+  EXPECT_TRUE(bed.old.held(d, "k")) << "the entry went with its marks";
+
+  (void)bed.old.commit(b, {RegisterOp::put("other", text("o"))});
+  bed.heal(d, b);
+  EXPECT_FALSE(bed.read(d, "k")) << "the removed adopted register came back from the old side";
+  ASSERT_TRUE(bed.read(d, "other"));
 }
 
 // 21. A head of a rule byte this build does not know is a form it does not know, not a corrupt
