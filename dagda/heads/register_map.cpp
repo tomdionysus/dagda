@@ -38,7 +38,10 @@ constexpr uint8_t flag_expiry = 2;
 constexpr uint8_t flag_dot = 4;
 constexpr uint8_t flag_adopted = 8;
 constexpr uint8_t flag_siblings = 16;
-constexpr uint8_t flags_known = 31;
+// The entry's answered marks follow its first register's value: keep-both only, never a sibling's.
+constexpr uint8_t flag_answered = 32;
+constexpr uint8_t flags_known = 63;
+constexpr size_t answered_bytes = 8 + 32;
 constexpr uint8_t siblings_inline = 1;
 constexpr uint32_t siblings_max = 4096;
 constexpr uint8_t refs_none = 0;
@@ -77,6 +80,7 @@ void write_fields(Writer& out, const Register& value, bool with_siblings = false
   if (value.dot) flags = static_cast<uint8_t>(flags | flag_dot);
   if (value.adopted) flags = static_cast<uint8_t>(flags | flag_adopted);
   if (with_siblings) flags = static_cast<uint8_t>(flags | flag_siblings);
+  if (!value.answered.empty()) flags = static_cast<uint8_t>(flags | flag_answered);
   out.u8(flags);
   out.u64(value.stamp);
   out.fixed(value.node.bytes);
@@ -87,6 +91,12 @@ void write_fields(Writer& out, const Register& value, bool with_siblings = false
     out.u64(value.dot.sequence);
   }
   out.bytes(value.value);
+  if (value.answered.empty()) return;
+  out.u8(static_cast<uint8_t>(value.answered.size()));
+  for (const auto& mark : value.answered) {
+    out.u64(mark.stamp);
+    out.fixed(mark.token.bytes);
+  }
 }
 
 // Answers the flags, for what follows the refs.
@@ -105,6 +115,15 @@ uint8_t read_fields(Reader& in, Register& value) {
     if (value.dot.sequence == 0) throw DecodeError("bad register dot");
   }
   value.value = in.bytes(RegisterMap::value_max_bytes);
+  if (flags & flag_answered) {
+    const auto count = in.u8();
+    if (count == 0 || count > RegisterMap::answered_max) throw DecodeError("bad register answered count");
+    value.answered.resize(count);
+    for (auto& mark : value.answered) {
+      mark.stamp = in.u64();
+      mark.token.bytes = in.fixed<32>();
+    }
+  }
   return flags;
 }
 
@@ -140,7 +159,7 @@ void read_siblings(Reader& in, Register& value) {
   if (count == 0 || count > siblings_max) throw DecodeError("bad register sibling count");
   value.siblings.resize(count);
   for (auto& sibling : value.siblings)
-    if (read_one(in, sibling) & flag_siblings) throw DecodeError("a register's sibling holds siblings");
+    if (read_one(in, sibling) & (flag_siblings | flag_answered)) throw DecodeError("a register's sibling holds siblings or marks");
 }
 
 // A key's entry whole, refs inline: what a delta carries and what an equal order is settled by.
@@ -163,12 +182,13 @@ Bytes flat_bytes(const Register& value) {
 
 bool keeps_both(const RegisterForm& form) { return form.concurrent == ConcurrentRule::keep_both; }
 
-// A stored entry as its registers, the value first, none carrying siblings.
+// A stored entry as its registers, the value first, none carrying siblings or marks.
 std::vector<Register> entry_registers(const Register& stored) {
   std::vector<Register> out;
   out.reserve(1 + stored.siblings.size());
   out.push_back(stored);
   out.front().siblings.clear();
+  out.front().answered.clear();
   out.insert(out.end(), stored.siblings.begin(), stored.siblings.end());
   return out;
 }
@@ -186,7 +206,12 @@ std::optional<Register> entry_record(std::vector<Register> registers) {
 // What a read shows of a stored entry: its registers that have not expired, the greatest of
 // them as the value.
 std::optional<Register> live_view(const Register& stored, int64_t now_ns) {
-  if (stored.siblings.empty()) return RegisterMap::expired_at(stored, now_ns) ? std::nullopt : std::optional<Register>(stored);
+  if (stored.siblings.empty()) {
+    if (RegisterMap::expired_at(stored, now_ns)) return std::nullopt;
+    auto out = stored;
+    out.answered.clear();
+    return out;
+  }
   std::vector<Register> live;
   for (auto& value : entry_registers(stored))
     if (!RegisterMap::expired_at(value, now_ns)) live.push_back(std::move(value));
@@ -206,6 +231,26 @@ bool alike_in_content(const Register& a, const Register& b) {
 }
 
 bool holds(const std::vector<Register>& entry, const Register& value) { return std::find(entry.begin(), entry.end(), value) != entry.end(); }
+
+// One register as the old form wrote it: every field but the dot and the adopted mark.
+bool same_register(const Register& a, const Register& b) {
+  return alike_in_content(a, b) && a.stamp == b.stamp && a.node == b.node && a.written_ns == b.written_ns;
+}
+
+bool dot_before(const Dot& a, const Dot& b) { return std::tie(a.author.bytes, a.sequence) < std::tie(b.author.bytes, b.sequence); }
+
+// The marks an entry keeps: the greatest by (stamp, token), at most answered_max, greatest first.
+std::vector<RegisterAnswered> kept_marks(std::vector<RegisterAnswered> marks) {
+  const auto above = [](const RegisterAnswered& a, const RegisterAnswered& b) { return std::tie(a.stamp, a.token.bytes) > std::tie(b.stamp, b.token.bytes); };
+  std::sort(marks.begin(), marks.end(), above);
+  marks.erase(std::unique(marks.begin(), marks.end()), marks.end());
+  if (marks.size() > RegisterMap::answered_max) marks.resize(RegisterMap::answered_max);
+  return marks;
+}
+
+bool answered(const std::vector<RegisterAnswered>& marks, const RegisterToken& token) {
+  return std::any_of(marks.begin(), marks.end(), [&](const RegisterAnswered& mark) { return mark.token == token; });
+}
 
 void add_refs(std::vector<ObjectId>& out, const Register& stored) {
   out.insert(out.end(), stored.refs.begin(), stored.refs.end());
@@ -376,7 +421,8 @@ RegisterDelta decode_delta_bytes(std::span<const uint8_t> bytes, size_t key_max)
   for (uint32_t i = 0, n = in.u32(); i < n; ++i) {
     auto key = in.string(key_max);
     auto value = read_flat(in);
-    if (!delta.keep && (value.dot || value.adopted || !value.siblings.empty())) throw DecodeError("a later-write-wins delta carries a keep-both register");
+    if (!delta.keep && (value.dot || value.adopted || !value.siblings.empty() || !value.answered.empty()))
+      throw DecodeError("a later-write-wins delta carries a keep-both register");
     delta.upsert[std::move(key)] = std::move(value);
   }
   for (uint32_t i = 0, n = in.u32(); i < n; ++i) delta.erase.push_back(in.string(key_max));
@@ -526,7 +572,7 @@ class RegisterValues final : public TreeValues<Register> {
       const auto count = in.u32();
       if (count == 0 || count > siblings_max) throw DecodeError("bad register sibling count");
       for (uint32_t sibling = 0; sibling < count; ++sibling) {
-        if (skip_fields(in) & flag_siblings) throw DecodeError("a register's sibling holds siblings");
+        if (skip_fields(in) & (flag_siblings | flag_answered)) throw DecodeError("a register's sibling holds siblings or marks");
         const auto refs = in.u32();
         if (refs > RegisterMap::refs_max) throw DecodeError("register names too many objects");
         out.items += refs;
@@ -550,6 +596,11 @@ class RegisterValues final : public TreeValues<Register> {
     if (flags & ~flags_known) throw DecodeError("bad register flags");
     (void)in.view(8 + node_bytes + 8 + ((flags & flag_expiry) ? 8 : 0) + ((flags & flag_dot) ? dot_bytes : 0));
     (void)in.view_bytes(RegisterMap::value_max_bytes);
+    if (flags & flag_answered) {
+      const auto count = in.u8();
+      if (count == 0 || count > RegisterMap::answered_max) throw DecodeError("bad register answered count");
+      (void)in.view(count * answered_bytes);
+    }
     return flags;
   }
 };
@@ -689,20 +740,32 @@ class RegisterMerge final : public Merge {
     const auto& primary = head_cast(heads.primary_state);
     const auto& secondary = head_cast(heads.secondary_state);
     Result out;
+    // A later-write-wins head meets a keep-both one only across a reform (design section 9):
+    // every other option must still agree.
+    const bool mixed = primary.floor && secondary.floor && keeps_both(primary.form) != keeps_both(secondary.form);
     if (primary.floor && secondary.floor && !(primary.form == secondary.form)) {
-      out.why = "the two heads record different register options: " + form_text(primary.form) + " against " + form_text(secondary.form);
-      return out;
+      auto left = primary.form;
+      auto right = secondary.form;
+      left.concurrent = right.concurrent = ConcurrentRule::keep_both;
+      if (!(left == right)) {
+        out.why = "the two heads record different register options: " + form_text(primary.form) + " against " + form_text(secondary.form);
+        return out;
+      }
     }
     auto merged = std::make_shared<RegisterHead>();
     merged->floor = std::max(primary.floor, secondary.floor);
     merged->clock = joined_clock(primary.clock, secondary.clock);
     merged->merge_parents = {heads.secondary.hash};
     merged->form = primary.floor ? primary.form : secondary.form;
+    if (mixed) merged->form.concurrent = ConcurrentRule::keep_both;
     merged->lamport = std::max(primary.lamport, secondary.lamport);
     merged->restamp = primary.restamp ? primary.restamp : secondary.restamp;
     const bool keep = keeps_both(merged->form);
     if (keep) {
-      merged->reform = primary.reform ? primary.reform : secondary.reform;
+      // Two reforms at once: the lower governs, a function of the two heads alone.
+      const Dot ours = keeps_both(primary.form) ? primary.reform : Dot{};
+      const Dot theirs = keeps_both(secondary.form) ? secondary.reform : Dot{};
+      merged->reform = ours && theirs ? (dot_before(theirs, ours) ? theirs : ours) : (ours ? ours : theirs);
       merged->unsettled = primary.root || !secondary.root ? primary.unsettled : secondary.unsettled;
       merged->widest = std::max(primary.widest, secondary.widest);
     }
@@ -716,11 +779,14 @@ class RegisterMerge final : public Merge {
         if (heads.pause) heads.pause();
         std::optional<Register> winner;
         if (keep) {
-          auto kept = both(difference.before, difference.after, *merged, primary.clock, secondary.clock, out.conflicts_created);
+          const Side mine{difference.before, primary};
+          const Side other{difference.after, secondary};
+          auto kept = both(mine, other, *merged, out.conflicts_created);
           if (kept.size() > 1) ++came;
           if (difference.before && !difference.before->siblings.empty()) ++went;
           merged->widest = std::max(merged->widest, static_cast<uint32_t>(kept.size()));
           winner = entry_record(std::move(kept));
+          if (winner) winner->answered = joined_marks(difference.before, difference.after);
         } else if (difference.before && difference.after) {
           winner = greater(*difference.before, *difference.after, wins, out.conflicts_created);
         } else {
@@ -756,6 +822,28 @@ class RegisterMerge final : public Merge {
   }
 
  private:
+  // One head's entry for a key, with what the merge reads of its head.
+  struct Side {
+    Side(const std::optional<Register>& stored, const RegisterHead& head)
+        : entry(entry_registers(stored)),
+          marks(stored ? stored->answered : std::vector<RegisterAnswered>{}),
+          clock(head.clock),
+          keep(keeps_both(head.form)),
+          reform(keep ? head.reform : Dot{}) {}
+    const std::vector<Register> entry;
+    const std::vector<RegisterAnswered> marks;
+    const HeadClock& clock;
+    const bool keep;
+    const Dot reform;
+  };
+
+  static std::vector<RegisterAnswered> joined_marks(const std::optional<Register>& ours, const std::optional<Register>& theirs) {
+    std::vector<RegisterAnswered> marks;
+    if (ours) marks = ours->answered;
+    if (theirs) marks.insert(marks.end(), theirs->answered.begin(), theirs->answered.end());
+    return kept_marks(std::move(marks));
+  }
+
   // Equal order with different bytes cannot come from one node; should it, the lexically
   // greater bytes, counted as a conflict.
   static const Register& greater(const Register& a, const Register& b, bool tombstone_wins, uint64_t& conflicts) {
@@ -766,29 +854,45 @@ class RegisterMerge final : public Merge {
     return flat_bytes(a) > flat_bytes(b) ? a : b;
   }
 
-  // The registers of `from` the other side had not overwritten: one the other side's entry
-  // still holds by its dot, or one whose dot the other side's clock does not cover. A register
-  // with no dot stands as the reform's; with no reform either it is from the founding, which
-  // every clock covers.
-  static void unseen(const std::vector<Register>& from, const std::vector<Register>& against, const Dot& reform, const HeadClock& clock,
-                     std::vector<Register>& out) {
-    for (const auto& value : from) {
-      const bool held = std::any_of(against.begin(), against.end(), [&](const Register& other) { return other.dot == value.dot; });
-      const Dot stands = value.dot ? value.dot : reform;
-      if (held || (stands && !clock_covers(clock, stands))) out.push_back(value);
+  // The registers of `from` the other side had not overwritten (design sections 6 and 9).
+  // - A register of a later-write-wins head: adopted, unless the keep-both side holds it alike
+  //   or has answered it. Which registers its unseen commits wrote is not recorded.
+  // - A register with a dot: one the other side's entry still holds by its dot, or one whose dot
+  //   the other side's clock does not cover.
+  // - A register without a dot held alike by the other side stands; an adopted one is kept
+  //   unless the other side has answered it; any other stands as its side's reform, written
+  //   with that reform's dot where the other reform governs. With no reform it is from the
+  //   founding, which every clock covers.
+  static void unseen(const Side& from, const Side& against, const Dot& governing, std::vector<Register>& out) {
+    for (const auto& value : from.entry) {
+      const bool alike = std::any_of(against.entry.begin(), against.entry.end(), [&](const Register& other) { return same_register(other, value); });
+      if (!from.keep) {
+        if (alike || answered(against.marks, RegisterMap::token(value))) continue;
+        auto adopted = value;
+        adopted.adopted = true;
+        out.push_back(std::move(adopted));
+      } else if (value.dot) {
+        const bool held = std::any_of(against.entry.begin(), against.entry.end(), [&](const Register& other) { return other.dot == value.dot; });
+        if (held || !clock_covers(against.clock, value.dot)) out.push_back(value);
+      } else if (alike) {
+        out.push_back(value);
+      } else if (value.adopted) {
+        if (!answered(against.marks, RegisterMap::token(value))) out.push_back(value);
+      } else if (from.reform && !clock_covers(against.clock, from.reform)) {
+        auto stands = value;
+        if (!(from.reform == governing)) stands.dot = from.reform;
+        out.push_back(std::move(stands));
+      }
     }
   }
 
   // A key's merged entry, greatest first. Registers alike in content are one, the greatest of
   // them: a host shown either was shown the same thing. A pair of equal order that no one side
   // held together is counted as a conflict, as in a later-write-wins space.
-  static std::vector<Register> both(const std::optional<Register>& ours, const std::optional<Register>& theirs, const RegisterHead& merged,
-                                    const HeadClock& our_clock, const HeadClock& their_clock, uint64_t& conflicts) {
-    const auto mine = entry_registers(ours);
-    const auto other = entry_registers(theirs);
+  static std::vector<Register> both(const Side& mine, const Side& other, const RegisterHead& merged, uint64_t& conflicts) {
     std::vector<Register> seen;
-    unseen(mine, other, merged.reform, their_clock, seen);
-    unseen(other, mine, merged.reform, our_clock, seen);
+    unseen(mine, other, merged.reform, seen);
+    unseen(other, mine, merged.reform, seen);
     const bool wins = merged.form.tombstone_wins;
     std::vector<Register> kept;
     for (auto& value : seen) {
@@ -802,7 +906,7 @@ class RegisterMerge final : public Merge {
     for (size_t i = 0; i < kept.size(); ++i)
       for (size_t j = i + 1; j < kept.size(); ++j) {
         if (kept[i].version() != kept[j].version()) continue;
-        const bool together = (holds(mine, kept[i]) && holds(mine, kept[j])) || (holds(other, kept[i]) && holds(other, kept[j]));
+        const bool together = (holds(mine.entry, kept[i]) && holds(mine.entry, kept[j])) || (holds(other.entry, kept[i]) && holds(other.entry, kept[j]));
         if (!together) ++conflicts;
       }
     return kept;
@@ -945,6 +1049,44 @@ namespace {
 
 // ---- The mutation -----------------------------------------------------------
 
+// The reform (design section 9): one commit that makes a later-write-wins head keep-both, its
+// own dot the head's reform, rewriting no leaf. The form moves in apply(), past the space's
+// check that edit() leaves the policy alone: this is the one mutation that moves it, asked for
+// by name.
+class RegisterReform final : public Mutation {
+ public:
+  explicit RegisterReform(const State& parent) : _parent(head_cast(parent)), _next(std::make_shared<RegisterHead>(_parent)) {}
+
+  void edit(const MutationContext& context) override {
+    (void)context;
+    if (_parent.floor == 0) throw RegisterRefused("a register space is reformed only once it is founded");
+    if (keeps_both(_parent.form)) throw RegisterRefused("the register space already keeps both");
+    _next->merge_parents.clear();
+  }
+  void stamp(const MutationContext& context) override { (void)context; }
+  void advance_clock(const MutationContext& context) override {
+    _next->clock[context.dot.author] = context.dot.sequence;
+    if (context.identity) _next->clock[context.identity->origin] = context.identity->sequence;
+  }
+  void apply(const MutationContext& context) override {
+    _next->form.concurrent = ConcurrentRule::keep_both;
+    _next->reform = context.dot;
+    _next->unsettled = 0;
+    _next->widest = 0;
+  }
+  State state() const override { return _next; }
+  // None: the head whole, as the form changes.
+  Bytes delta() const override { return {}; }
+  Introduced introduced(const MutationContext& context) const override {
+    (void)context;
+    return {};
+  }
+
+ private:
+  const RegisterHead _parent;
+  std::shared_ptr<RegisterHead> _next;
+};
+
 class RegisterMutation final : public Mutation {
  public:
   // `form` is what the node opened the space with; a head's own rule governs it (served_form).
@@ -1042,7 +1184,17 @@ class RegisterMutation final : public Mutation {
       value.node = context.node;
       value.written_ns = context.now_ns;
       // What a merge knows the other side by: whether its clock covers the write.
-      if (_delta.keep) value.dot = context.dot;
+      if (_delta.keep) {
+        value.dot = context.dot;
+        // Every register without a dot the write takes out leaves its mark, so an old head
+        // that still holds it does not bring it back (design section 9).
+        if (const auto& held = parent_register(op.key, context)) {
+          auto marks = held->answered;
+          for (const auto& taken : entry_registers(*held))
+            if (!taken.dot) marks.push_back({taken.stamp, RegisterMap::token(taken)});
+          value.answered = kept_marks(std::move(marks));
+        }
+      }
       if (_written) _written->versions[op.key] = value.version();
       _delta.upsert[op.key] = std::move(value);
     }
@@ -1348,7 +1500,7 @@ SpaceSpec RegisterMap::spec(std::string name, RegisterOptions options, const dan
 
 MutationFactory RegisterMap::reform(std::shared_ptr<RegisterWritten> written) const {
   (void)written;
-  return [](const State&) -> std::unique_ptr<Mutation> { throw std::logic_error("the reform is not written yet"); };
+  return [](const State& parent) -> std::unique_ptr<Mutation> { return std::make_unique<RegisterReform>(parent); };
 }
 
 MutationFactory RegisterMap::mutation(std::vector<RegisterOp> ops, std::shared_ptr<RegisterWritten> written) const {

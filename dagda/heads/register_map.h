@@ -89,6 +89,16 @@ enum class ConcurrentRule : uint8_t {
 /// Names one register's bytes: what a settle says it read. Opaque to a host.
 using RegisterToken = Hash256;
 
+/// What a keep-both entry keeps of a register without a dot that a commit took out of it (an
+/// adopted one, or one the reform held), so a later-write-wins head that still holds it does
+/// not bring it back. Never read, listed or counted as a sibling (design section 9).
+struct DAGDA_EXPORT RegisterAnswered {
+  uint64_t stamp = 0;     ///< The register's stamp: an entry keeps the greatest by (stamp, token).
+  RegisterToken token{};  ///< The register's token (RegisterMap::token).
+  /// Equal when every field is.
+  bool operator==(const RegisterAnswered&) const = default;
+};
+
 /// What a key holds: a value or a tombstone, with its version, its expiry and the objects
 /// it names. In a keep-both space a key may hold more than one: the greatest is the value
 /// and carries the others as its siblings.
@@ -114,6 +124,9 @@ struct DAGDA_EXPORT Register {
   /// The key's other registers, greatest first; empty on a sibling and wherever the key
   /// holds one register. Each names its own refs, claimed until the owner settles.
   std::vector<Register> siblings;
+  /// The entry's answered marks, at most RegisterMap::answered_max, on the first register of a
+  /// keep-both entry only; empty in everything a read returns.
+  std::vector<RegisterAnswered> answered;
   /// Its place in the order.
   RegisterVersion version() const noexcept { return {stamp, node}; }
   /// Equal when every field is, the siblings' included.
@@ -390,6 +403,8 @@ class DAGDA_EXPORT RegisterMap {
   static constexpr size_t value_max_bytes = 64 * 1024;
   /// The bound on the objects one register names.
   static constexpr size_t refs_max = 4096;
+  /// The most answered marks one keep-both entry keeps; past it the least goes.
+  static constexpr size_t answered_max = 8;
 
   /// Throws RegisterRefused for StampKind::hlc with no clock in the options, and
   /// std::invalid_argument for tombstone_wins without TombstonePolicy::never, a window not
