@@ -1364,6 +1364,39 @@ TEST(HeadsRegisterKeepBoth, EqualContentFromBothSidesIsNoSiblingAndOtherBytesAre
   }
 }
 
+// 17. Sibling growth over repeated disk loss is bounded by the author chains: one node losing
+// its disk four times while the entry stays unsettled writes the key on five chains, and the
+// entry holds five registers, one per chain, however often each is folded in again. A node
+// that sees the entry unsettled writes nothing more to it blind, so its own writes add none.
+TEST(HeadsRegisterKeepBoth, SiblingsOverRepeatedDiskLossAreOnePerAuthorChain) {
+  Bench bench;
+  auto a = bench.node(1);
+  (void)bench.commit(a, {RegisterOp::put("k", text("chain 1"))});
+  // Each chain's own head, as it wrote the key, before any fold.
+  std::vector<BenchNode> lost;
+  for (uint8_t chain = 2; chain <= 5; ++chain) {
+    auto fresh = bench.node(1, static_cast<uint8_t>(10 + chain));
+    (void)bench.commit(fresh, {RegisterOp::put("k", text("chain " + std::to_string(chain)))});
+    lost.push_back(fresh);
+    bench.fold(a, fresh);
+    const auto read = bench.get_register(a, "k");
+    ASSERT_TRUE(read);
+    EXPECT_EQ(read->siblings.size() + 1, chain) << "one register per chain";
+    EXPECT_EQ(RegisterMap::head_of(a.state).widest, chain);
+    // Each earlier chain folded in again adds nothing.
+    for (auto& earlier : lost) {
+      auto again = earlier;
+      bench.fold(a, again);
+    }
+    ASSERT_TRUE(bench.get_register(a, "k"));
+    EXPECT_EQ(bench.get_register(a, "k")->siblings.size() + 1, chain) << "a chain folded in twice is held twice";
+    const auto blind = refusal_of(bench, a, RegisterOp::put("k", text("blind")));
+    ASSERT_TRUE(blind) << "a blind write onto an unsettled entry was taken";
+    EXPECT_EQ(blind->kind(), RegisterConflictKind::unsettled);
+  }
+  EXPECT_EQ(RegisterMap::head_of(a.state).unsettled, 1U);
+}
+
 // 26. The merge is commutative, associative and idempotent, and two reconcilers of a pair
 // mint one commit.
 TEST(HeadsRegisterKeepBoth, TheMergeIsCommutativeAssociativeAndIdempotent) {
