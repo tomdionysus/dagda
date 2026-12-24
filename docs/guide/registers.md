@@ -161,7 +161,10 @@ How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
   space is known to have it: each member's last reported heads cover its commit. Nothing is
   dropped during a split, or while any member is away, however long; a member that has gone for
   good holds every such drop until an operator retires it (`dannan::Nodes::retire()`, on each
-  node that is left; see "A member that has gone for good keeps its place in the count", below).
+  node that is left; see "A member that has gone for good keeps its place in the count", below). Status
+  names the members holding the sweep back, `dagda.heads.<space>.sweep_held_by` (comma-separated
+  node ids, empty when none), and how long it has been held, `sweep_held_ms`. The answered marks
+  of a reform wait on the same members.
 - **Never**: tombstones are kept for good. With `tombstone_wins` as well, a removed key is
   never written again: a put onto its tombstone is refused as a conflict.
 
