@@ -106,6 +106,7 @@ T stopping_answer() {
   T out;
   out.why = node_stopping;
   if constexpr (std::is_same_v<T, MutationEvidence>) out.settled = MutationSettled::refused;
+  if constexpr (std::is_same_v<T, lease::Acquisition> || std::is_same_v<T, lease::Release>) out.settled = lease::Settled::refused;
   return out;
 }
 

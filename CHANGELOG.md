@@ -65,6 +65,14 @@ Changed:
 
 Added:
 
+- **A lease answer says how it settled, and names what it proposed** (contract version 9). `lease::Acquisition`
+  and `lease::Release` carry `settled`, a `lease::Settled`: `finished`; `may_land`, when the answer came first
+  and the claim may yet land; `short_of_majority`, when it was offered and no majority was seen to hold it;
+  `refused`, when nothing was written (too few members compared, or the node stopping or stopped); and `invalid`.
+  Both carry `proposed`, the lease the call asked to write, so a host asks `standing()` with it after a
+  `may_land` or `short_of_majority` rather than parsing `why`. `lease::settled_name` names each value. Guide:
+  Leases, "How an answer settled".
+
 - **`Context::Registers::reform()`**, which makes a space founded as `later_write_wins` keep both, by name: one commit
   that rewrites the head and no register. A write on the old form across it is kept at the heal as an `adopted`
   sibling. Every Dagda node advertises that it reads the keep-both form (`heads::forms_advert`, "dagda/forms"); founding
@@ -116,6 +124,9 @@ Added:
 
 Fixed:
 
+- **A lease with an empty name, a scope holding a NUL, or a key past `max_lease_name` is `invalid` at once.** An
+  empty name was written as a lease keyed by its scope alone, and an over-long one failed only after the
+  majority read had been spent; now acquire, take-over and release answer `invalid` and ask nothing of any node.
 - **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
   sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
   for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.

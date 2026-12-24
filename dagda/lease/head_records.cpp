@@ -116,6 +116,8 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
       if (!read.by_majority()) {
         out.failure = "the lease's record was compared with " + std::to_string(read.compared) + " of " + std::to_string(read.active) +
                       " members, and a claim needs " + std::to_string(read.needed());
+        // Nothing was written: the claim was never offered.
+        out.failed_as = Settled::refused;
         for (const auto& node : read.left_out) out.failure += "; not " + node.host + " (" + node.why + ")";
         return out;
       }
@@ -156,6 +158,7 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
       else
         shared.unconfirmed[key] = proposed.holder;
       out.failure = error.what();
+      out.failed_as = Settled::short_of_majority;
       return out;
     }
     {
@@ -177,7 +180,9 @@ LeaseRecords::Joined HeadLeaseRecords::commit_join(Shared& shared, const std::st
     }
     if (standing) out.standing = standing_lease(*standing);
   } catch (const std::exception& error) {
+    // Where it was thrown is not known here, so whether the claim was offered is not either.
     out.failure = error.what();
+    out.failed_as = Settled::may_land;
   }
   return out;
 }
@@ -191,19 +196,20 @@ void HeadLeaseRecords::join(const std::string& scope, const std::string& name, c
     if (!deadline_of->answer()) return;
     boost::asio::post(executor, [shared_done, value = std::move(value)] { (*shared_done)(value); });
   };
-  const auto failed = [answer](const char* why) {
+  const auto failed = [answer](const char* why, Settled as) {
     Joined out;
     out.failure = why;
+    out.failed_as = as;
     answer(std::move(out));
   };
-  if (!valid_scope(scope)) return failed(bad_scope);
+  if (!valid_scope(scope)) return failed(bad_scope, Settled::invalid);
   auto shared = _shared;
   // Half the deadline for the claim's read: a read that cannot make the claim says why in time,
   // and the commit has the rest.
   const auto by = _time.source().now() + deadline / 2;
   if (!shared->spaces.submit([shared, key = record_name(scope, name), proposed, by, deadline_of, answer, failed] {
         if (deadline_of->answered()) return;
-        if (shared->spaces.stopping()) return failed(node_stopping);
+        if (shared->spaces.stopping()) return failed(node_stopping, Settled::refused);
         shared->running.fetch_add(1);
         struct Ended {
           Shared& shared;
@@ -211,11 +217,13 @@ void HeadLeaseRecords::join(const std::string& scope, const std::string& name, c
         } const ended{*shared};
         answer(commit_join(*shared, key, proposed, by));
       }))
-    return failed(node_stopping);
+    return failed(node_stopping, Settled::refused);
   // At the deadline the wait has already answered for itself: it posts the failure directly.
   deadline_of->arm(_time, deadline, [shared_done, executor] {
     Joined out;
     out.failure = join_late;
+    // The commit may still run, and land, after the answer.
+    out.failed_as = Settled::may_land;
     boost::asio::post(executor, [shared_done, out = std::move(out)] { (*shared_done)(out); });
   });
 }
