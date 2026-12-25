@@ -252,3 +252,23 @@ Written in three commits: the commit path and the walk; placed copies pushed; pl
   (`ClaimDebts::drop_covered`, called at the end of each pass). The journal is not told: found again at an open, they are only walked again.
   So the bound is reached only with a member that runs a store away, by 2^18 claims on objects not held here (LDC's condition 5). Tell LDC.
 - `ClaimDebts*` is the last member of `Stores`, since node.cpp fills it by position.
+
+### The second commit, copies pushed (settled from the code at 60d12ec79; no code yet)
+
+Line numbers are store/distributed_store.cpp at 60d12ec79. The pushes: `put_on` (:1655-1681), repair's `send_now` (:5223-5259), and the two
+other places a `put_object` request is built, :1213 and :4477, still to be read.
+
+- **Two helpers.** `owe_placed(peer, id)` before the bytes go: `owe({peer})` where this node's ledger has a live claim on the id, else ticket 0.
+  `placed(peer, id, ticket, outcome)` at the answer, never blocking, since `send_now`'s completion runs on the executor: no answer, `failed`;
+  refused, `landed`; taken, the ledger is read again, and with a claim the id joins the bounded queue and the owed thread is woken, with none it is `landed`.
+  A full queue is `failed`.
+- **A landing with ticket 0 whose id has a claim by then** (a write's straggler and a commit between): the owed thread calls `owe({peer})` before it claims,
+  since that writes to the device. Left: a crash between that landing and the owed thread's turn loses the claim on that copy. Garbage kept, never
+  data lost. Rejected: marking the peer before every push, claimed or not, which puts a sync of the state device on the write path to close it. Tell LDC.
+- **The drain** in `owed_loop` on every wake, before the paced work: the queue taken whole, by peer, each peer's ids in steps bounded as the walk's are (`retain_batch`
+  ids, 64 dots). It asks `held_on` first, as the walk does, because the claim handler refuses a whole message for one id absent. The body of `walk_step` after
+  it has chosen its ids (:2513-2536) becomes the function both use. All made, `landed`; else `failed`.
+- **`owed_loop` runs the walk on every wake today**, so a wake for the drain alone must not run it: a mark is cleared on the paced pass or a member's return only,
+  or a long repair writes and clears a mark for each copy. The drain has its own due flag.
+- **Red:** `ACopyRepairPlacesOnANewMemberIsClaimedThere` (seed 74; node 2 runs the only pass and holds the copy, so it is a push) is red on af167467c by reading;
+  it is to be seen red there. To add: a push refused by a full member clears its mark; the queue full, then the walk makes the claim.
