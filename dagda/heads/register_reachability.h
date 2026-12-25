@@ -46,10 +46,12 @@ struct SpaceView;
 ///
 /// Nothing says of an id that it WAS a node's once its node is forgotten, so an author is released
 /// only when it is known to be a space's own: this node's by its author records, a peer's once
-/// inventory() has read, as a head, a plain commit of that peer's whose registers name another
-/// node than the commit's author. Any other is clocked at zero. Proof is kept in memory, so after
-/// a start a peer's garbage waits until such a head is read. The node every register read names as
-/// its writer is a node id for good, whatever was proven.
+/// inventory() has read a commit's own word that its author is not the node that wrote it. In a
+/// keep-both space every register standing gives it: the author in its dot beside the node it names.
+/// In any space a head gives it that is a plain commit of that peer's whose registers name another
+/// node than the commit's author. Any other is clocked at zero. The node every register read names as
+/// its writer is a node id for good, whatever was proven, so an author that is also a writer is not
+/// released. Proof is kept in memory, so after a start a peer's garbage waits until it is read again.
 ///
 /// It answers no retirements, no batches and no CONTROL epoch: with no owner, CONTROL is never
 /// swept.

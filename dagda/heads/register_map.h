@@ -406,6 +406,9 @@ struct DAGDA_EXPORT RegisterCommit {
 struct RegisterWriters {
   std::set<NodeId> all;     ///< Every register's writer.
   std::set<NodeId> newest;  ///< The writers of the registers stamped with the highest stamp the head has carried.
+  /// The authors a register's dot names beside another node as its writer. The commit wrote both, so
+  /// such an author is a space's own and no node's id. Keep-both registers alone bear a dot.
+  std::set<NodeId> spaces_own;
 };
 
 /// One key a change touched, both sides as held: a tombstone or an expired register is a

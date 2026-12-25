@@ -194,6 +194,7 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
         const auto read = [&](const SpaceView& at, const Record* head) {
           const auto writers = refer(*space, *entry.map, at, *nodes, pause, out);
           _known_nodes.insert(writers.all.begin(), writers.all.end());
+          _proven.insert(writers.spaces_own.begin(), writers.spaces_own.end());
           if (head) prove(*space, *entry.map, *head, at, writers);
         };
         const auto viewed = std::find_if(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == view->hash; });

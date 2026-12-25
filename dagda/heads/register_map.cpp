@@ -1898,6 +1898,7 @@ std::vector<ObjectId> RegisterMap::named_objects(const SpaceView& view, const Tr
           if (one.node == NodeId{}) return;
           writers->all.insert(one.node);
           if (one.stamp == head.lamport) writers->newest.insert(one.node);
+          if (one.dot.author != NodeId{} && one.dot.author != one.node) writers->spaces_own.insert(one.dot.author);
         };
         note(value);
         for (const auto& sibling : value.siblings) note(sibling);
