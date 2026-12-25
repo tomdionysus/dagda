@@ -1927,9 +1927,9 @@ TEST(NodeHeads, RepairRunsWhileBusyAndTruncationTakesItsTurn) {
   ASSERT_TRUE(writes(a, "x"));
   auto& node = a.dagda_node();
   const auto run = [&](bool present) {
-    LocalTurnOptions options;
-    options.busy = present;
-    auto turn = node.begin_local_stages(options);
+    LocalTurnOptions asked;
+    asked.busy = present;
+    auto turn = node.begin_local_stages(asked);
     node.head_repair(turn);
     node.history_truncate(turn);
     EXPECT_TRUE(turn.stages.heads_repair_ran);
