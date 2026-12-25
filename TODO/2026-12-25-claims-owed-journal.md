@@ -48,10 +48,10 @@ the bound every commit on the node that owes a claim is refused: one absent memb
 
 - (a) and (d): written, ccea64e1e, `SimStore.AClaimOwedToAHolderThatWasAwayOutlivesTheWritersRestart` and
   `SimStore.AClaimOwedToAHolderThatWasAwayIsMadeWhenItReturns`. Local syntax check only: not built with g++, not run.
-- (b), to write in sim_store_test.cpp beside them, needing no new interface: as (d), but the peers stay up and listed
+- (b), written (b013ae76b), `SimStore.AClaimWhoseAttemptFailedIsMadeOnceThePeersCanBeReached`: as (d), but the peers stay up and listed
   (`dead_after` 600 s) and node 2's messages to them are cut (`block(2, 0)`, `block(2, 1)`); the commit answers, the
   attempt ends unmade, the link heals, and both peers must come to hold the claim.
-- Repair's copy, same file: two members found and commit a register that names an object; a third joins for the first
+- Repair's copy, written (b013ae76b), `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere`: two members found and commit a register that names an object; a third joins for the first
   time, so it is owed nothing (condition 4), and a maintenance pass places a copy there: that copy must be claimed.
 - (c) and the crash case need the mend's interface: they come with its declaration. The two cases that pin the drop
   (heads_space_test.cpp:768, heads_exchange_test.cpp:1367) change to no drop and a refusal; neither is deleted.
