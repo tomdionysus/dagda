@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**State at 2026-12-25, about 13:40Z (newer than the 12:20Z list below where they differ).**
+**State at 2026-12-25, 13:25Z (newer than the 12:20Z list below where they differ).**
 
 - **0.9.0 repins onto Dannan 0.16.0**, for the shares (the maintainer's choice, told by LDC at 12:30Z; Dannan's item g5, after g4 and before its part 6). This replaces every line below that says 0.9.0 is on Dannan 0.15.x. develop stays built on 0.15.0 until 0.16.0 is tagged; `feature/dannan-0160` is the start of the repin.
   - **The node-local bridge: LDC has asked Dannan to keep the three below through 0.16.x (2026-12-25); Dannan's yes is awaited, and the repin needs it.** 0.9.0 opens its ledgers and node-local heads through `Identity::derive_local_v1` and `Suite::kdf_v1` (domain/storage_key.cpp:19-23; dagda-migrate and dagda-restamp use `kdf_v1`), and Dannan's changelog says both "go in 0.16.0". They were still there at 5ad4c7ea, which feature/dannan-0160 builds on. Recommended: Dannan keeps both, and `cluster_key_v1`, through 0.16.x, until the v20 cut has re-sealed. Settled (LDC, 2026-12-25): DurableStore on 0.16.0's AcceptorStore stays in 0.10.0, because its stamp floors change the slot record on disk; on the defaults a guarded transaction on its slots is refused.
