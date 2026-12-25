@@ -535,6 +535,64 @@ TEST(HeadsCommit, ACommitDoesNotTakeBackAHeadReadWhileItWasMade) {
   EXPECT_TRUE(space->covers(after, dot_of(outcome))) << "the local view lacks this node's own commit";
 }
 
+// A peer's head that stands on the one committed here, bearing one more of that peer's commits.
+Record pass_the_committed(Space& space) {
+  const auto base = space.replica().committed();
+  auto head = *NeutralCodec::as_head(space.replica().materialized(base.hash)->state);
+  ++head.clock[author(2)];
+  auto record = record_after(base, neutral_payload(head));
+  commit_record(space.replica(), record);
+  return record;
+}
+
+// A parent passed while the commit was made is no failed attempt: a caller that allows one still commits.
+TEST(HeadsCommit, AParentPassedOnceDoesNotSpendTheOnlyAttempt) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  std::vector<Dot> dots;
+  std::optional<Record> theirs;
+  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& editing) {
+                                             dots.push_back(editing.context.dot);
+                                             editing.set_note("on", "mine");
+                                             if (!theirs) theirs = pass_the_committed(*space);
+                                           }),
+                                           1);
+  ASSERT_TRUE(theirs);
+  EXPECT_EQ(outcome.kind, CommitOutcome::Kind::committed);
+  EXPECT_EQ(outcome.record.previous, theirs->hash);
+  ASSERT_EQ(dots.size(), 2U);
+  EXPECT_EQ(dots[0], dots[1]);
+  EXPECT_EQ(space->replica().accepted_heads().size(), 1U);
+}
+
+// Peers that pass the parent every time it is made: refused past a bound, saying so, with nothing taken.
+TEST(HeadsCommit, ACommitWhoseParentIsAlwaysPassedIsRefusedAndNamesIt) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  std::optional<Record> theirs;
+  std::optional<Dot> dot;
+  size_t edits = 0;
+  try {
+    (void)space->mutate_delta(neutral_mutation([&](NeutralEditing& editing) {
+      ++edits;
+      dot = editing.context.dot;
+      editing.set_note("on", "mine");
+      theirs = pass_the_committed(*space);
+    }));
+    ADD_FAILURE() << "not refused, after " << edits << " edits";
+  } catch (const CommitMayLand& error) {
+    ADD_FAILURE() << "nothing was taken, yet it is said that it may land: " << error.what();
+  } catch (const HeadsNotReady& error) {
+    EXPECT_NE(std::string(error.what()).find("took the place of the head"), std::string::npos) << error.what();
+  }
+  ASSERT_TRUE(theirs && dot);
+  EXPECT_EQ(space->local().hash, theirs->hash);
+  EXPECT_FALSE(space->covers(space->local(), *dot));
+  EXPECT_EQ(space->replica().accepted_heads().size(), 1U);
+}
+
 // A head's merge parents stay behind: the commit clears them and its delta says so
 // (mgr:1677, :1701, :1830-1831), so it stays a delta.
 TEST(HeadsCommit, ACommitOnAMergeClearsItsParentsAndStaysADelta) {
