@@ -4,6 +4,26 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## Background work's share: the branch's tip, and the repeated repair pass (2026-12-25)
+
+`feature/background-share`, not merged yet. On build node D, one run each, Dannan 0.15.0:
+
+- The repeated pass's reds: 24aad7567, 3 run, 3 failed as designed; its Status figures', 8151a9a5d, 4 run, 4 failed as designed.
+- The tip 6bc1df985, the background-work, repair, collector and maintenance suites: 364 run, 359 passed, 3 skipped, 2 failed.
+  `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` is the maintainer's open question (ACTIVE.md, E).
+  `NodeMaintenance.AnInventoryLeavesNoViewOfASpaceNobodyHasFoundedAndIsNotHeldByIt` is not the share's: it was red in the
+  stack before, and passed with item D's branch (fb3c4dea3), which this branch does not have; the merged stack must show it.
+
+What it does: a pass that ended whole rests ten minutes over the same lists. A changed list, a membership event, a disk coming
+or going, or an unavailable object that can now be had ends the rest at once; an advert only shortens it to a minute, since free
+space moves with every write; a pass whose retries overflowed (4096) rests from 1 s, doubling to ten minutes. A held inventory
+build or survey says when to ask again (`InventoryStep::retry_at`).
+
+The run before it (43d927c78, build node D): 294 run, 287 passed, 6 failed, 1 neither. Three cases expected the old fixed rest after a
+turn (8269e5edd forces the debt instead), one set its fixture up wrongly, two are the ones above. It also led to a fault in the
+product: `TimeBudget::earn` credited time nobody was present, so a user arriving after an idle spell met a full bank (red
+12c73a89f, mend 2af866b9e).
+
 ## The hosted owed-copies failure, forced and explained (2026-12-25)
 
 `SimStore.AnObjectsOwedCopiesOutliveItsWritersRestart` failed once under ASan in hosted CI on 732bcc00f. The mechanism:
