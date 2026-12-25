@@ -1122,7 +1122,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// is told once it is done, outside its lock.
   /// `sample_link`: a fetch it leads teaches the link's estimate as it lands; repair's do
   /// not, as its window samples the link from everything it moved.
-  using FetchDone = std::function<void(ObjectData result, FetchAnswer answer)>;
+  /// `served_by`: the node whose copy it is, with a result.
+  using FetchDone = std::function<void(ObjectData result, FetchAnswer answer, std::optional<dannan::identity::NodeId> served_by)>;
   std::shared_ptr<SharedFetch> start_fetch(const ObjectId& id, const ReadOptions& options, bool opportunistic_persist, FetchDone on_done = {},
                                            bool sample_link = true);
   /// What landed in repair's window leaves to do: the storage event once a drain, and a
@@ -1148,7 +1149,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   void fetched(const std::shared_ptr<SharedFetch>& fetch, const dannan::membership::NodeRecord& target, ReplicaWorkClass work,
                std::chrono::steady_clock::time_point started, dannan::net::CallOutcome outcome);
   void finish_fetch(const std::shared_ptr<SharedFetch>& fetch, ObjectData result, FetchAnswer answer, std::optional<dannan::identity::NodeId> served_by);
-  void enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, bool promote);
+  /// `source`: the node that served the bytes; none for bytes from the cache.
+  void enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, bool promote, std::optional<dannan::identity::NodeId> source);
   void local_writer_loop(std::stop_token stop);
   void queue_prompt_replication(const ObjectId& id);
   void prompt_replication_loop(std::stop_token stop);
@@ -1212,6 +1214,15 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
       DANNAN_EXCLUDES(_owed_mutex);
   // Makes the claims of the copies that landed since the last call. The owed thread's.
   void claim_placed(const std::stop_token& stop) DANNAN_EXCLUDES(_owed_mutex);
+  // A copy fetched from a peer carries that peer's claims on the object, made here before the copy is
+  // stored: one stored first could be left by a crash with none, and never be freed. Both wait on the
+  // peer and on the state device, so they are for a store job or a caller's thread, holding no DATA
+  // credit. How many of the leading `ids` `source` answered for, their claims recorded.
+  size_t adopt_claims(const dannan::membership::NodeRecord& source, std::span<const ObjectId> ids, std::chrono::milliseconds within);
+  // The same for one object: from `source`, or with none (bytes from the cache) from every member present
+  // that runs a store and answers. False when none asked answered; true with nobody to ask.
+  bool adopt_claims(const ObjectId& id, const std::optional<dannan::identity::NodeId>& source, std::chrono::milliseconds within);
+  bool record_claims(const ClaimsByDot& by_dot);
   // Makes on `target` the claims of one step on from `cursor`, and moves `cursor` past them. False,
   // the cursor left, when any was not made; `done` when the walk has come to its end.
   bool walk_step(const dannan::membership::NodeRecord& target, ledger::WalkCursor& cursor, bool& done);
@@ -1295,6 +1306,8 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
     ObjectId id;
     Bytes data;
     bool promote = false;
+    /// The node that served it, whose claims a promoted copy takes.
+    std::optional<dannan::identity::NodeId> source;
     /// The speculative memory its bytes hold until written or dropped.
     dannan::sched::RetainedMemoryLedger::Lease memory;
   };

@@ -134,6 +134,10 @@ class DAGDA_EXPORT RetentionStore final : public contract::ClaimStore {
   /// Claims them all under one dot, a log frame of ids at a time, each synced. Throws
   /// std::invalid_argument for a dot with no origin or sequence.
   void retain_batch(RetentionClass, const std::vector<ObjectId>&, const RetentionDot&) override;
+  /// Claims each dot's objects under it. All are on the log under one sync when it returns; a claim
+  /// already held, or already released, is not written. Throws std::invalid_argument for a dot with no
+  /// origin or sequence, and what the log throws; then none of them was made.
+  void retain_dots(RetentionClass, const std::map<RetentionDot, std::vector<ObjectId>>& by_dot) override;
   /// Whether any claim on the object stands.
   bool retained(RetentionClass, const ObjectId&) const override;
   /// The object's adds and removes, each origin with its sequence; empty without a record.

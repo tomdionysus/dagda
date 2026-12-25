@@ -59,6 +59,8 @@ class DAGDA_EXPORT ClaimStore {
   static constexpr dannan::sched::ThreadSafety write_safety = dannan::sched::ThreadSafety::thread_safe;
   virtual void retain(RetentionClass, const ObjectId&, const RetentionDot&) = 0;
   virtual void retain_batch(RetentionClass, const std::vector<ObjectId>&, const RetentionDot&) = 0;
+  // Every claim of many dots, durable together: a journal frame a dot, and one sync.
+  virtual void retain_dots(RetentionClass, const std::map<RetentionDot, std::vector<ObjectId>>&) = 0;
 
   // Claim reads, from the class's ledger; `retained_ids` and `claim_objects`
   // are linear in the class's claims.

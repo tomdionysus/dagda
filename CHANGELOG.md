@@ -49,6 +49,12 @@ Changed:
   bounds those waiting). New status lines: `dagda.store.claims_behind`, `.claims_no_store`, `.claims_unknown`,
   `.claims_elsewhere` and `.claims_elsewhere_bound`; `dagda.heads.<space>.claims_left_to_walk` replaces
   `.claims_owed_dropped`. `docs/guide/registers.md`, "What a member that was away is owed".
+- **NOTICE: a fetched copy is stored with its claims.** A copy that a node fetched to keep had no claim there, so that
+  node never freed it. The node now asks the member that served it for its claims, with the new message
+  `object_claims` (775, answered by 776), and records them before it stores the copy. A copy whose claims cannot be
+  had is not stored, and repair tries again. Repair stores a cached copy in the background, no longer in its step.
+  `contract::ClaimStore` gains `retain_dots`, many claims under one sync.
+  `docs/guide/registers.md`, "What a member that was away is owed".
 - **A space nobody has founded is never read from the collector's own look at it.** The collector's inventory, and a
   caught-up answer, left a view of the genesis record in a space not founded yet. For 250 ms after, `local` and
   `converged` reads were answered from it as finished, with no member asked. Now they leave none, and a read asks the

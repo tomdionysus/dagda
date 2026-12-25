@@ -394,6 +394,28 @@ TEST_F(LedgerRetention, ClaimsCheckpointIntoTheLedgerAndRestart) {
   EXPECT_EQ(reopened.claim_objects(control), 1u);
 }
 
+// A fetched copy's claims are many dots over few objects: all are made together, over a reopen
+// too, and none that a release has already seen comes back.
+TEST_F(LedgerRetention, ManyDotsAreClaimedTogether) {
+  dannan::test::TempDir t;
+  const auto state = t.path() / "state";
+  const auto one = NodeId::random();
+  const auto two = NodeId::random();
+  std::vector<ObjectId> objects(3);
+  for (size_t i = 0; i < objects.size(); ++i) objects[i].bytes[0] = static_cast<uint8_t>(i + 1);
+  {
+    auto retention = open_store(files(), state);
+    retention.retain(data, objects[2], {one, 4});
+    ASSERT_EQ(retention.release_observed(data, {objects[2]}, {{one, 4}}), 1u);
+    retention.retain_dots(data, {{{one, 3}, {objects[0], objects[2]}}, {{one, 5}, {objects[0]}}, {{two, 1}, {objects[1], objects[0], objects[1]}}});
+    EXPECT_THROW(retention.retain_dots(data, {{{NodeId{}, 1}, {objects[2]}}, {{two, 9}, {objects[2]}}}), std::invalid_argument);
+  }
+  auto reopened = open_store(files(), state);
+  EXPECT_EQ(reopened.claims(data, objects[0]).adds, (std::map<NodeId, uint64_t>{{one, 5}, {two, 1}}));
+  EXPECT_EQ(reopened.claims(data, objects[1]).adds, (std::map<NodeId, uint64_t>{{two, 1}}));
+  EXPECT_FALSE(reopened.retained(data, objects[2]));
+}
+
 // Macha: test_retention_checkpoints_after_enough_changes. Enough changed
 // objects checkpoint the tries on their own: what the tries hold unsaved
 // stays bounded whatever the batch.

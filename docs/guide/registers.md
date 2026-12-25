@@ -76,6 +76,11 @@ object: the member is marked before the copy goes, and the claims are made there
 joins later, and was owed nothing, does not keep a copy that no claim lets go of. If the claims cannot be made then,
 or more copies than `StoreOptions::placed_claims` wait for theirs, the member is walked.
 
+A copy this node fetches to keep, by repair, `ensure_local` or a read, takes the claims of the member that served it:
+they are asked for and recorded here before the copy is stored, so no crash leaves the copy without them. A copy kept
+from this node's cache has no such member, and takes the claims of every member present that answers. When nobody
+answers, the copy is not stored; repair tries again. A claim that the serving member itself lacks is lacking here too.
+
 The node's status names the members that may lack its claims, by id:
 
 - `dagda.store.claims_behind`: those that are walked now, or will be when they are back. Empty means that every member

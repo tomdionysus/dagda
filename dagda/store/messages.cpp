@@ -484,8 +484,37 @@ std::vector<FetchedView> decode_fetched_view(std::span<const uint8_t> payload, s
   return out;
 }
 
-Bytes encode_claims(const std::vector<std::vector<contract::RetentionDot>>&) { return {}; }
+Bytes encode_claims(const std::vector<std::vector<contract::RetentionDot>>& claims) {
+  Writer writer;
+  writer.u32(static_cast<uint32_t>(claims.size()));
+  for (const auto& dots : claims) {
+    writer.u32(static_cast<uint32_t>(dots.size()));
+    for (const auto& dot : dots) {
+      writer.fixed(dot.origin.bytes);
+      writer.u64(dot.sequence);
+    }
+  }
+  return writer.take();
+}
 
-std::vector<std::vector<contract::RetentionDot>> decode_claims(std::span<const uint8_t>, size_t) { return {}; }
+std::vector<std::vector<contract::RetentionDot>> decode_claims(std::span<const uint8_t> payload, size_t asked) {
+  constexpr size_t dot_bytes = 24;
+  Reader reader(payload);
+  const size_t answered = reader.u32();
+  if (!answered || answered > asked) throw DecodeError("claims reply count mismatch");
+  std::vector<std::vector<contract::RetentionDot>> out(answered);
+  for (auto& dots : out) {
+    const size_t count = reader.u32();
+    if (count > reader.remaining() / dot_bytes) throw DecodeError("claims reply shorter than its counts");
+    dots.resize(count);
+    for (auto& dot : dots) {
+      dot.origin.bytes = reader.fixed<16>();
+      dot.sequence = reader.u64();
+      if (dot.origin == dannan::identity::NodeId{} || !dot.sequence) throw DecodeError("invalid claim in a claims reply");
+    }
+  }
+  reader.finish();
+  return out;
+}
 
 }  // namespace dagda::store::message

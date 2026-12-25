@@ -46,7 +46,7 @@ const std::vector<dannan::net::MessageType>& StorageServer::served() {
       message::get_control_object, message::put_control_object, message::put_object_deferred,  message::object_durability_barrier,
       message::retain_objects,     message::have_objects,       message::have_control_objects, message::have_valid_objects,
       message::trie_diff,          message::durability_covered, message::remove_objects,       message::offer_objects,
-      message::get_objects,
+      message::get_objects,        message::object_claims,
   };
   return types;
 }
@@ -466,6 +466,23 @@ Handled StorageServer::handle(const dannan::membership::NodeRecord& peer, FrameT
       };
       if (!_data.claim_locks().in_batches(retain.ids, claim)) return Handled::failed(409, "not_present", "retention object is not durably present");
       return Handled::processed();
+    }
+    if (type == message::object_claims) {
+      // Asked by a node bringing a copy from here, which makes these claims its own.
+      const auto ids = message::decode_ids(request.payload, message::max_fetch_batch);
+      const auto slot = admit_control();
+      if (!slot) return busy();
+      std::vector<std::vector<contract::RetentionDot>> claims;
+      size_t dots = 0;
+      for (const auto& id : ids) {
+        const auto adds = _claims.claims(contract::RetentionClass::data, id).adds;
+        if (!claims.empty() && dots + adds.size() > message::max_claims_reply) break;
+        dots += adds.size();
+        auto& held = claims.emplace_back();
+        held.reserve(adds.size());
+        for (const auto& [origin, sequence] : adds) held.push_back({origin, sequence});
+      }
+      return reply(message::object_claims_reply, message::encode_claims(claims));
     }
     if (type == message::remove_objects) {
       auto remove = message::decode_remove(request.payload);

@@ -2619,6 +2619,79 @@ bool DistributedStore::claim_step(const NodeRecord& target, contract::RetentionC
   return true;
 }
 
+bool DistributedStore::record_claims(const ClaimsByDot& by_dot) {
+  if (by_dot.empty()) return true;
+  std::vector<ObjectId> ids;
+  for (const auto& [dot, claimed] : by_dot) ids.insert(ids.end(), claimed.begin(), claimed.end());
+  const auto slot = admit_control();
+  if (!slot) return false;
+  try {
+    const auto guard = _data.claim_locks().lock(ids);
+    _claims.retain_dots(contract::RetentionClass::data, by_dot);
+    return true;
+  } catch (const std::exception& error) {
+    _logger.warn(std::string("claims of a fetched copy not recorded: ") + error.what());
+    return false;
+  }
+}
+
+size_t DistributedStore::adopt_claims(const NodeRecord& source, std::span<const ObjectId> ids, std::chrono::milliseconds within) {
+  const auto ends = _time.now() + within;
+  size_t adopted = 0;
+  while (adopted < ids.size()) {
+    const auto bound = std::min(_options.control_call, std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+    if (bound.count() <= 0) break;
+    const auto asked = ids.subspan(adopted, std::min<size_t>(ids.size() - adopted, message::max_fetch_batch));
+    const auto outcome = call_and_wait(source, message::object_claims, message::encode_ids(asked), FrameType::loader, bound, control_call_watch());
+    if (!outcome.reply || outcome.reply->type != message::object_claims_reply) {
+      _logger.debug("claims of fetched copies: peer=" + source.host + " error=" + outcome_text(outcome));
+      break;
+    }
+    ClaimsByDot by_dot;
+    size_t answered = 0;
+    try {
+      const auto claims = message::decode_claims(outcome.reply->payload, asked.size());
+      answered = claims.size();
+      for (size_t i = 0; i < answered; ++i)
+        for (const auto& dot : claims[i]) by_dot[dot].push_back(asked[i]);
+    } catch (const std::exception& error) {
+      _logger.debug("claims of fetched copies: peer=" + source.host + " error=" + error.what());
+      break;
+    }
+    if (!record_claims(by_dot)) break;
+    adopted += answered;
+  }
+  return adopted;
+}
+
+bool DistributedStore::adopt_claims(const ObjectId& id, const std::optional<NodeId>& source, std::chrono::milliseconds within) {
+  const std::span<const ObjectId> one(&id, 1);
+  std::vector<Request> requests;
+  for (const auto& node : _context.nodes().active()) {
+    if (source && node.id == *source) return adopt_claims(node, one, within) == 1;
+    if (node.id != _self && !runs_no_store(node)) requests.push_back({node, message::object_claims, message::encode_ids(one), FrameType::loader});
+  }
+  // The node that served it has gone: it is fetched again from another.
+  if (source) return false;
+  if (requests.empty()) return true;
+  const auto asked = requests.size();
+  const auto outcomes =
+      call_all(_context.routes(), _executor, std::move(requests), asked, std::min(_options.control_call, within), control_call_watch(), &_calls);
+  ClaimsByDot by_dot;
+  bool answered = false;
+  for (const auto& outcome : outcomes) {
+    if (!outcome.reply || outcome.reply->type != message::object_claims_reply) continue;
+    try {
+      const auto claims = message::decode_claims(outcome.reply->payload, 1);
+      for (const auto& dot : claims.front()) by_dot[dot] = {id};
+      answered = true;
+    } catch (const std::exception& error) {
+      _logger.debug(std::string("claims of a cached copy: ") + error.what());
+    }
+  }
+  return answered && record_claims(by_dot);
+}
+
 bool DistributedStore::walk_step(const NodeRecord& target, ledger::WalkCursor& cursor, bool& done) {
   using Stage = ledger::WalkCursor::Stage;
   const auto object_class = cursor.stage == Stage::control ? contract::RetentionClass::control : contract::RetentionClass::data;
@@ -3145,7 +3218,7 @@ ReadResult DistributedStore::read_stages(const ObjectId& id, const ReadOptions& 
   if (_options.read_trace) _options.read_trace("cache");
   if (cached) {
     if (interactive) _activity.note(options.frame, cached->size());
-    if (should_own(id)) enqueue_local_copy(id, *cached, true);
+    if (should_own(id)) enqueue_local_copy(id, *cached, true, std::nullopt);
     said("cache", cached->size(), true);
     right_size(*cache_memory, cached->capacity());
     return {buffer_of(std::move(*cached), std::move(*cache_memory)), ReadSource::cache, _self, FetchAnswer::ok};
@@ -3328,7 +3401,7 @@ std::shared_ptr<DistributedStore::SharedFetch> DistributedStore::start_fetch(con
         told.swap(fetch->on_done);
       }
       fetch->changed.notify_all();
-      for (const auto& tell : told) tell({}, FetchAnswer::try_later);
+      for (const auto& tell : told) tell({}, FetchAnswer::try_later, std::nullopt);
     };
     try {
       auto owners = ranked(id);
@@ -3494,7 +3567,7 @@ void DistributedStore::finish_fetch(const std::shared_ptr<SharedFetch>& fetch, O
   }
   // The local copy is queued before any reader is told, so a reader that
   // then waits for the copies settled waits for this one too.
-  if (persist) enqueue_local_copy(fetch->id, result->bytes, should_own(fetch->id));
+  if (persist) enqueue_local_copy(fetch->id, result->bytes, should_own(fetch->id), served_by);
   std::vector<FetchDone> told;
   std::vector<std::shared_ptr<dannan::net::CallHandle>> unneeded;
   {
@@ -3516,10 +3589,10 @@ void DistributedStore::finish_fetch(const std::shared_ptr<SharedFetch>& fetch, O
     Lock lock(_fetch_mutex);
     if (const auto found = _fetches.find(fetch->id); found != _fetches.end() && found->second.lock() == fetch) _fetches.erase(found);
   }
-  for (const auto& tell : told) tell(result, answer);
+  for (const auto& tell : told) tell(result, answer, served_by);
 }
 
-void DistributedStore::enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, bool promote) {
+void DistributedStore::enqueue_local_copy(const ObjectId& id, std::span<const uint8_t> data, bool promote, std::optional<NodeId> source) {
   const bool cache = _cache.enabled();
   if (!cache && !promote) return;
   // Held in speculative memory while queued, and dropped when there is none
@@ -3540,7 +3613,7 @@ void DistributedStore::enqueue_local_copy(const ObjectId& id, std::span<const ui
       return;
     }
     _local_copy_bytes += data.size();
-    LocalCopy copy{id, Bytes(data.begin(), data.end()), promote, std::move(*memory)};
+    LocalCopy copy{id, Bytes(data.begin(), data.end()), promote, source, std::move(*memory)};
     _local_copies.push_back(std::move(copy));
   }
   _local_copy_wake.notify_one();
@@ -3564,21 +3637,30 @@ void DistributedStore::local_writer_loop(std::stop_token stop) {
       _local_copy_writing = true;
     }
     try {
-      const auto admitted = admit_data(FrameType::speculative, job.data.size(), no_caller_deadline);
-      if (!admitted) {
+      const auto admit = [&] {
+        auto admitted = admit_data(FrameType::speculative, job.data.size(), no_caller_deadline);
+        if (admitted) return admitted;
         if (!stop.stop_requested()) _logger.debug("opportunistic persistence skipped object=" + to_string(job.id) + " reason=data_credit");
         throw Skipped{};
-      }
+      };
       const bool cache = _cache.enabled();
       bool cached = false;
       if (cache) {
+        const auto admitted = admit();
         cached = _cache.put(job.id, job.data);
         if (!cached) _logger.debug("opportunistic persistence skipped object=" + to_string(job.id) + " reason=cache_put_failed");
       }
       // With a persistent cache, fetches land on the cache device and
       // promotion is left to idle maintenance. If the cache write fails (or
       // there is no cache), promote here rather than fetch again.
-      if (job.promote && (!cache || !cached)) (void)_data.put(job.id, job.data);
+      if (job.promote && !cached) {
+        if (!adopt_claims(job.id, job.source, claim_bound())) {
+          _logger.debug("opportunistic persistence skipped object=" + to_string(job.id) + " reason=claims");
+          throw Skipped{};
+        }
+        const auto admitted = admit();
+        (void)_data.put(job.id, job.data);
+      }
     } catch (const Skipped&) {
     } catch (const std::exception& error) {
       _logger.debug("opportunistic persistence failed object=" + to_string(job.id) + ": " + error.what());
@@ -4732,20 +4814,22 @@ DataLocal DistributedStore::make_local(const ObjectId& id, const ReadOptions& op
     if (!admitted) return failed("this node's storage is busy");
     if (_data.valid(id)) return held();
   }
-  const auto keep = [&](std::span<const uint8_t> bytes) {
+  const auto keep = [&](std::span<const uint8_t> bytes, const std::optional<NodeId>& source) {
+    const auto left = left_of(until);
+    if (!adopt_claims(id, source, left ? std::min(*left, claim_bound()) : claim_bound())) return false;
     const auto admitted = admit_data(options.frame, bytes.size(), left_of(until), options.cancelled.get());
     if (!admitted || !_data.put(id, bytes)) return false;
     _context.events().notify(_storage_event);
     note_acknowledged(id, _self);
     return true;
   };
-  if (const auto cached = _cache.get(id); cached && keep(*cached)) return held();
+  if (const auto cached = _cache.get(id); cached && keep(*cached, std::nullopt)) return held();
   if (late()) return failed({});
   const auto read = get_remote(id, options, false, until);
   out.given_up = read.given_up;
   if (!read.object) return failed(read.answer == FetchAnswer::not_found ? "no node present holds it" : "no node that answered could supply it");
-  if (keep(read.object->bytes)) return held();
-  return failed("this node could not store it");
+  if (keep(read.object->bytes, read.served_by)) return held();
+  return failed("this node could not store it, or could not learn its claims");
 }
 
 // ---- Repair ----------------------------------------------------------------
@@ -4982,6 +5066,14 @@ void DistributedStore::fetch_many_from(NodeRecord peer, std::vector<ObjectId> id
           // What it left is asked for again now, on this fetch's extent, while the
           // credit set aside covers another extent and the store is not stopping.
           const bool again_now = allowance >= extent && !store->_stopping.load(std::memory_order_relaxed);
+          std::vector<ObjectId> whole;
+          std::vector<bool> storable(ids.size(), false);
+          for (size_t i = 0; i < ids.size() && i < objects.size(); ++i) {
+            storable[i] = objects[i].as == message::Fetched::sent && object_id(objects[i].data) == ids[i];
+            if (storable[i]) whole.push_back(ids[i]);
+          }
+          const auto claimed = whole.empty() ? 0 : store->adopt_claims(peer, whole, store->claim_bound());
+          size_t nth = 0;
           for (size_t i = 0; i < ids.size(); ++i) {
             RepairLanded item;
             item.seq = seq;
@@ -4993,7 +5085,7 @@ void DistributedStore::fetch_many_from(NodeRecord peer, std::vector<ObjectId> id
                 continue;
               }
               item.again = true;
-            } else if (i < objects.size() && objects[i].as == message::Fetched::sent && object_id(objects[i].data) == ids[i]) {
+            } else if (storable[i] && nth++ < claimed) {
               if (const auto admitted = store->admit_data(FrameType::speculative, objects[i].data.size(), store->_options.data_wait)) {
                 const auto at = static_cast<size_t>(objects[i].data.data() - reply->payload.data());
                 if (store->_data.put_in_place(ids[i], std::span<uint8_t>(reply->payload).subspan(at, objects[i].data.size()))) {
@@ -5006,8 +5098,8 @@ void DistributedStore::fetch_many_from(NodeRecord peer, std::vector<ObjectId> id
                 }
               }
             }
-            // Anything else (absent here, unavailable, damaged, no answer) is tried
-            // again alone, which asks every owner.
+            // Anything else (absent here, unavailable, damaged, no answer, its claims
+            // not learnt) is tried again alone, which asks every owner.
             landed.push_back(std::move(item));
           }
           if (stored) store->_context.events().notify(store->_storage_event);
@@ -5484,14 +5576,14 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     // The link is sampled from the window, not from this fetch alone.
     (void)start_fetch(
         id, options, false,
-        [weak = std::weak_ptr<Shared>(_shared), id, seq, extent](ObjectData data, FetchAnswer answer) {
+        [weak = std::weak_ptr<Shared>(_shared), id, seq, extent](ObjectData data, FetchAnswer answer, std::optional<NodeId> served_by) {
           const auto shared = weak.lock();
           if (!shared) return;
           ReadLock alive(shared->alive);
           auto* store = shared->store;
           if (!store) return;
           store->time_repair("pull " + to_string(id).substr(0, 8) + " answered " + std::to_string(data ? data->bytes.size() : 0));
-          auto job = [store, id, seq, extent, data = std::move(data), answer]() mutable {
+          auto job = [store, id, seq, extent, data = std::move(data), answer, served_by]() mutable {
             RepairLanded landed;
             landed.seq = seq;
             landed.id = id;
@@ -5499,7 +5591,8 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
             landed.answer = answer;
             if (data) {
               landed.answer = FetchAnswer::try_later;
-              if (const auto admitted = store->admit_data(FrameType::speculative, data->bytes.size(), no_caller_deadline)) {
+              const bool claimed = store->adopt_claims(id, served_by, store->claim_bound());
+              if (const auto admitted = claimed ? store->admit_data(FrameType::speculative, data->bytes.size(), no_caller_deadline) : std::nullopt) {
                 if (store->_data.put(id, data->bytes)) {
                   landed.ok = true;
                   landed.answer = FetchAnswer::ok;
@@ -5530,6 +5623,30 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     mark_moving(id, marked);
     fetch_one(id);
     return true;
+  };
+  // Stores the cache's copy of `id`, its extent held, in a job: its claims are asked of the
+  // members first, which a silent one would hold this step for.
+  const auto promote_cached = [&](const ObjectId& id) {
+    (void)submit([this, id, seq = state.started++, extent] {
+      RepairLanded landed;
+      landed.seq = seq;
+      landed.id = id;
+      landed.pull = true;
+      landed.answer = FetchAnswer::try_later;
+      if (adopt_claims(id, std::nullopt, claim_bound())) {
+        if (const auto admitted = admit_data(FrameType::speculative, extent, no_caller_deadline)) {
+          const auto cached = _cache.get(id);
+          landed.ok = cached && _data.put(id, *cached);
+        }
+      }
+      if (landed.ok) {
+        landed.answer = FetchAnswer::ok;
+        _context.events().notify(_storage_event);
+        note_acknowledged(id, _self);
+      }
+      // Nothing of it crossed the link.
+      repair_landed(_repair->land(extent, 0, extent, std::move(landed)));
+    });
   };
   // Nothing is pulled while no local backend could store it.
   const bool can_store = _data.online_backends() > 0;
@@ -5727,23 +5844,10 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       }
       // A copy playback already cached is promoted before any network
       // work, so convergence never downloads twice.
-      if (const auto cached = _cache.get(id)) {
-        {
-          const auto admitted = admit_data(FrameType::speculative, cached->size(), no_caller_deadline);
-          if (!admitted) {
-            stopped = true;
-            break;
-          }
-          (void)_data.put(id, *cached);
-        }
-        note_acknowledged(id, _self);
-        trace_repair("pull " + to_string(id) + " from-cache");
-        pass();
-        continue;
-      }
+      const bool cached = _cache.has(id);
       // No work that cannot complete: the survey asks again when the
       // membership or storage could change the answer.
-      if (lists.unavailable && lists.unavailable(id)) {
+      if (!cached && lists.unavailable && lists.unavailable(id)) {
         trace_repair("pull " + to_string(id) + " unavailable");
         pass();
         ++skipped;
@@ -5756,6 +5860,18 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
         RepairState::retry_soon(state.pull_retries, id, _time.now());
         pass();
         ++skipped;
+        continue;
+      }
+      if (cached) {
+        if (!fits(0, extent)) {
+          stopped = true;
+          break;
+        }
+        state.enter(extent);
+        mark_moving(id, *fetch);
+        promote_cached(id);
+        trace_repair("pull " + to_string(id) + " from-cache");
+        pass();
         continue;
       }
       if (!pull_many(id, *fetch)) {

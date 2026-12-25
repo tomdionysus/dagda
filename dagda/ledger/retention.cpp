@@ -157,6 +157,21 @@ size_t RetentionStore::install_locked(RetentionClass type, const std::vector<Obj
   return changes.size();
 }
 
+namespace {
+
+// Whether the claim changed the object. One at or before what a release has seen is a delayed or
+// replayed old add, and is refused.
+bool add_claim(ObjectState& object, const RetentionDot& dot) {
+  const auto removed = object.removed.find(dot.origin);
+  if (removed != object.removed.end() && removed->second >= dot.sequence) return false;
+  auto& current = object.adds[dot.origin];
+  if (current >= dot.sequence) return false;
+  current = dot.sequence;
+  return true;
+}
+
+}  // namespace
+
 std::vector<ObjectTrie::Change> RetentionStore::add_changes_locked(RetentionClass type, const RetentionDot& dot, std::vector<ObjectId> ids) const {
   if (dot.origin == NodeId{} || !dot.sequence) throw DecodeError("invalid retention mutation dot");
   const auto& trie = *class_for(type).trie;
@@ -164,13 +179,7 @@ std::vector<ObjectTrie::Change> RetentionStore::add_changes_locked(RetentionClas
   for (const auto& id : sorted_unique(std::move(ids))) {
     const auto record = trie.get(id);
     auto object = record ? retention_format::decode_state(*record) : ObjectState{};
-    // A remove context at or past the dot: a delayed or replayed old add.
-    const auto removed = object.removed.find(dot.origin);
-    if (removed != object.removed.end() && removed->second >= dot.sequence) continue;
-    auto& current = object.adds[dot.origin];
-    if (current >= dot.sequence) continue;
-    current = dot.sequence;
-    changes.push_back({id, retention_format::encode_state(object)});
+    if (add_claim(object, dot)) changes.push_back({id, retention_format::encode_state(object)});
   }
   return changes;
 }
@@ -362,6 +371,44 @@ void RetentionStore::retain_batch(RetentionClass type, const std::vector<ObjectI
     (void)install_locked(type, changes);
     checkpoint_if_due_locked();
   }
+}
+
+void RetentionStore::retain_dots(RetentionClass type, const std::map<RetentionDot, std::vector<ObjectId>>& by_dot) {
+  struct Touched {
+    ObjectState object;
+    bool changed = false;
+  };
+  Lock lock(_mutex);
+  const auto& trie = *class_for(type).trie;
+  std::map<ObjectId, Touched> touched;
+  std::vector<Bytes> frames;
+  for (const auto& [dot, claimed] : by_dot) {
+    if (dot.origin == NodeId{} || !dot.sequence) throw std::invalid_argument("invalid retention mutation dot");
+    std::vector<ObjectId> fresh;
+    for (const auto& id : sorted_unique(claimed)) {
+      auto found = touched.find(id);
+      if (found == touched.end()) {
+        const auto record = trie.get(id);
+        found = touched.emplace(id, Touched{record ? retention_format::decode_state(*record) : ObjectState{}}).first;
+      }
+      if (!add_claim(found->second.object, dot)) continue;
+      found->second.changed = true;
+      fresh.push_back(id);
+    }
+    for (size_t begin = 0; begin < fresh.size(); begin += retain_ids_per_frame) {
+      const auto count = std::min<size_t>(fresh.size() - begin, retain_ids_per_frame);
+      frames.push_back(retention_format::encode_add(type, dot, std::span<const ObjectId>(fresh).subspan(begin, count)));
+    }
+  }
+  if (frames.empty()) return;
+  // Worked out before any is journalled, as retain_batch's are.
+  std::vector<ObjectTrie::Change> changes;
+  for (const auto& [id, entry] : touched)
+    if (entry.changed) changes.push_back({id, retention_format::encode_state(entry.object)});
+  for (const auto& frame : frames) (void)_journal.append_unsynced(frame);
+  _journal.sync();
+  (void)install_locked(type, changes);
+  checkpoint_if_due_locked();
 }
 
 bool RetentionStore::retained(RetentionClass type, const ObjectId& id) const {
