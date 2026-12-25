@@ -253,7 +253,7 @@ Written in three commits: the commit path and the walk; placed copies pushed; pl
   So the bound is reached only with a member that runs a store away, by 2^18 claims on objects not held here (LDC's condition 5). Tell LDC.
 - `ClaimDebts*` is the last member of `Stores`, since node.cpp fills it by position.
 
-### The second commit, copies pushed (settled from the code at 60d12ec79; no code yet)
+### The second commit, copies pushed (written: 63716798a red, 05a61c83e mend)
 
 Line numbers are store/distributed_store.cpp at 60d12ec79. The pushes: `put_on` (:1655-1681), repair's `send_now` (:5223-5259), and the two
 other places a `put_object` request is built, :1213 and :4477, still to be read.
@@ -272,3 +272,16 @@ other places a `put_object` request is built, :1213 and :4477, still to be read.
   or a long repair writes and clears a mark for each copy. The drain has its own due flag.
 - **Red:** `ACopyRepairPlacesOnANewMemberIsClaimedThere` (seed 74; node 2 runs the only pass and holds the copy, so it is a push) is red on af167467c by reading;
   it is to be seen red there. To add: a push refused by a full member clears its mark; the queue full, then the walk makes the claim.
+
+**As written (05a61c83e), where it differs from the above:**
+
+- `owe_placed`, `note_placed`, `claim_placed` (the drain) and `claim_step` (what the walk and the drain share). All four push sites use them: `put_on`, a write's
+  own sends, `replicate_all` with a deadline, repair's `send_now`.
+- **Every answer goes to the queue, and the owed thread reads the ledger.** `ClaimStore`'s reads are declared to wait on the device, so a completion on the executor may
+  not make them. A landing with ticket 0 is therefore queued whether or not the object is claimed. The bound is `StoreOptions::placed_claims`, 65536.
+- Any reply that is not `ok`, a busy peer's too, is a copy not taken: `landed`. No reply is `failed`.
+- Past the bound: a ticket is `failed`; a landing with none names the peer in a set, bounded by the members, which the owed thread marks.
+- A pass runs when it is due or a member returns, never for a landing alone.
+- **A copy pushed from bytes read elsewhere** (`catch_up`, `settle_owed`, on a node that holds no copy and so has no claim in its ledger) carries no claim. It is the remaining
+  gap already told to LDC: garbage kept, never data lost.
+- Cases: seeds 82 (a repeated write), 83 (past the bound), 84 (stopped between the copy and its claim). Not covered by a case: a refused push, and the crash window with ticket 0.
