@@ -31,6 +31,12 @@ Changed:
   `Repair::survey` and `Collector::inventory_step`, which may now answer `held_back` for the share too, with
   `retry_at` for when to ask again (a held survey is in `AvailabilityService::due()`), and a gate says
   "inventory behind, its rebuild held back".
+- **A repair pass that ends whole rests.** While a claim walk or a retry kept repair turning, the whole list was
+  walked again in every step: about thirty passes a minute over the same 27,220 objects on one node, moving nothing.
+  A pass is now made again when a list, the members or the disks change, when an object nobody could supply can be had,
+  or after ten minutes; retries are met when due as before. New status lines say what repair is doing:
+  `dagda.repair.owing`, `.pulls_listed`, `.pulls_due`, `.claim_walk.data_per_mille` and `.claim_walk.control_per_mille`.
+  `docs/guide/background-work.md`.
 - **NOTICE: caught up counts what a majority write counts, and names the members that stopped.** In a space with
   `majority`, a node is caught up when it and the members it covers are more than half of Dannan's agreed members, the
   set a write there needs a majority of. Members that had stopped in an orderly way, and those answering that the

@@ -49,3 +49,21 @@ Head repair and the ledgers' verify run in every turn and are charged for what t
 `dagda.maintenance.share_per_mille` is background work's share now, and
 `dagda.maintenance.beside_users_us` the time it has taken beside user access and bulk writes. A
 share that stays above 100 means a backlog: copies are missing, or the node is short of space.
+
+Repair's own lines tell work from waiting:
+
+- `dagda.repair.owing` is why repair has more to do: out of credit, transfers in flight, a pass not
+  ended, claims left to walk, and so on; `nothing` when it is settled.
+- `dagda.repair.pulls_listed` is what this node should hold and lacks. `dagda.repair.pulls_due` is
+  how much of that there is something to do for now. Listed and not due means that no member
+  present can supply it, or that a peer was asked and the object waits for its next try.
+- `dagda.repair.claim_walk.data_per_mille` and `.control_per_mille` are how far the walks over the
+  claims have come, in thousandths. A walk looks at sixteen claims a step, so over many claims it
+  is what keeps repair turning. That is expected as long as the figure moves.
+
+A repair pass that ends whole is not made again over the same lists: it rests for up to ten
+minutes, and only what comes due for another try is done meanwhile. The rest ends at once when a
+list changes, a member joins or leaves, a disk comes or goes, or an object nobody could supply can
+be had. A member saying something new of itself while a pass runs or rests shortens the rest to a
+minute at most. When more objects wait for a retry than are kept, the rest is a second, doubling
+each time to ten minutes.

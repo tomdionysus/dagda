@@ -612,6 +612,11 @@ struct DistributedStore::RepairState {
     bool pull = false;
   };
   std::vector<Item> queue;
+  // The pulls in the queue, and those among the first `counted_at` of it, so what is left is
+  // told each step without walking the queue again.
+  size_t queue_pulls = 0;
+  size_t counted_at = 0;
+  size_t counted_pulls = 0;
   // Where the pass is: the first item not yet settled.
   size_t queue_at = 0;
   bool walk_complete = false;
@@ -659,6 +664,8 @@ struct DistributedStore::RepairState {
   std::atomic<uint64_t> local_unreadable{0};
   std::atomic<uint64_t> push_examined{0};
   std::atomic<uint64_t> pull_examined{0};
+  std::atomic<uint64_t> pulls_listed{0};
+  std::atomic<uint64_t> pulls_due{0};
   std::atomic<uint64_t> bytes{0};
   std::atomic<uint64_t> passes{0};
   std::atomic<uint64_t> pushed_copies{0};
@@ -811,6 +818,20 @@ struct DistributedStore::RepairState {
     auto rest = overflowed ? overflow_rest : retry_cap;
     if (adverts_moved) rest = std::min(rest, advert_rest);
     rest_until = now + rest;
+  }
+  // The pulls listed, and those there is something to do for now.
+  void publish_pulls(TimePoint now) {
+    const uint64_t listed_now = pull_source ? pull_source->size() : 0;
+    uint64_t due = 0;
+    if (!settled) {
+      if (counted_at > queue_at) counted_at = counted_pulls = 0;
+      for (; counted_at < queue_at; ++counted_at) counted_pulls += queue[counted_at].pull ? 1 : 0;
+      due = queue_pulls - counted_pulls;
+    }
+    for (const auto& [id, retry] : pull_retries) due += retry.due <= now ? 1 : 0;
+    pulls_listed.store(listed_now, std::memory_order_relaxed);
+    // One on a retry may be ahead in the queue too.
+    pulls_due.store(std::min(due, listed_now), std::memory_order_relaxed);
   }
   // The next pass begins at the head of the queue.
   void unsettle() {
@@ -4926,6 +4947,8 @@ RepairDiagnostics DistributedStore::repair_diagnostics() const {
   out.local_unreadable = state.local_unreadable.load(std::memory_order_relaxed);
   out.push_examined = state.push_examined.load(std::memory_order_relaxed);
   out.pull_examined = state.pull_examined.load(std::memory_order_relaxed);
+  out.pulls_listed = state.pulls_listed.load(std::memory_order_relaxed);
+  out.pulls_due = state.pulls_due.load(std::memory_order_relaxed);
   out.bytes_transferred = state.bytes.load(std::memory_order_relaxed);
   out.passes_completed = state.passes.load(std::memory_order_relaxed);
   out.push_phase_complete = state.push_phase_complete.load(std::memory_order_relaxed);
@@ -5191,6 +5214,7 @@ void DistributedStore::report_repair(RepairResult& result) {
   state.bytes.fetch_add(result.bytes_transferred, std::memory_order_relaxed);
   state.offer_bytes.fetch_add(result.offer_bytes, std::memory_order_relaxed);
   result.in_flight = state.flying();
+  state.publish_pulls(_time.now());
 }
 
 RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t byte_budget, RepairWindow window, const std::function<bool()>& should_yield) {
@@ -5289,6 +5313,8 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       std::erase_if(state.queue, [&](const RepairState::Item& item) { return std::binary_search(state.passed.begin(), state.passed.end(), item.id); });
     std::sort(state.queue.begin(), state.queue.end(),
               [](const RepairState::Item& a, const RepairState::Item& b) { return a.copies != b.copies ? a.copies < b.copies : a.id < b.id; });
+    state.queue_pulls = static_cast<size_t>(std::count_if(state.queue.begin(), state.queue.end(), [](const RepairState::Item& item) { return item.pull; }));
+    state.counted_at = state.counted_pulls = 0;
     state.unsettle();
     state.overflow_rest = std::chrono::milliseconds(0);
   } else if (state.settled) {

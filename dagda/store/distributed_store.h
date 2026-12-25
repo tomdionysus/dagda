@@ -509,7 +509,9 @@ struct DAGDA_EXPORT RepairResult {
   bool credit_limited = false;
   /// How long from the end of a complete pass until the first object left waiting on a
   /// retry is due; empty when none waits. An owner that rests on a complete pass looks
-  /// again then: nothing else says that a retry has come due.
+  /// again then: nothing else says that a retry has come due. A pass that ended whole is
+  /// not made again over the same lists while it rests, so a step then does what is due
+  /// and is complete again.
   std::optional<std::chrono::milliseconds> retry_in{};
 };
 

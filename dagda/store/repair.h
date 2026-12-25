@@ -421,6 +421,10 @@ class DAGDA_EXPORT Repair {
   // another pass's classes.
   std::atomic<uint16_t> _last_gate{0};
   std::atomic<uint64_t> _last_credit{0};
+  // 0x100 | what the last settle() found owing; zero before the first.
+  std::atomic<uint16_t> _owing{0};
+  std::atomic<uint32_t> _data_walk_at{0};
+  std::atomic<uint32_t> _control_walk_at{0};
 };
 
 }  // namespace dagda::store

@@ -60,6 +60,31 @@ const char* gate_name(store::RepairGate gate) noexcept {
   return "unknown";
 }
 
+// Why repair has more to do, in words an operator reads.
+const char* owing_name(store::RepairOwing owing) noexcept {
+  switch (owing) {
+    case store::RepairOwing::nothing:
+      return "nothing";
+    case store::RepairOwing::credit:
+      return "out of credit";
+    case store::RepairOwing::higher_class:
+      return "gave way to user access";
+    case store::RepairOwing::in_flight:
+      return "transfers in flight";
+    case store::RepairOwing::pass:
+      return "pass not ended";
+    case store::RepairOwing::restored:
+      return "a claimed object was restored";
+    case store::RepairOwing::landed:
+      return "a transfer landed";
+    case store::RepairOwing::claim_walk:
+      return "claims left to walk";
+    case store::RepairOwing::claim_credit:
+      return "a claim walk waits for credit";
+  }
+  return "unknown";
+}
+
 // The readiness planes the node reports, Macha's names: the DATA pool, the
 // CONTROL store, the cache, the claims with the reference counts, and the heads
 // when the node runs them.
@@ -1716,6 +1741,8 @@ void Node::stop_maintenance() {
 //   repair.estimated_network_bps, repair.last_credit_bytes, repair.paced_by (the
 //   RepairPacedBy bits at the last gate); repair.gate.ran, repair.gate.share,
 //   repair.gate.quiescent, repair.gate.credit, repair.gate.last;
+//   repair.pulls_listed, repair.pulls_due, repair.owing (why repair has more to
+//   do), repair.claim_walk.data_per_mille, repair.claim_walk.control_per_mille;
 //   maintenance.automatic; maintenance.rebalance_objects,
 //   maintenance.rebalance_bytes, maintenance.retention_compactions,
 //   maintenance.packs_compacted, maintenance.scrub_objects,
@@ -1921,6 +1948,8 @@ void Node::publish_status() {
   put("repair.push_examined", u64(repair.push_examined));
   put("repair.pull_examined", u64(repair.pull_examined));
   put("repair.push_phase_complete", repair.push_phase_complete);
+  put("repair.pulls_listed", u64(repair.pulls_listed));
+  put("repair.pulls_due", u64(repair.pulls_due));
   std::string sample;
   for (const auto& id : repair.unsourceable_sample) sample += (sample.empty() ? "" : ",") + store::to_string(id);
   put("repair.unsourceable_sample", std::move(sample));
@@ -1931,6 +1960,9 @@ void Node::publish_status() {
   put("repair.gate.quiescent", u64(gates.quiescent));
   put("repair.gate.credit", u64(gates.credit));
   put("repair.gate.last", std::string(gates.last ? gate_name(*gates.last) : "none"));
+  put("repair.owing", std::string(gates.owing ? owing_name(*gates.owing) : "none"));
+  put("repair.claim_walk.data_per_mille", u64(gates.data_walk_per_mille));
+  put("repair.claim_walk.control_per_mille", u64(gates.control_walk_per_mille));
   put("repair.last_credit_bytes", u64(gates.last_credit_bytes));
   put("repair.paced_by", u64(gates.paced_by));
   const auto idle_ms = [&](dannan::sched::WorkClass work) { return u64(static_cast<uint64_t>(std::max<int64_t>(0, _store->idle_for(work).count()))); };

@@ -105,6 +105,9 @@ RepairGates Repair::gates() const {
   out.quiescent = _gated_quiescent.load(std::memory_order_relaxed);
   out.credit = _gated_credit.load(std::memory_order_relaxed);
   out.last_credit_bytes = _last_credit.load(std::memory_order_relaxed);
+  if (const auto owing = _owing.load(std::memory_order_relaxed); owing & 0x100U) out.owing = static_cast<RepairOwing>(owing & 0xFFU);
+  out.data_walk_per_mille = _data_walk_at.load(std::memory_order_relaxed);
+  out.control_walk_per_mille = _control_walk_at.load(std::memory_order_relaxed);
   if (const auto last = _last_gate.load(std::memory_order_relaxed); last & 0x100U) {
     out.last = static_cast<RepairGate>((last >> 4) & 0xFU);
     out.paced_by = static_cast<uint8_t>(last & 0xFU);
@@ -264,6 +267,13 @@ RepairWalks Repair::claim_walks(Turn&) {
     out.unfinished = out.unfinished || step.unfinished;
   }
   _walks_restored = out.restored;
+  // Ids are hashes, spread evenly: the first bytes of the last one handed out say how far.
+  const auto place = [](const ledger::ClaimWalk& walk) -> uint32_t {
+    const auto& after = walk.cursor().after;
+    return after ? static_cast<uint32_t>(((uint32_t{after->bytes[0]} << 8) | after->bytes[1]) * 1000U >> 16) : 0U;
+  };
+  _data_walk_at.store(place(_data_walk), std::memory_order_relaxed);
+  _control_walk_at.store(place(_control_walk), std::memory_order_relaxed);
   return out;
 }
 
@@ -318,12 +328,20 @@ RepairResult Repair::drain(std::chrono::milliseconds deadline) {
 }
 
 RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step) {
-  if (step.credit_limited) return RepairSettled::credit;
-  if (step.yielded) return RepairSettled::yielded;
-  if (!step.complete || step.in_flight || walks.restored || step.bytes_transferred || walks.unfinished) return RepairSettled::more_work;
-  if (walks.waiting_for_credit) return RepairSettled::waiting_for_credit;
+  const auto owes = [&](RepairOwing owing, RepairSettled settled) {
+    _owing.store(static_cast<uint16_t>(0x100U | static_cast<unsigned>(owing)), std::memory_order_relaxed);
+    return settled;
+  };
+  if (step.credit_limited) return owes(RepairOwing::credit, RepairSettled::credit);
+  if (step.yielded) return owes(RepairOwing::higher_class, RepairSettled::yielded);
+  if (step.in_flight) return owes(RepairOwing::in_flight, RepairSettled::more_work);
+  if (!step.complete) return owes(RepairOwing::pass, RepairSettled::more_work);
+  if (walks.restored) return owes(RepairOwing::restored, RepairSettled::more_work);
+  if (step.bytes_transferred) return owes(RepairOwing::landed, RepairSettled::more_work);
+  if (walks.unfinished) return owes(RepairOwing::claim_walk, RepairSettled::more_work);
+  if (walks.waiting_for_credit) return owes(RepairOwing::claim_credit, RepairSettled::waiting_for_credit);
   _credit = std::min(0.0, _credit);
-  return RepairSettled::quiescent;
+  return owes(RepairOwing::nothing, RepairSettled::quiescent);
 }
 
 RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
