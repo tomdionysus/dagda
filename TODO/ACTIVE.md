@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25, about 12:40Z.** The maintainer in this session: "Resume everything"; "Yes, cut 0.8.7"; the background-share answers (Decisions). develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed: `feature/stack-090` (build/wt-stack, 224a7bc0a). No claim held and no job running; a claim-board wait for 2 cores is in line for A.
+**At 2026-12-25, 11:40Z.** The maintainer in this session: "Resume everything"; "Yes, cut 0.8.7"; the background-share answers (Decisions). develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed: `feature/stack-090` (build/wt-stack, 224a7bc0a). Held: 1 core on build node C, claim `downcalls`, for B's run. A claim-board wait for 2 cores is in line for A (background task bqzth6iot; first in line, build node A reserved at 12:24Z).
 
 The branches in it, red and mend:
 - `feature/caught-up-count`: item 2a, 8cb4e9087, 8edea5f38. Red seen 5 of 5.
