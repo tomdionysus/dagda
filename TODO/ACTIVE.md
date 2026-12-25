@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25 06:51Z.** develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed. **It is merged on `feature/stack-090` (build/wt-stack, 65ade2ceb)**, the tracker's lock order (2fa7b135b) and the corrected late joiner included. Clang syntax only. One merge conflict, in `RegisterReachability::inventory`, resolved to the collector's `read` and `prove` with item 8's genesis condition.
+**At 2026-12-25 07:12Z.** develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed. **It is merged on `feature/stack-090` (build/wt-stack, 2bb4399ea)**, the tracker's lock order (2fa7b135b) and the corrected late joiner included. Clang syntax only. One merge conflict, in `RegisterReachability::inventory`, resolved to the collector's `read` and `prove` with item 8's genesis condition.
 
 The branches in it, red and mend:
 - `feature/caught-up-count`: item 2a, 8cb4e9087, 8edea5f38. Red seen 5 of 5.
@@ -20,7 +20,7 @@ The branches in it, red and mend:
 **Running, do not poll** (each prints its own summary; logs under /root/dagda-w015 as <tree>.log, <tree>-tests.log on build node C):
 - build node C, 1 core until 09:30Z: `unfounded-run.sh` (bgse9qboh; its green holds mend B's old form, so those two cases fail there, and the four below may), then `claims-run.sh` (item 9's four reds at b013ae76b; b4byv8n4t).
 - build node A, claim "main", 1 core, in turn: `pull.sh` in its corrected form (jpushred = 63716798a, jpullred = 2e11afe5e, both with the corrected test file; jpullgreen = a298a8da7, with the walk cases too; bczz8hm2d), `bound.sh` (boundred f14576fbc, boundgreen c540f9309 with all of NodeMaintenance; bkixdfmbc), `busy.sh` (bpuo4asrz).
-- build node D, 3 cores: `tip.sh`, the whole of the stack's tip (65ade2ceb) in Release, in /root/dagda-w015/tip-build, then the unnamed member's case once with the roster printed. The same build serves the one whole suite, once the named runs are read.
+- build node D, 3 cores until 10:00Z: `tip.sh` (65ade2ceb whole, in Release, in /root/dagda-w015/tip-build, then the unnamed member's case once with the roster printed), then `four.sh`, the four cases below, in the same build: stackA dac37d9c4 (setups mended, the simulated refusal as Dannan words it, the converged read's print: red for finding 1, green for 2 and 4, the print for 3), stackB 2bb4399ea (the product's mend, `unhandled_there`: all green but perhaps 3), stackC a61d696f2 (item 7's mend taken out: its corrected case must fail), stackD ba6e50b42 (item 4's red f1e20aacb with both clocks stepped: the reform case must fail). C and D are scratch commits in build/wt-stackred, never merged. The same build serves the one whole suite, once these are read.
 - build node A, claim "tracker-tsan", 1 core until 08:48Z: /root/dagda-tsan/run.sh, the lock-order case under TSan, red b0928db98 then green 2fa7b135b (be65amsmc). Red is ThreadSanitizer's lock-order-inversion naming the hold and the gate; the case itself passes either way.
 
 **Next, in order:**
