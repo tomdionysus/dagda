@@ -75,7 +75,7 @@ struct DAGDA_EXPORT FoundingReport {
   };
   /// See Result.
   Result result = Result::held;
-  /// Every member of the agreed roster, and every first node that has left it.
+  /// Every member of the agreed roster this node keeps, and every first node that is not in it.
   std::vector<FoundingMember> members;
   /// Why it is held; empty otherwise.
   std::string why;
@@ -105,7 +105,8 @@ struct DAGDA_EXPORT SpaceFoundingOptions {
 /// A new cluster needs none of this: its stores are made `fresh`. A space added to a running cluster,
 /// or one whose nodes were upgraded from stores in memory, has no store that may vote and no majority
 /// to recover from. The act asks every member of the agreed roster, binds every store, and opens them
-/// only once all are bound. One member that does not answer holds it, by name.
+/// only once all are bound. One member that does not answer holds it, by name; so does one a member
+/// counts in its own roster and this node does not.
 ///
 /// Thread-safe. Nothing here waits; completions are posted to the executor given.
 class DAGDA_EXPORT SpaceFounding {
@@ -117,7 +118,7 @@ class DAGDA_EXPORT SpaceFounding {
   struct Parts {
     /// This node.
     dannan::identity::NodeId self;
-    /// The agreed roster, this node included.
+    /// The agreed roster as this node keeps it, itself included.
     std::function<std::set<dannan::identity::NodeId>()> members;
     /// The first nodes of the agreement's slot table.
     std::vector<dannan::identity::NodeId> genesis;
@@ -136,7 +137,7 @@ class DAGDA_EXPORT SpaceFounding {
   };
   /// Makes no call until a space is served.
   explicit SpaceFounding(Parts parts, SpaceFoundingOptions options = {});
-  /// Calls in flight end with no effect; an act under way is left as far as it got.
+  /// An act under way is left as far as it got, and told `held`; run it again to finish it.
   ~SpaceFounding();
   SpaceFounding(const SpaceFounding&) = delete;
   SpaceFounding& operator=(const SpaceFounding&) = delete;
