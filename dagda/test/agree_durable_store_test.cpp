@@ -315,6 +315,29 @@ struct Rig {
     EXPECT_TRUE(out);
     return out.value_or(Held{});
   }
+  // One of the three founding calls, answered as every completion is.
+  DurableStore::Founding founded(const std::function<void(std::function<void(DurableStore::Founding)>)>& ask) {
+    std::optional<DurableStore::Founding> out;
+    ask([&](DurableStore::Founding answer) { out = std::move(answer); });
+    EXPECT_FALSE(out) << "answered inline";
+    run();
+    EXPECT_TRUE(out);
+    return out.value_or(DurableStore::Founding{});
+  }
+  DurableStore::Founding founding() {
+    return founded([&](auto done) { store->founding(std::move(done)); });
+  }
+  DurableStore::Founding bind(const DurableStore::Token& act, const DurableStore::Token& opening) {
+    return founded([&](auto done) { store->bind(act, opening, std::move(done)); });
+  }
+  DurableStore::Founding open_for(const DurableStore::Token& act) {
+    return founded([&](auto done) { store->open_for(act, std::move(done)); });
+  }
+  // Someone else's file, so that `room` bytes are left of `capacity`.
+  void fill_to(uint64_t capacity, uint64_t room) {
+    auto file = disk.open("/somebody-else", dannan::storage::OpenMode::creating()).or_throw();
+    file->write_at(0, Bytes(capacity - disk.used() - room)).or_throw();
+  }
   AcceptorState state(const std::string& name, Slot slot = 0) { return load(*store, slot, {name_of(name)}, false, true).states.at(0); }
   Image image(dannan::agree::AcceptorStore& from) {
     Image out;
@@ -1470,6 +1493,375 @@ TEST(AgreeDurableStore, NoFrameOpensUnderTheNodeLocalKeyItself) {
           << path.string() << " opens under the node-local key at " << at;
     }
   }
+}
+
+// ---- Founding a durable space (TODO/2026-12-25-founding-a-durable-space.md, section 7): what one
+// store proves to the act, and what the act may make it do.
+
+DurableStore::Token act_of(uint8_t fill) {
+  DurableStore::Token out;
+  out.fill(fill);
+  return out;
+}
+using Acts = std::vector<DurableStore::Token>;
+
+TEST(AgreeDurableStoreFounding, ABoundStoreVotesOnlyOnceItIsOpenedForThatAct) {
+  for (const bool fresh : {false, true}) {
+    SCOPED_TRACE(fresh ? "fresh" : "not fresh");
+    Rig rig;
+    rig.options.fresh = fresh;
+    rig.open();
+    const auto before = rig.founding();
+    EXPECT_NE(before.opening, DurableStore::Token{});
+    EXPECT_FALSE(before.kept);
+    EXPECT_FALSE(before.failed);
+    EXPECT_FALSE(before.done);
+    EXPECT_TRUE(before.bound.empty());
+    EXPECT_FALSE(before.opened);
+
+    const auto bound = rig.bind(act_of(1), before.opening);
+    EXPECT_TRUE(bound.done);
+    EXPECT_EQ(bound.opening, before.opening);
+    EXPECT_EQ(bound.bound, Acts{act_of(1)});
+    EXPECT_FALSE(rig.store->ready()) << "votes while it is bound";
+
+    rig.crash_and_open(false);
+    EXPECT_FALSE(rig.store->ready()) << "a restart forgot the binding";
+    const auto again = rig.founding();
+    EXPECT_NE(again.opening, before.opening);
+    EXPECT_EQ(again.bound, Acts{act_of(1)});
+    EXPECT_FALSE(again.kept);
+
+    EXPECT_FALSE(rig.open_for(act_of(2)).done) << "opened for an act it was never bound to";
+    EXPECT_FALSE(rig.store->ready());
+
+    const auto opened = rig.open_for(act_of(1));
+    EXPECT_TRUE(opened.done);
+    EXPECT_EQ(opened.opened, act_of(1));
+    EXPECT_TRUE(rig.store->ready());
+
+    rig.options.fresh = false;
+    rig.crash_and_open(false);
+    EXPECT_TRUE(rig.store->ready()) << "a restart forgot that it was opened";
+    ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+    const auto repeated = rig.open_for(act_of(1));
+    EXPECT_TRUE(repeated.done) << "the same act again is done already";
+    EXPECT_TRUE(repeated.kept);
+    EXPECT_FALSE(rig.bind(act_of(3), repeated.opening).done) << "an opened store is bound to no other act";
+    EXPECT_TRUE(rig.store->ready());
+    EXPECT_EQ(rig.state("a").value, Bytes{1});
+  }
+}
+
+TEST(AgreeDurableStoreFounding, AStoreThatKeptAnythingIsNeitherBoundNorOpened) {
+  AcceptorState promise;
+  promise.promised = ballot(2);
+  for (const auto& [what, state] : {std::pair<const char*, AcceptorState>{"a value", whole(2, {1})}, {"only a promise", promise}}) {
+    for (const bool fresh : {false, true}) {
+      SCOPED_TRACE(std::string(what) + (fresh ? ", voting" : ", recovering"));
+      Rig rig;
+      rig.options.fresh = fresh;
+      rig.open();
+      ASSERT_TRUE(rig.keep(0, held_of(0, {{"a", state}})).kept);
+      for (const bool restarted : {false, true}) {
+        if (restarted) rig.crash_and_open(false);
+        const auto found = rig.founding();
+        EXPECT_TRUE(found.kept);
+        const auto refused = rig.bind(act_of(1), found.opening);
+        EXPECT_FALSE(refused.done);
+        EXPECT_TRUE(refused.kept) << "refused without its reason";
+        EXPECT_TRUE(refused.bound.empty());
+        EXPECT_FALSE(rig.open_for(act_of(1)).done);
+        EXPECT_EQ(rig.store->ready(), fresh) << "a refusal changed whether it votes";
+      }
+    }
+  }
+}
+
+TEST(AgreeDurableStoreFounding, WhatIsKeptAfterTheBindingRefusesTheOpen) {
+  Rig rig;
+  rig.options.fresh = false;
+  rig.open();
+  ASSERT_TRUE(rig.bind(act_of(1), rig.founding().opening).done);
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"a", whole(2, {1})}})).kept);
+  const auto refused = rig.open_for(act_of(1));
+  EXPECT_FALSE(refused.done);
+  EXPECT_TRUE(refused.kept);
+  EXPECT_FALSE(refused.opened);
+  EXPECT_FALSE(rig.store->ready());
+  // The others brought it up to date instead.
+  rig.store->caught_up();
+  rig.run();
+  rig.crash_and_open(false);
+  EXPECT_TRUE(rig.store->ready());
+}
+
+// The directory was wiped, or put back from a copy, between the question and the bind.
+TEST(AgreeDurableStoreFounding, ABindForAnotherOpeningIsRefused) {
+  Rig rig;
+  rig.options.fresh = false;
+  rig.open();
+  const auto earlier = rig.founding().opening;
+  rig.open();
+  EXPECT_FALSE(rig.bind(act_of(1), earlier).done);
+  EXPECT_TRUE(rig.founding().bound.empty());
+  EXPECT_FALSE(rig.open_for(act_of(1)).done);
+  EXPECT_TRUE(rig.bind(act_of(1), rig.founding().opening).done);
+}
+
+TEST(AgreeDurableStoreFounding, HoldsTheNewestEightActsAndOneBoundTwiceOnce) {
+  Rig rig;
+  rig.options.fresh = false;
+  rig.open();
+  const auto opening = rig.founding().opening;
+  Acts expected;
+  for (uint8_t i = 1; i <= 10; ++i) {
+    ASSERT_TRUE(rig.bind(act_of(i), opening).done);
+    ASSERT_TRUE(rig.bind(act_of(i), opening).done);
+    if (i > 2) expected.push_back(act_of(i));
+  }
+  EXPECT_EQ(rig.founding().bound, expected);
+  rig.crash_and_open(false);
+  EXPECT_EQ(rig.founding().bound, expected);
+  EXPECT_FALSE(rig.open_for(act_of(2)).done);
+  EXPECT_TRUE(rig.open_for(act_of(3)).done) << "two acts at once: either may finish";
+}
+
+// The binding is all that is left: the store may have voted, whatever the host says.
+TEST(AgreeDurableStoreFounding, ABindingWithoutItsLogIsLostState) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.bind(act_of(1), rig.founding().opening).done);
+  ASSERT_TRUE(rig.open_for(act_of(1)).done);
+  rig.store.reset();
+  rig.run();
+  for (const auto& path : rig.segments()) rig.disk.remove(path).or_throw();
+  rig.disk.remove(root / "state").or_throw();
+  ASSERT_TRUE(rig.options.fresh);
+  for (const bool restarted : {false, true}) {
+    SCOPED_TRACE(restarted ? "restarted" : "first");
+    rig.open();
+    EXPECT_FALSE(rig.store->ready());
+    const auto found = rig.founding();
+    EXPECT_TRUE(found.kept);
+    EXPECT_FALSE(rig.bind(act_of(2), found.opening).done);
+    EXPECT_FALSE(rig.open_for(act_of(1)).done);
+    EXPECT_FALSE(rig.store->ready());
+  }
+  rig.store->caught_up();
+  ASSERT_TRUE(rig.keep(0, held_of(1, {{"b", whole(3, {2})}})).kept);
+  rig.open();
+  EXPECT_TRUE(rig.store->ready());
+  EXPECT_EQ(rig.state("b").value, Bytes{2});
+}
+
+// Its one segment may have held a keep.
+TEST(AgreeDurableStoreFounding, ALostSegmentCountsAsKept) {
+  Rig rig;
+  rig.open();
+  rig.store.reset();
+  rig.run();
+  rig.disk.remove(rig.segments().at(0)).or_throw();
+  for (int i = 0; i < 2; ++i) {
+    rig.open();
+    const auto found = rig.founding();
+    EXPECT_TRUE(found.kept);
+    EXPECT_FALSE(rig.bind(act_of(1), found.opening).done);
+    EXPECT_FALSE(rig.store->ready());
+  }
+}
+
+// Power lost after every operation of the act. What was answered holds after the restart, no crash is
+// taken for a vote, and the act always finishes.
+TEST(AgreeDurableStoreFounding, HoldsAcrossACrashAtEveryOperationOfTheAct) {
+  for (const bool fresh : {false, true}) {
+    for (const bool tear : {false, true}) {
+      for (uint64_t cut = 0;; ++cut) {
+        SCOPED_TRACE("cut after " + std::to_string(cut) + (tear ? ", torn" : "") + (fresh ? ", fresh" : ""));
+        Rig rig(cut + 1);
+        rig.options.fresh = fresh;
+        rig.disk.cut_after(cut);
+        bool bound = false, opened = false;
+        try {
+          rig.open();
+          bound = rig.bind(act_of(1), rig.founding().opening).done;
+          if (bound) {
+            EXPECT_FALSE(rig.store->ready());
+            opened = rig.open_for(act_of(1)).done;
+          }
+        } catch (const dannan::storage::StorageError&) {
+        }
+        const bool finished = !rig.disk.is_cut();
+        rig.options.fresh = false;
+        rig.crash_and_open(tear);
+        const auto found = rig.founding();
+        ASSERT_FALSE(found.failed);
+        ASSERT_FALSE(found.kept) << "a crash was taken for a vote";
+        if (bound) {
+          ASSERT_EQ(found.bound, Acts{act_of(1)}) << "said it was bound, and is not";
+        }
+        if (opened) {
+          ASSERT_TRUE(rig.store->ready());
+          ASSERT_EQ(found.opened, act_of(1));
+        }
+        if (!found.opened) {
+          ASSERT_TRUE(rig.bind(act_of(1), found.opening).done);
+          ASSERT_FALSE(rig.store->ready());
+        }
+        ASSERT_TRUE(rig.open_for(act_of(1)).done);
+        rig.crash_and_open(tear);
+        ASSERT_TRUE(rig.store->ready());
+        if (finished) {
+          ASSERT_TRUE(opened);
+          break;
+        }
+      }
+    }
+  }
+}
+
+// The same, with the act stopped once it had bound: only the binding's own operations are cut.
+TEST(AgreeDurableStoreFounding, ABindingAnsweredOutlivesACrashAtEveryOperation) {
+  for (const bool tear : {false, true}) {
+    for (uint64_t cut = 0;; ++cut) {
+      SCOPED_TRACE("cut after " + std::to_string(cut) + (tear ? ", torn" : ""));
+      Rig rig(cut + 1);
+      rig.open();
+      ASSERT_TRUE(rig.store->ready());
+      const auto opening = rig.founding().opening;
+      rig.disk.cut_after(cut);
+      const bool bound = rig.bind(act_of(1), opening).done;
+      const bool finished = !rig.disk.is_cut();
+      rig.crash_and_open(tear);
+      if (bound) {
+        ASSERT_FALSE(rig.store->ready()) << "votes, though it answered that it would not";
+        ASSERT_EQ(rig.founding().bound, Acts{act_of(1)});
+      }
+      if (finished) {
+        ASSERT_TRUE(bound);
+        break;
+      }
+    }
+  }
+}
+
+TEST(AgreeDurableStoreFounding, AFullDiskRefusesTheBindingAndTheStoreGoesOn) {
+  constexpr uint64_t capacity = 1 << 20;
+  uint64_t refused = 0;
+  for (uint64_t room = 0;; room += 50) {
+    SCOPED_TRACE(std::to_string(room) + " bytes free");
+    Rig rig(7, capacity);
+    rig.open();
+    const auto opening = rig.founding().opening;
+    rig.fill_to(capacity, room);
+    const auto got = rig.bind(act_of(1), opening);
+    EXPECT_FALSE(got.failed);
+    EXPECT_EQ(rig.store->ready(), !got.done) << "a binding refused stops nothing, and one made stops the votes";
+    EXPECT_EQ(got.bound, got.done ? Acts{act_of(1)} : Acts{});
+    rig.open();
+    EXPECT_EQ(rig.store->ready(), !got.done);
+    if (got.done) break;
+    ++refused;
+    rig.disk.remove("/somebody-else").or_throw();
+    ASSERT_TRUE(rig.bind(act_of(1), rig.founding().opening).done);
+    ASSERT_TRUE(rig.open_for(act_of(1)).done);
+  }
+  EXPECT_GT(refused, 1u);
+}
+
+TEST(AgreeDurableStoreFounding, AFullDiskRefusesTheOpenAndItIsFinishedLater) {
+  constexpr uint64_t capacity = 1 << 20;
+  uint64_t refused = 0;
+  for (uint64_t room = 0;; room += 50) {
+    SCOPED_TRACE(std::to_string(room) + " bytes free");
+    Rig rig(7, capacity);
+    rig.open();
+    ASSERT_TRUE(rig.bind(act_of(1), rig.founding().opening).done);
+    rig.fill_to(capacity, room);
+    const auto got = rig.open_for(act_of(1));
+    EXPECT_FALSE(got.failed);
+    EXPECT_EQ(rig.store->ready(), got.done);
+    rig.open();
+    EXPECT_EQ(rig.store->ready(), got.done) << "a restart disagrees with the answer";
+    if (got.done) break;
+    ++refused;
+    rig.disk.remove("/somebody-else").or_throw();
+    ASSERT_TRUE(rig.open_for(act_of(1)).done);
+    EXPECT_TRUE(rig.store->ready());
+  }
+  EXPECT_GT(refused, 1u);
+}
+
+TEST(AgreeDurableStoreFounding, AFailedSyncStopsItAndIsReported) {
+  Rig rig;
+  ForgetfulCache cache(rig.disk);
+  rig.files = &cache;
+  rig.open();
+  const auto opening = rig.founding().opening;
+  cache.fail_next_sync();
+  const auto got = rig.bind(act_of(1), opening);
+  EXPECT_FALSE(got.done);
+  EXPECT_TRUE(got.failed);
+  EXPECT_FALSE(rig.store->ready());
+  EXPECT_FALSE(rig.bind(act_of(1), opening).done) << "a store that stopped is not bound";
+}
+
+// Caught up and bound at once: the later of the two holds, now and after a restart alike.
+TEST(AgreeDurableStoreFounding, CaughtUpAndBoundTogetherAgreeWithTheNextStart) {
+  for (const bool bind_first : {false, true}) {
+    SCOPED_TRACE(bind_first ? "bound, then caught up" : "caught up, then bound");
+    Rig rig;
+    rig.options.fresh = false;
+    rig.open();
+    const auto opening = rig.founding().opening;
+    std::optional<DurableStore::Founding> got;
+    const auto bind = [&] { rig.store->bind(act_of(1), opening, [&](DurableStore::Founding answer) { got = std::move(answer); }); };
+    if (bind_first) bind();
+    rig.store->caught_up();
+    if (!bind_first) bind();
+    rig.run();
+    ASSERT_TRUE(got && got->done);
+    EXPECT_EQ(rig.store->ready(), bind_first);
+    rig.crash_and_open(false);
+    EXPECT_EQ(rig.store->ready(), bind_first);
+  }
+}
+
+// The file by hand: its associated data is the marker's and the word "founding".
+void rewrite_founding(Rig& rig, const Bytes& plain) {
+  auto aad = segment_aad(0);
+  for (const char c : std::string("founding")) aad.push_back(static_cast<uint8_t>(c));
+  auto file = rig.disk.open(root / "founding", dannan::storage::OpenMode::writing()).or_throw();
+  const auto frame = sealed_frame(*rig.suite, file_key(*rig.suite, *file, aad), aad, plain);
+  file->truncate(16).or_throw();
+  file->write_at(16, frame).or_throw();
+  file->sync().or_throw();
+}
+
+TEST(AgreeDurableStoreFounding, ABindingFromANewerVersionRefusesTheOpen) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.bind(act_of(1), rig.founding().opening).done);
+  rig.store.reset();
+  rig.run();
+  rewrite_founding(rig, {99, 1, 2, 3});
+  EXPECT_THROW(rig.open(), std::runtime_error);
+}
+
+TEST(AgreeDurableStoreFounding, ADamagedBindingIsNoBindingAndSaysSo) {
+  Rig rig;
+  rig.open();
+  ASSERT_TRUE(rig.bind(act_of(1), rig.founding().opening).done);
+  rig.store.reset();
+  rig.run();
+  rig.damage(root / "founding", 30);
+  rig.open();
+  EXPECT_FALSE(rig.store->ready());
+  const auto found = rig.founding();
+  EXPECT_TRUE(found.bound.empty());
+  EXPECT_FALSE(rig.open_for(act_of(1)).done);
+  EXPECT_TRUE(test::saw(*rig.sink, dannan::status::LogLevel::warn, "founding"));
+  EXPECT_TRUE(rig.bind(act_of(1), found.opening).done) << "bound again";
 }
 
 }  // namespace

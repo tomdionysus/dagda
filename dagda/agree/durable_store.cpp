@@ -365,6 +365,10 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     return out;
   }
 
+  void founding(std::function<void(Founding)> done) { answer(std::move(done), Founding{}); }
+  void bind(const Token&, const Token&, std::function<void(Founding)> done) { answer(std::move(done), Founding{}); }
+  void open_for(const Token&, std::function<void(Founding)> done) { answer(std::move(done), Founding{}); }
+
  private:
   struct Segment {
     std::unique_ptr<File> file;
@@ -1646,5 +1650,8 @@ void DurableStore::page(Slot slot, std::optional<Name> after, PageBounds bounds,
   _core->page(slot, after, bounds, std::move(done));
 }
 DurableStore::Figures DurableStore::figures() const { return _core->figures(); }
+void DurableStore::founding(std::function<void(Founding)> done) const { _core->founding(std::move(done)); }
+void DurableStore::bind(const Token& act, const Token& opening, std::function<void(Founding)> done) { _core->bind(act, opening, std::move(done)); }
+void DurableStore::open_for(const Token& act, std::function<void(Founding)> done) { _core->open_for(act, std::move(done)); }
 
 }  // namespace dagda::agree

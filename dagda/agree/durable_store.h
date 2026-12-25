@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <array>
 #include <boost/asio/any_io_executor.hpp>
 #include <cstddef>
 #include <cstdint>
@@ -172,6 +173,35 @@ class DAGDA_EXPORT DurableStore final : public dannan::agree::AcceptorStore {
   };
   /// Waits on nothing but the store's lock.
   Figures figures() const;
+
+  /// Sixteen random bytes: the name of one act of founding, or of one opening of a store.
+  using Token = std::array<uint8_t, 16>;
+  /// What the store can prove to an act that founds its space, and what it did for the last call.
+  struct Founding {
+    /// Drawn afresh each time the store is opened: evidence with another opening is of another store,
+    /// though its directory is the same.
+    Token opening{};
+    /// It has kept something, or cannot show that it never has. A vote is kept before it is given, so
+    /// a store that has kept nothing has never voted.
+    bool kept = false;
+    /// It stopped on a fault, as Figures::failed says.
+    bool failed = false;
+    /// The acts it is bound to, the newest last; at most eight.
+    std::vector<Token> bound;
+    /// The act it was opened for.
+    std::optional<Token> opened;
+    /// The call did what it asks, now or before. False from founding().
+    bool done = false;
+  };
+  /// What the store can prove now. Changes nothing.
+  void founding(std::function<void(Founding)> done) const;
+  /// Binds the store to `act`: from here, and after a restart, it does not vote until open_for() or
+  /// caught_up(). Durable before it is answered. Refused, with nothing changed, if the store has kept
+  /// anything, was opened for an act, has failed, has no room, or if `opening` is not this opening's.
+  void bind(const Token& act, const Token& opening, std::function<void(Founding)> done);
+  /// Lets a store bound to `act` vote, now and after a restart. Refused if it is not bound to it, or
+  /// has kept anything since. Asked again for the act it was opened for, it is done already.
+  void open_for(const Token& act, std::function<void(Founding)> done);
 
  private:
   class Core;
