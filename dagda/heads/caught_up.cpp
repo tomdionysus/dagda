@@ -289,9 +289,11 @@ void CaughtUpTracker::activate_locked() {
   for (const auto& record : _services.context.nodes().active())
     if (record.id != self) schedule_locked(add_peer_locked(record), true);
   members_locked();
-  _space_watch = _services.space.watch(_executor, [hold = _hold, noticed = _services.noticed](HeadMoved) {
+  // Posted, not run here: this notice runs inside the watch's gate, and withdraw_retired() closes that
+  // gate under the hold, so the hold is never taken inside it.
+  _space_watch = _services.space.watch(_executor, [hold = _hold, executor = _executor, noticed = _services.noticed](HeadMoved) {
     if (noticed) noticed();
-    through(hold, [](CaughtUpTracker& tracker) { tracker.local_moved(); });
+    boost::asio::post(executor, [hold] { through(hold, [](CaughtUpTracker& tracker) { tracker.local_moved(); }); });
   });
 }
 
@@ -300,8 +302,8 @@ void CaughtUpTracker::deactivate_if_idle_locked() {
   // Nobody wants the answer: nothing is kept or asked until somebody does.
   for (auto& [_, peer] : _peers) forget_locked(peer);
   _peers.clear();
-  // Withdrawn once _mutex is released: the space watch's notice takes it. A notice of it running
-  // before then is a local_moved() at worst, which settles again and finds nothing new.
+  // Withdrawn once _mutex is released (withdraw_retired). A notice of it running before then posts a
+  // local_moved() at worst, which settles again and finds nothing new.
   if (_space_watch) _retired.push_back(*_space_watch);
   _space_watch.reset();
   _told.reset();
@@ -315,8 +317,9 @@ void CaughtUpTracker::withdraw_retired() {
     Lock lock(_mutex);
     retired.swap(_retired);
   }
-  // Called also from this tracker's strand, under its hold: the space watch's notices run only on
-  // that strand, so none runs on another thread and nothing here waits.
+  // Called also from this tracker's strand, under its hold: the hold, then the watch's gate, is the one
+  // order (the notice takes no hold inside its gate). The space watch's notices run only on that
+  // strand, so none runs on another thread and nothing here waits.
   for (const auto token : retired) _services.space.unwatch(token);
 }
 

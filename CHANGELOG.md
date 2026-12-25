@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.8.7: the caught-up tracker keeps one lock order
+
+On Dannan 0.14.x. Contract version 8, unchanged. The library's package is `libdagda0.8.7`. 0.8.6 with this one fix:
+nothing on the wire or on disk differs, no hosted system changes anything, and nodes can be moved one at a time. Take it
+where a host runs Dagda's caught-up signal under ThreadSanitizer.
+
+Fixed:
+
+- **The caught-up tracker takes its locks in one order.** Its notice of the space moving took the tracker's hold inside
+  the watch's gate, and an answer that left the tracker idle closed that gate under the hold. Both run on the tracker's
+  one strand, so they could not deadlock, but ThreadSanitizer reports the inversion in a host's own run (found by a
+  consumer on 0.8.6). The notice now posts what needs the hold. Nothing a caller sees changes
+  (`HeadsCaughtUp.ATrackerLeftIdleByAnAnswerAfterItsSpaceNoticeKeepsOneLockOrder`).
+
 ## 0.8.6: a node cut off is not caught up, a heal fetches what it learns, and a short lease release no longer hides
 
 On Dannan 0.14.x. Contract version 8, unchanged; what it adds is new fields and counters. The library's package is

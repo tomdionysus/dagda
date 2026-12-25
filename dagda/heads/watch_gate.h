@@ -17,8 +17,9 @@ namespace dagda::heads {
 /// The fence between one watch's notices and its withdrawal: once close() returns, the notice is
 /// not run again. Each notice is delivered through run(), as its own posted closure; close() waits
 /// for a notice of this watch running on another thread to return, and never for one it is called
-/// from. Neither is ever called with another of Dagda's locks held, and the gate is never held while
-/// anything is posted. Its mutex is an I/O mutex: a consumer's notice may do I/O, so a region that
+/// from. run() is never called with another of Dagda's locks held. close() is called with none held but
+/// the caught-up tracker's hold, which is taken before a gate and never inside one: a notice that needs
+/// it posts. Its mutex is an I/O mutex: a consumer's notice may do I/O, so a region that
 /// does none may not wait on it. Thread-safe.
 class WatchGate {
  public:
