@@ -242,6 +242,12 @@ Written in three commits: the commit path and the walk; placed copies pushed; pl
   (agreed_roster.h:114-117), so after a crash a marked member may be missing from `everyone()` and never have been retired. A mark is dropped only for
   a member this process has seen in the roster and which has since gone from it. One not seen since the start keeps its mark and the status names it.
   Left: a member retired within one pass of a crash keeps its mark for good. Tell LDC.
-- **A member that runs Dannan alone** answers 501 to every store call. It holds no copy, so its walk is done, not failed; otherwise it is behind for ever. Case:
-  `SimStoreOptions::runs_store`. A store not open yet must not answer the same: check what it answers.
+- **A member that runs Dannan alone, and a store not open yet, answer alike** (`unrecognised`: the routes are bound when the store opens). The record tells them
+  apart: a Dagda advertises in its node's first record (node.cpp:246). A member heard whose record shows no Dagda is not walked. **Decided: its mark stays**, so
+  it is walked if it ever runs a store, and it does not hold back the by-object entries. Rejected: finishing its walk (its debt would be lost if Dagda came on there).
+- **The by-object entries go as soon as every marked member has them (decided 2026-12-25), not when no member is marked.** A mark clears only at an instant with no
+  attempt outstanding; a node that commits steadily has none, so its record would fill and refuse its commits with every member present: growth with no removal,
+  our own fault. Each entry keeps the ticket that made it; it goes once that ticket is older than the first one any marked member may lack
+  (`ClaimDebts::drop_covered`, called at the end of each pass). The journal is not told: found again at an open, they are only walked again.
+  So the bound is reached only with a member that runs a store away, by 2^18 claims on objects not held here (LDC's condition 5). Tell LDC.
 - `ClaimDebts*` is the last member of `Stores`, since node.cpp fills it by position.
