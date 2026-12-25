@@ -2440,6 +2440,57 @@ TEST(SimStore, AWriterRestartedAloneKeepsItsDataDebtUntilItsPeersReturn) {
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "the debt was never paid";
 }
 
+// A copy the write was acknowledged on, on a peer that is away while a register that names it is
+// committed: the claim on that copy is owed, and made when the peer returns. Unclaimed, the copy
+// rests on the grace and on the peer hearing the head. With `restarts` the writer stops in between
+// and opens no space again, so what it owes can only come from its disk.
+void a_claim_on_a_peer_away_is_made_on_its_return(uint64_t seed, bool restarts) {
+  World world(seed);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 2);
+  const auto written = write_persisted(world, stores, 2, bytes("held by three before a register names it"));
+  ASSERT_TRUE(written.met);
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(written.id) && stores.api(1).objects().has(written.id); }))
+      << "the peers never held their copies";
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "copies were still owed";
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(2).registers().commit(space, {heads::RegisterOp::put("k", bytes("names it"), {written.id})}, deadline, executor, done);
+  });
+  ASSERT_TRUE(named) << "the commit never answered";
+  ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
+  ASSERT_TRUE(stores.api(2).claims().retained(contract::RetentionClass::data, written.id)) << "the writer's own copy is claimed by the commit";
+  if (restarts) {
+    nodes.stop(2);
+    nodes.start(2);
+    ASSERT_TRUE(stores.up(2));
+  }
+
+  nodes.start(0);
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 2; ++i) {
+    ASSERT_TRUE(stores.api(i).objects().has(written.id));
+    EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(i).claims().retained(contract::RetentionClass::data, written.id); }))
+        << "node " << i << " holds a copy the register names, and was never given its claim";
+  }
+}
+
+TEST(SimStore, AClaimOwedToAHolderThatWasAwayIsMadeWhenItReturns) { a_claim_on_a_peer_away_is_made_on_its_return(71, false); }
+
+TEST(SimStore, AClaimOwedToAHolderThatWasAwayOutlivesTheWritersRestart) { a_claim_on_a_peer_away_is_made_on_its_return(72, true); }
+
 // The same for a CONTROL object's offer and its claim on every node.
 TEST(SimStore, AWriterRestartedAloneKeepsItsControlDebtsUntilItsPeersReturn) {
   World world(48);
