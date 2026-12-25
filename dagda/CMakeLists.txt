@@ -12,6 +12,7 @@ add_library(dagda SHARED
   context.cpp
   node.cpp
   agree/durable_store.cpp
+  agree/space_founding.cpp
   contract/gates.cpp
   contract/horizon.cpp
   domain/domain.cpp

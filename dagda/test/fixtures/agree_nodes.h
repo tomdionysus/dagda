@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "dagda/agree/durable_store.h"
+#include "dagda/agree/space_founding.h"
 #include "dagda/test/fixtures/crypto.h"
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/agree/agreement.h"
@@ -89,10 +90,29 @@ class AgreeNodes {
           return out;
         });
     node.agreement->serve(space, space, node.store);
+    std::vector<dannan::identity::NodeId> genesis = _genesis.nodes;
+    node.founding = std::make_unique<agree::SpaceFounding>(agree::SpaceFounding::Parts{
+        node.id,
+        [this] {
+          const auto every = every_id();
+          std::set<dannan::identity::NodeId> out(every.begin(), every.end());
+          for (const auto& gone : _retired) out.erase(gone);
+          return out;
+        },
+        std::move(genesis),
+        [this, i](const dannan::identity::NodeId& to, dannan::net::MessageType type, dannan::net::Bytes payload, std::chrono::milliseconds deadline,
+                  Answer done) { send(i, index(to), type, std::move(payload), deadline, std::move(done)); },
+        [this](std::chrono::milliseconds after, std::function<void()> task) { world.after(static_cast<uint64_t>(after.count()), std::move(task)); },
+        [agreement = node.agreement.get(), this](std::string name, std::chrono::milliseconds deadline, std::function<void(dannan::agree::Outcome)> done) {
+          agreement->found(std::move(name), deadline, world.io.get_executor(), std::move(done));
+        },
+        world.io.get_executor(), crypto.dannan().entropy, dannan::status::ScopedLogger(sink, "founding")});
+    node.founding->serve(space, node.store);
   }
   // Node `i` stops: its adverts go, and its disk keeps what was synced.
   void stop(size_t i) {
     auto& node = *_nodes.at(i);
+    node.founding.reset();
     node.agreement.reset();
     node.store.reset();
     settle();
@@ -110,11 +130,33 @@ class AgreeNodes {
       if (other != i) _cut.insert({{i, other}, {other, i}});
   }
   void heal() { _cut.clear(); }
+  // Node `i` runs a program from before the act: it does not know the message.
+  void set_old(size_t i, bool old) { _nodes.at(i)->old = old; }
+  // Node `i` has left the agreed roster for good.
+  void retire(size_t i) { _retired.insert(id(i)); }
+  // Only the next `count` requests of an act are delivered, as if the node running it stopped there;
+  // none given, all are.
+  void pass_founding(std::optional<size_t> count) { _founding_left = count; }
+  size_t founding_requests() const { return _requests.size(); }
+  // Every request of an act that node `to` was sent is delivered to it again.
+  void redeliver_founding(size_t to) {
+    for (const auto& [at, payload] : std::vector(_requests))
+      if (at == to) founding(to).handle(payload, [](auto&&) {});
+    pass(1000);
+  }
+
+  // The world's time goes on by `ms`, with everything that falls due in it.
+  void pass(uint64_t ms) {
+    bool there = false;
+    world.after(ms, [&there] { there = true; });
+    EXPECT_TRUE(world.run_until([&there] { return there; }, 1'000'000));
+  }
 
   bool up(size_t i) const { return _nodes.at(i)->agreement != nullptr; }
   const dannan::identity::NodeId& id(size_t i) const { return _nodes.at(i)->id; }
   dannan::agree::Agreement& agreement(size_t i) { return *_nodes.at(i)->agreement; }
   agree::DurableStore& store(size_t i) { return *_nodes.at(i)->store; }
+  agree::SpaceFounding& founding(size_t i) { return *_nodes.at(i)->founding; }
   std::vector<dannan::identity::NodeId> genesis() const { return _genesis.nodes; }
   std::vector<dannan::identity::NodeId> every_id() const {
     std::vector<dannan::identity::NodeId> out;
@@ -150,6 +192,13 @@ class AgreeNodes {
       agreement(on).read(space, slot_of(name), {name_of(name)}, std::move(replicas), version, {}, patience, world.io.get_executor(), std::move(done));
     });
   }
+  // The act of founding, run on node `on`, and its first step alone.
+  agree::FoundingReport act(size_t on) {
+    return answer<agree::FoundingReport>("the act", [&](auto done) { founding(on).found(space, patience, world.io.get_executor(), std::move(done)); });
+  }
+  agree::FoundingReport look(size_t on) {
+    return answer<agree::FoundingReport>("the look", [&](auto done) { founding(on).look(space, patience, world.io.get_executor(), std::move(done)); });
+  }
   // The one value an outcome carries; none for a name that holds nothing, or an outcome with none.
   static std::optional<std::string> value_of(const dannan::agree::Outcome& out) {
     if (out.values.empty() || !out.values.front()) return std::nullopt;
@@ -172,14 +221,16 @@ class AgreeNodes {
     std::unique_ptr<dannan::test::sim::Disk> disk;
     std::shared_ptr<agree::DurableStore> store;
     std::unique_ptr<dannan::agree::Agreement> agreement;
+    std::unique_ptr<agree::SpaceFounding> founding;
+    bool old = false;
   };
 
-  template <class Call>
-  dannan::agree::Outcome answer(const char* what, Call&& call) {
-    auto out = std::make_shared<std::optional<dannan::agree::Outcome>>();
-    call([out](dannan::agree::Outcome told) { *out = std::move(told); });
+  template <class Told = dannan::agree::Outcome, class Call>
+  Told answer(const char* what, Call&& call) {
+    auto out = std::make_shared<std::optional<Told>>();
+    call([out](Told told) { *out = std::move(told); });
     EXPECT_TRUE(world.run_until([&] { return out->has_value(); }, 1'000'000)) << what << " never answered";
-    return out->value_or(dannan::agree::Outcome{});
+    return out->value_or(Told{});
   }
   void settle() {
     world.io.restart();
@@ -207,6 +258,16 @@ class AgreeNodes {
           finish(back.payload, {});
         });
       };
+      if (type == agree::message::founding) {
+        if (_nodes.at(to)->old) return finish(std::nullopt, "unrecognised");
+        if (_founding_left && (*_founding_left)-- == 0) {
+          _founding_left = 0;
+          return;
+        }
+        _requests.emplace_back(to, body);
+        return founding(to).handle(body,
+                                   [reply](dannan::net::Bytes back) { reply(dannan::net::Message{agree::message::founding_reply, std::move(back), {}}); });
+      }
       if (auto now = agreement(to).serve_request(id(from), dannan::net::Message{type, body, {}}, reply)) reply(std::move(*now));
     });
   }
@@ -216,6 +277,9 @@ class AgreeNodes {
   dannan::agree::ReplicaSet _genesis;
   std::map<std::pair<size_t, std::string>, dannan::net::Bytes> _adverts;
   std::set<std::pair<size_t, size_t>> _cut;
+  std::set<dannan::identity::NodeId> _retired;
+  std::optional<size_t> _founding_left;
+  std::vector<std::pair<size_t, dannan::net::Bytes>> _requests;
   std::vector<std::unique_ptr<Node>> _nodes;
 };
 
