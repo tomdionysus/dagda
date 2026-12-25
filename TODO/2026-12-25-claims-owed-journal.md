@@ -315,3 +315,12 @@ Line numbers are store/distributed_store.cpp at 5ab2e7f50.
   `ACopyAskedForOnANewMemberIsClaimedThere` (86); `StoreRepair.CopiesFetchedManyToAMessageTakeTheClaimsOfTheirHolder`, `ACopyFetchedAloneTakesTheClaimsOfItsHolder`,
   `ACopyWhoseClaimsCannotBeHadIsNotStoredUntilTheyCan` and `ACopyPromotedFromTheCacheTakesTheClaimsOfTheMembersPresent`. The encoders are stubs there. A read answered from the
   cache queues a local copy as well (`enqueue_local_copy`), with no server to name: it asks every member, on the local writer's thread.
+
+**As written (545f9445a), where it differs from the above:**
+
+- **Many dots, one sync.** `retain_batch` syncs a frame for each dot, and a fetch of 4096 small records may bring 4096 dots. `ClaimStore::retain_dots` writes a frame a dot, in
+  the format there is, and syncs once. Case: `LedgerRetention.ManyDotsAreClaimedTogether`; it has no red, being new API.
+- `record_claims` is one step apart from the asking: it takes a control slot and the objects' claim guard. A failure there is as no answer.
+- A named source that is no longer active is as no answer: the copy is fetched again from another.
+- Repair's promotion holds an extent of the window and is charged nothing for the link; it is not counted in `pulled_copies`.
+- `cache_local` and `hydrate` write only the cache, and ask nobody.
