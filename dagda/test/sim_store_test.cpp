@@ -2529,6 +2529,15 @@ TEST(SimStore, AClaimWhoseAttemptFailedIsMadeOnceThePeersCanBeReached) {
     EXPECT_TRUE(test::run_paced(world, [&] { return claimed(i); })) << "node " << i << " was never given the claim whose first attempt failed";
 }
 
+// SimNodes has every node start from node 0, so two others never meet while it is still to come. For a case in
+// which node 0 joins last, they start from node 1, and so does it.
+void starts_from_node_1(SimNodes& nodes) {
+  nodes.configure = [before = nodes.configure](size_t i, dannan::NodeConfig& config) {
+    if (before) before(i, config);
+    if (i != 1) config.bootstrap = {{"127.0.0.1", dannan::test::sim::SimNetwork::port_of(1)}};
+  };
+}
+
 // A member that joins after the commit is owed nothing for it, and is given a copy by repair. That
 // copy carries the claims the node placing it holds: a node that never claimed an object never frees
 // its copy, so unclaimed it would outlive the register that names it.
@@ -2541,6 +2550,7 @@ TEST(SimStore, ACopyRepairPlacesOnANewMemberIsClaimedThere) {
   options.keeps_backend = true;
   options.configure = owes_quickly;
   test::SimStore stores(nodes, options);
+  starts_from_node_1(nodes);
   nodes.start(1);
   nodes.start(2);
   ASSERT_TRUE(
@@ -2891,6 +2901,7 @@ struct ClaimsOwed {
     if (every_node) {
       nodes.start_all();
     } else {
+      starts_from_node_1(nodes);
       nodes.start(1);
       nodes.start(2);
     }
