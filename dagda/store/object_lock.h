@@ -91,7 +91,9 @@ class DAGDA_EXPORT ClaimDeletion {
 // deadlock. Holders wait on the state device. Thread-safe.
 class DAGDA_EXPORT ClaimLocks {
  public:
-  static constexpr size_t stripes = 64;
+  // A batch may hold every stripe at once, so the count stays well under the 64 locks a thread
+  // may hold before TSan's deadlock detector gives up.
+  static constexpr size_t stripes = 32;
 
   class Guard {
    public:

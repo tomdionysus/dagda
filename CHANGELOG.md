@@ -184,6 +184,9 @@ Added:
 
 Fixed:
 
+- **A large claim batch holds at most 33 locks, not 65.** The claim guard has 32 stripes in place of 64, so
+  ThreadSanitizer's deadlock detector, which tracks 64 locks a thread, no longer gives up on a host that claims a few
+  hundred objects at once. In memory only: no format or message changes. Unrelated ids share a stripe more often.
 - **A history cut no longer drops a commit that is stored but not yet accepted.** A majority offer stores a commit on
   a peer and then accepts it there, in two calls. When a peer's history reached 256 records between those calls, its
   cut re-rooted at the committed head and took the stored commit with it. The accept was then refused without a
