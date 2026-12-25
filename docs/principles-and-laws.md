@@ -12,12 +12,12 @@ discipline it follows.
 
 ## The principle behind the laws
 
-Dagda is built for the people who use and run the systems on it. A hosted system is how those people reach Dagda,
-so whatever a hosted system is waiting for, Dagda treats as a person waiting: their work is never kept waiting on
-Dagda's own, and one hosted system is never kept waiting on another. Nothing a hosted system is told is a guess. A
-write is acknowledged only once the durability it names holds, and a commit only once the holders it names accept
-it. A node says it is caught up only when its head covers what its peers have, and it reports itself ready only
-when its stores are.
+Dagda is built for the people who use and run the systems on it. A hosted system is how those people reach Dagda, so
+whatever a hosted system is waiting for, Dagda treats as a person waiting: their work comes before Dagda's own, which
+is nonetheless never left undone, and one hosted system is never kept waiting on another. Nothing a hosted system is
+told is a guess. A write is acknowledged only once the durability it names holds, and a commit only once the holders
+it names accept it. A node says it is caught up only when its head covers what its peers have, and it reports itself
+ready only when its stores are.
 
 It is built to an elite standard of engineering practice. It recovers by itself from a node lost, a disk lost, a
 split healed or a restart part-way through a write, without an operator's hand: copies are repaired, heads merge
@@ -116,8 +116,9 @@ and tested, and must not silently weaken a guarantee, a durability level or the 
   publication's claims, write-behind's durable copies, a migration.
 - **Speculative** work is everything nobody is waiting for: repair, head convergence in the background, garbage
   collection, rebalance, scrub, the held ledgers' verify, history truncation and compaction. Nobody waits for it,
-  but it may not be starved without bound. An object below its copies, a head a peer holds that this node lacks,
-  and a ledger that has not been verified are all owed progress (law 4).
+  but it must happen: none of it is switched off or starved because the node is busy (law 2). An object below its
+  copies, a head a peer holds that this node lacks, garbage nothing names, an object off its preferred backend, a
+  copy not scrubbed, a ledger not verified and one not compacted are all owed progress (law 4).
 
 Work has exactly one class. Every part of Dagda that admits, paces, schedules or measures work reads that one class
 from Dannan's work classes, by the frame the work travels on, and none keeps its own notion of which work is which.
@@ -141,8 +142,12 @@ never more.
    serves objects perfectly while failing to answer its peers has broken this law, and they will record it as dead.
 2. **Thou Shalt Not Make The Caller Wait. And no caller may be allowed to make another caller wait.** A hosted
    system's reads, writes, register commits, lease calls and caught-up queries, and the control work required to
-   serve them, have overwhelming priority. No repair, collection or bulk-load throughput improvement is acceptable
-   if it introduces caller-visible delay, stalls or latency spikes. The second clause is not a footnote:
+   serve them, have priority over everything but control, to a point. Maintenance and background work must
+   happen: a share of the node's CPU, bandwidth, memory and time is always reserved for it, an idle node gives it
+   all of them, and its share rises as its backlog grows, up to a bound, whatever the caller is doing. The loader
+   has a reserved share of its own. Within what is left the caller comes first, and loader and background work
+   may cost a caller no more than their shares. The shares are options with documented defaults, not part of the
+   law; none of them may be zero. The second clause is not a footnote:
    protecting callers as a class against loader and speculative work is only half of the law. One caller must not
    be able to consume a shared resource to the point where another cannot start. One hosted system's spaces must
    not hold back another's on the same node, and one space's commits must not hold back another space's. So every
@@ -151,7 +156,8 @@ never more.
    contention, bulk writes, their claims and a migration must use the available storage, network, CPU and
    replication capacity. They may be paced for hard capacity, durability, bounded memory, fairness or genuine
    downstream throughput limits, but not by an artificial quiet period or the mere existence of other loader work.
-   Its second clause makes it subordinate to law 2: loader work yields to a caller rather than negotiating with one.
+   Its second clause makes it subordinate to law 2: loader work yields to a caller rather than negotiating with one,
+   down to its reserved share and no further.
 4. **Thou Shalt Not Shoot Thyself In The Foot.** No operation, code path or subsystem may leave a node, a space or
    the cluster in a state it cannot recover from on its own. It is different in kind from the three above: laws 1-3
    decide who goes first, this one decides what may not be done **at any priority**. It is a veto over all three,
@@ -184,8 +190,9 @@ control > foreground >> loader > speculative
 ```
 
 Capacity is work-conserving where safe, but a lower class may have only a bounded amount of non-pre-emptible work
-outstanding when a higher class arrives. The non-zero loader share must still prove continued progress under
-sustained foreground work, and so must repair and convergence that are owed progress.
+outstanding when a higher class arrives. The loader's share and the background share must each prove continued
+progress under sustained foreground work, for every kind of work in the class: repair, convergence, collection,
+rebalance, scrub, verify and compaction alike. A gate that waits for the node to be quiet breaks this.
 
 ## Self-healing disciplines
 
@@ -254,7 +261,8 @@ Any material change is reviewed against these questions, beside the gates in `CO
 - Can a caller's read, write, commit, lease call or caught-up query wait for unrelated bookkeeping, caching, repair
   or another caller's work? Can one hosted system's spaces hold back another's? (Law 2.)
 - Is loader work held back by anything other than a caller or a genuine hard limit? (Law 3.)
-- Can repair or convergence that is owed progress be starved? (Law 4.)
+- Can any loader or background work be switched off, given a zero share or starved because the node is busy?
+  Does an idle node give background work everything, and does its share rise with its backlog? (Laws 2 and 4.)
 - If this goes wrong where nobody can reach it, does it come back on its own? Can an acknowledged write, commit,
   register version or lease be lost? Does it need the cluster stopped? (Law 4.)
 - Does any evidence, acknowledgement or readiness report claim more than is true?
