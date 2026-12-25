@@ -113,6 +113,18 @@ bool reads(World& world, test::SimStore& stores, size_t i, const heads::SpaceId&
   return false;
 }
 
+// One converged read on node `i`; none if it never answered.
+std::optional<HeadReadEvidence> converged(World& world, test::SimStore& stores, size_t i, const heads::SpaceId& space) {
+  return call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(i).heads().read(space, HeadRead::converged, deadline, executor, done); });
+}
+
+// Whether node `i`'s record of node `j` says that `j` reads the keep-both form.
+bool says_keep_both(SimNodes& nodes, size_t i, size_t j) {
+  for (const auto& record : nodes.node(i).context().nodes().roster())
+    if (record.id == nodes.id(j)) return (record.advert_u64(heads::forms_advert).value_or(0) & heads::forms_keep_both) != 0;
+  return false;
+}
+
 TEST(SimStore, ARegisterWrittenOnOneNodeIsReadOnTheOthers) {
   World world(11);
   NetworkFaults faults;
@@ -3246,6 +3258,105 @@ TEST(SimStore, AKeepBothFoundingAndAReformWaitForEveryMemberToSayItReadsTheForm)
   const auto reformed = reform();
   ASSERT_TRUE(reformed);
   EXPECT_TRUE(reformed->mutation.finished) << reformed->mutation.why;
+}
+
+// A keep-both space nobody has written, whose founding waits on a member, still answers a converged
+// read: finished with no view, once every member has answered that it holds no head. Node 3 runs
+// Dannan alone. Node 2 withdraws its word that it reads the form, as an older Dagda shows, and such
+// a member saying the space is not open there proves nothing, since it says so of a space in its
+// state too: the read names it until it opens the space.
+TEST(SimStore, AConvergedReadOfAKeepBothSpaceNobodyWroteFinishesEmptyOnceEveryMemberAnswers) {
+  World world(89);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 4, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.runs_store = [](size_t i) { return i != 3; };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.up(i));
+  ASSERT_FALSE(stores.up(3));
+  ASSERT_TRUE(test::run_paced(world, [&] { return says_keep_both(nodes, 0, 1) && says_keep_both(nodes, 0, 2); }));
+  nodes.node(2).context().nodes().withdraw(heads::forms_advert);
+  ASSERT_TRUE(test::run_paced(world, [&] { return !says_keep_both(nodes, 0, 2) && !says_keep_both(nodes, 1, 2); })) << "node 2's withdrawal never arrived";
+
+  // Node 1 never opens it: it reads the form, and its word that it has not the space is its state's.
+  const auto space = open_registers(world, stores, 0, "test/unwritten");
+  const auto unproven = converged(world, stores, 0, space);
+  ASSERT_TRUE(unproven);
+  EXPECT_FALSE(unproven->finished) << "node 2 has not said what it holds";
+  EXPECT_NE(unproven->why.find(to_string(nodes.id(2))), std::string::npos) << unproven->why;
+
+  // An older Dagda founds no keep-both space, so node 2 is kept from it here.
+  auto older = Context::Registers::defaults();
+  older.unread = [&nodes] { return std::vector<heads::NodeId>{nodes.id(2)}; };
+  const auto there =
+      call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(2).registers().open("test/unwritten", older, deadline, executor, done); });
+  ASSERT_TRUE(there && there->opened) << (there ? there->why : "never answered");
+  const auto empty = converged(world, stores, 0, space);
+  ASSERT_TRUE(empty);
+  EXPECT_TRUE(empty->finished) << empty->why;
+  EXPECT_FALSE(empty->view) << "generation " << empty->view->generation;
+
+  const auto refused = call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done); });
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->mutation.settled, MutationSettled::refused) << "the read founded the space: " << refused->mutation.why;
+  EXPECT_EQ(refused->form_not_read, std::vector<heads::NodeId>{nodes.id(2)});
+}
+
+// The same read never finishes empty over a write it was not told of. Node 1 founds the space and
+// writes alone, cut off, then stops: the read names it while it is away, and again once it is back
+// with the space in its state and not open. Once node 1 opens the space the read shows the write.
+TEST(SimStore, AConvergedReadDoesNotFinishEmptyWhileAMemberThatWroteAloneIsAway) {
+  World world(97);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.up(i));
+  ASSERT_TRUE(test::run_paced(world, [&] { return says_keep_both(nodes, 0, 2) && says_keep_both(nodes, 1, 0) && says_keep_both(nodes, 1, 2); }));
+
+  nodes.network().partition({{1}, {0, 2}});
+  const auto space = open_registers(world, stores, 1, "test/alone");
+  const auto written = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(1).registers().commit(space, {heads::RegisterOp::put("k", bytes("alone"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(written && written->mutation.finished) << (written ? written->mutation.why : "never answered");
+  nodes.stop(1);
+  nodes.network().heal();
+  const auto active_at_0 = [&](size_t j) {
+    const auto active = nodes.node(0).context().nodes().active();
+    return std::any_of(active.begin(), active.end(), [&](const auto& record) { return record.id == nodes.id(j); });
+  };
+  ASSERT_TRUE(test::run_paced(world, [&] { return !active_at_0(1) && active_at_0(2); })) << "node 0 still counts node 1 as active";
+
+  // Node 2 holds the founding back, and says it holds no head of the space.
+  nodes.node(2).context().nodes().withdraw(heads::forms_advert);
+  ASSERT_TRUE(test::run_paced(world, [&] { return !says_keep_both(nodes, 0, 2); })) << "node 2's withdrawal never arrived";
+  auto older = Context::Registers::defaults();
+  older.unread = [&nodes] { return std::vector<heads::NodeId>{nodes.id(2)}; };
+  const auto there = call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(2).registers().open("test/alone", older, deadline, executor, done); });
+  ASSERT_TRUE(there && there->opened) << (there ? there->why : "never answered");
+  ASSERT_EQ(open_registers(world, stores, 0, "test/alone"), space);
+
+  const auto away = converged(world, stores, 0, space);
+  ASSERT_TRUE(away);
+  EXPECT_FALSE(away->finished) << "a write that finished was answered as nothing";
+  EXPECT_NE(away->why.find(to_string(nodes.id(1))), std::string::npos) << away->why;
+
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes) && says_keep_both(nodes, 0, 1); }));
+  const auto starting = converged(world, stores, 0, space);
+  ASSERT_TRUE(starting);
+  EXPECT_FALSE(starting->finished) << "node 1's state has the space, and it has not opened it";
+  EXPECT_NE(starting->why.find(to_string(nodes.id(1))), std::string::npos) << starting->why;
+
+  ASSERT_EQ(open_registers(world, stores, 1, "test/alone"), space);
+  EXPECT_TRUE(reads(world, stores, 0, space, "k", bytes("alone"))) << "the write made alone never arrived";
 }
 
 }  // namespace
