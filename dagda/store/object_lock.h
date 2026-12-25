@@ -98,6 +98,8 @@ class DAGDA_EXPORT ClaimLocks {
     Guard(Guard&&) noexcept = default;
     Guard(const Guard&) = delete;
     Guard& operator=(const Guard&) = delete;
+    // The stripes it holds.
+    size_t held() const noexcept { return _held.size(); }
 
    private:
     friend class ClaimLocks;
