@@ -1417,9 +1417,10 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
   b.stop();
 }
 
-// As above, where the peer wrote twice while this node was down: the head is read here without the one before it.
-// The peer's garbage still goes, by the commit it takes above. A later-write-wins space, whose registers do not say
-// which author wrote them, so only the head before can.
+// As above, where the peer wrote twice while this node was down and the head came from a node that had cut its history
+// to it: a whole body, which brings nothing before it, so the head is read here without the one before. The peer still
+// has that one, and its garbage goes. A later-write-wins space, whose registers do not say which author wrote them, so
+// only the head before can.
 TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   test::TestPorts ports;
   dannan::test::SteppedWall wall(ports.wall().unix_ms());
@@ -1457,13 +1458,30 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   ASSERT_EQ(again.author, first.author);
   const auto heads = a.dagda_node().spaces()->find(registers)->usable_heads();
   ASSERT_EQ(heads.size(), 1u);
+  const auto holds_parent = [&](ClusterNode& node) { return node.dagda_node().spaces()->find(registers)->replica().history_contains(heads.front().previous); };
+  ASSERT_TRUE(lists(c, registers, again));
+  ASSERT_TRUE(test::wait_until([&] {
+    c.dagda_node().spaces()->exchange(registers)->truncate_history(1, std::numeric_limits<uint64_t>::max());
+    return !holds_parent(c);
+  })) << "the history was never cut";
+
+  // The head is had from the node that cut its history alone; then the peer that has the one before it is back.
+  const auto a_id = a.id();
+  a.stop();
+  ASSERT_TRUE(cluster.dead_to(c, a_id));
   b.start();
   ASSERT_TRUE(cluster.converged());
-  registers = open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins);
+  ASSERT_EQ(open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins), registers);
   ASSERT_TRUE(lists(b, registers, again));
+  ASSERT_FALSE(holds_parent(b)) << "the head before came with the head, so nothing is tested";
+  a.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_EQ(open_registers(a, "test/directory", heads::ConcurrentRule::later_write_wins), registers);
+  ASSERT_TRUE(holds_parent(a)) << "no node has the head before, so nothing can bring it";
+  ASSERT_FALSE(holds_parent(b));
+  ASSERT_TRUE(b.claims().retained(contract::RetentionClass::data, garbage)) << "collected before any pass, so nothing is tested";
   collect_for_sixty_days(b, wall, [&](const std::string& when) {
-    const bool parent = b.dagda_node().spaces()->find(registers)->replica().history_contains(heads.front().previous);
-    EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when << ", the head before held: " << parent;
+    EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when << ", the head before held: " << holds_parent(b);
     EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
   });
   EXPECT_FALSE(b.data().has(garbage));
