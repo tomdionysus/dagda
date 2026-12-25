@@ -17,10 +17,12 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "dagda/node.h"
@@ -418,6 +420,26 @@ class SimStore {
       bind_to_world(config);
     }
 
+    // A timer booked off the world's thread, until the world has booked it and after: taken back on
+    // either side of that, its task never runs and is let go outside the lock. Lock order: this
+    // before the world's own.
+    struct Booking {
+      std::mutex mutex;
+      std::function<void()> task;
+      dannan::contract::Cancel cancel;
+
+      void take_back() {
+        std::function<void()> dropped;
+        dannan::contract::Cancel booked;
+        {
+          std::lock_guard lock(mutex);
+          dropped = std::exchange(task, nullptr);
+          booked = std::exchange(cancel, nullptr);
+        }
+        if (booked) booked();
+      }
+    };
+
     // The node's schedule and transport, bound to the world's thread (WorldBoundTransport): a
     // timer booked or a message sent from one of Dagda's own threads is posted to the world's io
     // and made there, inside a step, never while the world's thread steps.
@@ -426,9 +448,15 @@ class SimStore {
       auto& io = world.io;
       const auto thread = world_thread;
       if (auto schedule = config.schedule)
-        config.schedule = [&io, thread, schedule](std::chrono::milliseconds after, std::function<void()> task) {
+        config.schedule = [&io, thread, schedule](std::chrono::milliseconds after, std::function<void()> task) -> dannan::contract::Cancel {
           if (std::this_thread::get_id() == thread) return schedule(after, std::move(task));
-          boost::asio::post(io, [schedule, after, task = std::move(task)]() mutable { schedule(after, std::move(task)); });
+          auto booking = std::make_shared<Booking>();
+          booking->task = std::move(task);
+          boost::asio::post(io, [schedule, after, booking] {
+            std::lock_guard lock(booking->mutex);
+            if (booking->task) booking->cancel = schedule(after, std::exchange(booking->task, nullptr));
+          });
+          return [booking] { booking->take_back(); };
         };
       const auto* time = nodes.network().time();
       if (auto transport = config.transport)
