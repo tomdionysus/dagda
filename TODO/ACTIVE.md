@@ -6,6 +6,8 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
+**12:30Z:** B's first run stopped at a build error, not a test: g++'s dangling-else warning at node_maintenance_test.cpp:1742, braced before on build node A's copies only. Now a commit on the stack, cherry-picked to wt-share, wt-hold, wt-downcalls and wt-ownreads, and made in the staged trees on build node C and build node D. The run was started again on build node C (claim `downcalls`, until 14:50Z), with D's hold-run.sh after it in the same job.
+
 **At 2026-12-25, 12:20Z. In hand:** item E, all of its code and docs written, not built or run (build/wt-share, 72c547846); 0.8.7's TSan red and green on build node A (claim `main`, 2 cores, until 14:49Z; then `run.sh build`, `run.sh suite`, a claim each); item B's down-node cases on build node C (claim `downcalls`, 1 core, until 13:06Z; then hold-run.sh there). The maintainer in this session: "Resume everything"; "Yes, cut 0.8.7"; the background-share answers (Decisions). develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed: `feature/stack-090` (build/wt-stack, 224a7bc0a).
 
 The branches in it, red and mend:
