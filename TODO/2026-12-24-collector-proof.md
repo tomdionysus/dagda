@@ -1,6 +1,6 @@
 # How the collector learns that an author is a space's own
 
-Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). Read from develop 73c2c9e16; built on `feature/collector-parent` (all three written, 8ce072bb1, not yet compiled). It follows `2026-12-11-forgotten-node.md`, whose rules stand:
+Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). Read from develop 73c2c9e16; built on `feature/collector-parent` (all three written, 09769abd2, syntax-checked, not yet built). It follows `2026-12-11-forgotten-node.md`, whose rules stand:
 an author not proven is clocked at zero, and disproof wins over proof.
 
 ## The fault (0.8.5 and 0.8.6)
