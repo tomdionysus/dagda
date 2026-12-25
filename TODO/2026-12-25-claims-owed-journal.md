@@ -48,6 +48,16 @@ the bound every commit on the node that owes a claim is refused: one absent memb
 
 - (a) and (d): written, ccea64e1e, `SimStore.AClaimOwedToAHolderThatWasAwayOutlivesTheWritersRestart` and
   `SimStore.AClaimOwedToAHolderThatWasAwayIsMadeWhenItReturns`. Local syntax check only: not built with g++, not run.
-- (b), (c), the crash case (debt on disk before the answer) and repair's copy: to write. (b) models on `PeersRefuse`
-  (heads_reconcile_test.cpp:932). (c) reaches the bound by entries for objects not held here, and changes the two cases that pin the drop (heads_space_test.cpp:768,
-  heads_exchange_test.cpp:1367); neither is deleted.
+- (b), to write in sim_store_test.cpp beside them, needing no new interface: as (d), but the peers stay up and listed
+  (`dead_after` 600 s) and node 2's messages to them are cut (`block(2, 0)`, `block(2, 1)`); the commit answers, the
+  attempt ends unmade, the link heals, and both peers must come to hold the claim.
+- Repair's copy, same file: two members found and commit a register that names an object; a third joins for the first
+  time, so it is owed nothing (condition 4), and a maintenance pass places a copy there: that copy must be claimed.
+- (c) and the crash case need the mend's interface: they come with its declaration. The two cases that pin the drop
+  (heads_space_test.cpp:768, heads_exchange_test.cpp:1367) change to no drop and a refusal; neither is deleted.
+
+## Open for the mend
+
+- A member that is present needs the mark too: a writer that stops before the replicator runs is loss path (a). To
+  write it for each commit and clear it after each claim costs a sync a time, so: set once, kept while commits go on,
+  cleared when every claim made since has landed. To be checked against condition 1 (a second commit writes nothing).
