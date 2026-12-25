@@ -4,7 +4,7 @@ Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, 
 `TODO/ACTIVE.md`, item 9. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on 1468f9db9.
 Status: the class is built and tested (8584dfb21, 20 of 20 with g++, one run; its cases were written with it, not seen red).
 Nothing calls it yet. The four reds of `SimStore` are queued on build node C (`claims-run.sh`). The heads half of the interface is declared
-with its reds (2150ccc24, syntax checked only). The wiring is at the end of this file.
+with its reds (2150ccc24, being run red on build node A) and mended (e2fb59540, syntax checked only). The wiring is at the end of this file.
 
 ## What the reading settled
 
@@ -164,7 +164,7 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
   (heads_exchange_test.cpp:1323), `PeersRefuse` and `PeersHang` (heads_reconcile_test.cpp:932, :973). A third case pins what a commit
   owes and in what order: heads_space_test.cpp:750.
 
-## The heads half (2150ccc24: declared, its behaviour still to write)
+## The heads half (2150ccc24 the interface and reds, e2fb59540 the mend)
 
 - `OwedTicket` (heads/space.h) is held by each `OwedClaims`, moves and does not copy, and goes to `ClaimBarrier::leave_to_walk` unless it
   was `settled()`. Reason: whatever becomes of a commit's claims (past the bound, a throw, a stop, a commit never accepted), the debt
@@ -180,3 +180,30 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
   `...DropTheOldest` (tell LDC of the new name). In heads_exchange_test.cpp `ClaimsOwedToSlowPeersStayWithinTheirBound`; in
   heads_reconcile_test.cpp `AMergesClaimsOnPeersAreDeferredIfTheyFail`. All are expected red.
 - The walk needs no new ledger scan: `next_retained` with `claims` steps through it, one short lock an object.
+
+## The store half (decided 2026-12-25 from the code; to write next, in store/distributed_store.{h,cpp})
+
+- **Held** as `std::unique_ptr<ledger::ClaimDebts>` by the node beside `_owed` (node.cpp:525), at state/ledger/claim-debts.bin, whenever there is a
+  node-local key, whatever `owed_copies` says; handed over in `Stores`. The owed thread starts for either record. The simulated store's
+  fixture needs it too, or the four reds stay red. With no key: as today, tickets are zero.
+- **`owe_claims(dot, elsewhere)`** marks `everyone()` but this node. `ClaimDebts::failed(ticket)` is to be added: every member the ticket is still
+  outstanding on.
+- **The direct claims, `claim_on_members(dot, data, control, ticket)`.** CONTROL goes through `retain_control(every_node)` as now, which also
+  places the graph and journals the graph a member away lacks (`ControlDebt`); a member failed when it is in `given_up`. DATA: each member
+  present is asked, side by side, which ids it holds, and those are claimed. Ids then claimed on fewer than `write_copies` nodes, this one
+  counted, go through `retain_data`. Members with everything made are `landed`, then `failed(ticket)` for the rest.
+- **Placed copies, one rule for every push** (`put_on` to a peer, repair's `send_now`, a write's own sends): before the bytes go, where the ledger
+  has a live claim on the id, `owe({peer})`. When it lands, the ledger is read again, and a copy with claims joins the bounded queue.
+  A commit makes its claims here before it asks the peers, and a landing looks after the copy is there, so one of the two sees the
+  other: a write's straggler that lands after the commit's question is covered. A refusal answered by the peer is `landed` (no copy);
+  no answer is `failed` (it may be there). Reason: walking for a refusal would walk for ever against a full node.
+- **The queue is drained when woken; marks are cleared only on the paced pass** (`owed_retry`), so a long repair does not write and clear a mark
+  for each copy.
+- **The walk, at the end of the pass:** members present and behind take a step each in turn, until all are done or failed or `owed_retry` has
+  passed. A step takes a bounded number of objects from the cursor (`next_retained`, `claims`), asks which the member holds, claims
+  them by dot side by side within the claim bound, then `advanced`. A failed step leaves the cursor. `elsewhere` holds DATA alone, so an id
+  is enough of a cursor there too.
+- **`batched_have_objects` is not used for it:** it answers a silent node as holding nothing, which would pass a walk over it.
+- **`begin(members)` is called in the paced pass** once there is a member other than this node, not at open: the roster may not be known at open,
+  and beginning with nobody would mark nobody, for ever. A new store is begun too; its walk finds nothing.
+- **Retired:** the pass drops the mark of a member no longer in `everyone()`.
