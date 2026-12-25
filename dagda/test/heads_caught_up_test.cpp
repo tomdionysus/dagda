@@ -647,6 +647,66 @@ TEST(HeadsCaughtUp, AMajorityWriteOnlyTheStoppedMembersHoldIsNotReportedWhole) {
   EXPECT_EQ(named(answer.unheard), (std::set<heads::NodeId>{b.id(), c.id()}));
 }
 
+// Retiring a member that is already away moves no active roster, so nothing but the agreed members
+// says so. A survivor whose others are retired is the whole majority: its watch, standing at false,
+// is told, with no commit, question or peer to wake it.
+TEST(HeadsCaughtUp, RetiringMembersAlreadyAwayTellsAStandingWatch) {
+  Notices notices;
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+  (void)a.api().heads().watch_caught_up(space_of(a), a.context().time().executor(), notices.sink());
+  ASSERT_TRUE(notices.last_is(true));
+
+  ASSERT_TRUE(stops_cleanly(cluster, a, c));
+  ASSERT_TRUE(stops_cleanly(cluster, a, b));
+  ASSERT_TRUE(notices.last_is(false));
+  // Both leavings told and settled: one still on its way would settle after the retirement, and hide the fault.
+  ASSERT_TRUE(wait_until([&] { return named(ask(a, Freshness::table, 1s).unheard) == std::set<heads::NodeId>{b.id(), c.id()}; }, 20s));
+  const auto before = notices.size();
+
+  ASSERT_TRUE(a.context().nodes().retire(b.id()));
+  ASSERT_TRUE(a.context().nodes().retire(c.id()));
+  ASSERT_EQ(a.context().nodes().members(), std::set<heads::NodeId>{a.id()});
+  EXPECT_TRUE(notices.last_is(true)) << "the watch still says false, with every other member retired";
+  EXPECT_EQ(notices.size(), before + 1) << "told more than the one change";
+  EXPECT_TRUE(ask(a, Freshness::table, 1s).caught_up);
+}
+
+// The same, for a fresh question standing as they are retired: answered then, not at its deadline.
+TEST(HeadsCaughtUp, RetiringMembersAlreadyAwayAnswersAStandingFreshQuestion) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+  ASSERT_TRUE(stops_cleanly(cluster, a, c));
+  ASSERT_TRUE(stops_cleanly(cluster, a, b));
+  auto& exchange = exchange_on(a);
+  exchange.keep_holders_table();
+  ASSERT_TRUE(wait_until([&] { return exchange.sweep_holding().members.size() == 2; }, 20s)) << "a leaving is still to be told";
+
+  auto promise = std::make_shared<std::promise<CaughtUp>>();
+  auto answer = promise->get_future();
+  a.api().heads().caught_up(space_of(a), Freshness::fresh, 60s, a.context().time().executor(),
+                            [promise](CaughtUp caught_up) { promise->set_value(std::move(caught_up)); });
+  ASSERT_EQ(answer.wait_for(500ms), std::future_status::timeout) << "answered with both members away";
+  ASSERT_TRUE(a.context().nodes().retire(b.id()));
+  ASSERT_TRUE(a.context().nodes().retire(c.id()));
+  ASSERT_EQ(answer.wait_for(15s), std::future_status::ready) << "held to its deadline with every other member retired";
+  EXPECT_TRUE(answer.get().caught_up);
+}
+
 // A peer that is active and not in the agreed roster is in no write's majority, so covering it says
 // nothing of what a majority holds.
 TEST(HeadsCaughtUp, APeerOutsideTheAgreedRosterIsNoPartOfAMajority) {
