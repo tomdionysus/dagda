@@ -221,7 +221,7 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
   and beginning with nobody would mark nobody, for ever. A new store is begun too; its walk finds nothing.
 - **Retired:** the pass drops the mark of a member no longer in `everyone()`.
 
-### Settled for the walk and the direct claims by a second reading (no code yet)
+### Settled for the walk and the direct claims by a second reading (written: 85cba88b4 the reds, af167467c the mend)
 
 Written in three commits: the commit path and the walk; placed copies pushed; placed copies pulled (`object_claims`).
 
@@ -241,7 +241,8 @@ Written in three commits: the commit path and the walk; placed copies pushed; pl
 - **The retired rule (decided 2026-12-25).** Dannan holds a join in memory until its roster loop flushes it and writes a retirement at once
   (agreed_roster.h:114-117), so after a crash a marked member may be missing from `everyone()` and never have been retired. A mark is dropped only for
   a member this process has seen in the roster and which has since gone from it. One not seen since the start keeps its mark and the status names it.
-  Left: a member retired within one pass of a crash keeps its mark for good. Tell LDC.
+  Left: a member retired within one pass of a crash or a stop keeps its mark for good. It holds back no by-object entry, and the status names it apart
+  (`claims_unknown`), so nothing grows by it. Tell LDC.
 - **A member that runs Dannan alone, and a store not open yet, answer alike** (`unrecognised`: the routes are bound when the store opens). The record tells them
   apart: a Dagda advertises in its node's first record (node.cpp:246). A member heard whose record shows no Dagda is not walked. **Decided: its mark stays**, so
   it is walked if it ever runs a store, and it does not hold back the by-object entries. Rejected: finishing its walk (its debt would be lost if Dagda came on there).
