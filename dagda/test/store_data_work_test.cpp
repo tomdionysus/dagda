@@ -491,5 +491,80 @@ TEST(StoreDataWork, TheForegroundReserveHoldsAndALoaderIsServedBeforeSpeculation
   EXPECT_EQ(stats.cancelled_waits, 1u);
 }
 
+constexpr uint64_t mib = 1024 * 1024;
+
+// Rounds of `above`, each taking all it may hold with the next of its class queued before it lets
+// go, until a mebibyte `below` waits for is admitted; 0: never, in ten.
+int rounds_until_admitted(DataResourceArbiter& arbiter, FrameType above, uint64_t above_bytes, FrameType below) {
+  using Lease = std::optional<DataResourceArbiter::Lease>;
+  const auto ask = [&](FrameType frame, uint64_t bytes) {
+    return std::async(std::launch::async, [&arbiter, frame, bytes] { return arbiter.acquire(DataWorkContext(frame, bytes), bytes); });
+  };
+  const auto waits = [&](FrameType frame) {
+    const auto stats = arbiter.stats();
+    return frame == FrameType::foreground ? stats.foreground_waits : frame == FrameType::loader ? stats.loader_waits : stats.speculative_waits;
+  };
+  Lease held = arbiter.try_acquire(DataWorkContext(above, above_bytes), above_bytes);
+  EXPECT_TRUE(held.has_value());
+  auto waiting = ask(below, mib);
+  EXPECT_TRUE(wait_until([&] { return waits(below) == 1; }));
+  int admitted_after = 0;
+  std::future<Lease> next;
+  for (int round = 0; round <= 10 && !admitted_after; ++round) {
+    const auto before = waits(above);
+    next = ask(above, above_bytes);
+    EXPECT_TRUE(wait_until([&] { return waits(above) == before + 1; }));
+    held.reset();
+    EXPECT_TRUE(wait_until([&] { return next.wait_for(0ms) == std::future_status::ready || waiting.wait_for(0ms) == std::future_status::ready; }));
+    if (waiting.wait_for(0ms) == std::future_status::ready)
+      admitted_after = round;
+    else
+      held = next.get();
+  }
+  if (admitted_after) {
+    // Those above go on as soon as it has its part.
+    EXPECT_TRUE(waiting.get().has_value());
+    EXPECT_EQ(next.wait_for(10s), std::future_status::ready);
+    EXPECT_TRUE(next.get().has_value());
+  } else {
+    arbiter.stop();
+  }
+  return admitted_after;
+}
+
+// User access goes first, to a point (law 2; the maintainer, 2026-12-25): with a foreground request
+// always waiting, bulk writes and background work still get their share of the bytes, and with a
+// bulk write always waiting background work gets its.
+TEST(StoreDataWork, EachLowerClassGetsItsShareOfTheCreditBesideThoseAboveIt) {
+  dannan::test::SteppedTime time;
+  {
+    DataResourceArbiter arbiter(4 * mib, mib, 0, 1h, time);
+    EXPECT_EQ(rounds_until_admitted(arbiter, FrameType::foreground, 4 * mib, FrameType::speculative), 3);
+  }
+  {
+    DataResourceArbiter arbiter(4 * mib, mib, 0, 1h, time);
+    EXPECT_EQ(rounds_until_admitted(arbiter, FrameType::foreground, 4 * mib, FrameType::loader), 3);
+  }
+  {
+    DataResourceArbiter arbiter(4 * mib, mib, 0, 1h, time);
+    EXPECT_EQ(rounds_until_admitted(arbiter, FrameType::loader, 3 * mib, FrameType::speculative), 4);
+  }
+}
+
+// What the share cannot help holds nobody back: background work kept out by the ceiling on lower
+// work, however long it has waited, never costs a user a request.
+TEST(StoreDataWork, AShareTheCeilingKeepsOutHoldsNoUserBack) {
+  dannan::test::SteppedTime time;
+  DataResourceArbiter arbiter(4 * mib, mib, 1, 1h, time);
+  const auto loader = arbiter.try_acquire(DataWorkContext(FrameType::loader, mib), mib);
+  ASSERT_TRUE(loader.has_value());
+  auto waiting = std::async(std::launch::async, [&] { return arbiter.acquire(DataWorkContext(FrameType::speculative, mib), mib); });
+  ASSERT_TRUE(wait_until([&] { return arbiter.stats().speculative_waits == 1; }));
+  for (int request = 0; request < 20; ++request)
+    EXPECT_TRUE(arbiter.try_acquire(DataWorkContext(FrameType::foreground, 3 * mib), 3 * mib).has_value()) << request;
+  arbiter.stop();
+  EXPECT_FALSE(waiting.get().has_value());
+}
+
 }  // namespace
 }  // namespace dagda::store
