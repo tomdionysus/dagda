@@ -2062,6 +2062,11 @@ std::optional<dannan::contract::TimePoint> Exchange::retry_trigger_due() const {
   return std::min(*_retry_first + _options.convergence_max_delay, _retry_last + _options.convergence_settle);
 }
 
+bool Exchange::unfounded() const {
+  const auto& replica = _space->replica();
+  return (_failed || _waited) && !replica.recovery_required() && replica.committed_generation() <= 1 && known_generation() <= 1;
+}
+
 std::optional<dannan::contract::TimePoint> Exchange::turn_due() const {
   if (!_demand.pending()) return std::nullopt;
   const auto now = _time.now();
@@ -2117,12 +2122,12 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
   const bool virgin = replica.committed_generation() <= 1;
   // A space its owner founds elsewhere, or by hand, has no virgin run to wait for.
   if (virgin && !_space->spec().founding && !established_peer) {
-    turn.waited = true;
+    turn.waited = _waited = true;
     _retry_due = now + waited_backoff();
     return turn;
   }
   if (virgin && !established_peer && !forced && now < _formation_settle_due) {
-    turn.waited = true;
+    turn.waited = _waited = true;
     _retry_due = _formation_settle_due;
     return turn;
   }
@@ -2130,7 +2135,7 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
   // wake on its notice; the retry deadline only covers a founder that disappeared without a
   // last connectivity event.
   if (virgin && !established_peer && !_last_active.empty() && self() != *std::min_element(_last_active.begin(), _last_active.end())) {
-    turn.waited = true;
+    turn.waited = _waited = true;
     _retry_due = _time.now() + waited_backoff();
     return turn;
   }
@@ -2147,6 +2152,7 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
   const auto unsettled_burst = _last_event && now < *_last_event + _options.convergence_settle ? _last_event : std::nullopt;
   _retry_first.reset();
   _failed = false;
+  _waited = false;
   if (!run) {
     turn.dirty = false;
     return turn;
