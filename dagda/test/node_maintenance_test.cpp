@@ -1421,7 +1421,9 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
 // to it: a whole body, which brings nothing before it, so the head is read here without the one before. The peer still
 // has that one, and its garbage goes. A later-write-wins space, whose registers do not say which author wrote them, so
 // only the head before can.
-TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
+enum class Parent : uint8_t { given, forged };
+
+void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent) {
   test::TestPorts ports;
   dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
@@ -1480,6 +1482,29 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   ASSERT_TRUE(holds_parent(a)) << "no node has the head before, so nothing can bring it";
   ASSERT_FALSE(holds_parent(b));
   ASSERT_TRUE(b.claims().retained(contract::RetentionClass::data, garbage)) << "collected before any pass, so nothing is tested";
+  const auto record_ask = a.options().exchange.numbers.get_history_record;
+  if (parent == Parent::forged)
+    // The record asked for under its own hash, one field of it changed: read unchecked, it would prove the author.
+    a.interpose([&, replica = &a.dagda_node().spaces()->find(registers)->replica(), reply = a.options().exchange.numbers.history_entry_reply](
+                    dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type != record_ask) return std::nullopt;
+      auto entry = replica->full_history_record(heads.front().previous);
+      if (!entry) return std::nullopt;
+      entry->previous.bytes[0] ^= 1;
+      return dannan::net::Handled::processed(dannan::net::Message{reply, heads::encode_history_entry(*entry), {}});
+    });
+  if (parent == Parent::forged) {
+    collect_for_sixty_days(b, wall, [&](const std::string& when) {
+      EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, garbage)) << when;
+      EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
+    });
+    EXPECT_GT(a.calls_of(record_ask), 0U) << "never asked, so nothing is tested";
+    a.interpose({});
+    a.stop();
+    b.stop();
+    c.stop();
+    return;
+  }
   collect_for_sixty_days(b, wall, [&](const std::string& when) {
     EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when << ", the head before held: " << holds_parent(b);
     EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
@@ -1490,6 +1515,10 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) {
   b.stop();
   c.stop();
 }
+
+TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) { a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent::given); }
+
+TEST(NodeMaintenance, AHeadThatIsNotTheOneAskedForProvesNoPeersAuthor) { a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent::forged); }
 
 // A peer's author known here for a space's stays known after a restart, though another node commits last and the peer
 // never writes again: what the peer let go of before is still collected. A later-write-wins space, as above.
@@ -1678,6 +1707,45 @@ TEST(NodeMaintenance, TheRegisterSpacesWithholdEveryNodeEverKnown) {
   EXPECT_NE(after, before);
   EXPECT_TRUE(withheld(*after, first));
   EXPECT_TRUE(withheld(*after, second));
+  a.stop();
+}
+
+// A node that opens a keep-both space long after a peer's last commit knows the peer's author by the register it has
+// standing, and an id once known for a node's withholds that author after a restart too, whatever the register says.
+TEST(NodeMaintenance, ANewcomerKnowsAQuietPeersAuthorUntilItIsKnownForANodes) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  auto& late = cluster.add("late");
+  a.start();
+  b.start();
+  ASSERT_TRUE(test::wait_until([&] { return a.context().nodes().active().size() >= 2 && b.context().nodes().active().size() >= 2; }));
+  const auto registers = open_registers(a, "test/directory");
+  ASSERT_EQ(open_registers(b, "test/directory"), registers);
+  const auto quiet = commit_refs(a, registers, "k", {});
+  ASSERT_TRUE(quiet);
+  ASSERT_NE(quiet.author, a.id());
+  ASSERT_TRUE(lists(b, registers, quiet));
+  ASSERT_TRUE(commit_refs(b, registers, "mine", {}));
+  const auto last = commit_refs(b, registers, "mine", {});
+  ASSERT_TRUE(last);
+
+  late.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_EQ(open_registers(late, "test/directory"), registers);
+  ASSERT_TRUE(lists(late, registers, last));
+  // What a provider with nothing in memory, as after a restart, releases the author up to.
+  const auto released = [&](std::vector<dannan::identity::NodeId> known) {
+    heads::RegisterReachability provider(late.dagda_node().register_spaces(), late.dagda_node().spaces(), [known] { return known; });
+    (void)provider.inventory({});
+    const auto head = provider.release_head();
+    return head ? provider.release(*head).clock.at(quiet.author) : 0;
+  };
+  EXPECT_EQ(released({}), quiet.sequence);
+  EXPECT_EQ(released({quiet.author}), 0U);
+  EXPECT_EQ(released({}), 0U) << "forgotten at the restart";
+  late.stop();
+  b.stop();
   a.stop();
 }
 

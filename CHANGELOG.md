@@ -142,6 +142,16 @@ Fixed:
   doubled (2 x (3 x `call_deadline` + `majority_offer_call`)). Then the next cut lets it go and logs that at info. A
   refused accept now logs its reason at info, the first and every hundredth. A cut that would leave the history no
   shorter is not made (`HeadsReplica.ACutKeepsACommitStoredAndNotYetAccepted` and three more).
+- **The collector learns a quiet peer's author, and keeps what it learnt over a restart.** This mends 0.8.5's rule,
+  that nothing is released under an author not known to be a space's own. What a node had learnt of its peers' authors
+  was held in memory only, and was learnt only from a commit read as the head with the head before it held here. So
+  after a restart, where a peer had been quiet since, or where the head before had been missed, that peer's released
+  claims stayed, and the objects they hold with them, **with no limit on the time**. Nothing was released wrongly. Now
+  what is learnt is kept in each register space's directory (`author-proofs.meta`, under the node-local key; a file that
+  is damaged, or in a directory put back from a copy, counts as empty); a head before that is not held is asked of the
+  peers by its hash; and in a `keep_both` space any register the peer has standing tells its author. No format or
+  message changes. What is still open: an author not learnt whose node stays quiet, where no register or head tells it,
+  keeps its claims until it commits again (docs/guide/registers.md).
 - **A lease with an empty name, a scope holding a NUL, or a key past `max_lease_name` is `invalid` at once.** An
   empty name was written as a lease keyed by its scope alone, and an over-long one failed only after the
   majority read had been spent; now acquire, take-over and release answer `invalid` and ask nothing of any node.

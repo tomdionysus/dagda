@@ -1399,6 +1399,83 @@ TEST(HeadsReplica, ADirectoryPutBackFromABackupTakesANewAuthorAtItsOpen) {
   EXPECT_EQ(again->reserve_mutation_dot(node, {{before.author, 1}, {fresh.author, 1}}), (Dot{fresh.author, 2}));
 }
 
+// What the collector learnt of the peers' authors, one file under the node-local key.
+constexpr const char* author_proofs_file = "author-proofs.meta";
+
+TEST(HeadsReplica, WhatWasLearntOfThePeersAuthorsIsThereAtTheNextOpen) {
+  ReplicaBed bed;
+  const Replica::AuthorProofs learnt{{author(1), author(2)}, {author(2), author(3)}};
+  {
+    auto replica = bed.open();
+    EXPECT_EQ(replica->author_proofs(), Replica::AuthorProofs{});
+    replica->keep_author_proofs({});
+    EXPECT_FALSE(std::filesystem::exists(bed.path() / author_proofs_file)) << "nothing learnt, so nothing to keep";
+    replica->keep_author_proofs(learnt);
+    EXPECT_EQ(replica->author_proofs(), learnt);
+  }
+  EXPECT_EQ(bed.open()->author_proofs(), learnt);
+}
+
+// Lost whole: garbage waits, and nothing is released on half of it.
+TEST(HeadsReplica, ADamagedRecordOfThePeersAuthorsProvesNothing) {
+  ReplicaBed bed;
+  const Replica::AuthorProofs learnt{{author(1)}, {author(2)}};
+  bed.open()->keep_author_proofs(learnt);
+  const auto file = bed.path() / author_proofs_file;
+  std::filesystem::resize_file(file, std::filesystem::file_size(file) - 1);
+  auto replica = bed.open();
+  EXPECT_EQ(replica->author_proofs(), Replica::AuthorProofs{});
+  replica->keep_author_proofs(learnt);
+  EXPECT_EQ(bed.open()->author_proofs(), learnt) << "a damaged file is written anew";
+}
+
+// The file before it holds a proof that the save it could not make contradicts.
+TEST(HeadsReplica, ARecordOfThePeersAuthorsThatCannotBeReplacedGoes) {
+  ReplicaBed bed;
+  const auto file = bed.path() / author_proofs_file;
+  const Replica::AuthorProofs contradicted{{author(1)}, {author(1)}};
+  {
+    auto options = bed.options();
+    bool full = false;
+    options.replace_file = [&](const std::filesystem::path& path, std::string_view bytes) {
+      if (full && path == file) throw std::runtime_error("no space left on the device");
+      dannan::identity::durable_replace_file(path, bytes, bed.ports.files());
+    };
+    Replica replica(std::move(options));
+    replica.keep_author_proofs({{author(1)}, {}});
+    ASSERT_TRUE(std::filesystem::exists(file));
+    full = true;
+    EXPECT_NO_THROW(replica.keep_author_proofs(contradicted));
+    EXPECT_FALSE(std::filesystem::exists(file));
+    full = false;
+    replica.keep_author_proofs(contradicted);
+  }
+  EXPECT_EQ(bed.open()->author_proofs(), contradicted) << "the next save writes it";
+}
+
+// A copy put back may be from before what contradicts its proofs was learnt.
+TEST(HeadsReplica, ADirectoryPutBackFromABackupProvesNoPeersAuthor) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  const auto open = [&] {
+    auto options = bed.options();
+    options.file_identity = births.reader();
+    return std::make_unique<Replica>(std::move(options));
+  };
+  const auto backup = bed.path("backup");
+  {
+    auto replica = open();
+    (void)replica->reserve_mutation_dot(NodeId::random(), {});
+    replica->keep_author_proofs({{author(1)}, {}});
+    births.put_back(bed.path(), backup);
+    replica->keep_author_proofs({{author(1)}, {author(1)}});
+  }
+  births.put_back(backup, bed.path());
+  auto restored = open();
+  ASSERT_EQ(restored->own_files().opened(), heads::OwnFiles::Opened::copy);
+  EXPECT_EQ(restored->author_proofs(), Replica::AuthorProofs{});
+}
+
 // Up to 0.5.0 a space with no author record wrote under the node's own id, as every other space of
 // that node did. It leaves that id at its next open, once, and keeps it among the past ones.
 TEST(HeadsReplica, ASpaceThatWroteUnderTheNodesIdLeavesItOnce) {

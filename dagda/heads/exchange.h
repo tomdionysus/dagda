@@ -388,6 +388,10 @@ class DAGDA_EXPORT Exchange {
   size_t repair_unreconstructable_heads(dannan::sched::FrameType frame, const TreePause& pause = {});
   /// repair_unreconstructable_heads, its waits checked against `work`'s (head_repair_waits).
   size_t repair_unreconstructable_heads(const dannan::sched::WorkContext& work, dannan::sched::FrameType frame, const TreePause& pause = {});
+  /// The record `hash` names, from a peer that holds it, for a caller that only reads it: nothing is kept here. Every
+  /// active peer is asked at once whether it does, then those that do in turn, each step within survey_call. A record
+  /// whose hash does not hold over its fields is passed over. None where no peer gave it. Throws only what `pause` throws.
+  std::optional<Record> fetch_record(const Hash256& hash, dannan::sched::FrameType frame, const TreePause& pause = {});
   /// Expires what was set aside past the grace, then re-roots history past the thresholds.
   /// Under the space's mutation lock, so a commit waits for it.
   void truncate_history(size_t record_threshold, uint64_t byte_threshold);

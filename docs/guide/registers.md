@@ -38,7 +38,14 @@ registered one; with an owner, the collector keeps what either names. What a reg
 stays, with the nodes of the space's tree; while a space holds more than one head, what each
 names stays and no claim its authors wrote is released. While any register space is open on a node, no claim made
 there under a node's own id is released either, nor one under an author that another open space lists as well: a claim
-does not say which space made it (stores 0.5.0 wrote have such claims). With no owner registered, the DATA
+does not say which space made it (stores 0.5.0 wrote have such claims). Nor is one under a peer's author until this
+node has learnt that the author is a space's own. It learns that from a commit of the peer's that it reads as a head,
+beside the head before it, which it asks the peers for where it does not hold it; and, in a `keep_both` space, from any
+register the peer has standing. What it has learnt it keeps in the space's directory, over a restart. An author it has
+not learnt, whose node stays quiet, keeps its released claims, and so the objects they hold, with no limit on the time:
+in a `later_write_wins` space where that commit is no longer the head or no peer holds the head before it, and in a
+`keep_both` space where no register of the author's stands. They go once the author commits again and this node reads
+that commit as the head. With no owner registered, the DATA
 sweep frees only an object claimed on this node whose claims are all released, never one this
 node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its

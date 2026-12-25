@@ -49,7 +49,8 @@ struct SpaceView;
 /// inventory() has read a commit's own word that its author is not the node that wrote it. In a
 /// keep-both space every register standing gives it: the author in its dot beside the node it names.
 /// In any space a head gives it that is a plain commit of that peer's whose registers name another
-/// node than the commit's author. Any other is clocked at zero. The node every register read names as
+/// node than the commit's author, known by the head before it, which is asked of the peers where it is not
+/// held here; its hash is checked, so a peer can withhold it and not forge it. Any other is clocked at zero. The node every register read names as
 /// its writer is a node id for good, whatever was proven, so an author that is also a writer is not
 /// released. What was learnt of the authors a space's clock lists, that they are a space's own or a
 /// node's id, is kept in a file of the space's (Replica::keep_author_proofs) and read again at the next
@@ -119,11 +120,15 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   // The authors the open spaces that are no register space list. Throws when a head cannot be read.
   std::set<NodeId> listed_elsewhere() const;
   // Takes the author of `head` as a space's own when the commit proves it is no node's id.
-  void prove(const Space& space, const RegisterMap& map, const Record& head, const SpaceView& view, const RegisterWriters& writers);
+  void prove(const Open& entry, Space& space, const Record& head, const SpaceView& view, const RegisterWriters& writers, const std::function<void()>& pause);
+  // The head before `head`, not held here, from a peer that holds it (Exchange::fetch_record): asked for at every
+  // inventory until one gives it, then no more while `head` stands. None where none did.
+  std::optional<SpaceView> missed_parent(const SpaceId& id, const Space& space, const Record& head, const std::function<void()>& pause);
 
   // Takes what each space of `spaces` not yet asked has kept of its clock's authors.
   void recall(const std::vector<Open>& spaces);
-  // Has each space of `spaces` keep what is known of its clock's authors; one that cannot be read now keeps what it had.
+  // Has each space of `spaces` keep what is known of its clock's authors; one whose heads cannot be read
+  // now keeps what it had, and what contradicts that.
   void remember(const std::vector<Open>& spaces);
 
   RegisterSpaces& _registers;
@@ -133,6 +138,8 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   std::set<NodeId> _known_nodes;
   // The peers' authors a commit has shown to be a space's own.
   std::set<NodeId> _proven;
+  // Each space's last head whose missed parent a peer gave.
+  std::map<SpaceId, Hash256> _parents_read;
   // The open spaces whose kept proofs are in the two sets above.
   std::set<SpaceId> _recalled;
   // The release heads answered, the newest last; a few are kept.

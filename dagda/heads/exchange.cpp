@@ -602,6 +602,46 @@ size_t Exchange::repair_unreconstructable_heads(FrameType frame, const TreePause
   return repaired;
 }
 
+std::optional<Record> Exchange::fetch_record(const Hash256& hash, FrameType frame, const TreePause& pause) {
+  const auto passed_over = [&](const Peer& owner, const std::exception& error) { _logger.debug("metadata record from " + owner.host + ": " + error.what()); };
+  std::vector<std::pair<Peer, PendingCall>> asked;
+  for (const auto& owner : _context.nodes().active()) {
+    if (owner.id == self()) continue;
+    try {
+      asked.emplace_back(owner, start_call(owner, _options.numbers.has_history_entry, addressed(message::encode_hash(hash)), frame, _options.survey_call));
+    } catch (const std::exception& error) {
+      passed_over(owner, error);
+    }
+  }
+  std::vector<Peer> holders;
+  for (auto& [owner, pending] : asked) {
+    try {
+      const auto reply = reply_of(wait_call(pending));
+      if (reply.type == store::message::bool_reply && store::message::decode_bool(reply.payload)) holders.push_back(owner);
+    } catch (const std::exception& error) {
+      passed_over(owner, error);
+    }
+  }
+  const auto by = _time.now() + _options.survey_call;
+  for (const auto& owner : holders) {
+    if (pause) pause();
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(by - _time.now());
+    if (left <= std::chrono::milliseconds::zero()) break;
+    try {
+      auto pending = start_call(owner, _options.numbers.get_history_record, addressed(message::encode_hash(hash)), frame, left);
+      const auto reply = reply_of(wait_call(pending));
+      if (reply.type != _options.numbers.history_entry_reply) continue;
+      auto entry = decode_history_entry(reply.payload);
+      Record record{entry.generation, entry.previous, entry.hash, std::move(entry.payload)};
+      if (entry.body == HistoryEntry::Body::full && record.hash == hash && valid_record(record)) return record;
+      _logger.warn("metadata record: " + owner.host + " returned another than the one asked for, hash=" + dannan::encoding::hex(hash.bytes));
+    } catch (const std::exception& error) {
+      passed_over(owner, error);
+    }
+  }
+  return std::nullopt;
+}
+
 bool Exchange::push_history_to_peer(const Peer& owner, const Hash256& target, FrameType frame, const TreePause& pause) {
   auto& local = _space->replica();
   if (owner.id == self()) return local.history_contains(target);

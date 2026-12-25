@@ -17,6 +17,7 @@
 
 #include "dagda/contract/stopping.h"
 #include "dagda/heads/exchange.h"
+#include "dagda/heads/replica.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dannan/identity/crypto.h"
@@ -134,21 +135,40 @@ std::set<NodeId> RegisterReachability::listed_elsewhere() const {
   return out;
 }
 
-void RegisterReachability::prove(const Space& space, const RegisterMap& map, const Record& head, const SpaceView& view, const RegisterWriters& writers) {
+void RegisterReachability::prove(const Open& entry, Space& space, const Record& head, const SpaceView& view, const RegisterWriters& writers,
+                                 const std::function<void()>& pause) {
   if (head.generation < 2 || writers.newest.empty()) return;
+  const auto here = space.replica().own_authors().own;
   const auto clock = space.fields(view).clock;
-  if (std::all_of(clock.begin(), clock.end(), [&](const auto& entry) { return _proven.contains(entry.first); })) return;
+  // An author known for a node's stays withheld whatever is proven.
+  const auto settled = [&](const NodeId& author) {
+    return _proven.contains(author) || _known_nodes.contains(author) || std::find(here.begin(), here.end(), author) != here.end();
+  };
+  if (std::all_of(clock.begin(), clock.end(), [&](const auto& at) { return settled(at.first); })) return;
   std::optional<NodeId> author;
   try {
-    author = map.sole_author(space.view_of(HeadIdentity{head.generation - 1, head.previous}), view);
+    const auto parent = space.replica().history_contains(head.previous) ? std::optional(space.view_of(HeadIdentity{head.generation - 1, head.previous}))
+                                                                        : missed_parent(entry.id, space, head, pause);
+    if (parent) author = entry.map->sole_author(*parent, view);
   } catch (const contract::MaintenanceStopping&) {
     throw;
   } catch (const std::exception&) {
-    return;  // A parent not held, or not readable, proves nothing.
+    return;  // A parent that cannot be read proves nothing.
   }
   // Every register it wrote bears its stamp, above any its parent carried, and names the node
   // that wrote it. Where that is the author itself, the space wrote under the node's id.
   if (author && !writers.newest.contains(*author)) _proven.insert(*author);
+}
+
+std::optional<SpaceView> RegisterReachability::missed_parent(const SpaceId& id, const Space& space, const Record& head, const std::function<void()>& pause) {
+  // A parent already read for this head has told what it can.
+  if (const auto read = _parents_read.find(id); read != _parents_read.end() && read->second == head.hash) return std::nullopt;
+  auto* exchange = _spaces->exchange(id);
+  if (!exchange) return std::nullopt;
+  const auto parent = exchange->fetch_record(head.previous, dannan::sched::FrameType::speculative, pause);
+  if (!parent || parent->generation + 1 != head.generation) return std::nullopt;
+  _parents_read[id] = head.hash;
+  return SpaceView{parent->generation, 0, parent->hash, space.spec().codec->decode_full(parent->payload), {}};
 }
 
 void RegisterReachability::recall(const std::vector<Open>& spaces) {
@@ -164,6 +184,7 @@ void RegisterReachability::recall(const std::vector<Open>& spaces) {
     recalled.insert(entry.id);
   }
   _recalled = std::move(recalled);
+  std::erase_if(_parents_read, [&](const auto& read) { return !_recalled.contains(read.first); });
 }
 
 void RegisterReachability::remember(const std::vector<Open>& spaces) {
@@ -173,7 +194,7 @@ void RegisterReachability::remember(const std::vector<Open>& spaces) {
     if (!space) continue;
     try {
       const auto heads = space->usable_head_identities();
-      if (heads.empty()) continue;
+      if (heads.empty()) throw std::runtime_error("no usable head");
       // Only what the clock lists can be released under, so the file grows no further than the clock.
       Replica::AuthorProofs kept;
       for (const auto& at : heads)
@@ -185,7 +206,11 @@ void RegisterReachability::remember(const std::vector<Open>& spaces) {
     } catch (const contract::MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
-      continue;
+      // Its clock cannot be read now, but a proof its file holds must not outlive what contradicts it.
+      auto kept = space->replica().author_proofs();
+      for (const auto& author : kept.own)
+        if (_known_nodes.contains(author)) kept.nodes.insert(author);
+      space->replica().keep_author_proofs(kept);
     }
   }
 }
@@ -235,7 +260,7 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
           const auto writers = refer(*space, *entry.map, at, *nodes, pause, out);
           _known_nodes.insert(writers.all.begin(), writers.all.end());
           _proven.insert(writers.spaces_own.begin(), writers.spaces_own.end());
-          if (head) prove(*space, *entry.map, *head, at, writers);
+          if (head) prove(entry, *space, *head, at, writers, pause);
         };
         const auto viewed = std::find_if(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == view->hash; });
         read(*view, viewed == heads.end() ? nullptr : &*viewed);
@@ -313,6 +338,7 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
 contract::Reachability RegisterReachability::release(const contract::Hash256& head) {
   const auto found = std::find_if(_releases.begin(), _releases.end(), [&](const auto& kept) { return kept.head == head; });
   if (found == _releases.end()) throw std::invalid_argument("not a release head the register spaces answered");
+  const auto known = _known_nodes.size();
   contract::Reachability out;
   out.complete = true;
   out.head = head;
@@ -348,6 +374,7 @@ contract::Reachability RegisterReachability::release(const contract::Hash256& he
     if (found->elsewhere.contains(author) || !found->spaces_own.contains(author)) sequence = 0;
   // All known now: the heads just read may name a writer no inventory has.
   for (const auto& node : _known_nodes) out.clock[node] = 0;
+  if (_known_nodes.size() != known) remember(open());
   return out;
 }
 

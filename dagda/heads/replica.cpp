@@ -576,8 +576,8 @@ Replica::OwnAuthors Replica::own_authors() {
 void Replica::load_author_proofs_locked() {
   if (_author_proofs) return;
   _author_proofs.emplace();
-  if (!std::filesystem::exists(_author_proofs_path)) return;
   try {
+    if (!std::filesystem::exists(_author_proofs_path)) return;
     const auto plaintext = open_file(*_local_key, author_proofs_magic, _author_proofs_aad, read_whole(_author_proofs_path));
     Reader reader(plaintext);
     AuthorProofs read;
