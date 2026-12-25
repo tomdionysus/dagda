@@ -473,6 +473,108 @@ TEST(NodeMaintenance, AFoundingHeardOfAndNotYetHeldHoldsTheCollector) {
   a.stop();
 }
 
+// Two nodes and a founded space: an object it names has a copy here and none on the peer, and garbage
+// lies beside it here. The peer was away for the commit, so its copy is repair's to make.
+struct FoundedBesideUnfounded {
+  FoundedBesideUnfounded() : wall(ports.wall().unix_ms()) {
+    refer_to_nothing(owner);
+    ClusterNodeOptions options;
+    options.wall = &wall;
+    options.garbage_grace = 1min;
+    options.store.replication = 2;
+    a = &cluster.add("a", options);
+    b = &cluster.add("b", options);
+  }
+  void begin() {
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    b->stop();
+    ASSERT_TRUE(cluster.dead_to(*a, b->id()));
+    founded = open_registers(*a, "test/founded");
+    named = orphan(*a, 82);
+    garbage = orphan(*a, 83);
+    ASSERT_TRUE(commit_refs(*a, founded, "k", {named}));
+    b->start();
+    ASSERT_TRUE(cluster.converged());
+    a->dagda_node().register_reachability(domain::domain_v1, owner);
+    // A member that never answers: the founding is refused for as long as it is unheard.
+    auto registers = Context::Registers::defaults();
+    registers.unread = [this] { return held_back ? std::vector<heads::NodeId>{stranger} : std::vector<heads::NodeId>{}; };
+    const auto opened = a->api().registers().open("test/unfounded", registers, register_deadline);
+    ASSERT_TRUE(opened.opened) << opened.why;
+    unfounded = opened.space;
+  }
+  void end() {
+    a->dagda_node().unregister_reachability(domain::domain_v1);
+    a->stop();
+    b->stop();
+  }
+
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall;
+  test::TestProvider owner;
+  std::atomic<bool> held_back{true};
+  const heads::NodeId stranger = heads::NodeId::random();
+  Cluster cluster;
+  ClusterNode* a = nullptr;
+  ClusterNode* b = nullptr;
+  heads::SpaceId founded{};
+  heads::SpaceId unfounded{};
+  store::ObjectId named{};
+  store::ObjectId garbage{};
+};
+
+// One space nobody can found must not stop the node's work for every other: the founded space's garbage
+// goes and its missing copy is made while the other's founding is refused, and Status names the space
+// held until it is founded.
+TEST(NodeMaintenance, ASpaceWhoseFoundingIsRefusedStopsNoOtherSpacesSweepOrRepair) {
+  FoundedBesideUnfounded c;
+  ASSERT_NO_FATAL_FAILURE(c.begin());
+  auto& a = *c.a;
+  for (int pass = 0; pass < 4; ++pass) {
+    const auto report = a.run_maintenance_once();
+    EXPECT_TRUE(report.gc) << report.gc_skipped;
+    c.wall.advance(10min);
+  }
+  EXPECT_FALSE(a.data().has(c.garbage)) << "the unfounded space held the sweep";
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        (void)a.run_maintenance_once();
+        return c.b->data().has(c.named);
+      },
+      20s))
+      << "the unfounded space held repair";
+  EXPECT_TRUE(a.data().has(c.named));
+  auto* here = a.dagda_node().spaces()->find(c.unfounded);
+  ASSERT_NE(here, nullptr);
+  EXPECT_LE(here->replica().committed_generation(), 1u) << "the space was founded, so nothing is tested";
+  EXPECT_EQ(text(a, "dagda.heads.unfounded"), "test/unfounded");
+
+  c.held_back = false;
+  const auto founded = a.api().heads().read(c.unfounded, HeadRead::local, register_deadline);
+  ASSERT_TRUE(founded.view) << founded.why;
+  (void)a.run_maintenance_once();
+  EXPECT_EQ(text(a, "dagda.heads.unfounded"), "");
+  c.end();
+}
+
+// A founding heard of and not yet held is another matter: what it names is unknown here, so the sweep
+// waits for its head, whatever other space is founded.
+TEST(NodeMaintenance, AFoundingHeardOfHoldsTheSweepBesideAFoundedSpace) {
+  FoundedBesideUnfounded c;
+  ASSERT_NO_FATAL_FAILURE(c.begin());
+  auto* exchange = c.a->dagda_node().spaces()->exchange(c.unfounded);
+  ASSERT_NE(exchange, nullptr);
+  exchange->note_notice(c.stranger, 2);
+  for (int pass = 0; pass < 4; ++pass) {
+    (void)c.a->run_maintenance_once();
+    c.wall.advance(10min);
+  }
+  EXPECT_TRUE(c.a->data().has(c.garbage)) << "swept with a head heard of and not held";
+  EXPECT_TRUE(c.a->data().has(c.named));
+  c.end();
+}
+
 // The founding not heard of at all: a peer founded the space, named an object this node holds a copy
 // of, and went away before this node opened the space. The inventory here names nothing of it, with an
 // owner that names nothing either; the peer's claim keeps the object while the sweep frees another.
