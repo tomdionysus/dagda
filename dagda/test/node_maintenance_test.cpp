@@ -476,7 +476,7 @@ TEST(NodeMaintenance, AFoundingHeardOfAndNotYetHeldHoldsTheCollector) {
 // Two nodes and a founded space: an object it names has a copy here and none on the peer, and garbage
 // lies beside it here. The peer was away for the commit, so its copy is repair's to make.
 struct FoundedBesideUnfounded {
-  FoundedBesideUnfounded() : wall(ports.wall().unix_ms()) {
+  explicit FoundedBesideUnfounded(bool founder = true) : wall(ports.wall().unix_ms()) {
     refer_to_nothing(owner);
     ClusterNodeOptions options;
     options.wall = &wall;
@@ -484,6 +484,8 @@ struct FoundedBesideUnfounded {
     options.store.replication = 2;
     a = &cluster.add("a", options);
     b = &cluster.add("b", options);
+    // The lowest id founds: a founder's run is refused, a follower waits for the founder.
+    if ((a->founding_id() < b->founding_id()) != founder) std::swap(a, b);
   }
   void begin() {
     cluster.start_all();
@@ -555,6 +557,30 @@ TEST(NodeMaintenance, ASpaceWhoseFoundingIsRefusedStopsNoOtherSpacesSweepOrRepai
   ASSERT_TRUE(founded.view) << founded.why;
   (void)a.run_maintenance_once();
   EXPECT_EQ(text(a, "dagda.heads.unfounded"), "");
+  c.end();
+}
+
+// The same on a node that is not the one to found: its turn waits for a founder that never founds, and
+// what every other space has to release is released meanwhile.
+TEST(NodeMaintenance, ASpaceWaitingForItsFounderHoldsNoOtherSpacesRelease) {
+  FoundedBesideUnfounded c(false);
+  ASSERT_NO_FATAL_FAILURE(c.begin());
+  auto& a = *c.a;
+  bool waited = false;
+  EXPECT_TRUE(test::wait_until(
+      [&] {
+        const auto report = a.run_maintenance_once();
+        c.wall.advance(10min);
+        for (const auto& turn : report.metadata) waited = waited || turn.waited;
+        return report.gc && report.gc->tombstones && report.gc->tombstones->permitted;
+      },
+      10s))
+      << "the space waiting for its founder held every other space's release";
+  EXPECT_TRUE(waited) << "no space waited for its founder, so nothing is tested";
+  auto* here = a.dagda_node().spaces()->find(c.unfounded);
+  ASSERT_NE(here, nullptr);
+  EXPECT_LE(here->replica().committed_generation(), 1u) << "the space was founded, so nothing is tested";
+  EXPECT_EQ(text(a, "dagda.heads.unfounded"), "test/unfounded");
   c.end();
 }
 
