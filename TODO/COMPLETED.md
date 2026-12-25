@@ -4,6 +4,14 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The collector's proof through a merge (mend B, 2026-12-25)
+
+build node C, tree 09769abd2, one run: 572 passed, 9 skipped (the Macha fixtures), 2 failed, both of mend B's cases; nothing was
+merged on it. Two diagnostic runs and the code gave the mechanism, written in `2026-12-24-collector-proof.md`: a peer can hold
+every claim and still only the founding head, which it merges with the author's, and a merge head proved nothing; and a failed
+ask was not made again in a quiet space. build node A: the two new forced cases (5b8be9193) red once each, 2 of 4 passed; with the
+mend (e3071943c) the four named cases 4 of 4, one run. The whole suite has not run on it yet.
+
 ## The upgrade journey from 0.8.6 to 0.9.0 (2026-12-25, 03:50Z)
 
 build node A, run 7: every step held, one run. Three nodes in one process, written by 0.8.6 on Dannan 0.14.2 through its README's
