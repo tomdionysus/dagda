@@ -1462,5 +1462,46 @@ TEST(SimStore, ARestartedWriterPaysAPeerLastHeardOfBeforeItsStoreOpened) {
       << "), now: " << stores.node(2).store().owed_count() << "; debt forgotten: " << forgotten;
 }
 
+// The same writer, with node 0 back and its store never opened while the debt is looked at: the one
+// way left for the debt to go is that a member heard without its store is counted as paid.
+TEST(SimStore, ADebtIsKeptForAPeerThatIsBackWithItsStoreUnopened) {
+  World world(91);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  bool unopened = false;
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.opens_later = [&](size_t i) { return i == 0 && unopened; };
+  test::SimStore stores(nodes, options);
+  const auto hears = [&](size_t peer, bool holder) {
+    const auto roster = nodes.node(2).context().nodes().active();
+    return std::any_of(roster.begin(), roster.end(),
+                       [&](const auto& record) { return record.id == nodes.id(peer) && record.adverts.contains(store::extents_advert) == holder; });
+  };
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes) && hears(0, true) && hears(1, true); }));
+  nodes.stop(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return !hears(0, true); }));
+
+  const auto written = write_persisted(world, stores, 2, bytes("owed to a store not open yet"));
+  ASSERT_TRUE(written.met);
+  const auto id = written.id;
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(1).objects().has(id); }));
+  ASSERT_EQ(stores.node(2).store().owed_count(), 1u);
+
+  unopened = true;
+  nodes.start(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return hears(0, false); })) << "node 0 was never heard of with its store unopened";
+  EXPECT_FALSE(test::run_paced(
+      world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(5)))
+      << "the debt was forgotten while node 0 had no store to hold the copy: heard without it " << hears(0, false) << ", heard with it " << hears(0, true);
+
+  nodes.stop(0);
+  unopened = false;
+  nodes.start(0);
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id); })) << "the owed copy never reached node 0";
+}
+
 }  // namespace
 }  // namespace dagda
