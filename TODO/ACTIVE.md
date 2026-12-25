@@ -20,7 +20,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 5. Claim stripes' runs (below); then the merges into the stack, one build and the whole suite once on its tip, and develop.
 
 - **No compile on the Mac, syntax checks included** (the maintainer, through LDC, 2026-12-25). Everything compiles on a claimed Pi. Work marked "syntax checked" below was checked before this order.
-- **Ilmarinen's read of a register space nobody has written (answered 2026-12-25, by reading):** finished and empty is not meant; a view of genesis answered it, mended in 88cefefc3 (on the stack, not in Louhi's trial merge 017b76403 as far as its parents show). It was told to check `at.generation`. `registers().get` asks no peer and `RegisterRead` cannot say the node is cut off or behind, so a host refusing on absence needs a converged read first. **Next, on the stack:** say so at `RegisterRead` in context.h and in registers.md's call table.
+- **Ilmarinen's read of a register space nobody has written (answered 2026-12-25, by reading):** finished and empty is not meant; a view of genesis answered it, mended in 88cefefc3 (on the stack, not in Louhi's trial merge 017b76403 as far as its parents show). It was told to check `at.generation`. `registers().get` asks no peer and `RegisterRead` cannot say the node is cut off or behind, so a host refusing on absence needs a converged read first. Said in context.h and registers.md on the stack.
 - Smaller, not placed: `read_frame` (sealed_journal.cpp:85) makes four reads a trie node where one would do.
 
 **State at 2026-12-25, 14:35Z (newer than the 12:20Z list below where they differ).**
