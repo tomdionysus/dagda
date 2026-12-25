@@ -4,6 +4,12 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## Lir on 74d610128 (2026-12-25, about 01:40Z)
+
+Built from empty on Dannan 0.15.0, one run each: Lir's takeover tests 4 of 4, its majority branch's suite 382 of 382
+(380 and 2 failed on 31dd64440). The failure was intermittent, so the forced cases are the proof, not this run. Lir's
+merge waits for the 0.9.0 tag; nothing more is owed.
+
 ## The collector's proofs: the reds read (2026-12-25)
 
 neptune, one run each. e4797b22d: the restart case (A, `AQuietPeersGarbageGoesAfterARestartHere`) and the keep-both case (C,
