@@ -768,6 +768,46 @@ TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
   a.stop();
 }
 
+// A node that commits before every pass still collects: what its commits supersede goes once the
+// grace has run, though no pass ever finds the inventory as the last one left it. What a register
+// names stays throughout. The quiet passes at the end show that the object could be freed, and that
+// only the commits held it.
+TEST(NodeMaintenance, WithACommitBeforeEveryPassWhatTheySupersedeStillGoes) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto dropped = orphan(a, 40);
+  const auto kept = orphan(a, 41);
+  const auto space = open_registers(a, "test/gc-never-quiet");
+  ASSERT_TRUE(commit_refs(a, space, "k", {dropped}));
+  ASSERT_TRUE(commit_refs(a, space, "k", {kept}));
+
+  // Ten passes, a commit before each and ten minutes between: far past the orphan grace, the
+  // longer of the domain's and the retry window (five minutes).
+  for (uint64_t round = 0; round < 10; ++round) {
+    ASSERT_TRUE(commit_refs(a, space, "busy", {orphan(a, 100 + round)}));
+    const auto pass = a.run_maintenance_once();
+    ASSERT_TRUE(pass.gc) << pass.gc_skipped;
+    ASSERT_TRUE(a.data().has(kept)) << "round " << round;
+    ASSERT_TRUE(a.data().has(store::object_id(test::numbered(100 + round)))) << "round " << round;
+    wall.advance(10min);
+  }
+  EXPECT_FALSE(a.data().has(dropped)) << "nothing freed in ten passes: " << text(a, "dagda.gc.data_gate");
+
+  for (int quiet = 0; quiet < 4; ++quiet) {
+    (void)a.run_maintenance_once();
+    wall.advance(10min);
+  }
+  EXPECT_FALSE(a.data().has(dropped)) << "not held by the commits alone: " << text(a, "dagda.gc.data_gate");
+  EXPECT_TRUE(a.data().has(kept));
+  a.stop();
+}
+
 // A peer put back from an older copy of its state commits again: its claim is here, its head not
 // yet. This node's own head already covers the number the peer commits under, from before the
 // restore, so the claim looks like one whose commit came and went. It is not, and it stays.
