@@ -4991,3 +4991,13 @@ On develop at 74d610128 (tests 3cb0e3996). Lir's finding: a peer's history cut b
 ## Two cases that read too early (2026-12-25, for 0.9.0)
 
 On develop at d39125acb. Hosted CI on it (run 51699661856) is green: check, tidy, docs, coverage, release on x86-64 and arm64. Both had passed on a rerun; both faults were the tests'. `HeadsCaughtUp.TheHoldersClockIsNotKnownWhileAMemberIsAwayAndRetiringItReleasesIt` expected the holders' clock to be unknown as soon as the roster read dropped the silent member, which it does on time alone, before the exchange is told; nothing was swept that the member had not covered. It and the case after it now wait to be told, a new case holds the gap open and checks both sides, and the contract in caught_up.h says so. `DistributedStore.APutToASilentReplicaReturnsOnTheLocalCopy` counted the peer's calls before the held put had arrived; it now waits for it. Green once on build node C, off 73c2c9e16: `HeadsCaughtUp.*` and the store case, 29 of 29. The rebase onto 74d610128 changed nothing in the patch and is checked by hosted CI. Hosted CI on 74d610128 (the history cut) was green throughout.
+
+### Runs read on 2026-12-25, morning (0.9.0's stack; not landed)
+
+- `rest-run.sh`: emptyred 2 of 2, unheardred 5 of 5 and shortred 2 of 2 failed as designed. shortgreen (63492e81c): 688 ran, 682 passed, 6 failed: two
+  are mend B's old form, four are the findings in ACTIVE.md.
+- Item 9's walk: walkred (85cba88b4) ten SimStore cases failed on their own assertions, 20 ClaimDebts cases passed; walkgreen (af167467c) nine of ten passed.
+- Item 9's pushed copies, jpushred (63716798a): 3 of 4 failed as designed; the repeated write's case passed and is void as a red.
+- Void: `push.sh`'s red and the four late-joiner failures in its green, and repair's copy in `claims-run.sh` (node 0 is the only bootstrap, so the other two
+  never met); item 4's reform case in holdersred; `pull.sh`'s fetched copies and `tip.sh`'s named case (no store opened: two messages had one number).
+- Item 8's red (unfoundedred): 5 of 6 failed, the lost-heads case and the unheard founding's among them; `AFoundingHeardOfAndNotYetHeldHoldsTheCollector` passed, a guard.
