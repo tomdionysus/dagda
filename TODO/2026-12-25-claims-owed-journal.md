@@ -134,6 +134,11 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
 - **Landed or failed, for each member.** `retain_on_peers` (heads/spaces.cpp:43-57) ignores both results today. `retain_control`
   names who failed (`given_up`), not who was absent. `retain_data` with a deadline claims on `write_copies` holders at most, so a
   member that holds a copy and was not chosen, or was away, has not landed: only a member on which every id it holds was claimed has.
+- **How the replicator makes them (decided 2026-12-25).** For each member the ticket names, side by side: absent, `failed`; present, it is
+  offered the CONTROL graph and claims it, is asked which of the DATA ids it holds, and claims those: all made, `landed`; anything else,
+  `failed`. Only the DATA ids then found on fewer than `write_copies` nodes go through `retain_data`, which places them again. So every
+  holder is claimed on, not `write_copies` of them, and the usual commit costs one question and one claim a member, as now.
+  What does not fit the queue in memory fails its whole ticket: `ClaimDebts` gains `failed(ticket)`, for every member.
 - **The walk's step** goes into `owed_loop` (store/distributed_store.cpp:2289-2316), which `on_roster` already wakes. It asks
   `have_objects` or `have_control_objects` first: the claim handler refuses a whole message if one id is absent
   (storage_server.cpp:461-467). It needs a bounded public scan of the ledger, the private `scan_locked` (ledger/retention.h:181).
