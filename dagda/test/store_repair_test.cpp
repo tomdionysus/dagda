@@ -4253,6 +4253,8 @@ TEST(StoreRepair, AWalkForAGainAloneHoldsTheNextToItsShare) {
   a.publish_inventory(provider);
   ASSERT_TRUE(a.availability().refresh());
 
+  // The gain's walk starts long after the survey that asked: paced from that one's start, the next would be due at once.
+  time.advance(std::chrono::hours(1));
   const auto asked = b.calls_of(message::trie_diff);
   const auto slow_walk = [&time] { time.advance(10s); };
   (void)local_objects(a, 1, 1024, 91);
