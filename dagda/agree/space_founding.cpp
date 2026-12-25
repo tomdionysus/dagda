@@ -217,6 +217,13 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     return state_of(found->second);
   }
 
+  std::map<std::string, SpaceState> states() const DANNAN_EXCLUDES(_mutex) {
+    dannan::contract::Lock lock(_mutex);
+    std::map<std::string, SpaceState> out;
+    for (const auto& [space, served] : _spaces) out.emplace(space, state_of(served));
+    return out;
+  }
+
  private:
   struct Served {
     std::shared_ptr<DurableStore> store;
@@ -480,18 +487,9 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
     const auto now = state_of(served);
     if (served.logged == now) return;
     served.logged = now;
-    switch (now) {
-      case SpaceState::working:
-        return _parts.logger.info("space " + space + " works on this node");
-      case SpaceState::recovering:
-        return _parts.logger.info("space " + space + " does not work on this node yet: it recovers from the members that hold it");
-      case SpaceState::unfounded:
-        return _parts.logger.warn("space " + space +
-                                  " waits to be founded and does not work: no member that answered has ever voted in it. Run the act of founding "
-                                  "(SpaceFounding::found) on one node, or restore a backup first");
-      case SpaceState::unknown:
-        return _parts.logger.warn("space " + space + " does not work on this node, and too few members have answered to say why");
-    }
+    const auto line = "space " + space + (now == SpaceState::working ? " works on this node" : " does not work on this node: " + space_state_why(now));
+    if (now == SpaceState::unfounded || now == SpaceState::unknown) return _parts.logger.warn(line);
+    _parts.logger.info(line);
   }
 
   void look_later(std::string space, uint64_t serial) DANNAN_REQUIRES(_mutex) {
@@ -525,6 +523,35 @@ class SpaceFounding::Core : public std::enable_shared_from_this<Core> {
   std::set<ActPtr> _acts DANNAN_GUARDED_BY(_mutex);
 };
 
+const char* space_state_name(SpaceState state) noexcept {
+  switch (state) {
+    case SpaceState::working:
+      return "working";
+    case SpaceState::recovering:
+      return "recovering";
+    case SpaceState::unfounded:
+      return "unfounded";
+    case SpaceState::unknown:
+      break;
+  }
+  return "unknown";
+}
+
+std::string space_state_why(SpaceState state) {
+  switch (state) {
+    case SpaceState::working:
+      return {};
+    case SpaceState::recovering:
+      return "it recovers from the members that hold it";
+    case SpaceState::unfounded:
+      return "it waits to be founded, since no member that answered has ever voted in it. Run the act of founding (SpaceFounding::found) on one node, or "
+             "restore a backup first";
+    case SpaceState::unknown:
+      break;
+  }
+  return "too few members have answered to say why";
+}
+
 SpaceFounding::SpaceFounding(Parts parts, SpaceFoundingOptions options) : _core(std::make_shared<Core>(std::move(parts), options)) {}
 SpaceFounding::~SpaceFounding() { _core->stop(); }
 void SpaceFounding::serve(std::string space, std::shared_ptr<DurableStore> store) { _core->serve(std::move(space), std::move(store)); }
@@ -539,5 +566,6 @@ void SpaceFounding::look(std::string space, std::chrono::milliseconds deadline, 
   _core->begin(std::move(space), deadline, std::move(executor), std::move(done), true);
 }
 std::optional<SpaceState> SpaceFounding::state(const std::string& space) const { return _core->state(space); }
+std::map<std::string, SpaceState> SpaceFounding::states() const { return _core->states(); }
 
 }  // namespace dagda::agree

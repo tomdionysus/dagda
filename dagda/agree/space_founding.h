@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -89,6 +90,11 @@ enum class SpaceState {
   unknown,     ///< It does not vote, and too few members have answered to say why.
 };
 
+/// The state's name, as the status shows it.
+DAGDA_EXPORT const char* space_state_name(SpaceState state) noexcept;
+/// What is wrong and what an operator does about it, in a sentence; empty for `working`.
+DAGDA_EXPORT std::string space_state_why(SpaceState state);
+
 /// The times an act of founding keeps.
 struct DAGDA_EXPORT SpaceFoundingOptions {
   /// From the last binding to the first opening: at least the agreement's own recovery wait, so that
@@ -159,6 +165,8 @@ class DAGDA_EXPORT SpaceFounding {
   /// Whether `space` works here, from this node's store and the last answers heard; nothing for a
   /// space not served.
   std::optional<SpaceState> state(const std::string& space) const;
+  /// The same for every space served here, by name.
+  std::map<std::string, SpaceState> states() const;
 
  private:
   class Core;

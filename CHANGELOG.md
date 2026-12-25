@@ -168,6 +168,11 @@ Added:
   A later Dagda that keeps the floors does so in these bytes, with no migration.
   `founding()`, `bind()` and `open_for()` let an act that founds a space show that no store in it ever voted: a store
   that has kept nothing can be bound to the act, does not vote while it is bound, and votes once the act opens it.
+- **`agree::SpaceFounding`**, that act, on every node as `Node::space_founding()`. A space whose stores are all empty,
+  such as one whose nodes moved from `MemoryStore`, takes no change until an operator runs `found()` once on one node.
+  It asks every member of the agreed roster, opens nothing until every store is bound, names each member that holds it,
+  and may be run again. **Every node must run this version first**: one without the call holds the act. The status shows
+  each space served, `dagda.agree.<space>.state` and `.why`. New message types 779 and 780; `NodeOptions::founding`.
 - `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
 - **`Context::Objects::unreferenced` lists what a node holds that nothing names** (contract version 9): DATA objects
   its inventory does not refer to, no claim holds and nobody has touched for the orphan grace, or for the age the

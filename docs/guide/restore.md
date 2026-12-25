@@ -124,6 +124,9 @@ does not vote until `Agreement::recover()` has caught it up from the other repli
 and votes having forgotten promises. Remove the directory whole: a store that finds its record of founding
 without its log counts as having lost state, and no act of founding opens it.
 
+If every node lost its store at once there is nothing to catch up from, and `dagda.agree.<space>.state` says
+`unfounded`: the space is founded again, empty (@ref agreement "Founding a space whose stores are all empty").
+
 ## Before the host serves
 
 The node's view of every space is the backup's until its peers' heads arrive. Wait in each space

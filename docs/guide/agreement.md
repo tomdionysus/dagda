@@ -65,6 +65,35 @@ each answers with a `DurableStore::Founding`:
 - `open_for(act)` lets a store bound to that act vote. It is refused if anything was kept since the
   binding. Asked again for the same act, it finishes what a crash or a full disk left undone.
 
+`agree::SpaceFounding` is that act, and every Dagda node has one: `Node::space_founding()`. The host serves
+each space there with the same store it gave the Agreement, on every node:
+
+~~~~~~~~~~~~~{.cpp}
+context.agreement().serve(space, capability, store);
+node.space_founding().serve(space, store);
+~~~~~~~~~~~~~
+
+An operator then runs `node.space_founding().found(space, deadline, executor, done)` once, on any node, and
+reads the `FoundingReport`: `founded`, `already` (the space had voted, and nothing was changed) or `held`,
+with every member named and what its store could show. `look()` asks the same and changes nothing.
+
+- **A new cluster needs none of this.** Its stores are made `fresh`.
+- **Every member of the agreed roster must answer**, whether it serves the space or not. One that is down, or
+  runs a Dagda without this call, holds the act by name: a majority is not enough, since the one missing may
+  hold a vote. Bring it back, upgrade it, or retire it (`dannan::Nodes::retire`) if it has left for good.
+- **The members' rosters are compared.** A member that one of them counts and this node does not holds the act
+  too: run it where that member is known, or retire it on every node.
+- **It may be run again, on any node.** That finishes an act a crash or a deadline left part done.
+- **Restore a backup first, if there is one.** Where every node lost the space, the act makes an empty one.
+- It waits `SpaceFoundingOptions::settle` between binding and opening, 11 seconds by default, so give it a
+  deadline well past that; 30 seconds is enough for a cluster that answers.
+
+Until then the space takes no change, and the node says so: `dagda.agree.<space>.state` is `unfounded`, with
+what to do in `dagda.agree.<space>.why` and a warning in the log. `recovering` means a member that answered
+has voted, so `recover()` is what is needed; `unknown`, that too few members have answered to say which.
+`SpaceFounding::state()` gives the same to the host. The members are asked again every
+`SpaceFoundingOptions::look_every`, 30 seconds by default, while the store here does not vote.
+
 An act binds every member and opens none until all of them are bound; opening a store on anything less may
 lose a committed write. A store that lost its log and still has its record of founding counts as having
 kept something, and `fresh` is not honoured for it. `recover()` still works on a bound store: once caught
