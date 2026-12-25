@@ -212,6 +212,11 @@ Fixed:
   were then delivered out of order, though `heads::Space::watch` promised the order of the moves. Each watch now keeps
   its moves in order and each post delivers the oldest not yet delivered, so notices arrive one at a time and chained,
   on any executor. A host that follows by the names, as `docs/guide/registers.md` advised, needs no change.
+- **The caught-up tracker takes its locks in one order.** Its space watch's notice took the tracker's hold inside the
+  watch's gate, and an answer that left the tracker idle closed that gate under the hold. Both run on the tracker's one
+  strand, so they could not deadlock, but ThreadSanitizer reports the inversion in a host's own run (found by a consumer
+  on 0.8.6). The notice now posts what needs the hold. Nothing a caller sees changes
+  (`HeadsCaughtUp.ATrackerLeftIdleByAnAnswerAfterItsSpaceNoticeKeepsOneLockOrder`).
 - **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
   sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
   for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.
