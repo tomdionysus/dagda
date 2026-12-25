@@ -46,9 +46,11 @@ heard, and is not named. One whose state has the space and which has not opened 
 starting) says so instead: what it holds is not known, so it is named in `unheard` until it opens it.
 
 Retiring a member (`Nodes::retire()`) takes it out of what a caught-up answer counts and what a
-majority write counts together. Change the members one at a time, one retired or one joined, and let
-every node left be caught up before the next. Two changes before a write has spread can leave a
-majority that never held it. Nothing refuses the second change today: it is the operator's to keep.
+majority write counts together. When a retirement makes the node caught up, a watch is told and a
+standing fresh question is answered, whether or not the member was already away. Change the members
+one at a time, one retired or one joined, and let every node left be caught up before the next. Two
+changes before a write has spread can leave a majority that never held it. Nothing refuses the second
+change today: it is the operator's to keep.
 
 A peer head this node does not cover is fetched. With maintenance on, the convergence loop's next
 run does it. With maintenance off, from 0.8.6, one catch-up read at a time runs for it, bounded by

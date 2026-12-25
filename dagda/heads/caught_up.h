@@ -161,6 +161,9 @@ class DAGDA_EXPORT CaughtUpTracker {
   void peer_moved(const NodeId& peer) DANNAN_EXCLUDES(_mutex);
   /// The active roster changed.
   void roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_mutex);
+  /// The agreed members changed, or which of them have departed, whether or not the active roster
+  /// did: a member already away that is retired moves nothing roster() is told of.
+  void members_moved() DANNAN_EXCLUDES(_mutex);
   /// Ends it: calls and waits cancelled, a pending query answered as it stands, every watch
   /// withdrawn as unwatch() withdraws it. Waits as unwatch() does. Idempotent.
   void stop() DANNAN_EXCLUDES(_mutex);

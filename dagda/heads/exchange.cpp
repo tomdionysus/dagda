@@ -232,9 +232,14 @@ void Exchange::attach(Space& space) {
       .retry_first = std::chrono::milliseconds(1000),
       .retry_most = std::chrono::milliseconds(30000),
   });
-  _roster_watch = nodes.watch(boost::asio::make_strand(_context.time().executor()), [hold = _roster_hold](dannan::RosterChange change) {
+  const auto strand = boost::asio::make_strand(_context.time().executor());
+  _roster_watch = nodes.watch(strand, [hold = _roster_hold](dannan::RosterChange change) {
     Lock lock(hold->mutex);
     if (hold->exchange) hold->exchange->observe_roster(change);
+  });
+  _partition_watch = nodes.watch_partition(strand, [hold = _roster_hold](const dannan::membership::Partition&) {
+    Lock lock(hold->mutex);
+    if (hold->exchange) hold->exchange->observe_members();
   });
   // The generation is advertised when it moves, and at no other time: an acceptance advertises it
   // (accepted()), and so does any other move of the committed head (an import that prunes one),
@@ -276,6 +281,7 @@ void Exchange::stop() {
   _calls.stop();
   if (_roster_hold) {
     _context.nodes().unwatch(_roster_watch);
+    _context.nodes().unwatch_partition(_partition_watch);
     if (_space) _space->unwatch(_moved_watch);
     {
       Lock lock(_roster_hold->mutex);
@@ -1827,6 +1833,10 @@ std::optional<std::string> Exchange::scope_refusal(const NodeId& writer) const {
   const auto decision = _context.identity().verify(principal, _services.name);
   if (decision.allowed) return std::nullopt;
   return decision.why + " (scope generation " + std::to_string(decision.generation) + ")";
+}
+
+void Exchange::observe_members() {
+  if (_caught_up) _caught_up->members_moved();
 }
 
 void Exchange::observe_roster(const dannan::RosterChange& change) {

@@ -204,6 +204,14 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
   weigh_locked(peer);
 }
 
+void CaughtUpTracker::members_moved() {
+  Withdrawal withdrawal{*this};
+  Lock lock(_mutex);
+  if (!_active) return;
+  members_locked();
+  settle_locked();
+}
+
 void CaughtUpTracker::local_moved() {
   Withdrawal withdrawal{*this};
   Lock lock(_mutex);

@@ -31,6 +31,11 @@ Changed:
   it returns or is retired.** In a space without a majority the answer is decided as before, but `CaughtUp::unheard`
   now names a member that stopped in an orderly way: a host that waits for it to be empty waits through a planned
   stop too. `docs/guide/caught-up.md` has the rules, and why members are changed one at a time.
+- **Retiring a member that is already away reaches a caught-up watch.** `watch_caught_up` and a standing fresh question
+  heard only of changes to the active nodes, and retiring a member that is down makes none. The answer changed and
+  nothing said so until the next commit, question or roster change, so a survivor whose other members were all retired
+  could wait for ever on a watch that stood at false. Dannan's partition watch now tells it, as it does when a member
+  already away is later known to have departed.
 - **NOTICE: a converged read names the members it did not hear.** `heads::SpaceView::unheard` lists every agreed member
   and active peer that has not said what it holds, those away among them. A read was called whole when only the peers
   asked had answered, so a member that was down, or silent for the whole call, went unsaid. A host that must know it

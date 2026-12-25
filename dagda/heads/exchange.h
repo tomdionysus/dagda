@@ -576,6 +576,7 @@ class DAGDA_EXPORT Exchange {
   void catch_up();
   void notify_metadata();
   void observe_roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_roster_mutex);
+  void observe_members();
   void replication_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
   void offer_to_all(const Record& head, const std::stop_token& stop);
   void claims_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
@@ -629,6 +630,8 @@ class DAGDA_EXPORT Exchange {
   dannan::contract::Mutex _roster_mutex;
   std::map<NodeId, std::optional<uint64_t>> _peer_write_copies DANNAN_GUARDED_BY(_roster_mutex);
   uint64_t _roster_watch = 0;
+  // Tells what the roster watch does not: a member already away retired, or since known departed.
+  uint64_t _partition_watch = 0;
   // The space's watch on its committed head, which advertises the generation.
   uint64_t _moved_watch = 0;
   // The watches' hold on this object, so a change posted as it stops finds nothing.
