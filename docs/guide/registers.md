@@ -597,6 +597,14 @@ says so. A host that refuses on finding nothing (a token check, say) then reads 
 `HeadRead::converged` and, if `short_why` and `unheard` are both empty, the key again with `get_at` at
 that view's head. A member that is down stays in `unheard` until it returns or is retired.
 
+In a space every writer opens with `RegisterOptions::majority`, a majority is enough: ask
+`Heads::caught_up` with `Freshness::fresh`, and if `caught_up` is true read the key with `get_at` at
+the answer's `at`. No value there means no commit that had finished before the call holds the key. A
+member that is down does not matter while the rest are more than half (@ref caught_up "Caught up").
+Commits made before the space was opened so are not covered until they have spread: once, on one
+node, wait for a fresh answer with every other member in `peers_compared` and `behind` empty, then
+finish a commit there.
+
 Watches are `heads().watch` on the space's id, as for any head space. Every call takes a
 deadline, and has an asynchronous form whose completion is posted to the executor the caller
 passes, and a synchronous form that waits for it. A space not opened through `registers()`
