@@ -1,6 +1,6 @@
 # Founding a durable agreement space on nodes that already exist
 
-Draft 1, 2026-12-25. Asked for by the coordinator for 0.9.0, from Manannan's finding. By reading (Dagda feature/stack-090, Dannan develop d8f7b324); nothing built or run. No code before the coordinator accepts it.
+Draft 2, 2026-12-25. **Accepted by the coordinator for 0.9.0, as an operator's command, with the conditions of section 9.** From Manannan's finding. By reading (Dagda feature/stack-090, Dannan develop 09fec154); nothing built or run yet. Tests first.
 
 ## 1. The trap
 
@@ -64,7 +64,7 @@ A value was committed only if a majority kept it. The act opens a store that kep
 
 What it does not catch:
 
-- **Every member lost the space.** The act founds an empty one. Nothing that remains holds the old values, but a backup might; the command's text says so and asks. A one-node cluster is always this case: it has no one to contradict it.
+- **Every member lost the space.** The act founds an empty one. Nothing that remains holds the old values, but a backup might; the command's text says so and asks. A one-node cluster is always this case, as it has no one to contradict it; it needs no command (section 10).
 - **A backup taken in the seconds between bind and open,** restored later, while some other member is still not open. The restore guide already says to remove these directories, and that stands.
 - **A retired genesis node that voted in an earlier life of the space,** brought back after the space was founded again: it votes with the old values. Clear its directory first. Any node that opened under another act's id is named in the status.
 
@@ -73,9 +73,12 @@ What it does not catch:
 - Make the store as now, `fresh` from `custody_created` only. A new cluster needs no act.
 - Start `recover()` as now, and go on trying.
 - Give the operator a command that reaches the running node (its admin interface; the store's directory is locked by the running program), and calls `found()`.
-- Show the status. A store that is not ready says which: recovering; or "no member that answered has ever voted in this space: found it, or restore a backup".
+- Show the status. A store that is not ready says why, as a value a host can test and not only as text: `recovering`, or `unfounded` ("no member that answered has ever voted in this space: found it, or restore a backup"). Until the act is done the status and the log say the space waits to be founded and name the act, and the space is never reported as working.
+- `found()` may be called on any node that advertises the space's capability, in the genesis set or not (read: `Agreement::found` proposes to the genesis set from wherever it runs).
 
 A node made by `--init-custody` that joins before the act has a store that is ready with nothing kept. That counts as nothing kept: binding takes its vote away until it is opened. It gave no promise, so nothing is forgotten.
+
+**What a proposer sees between bind and open:** an acceptor that is not ready refuses at once ("this acceptor is catching up"); it does not leave the call to hang. The change ends not committed, with that reason, at the latest by its own deadline, and may be made again. Nothing was accepted, so making it again is safe. To be shown by test 11.
 
 ## 7. What changes
 
@@ -97,8 +100,25 @@ Three simulated nodes, stepped time, every store on a simulated disk.
 8. Slots moved off the genesis nodes, whose disks are then replaced: refused by the nodes that hold them.
 9. Two acts at once.
 10. A node with `fresh` true beside two upgraded ones.
+11. A change proposed between bind and open: refused with the reason, and it commits when made again after the open.
+12. **A new cluster founds as today:** three nodes made by `--init-custody`, no act, and a change commits.
+13. **A lone genesis node, wiped:** genesis {A}, members A, B, C; the space has a value; A's store is emptied and A starts with B and C out of reach. It must not vote. When they are back, it recovers the value.
+14. A cluster of one, upgraded in place: it works with no act.
+15. The status and the log before the act: waiting to be founded, the act named, not working.
 
-## 9. Open
+## 9. The coordinator's conditions (2026-12-25)
 
-- **For the coordinator:** operator's act and not automatic (recommended, section 3); 0.9.0 as asked.
-- **For Dannan:** a space first served after a majority of the genesis set has been retired has no majority to vote at all, act or none, because every unrecorded slot is served by the genesis set. That makes the founding nodes special for ever, for each new space. By reading; is there an answer in 0.16.0?
+1. A fresh install by `--init-custody` founds as today, with no command (test 12).
+2. Until the command is run, status and log say the space waits to be founded and name the command; it is never reported as working (test 15).
+3. Running it again, or finishing it from another node, changes nothing that is done (tests 6 and 9).
+4. A member that does not answer blocks the founding, by name. No partial founding, even with a majority (test 5).
+5. The upgrade notes for Anghammarad, Mimir, Manannan and Lir state the step.
+6. A node whose store is empty does not vote while a founded roster exists until it has heard from a majority of that roster (section 10, test 13).
+
+## 10. The lone genesis node
+
+By reading, the hole exists today, with no act involved. `Agreement::recover()` takes a node for alone when its genesis set names no other and it has heard no other's advert. It then waits for nothing, pages nobody, and calls `caught_up()`, and the store votes. The store is not told that nobody was heard, so the mend is Dannan's: alone only when the agreed roster names this node and no other; with no roster known, a failure that says so. Told to Dannan 2026-12-25, with the same question about the roster's own founding by a node that lost its whole state path.
+
+A true cluster of one then works with no command, as its roster names only itself.
+
+Dannan's 0.16.0 also serves a new space from the agreed roster and not the genesis set (its placement part 3, from this design's question), so a new space no longer needs the first nodes.

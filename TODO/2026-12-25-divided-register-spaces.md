@@ -4,6 +4,21 @@ Draft 1, 2026-12-25. For 0.10.0, built together with placed spaces: the maintain
 that nothing has to be converted. It replaces section 12 of `2026-12-25-placed-register-spaces.md` ("L2" below) and changes nothing in L2's sections 1 to 11.
 By reading and reasoning: nothing built, run or measured. No code before the coordinator accepts it.
 
+## 0. Answers to draft 1 (2026-12-25), to go into draft 2 with the figures
+
+**The coordinator:** the seed, lists that name a part not had, moves of whole parts, and `commit_each` sharing one commit within a part are accepted. **A count fixed for ever is not:** once every node holds a
+part, more nodes add nothing, against "any number of nodes". Either (a) parts split by the next bit of the key's hash, and merge back, with the map an agreed record and the work in the background share; or
+(b) figures from a Pi showing that empty parts are cheap enough for a count that never binds (thousands). It leans to (a), or (a) with a generous start. Measurements 1 and 2 come first either way.
+
+Notes for (a), not worked out: the children start on the parent's holders, so a split moves no data between nodes, and each holder makes the children from the same head. The split must be one agreed change, after which the
+parent takes no commit; a commit made on the parent by a node that had not heard must be refused and made again on the child, never lost. Lists, watches, leases and notes of commits have to follow a key from parent to child.
+
+**Lir:** the promise and the unfinished page are enough. To add:
+- the value given for a key was its value at some moment during the list, and heads behind a page are fetched for the list, not the last known, so a value a majority took before the list began is in it;
+- a list can go on past a missing part, and can later be made over named parts alone; each missing part has a reason (no holder reached, or out of time) and costs no more than the call's deadline;
+- `commit_each` names the key that conflicted, and gives each part's answer as that part ends, so a slow part holds up only its own keys;
+- to measure: 1000 different new keys through `commit_each` at each number of parts, against one undivided commit. If it is dear, disk writes and messages to one holder are gathered over the parts of one call.
+
 ## 1. What it is
 
 A divided space is one key set kept as a fixed number of **parts**. Each part is a placed space of its own, with its own holders, head, tree and history. A key belongs
