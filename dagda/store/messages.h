@@ -71,9 +71,9 @@ inline constexpr MessageType offer_objects_reply{772};
 inline constexpr MessageType get_objects{773};
 inline constexpr MessageType get_objects_reply{774};
 // Which claims the peer holds on DATA objects: a node that stores a copy it fetched takes the claims
-// of the node that sent it.
-inline constexpr MessageType object_claims{775};
-inline constexpr MessageType object_claims_reply{776};
+// of the node that sent it. 775 and 776 are the wrap keys' (domain/wrap_keys.h).
+inline constexpr MessageType object_claims{777};
+inline constexpr MessageType object_claims_reply{778};
 
 // Replies.
 inline constexpr MessageType bool_reply{615};
