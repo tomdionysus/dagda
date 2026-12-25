@@ -33,6 +33,8 @@ counted, so a node cut off from every holder compared none and answered caught u
   caught up when every active holder has answered, more than half of the holders have, this node
   counted, and none of them is ahead. A holder that does not answer holds the answer back until it
   answers or leaves the active set; a planned stop holds nothing back.
+  So the one node left after the others crashed or were cut off is not caught up, of two nodes or of
+  more, until enough of them return or are retired.
 - **No holder at all**, in a space without a majority (no other member holds it): caught up, with
   `peers_compared` zero. There is no separate "alone" value: a host acts on `caught_up` only, and the
   count is there for Status and audit.
@@ -103,6 +105,10 @@ another thread, never for one it is called from, so a notice may unwatch itself.
   node's.
 
 @snippet caught_up.cpp fresh
+
+A fresh answer that is false at its deadline need not be followed by a notice. The watch judges by
+what each holder last reported, so a holder that was only slow never turned it. Let such an answer
+decide the call that asked, and never wait for the next notice because of it.
 
 ## What it costs
 
