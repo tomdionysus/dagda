@@ -4,6 +4,24 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The converged read that finished with a view of genesis (2026-12-25)
+
+`SimStore.AConvergedReadDoesNotFinishEmptyWhileAMemberThatWroteAloneIsAway`, the check with node 1 back, finished as converged
+over an acknowledged write it was not told of, in 2 of 5 runs (emptyred and shortgreen failed; unfoundedgreen, stackA and
+stackB passed). Explained by reading, not by a run that forces this case:
+
+- A keep-both register space with windowed tombstones, the default form, sets `sweep_after_holders`; `Spaces::open` then has
+  the exchange keep a caught-up watch of its own (`keep_holders_table`), with nobody asking. When its report turns caught up the
+  tracker calls `Space::follow` with the head it has, here genesis: a peer answering that it does not hold the space is left out.
+- Until 88cefefc3 `follow` installed a view of genesis, and `converged_view` answers from a held view without asking a member.
+  Whether a read meets it depends on the order of the notice and the read, hence some runs only.
+- 88cefefc3 (item 8) leaves no view at generation 1 or below. Its reds force this path
+  (`HeadsCaughtUp.ATrueInASpaceNobodyHasFoundedLeavesNoView`) and this symptom
+  (`NodeMaintenance.AConvergedReadAfterAnInventoryStillNamesTheMemberNotHeard`): red without it, green with it, once each.
+- Ruled out by reading: the convergence loop (never calls `follow`), `read_record`'s fallback (generation 2 or later), and an
+  old advert of node 2 coming back (Dannan takes a record only with a newer stamp).
+- In no release: keep-both is 0.9.0's.
+
 ## Item 9, what its runs have shown so far (2026-12-25)
 
 - **Item 9's heads half, read (owedred3, owedgreen3; build node A, 2026-12-25 05:47Z):** red 7 of 7 failed on their own assertions, green 7 of 7 passed. The trees differ only in `heads/space.cpp`, and the build log shows it compiled and the library linked again between the two; the earlier owedred, owedred2 and owedgreen linked an old object and prove nothing.
