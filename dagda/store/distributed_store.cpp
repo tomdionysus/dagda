@@ -1279,7 +1279,14 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
     if (!payload) payload = message::encode_object(id, data, writer, _context.buffers()->take(data.size() + message::object_overhead));
     auto handle = _context.routes().call(
         node, type, *payload, options.frame, _options.object_transfer_call, _executor,
-        [run, index](CallOutcome outcome) { run->complete(index, std::move(outcome)); }, peer_call_watch());
+        [run, index, weak = std::weak_ptr<Shared>(_shared), peer = node.id, id, claims = owe_placed(node.id, id)](CallOutcome outcome) {
+          if (const auto shared = weak.lock()) {
+            ReadLock alive(shared->alive);
+            if (shared->store) shared->store->note_placed(peer, id, claims, outcome);
+          }
+          run->complete(index, std::move(outcome));
+        },
+        peer_call_watch());
     Lock lock(run->mutex);
     run->calls[index].handle = std::move(handle);
   };
@@ -1669,10 +1676,12 @@ bool DistributedStore::put_on(const NodeRecord& target, const ObjectId& id, std:
   }
   // No lease here across the peer's admission: two nodes replicating to each
   // other would each wait on the other's slot.
+  auto payload = message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead));
+  const auto claims = owe_placed(target.id, id);
   const auto started = _time.now();
-  const auto outcome = call_and_wait(target, message::put_object,
-                                     message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead)), frame,
+  const auto outcome = call_and_wait(target, message::put_object, std::move(payload), frame,
                                      within ? std::min(_options.object_transfer_call, *within) : _options.object_transfer_call, peer_call_watch());
+  note_placed(target.id, id, claims, outcome);
   const bool ok = outcome.reply && outcome.reply->type == dannan::net::message::ok;
   if (ok) note_network(data.size(), _time.now() - started);
   // Foreground bytes moved, as Macha's put_on notes them (ds:1345-1346 at f0597a4).
@@ -2290,18 +2299,24 @@ bool DistributedStore::settle_owed(const ObjectId& id) {
 void DistributedStore::owed_loop(std::stop_token stop) {
   auto next_pass = _time.now();
   while (!stop.stop_requested()) {
+    bool pass = false;
     {
       Lock lock(_owed_mutex);
       // Woken by a debt, a node's return or the retry's time; the node's clock is checked
       // at least each second, as prompt replication's is.
-      while (!stop.stop_requested() && !_owed_due && _time.now() < next_pass) {
+      while (!stop.stop_requested() && !_owed_due && _placed.empty() && _placed_missed.empty() && _time.now() < next_pass) {
         const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(next_pass - _time.now());
         _owed_wake.wait_for(lock.native(), stop, std::clamp(left, std::chrono::milliseconds(1), std::chrono::milliseconds(1000)),
-                            [&]() DANNAN_REQUIRES(_owed_mutex) { return _owed_due; });
+                            [&]() DANNAN_REQUIRES(_owed_mutex) { return _owed_due || !_placed.empty() || !_placed_missed.empty(); });
       }
       if (stop.stop_requested()) return;
+      pass = _owed_due || _time.now() >= next_pass;
       _owed_due = false;
     }
+    claim_placed(stop);
+    // Copies landing bring no pass forward: a pass clears the marks of those that are owed nothing more,
+    // and a long repair would have a mark written and cleared for each copy.
+    if (!pass) continue;
     next_pass = _time.now() + _options.owed_retry;
     for (const auto& id : _owed ? _owed->owed() : std::vector<ObjectId>{}) {
       if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
@@ -2310,6 +2325,7 @@ void DistributedStore::owed_loop(std::stop_token stop) {
       } catch (const std::exception& error) {
         _logger.debug("owed copies id=" + to_string(id) + " error=" + error.what());
       }
+      claim_placed(stop);
     }
     if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
     if (_owed) settle_control_owed(stop);
@@ -2339,6 +2355,105 @@ uint64_t DistributedStore::owe_claims(const contract::RetentionDot& dot, const s
   claims.reserve(elsewhere.size());
   for (const auto& id : elsewhere) claims.push_back({contract::RetentionClass::data, id, dot});
   return _claim_debts->owe({members.begin(), members.end()}, claims);
+}
+
+uint64_t DistributedStore::owe_placed(const NodeId& peer, const ObjectId& id) {
+  if (!_claim_debts) return 0;
+  try {
+    return _claims.retained(contract::RetentionClass::data, id) ? _claim_debts->owe({peer}) : 0;
+  } catch (const std::exception& error) {
+    // The copy goes all the same. Once it lands the mark is tried again.
+    _logger.warn("claims owed: cannot mark peer=" + dannan::identity::to_string(peer) + " before a copy id=" + to_string(id) + ": " + error.what());
+    return 0;
+  }
+}
+
+void DistributedStore::note_placed(const NodeId& peer, const ObjectId& id, uint64_t ticket, const CallOutcome& outcome) {
+  if (!_claim_debts) return;
+  const bool landed = outcome.reply && outcome.reply->type == dannan::net::message::ok;
+  // Any other answer is a copy not taken, by a busy peer or a full one: nothing is there to claim.
+  const auto answer = landed ? PlacedCopy::Answer::landed : outcome.reply ? PlacedCopy::Answer::refused : PlacedCopy::Answer::none;
+  if (answer == PlacedCopy::Answer::refused && !ticket) return;
+  bool kept = false;
+  {
+    Lock lock(_owed_mutex);
+    kept = _placed.size() < _options.placed_claims;
+    if (kept)
+      _placed.push_back({peer, id, ticket, answer});
+    else if (!ticket)
+      _placed_missed.insert(peer);
+  }
+  if (!kept && ticket) _claim_debts->failed(peer, ticket);
+  _owed_wake.notify_all();
+}
+
+void DistributedStore::claim_placed(const std::stop_token& stop) {
+  std::vector<PlacedCopy> placed;
+  std::set<NodeId> missed;
+  {
+    Lock lock(_owed_mutex);
+    placed.swap(_placed);
+    missed.swap(_placed_missed);
+  }
+  if (placed.empty() && missed.empty()) return;
+  std::map<NodeId, std::vector<PlacedCopy>> by_peer;
+  for (const auto& copy : placed) {
+    if (copy.answer == PlacedCopy::Answer::refused)
+      _claim_debts->landed(copy.peer, copy.ticket);
+    else if (copy.answer == PlacedCopy::Answer::landed)
+      by_peer[copy.peer].push_back(copy);
+    else if (copy.ticket)
+      _claim_debts->failed(copy.peer, copy.ticket);
+    else if (_claims.retained(contract::RetentionClass::data, copy.id))
+      missed.insert(copy.peer);
+  }
+  std::map<NodeId, NodeRecord> present;
+  for (const auto& node : _context.nodes().active()) present.emplace(node.id, node);
+  for (auto& [peer, copies] : by_peer) {
+    std::sort(copies.begin(), copies.end(), [](const PlacedCopy& a, const PlacedCopy& b) { return a.id < b.id; });
+    const auto target = present.find(peer);
+    bool made = target != present.end();
+    for (size_t at = 0; at < copies.size();) {
+      const size_t first = at;
+      std::vector<ObjectId> ids;
+      ClaimsByDot by_dot;
+      bool unmarked = false;
+      for (; at < copies.size() && ids.size() < std::max<size_t>(1, _options.retain_batch) && by_dot.size() < most_dots_a_step; ++at) {
+        // Read now: a commit may have named it since the copy was sent.
+        const auto adds = _claims.claims(contract::RetentionClass::data, copies[at].id).adds;
+        if (adds.empty()) continue;
+        unmarked = unmarked || !copies[at].ticket;
+        if (!ids.empty() && ids.back() == copies[at].id) continue;
+        ids.push_back(copies[at].id);
+        for (const auto& [origin, sequence] : adds) by_dot[{origin, sequence}].push_back(copies[at].id);
+      }
+      uint64_t late = 0;
+      try {
+        if (unmarked) late = _claim_debts->owe({peer});
+        made = made && !stop.stop_requested() && !_stopping.load(std::memory_order_acquire);
+        if (made && !ids.empty()) made = claim_step(target->second, contract::RetentionClass::data, ids, by_dot);
+      } catch (const std::exception& error) {
+        _logger.warn("claims owed: copies placed on peer=" + dannan::identity::to_string(peer) + ": " + error.what());
+        made = false;
+      }
+      const auto settle = [&](uint64_t ticket) {
+        if (!ticket) return;
+        if (made || ids.empty())
+          _claim_debts->landed(peer, ticket);
+        else
+          _claim_debts->failed(peer, ticket);
+      };
+      for (size_t i = first; i < at; ++i) settle(copies[i].ticket);
+      settle(late);
+    }
+  }
+  for (const auto& peer : missed) {
+    try {
+      _claim_debts->failed(peer, _claim_debts->owe({peer}));
+    } catch (const std::exception& error) {
+      _logger.warn("claims owed: cannot mark peer=" + dannan::identity::to_string(peer) + ": " + error.what());
+    }
+  }
 }
 
 void DistributedStore::leave_claims_to_walk(uint64_t ticket) noexcept {
@@ -2479,20 +2594,43 @@ DistributedStore::ClaimsOwed DistributedStore::claims_owed() const {
   return out;
 }
 
+bool DistributedStore::claim_step(const NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids, ClaimsByDot& by_dot) {
+  const auto ends = _time.now() + claim_bound();
+  const std::function<std::chrono::milliseconds()> remaining = [&] {
+    return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+  };
+  const auto held = held_on(target, object_class, ids, remaining);
+  if (!held) return false;
+  const std::set<ObjectId> there(held->begin(), held->end());
+  const auto writer = writer_of({}, {});
+  std::vector<Request> requests;
+  for (auto& [dot, claimed] : by_dot) {
+    std::erase_if(claimed, [&](const ObjectId& id) { return !there.contains(id); });
+    if (!claimed.empty())
+      requests.push_back({target, message::retain_objects, message::encode_retain({object_class, dot, claimed, writer}), FrameType::loader});
+  }
+  const auto outcomes =
+      call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.control_call, {}, &_calls, remaining);
+  for (const auto& outcome : outcomes)
+    if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
+      _logger.debug("claims owed: walk peer=" + target.host + " error=" + outcome_text(outcome));
+      return false;
+    }
+  return true;
+}
+
 bool DistributedStore::walk_step(const NodeRecord& target, ledger::WalkCursor& cursor, bool& done) {
   using Stage = ledger::WalkCursor::Stage;
-  // Each dot is a message and a journal frame on the peer, so a step is bounded by both.
-  constexpr size_t most_dots = 64;
   const auto object_class = cursor.stage == Stage::control ? contract::RetentionClass::control : contract::RetentionClass::data;
   std::vector<ObjectId> ids;
-  std::map<contract::RetentionDot, std::vector<ObjectId>> by_dot;
+  ClaimsByDot by_dot;
   bool ended = false;
   if (cursor.stage == Stage::elsewhere) {
     ended = true;
     for (const auto& claim : _claim_debts->elsewhere()) {
       if (claim.object_class != object_class || (cursor.after != ObjectId{} && claim.id <= cursor.after)) continue;
       if (ids.empty() || ids.back() != claim.id) {
-        if (ids.size() >= _options.retain_batch || by_dot.size() >= most_dots) {
+        if (ids.size() >= _options.retain_batch || by_dot.size() >= most_dots_a_step) {
           ended = false;
           break;
         }
@@ -2503,7 +2641,7 @@ bool DistributedStore::walk_step(const NodeRecord& target, ledger::WalkCursor& c
   } else {
     std::optional<ObjectId> at;
     if (cursor.after != ObjectId{}) at = cursor.after;
-    while (ids.size() < _options.retain_batch && by_dot.size() < most_dots) {
+    while (ids.size() < _options.retain_batch && by_dot.size() < most_dots_a_step) {
       const auto id = _claims.next_retained(object_class, at, ended);
       if (!id) break;
       ids.push_back(*id);
@@ -2511,27 +2649,7 @@ bool DistributedStore::walk_step(const NodeRecord& target, ledger::WalkCursor& c
     }
   }
   if (!ids.empty()) {
-    const auto ends = _time.now() + claim_bound();
-    const std::function<std::chrono::milliseconds()> remaining = [&] {
-      return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
-    };
-    const auto held = held_on(target, object_class, ids, remaining);
-    if (!held) return false;
-    const std::set<ObjectId> there(held->begin(), held->end());
-    const auto writer = writer_of({}, {});
-    std::vector<Request> requests;
-    for (auto& [dot, claimed] : by_dot) {
-      std::erase_if(claimed, [&](const ObjectId& id) { return !there.contains(id); });
-      if (!claimed.empty())
-        requests.push_back({target, message::retain_objects, message::encode_retain({object_class, dot, claimed, writer}), FrameType::loader});
-    }
-    const auto outcomes =
-        call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.control_call, {}, &_calls, remaining);
-    for (const auto& outcome : outcomes)
-      if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
-        _logger.debug("claims owed: walk peer=" + target.host + " error=" + outcome_text(outcome));
-        return false;
-      }
+    if (!claim_step(target, object_class, ids, by_dot)) return false;
     cursor.after = ids.back();
   }
   if (!ended) return true;
@@ -4476,6 +4594,8 @@ SpreadEvidence DistributedStore::replicate_all(const ObjectId& id, std::span<con
     requests.push_back(
         {target, message::put_object, message::encode_object(id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead)), frame});
   }
+  std::vector<uint64_t> claims;
+  for (const auto& target : asked) claims.push_back(owe_placed(target.id, id));
   const auto take_here = [&] {
     if (!here) return;
     try {
@@ -4490,6 +4610,7 @@ SpreadEvidence DistributedStore::replicate_all(const ObjectId& id, std::span<con
   const auto outcomes = call_all(
       _context.routes(), _executor, std::move(requests), asked.size(), _options.object_transfer_call, peer_call_watch(), &_calls,
       [&] { return *left_of(until); }, take_here);
+  for (size_t i = 0; i < asked.size(); ++i) note_placed(asked[i].id, id, claims[i], outcomes[i]);
   note_spread(evidence, asked, outcomes);
   if (foreground) {
     // As put_on notes a foreground copy's bytes.
@@ -5230,12 +5351,14 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       _context.routes().call(
           to, message::put_object, message::encode_object(sending->id, data, std::nullopt, _context.buffers()->take(data.size() + message::object_overhead)),
           FrameType::speculative, _options.object_transfer_call, _executor,
-          [weak = std::weak_ptr<Shared>(_shared), plan = sending, id = sending->id, peer = to.id, host = to.host, bytes, seq, extent](CallOutcome outcome) {
+          [weak = std::weak_ptr<Shared>(_shared), plan = sending, id = sending->id, peer = to.id, host = to.host, bytes, seq, extent,
+           claims = owe_placed(to.id, sending->id)](CallOutcome outcome) {
             const auto shared = weak.lock();
             if (!shared) return;
             ReadLock alive(shared->alive);
             auto* store = shared->store;
             if (!store) return;
+            store->note_placed(peer, id, claims, outcome);
             const bool ok = outcome.reply && outcome.reply->type == dannan::net::message::ok;
             store->time_repair("push " + to_string(id).substr(0, 8) + " answered " + (ok ? "1" : "0"));
             if (ok) {

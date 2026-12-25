@@ -1197,6 +1197,21 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   // One pass over the members behind: the marks of the retired dropped, then each member present
   // walked a bounded step in turn, until all are done or have failed, or owed_retry has passed.
   void walk_claims(const std::stop_token& stop);
+  // The claims of one step, and how many dots it may have: each is a message and a journal frame on the peer.
+  using ClaimsByDot = std::map<contract::RetentionDot, std::vector<ObjectId>>;
+  static constexpr size_t most_dots_a_step = 64;
+  // Makes on `target` the claims of `by_dot` on those of `ids` it holds. False when any was not made.
+  bool claim_step(const dannan::membership::NodeRecord& target, contract::RetentionClass object_class, const std::vector<ObjectId>& ids, ClaimsByDot& by_dot);
+
+  // A copy pushed to a peer carries this node's claims on the object, made there once it lands: a node
+  // that never claimed an object never frees its copy. Marks `peer` behind, durably, before the bytes go,
+  // when the object is claimed here; the ticket, or zero, goes to note_placed() with the answer.
+  uint64_t owe_placed(const dannan::identity::NodeId& peer, const ObjectId& id);
+  // Leaves the answer to the owed thread, which reads the ledger. Called on the executor.
+  void note_placed(const dannan::identity::NodeId& peer, const ObjectId& id, uint64_t ticket, const dannan::net::CallOutcome& outcome)
+      DANNAN_EXCLUDES(_owed_mutex);
+  // Makes the claims of the copies that landed since the last call. The owed thread's.
+  void claim_placed(const std::stop_token& stop) DANNAN_EXCLUDES(_owed_mutex);
   // Makes on `target` the claims of one step on from `cursor`, and moves `cursor` past them. False,
   // the cursor left, when any was not made; `done` when the walk has come to its end.
   bool walk_step(const dannan::membership::NodeRecord& target, ledger::WalkCursor& cursor, bool& done);
@@ -1297,6 +1312,19 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   dannan::contract::Mutex _owed_mutex;
   std::condition_variable_any _owed_wake;
   bool _owed_due DANNAN_GUARDED_BY(_owed_mutex) = false;
+  /// A copy pushed to a peer and answered, or given up on, its claims there not settled yet.
+  struct PlacedCopy {
+    enum class Answer : uint8_t { landed, refused, none };
+    dannan::identity::NodeId peer;
+    ObjectId id;
+    /// What owe_placed() gave: zero for an object not claimed when it was sent.
+    uint64_t ticket = 0;
+    Answer answer = Answer::none;
+  };
+  /// At most placed_claims of them.
+  std::vector<PlacedCopy> _placed DANNAN_GUARDED_BY(_owed_mutex);
+  /// The peers a copy sent with no ticket landed on past that bound.
+  std::set<dannan::identity::NodeId> _placed_missed DANNAN_GUARDED_BY(_owed_mutex);
   /// The last lost object a pass asked for; the owed thread's alone.
   std::optional<ObjectId> _lost_cursor;
   /// The members a pass has seen in the roster since the start; the owed thread's alone.
