@@ -286,7 +286,7 @@ other places a `put_object` request is built, :1213 and :4477, still to be read.
   gap already told to LDC: garbage kept, never data lost.
 - Cases: seeds 82 (a repeated write), 83 (past the bound), 84 (stopped between the copy and its claim). Not covered by a case: a refused push, and the crash window with ticket 0.
 
-### The third commit, copies pulled (settled from the code at 5ab2e7f50; no code yet)
+### The third commit, copies pulled (settled from the code at 5ab2e7f50; the reds are 2e11afe5e)
 
 Line numbers are store/distributed_store.cpp at 5ab2e7f50.
 
@@ -311,3 +311,7 @@ Line numbers are store/distributed_store.cpp at 5ab2e7f50.
   job that adopts, stores and lands it. The cache is looked at before `lists.unavailable`, as now. No answer lands as `try_later`: a fetch would have found nobody either.
 - **A copy kept in passing** (`LocalCopy`) carries the node that served it, which `finish_fetch` knows, so only `make_local` and that promotion ask every member. Its claims are asked
   for only when it is to be stored as DATA, between the cache's admission and the store's: no DATA credit is held while a peer is asked, here or anywhere else.
+- **The reds (2e11afe5e, not yet run).** `StoreMessages.AQuestionOfClaimsIsAnsweredForTheLeadingIdsWithTheirDots`; `SimStore.ACopyRepairPullsOntoANewMemberIsClaimedThere` (seed 85) and
+  `ACopyAskedForOnANewMemberIsClaimedThere` (86); `StoreRepair.CopiesFetchedManyToAMessageTakeTheClaimsOfTheirHolder`, `ACopyFetchedAloneTakesTheClaimsOfItsHolder`,
+  `ACopyWhoseClaimsCannotBeHadIsNotStoredUntilTheyCan` and `ACopyPromotedFromTheCacheTakesTheClaimsOfTheMembersPresent`. The encoders are stubs there. A read answered from the
+  cache queues a local copy as well (`enqueue_local_copy`), with no server to name: it asks every member, on the local writer's thread.
