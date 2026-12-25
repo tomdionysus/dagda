@@ -2545,6 +2545,32 @@ void starts_from_node_1(SimNodes& nodes) {
   };
 }
 
+// The members node `i`'s status names under `line`; "no such line" when it has none.
+std::string members_named(SimNodes& nodes, test::SimStore& stores, size_t i, const std::string& line) {
+  stores.node(i).publish_status();
+  const auto values = nodes.node(i).context().status().snapshot().values;
+  const auto found = values.find("dagda.store." + line);
+  return found == values.end() ? "no such line" : std::get<std::string>(found->second);
+}
+
+// A store's first pass over what it owes marks every member it knows of, once. That pass waits on the machine's
+// clock and not the case's, so it may come after a member that joins later, whose claims the walk then makes
+// whatever placed its copies. Only a walk that ends clears node 1's mark here, so the first pass is over by then.
+void see_the_first_pass_out(World& world, SimNodes& nodes, test::SimStore& stores, const heads::SpaceId& space) {
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto written = write_persisted(world, stores, 2, bytes("named while node 1 was away"));
+  ASSERT_TRUE(written.met);
+  const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(2).registers().commit(space, {heads::RegisterOp::put("away", bytes("names it"), {written.id})}, deadline, executor, done);
+  });
+  ASSERT_TRUE(named) << "the commit never answered";
+  ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
+  ASSERT_TRUE(test::run_paced(world, [&] { return !members_named(nodes, stores, 2, "claims_behind").empty(); })) << "node 1 was never marked";
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return members_named(nodes, stores, 2, "claims_behind").empty(); })) << "node 1 was never walked";
+}
+
 // A member that joins after the commit is owed nothing for it, and is given a copy by repair. That
 // copy carries the claims the node placing it holds: a node that never claimed an object never frees
 // its copy, so unclaimed it would outlive the register that names it.
@@ -2571,6 +2597,7 @@ TEST(SimStore, ACopyRepairPlacesOnANewMemberIsClaimedThere) {
   ASSERT_TRUE(named) << "the commit never answered";
   ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
   ASSERT_TRUE(stores.api(2).claims().retained(contract::RetentionClass::data, written.id));
+  ASSERT_NO_FATAL_FAILURE(see_the_first_pass_out(world, nodes, stores, space));
 
   nodes.start(0);
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
@@ -2941,6 +2968,7 @@ struct ClaimsOwed {
     for (size_t k = 0; k < count; ++k) out.push_back(write_persisted(world, stores, 2, before_the_join(k)).id);
     name(space, "k", out);
     EXPECT_TRUE(until([&] { return claimed_on(1, out) == out.size() && status("claims_behind").empty(); })) << "never claimed on the two";
+    see_the_first_pass_out(world, nodes, stores, space);
     nodes.start(0);
     EXPECT_TRUE(until([&] { return everyone_knows_everyone(nodes); }));
     EXPECT_EQ(claimed_on(0, out), 0u);
@@ -2977,13 +3005,8 @@ struct ClaimsOwed {
     return static_cast<size_t>(
         std::count_if(ids.begin(), ids.end(), [&](const auto& id) { return stores.api(i).claims().retained(contract::RetentionClass::data, id); }));
   }
-  // The members node 2's status names under `line`; "no such line" when it has none.
-  std::string status(const std::string& line) {
-    stores.node(2).publish_status();
-    const auto values = nodes.node(2).context().status().snapshot().values;
-    const auto found = values.find("dagda.store." + line);
-    return found == values.end() ? "no such line" : std::get<std::string>(found->second);
-  }
+  // The members node 2's status names under `line`.
+  std::string status(const std::string& line) { return members_named(nodes, stores, 2, line); }
   std::string names(std::vector<size_t> members) {
     std::vector<dannan::identity::NodeId> ids;
     for (const auto i : members) ids.push_back(nodes.id(i));
