@@ -1737,7 +1737,9 @@ void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent
     EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when << ", the head before held: " << holds_parent(b);
     EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
   });
-  if (parent == Parent::refused_once) EXPECT_GT(refusals.load(), 0u) << "never asked, so nothing is tested";
+  if (parent == Parent::refused_once) {
+    EXPECT_GT(refusals.load(), 0u) << "never asked, so nothing is tested";
+  }
   a.interpose({});
   EXPECT_FALSE(b.data().has(garbage));
   EXPECT_TRUE(b.data().has(kept));
