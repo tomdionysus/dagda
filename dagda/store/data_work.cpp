@@ -8,6 +8,7 @@
 #include "dagda/store/data_work.h"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 
@@ -97,13 +98,56 @@ void DataResourceArbiter::foreground_presence_ends(std::function<std::optional<s
   _foreground_present_for = std::move(present_for);
 }
 
+void DataResourceArbiter::share(const contract::WorkShareOptions& options) {
+  contract::check(options);
+  Lock lock(_mutex);
+  _share = options;
+  _background_share = options.background_reserved;
+}
+
+void DataResourceArbiter::promise_background(double share) {
+  Lock lock(_mutex);
+  _background_share = std::clamp(share, _share.background_reserved, _share.background_bound);
+}
+
+bool DataResourceArbiter::leaves_room_locked(FrameType frame, uint64_t bytes) const {
+  const auto lower_capacity = _capacity_bytes - _foreground_reserve_bytes;
+  const auto leaves = [&](WorkClass work, const Owed& owed) DANNAN_REQUIRES(_mutex) {
+    if (!_waits.waiting(work) || !owed.asked || !owed.covers(owed.asked)) return true;
+    // The pressure gate would refuse it whoever stood back.
+    if (_monitor && _monitor->pressured() && _lower_active >= _min_background_under_pressure) return true;
+    if (!foreground(frame))
+      return _used_bytes + bytes + owed.asked <= _capacity_bytes && _lower_used_bytes + bytes + owed.asked <= lower_capacity &&
+             (!_background_concurrency || _lower_active + 1 < _background_concurrency);
+    // Kept out by the lower classes' own limits: a user's request takes nothing from it.
+    if (_lower_used_bytes + owed.asked > lower_capacity || (_background_concurrency && _lower_active >= _background_concurrency)) return true;
+    return _used_bytes + bytes + owed.asked <= _capacity_bytes;
+  };
+  switch (dannan::sched::work_class(frame)) {
+    case WorkClass::foreground:
+      return leaves(WorkClass::loader, _loader_owed) && leaves(WorkClass::speculative, _speculative_owed);
+    case WorkClass::loader:
+      // Both owed: bulk writes first, so neither waits for the other.
+      return _loader_owed.covers(bytes) || leaves(WorkClass::speculative, _speculative_owed);
+    default:
+      return leaves(WorkClass::loader, _loader_owed);
+  }
+}
+
+void DataResourceArbiter::refused_locked(FrameType frame, uint64_t bytes) {
+  if (!foreground(frame)) (dannan::sched::work_class(frame) == WorkClass::loader ? _loader_owed : _speculative_owed).asked = bytes;
+}
+
 bool DataResourceArbiter::foreground(FrameType frame) noexcept { return dannan::sched::work_class(frame) == WorkClass::foreground; }
 
 bool DataResourceArbiter::available_locked(FrameType frame, uint64_t bytes, bool* refused_for_pressure) const {
   if (refused_for_pressure) *refused_for_pressure = false;
   if (_used_bytes > _capacity_bytes - bytes) return false;
+  if (!leaves_room_locked(frame, bytes)) return false;
   if (foreground(frame)) return true;
-  if (_waits.waiting(WorkClass::foreground)) return false;
+  const bool speculative = dannan::sched::work_class(frame) == WorkClass::speculative;
+  const bool owed = (speculative ? _speculative_owed : _loader_owed).covers(bytes);
+  if (!owed && _waits.waiting(WorkClass::foreground)) return false;
   // Law 3: the loader yields to pressure only when a foreground user is
   // present; a slow device nobody is reading from must not hold a bulk
   // write back. Speculative work yields to pressure alone. Presence is asked only
@@ -111,7 +155,7 @@ bool DataResourceArbiter::available_locked(FrameType frame, uint64_t bytes, bool
   if (_monitor && _monitor->pressured() && _lower_active >= _min_background_under_pressure) {
     const bool present =
         _waits.waiting(WorkClass::foreground) > 0 || _used_bytes > _lower_used_bytes || (_foreground_recently_active && _foreground_recently_active());
-    if (dannan::sched::work_class(frame) == WorkClass::speculative || present) {
+    if (speculative || present) {
       if (refused_for_pressure) *refused_for_pressure = true;
       return false;
     }
@@ -120,7 +164,7 @@ bool DataResourceArbiter::available_locked(FrameType frame, uint64_t bytes, bool
   const auto lower_capacity = _capacity_bytes - _foreground_reserve_bytes;
   if (bytes > lower_capacity) return false;
   if (_lower_used_bytes > lower_capacity - bytes) return false;
-  if (dannan::sched::work_class(frame) == WorkClass::speculative && _waits.waiting(WorkClass::loader)) return false;
+  if (speculative && !owed && _waits.waiting(WorkClass::loader)) return false;
   return true;
 }
 
@@ -143,6 +187,22 @@ DataResourceArbiter::Lease DataResourceArbiter::admit_locked(FrameType frame, ui
       ++_speculative_admissions;
       break;
   }
+  bool due = false;
+  const auto account = [&](WorkClass work, Owed& owed, double share) DANNAN_REQUIRES(_mutex) {
+    if (dannan::sched::work_class(frame) == work) {
+      owed.earned -= std::min(owed.earned, bytes * millionths);
+      // The next in its queue asks for about as much, and says how much when it looks.
+      if (!_waits.waiting(work)) owed.asked = 0;
+    }
+    if (!owed.asked) return;
+    const bool before = owed.covers(owed.asked);
+    owed.earned = std::min(owed.asked * millionths, owed.earned + bytes * static_cast<uint64_t>(std::lround(share * static_cast<double>(millionths))));
+    due = due || (!before && owed.covers(owed.asked));
+  };
+  account(WorkClass::loader, _loader_owed, contract::loader_share(_share, _loader_queued));
+  account(WorkClass::speculative, _speculative_owed, _background_share);
+  // A waiter whose turn it has become may have room now.
+  if (due) _changed.notify_all();
   return Lease(*this, frame, bytes);
 }
 
@@ -162,12 +222,15 @@ std::optional<DataResourceArbiter::Lease> DataResourceArbiter::acquire(const Dat
     bounds.deadline = work.deadline();
     bounds.cancelled = work.cancellation();
     bounds.no_progress = _no_progress_deadline;
+    const bool bulk = work_class == WorkClass::loader;
+    if (bulk) _loader_queued += bytes;
     const auto poll = work.cancellation() ? cancellation_poll : std::chrono::milliseconds{0};
     bounds.cancellation_poll = poll;
     const auto outcome = _waits.wait(
         lock, _changed, work_class, bounds, [&]() DANNAN_REQUIRES(_mutex) { return _stopping; },
         [&]() DANNAN_REQUIRES(_mutex) {
           const bool admissible = available_locked(frame, bytes, &refused_for_pressure);
+          if (!admissible) refused_locked(frame, bytes);
           // A refusal for pressure can end with nothing released: the foreground user's
           // window closing, which nothing notifies, so the wait looks again then (the
           // monitor leaving pressure notifies, as a release does). The wait reads its
@@ -188,6 +251,7 @@ std::optional<DataResourceArbiter::Lease> DataResourceArbiter::acquire(const Dat
           if (refused_for_pressure) ++_pressure_refusals;
         },
         nothing_to_ask);
+    if (bulk) _loader_queued -= bytes;
     if (outcome == OrderedWaits::Outcome::admitted) return admit_locked(frame, bytes);
     if (outcome == OrderedWaits::Outcome::gave_up) return std::nullopt;
     // Macha's line word for word, its field names too: what an operator's search finds.
@@ -211,6 +275,8 @@ std::optional<DataResourceArbiter::Lease> DataResourceArbiter::try_acquire(const
   bool refused_for_pressure = false;
   if (_stopping || _waits.waiting(dannan::sched::work_class(frame)) || !available_locked(frame, bytes, &refused_for_pressure)) {
     if (refused_for_pressure) ++_pressure_refusals;
+    // The size its queue's head asks for is the one that counts, when it has one.
+    if (!_waits.waiting(dannan::sched::work_class(frame))) refused_locked(frame, bytes);
     return std::nullopt;
   }
   return admit_locked(frame, bytes);

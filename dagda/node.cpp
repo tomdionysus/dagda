@@ -453,6 +453,7 @@ void Node::open() {
       _credit = std::make_unique<store::DataResourceArbiter>(
           admission.data_inflight_bytes, admission.foreground_reserve_bytes, admission.background_concurrency, admission.no_progress, _context.time().source(),
           [&activity, quiet] { return activity.recently_active(dannan::sched::WorkClass::foreground, quiet); }, _context.logger("dagda.credit"));
+      _credit->share(_options.share);
       // When that window closes, so a waiter turned away for the user looks again then.
       _credit->foreground_presence_ends([&activity, quiet]() -> std::optional<std::chrono::milliseconds> {
         const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(activity.idle_for(dannan::sched::WorkClass::foreground));
@@ -939,6 +940,7 @@ class StageTime {
 void Node::earn_background(dannan::contract::TimePoint now, bool present) {
   // A user at a peer paces repair too: earned as if nobody were present, its debt would be forgotten.
   _background.earn(now, _repair->promised(), present || _repair->paced_by() != 0);
+  if (_credit) _credit->promise_background(_repair->promised());
 }
 
 dannan::contract::TimePoint Node::turn_ends(unsigned stages) const {

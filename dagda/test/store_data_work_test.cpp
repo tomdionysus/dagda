@@ -551,6 +551,14 @@ TEST(StoreDataWork, EachLowerClassGetsItsShareOfTheCreditBesideThoseAboveIt) {
   }
 }
 
+// The share given to background work is the one it gets: at half, one round of the user's pays for it.
+TEST(StoreDataWork, ARaisedShareIsPaidSooner) {
+  dannan::test::SteppedTime time;
+  DataResourceArbiter arbiter(4 * mib, mib, 0, 1h, time);
+  arbiter.promise_background(0.50);
+  EXPECT_EQ(rounds_until_admitted(arbiter, FrameType::foreground, 4 * mib, FrameType::speculative), 1);
+}
+
 // What the share cannot help holds nobody back: background work kept out by the ceiling on lower
 // work, however long it has waited, never costs a user a request.
 TEST(StoreDataWork, AShareTheCeilingKeepsOutHoldsNoUserBack) {
