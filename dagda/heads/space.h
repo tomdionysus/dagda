@@ -692,7 +692,9 @@ class DAGDA_EXPORT Space {
   std::optional<SpaceView> current(const dannan::sched::WorkContext& work) const DANNAN_EXCLUDES(_view_mutex);
   /// Moves the current view to `at`, a head held here, when the view is behind it: a caught-up
   /// answer of true is followed by a read at none that sees what it covered (the maintainer,
-  /// 2026-12-02). Nothing when the view is at or past it, or when `at` is not held here. Calls
+  /// 2026-12-02). Nothing when the view is at or past it, when `at` is not held here, or when it is
+  /// the genesis record, which says nothing of what the members hold: a read of a space not founded
+  /// yet still asks them. Calls
   /// the owner's SpaceSpec::on_head as any read that moves the view does. Asks no peer.
   void follow(const HeadIdentity& at) DANNAN_EXCLUDES(_view_mutex);
   /// This node's own head, with no peer asked; with several heads, the one carrying the

@@ -38,6 +38,11 @@ Changed:
   since it answers at the first majority. In the C++ API `heads::SpaceServices::confirm` answers a
   `heads::MajorityOffer`, which `heads::CommitNotReplicated` is now made from. Nothing on the wire or on disk changes.
   `docs/guide/registers.md`, "A commit that outlives its node".
+- **A space nobody has founded is never read from the collector's own look at it.** The collector's inventory, and a
+  caught-up answer, left a view of the genesis record in a space not founded yet. For 250 ms after, `local` and
+  `converged` reads were answered from it as finished, with no member asked. Now they leave none, and a read asks the
+  members as it always should have. A `current` read of such a space finds nothing, where it could find an empty view.
+  The space still holds no sweep back, unless this node's replica of it lost its heads and has not recovered them.
 - **A keep-both space sweeps a tombstone only when every member that may hold the space is known to have it.** A
   member whose state has a head space it has not opened yet now answers `space_held_not_open` in place of
   `space_not_open`, and holds the sweep, named in `sweep_held_by`, until it opens the space or is retired. Before, a

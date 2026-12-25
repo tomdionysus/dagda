@@ -98,6 +98,9 @@ std::optional<SpaceView> Space::current(const dannan::sched::WorkContext& work) 
 }
 
 void Space::follow(const HeadIdentity& at) {
+  // Genesis is what a space holds before anyone has written it, so a view of it would answer reads
+  // that must first ask the members.
+  if (at.generation <= 1) return;
   {
     Lock lock(_view_mutex);
     if (_view_state && (_view_generation > at.generation || (_view_generation == at.generation && _view_hash == at.hash))) return;

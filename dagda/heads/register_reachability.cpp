@@ -95,7 +95,9 @@ std::optional<std::string> registers_behind(const RegisterSpaces& registers, con
     for (const auto& [id, map] : registers.snapshot()) {
       const auto* space = map ? spaces->find(id) : nullptr;
       const auto* exchange = space ? spaces->exchange(id) : nullptr;
-      if (exchange && exchange->known_generation() > space->current_generation()) return "a register space has a newer generation than its view";
+      // No view counts as genesis, which is what the exchange answers for a space nobody is known to have founded.
+      if (exchange && exchange->known_generation() > std::max<uint64_t>(space->current_generation(), 1))
+        return "a register space has a newer generation than its view";
     }
   if (stamp(registers, spaces) != generation) return "a register space has moved since the inventory was published";
   return std::nullopt;
@@ -267,7 +269,10 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
         // What every other usable head names stays too, whichever a merge keeps.
         for (const auto& head : heads)
           if (head.hash != view->hash) read(space->view_of(HeadIdentity{head.generation, head.hash}), &head);
-      } else {
+      } else if (heads.size() != 1 || heads.front().generation > 1 || space->replica().recovery_required()) {
+        // Genesis alone names nothing: a space nobody is known to have founded holds no sweep back. One a
+        // peer founded is seen by registers_behind() once heard of, and its objects are kept by their claims.
+        // A replica that lost its heads shows genesis too, and what it held is unknown until it has recovered.
         out.complete = false;
       }
     } catch (const contract::MaintenanceStopping&) {
