@@ -1,10 +1,23 @@
 # Claims owed to peers are journalled (item 9)
 
-Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, and the debt is the member's (B). The five conditions are in
-`TODO/ACTIVE.md`, item 9. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on 1468f9db9.
+Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, and the debt is the member's (B). LDC's two sets of conditions are below. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on 1468f9db9.
 Status: the class is built and tested (8584dfb21, 20 of 20 with g++, one run; its cases were written with it, not seen red).
-Nothing calls it yet. The four reds of `SimStore` are queued on build node C (`claims-run.sh`). The heads half of the interface is declared
+The store does not call it yet. The four reds of `SimStore` are queued on build node C (`claims-run.sh`). The heads half of the interface is declared
 with its reds (2150ccc24, being run red on build node A) and mended (e2fb59540, syntax checked only). The wiring is at the end of this file.
+
+## The loss, and LDC's first conditions
+
+A commit claims on its own node before it accepts (heads/space.cpp:704, :716); its claims on the peers are queued after the acceptance (:654) and made later by the replicator (heads/exchange.cpp:1875). Four ways they are lost:
+- (a) the queue is in memory, so a stop before the replicator runs loses it; (b) an attempt that throws is logged and not tried again (exchange.cpp:1882); (c) past `owed_claim_bytes_max` the oldest are dropped (space.cpp:1003); (d) a DATA claim on fewer than `write_copies` nodes is owed nowhere (distributed_store.cpp:3564) and heads/spaces.cpp:55 ignores the result.
+- It costs a copy when the peer has not heard the head for the whole grace with its gates open: an unclaimed orphan with an owner registered; with none, a copy whose older claims are all released.
+**LDC's ruling: the journal, not strict claims before the acknowledgement** (LDC tells the maintainer, who may overrule). Conditions, all before the tag:
+1. One forced red for each of (a) to (d).
+2. No drop anywhere: a journal at its bound refuses new commits with a named reason, and the status says why. `owed_dropped` goes, or stays zero with a test.
+   Two cases pin the drop as Macha has it and change with the ruling, not deleted: `HeadsCommit.OwedClaimsPastTheirBoundDropTheOldest` (heads_space_test.cpp:768) and `HeadsExchange.ClaimsOwedToSlowPeersStayWithinTheirBound` (heads_exchange_test.cpp:1367).
+Reds (a) and (d) go beside `SimStore.AWriterRestartedAloneKeepsItsDataDebtUntilItsPeersReturn` (sim_store_test.cpp:2406): the peers hold their copies and go away, the writer commits a register whose `refs` name the object, and the peers must come to hold the claim (`claims().retained(data, id)`); for (a) the writer also restarts before they return.
+3. The debt is durable before the acknowledgement, shown by a crash case: never an acknowledgement with no debt.
+4. Read and answer: what a majority commit's evidence counts; whether repair's copies get a claim. If they do not, the same journal covers them, forced red.
+5. registers.md and the durability section of objects.md state the order (claims on peers follow the acknowledgement and are journalled before it) and what the grace then covers.
 
 ## What the reading settled
 
@@ -38,7 +51,7 @@ LDC's conditions on it, all before the 0.9.0 tag:
 5. The entries by object keep the refusal at their bound. Say how they can reach it in practice; a status line has the count.
 6. The guides describe B and keep A under "Rejected", with the cliff as the reason.
 
-The five first conditions (`TODO/ACTIVE.md`, item 9) stand, read against B: a red for each loss path, no drop anywhere.
+The five first conditions (above) stand, read against B: a red for each loss path, no drop anywhere.
 The debt is made in `Space::claim`, before `accept_locally`, and for a merge before `publish_commit`.
 
 ## Rejected: A, a journal entry for each object
