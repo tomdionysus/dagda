@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -70,7 +71,8 @@ struct DAGDA_EXPORT ReplicaDiagnostics {
 //
 // Files, in `directory`: history.log, checkpoint.meta and journal.log are the
 // domain's content, under its key; heads.meta, author.meta and set-aside.meta are
-// this node's standing, under its node-local key; recovery.required and
+// this node's standing, under its node-local key, as is author-proofs.meta, what the
+// collector has learnt of the clock's authors; recovery.required and
 // author-chain-broken are text markers, whose authority is their existence. A
 // quarantine is `<name>.corrupt.<n>`, the first n free.
 //
@@ -190,6 +192,21 @@ class DAGDA_EXPORT Replica {
   };
   // Neither with no record, or one that cannot be read: the first mutation reports that.
   OwnAuthors own_authors() DANNAN_EXCLUDES(_mutex);
+
+  // What the collector has learnt of the authors in this space's clock (register_reachability.h). One file, so
+  // the two are lost together: a proof without what contradicts it would release what it must not.
+  struct AuthorProofs {
+    std::set<NodeId> own;    // Shown to be a space's own.
+    std::set<NodeId> nodes;  // Known to be a node's id, whatever `own` says.
+    bool operator==(const AuthorProofs&) const = default;
+  };
+  // As last kept. Nothing where nothing was, where the file cannot be read, and in a directory found at the open
+  // to be a copy put back, whose proofs may be older than what contradicts them. Waits as author_waits.
+  AuthorProofs author_proofs() DANNAN_EXCLUDES(_proofs_mutex);
+  // Keeps `proofs` durably in place of what was kept; nothing is written where they are the same. Where they
+  // cannot be written a warning says so and what was kept before goes too; the next call writes them again.
+  // Waits as author_waits.
+  void keep_author_proofs(const AuthorProofs& proofs) DANNAN_EXCLUDES(_proofs_mutex);
 
   std::optional<HistoryEntry> history_entry(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
   std::optional<HistoryLinks> history_links(const Hash256& hash) const DANNAN_EXCLUDES(_mutex);
@@ -358,6 +375,8 @@ class DAGDA_EXPORT Replica {
   void note_set_aside_locked() DANNAN_REQUIRES(_mutex);
   void load_set_aside_since_locked() DANNAN_REQUIRES(_mutex);
   void persist_set_aside_since_locked() DANNAN_REQUIRES(_mutex);
+  void load_author_proofs_locked() DANNAN_REQUIRES(_proofs_mutex);
+  void drop_author_proofs() const;
   HistoryEntry history_for_current(std::span<const uint8_t> delta = {}) DANNAN_REQUIRES(_mutex);
   // The cached value for `record`, decoded and cached if it has none.
   std::shared_ptr<const Materialization> cache_materialization_locked(const Record& record) const DANNAN_REQUIRES(_mutex);
@@ -401,6 +420,7 @@ class DAGDA_EXPORT Replica {
   // a new author id.
   const std::filesystem::path _author_chain_broken_path;
   const std::filesystem::path _set_aside_path;
+  const std::filesystem::path _author_proofs_path;
   const std::filesystem::path _recovery_path;
   const std::shared_ptr<const domain::StorageKey> _content_key;
   const std::shared_ptr<const domain::StorageKey> _local_key;
@@ -411,6 +431,7 @@ class DAGDA_EXPORT Replica {
   const Bytes _heads_aad;
   const Bytes _author_aad;
   const Bytes _set_aside_aad;
+  const Bytes _author_proofs_aad;
   const std::shared_ptr<const Codec> _codec;
   const Record _genesis;
   const bool _accept_pristine_genesis_authority;
@@ -434,6 +455,10 @@ class DAGDA_EXPORT Replica {
   mutable dannan::contract::IoMutex _compute_mutex DANNAN_ACQUIRED_BEFORE(_mutex);
   // Held across journal resets, heads writes and their syncs, and history reads.
   mutable dannan::contract::IoMutex _mutex;
+  // Held across the proofs' file; taken alone.
+  mutable dannan::contract::IoMutex _proofs_mutex;
+  // As the file holds them, once it has been read.
+  std::optional<AuthorProofs> _author_proofs DANNAN_GUARDED_BY(_proofs_mutex);
 
   Record _current DANNAN_GUARDED_BY(_mutex);
   Record _committed DANNAN_GUARDED_BY(_mutex);

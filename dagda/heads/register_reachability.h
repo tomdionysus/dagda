@@ -51,7 +51,9 @@ struct SpaceView;
 /// In any space a head gives it that is a plain commit of that peer's whose registers name another
 /// node than the commit's author. Any other is clocked at zero. The node every register read names as
 /// its writer is a node id for good, whatever was proven, so an author that is also a writer is not
-/// released. Proof is kept in memory, so after a start a peer's garbage waits until it is read again.
+/// released. What was learnt of the authors a space's clock lists, that they are a space's own or a
+/// node's id, is kept in a file of the space's (Replica::keep_author_proofs) and read again at the next
+/// start. Where that file is lost, a peer's garbage waits until its author is shown again.
 ///
 /// It answers no retirements, no batches and no CONTROL epoch: with no owner, CONTROL is never
 /// swept.
@@ -119,6 +121,11 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   // Takes the author of `head` as a space's own when the commit proves it is no node's id.
   void prove(const Space& space, const RegisterMap& map, const Record& head, const SpaceView& view, const RegisterWriters& writers);
 
+  // Takes what each space of `spaces` not yet asked has kept of its clock's authors.
+  void recall(const std::vector<Open>& spaces);
+  // Has each space of `spaces` keep what is known of its clock's authors; one that cannot be read now keeps what it had.
+  void remember(const std::vector<Open>& spaces);
+
   RegisterSpaces& _registers;
   Spaces* const _spaces;
   const std::function<std::vector<NodeId>()> _nodes;
@@ -126,6 +133,8 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   std::set<NodeId> _known_nodes;
   // The peers' authors a commit has shown to be a space's own.
   std::set<NodeId> _proven;
+  // The open spaces whose kept proofs are in the two sets above.
+  std::set<SpaceId> _recalled;
   // The release heads answered, the newest last; a few are kept.
   std::vector<Release> _releases;
   std::optional<uint64_t> _last_stamp;

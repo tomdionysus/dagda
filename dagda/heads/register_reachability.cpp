@@ -151,6 +151,45 @@ void RegisterReachability::prove(const Space& space, const RegisterMap& map, con
   if (author && !writers.newest.contains(*author)) _proven.insert(*author);
 }
 
+void RegisterReachability::recall(const std::vector<Open>& spaces) {
+  std::set<SpaceId> recalled;
+  for (const auto& entry : spaces) {
+    if (!_recalled.contains(entry.id)) {
+      auto* space = _spaces->find(entry.id);
+      if (!space) continue;
+      const auto kept = space->replica().author_proofs();
+      _proven.insert(kept.own.begin(), kept.own.end());
+      _known_nodes.insert(kept.nodes.begin(), kept.nodes.end());
+    }
+    recalled.insert(entry.id);
+  }
+  _recalled = std::move(recalled);
+}
+
+void RegisterReachability::remember(const std::vector<Open>& spaces) {
+  for (const auto& node : _nodes()) _known_nodes.insert(node);
+  for (const auto& entry : spaces) {
+    auto* space = _spaces->find(entry.id);
+    if (!space) continue;
+    try {
+      const auto heads = space->usable_head_identities();
+      if (heads.empty()) continue;
+      // Only what the clock lists can be released under, so the file grows no further than the clock.
+      Replica::AuthorProofs kept;
+      for (const auto& at : heads)
+        for (const auto& [author, sequence] : space->fields(space->view_of(at)).clock) {
+          if (_proven.contains(author)) kept.own.insert(author);
+          if (_known_nodes.contains(author)) kept.nodes.insert(author);
+        }
+      space->replica().keep_author_proofs(kept);
+    } catch (const contract::MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception&) {
+      continue;
+    }
+  }
+}
+
 uint64_t RegisterReachability::generation() { return stamp(_registers, _spaces); }
 
 uint64_t RegisterReachability::known_generation() {
@@ -163,6 +202,7 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
   contract::Reachability out;
   out.complete = true;
   const auto spaces = open();
+  recall(spaces);
   Sha256Hasher stamp;
   hash_text(stamp, "dagda.register-reachability.generation");
   for (const auto& entry : spaces) {
@@ -214,12 +254,15 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
   }
   out.generation = spaces.empty() ? 0 : as_generation(stamp.finish());
   _last_stamp = out.generation;
+  remember(spaces);
   return out;
 }
 
 std::optional<contract::Hash256> RegisterReachability::release_head() {
   const auto spaces = open();
   if (spaces.empty()) return std::nullopt;
+  recall(spaces);
+  const auto known = _known_nodes.size();
   std::vector<HeldSpace> held;
   auto spaces_own = _proven;
   Sha256Hasher hash;
@@ -243,6 +286,7 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
     held.push_back(std::move(one));
   }
   for (const auto& node : _nodes()) _known_nodes.insert(node);
+  if (_known_nodes.size() != known) remember(spaces);
   std::set<NodeId> elsewhere;
   try {
     elsewhere = listed_elsewhere();

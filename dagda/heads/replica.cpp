@@ -40,6 +40,8 @@ using dannan::encoding::hex;
 using dannan::net::Reader;
 using dannan::net::Writer;
 
+constexpr Magic author_proofs_magic{'D', 'G', 'A', 'P', 'R', 'F', '0', '1'};
+
 constexpr uint8_t journal_prepare_full = 1;
 constexpr uint8_t journal_prepare_delta = 2;
 constexpr uint8_t journal_seed_full = 3;
@@ -153,6 +155,7 @@ Replica::Replica(ReplicaOptions options)
       _author_path(options.directory / "author.meta"),
       _author_chain_broken_path(options.directory / "author-chain-broken"),
       _set_aside_path(options.directory / "set-aside.meta"),
+      _author_proofs_path(options.directory / "author-proofs.meta"),
       _recovery_path(options.directory / "recovery.required"),
       _content_key(required_key(options.content_key)),
       _local_key(required_key(options.local_key)),
@@ -163,6 +166,7 @@ Replica::Replica(ReplicaOptions options)
       _heads_aad(options.aad(options.magics.heads)),
       _author_aad(options.aad(options.magics.author)),
       _set_aside_aad(options.aad(options.magics.set_aside)),
+      _author_proofs_aad(options.aad(author_proofs_magic)),
       _codec(required_codec(options.codec)),
       _genesis(genesis_record(options.codec->genesis())),
       _accept_pristine_genesis_authority(options.accept_pristine_genesis_authority),
@@ -184,9 +188,15 @@ Replica::Replica(ReplicaOptions options)
 
 void Replica::settle_own_files(bool fresh) {
   Lock lock(_mutex);
-  (void)_own_files.settle(
+  const auto opened = _own_files.settle(
       fresh, [this]() DANNAN_REQUIRES(_mutex) { return recorded_author_locked(); },
-      [this](const NodeId& next) DANNAN_REQUIRES(_mutex) { follow_author_locked(next); });
+      [this](const NodeId& next) DANNAN_REQUIRES(_mutex) {
+        // Before the directory is marked as this node's own again, so a stop between the two is found by the next open.
+        drop_author_proofs();
+        follow_author_locked(next);
+      });
+  // A copy in which nobody has written has no author to turn.
+  if (opened == OwnFiles::Opened::copy) drop_author_proofs();
 }
 
 // Who authors here, by the record alone; nobody where there is none, or where it does not open,
@@ -561,6 +571,61 @@ Replica::OwnAuthors Replica::own_authors() {
   out.own.insert(out.own.end(), _author.past.begin(), std::prev(_author.past.end()));
   out.node = _author.past.back();
   return out;
+}
+
+void Replica::load_author_proofs_locked() {
+  if (_author_proofs) return;
+  _author_proofs.emplace();
+  if (!std::filesystem::exists(_author_proofs_path)) return;
+  try {
+    const auto plaintext = open_file(*_local_key, author_proofs_magic, _author_proofs_aad, read_whole(_author_proofs_path));
+    Reader reader(plaintext);
+    AuthorProofs read;
+    for (auto* ids : {&read.own, &read.nodes})
+      for (auto left = reader.u32(); left > 0; --left) ids->insert(NodeId{reader.fixed<16>()});
+    reader.finish();
+    _author_proofs = std::move(read);
+  } catch (const std::exception& error) {
+    // Lost proofs only make a peer's garbage wait until they are read again.
+    _logger.warn("the record of the peers' authors is unreadable: " + std::string(error.what()));
+  }
+}
+
+void Replica::drop_author_proofs() const {
+  std::error_code error;
+  const bool removed = std::filesystem::remove(_author_proofs_path, error);
+  if (error) throw std::runtime_error("cannot remove " + _author_proofs_path.string() + ": " + error.message());
+  if (removed) sync_directory(_author_proofs_path, _files);
+}
+
+Replica::AuthorProofs Replica::author_proofs() {
+  Lock lock(_proofs_mutex);
+  load_author_proofs_locked();
+  return *_author_proofs;
+}
+
+void Replica::keep_author_proofs(const AuthorProofs& proofs) {
+  Lock lock(_proofs_mutex);
+  load_author_proofs_locked();
+  if (*_author_proofs == proofs) return;
+  Writer plain;
+  for (const auto* ids : {&proofs.own, &proofs.nodes}) {
+    plain.u32(static_cast<uint32_t>(ids->size()));
+    for (const auto& id : *ids) plain.fixed(id.bytes);
+  }
+  try {
+    replace_file(_author_proofs_path, seal_file(*_local_key, author_proofs_magic, _author_proofs_aad, plain.data()));
+    _author_proofs = proofs;
+  } catch (const std::exception& error) {
+    _logger.warn("the record of the peers' authors cannot be written: " + std::string(error.what()));
+    // The file may hold a proof that `proofs` contradicts.
+    _author_proofs.emplace();
+    try {
+      drop_author_proofs();
+    } catch (const std::exception& kept) {
+      _logger.warn(kept.what());
+    }
+  }
 }
 
 void Replica::load_journal() {
