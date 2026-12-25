@@ -17,6 +17,7 @@ Dannan 0.16.0 is not tagged; this is no release.
   returned nothing for a timer booked off the world's thread, where 0.16.0 expects a `contract::Cancel`; the suite crashed at the first
   SimStore case. 6c77b6dac, `-Werror=return-type` in every build; it stops the old fixture at sim_nodes.h:431, seen once.
 - It lacks 88cefefc3 and 5f0d17deb, which come with the stack (LDC and Louhi told).
+- The pair is installed read-only on all four Pis at /root/dagda-0160c, `dagda-prefix/usr` and `prefix/usr`, with stamps and PAIR-SUMS.
 
 ## Background work's share: the branch's tip, and the repeated repair pass (2026-12-25)
 
