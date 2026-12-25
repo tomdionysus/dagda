@@ -1350,5 +1350,51 @@ TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
   EXPECT_EQ(read_object(world, stores, 0, id), data);
 }
 
+// The two orders the case above leaves to chance, each forced: the peers return one after the other,
+// or only after the writer has tried again alone. A writer that counts only the members it has heard
+// of since its start takes the debt for paid and forgets the member still away.
+void a_restarted_writer_pays_both(uint64_t seed, bool tries_alone) {
+  World world(seed);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  const auto written = write_persisted(world, stores, 2, bytes("owed across a restart"));
+  ASSERT_TRUE(written.met);
+  const auto id = written.id;
+
+  nodes.stop(2);
+  nodes.start(2);
+  ASSERT_TRUE(stores.up(2));
+  ASSERT_EQ(stores.node(2).store().owed_count(), 1u) << "the debt was lost in the restart";
+  const auto forgotten = [&] { return stores.node(2).store().owed_count() == 0; };
+  // Past the retry's 30 s, with neither peer heard of.
+  if (tries_alone) (void)test::run_paced(world, forgotten, std::chrono::seconds(40));
+  nodes.start(0);
+  if (!tries_alone) {
+    ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id); })) << "the first peer back was never paid";
+    // Time for the pass that paid it to end.
+    (void)test::run_paced(world, forgotten, std::chrono::seconds(5));
+  }
+  const size_t owed = stores.node(2).store().owed_count();
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
+      << "the owed copies never reached the returning nodes: node 0 " << stores.api(0).objects().has(id) << ", node 1 " << stores.api(1).objects().has(id)
+      << "; debts before node 1 returned: " << owed;
+}
+
+TEST(SimStore, ARestartedWriterPaysPeersThatReturnOneAfterTheOther) { a_restarted_writer_pays_both(88, false); }
+
+TEST(SimStore, ARestartedWriterThatTriedAgainAlonePaysPeersThatReturn) { a_restarted_writer_pays_both(89, true); }
+
 }  // namespace
 }  // namespace dagda
