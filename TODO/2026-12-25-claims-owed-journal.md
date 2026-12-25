@@ -290,7 +290,7 @@ other places a `put_object` request is built, :1213 and :4477, still to be read.
 
 Line numbers are store/distributed_store.cpp at 5ab2e7f50.
 
-- **The message.** `object_claims` = 775, `object_claims_reply` = 776, both on the control lane in any class, DATA claims only. The request is `encode_ids`, at most
+- **The message.** `object_claims` = 777, `object_claims_reply` = 778 (775 and 776 are the wrap keys'), both on the control lane in any class, DATA claims only. The request is `encode_ids`, at most
   `max_fetch_batch`. The reply: u32 how many of the ids asked are answered, in order and at least one, then for each u32 n and (origin 16, u64 sequence) x n.
   It is bounded by dots (65536 a reply; the first id always whole), and the puller asks again for the ids left, so no object is ever too much claimed to be pulled.
   The server answers from its ledger (`claims(data, id).adds`) under a control slot, busy otherwise.
