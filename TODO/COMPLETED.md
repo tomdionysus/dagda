@@ -4,6 +4,11 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## Item 9, what its runs have shown so far (2026-12-25)
+
+- **Item 9's heads half, read (owedred3, owedgreen3; build node A, 2026-12-25 05:47Z):** red 7 of 7 failed on their own assertions, green 7 of 7 passed. The trees differ only in `heads/space.cpp`, and the build log shows it compiled and the library linked again between the two; the earlier owedred, owedred2 and owedgreen linked an old object and prove nothing.
+- **The walk** (walkred 85cba88b4, walkgreen af167467c): red, the ten SimStore cases failed on their own assertions; green, nine of ten. The tenth, the member no roster names, is open in ACTIVE.md.
+
 ## The collector's proof through a merge (mend B, 2026-12-25)
 
 build node C, tree 09769abd2, one run: 572 passed, 9 skipped (the Macha fixtures), 2 failed, both of mend B's cases; nothing was

@@ -311,6 +311,7 @@ Line numbers are store/distributed_store.cpp at 5ab2e7f50.
   job that adopts, stores and lands it. The cache is looked at before `lists.unavailable`, as now. No answer lands as `try_later`: a fetch would have found nobody either.
 - **A copy kept in passing** (`LocalCopy`) carries the node that served it, which `finish_fetch` knows, so only `make_local` and that promotion ask every member. Its claims are asked
   for only when it is to be stored as DATA, between the cache's admission and the store's: no DATA credit is held while a peer is asked, here or anywhere else.
+- **The setup of every case where node 0 joins last was wrong until a298a8da7** (seeds 74, 82 to 86): `SimNodes` starts every node from node 0, so the other two never met. They now start from node 1. Any red or green of those cases from before it is void.
 - **The reds (2e11afe5e, not yet run).** `StoreMessages.AQuestionOfClaimsIsAnsweredForTheLeadingIdsWithTheirDots`; `SimStore.ACopyRepairPullsOntoANewMemberIsClaimedThere` (seed 85) and
   `ACopyAskedForOnANewMemberIsClaimedThere` (86); `StoreRepair.CopiesFetchedManyToAMessageTakeTheClaimsOfTheirHolder`, `ACopyFetchedAloneTakesTheClaimsOfItsHolder`,
   `ACopyWhoseClaimsCannotBeHadIsNotStoredUntilTheyCan` and `ACopyPromotedFromTheCacheTakesTheClaimsOfTheMembersPresent`. The encoders are stubs there. A read answered from the
