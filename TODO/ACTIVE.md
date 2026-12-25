@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25 03:33Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
+**At 2026-12-25 03:40Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
 - `feature/caught-up-count` (8edea5f38, build/wt-caught): item 2a. Red seen 5 of 5.
 - `feature/collector-parent` (09769abd2, build/wt-parent): item 3. Reds seen.
 - `feature/holders-clock` (f1e20aacb red, aa77881f2 mend, build/wt-holders): item 4's two mends.
@@ -17,12 +17,13 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 `feature/upgrade-guide` (on 63492e81c, build/wt-unheard) holds docs/guide/upgrade.md uncommitted until the journey proves its steps.
 
-**Running, do not poll:** neptune, /root/dagda-w015, 1 core until 09:30Z: `green-run.sh` (landgreen = 09769abd2; waiter bd4uqr7h0), then `rest-run.sh` (holdersred, emptyred, unheardred, shortred, then shortgreen = 63492e81c, the one green for the stack to item 7; waiter b4srlyo2a). After unfounded-run.sh: `claims-run.sh` (item 9's four reds on b013ae76b, all four expected to fail; waiter b4byv8n4t). jupiter, /root/upgrade-journey, 1 core until about 04:02Z: `run.sh`, run 5; steps 01 to 10 have held twice.
+**Running, do not poll:** neptune, /root/dagda-w015, 1 core until 09:30Z: `rest-run.sh` (holdersred, emptyred, unheardred, shortred, then shortgreen = 63492e81c, the one green for the stack to item 7; waiter b4srlyo2a). After unfounded-run.sh: `claims-run.sh` (item 9's four reds on b013ae76b, all four expected to fail; waiter b4byv8n4t). jupiter, /root/upgrade-journey, 1 core until about 04:02Z: `run.sh`, run 5; steps 01 to 10 have held twice.
 
 **Next, in order:**
 0. Item 9 (in hand; joins 0.9.0): `TODO/2026-12-25-claims-owed-journal.md`. The reds for (a), (b), (d) and repair's copy are written (b013ae76b) and queued on neptune, not yet built with g++ or run. Repair's copies get no claim (condition 4). Ruled 2026-12-25: owe the member, not the object (B), with six conditions in that file. Next: the mend's interface with red (c) and the crash case, then the mend.
 1. Item 8: read `unfounded-run.out` (red: three HeadsCaughtUp/NodeMaintenance view cases and the lost-heads case; the two forced cases are guards, green); tell Lugh the commit (its P8.3 joint run waits on it).
-2. landgreen passes: merge the first two branches into develop, push both remotes. The caught-up commit to Louhi, with word that a space without a majority now names a stopped member in `unheard`; counts and commits to LDC.
+2. **landgreen (09769abd2) is NOT green (03:33Z): 572 passed, 9 skipped (Macha fixtures), 2 failed. Nothing merges on it.** Failed: `NodeMaintenance.ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed` (it passed in the `cases` run: timing decides) and `AHeadThatIsNotTheOneAskedForProvesNoPeersAuthor` ("never asked", 0 calls for the record). Mend B is at fault, by reading: `RegisterReachability::prove` asks for the missed parent only while an inventory is built, and `Collector::inventory_step` (collector.cpp:114) builds one only when the generation has moved. So one ask that fails is never made again in a quiet space, though the commit and the design say "tried again at the next inventory". Still open: why the first ask failed with A converged. To do: a forced red (the first ask refused, then answered, no commit between), then the mend: a parent still owed is asked for again at each pass, with no rebuild. caught-up-count alone (8edea5f38) has no failure against it and can land before collector-parent.
+   When both are green: merge into develop, push both remotes. The caught-up commit to Louhi, with word that a space without a majority now names a stopped member in `unheard`; counts and commits to LDC.
 3. The reds of `rest-run.out`, then shortgreen: merge the rest together on that green. Holdersred is red for the starting member, the Dannan-alone and heads-off members, the older Dagda, and the removed register after a reform; two pins are green (heads off over a state that has the space; what an old copy brings back). If the removed-register case stays red with the mend, tell LDC before a third mend. Then item 7's commit to Louhi, item 5's to Aonbharr, all of them and the older-Dagda choice to LDC.
 4. The journey passes: commit the guide, record it, release jupiter.
 
