@@ -83,3 +83,10 @@ An object the member does not hold is skipped: whoever places its copy there lat
 **A gap to tell LDC:** the placer may itself still lack the claim. Its copy is then unclaimed until the next claim: kept
 for ever where the member never claimed it, never lost by this rule alone. The walk of a third node may have passed already.
 Entries by object (condition 5): a commit that brings an object this node does not hold, claimed on a node present.
+
+**What 0.8.6 leaves (seen, 2026-12-25).** In the upgrade journey's copy of the stopped 0.8.6 cluster, `two-named-120` was held
+by all three nodes and claimed on a and b alone; c's copy had no claim, live or released. After the upgrade a and b let go
+of theirs and c's copy stayed. So the gap is in the released version, on a healthy cluster, and an upgrade carries it over.
+Proposed, to put to LDC: a store opened with claims and no journal (its first open on 0.9.0) marks every agreed member as
+behind, once. The walk then claims every copy that something still claims elsewhere. It does not reach a copy whose
+claims were all let go of before the walk: that one stays until 0.10.0's rule for orphans.
