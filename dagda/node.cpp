@@ -569,6 +569,7 @@ void Node::open() {
   step("open availability");
   auto availability = _options.availability;
   if (!availability.time) availability.time = _options.maintenance.time;
+  availability.replication = _options.store.replication;
   _availability = std::make_unique<store::AvailabilityService>(_context, *_ledger, availability);
 
   step("open repair");

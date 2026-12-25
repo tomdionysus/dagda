@@ -378,5 +378,65 @@ TEST_F(LedgerAvailability, WhatIsNotHeldPausesOverTheIdsBesideTheView) {
   EXPECT_EQ(before_stop, 1u);
 }
 
+// ---- What is short of its copies ----
+
+dannan::identity::NodeId peer_numbered(uint8_t n) {
+  dannan::identity::NodeId id;
+  id.bytes[0] = n;
+  return id;
+}
+
+std::shared_ptr<const std::vector<ObjectId>> listed(std::initializer_list<uint32_t> numbers) {
+  std::vector<ObjectId> ids;
+  for (const auto n : numbers) ids.push_back(numbered_id(n));
+  std::sort(ids.begin(), ids.end());
+  return std::make_shared<const std::vector<ObjectId>>(std::move(ids));
+}
+
+// Three peers and two copies: a peer lacking an object is how it should be, and only what fewer
+// than two of the four nodes hold is short.
+TEST(LedgerCopyCount, WithMoreNodesThanCopiesAPeerLackingAnObjectIsNoShortage) {
+  PeerLacks lacks;
+  lacks.lacks = {{peer_numbered(1), listed({1, 2})}, {peer_numbered(2), listed({1, 2})}, {peer_numbered(3), listed({2})}};
+  PeerHolds holds;  // 3 is on two peers, 4 on one.
+  holds.holds = {{peer_numbered(1), listed({3})}, {peer_numbered(2), listed({3, 4})}, {peer_numbered(3), listed({})}};
+  const auto count = count_copies(10, lacks, holds, 3, 2);
+  EXPECT_EQ(count.objects, 10u);
+  EXPECT_EQ(count.below, 2u);      // 2 here alone, 4 there alone.
+  EXPECT_EQ(count.last_copy, 2u);  // The same two.
+}
+
+TEST(LedgerCopyCount, AnObjectShortButNotOnItsLastCopyIsOnlyBelow) {
+  PeerLacks lacks;
+  lacks.lacks = {{peer_numbered(1), listed({1})}, {peer_numbered(2), listed({})}};
+  PeerHolds holds;
+  holds.holds = {{peer_numbered(1), listed({})}, {peer_numbered(2), listed({})}};
+  const auto count = count_copies(1, lacks, holds, 2, 3);
+  EXPECT_EQ(count.below, 1u);
+  EXPECT_EQ(count.last_copy, 0u);
+}
+
+// Three copies wanted and two nodes left: what both hold is short of nothing repair could mend.
+TEST(LedgerCopyCount, NoMoreCopiesAreWantedThanThereAreNodesToHoldThem) {
+  PeerLacks lacks;
+  lacks.lacks = {{peer_numbered(1), listed({7})}};
+  const auto pair = count_copies(5, lacks, {}, 1, 3);
+  EXPECT_EQ(pair.below, 1u);
+  EXPECT_EQ(pair.last_copy, 1u);
+  const auto alone = count_copies(5, {}, {}, 0, 3);
+  EXPECT_EQ(alone.below, 0u);
+  EXPECT_EQ(alone.last_copy, 0u) << "a node by itself has nobody to copy to";
+}
+
+TEST(LedgerCopyCount, APeerThatCouldNotAnswerIsNoProofOfAShortage) {
+  PeerLacks lacks;  // Two peers host; only the first answered.
+  lacks.lacks = {{peer_numbered(1), listed({1})}};
+  PeerHolds holds;
+  holds.holds = {{peer_numbered(1), listed({2})}};
+  const auto count = count_copies(2, lacks, holds, 2, 2);
+  EXPECT_EQ(count.below, 0u);
+  EXPECT_EQ(count.last_copy, 0u);
+}
+
 }  // namespace
 }  // namespace dagda::ledger
