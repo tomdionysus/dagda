@@ -480,6 +480,61 @@ TEST(HeadsCommit, OfTwoHeadsWithNothingOfItsOwnTheLowerHashIsPicked) {
   EXPECT_EQ(outcome.record.previous, lower);
 }
 
+// What local() has shown stays shown: a concurrent head with as many of this node's commits does not
+// displace the one served, whatever its hash, and the next commit stands on what was read.
+TEST(HeadsCommit, AConcurrentHeadDoesNotTakeBackWhatALocalReadHasShown) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  const auto base = space->replica().committed();
+  const auto by = [&](uint8_t who) {
+    auto head = *NeutralCodec::as_head(space->converged().state);
+    head.clock[author(who)] = 1;
+    return record_after(base, neutral_payload(head));
+  };
+  const auto two = by(2);
+  const auto three = by(3);
+  const bool two_is_higher = three.hash < two.hash;
+  const auto& read = two_is_higher ? two : three;
+  const auto& late = two_is_higher ? three : two;
+  const Dot shown{author(two_is_higher ? 2 : 3), 1};
+
+  commit_record(space->replica(), read);
+  ASSERT_EQ(space->local().hash, read.hash);
+  commit_record(space->replica(), late);
+  ASSERT_EQ(space->replica().accepted_heads().size(), 2U);
+  EXPECT_TRUE(space->covers(space->local(), shown)) << "the local view went back to a head without what it had shown";
+
+  const auto outcome = space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.set_note("on", "mine"); }));
+  EXPECT_EQ(outcome.record.previous, read.hash) << "the commit does not stand on what was read";
+  EXPECT_TRUE(space->covers(space->local(), shown));
+}
+
+// The same while a commit is being made: a peer's head that takes the place of the commit's parent, and
+// is read before the commit is accepted, is under the commit when it stands.
+TEST(HeadsCommit, ACommitDoesNotTakeBackAHeadReadWhileItWasMade) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  const auto base = space->replica().committed();
+  auto theirs = *NeutralCodec::as_head(space->converged().state);
+  theirs.clock[author(2)] = 1;
+  const auto their_record = record_after(base, neutral_payload(theirs));
+  const Dot shown{author(2), 1};
+
+  bool arrived = false;
+  const auto outcome = space->mutate_delta(neutral_mutation([&](NeutralEditing& editing) {
+    editing.set_note("on", "mine");
+    if (std::exchange(arrived, true)) return;
+    commit_record(space->replica(), their_record);
+    EXPECT_EQ(space->local().hash, their_record.hash);
+  }));
+  ASSERT_TRUE(arrived);
+  const auto after = space->local();
+  EXPECT_TRUE(space->covers(after, shown)) << "the commit took back a head already read";
+  EXPECT_TRUE(space->covers(after, dot_of(outcome))) << "the local view lacks this node's own commit";
+}
+
 // A head's merge parents stay behind: the commit clears them and its delta says so
 // (mgr:1677, :1701, :1830-1831), so it stays a delta.
 TEST(HeadsCommit, ACommitOnAMergeClearsItsParentsAndStaysADelta) {
