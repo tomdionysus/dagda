@@ -263,6 +263,9 @@ struct SimStoreOptions {
   /// A test's own settings for every store it opens, called with the node's index after the
   /// fixture's settings are made; empty for none.
   std::function<void(size_t, NodeOptions&)> configure;
+  /// Whether node i's store stays unopened as its node starts, asked at each start; empty: every
+  /// store opens with its node.
+  std::function<bool(size_t)> opens_later;
 };
 
 /// A Dagda node on each of Dannan's simulated nodes (the maintainer's ruling via Lir, 2026-11-23:
@@ -312,7 +315,7 @@ class SimStore {
     };
     auto host = nodes.host;
     nodes.host = [weak, host](size_t i, dannan::Node& node, bool lost) {
-      if (const auto shared = weak.lock()) shared->open(i, lost);
+      if (const auto shared = weak.lock(); shared && !(shared->options.opens_later && shared->options.opens_later(i))) shared->open(i, lost);
       if (host) host(i, node, lost);
     };
     nodes.stopping.push_back([weak](size_t i) {
