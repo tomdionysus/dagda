@@ -166,6 +166,9 @@ not be made). The stamp of a commit is one above the highest the *head* carries 
 - In a keep-both space a plain put follows what it has *seen*. Made with no path it has seen nothing, so it is kept beside a value it did not
   know of rather than replacing it. In a later-write-wins space the higher stamp wins, so a write made while cut off can lose to a later one, as today.
 
+**A version does not change at the hand-over.** It is the stamp and the writing node (`RegisterVersion`, heads/register_map.h), and a change keeps both. So the
+version in `evidence.written` is the one the holders show for that value, and a later condition on it holds if nothing else has replaced the value.
+
 **Handing over puts the changes on the holders' current head**, with the stamps and dots they were written under, as one commit for each commit made
 here, in order. A head built on an old base is never merged whole: it would still show keys removed since, and could bring them back once their tombstones have gone. A change repeated is
 known by its dot and does nothing the second time. A change is dropped here once a majority of holders has it.
@@ -235,7 +238,8 @@ node given the policy already refuses it. An existing every-node space does not 
    cache, cut off, a put to a key never read, a restart, read back here, rejoined, read at a holder. A remove there says it could not tell; a condition is refused.
 4. Changing the set: a commit finished between the catch-up and the change is still read; the founder retired and every founder replaced;
    a list during a move; the mover dying in each step.
-5. Handing over: a key removed and its tombstone dropped, then an old non-holder and an old holder each return, and it stays removed; a hand-over whose answer is lost, repeated, changes nothing.
+5. Handing over: a key removed and its tombstone dropped, then an old non-holder and an old holder each return, and and it stays removed; a hand-over whose answer is lost, repeated, changes nothing;
+   a put conditioned at the version a cut-off commit answered is taken after the hand-over, and refused as a conflict when another write replaced it.
 6. Leases, caught-up and the sweep over holders. 7. Watches over a heal. 8. The collector, on stages 2 and 3.
 9. The upgrade: refused with one old member, opened after.
 
@@ -246,11 +250,16 @@ when its number no longer fits, and so does placement, which is the store's work
 
 - **A divided space is a fixed number of parts, each a placed space** with its own holders. The number is chosen at opening and recorded; a key's part comes from a hash
   of the key. It is set well above the nodes expected, so growth moves whole parts between nodes and no key ever changes part. The number cannot be changed later; its default, and what a part costs, are to be measured before it is fixed.
-- **A commit's keys must be in one part**, or each key is its own commit with its own answer, which the call says by name. Lir needs only the second.
+- **A commit's keys must be in one part**, or each key is its own commit with its own answer (`written` or `conflict` for each), which the call says by name. Lir needs only the second.
 - **A list by prefix** asks every part and merges in key order, with one cursor that names each part's head. A part that cannot be had makes the page unfinished and is named. Cost: every list touches every part, an empty one too.
 - **A watch by prefix** is a watch on every part. Leases and caught-up are for each part.
 - Dividing by key ranges would make lists cheap and splits dynamic, but needs an agreed, moving split map and moves keys. Not proposed.
 - It can follow the first version. If it is in the format from the start, a host opens divided from its first release and converts nothing: so **the record carries the number of parts from version 1, with 1 the only value accepted until this is built.** That alone does not convert a space opened with 1.
+
+- **Lir's use (2026-12-25), for the measuring:** each SUBSCRIBE with a wildcard lists by the text before it, so `#` and `+/x` list everything, and clients that reconnect together do it at
+  once. Measure many short-prefix lists at a time with most parts empty, and the later pages of a long list, before the default number of parts is chosen.
+- **A cost of placing at all, not of dividing:** a node cut off that holds neither the space nor its nodes in the cache cannot give a whole list, where an every-node space could. In a
+  divided space one missing part does that to every list that covers it. Lir takes to the maintainer what a subscribing client is then told.
 
 **Wills do not need it.** A space for each node, holding that node's connections' wills, is a sensible count. Ending such a space when its node is retired
 is "spaces say when they end" of collection liveness: decided, not built. Until it is, an emptied space stays and costs its record and an empty tree on its holders.
