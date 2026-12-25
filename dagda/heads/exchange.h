@@ -188,6 +188,14 @@ struct DAGDA_EXPORT PublishedCommit {
 /// once a round and not once a space. One round's; the next asks every peer afresh.
 using PeersPassedOver = std::set<NodeId>;
 
+/// Why nobody has founded a space, as this node's last turns found it.
+enum class Unfounded {
+  waiting,  ///< It waits: for the node that founds it to run, or for the peers to settle first.
+  refused,  ///< This node's last run to found it failed, and none has succeeded since.
+};
+/// The reason's name, as Status shows it.
+DAGDA_EXPORT const char* unfounded_name(Unfounded why) noexcept;
+
 /// What one turn of metadata repair did.
 struct DAGDA_EXPORT RepairTurn {
   /// Demand stands, or stands again.
@@ -412,9 +420,10 @@ class DAGDA_EXPORT Exchange {
   /// unanswered join it. None: this turn's alone. Throws only what a stop throws.
   RepairTurn repair_turn(std::stop_token stop, bool forced = false, PeersPassedOver* round = nullptr);
   /// Nobody is known to have founded the space, and the last run could not or waits for its founder:
-  /// genesis alone here, no head lost, no later generation heard of. It names nothing. As
+  /// genesis alone here, no head lost, no later generation heard of. It names nothing. The
+  /// value is why; none when the space is founded or not known to be unfounded. As
   /// repair_turn(), one owner at a time.
-  bool unfounded() const;
+  std::optional<Unfounded> unfounded() const;
   /// When a turn next has anything to do, with demand standing.
   std::optional<dannan::contract::TimePoint> turn_due() const;
 

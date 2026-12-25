@@ -2083,9 +2083,14 @@ std::optional<dannan::contract::TimePoint> Exchange::retry_trigger_due() const {
   return std::min(*_retry_first + _options.convergence_max_delay, _retry_last + _options.convergence_settle);
 }
 
-bool Exchange::unfounded() const {
+const char* unfounded_name(Unfounded why) noexcept { return why == Unfounded::refused ? "refused" : "waiting"; }
+
+std::optional<Unfounded> Exchange::unfounded() const {
   const auto& replica = _space->replica();
-  return (_failed || _waited) && !replica.recovery_required() && replica.committed_generation() <= 1 && known_generation() <= 1;
+  if (!_failed && !_waited) return std::nullopt;
+  if (replica.recovery_required() || replica.committed_generation() > 1 || known_generation() > 1) return std::nullopt;
+  // A failed run stands until another run: a wait after it does not hide the refusal.
+  return _failed ? Unfounded::refused : Unfounded::waiting;
 }
 
 std::optional<dannan::contract::TimePoint> Exchange::turn_due() const {

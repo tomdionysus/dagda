@@ -481,8 +481,15 @@ which agree with it:
 
 Until a space is founded a `current` read finds no view, and any other read asks the members first.
 Neither the collector's inventory nor a caught-up answer changes that. Beside a founded space, one nobody
-could found, or that waits for its founder, holds back neither the sweep nor repair of the node, and `dagda.heads.unfounded` in Status names
-it. An unfounded space still holds the sweep on a node configured as a joiner, on a node with no space
+could found, or that waits for its founder, holds back neither the sweep nor repair of the node. `dagda.heads.unfounded` in Status names every such space
+with its reason, as `<space>:<reason>`, comma-separated; the reason is what follows the last colon:
+
+- `waiting`: the node that founds it, the lowest active id, has not yet run, or the peers have not settled.
+  A new cluster passes through this, for the lease space too, so alarm on it only past a bound of your own.
+- `refused`: this node tried to found it and could not, for a member not heard from say. Alarm on it at once.
+  It stands until a later try succeeds or another node's founding is heard of.
+
+The reason is this node's own: while the founder says `refused`, the others say `waiting`. An unfounded space still holds the sweep on a node configured as a joiner, on a node with no space
 founded, where its replica lost its heads and has not recovered them, and where a founding has been heard of
 whose head is not here yet.
 

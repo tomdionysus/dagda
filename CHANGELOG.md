@@ -19,8 +19,9 @@ Changed:
   for a member not heard from say, held back garbage collection for every space of the node, and stopped repair and
   the local stages in each pass that tried it; on a node waiting for another to found it, it held back what the
   other spaces had to release. Beside a founded space it now holds back nothing, and the new
-  `dagda.heads.unfounded` in Status names it. A founding heard of whose head is not here yet still holds the marking
-  of garbage, and a node with no space founded waits as before.
+  `dagda.heads.unfounded` in Status names it with its reason, `<space>:waiting` or `<space>:refused`.
+  A founding heard of whose head is not here yet still holds the marking of garbage, and a node with no space
+  founded waits as before.
 - **NOTICE: caught up counts what a majority write counts, and names the members that stopped.** In a space with
   `majority`, a node is caught up when it and the members it covers are more than half of Dannan's agreed members, the
   set a write there needs a majority of. Members that had stopped in an orderly way, and those answering that the

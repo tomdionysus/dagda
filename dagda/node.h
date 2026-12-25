@@ -757,7 +757,7 @@ class DAGDA_EXPORT Node {
     bool hold_pass = true;
     // Demand stands in a space, or came since the round began.
     bool dirty = true;
-    // The spaces nobody could found, by name (Exchange::unfounded()). Beside a founded one
+    // The spaces nobody has founded, each as <name>:<why> (Exchange::unfounded()). Beside a founded one
     // they count in neither of the above.
     std::vector<std::string> unfounded{};
   };

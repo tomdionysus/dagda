@@ -1222,8 +1222,9 @@ std::vector<heads::RepairTurn> Node::convergence_round_locked(std::stop_token st
     bool founded = false;
     for (auto* exchange : _spaces->exchanges()) {
       turns.push_back(exchange->repair_turn(stop, forced, &passed_over));
-      turns.back().unfounded = exchange->unfounded();
-      if (turns.back().unfounded) state.unfounded.push_back(exchange->name());
+      const auto unfounded = exchange->unfounded();
+      turns.back().unfounded = unfounded.has_value();
+      if (unfounded) state.unfounded.push_back(exchange->name() + ":" + heads::unfounded_name(*unfounded));
       founded = founded || exchange->space().replica().committed_generation() > 1;
     }
     // A space nobody could found names nothing, and may wait for good on a member away: it holds
@@ -1602,8 +1603,8 @@ void Node::stop_maintenance() {
 //   maintenance.verify_recorded, maintenance.verify_lost,
 //   maintenance.verify_passes, maintenance.heads_repaired,
 //   maintenance.history_truncations;
-//   heads.spaces, heads.unfounded (the spaces nobody could found yet, by name,
-//   comma-separated); and for each space under heads.<name>.: generation, history_records,
+//   heads.spaces, heads.unfounded (the spaces nobody has founded yet, each as
+//   <name>:waiting or <name>:refused, comma-separated); and for each space under heads.<name>.: generation, history_records,
 //   history_file_bytes, history_resident_payload_bytes, historical_requests,
 //   historical_reconstructions, historical_deltas_applied,
 //   materialization_cache_hits, _misses, _evictions, _entries, _bytes, _limit_bytes,
