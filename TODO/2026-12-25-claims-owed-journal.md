@@ -285,3 +285,24 @@ other places a `put_object` request is built, :1213 and :4477, still to be read.
 - **A copy pushed from bytes read elsewhere** (`catch_up`, `settle_owed`, on a node that holds no copy and so has no claim in its ledger) carries no claim. It is the remaining
   gap already told to LDC: garbage kept, never data lost.
 - Cases: seeds 82 (a repeated write), 83 (past the bound), 84 (stopped between the copy and its claim). Not covered by a case: a refused push, and the crash window with ticket 0.
+
+### The third commit, copies pulled (settled from the code at 5ab2e7f50; no code yet)
+
+Line numbers are store/distributed_store.cpp at 5ab2e7f50.
+
+- **The message.** `object_claims` = 775, `object_claims_reply` = 776, both on the control lane in any class, DATA claims only. The request is `encode_ids`, at most
+  `max_fetch_batch`. The reply: u32 how many of the ids asked are answered, in order and at least one, then for each u32 n and (origin 16, u64 sequence) x n.
+  It is bounded by dots (65536 a reply; the first id always whole), and the puller asks again for the ids left, so no object is ever too much claimed to be pulled.
+  The server answers from its ledger (`claims(data, id).adds`) under a control slot, busy otherwise.
+- **The puller, one helper** `adopt_claims(source, ids, until)`: asks, then `_claims.retain_batch` by dot under `claim_locks().in_batches`, before the copy is stored. True only when
+  every id was answered and recorded. It blocks, so it is called from a store job or a caller's thread, never a completion.
+- **Who is asked: the node that served the bytes.** `ReadResult::served_by` has it; `FetchDone` (:3519 calls it) is to pass `fetch->served_by` too.
+- **The places a pulled copy is stored:** `fetch_many_from`'s job (:4999; one question for all the ids sent), repair's `fetch_one` (:5503; refused = `try_later`),
+  `make_local`'s `keep` after `get_remote` (:4744-4747; within the caller's deadline).
+- **Bytes from the cache, or kept in passing** (`make_local` :4742, repair's promotion :5737, `_local_copies` with no cache :3581) have no source: every member present that
+  runs a store is asked, and the claims of all that answer are taken. None answering while there are such members: not stored. No such member: stored, since nobody can say.
+- **A dot the puller has already released** (its head is newer than the source's): the maintenance pass releases every claimed id that is not live under the clock
+  (`release_unreferenced`), so a late claim goes at the next pass. The same holds for a pushed copy's claims and the walk's.
+- **Reds:** `ACopyRepairPullsOntoANewMemberIsClaimedThere` (seed 85) must be a pull: node 2, whose repair would push, has the claims; assert on node 0's `pulled_copies`.
+  One for `ensure_local` on a new member (seed 86). One where the source does not answer `object_claims`: the copy is not stored, and is once it answers.
+  store_messages_test.cpp pins the two messages.
