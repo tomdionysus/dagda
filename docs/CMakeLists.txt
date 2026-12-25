@@ -27,6 +27,7 @@ set(DAGDA_DOC_HEADERS
   lease/keeper.h
   lease/lease.h
   lease/lease_space.h
+  ledger/claim_debts.h
   ledger/owed_copies.h
   ledger/retention.h
   node.h
