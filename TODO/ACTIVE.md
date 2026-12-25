@@ -1,16 +1,16 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-24 (the Pis' clock). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-25 (UTC). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25 01:12Z.** develop is d39125acb. Running on neptune, 1 core claimed until 03:31Z (others wait; release when it ends): `next-run.sh` in /root/dagda-w015 (`next-run.out`, `next-<tree>-*.log`): trees/caughtred, then trees/missedred (the collector branch at 80b34cc2c). Local waiter bkx8247zk wakes this session. **Next, in order:**
+**At 2026-12-25 01:15Z.** develop is d39125acb. Running on neptune, 1 core claimed until 03:31Z (others wait; release when it ends): `next-run.sh` in /root/dagda-w015 (`next-run.out`, `next-<tree>-*.log`): trees/caughtred, then trees/missedred (the collector branch at 80b34cc2c). Local waiter bkx8247zk wakes this session. **Next, in order:**
 1. missedred: `ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed` is to fail, `AQuietPeersGarbageGoesByTheRegistersItHasStanding` to pass (mend C). Read at 00:58Z on e4797b22d: the restart case (A) and the keep-both case (C) red once, each because the garbage stays after sixty days. The missed-parent case (B) passed without its mend: a head stored as a delta brings its chain back to the nearest whole body, the parent with it; only a head served whole comes alone. It now forces that (the serving node cuts its history while the parent's holder is away).
 2. 2a: build trees/caughtred and see the five cases of 9b31308ab red once, each for its reason (`HeadsCaughtUp.*`), then trees/caughtgreen (57fe44e58, the mend, contracts, guides and NOTICE) with the same filter green. Merge; the commit to Louhi with word that a space without a majority now names a stopped member in `unheard`; counts and commits to LDC. Other suites use majority spaces: the full suite before the 0.9.0 cut is their check.
 3. The two test mends are landed (below, COMPLETED.md); rebase `feature/caught-up-count` onto them, as both touch heads_caught_up_test.cpp and caught_up.h.
-4. Item 3 below, in build/wt-parent (80b34cc2c, local, clean, not built here): mend C is af5054f65, its red read. A next: a sealed file per space under the node-local key, after the pattern of heads/own_files.cpp (`seal_file`, `open_file`, `replica_aad`, a durable replace), written by `RegisterReachability`, which node.cpp:607 builds. Then B, the further red cases (collector-proof.md, Tests), registers.md and the changelog.
+4. Item 3 below, in build/wt-parent (80b34cc2c, local, clean, not built here): mend C is af5054f65, its red read. **A is being written now**, in heads/replica.{h,cpp} and heads/register_reachability.{h,cpp}; how is settled in collector-proof.md under A. Then B, the further red cases (collector-proof.md, Tests), registers.md, the class contract in register_reachability.h:47-54, and the changelog.
 5. Hosted CI on d39125acb: read it once. On 74d610128 (run 51692969139) it was green throughout.
 Nothing waits on the maintainer except `durable` after a clean stop (LDC takes it) and, later, the 0.9.0 cut. Lir is queued for its own suite on 74d610128 and reports.
 - **0.9.0's remaining code, in LDC's order. Every step red first; no reruns as evidence.** (Lease L1, L2, L5 is on develop 73c2c9e16.)

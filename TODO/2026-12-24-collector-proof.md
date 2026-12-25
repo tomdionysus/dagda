@@ -1,6 +1,6 @@
 # How the collector learns that an author is a space's own
 
-Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). By reading develop 73c2c9e16; nothing here is built yet. It follows `2026-12-11-forgotten-node.md`, whose rules stand:
+Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). Read from develop 73c2c9e16; built on `feature/collector-parent` (C written, A and B to come). It follows `2026-12-11-forgotten-node.md`, whose rules stand:
 an author not proven is clocked at zero, and disproof wins over proof.
 
 ## The fault (0.8.5 and 0.8.6)
@@ -19,6 +19,13 @@ parent, and keeps the proof in memory. So a peer's garbage stays with no bound:
 proven, and the node ids that registers have named (the disproof, `_known_nodes`). Both, because a proof kept without what contradicts it
 could release wrongly after a restart. Only ids the space's clock lists are kept, so it grows no further than the clock and goes with the
 space. A file that cannot be read counts as empty: garbage waits, nothing is released wrongly. Closes 1.
+
+*How A is built (settled 2026-12-25).* The space's `Replica` owns the file, `author-proofs.meta`: it already has the directory, the node-local
+key, the associated-data rule and the injected durable replace, so the root wires nothing new. `RegisterReachability` recalls it when it first
+sees a space open, in `inventory()` and in `release_head()` both, and saves after a space's inventory and when a node id becomes known; it
+writes only on a change. Proof and disproof share one file so that they are lost together, which is safe; proof lost alone would be too, but
+disproof lost alone would not. A proof is a fact that never changes, so an older copy put back is safe, and another node's copy does not open
+under this node's key. A save that fails is warned of and tried again at the next pass: it neither spoils the inventory nor stops a release.
 
 **B. Ask for the missed parent by its hash.** The head names its parent's hash. Where the parent is not held, the pass asks peers for that
 record with `get_history_record`, which exists. The record's hash is checked over its fields (`valid_record`, record.h:160), so a peer can
