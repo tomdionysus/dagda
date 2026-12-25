@@ -22,7 +22,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 - **Waits on LDC:** the law text; telling the maintainer of the 0.10.0 placements below.
 - **Dannan's answer on its simulator (2026-12-25):** a call to a node that is down is dropped and never fails there. Its mend is a 0.17.0 candidate,
   proved in its own simulator tests first, the maintainer asked before the simulator changes. Our fixture's wrapper (`feature/down-node-calls`) stays until a release says otherwise.
-- **L2's design file: `2026-12-25-placed-register-spaces.md`** (draft 1 written 2026-12-25, sent to LDC, Dannan and Lir; no code before LDC answers).
+- **L2's design file: `2026-12-25-placed-register-spaces.md`** (draft 2, 2026-12-25, after Dannan's and Lir's answers; no code before LDC answers. The holder record is one agreed register per space, since Dannan's slot sets cannot serve today; open with LDC: where dividing a large key set goes).
 
 **At 2026-12-25, 12:20Z. In hand:** item E, all of its code and docs written, not built or run (build/wt-share, 72c547846); 0.8.7's TSan red and green on build node A (claim `main`, 2 cores, until 14:49Z; then `run.sh build`, `run.sh suite`, a claim each); item B's down-node cases on build node C (claim `downcalls`, 1 core, until 13:06Z; then hold-run.sh there). The maintainer in this session: "Resume everything"; "Yes, cut 0.8.7"; the background-share answers (Decisions). develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed: `feature/stack-090` (build/wt-stack, 224a7bc0a).
 
