@@ -63,6 +63,10 @@ endif()
 # Where an install puts things; before any target names its install paths.
 include(GNUInstallDirs)
 
+# Never only a warning, in any build type or target: a lambda that returned on one path and not on the other built, and
+# crashed at run time (the simulated schedule, on the move to Dannan 0.16.0).
+add_compile_options(-Werror=return-type)
+
 add_library(dagda_warnings INTERFACE)
 target_compile_options(dagda_warnings INTERFACE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wno-sign-conversion)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
