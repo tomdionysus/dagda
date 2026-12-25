@@ -28,7 +28,8 @@ Changed:
 - **The survey and the inventory's build are paid from background work's share.** Each walks everything referenced, and
   neither was held beside a user; a survey for what the node had itself gained was not paced at all, so a node taking
   writes could walk it all again in every pass. An owner that runs the steps itself gets both inside
-  `Repair::survey` and `Collector::inventory_step`, which may now answer `held_back` for the share too, and a gate says
+  `Repair::survey` and `Collector::inventory_step`, which may now answer `held_back` for the share too, with
+  `retry_at` for when to ask again (a held survey is in `AvailabilityService::due()`), and a gate says
   "inventory behind, its rebuild held back".
 - **NOTICE: caught up counts what a majority write counts, and names the members that stopped.** In a space with
   `majority`, a node is caught up when it and the members it covers are more than half of Dannan's agreed members, the

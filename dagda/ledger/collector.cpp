@@ -120,9 +120,11 @@ InventoryStep Collector::inventory_step(const std::function<void()>& pause, bool
   const auto generation = _provider.generation();
   const bool stale = !out.inventory || !out.inventory->complete() || out.inventory->generation() != generation;
   if (!stale) return out;
-  if (out.inventory && (!may_rebuild || (_services.share_wait && _services.share_wait().count() > 0))) {
-    out.held_back = true;
-    return out;
+  if (out.inventory) {
+    const auto wait = may_rebuild && _services.share_wait ? _services.share_wait() : std::chrono::nanoseconds{};
+    if (wait.count() > 0) out.retry_at = started + wait;
+    out.held_back = !may_rebuild || out.retry_at;
+    if (out.held_back) return out;
   }
   struct Paid {
     const CollectorServices& services;
