@@ -125,7 +125,25 @@ copy, or just back from a cut, could claim at an epoch already given out. What t
 
 From 0.9.0 the majority is of the cluster's *agreed members*: every node that has joined, up or down
 (Dannan's `Nodes::members()`). Before, it was of the nodes active just then, so after about 30 s of a split each
-side counted itself as the whole cluster, and both could be granted one lease. Now at most one side can.
+side counted itself as the whole cluster, and both could be granted one lease. Now a split alone cannot do that, as
+long as the nodes count the same members. They can count differently: see the known limit next.
+
+**Known limit: each node keeps its own count of the members.** It is a file of the nodes that node has seen join, less
+those retired on it. The nodes do not agree on it, and nothing compares the counts.
+
+- *What holds.* While every node counts the same members, or two counts differ by one member at most, any two majorities
+  share a node, and at most one side is granted a lease.
+- *What does not.* Where two counts differ by two members or more, both sides can have a majority with no node in
+  common, and **both can be granted one lease, even at one epoch**. The counts can come to differ so when:
+  - a node has lost its state, or starts for the first time, and has not heard the others. It counts only itself, so it
+    is a majority alone;
+  - a node was away while two or more members joined or were retired;
+  - a node crashed just after a join, before the join was on its disk;
+  - a member was retired on some of the nodes and not on all.
+
+The mend is open: the count has to become one the members agree, in Dannan, and no release has it yet. Until then,
+change one member at a time with every node up and none cut off, retire on every node that is left, and let a new or
+wiped node take no lease before its `Nodes::members()` lists all the others.
 
 The cost is that no lease is taken, released or taken over while half or more of the members are away:
 
@@ -180,8 +198,9 @@ that acts under a lease must allow for that, and the fence below is how it does.
 
 A holder that is cut off can go on believing for as long as the split lasts. The larger side takes the lease
 over at the next epoch once the absence window has passed, and the fence refuses the old one. Up to 0.8.6 two sides
-could also both be granted a free lease, at one epoch, which no fence tells apart; from 0.9.0 a claim needs a majority
-of the members, so they cannot.
+could also both be granted a free lease, at one epoch, which no fence tells apart. From 0.9.0 a claim needs a majority
+of the members, so they cannot while they count the same members. Where their counts differ by two or more they still
+can (the known limit under "The majority is of the members, not of the nodes that can be heard").
 
 A known fault makes a holder lose a lease it was rightly granted. A release is written at the old epoch plus one. If it
 does not reach a majority, it stays on the node that made it and is offered again when the cluster

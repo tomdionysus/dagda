@@ -391,7 +391,11 @@ Fixed:
   `LeaseKeeperTest.AnEndedLeaseDoesNotStandAgainWhenItsNodeTakesTheNameBack`; `docs/guide/leases.md`).
 - **A lease's majority is of the cluster's agreed members, not of the nodes active just then.** After about 30 s of a
   split each side counted itself as the whole cluster, and both could be granted one lease at one epoch. Now a member
-  that is down or cut off still counts, so at most one side can. **The cost: no lease is taken, released or taken over
+  that is down or cut off still counts, so a split alone no longer does that. **Known limit: each node keeps its own
+  count of the members.** While the counts are the same, or differ by one member at most, at most one side is granted
+  the lease. Where they differ by two or more (a node that lost its state, one away for two or more changes, a join lost
+  in a crash, a member not retired on every node), both sides can still be granted it. The mend is open, and majority
+  commits have the same limit (`docs/guide/leases.md`). **The cost: no lease is taken, released or taken over
   while half or more of the members are away, so in a cluster of two nodes neither takes over from the other while it
   is down.** `Nodes::retire()` takes a node gone for good out of the count. Every majority counts so, a host's own
   majority spaces included (the entry on `heads::RegisterOptions::majority` below; `docs/guide/leases.md`).

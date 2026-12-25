@@ -49,6 +49,8 @@ Retiring a member (`Nodes::retire()`) takes it out of what a caught-up answer co
 majority write counts together. Change the members one at a time, one retired or one joined, and let
 every node left be caught up before the next. Two changes before a write has spread can leave a
 majority that never held it. Nothing refuses the second change today: it is the operator's to keep.
+Each node also counts the members for itself, so a node that lost its state counts itself alone until it hears the
+others (the known limit in leases.md).
 
 A peer head this node does not cover is fetched. With maintenance on, the convergence loop's next
 run does it. With maintenance off, from 0.8.6, one catch-up read at a time runs for it, bounded by

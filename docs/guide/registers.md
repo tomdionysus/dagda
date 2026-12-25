@@ -418,6 +418,11 @@ off still counts. In a cluster of three, two nodes that reach each other finish 
 one cut off from both does not. A cluster of one member is its own majority, and two members need
 both. So no answer claims more nodes than hold the commit.
 
+**Known limit: each node counts the members for itself.** Two majorities are sure to share a node only while the counts
+are the same or differ by one member at most. A node that lost its state and has heard nobody counts itself alone, and
+finishes a commit alone. leases.md lists how else the counts come to differ, and what to do until the mend, which is
+open ("The majority is of the members, not of the nodes that can be heard").
+
 Every commit's evidence counts the nodes, whether it finished or not: `mutation.held` is how many
 were seen to hold it, this node included, `mutation.needed` how many had to, and
 `mutation.members` how many members the cluster has, those away included. `held` is not a count of
