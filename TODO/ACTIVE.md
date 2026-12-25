@@ -27,7 +27,7 @@ The branches in it, red and mend:
 2. Item 9: then tell LDC the counts and the rules it has not heard (`2026-12-25-claims-owed-journal.md`: the member without a store, the unseen member's ghost mark, by-object entries, `drop_covered`, the push's crash window, the cache rule for pulled copies, promotion as a job, `retain_dots`). Not covered by a case through a node: by-object entries held back by a member no roster names.
 3. Item 8: tell Lugh the commit (its P8.3 joint run waits on it). If item 4's removed-register case stays red with the mend, tell LDC before a third mend.
 4. **One build and one whole suite of the stack's tip**, the tracker's mend included, once the named runs are read. Then merge to develop, push develop to both remotes. Then: items 2a and 7 to Louhi, item 5 to Aonbharr, the lock order to Ilmarinen, all of it and the older-Dagda choice to LDC.
-5. The collector starved on a node that is never quiet: two reds, then the proposal to the maintainer (below).
+5. The collector starved on a node that is never quiet: the two reds are written (fff985b52 on `feature/collector-busy`, build/wt-stack, on the tracker's mend; not part of 0.9.0's stack until the maintainer has ruled) and queued on build node A after `bound.sh` (`busy.sh`, trees/busyred, waiter bpuo4asrz). The node case ends with quiet passes that must free the object, so a red says the commits alone held it. Then the proposal to the maintainer (below); no code before the ruling.
 6. LDC has put a 0.8.7 of the lock order alone to the maintainer; no branch until LDC relays the answer.
 
 Local syntax check of a worktree: `W=<tree> bash build/scratch/syntax-parent.sh <files>`.
