@@ -412,8 +412,8 @@ TEST(LeaseHeads, EachUnfinishedAnswerSaysHowItSettled) {
   (void)b.api().leases().read("test", "work");
   ASSERT_TRUE(test::wait_until(
       [&] { return a.api().heads().current(a.api().heads().id_of("lease")).view && b.api().heads().current(b.api().heads().id_of("lease")).view; }));
-  const auto accept_commit = a.options().exchange.numbers.accept_commit;
-  const auto get_heads = a.options().exchange.numbers.get_heads;
+  const auto accept_commit = a.options().exchange.types.accept_commit;
+  const auto get_heads = a.options().exchange.types.get_heads;
 
   // Short of a majority: b refuses every head offered.
   std::atomic<bool> refusing{true};
