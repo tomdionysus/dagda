@@ -461,14 +461,21 @@ TEST(SimStore, AShortCommitNamesTheMembersThatDidNotConfirmIt) {
   test::SimStore stores(nodes);
   const auto space = majority_registers(world, nodes, stores, "test/unconfirmed");
   ASSERT_TRUE(space);
+  const auto put = [&](const char* value) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(0).registers().commit(*space, {heads::RegisterOp::put("k", bytes(value))}, deadline, executor, done);
+    });
+  };
   nodes.network().partition({{0, 1}, {2}});
   ASSERT_TRUE(roster_falls_to(world, nodes, 0, 2)) << "node 0 still lists the node it is cut off from";
+  // The first commit on a founded space reads the peers, and the roster would fall while it waited
+  // for them. One made on a commit asks nobody before its offer.
+  const auto first = put("first");
+  ASSERT_TRUE(first && first->mutation.finished) << (first ? first->mutation.why : "never answered");
 
   // Cut off from the last peer at once, before the roster says so.
   nodes.network().partition({{0}, {1, 2}});
-  const auto cut = call<RegisterEvidence>(world, [&](auto executor, auto done) {
-    stores.api(0).registers().commit(*space, {heads::RegisterOp::put("k", bytes("cut"))}, deadline, executor, done);
-  });
+  const auto cut = put("cut");
   ASSERT_TRUE(cut) << "never answered";
   ASSERT_TRUE(cut->mutation.short_of_majority) << cut->mutation.why;
   EXPECT_EQ(cut->mutation.unconfirmed, std::vector<heads::NodeId>{nodes.id(1)});

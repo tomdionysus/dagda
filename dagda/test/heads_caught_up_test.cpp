@@ -1001,7 +1001,9 @@ TEST(HeadsCaughtUp, ARegisterRemovedAfterAReformDoesNotReturnFromAMemberThatWasS
   dannan::test::SteppedWall wall;
   Cluster cluster;
   ClusterNodeOptions options;
+  // Both the store's wall and the network's, which the stamps are taken from.
   options.wall = &wall;
+  options.network_wall = &wall;
   options.exchange.write_copies = 1;
   auto& a = cluster.add("a", options);
   auto& b = cluster.add("b", options);

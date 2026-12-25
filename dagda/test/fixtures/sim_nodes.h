@@ -247,9 +247,10 @@ inline dannan::net::DeferringHandler answered_on_world(dannan::net::DeferringHan
     } catch (const std::exception& error) {
       handled = Handled::failed(500, "internal", error.what());
     }
-    // Answered by returning: given now, so the `bound` dropped below gives nothing more.
+    // Answered by returning: given now, so the `bound` dropped below gives nothing more. A type
+    // nobody handles is refused as Dannan's scheduler refuses it.
     if (handled.outcome() == Handled::Outcome::unrecognised) {
-      held->fail(501, "unrecognised", "no handler for this type");
+      held->fail(501, "not_implemented", "message is not handled here");
     } else if (handled.outcome() != Handled::Outcome::deferred) {
       (*held)(handled.take_reply());
     }
