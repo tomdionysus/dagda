@@ -3236,6 +3236,10 @@ TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) 
 TEST(SimStore, ACopyRepairPullsOntoANewMemberIsClaimedThere) {
   ClaimsOwed c(85, {}, 0, false);
   const auto ids = c.named_before_node_0_joins(3);
+  // A node fetches what the spaces open on it name, so the new member opens the space and has its head first.
+  const auto space = open_registers(c.world, c.stores, 0);
+  ASSERT_TRUE(reads(c.world, c.stores, 0, space, "k", bytes("names them"))) << "the new member never had the space's head";
+  ASSERT_EQ(c.held_on(0, ids), 0u) << "a copy came before any repair";
   for (int pass = 0; pass < 20 && c.held_on(0, ids) < ids.size(); ++pass) {
     auto repaired = std::async(std::launch::async, [&] { (void)c.stores.node(0).run_maintenance_once(); });
     ASSERT_TRUE(c.until([&] { return repaired.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })) << "a pass never ended";
