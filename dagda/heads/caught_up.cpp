@@ -12,6 +12,7 @@
 #include <boost/asio/strand.hpp>
 #include <utility>
 
+#include "dagda/heads/register_map.h"
 #include "dagda/heads/space.h"
 
 namespace dagda::heads {
@@ -135,6 +136,7 @@ void CaughtUpTracker::peer_moved(const NodeId& id) {
   if (found == _peers.end() || !found->second.active) return;
   found->second.stale = true;
   found->second.holds = true;
+  weigh_locked(found->second);
   schedule_locked(found->second, false);
 }
 
@@ -178,6 +180,8 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
     peer.active = true;
     peer.stale = true;
     peer.holds = true;
+    peer.unhandled = false;
+    weigh_locked(peer);
     schedule_locked(peer, true);
     for (auto& [_, pending] : _pending) {
       if (pending.freshness != Freshness::fresh) continue;
@@ -196,6 +200,7 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
     peer.holds = true;
     schedule_locked(peer, false);
   }
+  weigh_locked(peer);
 }
 
 void CaughtUpTracker::local_moved() {
@@ -234,6 +239,7 @@ void CaughtUpTracker::answered(const NodeId& id, uint64_t round, dannan::net::Ca
   peer.call.reset();
   bool answered = false;
   if (outcome.reply) {
+    peer.unhandled = _services.unhandled && _services.unhandled(*outcome.reply);
     try {
       if (_services.not_open(*outcome.reply)) {
         peer.holds = false;
@@ -249,6 +255,7 @@ void CaughtUpTracker::answered(const NodeId& id, uint64_t round, dannan::net::Ca
   } else {
     _logger.debug("caught-up ask of " + peer.record.host + " failed: " + outcome.failure);
   }
+  weigh_locked(peer);
   ended_locked(peer, round, answered);
   settle_locked();
 }
@@ -302,11 +309,12 @@ std::optional<HeadClock> CaughtUpTracker::held_by_all() {
     };
     auto least = clock_of(_covered_against);
     if (!least) return std::nullopt;
-    // Every agreed member holding the space counts, unlike the caught-up rule: one drained or stood
-    // down (departed) is away, not gone, and holds the sweep until it is retired (keep-both, case 12).
+    // Every agreed member that may hold the space counts, unlike the caught-up rule: one drained or
+    // stood down (departed) is away, not gone, and holds the sweep until it is retired (keep-both, case 12).
     for (const auto& [id, peer] : _peers) {
-      if (!peer.holds) continue;
-      if (!peer.heads) return std::nullopt;
+      const auto sweep = sweep_of(peer);
+      if (sweep == Sweep::holds_nothing) continue;
+      if (sweep == Sweep::unheard) return std::nullopt;
       HeadClock theirs;
       for (const auto& head : *peer.heads) {
         const auto clock = clock_of(head.hash);
@@ -338,9 +346,9 @@ CaughtUpTracker::Holding CaughtUpTracker::holding() {
   members_locked();
   // As held_by_all(): a departed member holds the sweep too.
   for (const auto& [id, peer] : _peers) {
-    if (!peer.holds || peer.heads) continue;
+    if (sweep_of(peer) != Sweep::unheard) continue;
     out.members.push_back(id);
-    if (!out.since || peer.unheard_since < *out.since) out.since = peer.unheard_since;
+    if (peer.unheard_since && (!out.since || *peer.unheard_since < *out.since)) out.since = peer.unheard_since;
   }
   std::sort(out.members.begin(), out.members.end());
   if (out.since)
@@ -348,9 +356,32 @@ CaughtUpTracker::Holding CaughtUpTracker::holding() {
   return out;
 }
 
+CaughtUpTracker::Sweep CaughtUpTracker::sweep_of(const Peer& peer) {
+  // Never heard by this node: nothing is known of it.
+  if (peer.record.incarnation == NodeId{}) return Sweep::unheard;
+  const bool dagda = shows_dagda(peer.record);
+  if (dagda) {
+    const auto forms = peer.record.advert_u64(forms_advert).value_or(0);
+    if (forms & forms_no_heads) return Sweep::holds_nothing;
+    // A build before the form answers "not open" for a space its state holds, so no answer of its counts.
+    if (!(forms & forms_keep_both)) return Sweep::unheard;
+  }
+  // No Dagda there holds nothing; a Dagda with heads off that does not say it holds none may.
+  if (peer.unhandled) return dagda ? Sweep::unheard : Sweep::holds_nothing;
+  if (!peer.holds) return Sweep::holds_nothing;
+  return peer.heads ? Sweep::heard : Sweep::unheard;
+}
+
+void CaughtUpTracker::weigh_locked(Peer& peer) {
+  if (sweep_of(peer) != Sweep::unheard)
+    peer.unheard_since.reset();
+  else if (!peer.unheard_since)
+    peer.unheard_since = _services.time.now();
+}
+
 void CaughtUpTracker::unheard_locked(Peer& peer) {
-  if (peer.heads) peer.unheard_since = _services.time.now();
   peer.heads.reset();
+  weigh_locked(peer);
 }
 
 // ---- The table --------------------------------------------------------------
@@ -404,12 +435,11 @@ void CaughtUpTracker::forget_locked(Peer& peer) {
 }
 
 CaughtUpTracker::Peer& CaughtUpTracker::add_peer_locked(const dannan::membership::NodeRecord& record) {
-  const auto [at, added] = _peers.try_emplace(record.id);
-  auto& peer = at->second;
-  if (added) peer.unheard_since = _services.time.now();
+  auto& peer = _peers[record.id];
   peer.record = record;
   peer.advertised = record.advert_u64(_services.generation_advert);
   peer.active = true;
+  weigh_locked(peer);
   return peer;
 }
 
@@ -421,7 +451,7 @@ void CaughtUpTracker::members_locked() {
     auto& peer = _peers[id];
     peer.record.id = id;
     peer.active = false;
-    peer.unheard_since = _services.time.now();
+    weigh_locked(peer);
   }
   // Retired: out of the agreed roster, so no longer a holder.
   for (auto at = _peers.begin(); at != _peers.end();) {

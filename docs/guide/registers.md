@@ -170,7 +170,12 @@ How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
 
   In a `keep_both` space a tombstone past its window is dropped only once every holder of the
   space is known to have it: each member's last reported heads cover its commit. Nothing is
-  dropped during a split, or while any member is away, however long; a member that has gone for
+  dropped during a split, while any member is away, however long, or while a member whose state
+  has the space has not opened it. A member on a Dagda older than the form holds the drops too;
+  one that runs no Dagda, or runs it with `NodeOptions::heads` off and no head space in its
+  state, does not. Retire a member before taking Dagda off it: a state put back later is an old
+  copy that nobody waited for, and it can bring back a register removed after a reform, and a
+  put the remover never saw without the tombstone beside it. A member that has gone for
   good holds every such drop until an operator retires it (`dannan::Nodes::retire()`, on each
   node that is left; see "A member that has gone for good keeps its place in the count", below). Status
   names the members holding the sweep back, `dagda.heads.<space>.sweep_held_by` (comma-separated

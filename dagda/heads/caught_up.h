@@ -115,6 +115,8 @@ class DAGDA_EXPORT CaughtUpTracker {
     std::function<std::vector<Acceptance>(const dannan::net::Message& reply)> heads_of;
     /// Whether an answer says the space is not open on the peer.
     std::function<bool(const dannan::net::Message& reply)> not_open;
+    /// Whether an answer says the peer handles no such message: it runs without Dagda's head spaces.
+    std::function<bool(const dannan::net::Message& reply)> unhandled{};
     /// The advert a peer's generation for this space is under.
     std::string generation_advert;
     /// Told, posted to the tracker's executor with nothing held, of a head a holder has that this node
@@ -165,16 +167,18 @@ class DAGDA_EXPORT CaughtUpTracker {
   /// The clock every holder is known to have, waiting on nothing: for each author the least
   /// that this node's committed head and every holder's reported heads cover (a holder covers
   /// what any of its heads does). None when it is not known: nobody watches or asks, so no table
-  /// is kept; a holder is unheard, a member away (drained or stood down included) until it is retired; or a reported head
-  /// is not held here. A member that has just fallen silent counts as it last answered until the
-  /// roster watch tells of it (the node's next health pass), which is no more than it covers. A
-  /// keep-both register space sweeps a tombstone only under it. Lock order:
-  /// a space's mutation lock, then this.
+  /// is kept; a member that may hold the space is unheard; or a reported head is not held here. A
+  /// member may hold it unless it answered that it has not the space, runs no Dagda, or advertises
+  /// that it holds no head space. So one away (drained or stood down included) holds it until it is
+  /// retired, one that has the space in its state until it opens it, and one on a Dagda older than
+  /// the keep-both form, whose answers do not tell the two apart, until it is upgraded. A member that has just fallen silent counts as it last answered until
+  /// the roster watch tells of it (the node's next health pass), which is no more than it covers. A keep-both register space sweeps a tombstone only under it.
+  /// Lock order: a space's mutation lock, then this.
   std::optional<HeadClock> held_by_all() DANNAN_EXCLUDES(_mutex);
-  /// Who holds a keep-both sweep back: the holders held_by_all() waits for that are unheard (a
-  /// member away until it is retired), in id order, and since when the earliest of them has been.
+  /// Who holds a keep-both sweep back: the members held_by_all() waits for, in id order, and since
+  /// when the earliest of them has held it.
   struct Holding {
-    std::vector<NodeId> members;                       ///< The holders unheard; empty when none holds it.
+    std::vector<NodeId> members;                       ///< The members waited for; empty when none holds it.
     std::optional<dannan::contract::TimePoint> since;  ///< On the tracker's time; none when no member holds it.
     std::chrono::milliseconds held_for{0};             ///< How long since `since`, on the same time; zero when none.
   };
@@ -189,10 +193,12 @@ class DAGDA_EXPORT CaughtUpTracker {
     dannan::membership::NodeRecord record;
     std::optional<uint64_t> advertised;            // its generation advert as last seen
     std::optional<std::vector<Acceptance>> heads;  // none: never answered, or its last ask failed
-    dannan::contract::TimePoint unheard_since{};   // since when `heads` has been none
-    bool holds = true;                             // false once it answered that the space is not open
-    bool active = true;                            // in Dannan's active roster: only an active peer is asked
-    bool asked_once = false;                       // an ask has ended, answered or not
+    // Since when it has held the sweep (sweep_of() unheard); none while it does not.
+    std::optional<dannan::contract::TimePoint> unheard_since;
+    bool holds = true;        // false once it answered that it has not the space
+    bool unhandled = false;   // its last answer: it handles no head-space message
+    bool active = true;       // in Dannan's active roster: only an active peer is asked
+    bool asked_once = false;  // an ask has ended, answered or not
     bool stale = true;
     bool asking = false;
     bool again = false;
@@ -202,6 +208,9 @@ class DAGDA_EXPORT CaughtUpTracker {
     std::shared_ptr<dannan::contract::TimeWait> wait;  // the floor or a retry
     std::chrono::milliseconds backoff{0};
   };
+  // What a member is to a keep-both sweep.
+  enum class Sweep : uint8_t { holds_nothing, heard, unheard };
+  static Sweep sweep_of(const Peer& peer);
   struct Pending {
     Freshness freshness = Freshness::table;
     boost::asio::any_io_executor executor;
@@ -234,7 +243,9 @@ class DAGDA_EXPORT CaughtUpTracker {
   // An ask begun before a fresh call is replaced for it, at most once per min_interval.
   void owe_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
   void replace_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
-  // Clears its heads, noting since when it has been unheard if it was heard.
+  // Starts or clears its `unheard_since`: after every change to its record, heads or answer.
+  void weigh_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
+  // Clears its heads.
   void unheard_locked(Peer& peer) DANNAN_REQUIRES(_mutex);
   Peer& add_peer_locked(const dannan::membership::NodeRecord& record) DANNAN_REQUIRES(_mutex);
   // Adds each agreed member not yet here, unheard, and drops each peer neither active nor a member.

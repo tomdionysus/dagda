@@ -40,7 +40,8 @@ counted, so a node cut off from every holder compared none and answered caught u
 Every member not heard is named in `unheard`, whatever the space's rule. From 0.9.0 that includes one
 that stopped in an orderly way, so a host that needs every member checks that `unheard` is empty, and
 then waits through a planned stop too. A member that answers that the space is not open there was
-heard, and is not named.
+heard, and is not named. One whose state has the space and which has not opened it yet (it is still
+starting) says so instead: what it holds is not known, so it is named in `unheard` until it opens it.
 
 Retiring a member (`Nodes::retire()`) takes it out of what a caught-up answer counts and what a
 majority write counts together. Change the members one at a time, one retired or one joined, and let

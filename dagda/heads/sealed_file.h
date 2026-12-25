@@ -13,7 +13,9 @@
 #include <functional>
 #include <istream>
 #include <optional>
+#include <set>
 #include <span>
+#include <string>
 #include <string_view>
 
 #include "dagda/domain/domain_id.h"
@@ -50,6 +52,8 @@ DAGDA_EXPORT SpaceId space_id(const domain::DomainId& domain, std::string_view n
 DAGDA_EXPORT dannan::identity::Digest48 space_id_v20(const dannan::crypto::Hash& hash, const domain::DomainId& domain, std::string_view name);
 // <state>/heads/<space id hex>
 DAGDA_EXPORT std::filesystem::path space_directory(const std::filesystem::path& state, const SpaceId& space);
+// The names of the head-space directories in `state` (the ids' hex), opened or not. Throws where they cannot be listed.
+DAGDA_EXPORT std::set<std::string> space_directories(const std::filesystem::path& state);
 // Where Macha's metadata (0.93.x) lies until `dagda-migrate --heads` moves it to
 // its space: <state>/metadata, and its cache seed <cache>/metadata/current.meta.
 DAGDA_EXPORT std::filesystem::path machas_metadata_directory(const std::filesystem::path& state);

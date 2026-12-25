@@ -24,6 +24,14 @@ Changed:
   it returns or is retired.** In a space without a majority the answer is decided as before, but `CaughtUp::unheard`
   now names a member that stopped in an orderly way: a host that waits for it to be empty waits through a planned
   stop too. `docs/guide/caught-up.md` has the rules, and why members are changed one at a time.
+- **A keep-both space sweeps a tombstone only when every member that may hold the space is known to have it.** A
+  member whose state has a head space it has not opened yet now answers `space_held_not_open` in place of
+  `space_not_open`, and holds the sweep, named in `sweep_held_by`, until it opens the space or is retired. Before, a
+  sweep made while such a member started could drop a reform's answered marks, and its old head could then bring back a
+  register removed since. A member on a Dagda older than the keep-both form holds the sweep whatever it answers. A
+  member that runs no Dagda, or runs it with `NodeOptions::heads` off and no head space in its state (a second flag in
+  the `dagda/forms` advert says so), no longer holds it. Such a starting member is also in `CaughtUp::unheard` until it
+  opens the space. Retire a member before taking Dagda off it (`docs/guide/registers.md`).
 - **The domain key wrap is post-quantum (wrap/2).** A domain key is wrapped to a member by the hybrid KEM
   X25519MLKEM768, the shared secret through HKDF-SHA384 into an AES-256-GCM key, the record signed by the wrapper's
   identity key. The wrap key pair is the KEM's, derived from a node-local seed. Every algorithm is a port of

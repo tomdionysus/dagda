@@ -245,7 +245,15 @@ void Node::prepare() {
   // In this node's first record, so a peer that hears of it while its store opens owes it copies.
   if (_options.server.hosts_extents) _context.nodes().advertise(store::hosting_advert, {1});
   // That this build reads the keep-both form, which a peer asks before founding or reforming a space to it.
-  _context.nodes().advertise(heads::forms_advert, dannan::membership::u64_advert(heads::forms_keep_both));
+  // With heads off and no head space in the state it says that too, so a keep-both sweep does not wait for it; a
+  // state that has one, or cannot be read, may hold what a sweep must wait for.
+  auto forms = heads::forms_keep_both;
+  try {
+    if (!_options.heads && heads::space_directories(_options.state).empty()) forms |= heads::forms_no_heads;
+  } catch (const std::filesystem::filesystem_error& error) {
+    _logger.warn(std::string("the head spaces in the state could not be listed, so this node is taken to hold them: ") + error.what());
+  }
+  _context.nodes().advertise(heads::forms_advert, dannan::membership::u64_advert(forms));
 }
 
 void Node::open() {

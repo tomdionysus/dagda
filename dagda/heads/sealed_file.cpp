@@ -55,6 +55,15 @@ dannan::identity::Digest48 space_id_v20(const dannan::crypto::Hash& hash, const 
 
 std::filesystem::path space_directory(const std::filesystem::path& state, const SpaceId& space) { return state / "heads" / dannan::encoding::hex(space.bytes); }
 
+std::set<std::string> space_directories(const std::filesystem::path& state) {
+  const auto heads = state / "heads";
+  std::set<std::string> out;
+  if (!std::filesystem::exists(heads)) return out;
+  for (const auto& entry : std::filesystem::directory_iterator(heads))
+    if (entry.is_directory()) out.insert(entry.path().filename().string());
+  return out;
+}
+
 std::filesystem::path machas_metadata_directory(const std::filesystem::path& state) { return state / "metadata"; }
 
 std::filesystem::path machas_metadata_seed(const std::filesystem::path& cache) { return cache / "metadata" / "current.meta"; }

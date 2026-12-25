@@ -16,6 +16,7 @@
 #include "dagda/domain/domain_id.h"
 #include "dagda/heads/control_node_store.h"
 #include "dagda/store/messages.h"
+#include "dannan/encoding/base.h"
 
 namespace dagda::heads {
 namespace {
@@ -70,6 +71,7 @@ Spaces::Spaces(Services services)
     : _services(required(std::move(services))),
       _barrier(_services.store, [this] { _services.context.events().notify(_services.claims_event); }),
       _tree_source(_services.store, _services.exchange.tree_node_call),
+      _held(space_directories(_services.state)),
       _guard(_services.context.logger("dagda.heads")),
       _logger(_services.context.logger("dagda.heads")),
       _thread([this](std::stop_token stop) { _services.context.threads().loop("dagda.heads", stop, [this, stop] { worker(stop); }); }),
@@ -409,7 +411,11 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   using dannan::net::Message;
   namespace store_message = store::message;
   const auto& n = _services.exchange.numbers;
-  const auto not_open = [] { return Handled::failed(503, "space_not_open", "the head space asked of is not open on this node"); };
+  const auto not_open = [this](const std::optional<SpaceId>& space) {
+    if (space && _held.contains(dannan::encoding::hex(space->bytes)))
+      return Handled::failed(503, "space_held_not_open", "this node holds the head space asked of and has not opened it");
+    return Handled::failed(503, "space_not_open", "the head space asked of is not open on this node");
+  };
   const auto yes_no = [](bool answer) { return Handled::processed(Message{store_message::bool_reply, store_message::encode_bool(answer), {}}); };
   const auto payload = std::span<const uint8_t>(request.payload);
   const auto type = request.type;
@@ -417,7 +423,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   if (type == n.put_history_entry || type == n.put_commit) {
     auto entry = message::addressed(payload, [](std::span<const uint8_t> bytes) { return decode_history_entry(bytes); });
     auto* exchange = addressed_to(entry.space);
-    if (!exchange) return not_open();
+    if (!exchange) return not_open(entry.space);
     if (const auto why = exchange->scope_refusal(peer.id)) return Handled::failed(403, "scope_refused", *why);
     const bool imported = exchange->space().replica().import_history(entry.form);
     // An import can prune an accepted head and so move the committed one, with no accept.
@@ -427,7 +433,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   if (type == n.accept_commit) {
     auto acceptance = message::addressed(payload, [](std::span<const uint8_t> bytes) { return decode_acceptance(bytes); });
     auto* exchange = addressed_to(acceptance.space);
-    if (!exchange) return not_open();
+    if (!exchange) return not_open(acceptance.space);
     if (const auto why = exchange->scope_refusal(peer.id)) return Handled::failed(403, "scope_refused", *why);
     // The owner's admission of a peer's head (D6's HLC): refused with its reason, which the
     // offering peer records and offers again later.
@@ -455,7 +461,7 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
   if (type == n.get_history_entry || type == n.get_history_record || type == n.has_history_entry) {
     const auto hash = message::addressed(payload, [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); });
     auto* exchange = addressed_to(hash.space);
-    if (!exchange) return not_open();
+    if (!exchange) return not_open(hash.space);
     auto& replica = exchange->space().replica();
     if (type == n.has_history_entry) return yes_no(replica.history_contains(hash.form));
     // Repair of a peer's unreconstructable head is served as a whole body, whatever shape
@@ -466,8 +472,9 @@ dannan::net::Handled Spaces::handle(const dannan::membership::NodeRecord& peer, 
     return Handled::processed(Message{n.history_entry_reply, encode_history_entry(*entry), {}});
   }
 
-  auto* exchange = addressed_to(message::space_of_empty(payload));
-  if (!exchange) return not_open();
+  const auto asked = message::space_of_empty(payload);
+  auto* exchange = addressed_to(asked);
+  if (!exchange) return not_open(asked);
   auto& replica = exchange->space().replica();
   if (type == n.get_heads) return Handled::processed(Message{n.heads_reply, encode_acceptance_set(exchange->certificates()), {}});
   if (type == n.get_committed) return Handled::processed(Message{n.record_reply, encode_record(replica.committed()), {}});

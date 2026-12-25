@@ -1553,6 +1553,10 @@ FormNotRead::FormNotRead(std::vector<NodeId> members)
       }()),
       _members(std::move(members)) {}
 
+bool shows_dagda(const dannan::membership::NodeRecord& record) {
+  return std::any_of(record.adverts.begin(), record.adverts.end(), [](const auto& advert) { return advert.first.starts_with("dagda"); });
+}
+
 std::vector<NodeId> members_not_reading_keep_both(const std::vector<dannan::membership::NodeRecord>& roster, const NodeId& self) {
   std::vector<NodeId> out;
   for (const auto& record : roster) {
@@ -1561,8 +1565,7 @@ std::vector<NodeId> members_not_reading_keep_both(const std::vector<dannan::memb
       out.push_back(record.id);
       continue;
     }
-    const bool dagda = std::any_of(record.adverts.begin(), record.adverts.end(), [](const auto& advert) { return advert.first.starts_with("dagda"); });
-    if (dagda && !(record.advert_u64(forms_advert).value_or(0) & forms_keep_both)) out.push_back(record.id);
+    if (shows_dagda(record) && !(record.advert_u64(forms_advert).value_or(0) & forms_keep_both)) out.push_back(record.id);
   }
   return out;
 }

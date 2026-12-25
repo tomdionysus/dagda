@@ -14,6 +14,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -212,6 +213,8 @@ class DAGDA_EXPORT Spaces {
   StoreClaimBarrier _barrier;
   NodeLocalClaimBarrier _node_local_barrier;
   BoundedTreeNodeSource _tree_source;
+  // The spaces the state held as this node started: one not open yet is held, not absent.
+  const std::set<std::string> _held;
   dannan::sched::WaitGuard _guard;
   const dannan::status::ScopedLogger _logger;
 

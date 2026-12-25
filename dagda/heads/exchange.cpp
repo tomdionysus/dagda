@@ -51,10 +51,12 @@ struct OfferBound {
 };
 thread_local const OfferBound* current_offer = nullptr;
 
-// A merge that cannot be made with what this node can reach now.
-// The refusal of a node that has not opened the space asked of (Spaces::handle).
+// The refusals of a node that has not opened the space asked of (Spaces::handle): it has not the
+// space, or its state has it and what it holds is not known until it opens it.
 constexpr std::string_view space_not_open = "space_not_open";
+constexpr std::string_view space_held_not_open = "space_held_not_open";
 
+// A merge that cannot be made with what this node can reach now.
 struct MergeUnavailable : std::runtime_error {
   using std::runtime_error::runtime_error;
 };
@@ -211,6 +213,11 @@ void Exchange::attach(Space& space) {
             const auto refusal = dannan::net::refusal_of(reply);
             return refusal && refusal->code == space_not_open;
           },
+      .unhandled =
+          [](const Message& reply) {
+            const auto refusal = dannan::net::refusal_of(reply);
+            return refusal && refusal->code == "unrecognised";
+          },
       .generation_advert = _services.generation_advert,
       .behind = [this](const Acceptance& head) { note_behind(head); },
       .noticed = {},
@@ -332,7 +339,8 @@ void Exchange::note_refusal(const Peer& owner, const Message& reply) {
   _logger.debug("metadata refused by peer=" + owner.host + " " + why);
   Lock lock(_refusals_mutex);
   _refusals[owner.id] = why;
-  if (refusal->code == space_not_open)
+  // Neither can be offered a head: a round goes on without it.
+  if (refusal->code == space_not_open || refusal->code == space_held_not_open)
     _without_space.insert(owner.id);
   else
     _without_space.erase(owner.id);
