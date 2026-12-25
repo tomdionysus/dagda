@@ -49,7 +49,21 @@ TEST(TimeBudget, AnIdleNodeLimitsNothingAndLeavesNoDebt) {
   time.advance(1s);
   budget.earn(time.now(), 0.10, true);
   EXPECT_TRUE(budget.open()) << "what an idle node spent is not owed when a user comes";
+  EXPECT_EQ(budget.slice(1), 0ms);
+  time.advance(1s);
+  budget.earn(time.now(), 0.10, true);
   EXPECT_EQ(budget.slice(1), 100ms);
+}
+
+// An idle node may sleep for hours. That time is nobody's to claim back from the user who ends it.
+TEST(TimeBudget, TimeWithNobodyPresentIsNotBankedAgainstTheUserWhoComes) {
+  dannan::test::SteppedTime time;
+  TimeBudget budget(5s);
+  budget.earn(time.now(), 0.10, false);
+  time.advance(1h);
+  budget.earn(time.now(), 0.10, true);
+  EXPECT_TRUE(budget.open());
+  EXPECT_EQ(budget.slice(1), 0ms);
 }
 
 TEST(TimeBudget, ARunPastItIsADebtPaidBeforeTheNext) {
