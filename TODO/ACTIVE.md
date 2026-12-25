@@ -51,6 +51,8 @@ Nothing waits on the maintainer except `durable` after a clean stop (LDC takes i
      **LDC's ruling: the journal, not strict claims before the acknowledgement** (LDC tells the maintainer, who may overrule). Conditions, all before the tag:
      1. One forced red for each of (a) to (d).
      2. No drop anywhere: a journal at its bound refuses new commits with a named reason, and the status says why. `owed_dropped` goes, or stays zero with a test.
+        Two cases pin the drop as Macha has it and change with the ruling, not deleted: `HeadsCommit.OwedClaimsPastTheirBoundDropTheOldest` (heads_space_test.cpp:768) and `HeadsExchange.ClaimsOwedToSlowPeersStayWithinTheirBound` (heads_exchange_test.cpp:1367).
+     Reds (a) and (d) go beside `SimStore.AWriterRestartedAloneKeepsItsDataDebtUntilItsPeersReturn` (sim_store_test.cpp:2406): the peers hold their copies and go away, the writer commits a register whose `refs` name the object, and the peers must come to hold the claim (`claims().retained(data, id)`); for (a) the writer also restarts before they return.
      3. The debt is durable before the acknowledgement, shown by a crash case: never an acknowledgement with no debt.
      4. Read and answer: what a majority commit's evidence counts; whether repair's copies get a claim. If they do not, the same journal covers them, forced red.
      5. registers.md and the durability section of objects.md state the order (claims on peers follow the acknowledgement and are journalled before it) and what the grace then covers.
