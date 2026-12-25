@@ -552,6 +552,13 @@ ask nobody, so an empty `unheard` there says nothing (a local read on a node wit
 converges, and names them). A read by majority (`Space::converged_by_majority`) names nobody here:
 short of its majority it says who does not count in `ComparedView::left_out`.
 
+`HeadRead::local` never goes back: a commit it has shown is in every later local read of this
+process, and under every commit made here after it. When another node's head passes the one a commit
+stands on while its edit runs, the edit is run again on that head; a commit passed again and again
+is refused with `HeadsNotReady`, and nothing of it stands. `mutations_remade` in Status counts them.
+The promise ends at a restart, and does not cover a head set aside, a recovery, or a head that can
+no longer be rebuilt here. A converged read makes no such promise.
+
 A read takes another node's head for this node's own only once every node of that head's tree is
 here, since the head's author may be the only one that has them. Those not had by the time point
 make the read short; what was fetched stays, and the next read, or maintenance, goes on from there.

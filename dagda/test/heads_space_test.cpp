@@ -591,6 +591,8 @@ TEST(HeadsCommit, ACommitWhoseParentIsAlwaysPassedIsRefusedAndNamesIt) {
   EXPECT_EQ(space->local().hash, theirs->hash);
   EXPECT_FALSE(space->covers(space->local(), *dot));
   EXPECT_EQ(space->replica().accepted_heads().size(), 1U);
+  EXPECT_EQ(edits, Space::remakes_max + 1);
+  EXPECT_EQ(space->mutation_timing().remade, Space::remakes_max);
 }
 
 // A head's merge parents stay behind: the commit clears them and its delta says so

@@ -127,36 +127,65 @@ SpaceView Space::local() {
     Lock lock(_view_mutex);
     if (_local_view && _local_view_revision == revision) return *_local_view;
   }
-  if (_replica->recovery_required()) return converged();
-  const auto identities = _replica->usable_head_identities();
-  if (identities.empty() || (identities.size() == 1 && identities.front().generation <= 1)) return converged();
+  if (_replica->recovery_required()) return first_shown(converged());
 
-  Record head;
-  State decoded;
+  std::optional<OwnHead> own;
+  uint64_t chosen_at = 0;
   {
-    // The head set moves far more often than the head this node reads.
-    Lock lock(_view_mutex);
-    if (identities.size() == 1 && _local_view && _local_view->hash == identities.front().hash) {
-      _local_view_revision = revision;
-      return *_local_view;
+    Lock choosing(_own_mutex);
+    chosen_at = _replica->heads_revision();
+    const auto identities = _replica->usable_head_identities();
+    if (identities.size() == 1 && identities.front().generation > 1) {
+      // The head set moves far more often than the head this node reads.
+      Lock lock(_view_mutex);
+      if (_local_view && _local_view->hash == identities.front().hash) {
+        show_locked(identities.front(), _local_view->state);
+        _local_view_revision = chosen_at;
+        return *_local_view;
+      }
+      if (_view_record && _view_state && _view_record->hash == identities.front().hash && _view_hash == _view_record->hash) {
+        own = OwnHead{*_view_record, _view_state};
+        show_locked(identities.front(), _view_state);
+      }
     }
-    if (identities.size() == 1 && _view_record && _view_state && _view_record->hash == identities.front().hash && _view_hash == _view_record->hash) {
-      head = *_view_record;
-      decoded = _view_state;
-    }
+    if (!own && !identities.empty() && !(identities.size() == 1 && identities.front().generation <= 1)) own = stand_on_own();
   }
-  if (!decoded) {
-    auto heads = usable_heads();
-    if (heads.empty()) return converged();
-    head = heads.size() == 1 ? std::move(heads.front()) : own_head(heads);
-    decoded = state_of(head);
-  }
+  if (!own) return first_shown(converged());
+
   // The view follows, so the witness moves with this node's own head.
-  (void)cache_record(head, decoded);
+  const auto& head = own->record;
+  (void)cache_record(head, own->state);
   Lock lock(_view_mutex);
-  SpaceView view{head.generation, _view_hash == head.hash ? _view_revision : 0, head.hash, decoded, {}};
-  _local_view = view;
-  _local_view_revision = revision;
+  SpaceView view{head.generation, _view_hash == head.hash ? _view_revision : 0, head.hash, own->state, {}};
+  // A choice made since is the one to keep.
+  if (_shown == head.hash) {
+    _local_view = view;
+    _local_view_revision = chosen_at;
+  }
+  return view;
+}
+
+std::optional<Space::OwnHead> Space::stand_on_own() {
+  auto heads = usable_heads();
+  if (heads.empty()) return std::nullopt;
+  OwnHead own;
+  own.record = heads.size() == 1 ? std::move(heads.front()) : own_head(heads);
+  own.state = state_of(own.record);
+  Lock lock(_view_mutex);
+  show_locked({own.record.generation, own.record.hash}, own.state);
+  return own;
+}
+
+void Space::show_locked(const HeadIdentity& head, State state) {
+  if (head.generation <= 1) return;
+  _shown = head.hash;
+  _shown_state = std::move(state);
+}
+
+SpaceView Space::first_shown(SpaceView view) {
+  Lock choosing(_own_mutex);
+  Lock lock(_view_mutex);
+  if (!_shown) show_locked({view.generation, view.hash}, view.state);
   return view;
 }
 
@@ -311,30 +340,52 @@ std::vector<Record> Space::usable_heads() const {
 }
 
 Record Space::own_head(const std::vector<Record>& heads) const {
-  std::vector<std::pair<std::vector<uint64_t>, const Record*>> ranked;
+  struct Ranked {
+    std::vector<uint64_t> sequences;
+    HeadClock clock;
+    const Record* head;
+  };
+  std::vector<Ranked> ranked;
   std::optional<std::vector<NodeId>> authors;
   for (const auto& head : heads) {
     try {
-      const auto clock = _spec.codec->head_fields(state_of(head)).clock;
+      auto clock = _spec.codec->head_fields(state_of(head)).clock;
       if (!authors) authors = _replica->author_ids(_services.self, clock);
       std::vector<uint64_t> sequences;
       for (const auto& author : *authors) {
         const auto found = clock.find(author);
         sequences.push_back(found == clock.end() ? 0 : found->second);
       }
-      ranked.emplace_back(std::move(sequences), &head);
+      ranked.push_back({std::move(sequences), std::move(clock), &head});
     } catch (const MaintenanceStopping&) {
       throw;
     } catch (const std::exception&) {
     }
   }
   if (ranked.empty()) return heads.front();
-  // R4: the lower hash on a tie, where the preferred head takes the higher.
-  const auto best = std::max_element(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) {
-    if (a.first != b.first) return a.first < b.first;
-    return a.second->hash > b.second->hash;
+  std::optional<Hash256> shown;
+  State shown_state;
+  {
+    Lock lock(_view_mutex);
+    shown = _shown;
+    shown_state = _shown_state;
+  }
+  HeadClock shown_clock;
+  if (shown) shown_clock = _spec.codec->head_fields(shown_state).clock;
+  // On a tie, what was shown stays shown.
+  const auto keeps = [&](const Ranked& one) {
+    if (!shown) return 0;
+    if (one.head->hash == *shown) return 2;
+    return std::all_of(shown_clock.begin(), shown_clock.end(), [&](const auto& entry) { return clock_covers(one.clock, Dot{entry.first, entry.second}); }) ? 1
+                                                                                                                                                           : 0;
+  };
+  // R4: the lower hash then, where the preferred head takes the higher.
+  const auto best = std::max_element(ranked.begin(), ranked.end(), [&](const Ranked& a, const Ranked& b) {
+    if (a.sequences != b.sequences) return a.sequences < b.sequences;
+    if (const auto left = keeps(a), right = keeps(b); left != right) return left < right;
+    return a.head->hash > b.head->hash;
   });
-  return *best->second;
+  return *best->head;
 }
 
 bool Space::set_aside(const Record& head, std::string_view reason) {
@@ -527,12 +578,19 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
   std::vector<NodeId> unheard;
   if (identity && !identity->sequence) throw std::invalid_argument("metadata mutation identity sequence must be non-zero");
 
+  // This node's own head, noted as shown before the edit runs: no read meanwhile goes to a head beside it.
+  const auto own_now = [&] {
+    Lock choosing(_own_mutex);
+    return stand_on_own();
+  };
   // An attempt that only finds this node restored is not counted: it has a new author after it, whom no head names.
+  // Nor is one whose parent another head passed, which has its own bound.
+  size_t remade = 0;
   for (size_t attempt = 0; attempt < retries;) {
     Record current;
-    auto local_heads = usable_heads();
     const bool recovering = _replica->recovery_required();
-    if (recovering || local_heads.empty() || (local_heads.size() == 1 && local_heads.front().generation <= 1)) {
+    auto own = recovering ? std::nullopt : own_now();
+    if (!own || own->record.generation <= 1) {
       auto read = read_uncached(by);
       // No write stands on a read cut short (the ruling of 2026-12-13): the caller is told why.
       if (!read.short_why.empty()) throw HeadsNotReady("not written: the read of the peers' heads it would stand on was cut short: " + read.short_why);
@@ -540,11 +598,13 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
       unheard = unheard_of(read.heard);
       heard = std::move(read.heard);
       if (recovering) _replica->mark_recovered();
+      // The head read, unless local() has shown another since.
+      if (auto read_head = own_now(); read_head && read_head->record.generation > 1) current = std::move(read_head->record);
     } else {
       // A mutation asks no peer and waits for no merge. With several heads here it
       // extends the one carrying this node's own latest mutation; the merge follows
       // in the background.
-      current = maybe_reconfigure(local_heads.size() == 1 ? local_heads.front() : own_head(local_heads));
+      current = maybe_reconfigure(own->record);
     }
 
     const auto parent_state = state_of(current);
@@ -638,9 +698,25 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
       const bool reached_before = reached;
       reached = true;
       // Once one of this number's proposals stands, a head that covers the number may be that one's.
-      if (!accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands)) {
+      const auto became = accept_locally(proposed, delta_payload, &out.body, stands ? nullptr : &*dot, &stands);
+      if (became != Replica::Own::taken) {
         reached = reached_before || stands.has_value();
+        if (became != Replica::Own::parent_passed) continue;
+        const bool late = by != dannan::contract::TimePoint{} && _time->now() >= by;
+        if (late || remade == remakes_max) {
+          // Not an attempt that failed, so not one the handler below makes again.
+          attempt = retries - 1;
+          throw HeadsNotReady("not written: another node's head took the place of the head this commit stood on, " + std::to_string(remade + 1) +
+                              " times while it was made" + (late ? ", and its deadline has gone" : ""));
+        }
+        ++remade;
+        _remade.fetch_add(1, std::memory_order_relaxed);
         continue;
+      }
+      {
+        // The commit is what is shown now, unless a head past its parent already is.
+        Lock lock(_view_mutex);
+        if (_shown == proposed.previous) show_locked({proposed.generation, proposed.hash}, next);
       }
       _replica->note_author_accepted(*dot);
       const auto publish_ms = ms_since(*_time, publish_started);
@@ -728,7 +804,8 @@ OwedClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFiel
   return owed;
 }
 
-bool Space::accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own, std::optional<Hash256>* taken) {
+Replica::Own Space::accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own,
+                                   std::optional<Hash256>* taken) {
   if (!valid_record(record)) throw std::runtime_error("cannot publish invalid metadata commit");
   bool stored = false;
   if (delta.empty()) {
@@ -757,7 +834,7 @@ bool Space::accept_locally(const Record& record, std::span<const uint8_t> delta,
     const auto before = _replica->committed_identity();
     bool heads_changed = false;
     result = _replica->accept_own_commit(acceptance, *own, &heads_changed);
-    if (result == Replica::Own::author_left) return false;
+    if (result == Replica::Own::author_left || result == Replica::Own::parent_passed) return result;
     if (result == Replica::Own::taken) {
       if (taken) *taken = record.hash;
       accepted(acceptance, before, heads_changed);
@@ -766,7 +843,7 @@ bool Space::accept_locally(const Record& record, std::span<const uint8_t> delta,
     result = Replica::Own::taken;
   }
   if (result == Replica::Own::refused) throw std::runtime_error("local metadata acceptance persistence failed");
-  return true;
+  return result;
 }
 
 std::optional<std::string> Space::admit(const Hash256& hash, const NodeId& peer) const {
@@ -1053,8 +1130,9 @@ OwedBacklog Space::owed_backlog() const {
 }
 
 MutationTiming Space::mutation_timing() const noexcept {
-  return {_mutations.load(std::memory_order_relaxed), _retention_ms_total.load(std::memory_order_relaxed), _retention_ms_max.load(std::memory_order_relaxed),
-          _publish_ms_total.load(std::memory_order_relaxed), _publish_ms_max.load(std::memory_order_relaxed)};
+  return {_mutations.load(std::memory_order_relaxed),        _retention_ms_total.load(std::memory_order_relaxed),
+          _retention_ms_max.load(std::memory_order_relaxed), _publish_ms_total.load(std::memory_order_relaxed),
+          _publish_ms_max.load(std::memory_order_relaxed),   _remade.load(std::memory_order_relaxed)};
 }
 
 }  // namespace dagda::heads

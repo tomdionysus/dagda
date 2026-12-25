@@ -1976,6 +1976,10 @@ Replica::Own Replica::accept(const Acceptance& input, const Dot* own, bool* head
       leave_restored_author_locked();
       return Own::author_left;
     }
+    if (own && incoming == Behind::no && !_accepted_heads.contains(value.hash) && !_accepted_heads.contains(held->record.previous)) {
+      for (const auto& [head, _] : _accepted_heads)
+        if (accepted_head_is_ancestor_locked(held->record.previous, head) != Behind::no) return Own::parent_passed;
+    }
     if (incoming != Behind::no) {
       if (behind_by_clock) *behind_by_clock = incoming == Behind::by_clock;
       if (_accepted_heads.erase(value.hash) != 0) {

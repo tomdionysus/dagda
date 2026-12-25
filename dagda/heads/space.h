@@ -359,6 +359,7 @@ struct DAGDA_EXPORT MutationTiming {
   uint64_t retention_ms_max = 0;    ///< The longest one mutation's claims took.
   uint64_t publish_ms_total = 0;    ///< Milliseconds spent on the local commit, in total.
   uint64_t publish_ms_max = 0;      ///< The longest one local commit took.
+  uint64_t remade = 0;              ///< Times a commit was made again, another node's head having passed its parent.
 };
 
 /// What the exchange knows of the peers' heads beyond this node's own.
@@ -658,8 +659,8 @@ struct DAGDA_EXPORT SpaceServices {
 /// the Exchange's, through SpaceServices, the fold of several heads among it. Macha has one
 /// every-node space.
 ///
-/// Every operation is thread-safe. Lock order: _mutation_mutex, then the replica's,
-/// then _view_mutex or _owed_mutex. A mutation holds _mutation_mutex across its local
+/// Every operation is thread-safe. Lock order: _mutation_mutex, then _own_mutex, then the
+/// replica's, then _view_mutex or _owed_mutex. A mutation holds _mutation_mutex across its local
 /// commit: its device writes, its claims and any fetch a tree's read makes.
 ///
 /// Each call that takes a dannan::sched::WorkContext is the same call, with the wait guard
@@ -699,6 +700,9 @@ class DAGDA_EXPORT Space {
   static constexpr uint64_t owed_claim_bytes_max = 32ULL * 1024 * 1024;
   /// Attempts a mutation makes by default before HeadsNotReady.
   static constexpr size_t default_retries = 8;
+  /// Times one mutation is made again because another node's head passed its parent, before
+  /// HeadsNotReady. Apart from the attempts, as nothing failed.
+  static constexpr size_t remakes_max = 32;
 
   /// Opens the replica and replays it. Throws what Replica throws, and
   /// std::invalid_argument for what `spec` cannot be: a policy refused (policy_refusal),
@@ -747,6 +751,11 @@ class DAGDA_EXPORT Space {
   /// This node's own head, with no peer asked; with several heads, the one carrying the
   /// most of this node's own commits (own_head). Falls back to converged() while the replica
   /// recovers or holds nothing past genesis. local_waits.
+  ///
+  /// It never goes back: a commit it has shown is in every later answer, whatever heads other
+  /// nodes send and whatever is committed here. That holds for the life of this object, not over
+  /// a restart, and not past a head set aside, a recovery, or a head that can no longer be
+  /// rebuilt here. converged() makes no such promise.
   SpaceView local() DANNAN_EXCLUDES(_view_mutex);
   /// local(), checked against `work`.
   SpaceView local(const dannan::sched::WorkContext& work) DANNAN_EXCLUDES(_view_mutex);
@@ -812,7 +821,10 @@ class DAGDA_EXPORT Space {
   /// A commit of `mutation` on this node, retried up to `retries` attempts with one dot.
   /// The caller supplies the exact change (Mutation::delta), and this is the only way a
   /// commit carries one it did not diff. Applied only if the identity, when given, has
-  /// not yet been reached. Throws HeadsNotReady for a floor that failed or retries spent,
+  /// not yet been reached. It stands on what local() has shown: when another node's head passes
+  /// its parent while it is made, it is made again on that head, which spends no attempt. Throws
+  /// HeadsNotReady for a floor that failed, retries spent, or a parent passed more than
+  /// remakes_max times or once `work`'s deadline has gone, nothing being committed then;
   /// std::logic_error on a head with no tree in a space that has one, and
   /// std::invalid_argument for an identity of sequence zero. Everything a pause throws
   /// goes through, as does whatever the mutation throws. mutate_waits.
@@ -842,8 +854,9 @@ class DAGDA_EXPORT Space {
   size_t confirm_majority();
 
   /// Of several heads, the one carrying the most of what this node authored: by its
-  /// current author id first, then each earlier one, and the lower hash on a tie (R4).
-  Record own_head(const std::vector<Record>& heads) const;
+  /// current author id first, then each earlier one. On a tie the head local() last showed or a
+  /// commit last stood on, else one that covers it, else the lower hash (R4).
+  Record own_head(const std::vector<Record>& heads) const DANNAN_EXCLUDES(_view_mutex);
   /// Sets `head` aside until the membership changes, for the reconciler.
   /// False when it is the only head not set aside, as a node always keeps one.
   bool set_aside(const Record& head, std::string_view reason);
@@ -1005,10 +1018,21 @@ class DAGDA_EXPORT Space {
   // The commit's claims made here, and owed to the peers before it returns.
   OwedClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
                    const TreePause& pause);
-  // False, and nothing taken, only for a commit under `own`: see Replica::accept_own_commit. `taken` names the commit once the
-  // replica has the commit, whatever what follows throws.
-  bool accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own = nullptr,
-                      std::optional<Hash256>* taken = nullptr);
+  // Not taken only for a commit under `own`: see Replica::accept_own_commit. Refused is thrown. `taken` names the commit once
+  // the replica has the commit, whatever what follows throws.
+  Replica::Own accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own = nullptr,
+                              std::optional<Hash256>* taken = nullptr);
+  // The head this node's own reads and commits stand on.
+  struct OwnHead {
+    Record record;
+    State state;
+  };
+  // Picks it and notes it as shown, in one step; none while no head is usable.
+  std::optional<OwnHead> stand_on_own() DANNAN_REQUIRES(_own_mutex);
+  // Genesis is not worth keeping to: every head has it behind.
+  void show_locked(const HeadIdentity& head, State state) DANNAN_REQUIRES(_view_mutex);
+  // The first head shown, when local() had none of its own to serve.
+  SpaceView first_shown(SpaceView view) DANNAN_EXCLUDES(_own_mutex, _view_mutex);
   // What follows a commit the replica took.
   void accepted(const Acceptance& acceptance, const HeadIdentity& before, bool heads_changed);
   void owe(Record head, std::optional<OwedClaims> claims) DANNAN_EXCLUDES(_owed_mutex);
@@ -1054,6 +1078,10 @@ class DAGDA_EXPORT Space {
 
   // Guards no state: serialises mutations, as Macha's does, across each local commit.
   dannan::contract::IoMutex _mutation_mutex;
+  // Guards no state: one choice of this node's own head at a time, so an older one is never noted
+  // as shown after a newer. Held while the chosen head's state is read, never across an edit, a
+  // read of the peers' heads or the owner's on_head.
+  dannan::contract::IoMutex _own_mutex;
   // A set-aside made under another membership is dropped, as a read of the heads does first.
   void clear_stale_set_aside() const;
   // The membership heads were set aside under.
@@ -1070,6 +1098,9 @@ class DAGDA_EXPORT Space {
   // local()'s answer, and the head-set revision it was taken at.
   std::optional<SpaceView> _local_view DANNAN_GUARDED_BY(_view_mutex);
   uint64_t _local_view_revision DANNAN_GUARDED_BY(_view_mutex) = 0;
+  // The head last served by local() or stood on by a commit, which later choices keep to.
+  std::optional<Hash256> _shown DANNAN_GUARDED_BY(_view_mutex);
+  State _shown_state DANNAN_GUARDED_BY(_view_mutex);
   dannan::contract::TimePoint _view_until DANNAN_GUARDED_BY(_view_mutex){};
   dannan::contract::TimePoint _view_taken_at DANNAN_GUARDED_BY(_view_mutex){};
   uint64_t _view_remote_epoch DANNAN_GUARDED_BY(_view_mutex) = 0;
@@ -1106,6 +1137,7 @@ class DAGDA_EXPORT Space {
   std::atomic_uint64_t _retention_ms_max{0};
   std::atomic_uint64_t _publish_ms_total{0};
   std::atomic_uint64_t _publish_ms_max{0};
+  std::atomic_uint64_t _remade{0};
 };
 
 }  // namespace dagda::heads

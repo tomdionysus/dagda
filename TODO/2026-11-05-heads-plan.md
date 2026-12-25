@@ -728,7 +728,7 @@ Written first, in `dagda_tests`, over the neutral owner unless it says otherwise
 Others of the same kind, found reading, with the same standing: reproduce, do not fix, and report to the Macha session.
 
 - **R3.** A merge reserves a dot its clock does not carry (`mgr:1255-1256`), to claim under; the author's sequence therefore has gaps. `docs/metadata.md:71` says "a merge mints no dots", true of the record alone.
-- **R4.** Two opposite tie-breaks: the preferred head takes the higher hash (`md.cpp:2886`), the own head the lower (`mgr:1029-1034`, a `max_element` whose order is reversed on hash).
+- **R4.** Two opposite tie-breaks: the preferred head takes the higher hash (`md.cpp:2886`), the own head the lower (`mgr:1029-1034`, a `max_element` whose order is reversed on hash). **Changed for 0.9.0 (2026-12-25, the coordinator's ruling on Ath's finding):** the own head keeps the lower hash only when neither head was shown nor covers what was. Reason: with the hash alone, a concurrent head with the lower hash took back what a local read had already shown. For the port: Macha's choice differs only on such a tie, and a commit whose parent was passed while it was made is made again, where Macha's stood beside the other head.
 - **R5.** `required` in a certificate is how many held it (`mgr:866`), and repeats take the min (`md.cpp:3839`), so a repeat can lower it. Never a condition.
 - **R6.** A read path can write: `usable_heads` clears set-aside on a membership change (`mgr:992-994`); `read_record_uncached` may commit a policy (`:1483`) and clear recovery (`:1484-1485`).
 - **R7.** `metadata_write_copies` governs a merge, a founding and a policy commit, never a mutation (`mgr:171-179`).
