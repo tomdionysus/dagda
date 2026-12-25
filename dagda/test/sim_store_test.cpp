@@ -3853,7 +3853,10 @@ TEST(SimStore, AConvergedReadDoesNotFinishEmptyWhileAMemberThatWroteAloneIsAway)
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes) && says_keep_both(nodes, 0, 1); }));
   const auto starting = converged(world, stores, 0, space);
   ASSERT_TRUE(starting);
-  EXPECT_FALSE(starting->finished) << "node 1's state has the space, and it has not opened it";
+  EXPECT_FALSE(starting->finished) << "node 1's state has the space, and it has not opened it; the read had "
+                                   << (starting->view ? "a view of generation " + std::to_string(starting->view->generation) + ", " +
+                                                            std::to_string(starting->view->unheard.size()) + " unheard"
+                                                      : std::string("no view"));
   EXPECT_NE(starting->why.find(to_string(nodes.id(1))), std::string::npos) << starting->why;
 
   ASSERT_EQ(open_registers(world, stores, 1, "test/alone"), space);
