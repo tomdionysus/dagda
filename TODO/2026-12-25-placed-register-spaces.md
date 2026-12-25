@@ -238,7 +238,7 @@ node given the policy already refuses it. An existing every-node space does not 
    cache, cut off, a put to a key never read, a restart, read back here, rejoined, read at a holder. A remove there says it could not tell; a condition is refused.
 4. Changing the set: a commit finished between the catch-up and the change is still read; the founder retired and every founder replaced;
    a list during a move; the mover dying in each step.
-5. Handing over: a key removed and its tombstone dropped, then an old non-holder and an old holder each return, and and it stays removed; a hand-over whose answer is lost, repeated, changes nothing;
+5. Handing over: a key removed and its tombstone dropped, then an old non-holder and an old holder each return, and it stays removed; a hand-over whose answer is lost, repeated, changes nothing;
    a put conditioned at the version a cut-off commit answered is taken after the hand-over, and refused as a conflict when another write replaced it.
 6. Leases, caught-up and the sweep over holders. 7. Watches over a heal. 8. The collector, on stages 2 and 3.
 9. The upgrade: refused with one old member, opened after.
