@@ -14,6 +14,7 @@ add_library(dagda SHARED
   agree/durable_store.cpp
   contract/gates.cpp
   contract/horizon.cpp
+  contract/work_share.cpp
   domain/domain.cpp
   domain/domain_id.cpp
   domain/storage_key.cpp
