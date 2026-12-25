@@ -128,6 +128,14 @@ std::vector<RegisterReachability::Open> RegisterReachability::open() const {
   return out;
 }
 
+std::vector<std::string> RegisterReachability::merges_past_bound() const {
+  std::vector<std::string> names;
+  for (const auto& id : _past_bound)
+    if (const auto* space = _spaces->find(id)) names.push_back(space->spec().name);
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
 size_t RegisterReachability::open_spaces() const { return open_register_spaces(_registers, _spaces); }
 
 std::set<NodeId> RegisterReachability::listed_elsewhere() const {
@@ -156,9 +164,11 @@ void RegisterReachability::prove(const Open& entry, Space& space, const std::fun
   auto& told = _told[entry.id];
   std::set<Hash256> told_now;
   bool unread = false;
+  bool past_bound = false;
   // The heads, and through a merge its parents: a merge raises more than one author's clock, so it is no
   // commit's own word, and the commits it joined are.
   auto commits = space.usable_heads();
+  const size_t heads = commits.size();
   std::set<Hash256> seen;
   for (const auto& head : commits) seen.insert(head.hash);
   for (size_t next = 0; next < commits.size(); ++next) {
@@ -178,7 +188,11 @@ void RegisterReachability::prove(const Open& entry, Space& space, const std::fun
         parents.insert(parents.begin(), commit.previous);
         bool all = true;
         for (const auto& hash : parents) {
-          if (seen.contains(hash) || seen.size() >= commits_looked_at) continue;
+          if (seen.contains(hash)) continue;
+          if (seen.size() >= commits_looked_at) {
+            past_bound = true;  // Not looked at, so it proves nothing.
+            break;
+          }
           if (auto parent = commit_of(entry.id, space, hash, pause)) {
             seen.insert(hash);
             commits.push_back(std::move(*parent));
@@ -211,6 +225,21 @@ void RegisterReachability::prove(const Open& entry, Space& space, const std::fun
     }
   }
   told = std::move(told_now);
+  // Named only while an author its heads list is still not known.
+  past_bound = past_bound && !std::all_of(commits.begin(), commits.begin() + static_cast<std::ptrdiff_t>(heads), [&](const Record& head) {
+                 try {
+                   return head.generation < 2 || settled(viewed(space, head));
+                 } catch (const contract::MaintenanceStopping&) {
+                   throw;
+                 } catch (const std::exception&) {
+                   return false;
+                 }
+               });
+  if (past_bound) {
+    _past_bound.insert(entry.id);
+  } else {
+    _past_bound.erase(entry.id);
+  }
   if (unread) {
     _unread.insert(entry.id);
   } else {
@@ -239,6 +268,7 @@ void RegisterReachability::recall(const std::vector<Open>& spaces) {
   _recalled = std::move(recalled);
   std::erase_if(_told, [&](const auto& told) { return !_recalled.contains(told.first); });
   std::erase_if(_unread, [&](const auto& id) { return !_recalled.contains(id); });
+  std::erase_if(_past_bound, [&](const auto& id) { return !_recalled.contains(id); });
 }
 
 void RegisterReachability::remember(const std::vector<Open>& spaces) {

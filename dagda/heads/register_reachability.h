@@ -51,9 +51,10 @@ struct SpaceView;
 /// In any space a plain commit of that peer's gives it whose registers name another node than the
 /// commit's author, known by the head before it: a commit that is a head, or that a head joined where
 /// that is a merge. What is not held here of these is asked of the peers; its hash is checked, so a peer
-/// can withhold it and not forge it. Any other is clocked at zero. The node every register read names as
-/// its writer is a node id for good, whatever was proven, so an author that is also a writer is not
-/// released. What was learnt of the authors a space's clock lists, that they are a space's own or a
+/// can withhold it and not forge it. One look goes through 32 commits, the heads among them; what a merge joins
+/// past them is not looked at and proves nothing (merges_past_bound()). Any other is clocked at zero. The
+/// node every register read names as its writer is a node id for good, whatever was proven, so an author
+/// that is also a writer is not released. What was learnt of the authors a space's clock lists, that they are a space's own or a
 /// node's id, is kept in a file of the space's (Replica::keep_author_proofs) and read again at the next
 /// start. Where that file is lost, a peer's garbage waits until its author is shown again.
 ///
@@ -72,6 +73,11 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   /// How many register spaces are open here: zero makes generation() zero, and the node's
   /// collector goes by its claims alone while no owner is registered either. Thread-safe; waits on nothing.
   size_t open_spaces() const;
+
+  /// The names, in order, of the open spaces where the last look at the commits stopped at its bound with an author
+  /// the space's heads list not yet known: such an author's released claims, and the objects they hold, stay until it
+  /// commits again. Empty with none. Waits on nothing.
+  std::vector<std::string> merges_past_bound() const;
 
   /// A digest of each open space's id, current generation and revision, and usable heads: it
   /// moves whenever a head is accepted or goes, whatever their generations. Zero with none open.
@@ -145,6 +151,8 @@ class DAGDA_EXPORT RegisterReachability final : public contract::ReachabilityPro
   std::map<SpaceId, std::set<Hash256>> _told;
   // The spaces a commit of which could not be read: tried again at every release head.
   std::set<SpaceId> _unread;
+  // The spaces whose merges joined more commits than one look goes through, an author still not known.
+  std::set<SpaceId> _past_bound;
   // The open spaces whose kept proofs are in the two sets above.
   std::set<SpaceId> _recalled;
   // The release heads answered, the newest last; a few are kept.

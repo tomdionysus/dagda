@@ -46,7 +46,9 @@ register the peer has standing. What it has learnt it keeps in the space's direc
 not learnt, whose node stays quiet, keeps its released claims, and so the objects they hold, with no limit on the time:
 in a `later_write_wins` space where that commit is neither the head nor joined by it, or no peer holds the head before it, and in a
 `keep_both` space where no register of the author's stands. They go once the author commits again and this node reads
-that commit as the head. With no owner registered, the DATA
+that commit as the head. One look for authors goes through 32 commits, the heads among them. Where merges join more,
+those past the 32 prove nothing, the objects stay all the same, and Status names the spaces in
+`dagda.gc.merges_past_bound`, empty when there are none. With no owner registered, the DATA
 sweep frees only an object claimed on this node whose claims are all released, never one this
 node never claimed, and no CONTROL is swept. With an owner, the tree nodes of a head the space
 has superseded go once the grace has run, so a read of an old head (`get_at`) may find its

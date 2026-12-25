@@ -704,6 +704,7 @@ class DAGDA_EXPORT Node {
     uint64_t pruned = 0;
     std::string state = "not yet run";
     std::string data_gate = "none";
+    std::string merges_past_bound;
   };
 
   // The local stages' figures Status shows (dagda.maintenance.*).
