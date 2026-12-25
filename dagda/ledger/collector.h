@@ -78,9 +78,9 @@ struct DAGDA_EXPORT CollectorServices {
   // This node, as Macha's collection lines name it (node=, six hex digits).
   dannan::identity::NodeId node{};
   // Background work's share of the pass's time, which an inventory's build is paid from.
-  // `share_open`: whether nothing is owed, asked before one is rebuilt; `share_spend`: told what a
-  // build took. None: not limited.
-  std::function<bool()> share_open{};
+  // `share_wait`: how long until one may be rebuilt, zero when now, asked before each; `share_spend`:
+  // told what a build took. None: not limited.
+  std::function<std::chrono::nanoseconds()> share_wait{};
   std::function<void(std::chrono::nanoseconds)> share_spend{};
 };
 
@@ -125,6 +125,9 @@ struct DAGDA_EXPORT InventoryStep {
   contract::ObjectLedger::InventoryHandle inventory;
   bool rebuilt = false;
   bool held_back = false;
+  // Held back for the share: when to ask again, on the collector's time. An owner whose loop sleeps
+  // until an event wakes for it; the caller's own refusal names none.
+  std::optional<dannan::contract::TimePoint> retry_at{};
 };
 
 struct DAGDA_EXPORT TombstoneStep {
@@ -217,7 +220,7 @@ class DAGDA_EXPORT Collector {
   // The horizon a pass reads, rebuilt and published when the provider's
   // generation has moved or it is incomplete. `may_rebuild` false holds a stale
   // one back (Macha's repair-only pass while its metadata is not ready), and
-  // never the first. So does CollectorServices::share_open; what a build took,
+  // never the first. So does CollectorServices::share_wait; what a build took,
   // whatever ended it, goes to share_spend. Throws what the provider throws,
   // and what `pause` throws.
   static constexpr dannan::sched::ThreadSafety step_safety = dannan::sched::ThreadSafety::single_owner;

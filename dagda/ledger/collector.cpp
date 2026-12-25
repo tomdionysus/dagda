@@ -120,7 +120,7 @@ InventoryStep Collector::inventory_step(const std::function<void()>& pause, bool
   const auto generation = _provider.generation();
   const bool stale = !out.inventory || !out.inventory->complete() || out.inventory->generation() != generation;
   if (!stale) return out;
-  if (out.inventory && (!may_rebuild || (_services.share_open && !_services.share_open()))) {
+  if (out.inventory && (!may_rebuild || (_services.share_wait && _services.share_wait().count() > 0))) {
     out.held_back = true;
     return out;
   }

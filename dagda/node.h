@@ -800,10 +800,10 @@ class DAGDA_EXPORT Node {
   // Earns background work's time to `now`, against `present` here or a user at a peer that
   // paces repair.
   void earn_background(dannan::contract::TimePoint now, bool present) DANNAN_REQUIRES(_maintenance_mutex);
-  // Whether a stale inventory may be rebuilt now, by its turn on the budget, and the charge for a
-  // build. Inside a collector's pass, which pays for its whole turn, always and nothing. Called by
+  // How long until a stale inventory may be rebuilt, by its turn on the budget (zero: now), and the charge for a
+  // build. Inside a collector's pass, which pays for its whole turn, zero and nothing. Called by
   // the collector alone, on the thread that runs its pass or its steps.
-  bool inventory_may_build();
+  std::chrono::nanoseconds inventory_wait();
   void inventory_built(contract::TimeBudget::Duration used);
   // When a turn begun now beside a user ends, with `stages` still to share the budget.
   dannan::contract::TimePoint turn_ends(unsigned stages) const DANNAN_REQUIRES(_maintenance_mutex);

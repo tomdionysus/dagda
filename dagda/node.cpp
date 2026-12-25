@@ -879,7 +879,7 @@ void Node::ensure_collector_locked() {
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
       ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id(),
-                                [this] { return inventory_may_build(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }},
+                                [this] { return inventory_wait(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }},
       _cache.get(), _options.maintenance.trace);
 }
 
@@ -940,12 +940,14 @@ class StageTime {
 
 // The owner of the pass calls these two through the collector: the node's own loop under
 // _maintenance_mutex, or an owner's thread, which alone runs the steps then.
-bool Node::inventory_may_build() DANNAN_NO_THREAD_SAFETY_ANALYSIS {
-  if (_collector_pass) return true;
+std::chrono::nanoseconds Node::inventory_wait() DANNAN_NO_THREAD_SAFETY_ANALYSIS {
+  if (_collector_pass) return {};
   const auto now = pass_time().now();
   const bool beside = higher_class_active();
   earn_background(now, beside);
-  return _turns.take(contract::BackgroundGroup::inventory, now, beside, _background.open());
+  if (_turns.take(contract::BackgroundGroup::inventory, now, beside, _background.open())) return {};
+  // With nothing owed another group goes first: asked again after a turn's length.
+  return std::max<std::chrono::nanoseconds>(_background.wait(), _options.repair.slice);
 }
 
 void Node::inventory_built(contract::TimeBudget::Duration used) DANNAN_NO_THREAD_SAFETY_ANALYSIS {

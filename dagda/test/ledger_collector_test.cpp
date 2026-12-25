@@ -100,8 +100,8 @@ struct GcBed {
   std::vector<ObjectId> told_removed;
   // Told as a CONTROL object is about to go, past every check.
   std::function<void(const ObjectId&)> before_removal;
-  // Background work's share: open, and what inventories were charged to it.
-  bool share_open = true;
+  // Background work's share: how long it is owed for, and what inventories were charged to it.
+  std::chrono::nanoseconds share_wait{};
   std::vector<std::chrono::nanoseconds> spent;
   std::unique_ptr<Collector> collector;
 
@@ -138,7 +138,7 @@ struct GcBed {
                           bed.time,
                           bed.wall,
                           {},
-                          [this] { return share_open; },
+                          [this] { return share_wait; },
                           [this](std::chrono::nanoseconds used) { spent.push_back(used); }},
         nullptr, [this](std::string_view kind, std::string_view detail) { traces.push_back(std::string(kind) + " " + std::string(detail)); });
   }
@@ -335,7 +335,7 @@ TEST(LedgerCollector, AnInventorysBuildIsPaidFromBackgroundWorksShare) {
   gc.provider.heads[head_of(1)] = complete_release({});
   gc.provider.walk = [&gc](const std::function<void()>&) { gc.bed.time.advance(400ms); };
   (void)gc.put_old(1);
-  gc.share_open = false;
+  gc.share_wait = 3s;
   EXPECT_TRUE(gc.collector->inventory_step({}).rebuilt);
   ASSERT_EQ(gc.spent.size(), 1u);
   EXPECT_EQ(gc.spent.front(), 400ms);
@@ -349,6 +349,9 @@ TEST(LedgerCollector, AnInventorysBuildIsPaidFromBackgroundWorksShare) {
   EXPECT_TRUE(held.held_back);
   EXPECT_FALSE(held.rebuilt);
   EXPECT_TRUE(held.inventory);
+  // An owner's loop sleeps until then, not until some other event.
+  EXPECT_EQ(held.retry_at, gc.bed.time.now() + 3s);
+  EXPECT_FALSE(gc.collector->inventory_step({}, false).retry_at) << "the caller's own refusal is not the share's";
   EXPECT_EQ(gc.provider.inventories, 1);
 
   // Nothing destructive uses the one that is behind.
@@ -356,7 +359,7 @@ TEST(LedgerCollector, AnInventorysBuildIsPaidFromBackgroundWorksShare) {
   for (const auto& verdict : {*pass.tombstones, *pass.control, *pass.data}) EXPECT_FALSE(verdict.permitted);
   EXPECT_EQ(gc.data_seen->size(), 0u);
 
-  gc.share_open = true;
+  gc.share_wait = {};
   EXPECT_TRUE(gc.collector->inventory_step({}).rebuilt);
   EXPECT_EQ(gc.provider.inventories, 2);
   EXPECT_EQ(gc.spent.size(), 2u);
