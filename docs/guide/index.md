@@ -23,6 +23,9 @@ it is.** Two nodes more than a few seconds apart stop taking each other's regist
 node that writes with its clock far ahead leaves stamps in the future. See
 @ref time "The problem is Time" for why, and for what to install on each platform.
 
+A node repairs, collects and checks its store beside its users, on a share of its time that is
+never zero. See @ref background_work "Background work beside user access".
+
 For a hosted system's tests there are two installed fixtures: an in-process cluster of real
 nodes on loopback, and a store on each of Dannan's simulated nodes. See
 @ref simulation "Testing on simulated nodes".

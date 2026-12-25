@@ -15,6 +15,16 @@ and the storage key (below).
 
 Changed:
 
+- **NOTICE: maintenance no longer stops while users are present.** Collection, retention compaction, history truncation,
+  pack compaction, rebalance and the scrub were held for as long as user access or bulk writes went on, so a node that
+  was never quiet never did them. They now take turns, with repair, on a reserved share of the node: a tenth, rising to
+  a half while copies are missing or space runs short, and everything on an idle node. Bulk writes have a share of their
+  own, a tenth rising to a quarter. The same shares hold in the DATA credit, where a waiting user request used to close
+  the lower classes for as long as one waited. `NodeOptions::share` sets them. An owner that sets repair's weights must
+  change: `RepairOptions::foreground_weight` and `repair_weight` are gone, `RepairOptions::share` is in their place, and
+  a node gives repair its own. `MaintenanceOptions::idle_bandwidth_fraction` is now 1.0 by default (it was 0.10), and
+  neither bandwidth fraction can take rebalance and the scrub below the share. New status lines:
+  `dagda.maintenance.share_per_mille` and `.beside_users_us`. `docs/guide/background-work.md`.
 - **NOTICE: caught up counts what a majority write counts, and names the members that stopped.** In a space with
   `majority`, a node is caught up when it and the members it covers are more than half of Dannan's agreed members, the
   set a write there needs a majority of. Members that had stopped in an orderly way, and those answering that the
