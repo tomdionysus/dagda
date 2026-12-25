@@ -1443,7 +1443,8 @@ TEST(SimStore, ARestartedWriterPaysAPeerLastHeardOfBeforeItsStoreOpened) {
   nodes.start(0);
   ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
-      << "the owed copies never reached the returning nodes; debts before node 0 returned: " << owed;
+      << "the owed copies never reached the returning nodes; debts before node 0 returned: " << owed << ", now: " << stores.node(2).store().owed_count()
+      << "; node 0 holds it " << stores.api(0).objects().has(id);
 }
 
 }  // namespace
