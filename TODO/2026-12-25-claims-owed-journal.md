@@ -220,3 +220,23 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
 - **`begin(members)` is called in the paced pass** once there is a member other than this node, not at open: the roster may not be known at open,
   and beginning with nobody would mark nobody, for ever. A new store is begun too; its walk finds nothing.
 - **Retired:** the pass drops the mark of a member no longer in `everyone()`.
+
+### Settled for the walk and the direct claims by a second reading (no code yet)
+
+Written in three commits: the commit path and the walk; placed copies pushed; placed copies pulled (`object_claims`).
+
+- `ControlClaim` gains the list of nodes claimed on. `given_up` alone does not tell a peer that was never tried, because the time had gone,
+  from one that was claimed: such a peer must be `failed`, not `landed`.
+- After `retain_data` for the short ids, the members in its `given_up` are failed too.
+- One question answers "which of these does the member hold", for either class, and says nothing when any part of it had no answer
+  (`have_objects` by `retention_check_batch_size`, `have_control_objects` by 4096).
+- **A walk's step is bounded by ids (`retain_batch`, 4096 at most) and by distinct dots (64), an id's dots never split.** Each dot is one message and
+  one journal frame on the peer: bounded by ids alone, a step of thousands of commits' dots could never end within the claim bound,
+  and since a failed step leaves the cursor, the walk would stand still for ever. The dots go side by side (`call_all`), bounded by what is left.
+- `next_retained` answers claimed objects only; with none left it sets `complete` and clears the cursor. The dots are `claims(class, id).adds`; whether
+  `adds` still lists what `removed` covers is to be read (ledger/retention.cpp) before it is used.
+- `Stores` gains `ledger::ClaimDebts* claim_debts`; node.h declares the record beside `_owed` (:858), before the store that uses it. The store's
+  tests build through the node, not through a fixture of their own.
+- **To read before the retired rule is written:** whether `Nodes::members()` is whole right after a restart. If it is not, "no longer in `everyone()`"
+  would drop the mark of a member not yet heard of; the rule must then rest on Dannan naming the retirement.
+
