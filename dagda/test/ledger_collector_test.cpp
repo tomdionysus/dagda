@@ -100,6 +100,9 @@ struct GcBed {
   std::vector<ObjectId> told_removed;
   // Told as a CONTROL object is about to go, past every check.
   std::function<void(const ObjectId&)> before_removal;
+  // Background work's share: open, and what inventories were charged to it.
+  bool share_open = true;
+  std::vector<std::chrono::nanoseconds> spent;
   std::unique_ptr<Collector> collector;
 
   explicit GcBed(bool by_claims = false) {
@@ -130,8 +133,14 @@ struct GcBed {
       };
     collector = std::make_unique<Collector>(
         *ledger, provider, *pool, *control_store, *data_seen, *control_seen, options,
-        CollectorServices{dannan::status::ScopedLogger(bed.sink, "gc"), bed.observations, bed.time, bed.wall}, nullptr,
-        [this](std::string_view kind, std::string_view detail) { traces.push_back(std::string(kind) + " " + std::string(detail)); });
+        CollectorServices{dannan::status::ScopedLogger(bed.sink, "gc"),
+                          bed.observations,
+                          bed.time,
+                          bed.wall,
+                          {},
+                          [this] { return share_open; },
+                          [this](std::chrono::nanoseconds used) { spent.push_back(used); }},
+        nullptr, [this](std::string_view kind, std::string_view detail) { traces.push_back(std::string(kind) + " " + std::string(detail)); });
   }
 
   // An object in the pool written two days ago.
@@ -314,6 +323,55 @@ TEST(LedgerCollector, APassOnTheClaimsAloneNeedsToKnowWhatTheClaimsCanSayOf) {
   PassDue due;
   due.gc_due = true;
   EXPECT_THROW((void)gc.collector->claims_pass(due, [] { return false; }), std::logic_error);
+}
+
+// Building an inventory is background work: each build is charged to the share, whoever's loop asks
+// for it, and one that is behind waits while the share is owed. The first never waits: with none,
+// repair and the survey know nothing.
+TEST(LedgerCollector, AnInventorysBuildIsPaidFromBackgroundWorksShare) {
+  GcBed gc;
+  gc.provider.answer.complete = true;
+  gc.provider.head = head_of(1);
+  gc.provider.heads[head_of(1)] = complete_release({});
+  gc.provider.walk = [&gc](const std::function<void()>&) { gc.bed.time.advance(400ms); };
+  (void)gc.put_old(1);
+  gc.share_open = false;
+  EXPECT_TRUE(gc.collector->inventory_step({}).rebuilt);
+  ASSERT_EQ(gc.spent.size(), 1u);
+  EXPECT_EQ(gc.spent.front(), 400ms);
+
+  // Unmoved, it costs nothing and is not held.
+  EXPECT_FALSE(gc.collector->inventory_step({}).held_back);
+  EXPECT_EQ(gc.spent.size(), 1u);
+
+  ++gc.provider.current_generation;
+  const auto held = gc.collector->inventory_step({});
+  EXPECT_TRUE(held.held_back);
+  EXPECT_FALSE(held.rebuilt);
+  EXPECT_TRUE(held.inventory);
+  EXPECT_EQ(gc.provider.inventories, 1);
+
+  // Nothing destructive uses the one that is behind.
+  const auto pass = gc.pass();
+  for (const auto& verdict : {*pass.tombstones, *pass.control, *pass.data}) EXPECT_FALSE(verdict.permitted);
+  EXPECT_EQ(gc.data_seen->size(), 0u);
+
+  gc.share_open = true;
+  EXPECT_TRUE(gc.collector->inventory_step({}).rebuilt);
+  EXPECT_EQ(gc.provider.inventories, 2);
+  EXPECT_EQ(gc.spent.size(), 2u);
+}
+
+// A build that fails is charged for the time it took.
+TEST(LedgerCollector, AnInventoryThatCannotBeBuiltIsStillPaidFor) {
+  GcBed gc;
+  gc.provider.walk = [&gc](const std::function<void()>&) {
+    gc.bed.time.advance(400ms);
+    throw std::runtime_error("a node of the state is unreadable");
+  };
+  EXPECT_THROW((void)gc.collector->inventory_step({}), std::runtime_error);
+  ASSERT_EQ(gc.spent.size(), 1u);
+  EXPECT_EQ(gc.spent.front(), 400ms);
 }
 
 // An inventory behind the known generation, or incomplete, opens no sweep.

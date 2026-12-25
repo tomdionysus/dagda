@@ -132,6 +132,18 @@ std::vector<ObjectId> local_objects(ClusterNode& node, size_t count, size_t size
   return ids;
 }
 
+// `count` ids of objects nobody holds. Past 4096 of them, a walk over what is referenced pauses.
+std::vector<ObjectId> unheld_ids(size_t count) {
+  std::vector<ObjectId> ids(count);
+  for (size_t i = 0; i < count; ++i) {
+    ids[i].bytes[0] = static_cast<uint8_t>(i);
+    ids[i].bytes[1] = static_cast<uint8_t>(i >> 8);
+    ids[i].bytes[31] = 0xA5;
+  }
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
 std::shared_ptr<const contract::InventoryHorizon> inventory_of(std::vector<ObjectId> ids, uint64_t generation = 1) {
   return std::make_shared<const contract::InventoryHorizon>(generation, true, std::move(ids), std::vector<ObjectId>{}, std::vector<contract::Garbage>{});
 }
@@ -4070,6 +4082,93 @@ TEST(StoreRepair, ASurveysCostAndItsPaceAreOneClock) {
   EXPECT_EQ(b.calls_of(message::trie_diff), asked);
   ASSERT_TRUE(a.availability().due().has_value());
   EXPECT_EQ(*a.availability().due(), started + AvailabilityOptions{}.share * 10s);
+}
+
+// What this node gained alone asks nobody, and its walk of everything referenced is still paid
+// for: the next waits its share from the start of that walk, as after a survey that asked.
+// Gains that never stop would otherwise have every pass walk it all again.
+TEST(StoreRepair, AWalkForAGainAloneHoldsTheNextToItsShare) {
+  dannan::test::SteppedTime time;
+  Cluster cluster(std::chrono::hours(24));
+  auto surveyor = options(2, 2);
+  surveyor.time = &time;
+  auto& a = cluster.add("a", surveyor);
+  auto& b = cluster.add("b", options(2, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto provider = referring_to(unheld_ids(5000));
+  a.publish_inventory(provider);
+  ASSERT_TRUE(a.availability().refresh());
+
+  const auto asked = b.calls_of(message::trie_diff);
+  const auto slow_walk = [&time] { time.advance(10s); };
+  (void)local_objects(a, 1, 1024, 91);
+  const auto walked = time.now();
+  EXPECT_FALSE(a.availability().refresh(slow_walk)) << "a gain asks nobody";
+  const auto cost = time.now() - walked;
+  ASSERT_GE(cost, 10s) << "the gain was not walked for";
+  const auto last = a.availability().snapshot();
+
+  (void)local_objects(a, 1, 1024, 92);
+  EXPECT_FALSE(a.availability().refresh(slow_walk));
+  EXPECT_EQ(a.availability().snapshot(), last) << "walked again at once";
+  const auto next = walked + AvailabilityOptions{}.share * cost;
+  ASSERT_TRUE(a.availability().due().has_value());
+  EXPECT_EQ(*a.availability().due(), next);
+
+  time.advance(next - time.now());
+  EXPECT_FALSE(a.availability().refresh());
+  EXPECT_NE(a.availability().snapshot(), last) << "never walked for again";
+  EXPECT_EQ(b.calls_of(message::trie_diff), asked);
+}
+
+// The survey is background work: beside a user its walk is charged to the owner's budget, one
+// that asks nobody too, and while that is owed no other starts, whatever would ask for it.
+TEST(StoreRepair, BesideAUserASurveysWalkIsPaidForAndTheNextWaits) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& writer = *link.writer;
+  auto& repair = writer.repair();
+  const auto beside_a_user = [&] { writer.dagda_node().activity().note(FrameType::foreground, 64 * 1024); };
+  auto provider = referring_to(unheld_ids(5000));
+  writer.publish_inventory(provider);
+  ASSERT_TRUE(repair.survey({}));
+  (void)local_objects(writer, 1, 1024, 93);
+  beside_a_user();
+  EXPECT_FALSE(repair.survey([&time] { time.advance(400ms); }));
+  const auto last = writer.availability().snapshot();
+  EXPECT_FALSE(repair.may_start(time.now(), repair.paced_by())) << "the walk was not charged";
+
+  auto fewer = referring_to(unheld_ids(4000));
+  writer.publish_inventory(fewer);
+  beside_a_user();
+  EXPECT_FALSE(repair.survey({}));
+  EXPECT_EQ(writer.availability().snapshot(), last) << "surveyed while the last was still owed";
+
+  // Paced, never stopped: it goes within what the least share pays the debt in.
+  bool surveyed = false;
+  for (int second = 0; second < 10 && !surveyed; ++second) {
+    time.advance(1s);
+    beside_a_user();
+    surveyed = repair.survey({});
+  }
+  EXPECT_TRUE(surveyed);
+}
+
+// With nobody present a survey owes nothing, so the next goes at once.
+TEST(StoreRepair, WithNobodyPresentASurveyIsFree) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& writer = *link.writer;
+  auto& repair = writer.repair();
+  auto provider = referring_to(unheld_ids(5000));
+  writer.publish_inventory(provider);
+  ASSERT_TRUE(repair.survey([&time] { time.advance(400ms); }));
+  auto fewer = referring_to(unheld_ids(4000));
+  writer.publish_inventory(fewer);
+  EXPECT_TRUE(repair.survey({}));
 }
 
 // A trie question names the snapshot its root question pinned; one no longer

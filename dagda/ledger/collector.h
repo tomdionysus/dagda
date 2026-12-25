@@ -77,6 +77,11 @@ struct DAGDA_EXPORT CollectorServices {
   const dannan::contract::WallClock& wall;
   // This node, as Macha's collection lines name it (node=, six hex digits).
   dannan::identity::NodeId node{};
+  // Background work's share of the pass's time, which an inventory's build is paid from.
+  // `share_open`: whether nothing is owed, asked before one is rebuilt; `share_spend`: told what a
+  // build took. None: not limited.
+  std::function<bool()> share_open{};
+  std::function<void(std::chrono::nanoseconds)> share_spend{};
 };
 
 // What the caller's pass knows of the node's activity.
@@ -114,7 +119,8 @@ struct DAGDA_EXPORT PassReport {
 // What inventory_step() found: the horizon a pass reads. `rebuilt`: built and
 // published by this step, so nothing destructive may use it in this pass, and
 // the caller schedules a pass after its quiet window that will. `held_back`: it
-// is behind, and the caller said not to rebuild it yet.
+// is behind, and the caller or background work's share said not to rebuild it yet: nothing
+// destructive may use it either.
 struct DAGDA_EXPORT InventoryStep {
   contract::ObjectLedger::InventoryHandle inventory;
   bool rebuilt = false;
