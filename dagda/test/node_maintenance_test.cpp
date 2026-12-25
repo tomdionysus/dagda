@@ -447,6 +447,76 @@ TEST(NodeMaintenance, AConvergedReadAfterAnInventoryStillNamesTheMemberNotHeard)
   a.stop();
 }
 
+// An unfounded space is one no peer is known to have founded: a generation heard from a peer, whose
+// head is not here yet, holds the collector until that head is.
+TEST(NodeMaintenance, AFoundingHeardOfAndNotYetHeldHoldsTheCollector) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  const auto peer = heads::NodeId::random();
+  auto registers = Context::Registers::defaults();
+  registers.unread = [peer] { return std::vector<heads::NodeId>{peer}; };
+  const auto opened = a.api().registers().open("test/unfounded", registers, register_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  const auto inventory = provider.inventory({});
+  ASSERT_TRUE(inventory.complete);
+  ASSERT_EQ(provider.known_generation(), inventory.generation);
+
+  auto* exchange = a.dagda_node().spaces()->exchange(opened.space);
+  ASSERT_NE(exchange, nullptr);
+  exchange->note_notice(peer, 2);
+  EXPECT_EQ(provider.known_generation(), std::numeric_limits<uint64_t>::max());
+  (void)provider.inventory({});
+  EXPECT_EQ(provider.known_generation(), std::numeric_limits<uint64_t>::max()) << "a second inventory let the collector go on";
+  a.stop();
+}
+
+// The founding not heard of at all: a peer founded the space, named an object this node holds a copy
+// of, and went away before this node opened the space. The inventory here names nothing of it, with an
+// owner that names nothing either; the peer's claim keeps the object while the sweep frees another.
+TEST(NodeMaintenance, WhatAPeersUnheardFoundingNamesIsNotCollected) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  test::TestProvider owner;
+  refer_to_nothing(owner);
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto named = orphan(a, 80);
+  ASSERT_EQ(orphan(b, 80), named);
+  const auto unnamed = orphan(a, 81);
+  const std::string name = "test/unfounded";
+  const auto space = open_registers(b, name);
+  ASSERT_TRUE(commit_refs(b, space, "k", {named}));
+  ASSERT_TRUE(test::wait_until([&] { return a.claims().retained(contract::RetentionClass::data, named); }, 20s)) << "the commit's claim never came here";
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+
+  a.dagda_node().register_reachability(domain::domain_v1, owner);
+  const auto opened = a.api().registers().open(name, Context::Registers::defaults(), register_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  ASSERT_EQ(opened.space, space);
+  for (int pass = 0; pass < 4; ++pass) {
+    const auto report = a.run_maintenance_once();
+    ASSERT_TRUE(report.gc) << report.gc_skipped;
+    wall.advance(10min);
+  }
+  auto* here = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(here, nullptr);
+  EXPECT_LE(here->current_generation(), 1u) << "the founding came here, so nothing is tested";
+  EXPECT_FALSE(a.data().has(unnamed)) << "no sweep ran, so nothing is tested";
+  EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, named));
+  EXPECT_TRUE(a.data().has(named));
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+  a.stop();
+}
+
 // Another author's commit on `parent`, as a peer makes it: key `key` naming `refs`.
 heads::Record peer_commit(ClusterNode& node, const heads::SpaceId& space, const heads::SpaceView& parent, const heads::Record& record, const std::string& key,
                           std::vector<store::ObjectId> refs) {
