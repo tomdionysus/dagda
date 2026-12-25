@@ -25,6 +25,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <variant>
@@ -953,6 +954,73 @@ TEST(DagdaNode, ASpaceKeptOnDiskIsFoundedThroughAnyNodeAndTheStatusSaysWhatItWai
 
   a.dagda_node().space_founding().unserve(space);
   EXPECT_EQ(figure("state"), "") << "a space no longer served is still reported";
+}
+
+// A cluster of one whose space was in use before founding was an act of its own, started again on
+// the same disk: it has no other node to ask, and needs neither the act nor a recovery.
+TEST(DagdaNode, AClusterOfOneUpgradedInPlaceKeepsItsSpaceWithNoAct) {
+  using dannan::agree::Outcome;
+  const std::string space = "fixture";
+  const dannan::agree::Name name{'o', 'w', 'n', 'e', 'r'};
+  const dannan::agree::Bytes value{'o', 'n', 'e'};
+  boost::asio::thread_pool disk(1);
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.founding = {.settle = 200ms, .ask = 5000ms, .look_every = 100ms};
+  auto& node = cluster.add("node", options);
+  cluster.found_agreement();
+  cluster.start_all();
+
+  const auto open = [&](bool fresh) {
+    auto& context = node.context();
+    agree::DurableStoreOptions store_options;
+    store_options.fresh = fresh;
+    return std::make_shared<agree::DurableStore>(
+        agree::DurableStore::Parts{cluster.ports().files(), node.state() / "agree" / space, std::make_shared<const domain::StorageKey>(node.node_local_key()),
+                                   domain::domain_v1, space, disk.get_executor(), context.time().executor(), context.logger("agree"),
+                                   cluster.crypto().dannan()},
+        agree::DurableStore::Codec{}, store_options);
+  };
+  const auto ended = [&](auto start) -> std::optional<Outcome> {
+    const auto told = std::make_shared<std::promise<Outcome>>();
+    auto future = told->get_future();
+    start([told](Outcome outcome) { told->set_value(std::move(outcome)); });
+    if (future.wait_for(20s) != std::future_status::ready) return std::nullopt;
+    return future.get();
+  };
+
+  // As it ran before: served by the Agreement alone, its store made fresh.
+  auto store = open(true);
+  node.context().agreement().serve(space, space, store);
+  node.context().nodes().advertise(space, {});
+  const auto slot = dannan::agree::slot_of(name, node.context().agreement().table().slots);
+  const auto written = ended([&](auto done) {
+    const auto change = [value](std::span<const std::optional<dannan::agree::Bytes>>) {
+      dannan::agree::Changed out;
+      out.values = {value};
+      return out;
+    };
+    node.context().agreement().change(space, slot, {name}, {node.id()}, 0, change, {}, 10000ms, cluster.io().context.get_executor(), done);
+  });
+  ASSERT_TRUE(written.has_value());
+  ASSERT_TRUE(written->committed) << written->why;
+
+  node.stop();
+  store.reset();
+  node.start();
+  store = open(false);
+  EXPECT_TRUE(store->ready());
+  node.context().agreement().serve(space, space, store);
+  node.context().nodes().advertise(space, {});
+  node.dagda_node().space_founding().serve(space, store);
+
+  const auto read =
+      ended([&](auto done) { node.context().agreement().read(space, slot, {name}, {node.id()}, 0, {}, 10000ms, cluster.io().context.get_executor(), done); });
+  ASSERT_TRUE(read.has_value());
+  ASSERT_TRUE(read->committed) << read->why;
+  ASSERT_EQ(read->values.size(), 1u);
+  EXPECT_EQ(read->values[0], value);
+  EXPECT_EQ(node.dagda_node().space_founding().state(space), agree::SpaceState::working);
 }
 
 }  // namespace

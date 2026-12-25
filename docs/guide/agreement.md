@@ -68,16 +68,17 @@ each answers with a `DurableStore::Founding`:
 `agree::SpaceFounding` is that act, and every Dagda node has one: `Node::space_founding()`. The host serves
 each space there with the same store it gave the Agreement, on every node:
 
-~~~~~~~~~~~~~{.cpp}
-context.agreement().serve(space, capability, store);
-node.space_founding().serve(space, store);
-~~~~~~~~~~~~~
+@snippet founding.cpp serve
 
-An operator then runs `node.space_founding().found(space, deadline, executor, done)` once, on any node, and
-reads the `FoundingReport`: `founded`, `already` (the space had voted, and nothing was changed) or `held`,
+An operator then has one node run `found()`, once:
+
+@snippet founding.cpp found
+
+The `FoundingReport` says `founded`, `already` (the space had voted, and nothing was changed) or `held`,
 with every member named and what its store could show. `look()` asks the same and changes nothing.
 
-- **A new cluster needs none of this.** Its stores are made `fresh`.
+- **A new cluster needs none of this.** Its stores are made `fresh`. Nor does a cluster whose stores vote
+  already, one node or many: upgraded in place, they go on voting.
 - **Every member of the agreed roster must answer**, whether it serves the space or not. One that is down, or
   runs a Dagda without this call, holds the act by name: a majority is not enough, since the one missing may
   hold a vote. Bring it back, upgrade it, or retire it (`dannan::Nodes::retire`) if it has left for good.
