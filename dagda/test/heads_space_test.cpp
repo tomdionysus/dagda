@@ -1211,6 +1211,84 @@ TEST(HeadsSpace, ANoticeStandsUnreadThroughACommitAndALocalRead) {
   }
 }
 
+// A read names the members it did not hear, and its cached view goes on naming them, with those
+// that left since. A commit asks no peer, so it hears nobody either.
+TEST(HeadsSpace, AViewNamesTheMembersNoReadHasHeard) {
+  SpaceBed bed;
+  const auto b = author(2);
+  const auto c = author(3);
+  std::vector<heads::NodeId> away{c};
+  std::set<heads::NodeId> heard{b};
+  Space* reading = nullptr;
+  size_t reads = 0;
+  bool failing = false;
+  heads::RemoteKnown known;
+  bed.remote = [&] { return known; };
+  bed.others = [&] { return heads::OtherNodes{{b, c}, away}; };
+  bed.converge = [&] {
+    ++reads;
+    if (failing) throw HeadsNotReady("the survey failed");
+    heads::ConvergedRecord out{reading->replica().committed()};
+    out.heard = heard;
+    return out;
+  };
+  const auto write = [&](const char* key) {
+    return reading->mutate_delta(neutral_mutation([&](NeutralEditing& editing) { editing.delta.upsert_keys[key] = make_group(2); }));
+  };
+  using Named = std::vector<heads::NodeId>;
+  auto space = bed.open();
+  reading = space.get();
+  bed.found(*space);
+
+  // Written before any read: nobody has been asked.
+  EXPECT_EQ(write("b").unheard, Named{}) << "a commit on this node's own head stands on no read";
+  EXPECT_EQ(space->converged().unheard, (Named{b, c}));
+  EXPECT_EQ(reads, 0U);
+
+  ++known.heard;
+  const auto view = space->converged();
+  EXPECT_EQ(reads, 1U);
+  EXPECT_EQ(view.unheard, Named{c});
+  EXPECT_TRUE(view.short_why.empty()) << "a member away does not cut a read short: " << view.short_why;
+  EXPECT_EQ(space->converged().unheard, Named{c}) << "the cached view";
+  (void)write("c");
+  away = {b, c};
+  EXPECT_EQ(space->converged().unheard, (Named{b, c})) << "b left, and the writer's own commit kept the view";
+  EXPECT_EQ(reads, 1U);
+
+  // Everyone heard; then a read that fails, which heard nobody.
+  away.clear();
+  heard = {b, c};
+  ++known.heard;
+  EXPECT_EQ(space->converged().unheard, Named{});
+  failing = true;
+  ++known.heard;
+  const auto own = space->converged();
+  EXPECT_FALSE(own.short_why.empty());
+  EXPECT_EQ(own.unheard, (Named{b, c}));
+  EXPECT_EQ(reads, 3U);
+  EXPECT_EQ(space->local().unheard, Named{}) << "local() asks nobody and names nobody";
+}
+
+// The commit made on a read of the peers' heads names the members that read did not hear.
+TEST(HeadsSpace, ACommitMadeOnAReadNamesTheMembersTheReadHasNotHeard) {
+  SpaceBed bed;
+  const auto c = author(3);
+  Space* reading = nullptr;
+  bed.others = [&] { return heads::OtherNodes{{author(2), c}, {c}}; };
+  bed.converge = [&] {
+    bed.found(*reading);
+    heads::ConvergedRecord out{reading->replica().committed()};
+    out.heard = {author(2)};
+    return out;
+  };
+  auto space = bed.open();
+  reading = space.get();
+  const auto mutation = [](const char* key) { return neutral_mutation([key](NeutralEditing& editing) { editing.delta.upsert_keys[key] = make_group(2); }); };
+  EXPECT_EQ(space->mutate_delta(mutation("b")).unheard, std::vector<heads::NodeId>{c});
+  EXPECT_TRUE(space->mutate_delta(mutation("c")).unheard.empty()) << "the second stands on this node's own head";
+}
+
 // H19: replay of what a commit wrote: a reopened space materialises the delta through
 // the node store, byte for byte, and its next commit extends it.
 TEST(HeadsSpace, WhatACommitWroteReplaysAndTheNextExtendsIt) {

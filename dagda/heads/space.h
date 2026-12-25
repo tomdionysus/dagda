@@ -336,6 +336,13 @@ struct DAGDA_EXPORT SpaceView {
   /// "<host> (<stage>)": the view is the best head it had by then, this node's own at least,
   /// and nothing is written on it (a mutation refuses it; a claim reads by majority instead).
   std::string short_why;
+  /// For a converged read: the agreed members and active peers, by id and in order, that have not
+  /// said what they hold, those away among them. Any of them may hold a head this view lacks, so a
+  /// read is whole only with this and `short_why` both empty. Unlike `short_why` it stops nothing:
+  /// the view is merged and written on as ever, and a member's own head is merged when it is heard.
+  /// A cached view keeps the list of the read it came from, with the members away since then added.
+  /// Empty for a view no peer was asked for (Space::local, Space::current) and in a node-local space.
+  std::vector<NodeId> unheard = {};
 };
 
 /// What a converged read of the peers' heads stood on, and, when its time point cut it
@@ -345,7 +352,14 @@ struct ConvergedRecord {
   /// A whole read's head, or one cut short with what it left.
   ConvergedRecord(Record read, std::string why = {}) : record(std::move(read)), short_why(std::move(why)) {}  // NOLINT(google-explicit-constructor)
   Record record;                                                                                              ///< The head read.
-  std::string short_why;                                                                                      ///< Empty: the read was whole.
+  std::string short_why;                                                                                      ///< Empty: the time point cut nothing.
+  std::set<NodeId> heard = {};  ///< The peers that said what they hold: what SpaceView::unheard is told from.
+};
+
+/// The cluster's other nodes, as a space names those it has not heard.
+struct DAGDA_EXPORT OtherNodes {
+  std::vector<NodeId> all;   ///< Every agreed member and active peer but this node, in order.
+  std::vector<NodeId> away;  ///< Those of `all` that are not active now, in order.
 };
 
 /// A node a read by majority was not compared with, and why.
@@ -397,6 +411,9 @@ struct DAGDA_EXPORT CommitOutcome {
   size_t held = 0;
   size_t needed = 0;   ///< The nodes that had to hold it: a majority of `members` with SpaceSpec::majority, else 1.
   size_t members = 0;  ///< The cluster's agreed members when it was confirmed, those away included.
+  /// For a commit made on a read of the peers' heads, as the first here is, which may found the
+  /// space: the members that read had not heard (SpaceView::unheard). Empty for one that asked nobody.
+  std::vector<NodeId> unheard = {};
 };
 
 /// The heads as this node holds them, as evidence.
@@ -540,6 +557,8 @@ struct DAGDA_EXPORT SpaceServices {
   /// left something by it says what. That time point is `by` when it is sooner than the read's
   /// own (a commit's deadline); the epoch is none. None: this node's own head.
   std::function<ConvergedRecord(dannan::contract::TimePoint by)> converge;
+  /// Who else there is, for SpaceView::unheard. None: a view names nobody.
+  std::function<OtherNodes()> others;
   /// A commit was accepted here, and whether the head set and the committed record moved,
   /// for the exchange's adverts and notices. HeadsNotReady from here is an acceptance
   /// interrupted, which the mutation path retries with the same dot; nothing at Macha's

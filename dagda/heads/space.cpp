@@ -159,7 +159,8 @@ SpaceView Space::local() {
 
 SpaceView Space::converged() {
   if (auto cached = cached_view()) return *cached;
-  const auto [record, short_why] = read_record();
+  const auto read = read_record();
+  const auto& record = read.record;
   if (auto cached = cached_view()) return *cached;
   {
     // A commit in between can make what was just installed look stale. That is no
@@ -168,7 +169,7 @@ SpaceView Space::converged() {
     if (_view_state && (_view_generation > record.generation || (_view_generation == record.generation && _view_hash >= record.hash)))
       return SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
   }
-  return SpaceView{record.generation, 0, record.hash, state_of(record), short_why};
+  return SpaceView{record.generation, 0, record.hash, state_of(record), read.short_why};
 }
 
 ComparedView Space::converged_by_majority(dannan::contract::TimePoint by) {

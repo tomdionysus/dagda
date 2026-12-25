@@ -330,7 +330,9 @@ struct SpaceBed {
   SpaceSpec spec = neutral_spec();
   std::function<void(const Acceptance&, bool, const Record&)> accepted;
   std::function<uint64_t()> membership;
-  std::function<Record()> converge;
+  std::function<heads::ConvergedRecord()> converge;
+  // Who else is in the cluster; none: a space on its own.
+  std::function<heads::OtherNodes()> others;
   std::function<heads::RemoteKnown()> remote;
   // How the replica asks about its own files; none: it looks for no restore.
   heads::FileIdentityReader file_identity;
@@ -355,6 +357,7 @@ struct SpaceBed {
     // The read's time point is the exchange's business; these tests script what it found.
     if (converge) services.converge = [read = converge](dannan::contract::TimePoint) -> heads::ConvergedRecord { return read(); };
     services.remote = remote;
+    services.others = others;
     auto named = spec;
     named.codec = bed.codec;
     return std::make_unique<Space>(std::move(named), std::move(replica), std::move(services));

@@ -3359,5 +3359,140 @@ TEST(SimStore, AConvergedReadDoesNotFinishEmptyWhileAMemberThatWroteAloneIsAway)
   EXPECT_TRUE(reads(world, stores, 0, space, "k", bytes("alone"))) << "the write made alone never arrived";
 }
 
+// Whether node `i` counts node `j` as active.
+bool counts_active(SimNodes& nodes, size_t i, size_t j) {
+  const auto active = nodes.node(i).context().nodes().active();
+  return std::any_of(active.begin(), active.end(), [&](const auto& record) { return record.id == nodes.id(j); });
+}
+
+// Reads on node `i` until a whole read names `unheard` and no one else. A read cut short by a slow
+// answer, or taken before news of a node arrived, is read again.
+::testing::AssertionResult reads_naming(World& world, test::SimStore& stores, size_t i, const heads::SpaceId& space,
+                                        const std::vector<heads::NodeId>& unheard) {
+  std::string last = "never answered";
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    const auto got = converged(world, stores, i, space);
+    if (got && got->finished && got->view) {
+      if (got->view->short_why.empty() && got->view->unheard == unheard) return ::testing::AssertionSuccess();
+      last = "short: \"" + got->view->short_why + "\", unheard:";
+      for (const auto& id : got->view->unheard) last += " " + to_string(id);
+    } else if (got) {
+      last = got->why;
+    }
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  return ::testing::AssertionFailure() << last;
+}
+
+std::optional<RegisterEvidence> put(World& world, test::SimStore& stores, size_t i, const heads::SpaceId& space, const std::string& key) {
+  return call<RegisterEvidence>(
+      world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put(key, bytes("v"))}, deadline, executor, done); });
+}
+
+// A converged read names the member that is away, on the node that wrote since and on the other,
+// and stops naming it once it is back and heard.
+TEST(SimStore, AConvergedReadNamesAMemberThatIsAway) {
+  World world(101);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.up(i));
+  ASSERT_TRUE(test::run_paced(world, [&] { return says_keep_both(nodes, 0, 1) && says_keep_both(nodes, 0, 2); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i, "test/away");
+  const auto first = put(world, stores, 0, space, "a");
+  ASSERT_TRUE(first && first->mutation.finished) << (first ? first->mutation.why : "never answered");
+  ASSERT_TRUE(reads(world, stores, 1, space, "a", bytes("v")));
+  EXPECT_TRUE(reads_naming(world, stores, 0, space, {})) << "every member is up";
+
+  nodes.stop(2);
+  ASSERT_TRUE(test::run_paced(world, [&] { return !counts_active(nodes, 0, 2) && !counts_active(nodes, 1, 2); }));
+  const auto second = put(world, stores, 0, space, "b");
+  ASSERT_TRUE(second && second->mutation.finished) << (second ? second->mutation.why : "never answered");
+  EXPECT_TRUE(reads_naming(world, stores, 0, space, {nodes.id(2)}));
+  EXPECT_TRUE(reads_naming(world, stores, 1, space, {nodes.id(2)}));
+
+  nodes.start(2);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_EQ(open_registers(world, stores, 2, "test/away"), space);
+  EXPECT_TRUE(reads_naming(world, stores, 0, space, {})) << "the member is back";
+}
+
+// A later-write-wins space is founded without a member that is away, and wrote it alone. The
+// founder's read names that member, and at its return the two heads meet with nothing lost.
+TEST(SimStore, AFoundingWithoutTheWriterNamesItAndLosesNothing) {
+  World world(103);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.up(i));
+  auto old = Context::Registers::defaults();
+  old.form.concurrent = heads::ConcurrentRule::later_write_wins;
+  const auto open_old = [&](size_t i) {
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/older", old, deadline, executor, done); });
+    EXPECT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    return opened ? opened->space : heads::SpaceId{};
+  };
+
+  nodes.network().partition({{1}, {0, 2}});
+  const auto space = open_old(1);
+  const auto alone = put(world, stores, 1, space, "alone");
+  ASSERT_TRUE(alone && alone->mutation.finished) << (alone ? alone->mutation.why : "never answered");
+  nodes.stop(1);
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return !counts_active(nodes, 0, 1) && counts_active(nodes, 0, 2); }));
+
+  ASSERT_EQ(open_old(0), space);
+  const auto founded = put(world, stores, 0, space, "founder");
+  ASSERT_TRUE(founded && founded->mutation.finished) << "a node that is down refused the founding: " << (founded ? founded->mutation.why : "never answered");
+  EXPECT_TRUE(reads_naming(world, stores, 0, space, {nodes.id(1)}));
+
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  ASSERT_EQ(open_old(1), space);
+  for (const size_t i : {0, 1}) {
+    EXPECT_TRUE(reads(world, stores, i, space, "alone", bytes("v"))) << "node " << i;
+    EXPECT_TRUE(reads(world, stores, i, space, "founder", bytes("v"))) << "node " << i;
+  }
+  EXPECT_TRUE(reads_naming(world, stores, 0, space, {}));
+}
+
+// Naming a member that is away stops no merge: two nodes that wrote apart are read as one head,
+// while a third is down.
+TEST(SimStore, HeadsMergeWhileAMemberIsAwayAndIsNamed) {
+  World world(107);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.up(i));
+  ASSERT_TRUE(test::run_paced(world, [&] { return says_keep_both(nodes, 0, 1) && says_keep_both(nodes, 0, 2); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) space = open_registers(world, stores, i, "test/merge");
+  ASSERT_TRUE(put(world, stores, 0, space, "a"));
+  ASSERT_TRUE(reads(world, stores, 1, space, "a", bytes("v")));
+
+  nodes.stop(2);
+  nodes.network().partition({{0}, {1}, {2}});
+  for (const size_t i : {0, 1}) {
+    const auto apart = put(world, stores, i, space, i ? "one" : "zero");
+    ASSERT_TRUE(apart && apart->mutation.finished) << (apart ? apart->mutation.why : "never answered");
+  }
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return counts_active(nodes, 0, 1) && counts_active(nodes, 1, 0) && !counts_active(nodes, 0, 2); }));
+  EXPECT_TRUE(reads(world, stores, 0, space, "one", bytes("v"))) << "no merge while node 2 is down";
+  EXPECT_TRUE(reads(world, stores, 0, space, "zero", bytes("v")));
+  EXPECT_TRUE(reads_naming(world, stores, 0, space, {nodes.id(2)}));
+}
+
 }  // namespace
 }  // namespace dagda
