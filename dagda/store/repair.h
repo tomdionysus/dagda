@@ -230,11 +230,12 @@ class DAGDA_EXPORT Repair {
 
    private:
     friend class Repair;
-    Turn(Repair& repair, std::optional<bool> peer, std::optional<dannan::contract::TimePoint> contended_from, dannan::contract::TimePoint ends)
-        : _repair(repair), _peer(peer), _contended_from(contended_from), _ends(ends) {}
+    Turn(Repair& repair, PeerReading reading, bool peer, std::optional<dannan::contract::TimePoint> contended_from, dannan::contract::TimePoint ends)
+        : _repair(repair), _reading(reading), _peer(peer), _contended_from(contended_from), _ends(ends) {}
     Repair& _repair;
-    // The peer reading the turn keeps; none: it reads telemetry each time.
-    const std::optional<bool> _peer;
+    const PeerReading _reading;
+    // Whether a peer's foreground traffic was there when the turn began; read only as_begun.
+    const bool _peer;
     // Since when a higher class was present in this turn, and when it is to end; none: not so far.
     std::optional<dannan::contract::TimePoint> _contended_from;
     dannan::contract::TimePoint _ends{};

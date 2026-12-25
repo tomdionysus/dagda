@@ -94,7 +94,8 @@ bool Repair::peer_foreground_active() const {
 bool Repair::higher_class_active(const Turn& turn) const {
   auto& activity = _activity;
   return activity.recently_active(dannan::sched::WorkClass::foreground, _options.foreground_quiet) ||
-         activity.recently_active(dannan::sched::WorkClass::loader, _options.foreground_quiet) || (turn._peer ? *turn._peer : peer_foreground_active());
+         activity.recently_active(dannan::sched::WorkClass::loader, _options.foreground_quiet) ||
+         (turn._reading == PeerReading::as_begun ? turn._peer : peer_foreground_active());
 }
 
 RepairGates Repair::gates() const {
@@ -224,10 +225,10 @@ void Repair::note_gate(RepairGate gate, uint8_t paced) {
 
 Repair::Turn Repair::begin_turn(TimePoint now, uint8_t paced, PeerReading reading, unsigned stages) {
   accrue(now, paced != 0);
-  const auto peer = reading == PeerReading::as_begun ? std::optional<bool>((paced & paced_by_peer_foreground) != 0) : std::nullopt;
-  if (!paced) return Turn(*this, peer, std::nullopt, {});
+  const bool peer = (paced & paced_by_peer_foreground) != 0;
+  if (!paced) return Turn(*this, reading, peer, std::nullopt, {});
   const auto length = std::max<contract::TimeBudget::Duration>(_options.slice, _budget.slice(stages));
-  return Turn(*this, peer, now, now + std::chrono::duration_cast<TimePoint::duration>(length));
+  return Turn(*this, reading, peer, now, now + std::chrono::duration_cast<TimePoint::duration>(length));
 }
 
 RepairWalks Repair::claim_walks(Turn&) {
