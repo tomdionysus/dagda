@@ -467,6 +467,124 @@ TEST(StoreRepair, APushWorksFromWhatPeersHoldWithoutAsking) {
   EXPECT_EQ(peer.calls_of(message::put_object), 1u);
 }
 
+// A pass that ended whole with nothing left to do is not made again step after step (Macha's
+// finding on forge node 1, 2026-12-25: 28 to 33 passes a minute over the same 27,220 listed objects
+// while the claim walk ran, a step for every sixteen claims). The same lists stepped again
+// examine nothing and end no pass, and the step says when it is next due.
+TEST(StoreRepair, ASettledPassIsNotMadeAgainOverTheSameLists) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(2);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  cluster.start_all();
+  const auto held = local_objects(node, 40, 4 * 1024, 71);
+  // One set of lists for every step, as a node's are between surveys. What they name is held.
+  const RepairLists lists{inventory_of(held), list_of(held), lacks_of({}), {}};
+  constexpr uint64_t budget = 64ULL * 1024 * 1024;
+
+  const auto first = landed_step(node.store(), lists, budget);
+  ASSERT_TRUE(first.complete);
+  ASSERT_EQ(first.pull_examined, held.size());
+  const auto settled = node.store().repair_diagnostics();
+  for (int turn = 0; turn < 50; ++turn) {
+    const auto again = landed_step(node.store(), lists, budget);
+    EXPECT_TRUE(again.complete);
+    EXPECT_TRUE(again.retry_in.has_value());
+  }
+  const auto after = node.store().repair_diagnostics();
+  EXPECT_EQ(after.pull_examined, settled.pull_examined);
+  EXPECT_EQ(after.passes_completed, settled.passes_completed);
+
+  // The rest is bounded: once it is over the lists are walked again, for what no event tells
+  // of (a claim released, which let a copy here stand).
+  time.advance(std::chrono::minutes(10));
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + held.size());
+
+  // A list that changed is walked at once.
+  (void)landed_step(node.store(), {lists.inventory, list_of(held), lists.lacks, {}}, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 2 * held.size());
+
+  // And back to the first, which is a change too.
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 3 * held.size());
+
+  // So is one a member came or went under.
+  node.context().events().notify(dannan::status::NodeEvents::membership);
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 4 * held.size());
+
+  // What a member says of itself changes far oftener (its room, with every write): the lists are
+  // walked again for it within a minute, not each time.
+  for (int turn = 0; turn < 10; ++turn) {
+    node.context().events().notify(dannan::status::NodeEvents::topology);
+    (void)landed_step(node.store(), lists, budget);
+  }
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 4 * held.size());
+  time.advance(std::chrono::minutes(1));
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 5 * held.size());
+}
+
+// An object passed because nobody present could supply it has no retry of its own: a settled
+// pass is made again as soon as one of them can be had, not at the end of the rest.
+TEST(StoreRepair, ASettledPassIsMadeAgainWhenWhatWasUnavailableCanBeHad) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(1);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  cluster.start_all();
+  auto ids = local_objects(node, 8, 4 * 1024, 72);
+  const auto missing = object_id(pattern(4 * 1024, 73));
+  ids.push_back(missing);
+  std::sort(ids.begin(), ids.end());
+  bool marked = true;
+  const RepairLists lists{inventory_of(ids), list_of(ids), lacks_of({}), [&](const ObjectId& id) { return marked && id == missing; }};
+  constexpr uint64_t budget = 64ULL * 1024 * 1024;
+
+  ASSERT_TRUE(landed_step(node.store(), lists, budget).complete);
+  const auto settled = node.store().repair_diagnostics();
+  for (int turn = 0; turn < 10; ++turn) (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined);
+  marked = false;
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_GT(node.store().repair_diagnostics().pull_examined, settled.pull_examined);
+}
+
+// Past the retries a node keeps (4096), an object that could not be had is met again by the next
+// pass and by nothing else. Such a pass is made again after the first retry's delay, not at once.
+TEST(StoreRepair, WhatThePassCouldKeepNoRetryForIsMetAgainAfterADelay) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(2);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  auto& peer = cluster.add("peer", options(2));
+  peer.interpose([](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::get_object || seen == message::get_objects) return Handled::failed(503, "storage_busy", "busy");
+    return std::nullopt;
+  });
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto ids = unheld_ids(4096 + 200);
+  const RepairLists lists{inventory_of(ids), list_of(ids), lacks_of({}), {}};
+  constexpr uint64_t budget = 16ULL * 1024 * 1024 * 1024;
+
+  bool complete = false;
+  for (int step = 0; step < 100 && !complete; ++step) complete = landed_step(node.store(), lists, budget).complete;
+  ASSERT_TRUE(complete);
+  const auto settled = node.store().repair_diagnostics();
+  for (int turn = 0; turn < 10; ++turn) (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined);
+
+  time.advance(1s);
+  for (int step = 0; step < 100 && node.store().repair_diagnostics().pull_examined < settled.pull_examined + ids.size(); ++step)
+    (void)landed_step(node.store(), lists, budget);
+  EXPECT_GE(node.store().repair_diagnostics().pull_examined, settled.pull_examined + ids.size());
+}
+
 // test_repair_pushes_only_what_the_list_names: the push considers only what
 // peers lack: it sends what is listed and held here, examines nothing else
 // the store holds, passes over a listed object this node no longer holds,
