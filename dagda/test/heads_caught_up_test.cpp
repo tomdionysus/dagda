@@ -849,6 +849,41 @@ TEST(HeadsCaughtUp, ATrackerGoingIdleWhileItsSpaceNoticeRunsFinishes) {
   EXPECT_EQ(space.watches(), base);
 }
 
+// The tracker's hold is taken before its space watch's gate, never after: an answer that leaves the
+// tracker idle withdraws the watch under the hold, so the watch's notice may not take the hold inside
+// the gate. Both happen here to one watch. What fails is ThreadSanitizer's lock order; without it the
+// case shows the calls alone.
+TEST(HeadsCaughtUp, ATrackerLeftIdleByAnAnswerAfterItsSpaceNoticeKeepsOneLockOrder) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  auto& space = space_on(a);
+  const auto base = space.watches();
+  std::atomic<int> noticed{0};
+  std::function<void()> answer_ask;
+  auto services = services_of(a, [&] { ++noticed; });
+  services.ask = [&](const dannan::membership::NodeRecord&, std::chrono::milliseconds, boost::asio::any_io_executor strand,
+                     std::function<void(dannan::net::CallOutcome)> done) -> std::shared_ptr<dannan::net::CallHandle> {
+    answer_ask = [strand, done] { boost::asio::post(strand, [done] { done(dannan::net::CallOutcome{}); }); };
+    return nullptr;
+  };
+  heads::CaughtUpTracker tracker(std::move(services));
+  std::promise<heads::CaughtUpReport> answer;
+  auto answered = answer.get_future();
+  tracker.query(Freshness::table, 60s, a.context().time().executor(), [&](heads::CaughtUpReport report) { answer.set_value(std::move(report)); });
+  ASSERT_EQ(space.watches(), base + 1);
+  ASSERT_TRUE(answer_ask) << "the peer was not asked";
+  write_key(a, "moved");
+  ASSERT_TRUE(wait_until([&] { return noticed > 0; }, 10s));
+  answer_ask();
+  ASSERT_EQ(answered.wait_for(10s), std::future_status::ready);
+  EXPECT_TRUE(wait_until([&] { return space.watches() == base; }, 10s)) << "the space watch stayed after the last answer";
+  tracker.stop();
+}
+
 // Driven idle, active and idle again, by watches and by queries, the tracker leaves exactly the
 // space watches it should: one while active, none once idle, before each call returns.
 TEST(HeadsCaughtUp, ATrackerIdleAndActiveAgainLeavesNoSpaceWatchBehind) {
