@@ -1575,6 +1575,88 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheFirstAskForTheHeadBeforeFaile
 
 TEST(NodeMaintenance, AHeadThatIsNotTheOneAskedForProvesNoPeersAuthor) { a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent::forged); }
 
+// A merge joins `joined` commits, the peer's own word on its author the last of them: with the merge, the commit
+// `joined + 1` of the walk. Past the walk's bound it proves nothing, so the peer's garbage stays, and Status names the
+// space; the bound itself is still within. No live path joins so many at once: the merge is written here by hand.
+void a_peers_author_behind_a_merge_of(size_t joined, bool reached) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 2));
+  auto& b = cluster.add("b", stepped_options(wall, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto registers = open_registers(a, "test/directory", heads::ConcurrentRule::later_write_wins);
+  ASSERT_EQ(open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins), registers);
+  const auto garbage = orphan(a, 104);
+  const auto kept = orphan(a, 105);
+  ASSERT_EQ(orphan(b, 104), garbage);
+  ASSERT_EQ(orphan(b, 105), kept);
+  auto& space = *b.dagda_node().spaces()->find(registers);
+
+  // This node's own commits, whose clocks list no other author: the walk goes through them and learns nothing.
+  std::vector<heads::Hash256> parents;
+  heads::Dot own;
+  while (parents.size() + 1 < joined) {
+    own = commit_refs(b, registers, "mine", {});
+    const auto heads = space.replica().usable_heads();
+    ASSERT_EQ(heads.size(), 1u);
+    parents.push_back(heads.front().hash);
+  }
+  ASSERT_TRUE(lists(a, registers, own));
+  const auto first = commit_refs(a, registers, "k", {garbage});
+  ASSERT_NE(first.author, a.id());
+  ASSERT_TRUE(commit_refs(a, registers, "kept", {kept}));
+  const auto last = commit_refs(a, registers, "k", {});
+  ASSERT_EQ(last.author, first.author);
+  ASSERT_TRUE(lists(b, registers, last));
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(contract::RetentionClass::data, id).adds.contains(first.author); };
+    return under(garbage) && under(kept);
+  })) << "the peer's claims never reached this node";
+
+  const auto told = space.replica().usable_heads();
+  ASSERT_EQ(told.size(), 1u);
+  parents.push_back(told.front().hash);
+  ASSERT_EQ(std::set(parents.begin(), parents.end()).size(), joined);
+  auto merged = heads::RegisterMap::head_of(space.spec().codec->decode_full(told.front().payload));
+  const auto dot = space.replica().reserve_mutation_dot(b.id(), merged.clock);
+  merged.clock[dot.author] = dot.sequence;
+  merged.merge_parents.assign(parents.begin() + 1, parents.end());
+  const auto merge =
+      test::make_record(told.front().generation + 1, parents.front(), space.spec().codec->encode_full(std::make_shared<const heads::RegisterHead>(merged)));
+  ASSERT_TRUE(space.replica().store_commit(merge));
+  ASSERT_TRUE(space.replica().accept_commit({merge.generation, merge.hash, 1, {b.id()}}));
+  ASSERT_TRUE(lists(b, registers, dot));
+  const auto standing = space.replica().usable_heads();
+  ASSERT_EQ(standing.size(), 1u);
+  ASSERT_EQ(standing.front().hash, merge.hash) << "the merge is not the head, so nothing is tested";
+
+  collect_for_sixty_days(b, wall, [&](const std::string& when) {
+    EXPECT_EQ(b.claims().retained(contract::RetentionClass::data, garbage), !reached) << when;
+    EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
+    EXPECT_EQ(text(b, "dagda.gc.merges_past_bound"), reached ? "" : "test/directory") << when;
+  });
+  EXPECT_EQ(b.data().has(garbage), !reached);
+  EXPECT_TRUE(b.data().has(kept));
+  if (!reached) {
+    // The peer's next commit is a head, which gives its author again: the garbage goes and the space is named no more.
+    const auto again = commit_refs(a, registers, "again", {});
+    ASSERT_TRUE(lists(b, registers, again));
+    collect_for_sixty_days(b, wall, [&](const std::string& when) {
+      EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when;
+      EXPECT_EQ(text(b, "dagda.gc.merges_past_bound"), "") << when;
+    });
+    EXPECT_TRUE(b.data().has(kept));
+  }
+  a.stop();
+  b.stop();
+}
+
+TEST(NodeMaintenance, APeersAuthorAtTheMergeBoundIsProven) { a_peers_author_behind_a_merge_of(31, true); }
+
+TEST(NodeMaintenance, APeersAuthorPastTheMergeBoundIsNotProvenAndStatusNamesTheSpace) { a_peers_author_behind_a_merge_of(32, false); }
+
 // A peer's author known here for a space's stays known after a restart, though another node commits last and the peer
 // never writes again: what the peer let go of before is still collected. A later-write-wins space, as above.
 TEST(NodeMaintenance, AQuietPeersGarbageGoesAfterARestartHere) {
