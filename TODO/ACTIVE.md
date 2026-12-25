@@ -7,7 +7,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 ## Resume here
 
 **Runs, 2026-12-25, about 14:55Z.** Running:
-- Hosted CI 51795403799 on `main`.
+- **0.8.7 is held at the tag: hosted CI 51795403799 on `main` (732bcc00f) ended with 7 of 8 jobs green and asan red** (1378 passed, 1 failed; no sanitizer report). The failure is `SimStore.AnObjectsOwedCopiesOutliveItsWritersRestart` at sim_store_test.cpp:1346, the owed copies never arriving in 60 s: the assertion that failed on develop on 2026-12-21, one run in five, before stage 1. The likely cause is that same fault (a writer restarted alone finds nobody missing and forgets what it owes), in the released 0.8.6 too, mended on develop by owed-alone (795c25dda) and not in 0.8.7, whose one change is the lock order. Not proven for this run; not rerun, since a pass would prove nothing. **Waits on the maintainer:** tag with the fault stated, take the mend in, or no 0.8.7.
 - build node B (claim `deb`, 2 cores, until 16:26Z): the 0.8.7 arm64 packages.
 - build node D (claim `main`, 2 cores, until 17:13Z): share-run.sh, its last tree `sharetip`. **When it ends, start `bash build-d-next.sh 2>&1 | tee build-d-next.out` there** (/root/dagda-w015; copy in build/scratch), under the same claim, once each: sharered1 and sharered2 (both stopped at gcc's shadow error, renamed in 43d927c78), owngreen (860d23544), headred, headgreen, foundred. Then release.
 - build node C (claim `downcalls`, 1 core, until 15:24Z): the diagnostic for B. When it ends, build trees/holdgreen (fb3c4dea3) and run `NodeMaintenance.ASpaceWaitingForItsFounderHoldsNoOtherSpacesRelease` alone, once (the other 539 of 540 passed). Then release.
