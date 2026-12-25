@@ -57,6 +57,9 @@ void register_types(dannan::Routes& routes) {
   // A fetch of many reads DATA, as get_object does.
   routes.add(get_objects, {"dagda.get_objects", Lanes::data, Frames::not_control});
   routes.add(get_objects_reply, {"dagda.get_objects_reply", Lanes::data, Frames::any});
+  // Answered from the ledger: the control lane, as a claim is made on it.
+  routes.add(object_claims, {"dagda.object_claims", Lanes::control, Frames::any});
+  routes.add(object_claims_reply, {"dagda.object_claims_reply", Lanes::control, Frames::any});
   routes.add(bool_reply, {"dagda.bool_reply", Lanes::both, Frames::any});
   routes.add(object_reply, {"dagda.object_reply", Lanes::data, Frames::any});
   routes.add(control_object_reply, {"dagda.control_object_reply", Lanes::control, Frames::any});
@@ -480,5 +483,9 @@ std::vector<FetchedView> decode_fetched_view(std::span<const uint8_t> payload, s
   reader.finish();
   return out;
 }
+
+Bytes encode_claims(const std::vector<std::vector<contract::RetentionDot>>&) { return {}; }
+
+std::vector<std::vector<contract::RetentionDot>> decode_claims(std::span<const uint8_t>, size_t) { return {}; }
 
 }  // namespace dagda::store::message

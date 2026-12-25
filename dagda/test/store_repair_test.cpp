@@ -3707,6 +3707,90 @@ TEST(StoreRepair, AStepFetchesAWindowsWorthOfLargeObjectsFromOneHolder) {
   EXPECT_EQ(holder.calls_of(message::get_objects) + holder.calls_of(message::get_object), live.size());
 }
 
+// Two holders' worth of repair for the cases below: a holder whose `count` objects are claimed with two
+// dots, and a joiner that lacks them.
+struct ClaimedElsewhere {
+  explicit ClaimedElsewhere(size_t count, uint8_t salt) : holder(cluster.add("holder", options(2))), joiner(cluster.add("joiner", options(2))) {
+    cluster.start_all();
+    EXPECT_TRUE(cluster.converged());
+    live = local_objects(holder, count, 8 * 1024, salt);
+    for (const auto& dot : dots) holder.claims().retain_batch(contract::RetentionClass::data, live, dot);
+  }
+  RepairLists lists() { return {inventory_of(live), list_of(live), lacks_of({{holder.id(), {}}}), {}, holds_of({{holder.id(), live}})}; }
+  void step() { (void)landed_step(joiner.store(), lists(), extent); }
+  size_t held() {
+    return static_cast<size_t>(std::count_if(live.begin(), live.end(), [&](const ObjectId& id) { return joiner.data().has(id); }));
+  }
+  // How many carry every one of the holder's claims here.
+  size_t claimed() {
+    return static_cast<size_t>(std::count_if(live.begin(), live.end(), [&](const ObjectId& id) {
+      const auto adds = joiner.claims().claims(contract::RetentionClass::data, id).adds;
+      return adds == holder.claims().claims(contract::RetentionClass::data, id).adds && adds.size() == dots.size();
+    }));
+  }
+
+  const std::vector<contract::RetentionDot> dots{{NodeId{{1}}, 4}, {NodeId{{2}}, 9}};
+  Cluster cluster;
+  ClusterNode& holder;
+  ClusterNode& joiner;
+  std::vector<ObjectId> live;
+};
+
+// A copy with no claim is never freed on the node that holds it, so one that repair fetches takes the
+// claims of the node that sent it: all of a message's with one question.
+TEST(StoreRepair, CopiesFetchedManyToAMessageTakeTheClaimsOfTheirHolder) {
+  ClaimedElsewhere c(40, 131);
+  for (int step = 0; step < 10 && c.held() < c.live.size(); ++step) c.step();
+  ASSERT_EQ(c.held(), c.live.size());
+  EXPECT_EQ(c.claimed(), c.live.size());
+  EXPECT_EQ(c.holder.calls_of(message::object_claims), c.holder.calls_of(message::get_objects));
+}
+
+TEST(StoreRepair, ACopyFetchedAloneTakesTheClaimsOfItsHolder) {
+  ClaimedElsewhere c(1, 132);
+  for (int step = 0; step < 10 && c.held() < 1; ++step) c.step();
+  ASSERT_EQ(c.held(), 1u);
+  EXPECT_EQ(c.claimed(), 1u);
+}
+
+// Stored first and claimed after, a copy would be left with no claim by a crash between the two, so one
+// whose claims cannot be had is not stored, and is fetched again.
+TEST(StoreRepair, ACopyWhoseClaimsCannotBeHadIsNotStoredUntilTheyCan) {
+  for (const size_t count : {size_t{1}, size_t{5}}) {
+    std::atomic<bool> silent{true};
+    ClaimedElsewhere c(count, static_cast<uint8_t>(133 + count));
+    c.holder.interpose([&](MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type == message::object_claims && silent) return dannan::net::Handled::failed(503, "busy", "not now");
+      return std::nullopt;
+    });
+    for (int step = 0; step < 4; ++step) c.step();
+    EXPECT_GT(c.holder.calls_of(message::object_claims), 0u) << count << ": the holder was never asked";
+    EXPECT_EQ(c.held(), 0u) << count << ": stored with no claim";
+    silent = false;
+    EXPECT_TRUE(wait_until(
+        [&] {
+          c.step();
+          return c.held() == count;
+        },
+        60s))
+        << count << ": never fetched again";
+    EXPECT_EQ(c.claimed(), count);
+    c.holder.interpose({});
+  }
+}
+
+// Bytes from the runtime cache came from no node that can be named, so the claims are those of every member
+// present.
+TEST(StoreRepair, ACopyPromotedFromTheCacheTakesTheClaimsOfTheMembersPresent) {
+  ClaimedElsewhere c(1, 141);
+  c.joiner.cache().reconfigure({c.cluster.dir() / "joiner" / "cache", 8, true});
+  ASSERT_TRUE(c.joiner.cache().put(c.live.front(), *c.holder.data().get(c.live.front())));
+  for (int step = 0; step < 10 && c.held() < 1; ++step) c.step();
+  ASSERT_EQ(c.held(), 1u);
+  EXPECT_EQ(c.holder.calls_of(message::get_objects) + c.holder.calls_of(message::get_object), 0u) << "not from the cache";
+  EXPECT_EQ(c.claimed(), 1u);
+}
+
 // What a fetch of many leaves is asked for again as its answer lands, on the extent of
 // the window it already holds, while the step's credit covers it; it does not wait for
 // the next step. Measured (the redesign document, "The holder's side, traced", "Read"):

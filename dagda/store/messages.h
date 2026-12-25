@@ -70,6 +70,10 @@ inline constexpr MessageType offer_objects_reply{772};
 // the rest why not. DATA lane.
 inline constexpr MessageType get_objects{773};
 inline constexpr MessageType get_objects_reply{774};
+// Which claims the peer holds on DATA objects: a node that stores a copy it fetched takes the claims
+// of the node that sent it.
+inline constexpr MessageType object_claims{775};
+inline constexpr MessageType object_claims_reply{776};
 
 // Replies.
 inline constexpr MessageType bool_reply{615};
@@ -96,6 +100,8 @@ inline constexpr uint32_t max_remove_clock = 65536;
 // The ids one offer_objects carries, and one get_objects.
 inline constexpr uint32_t max_offer_batch = 4096;
 inline constexpr uint32_t max_fetch_batch = max_offer_batch;
+// The dots one object_claims_reply carries, unless the first object alone has more.
+inline constexpr size_t max_claims_reply = 65536;
 
 // Registers every store type's wire rules (not their handlers) on `routes`.
 /// Before the node starts: Dannan refuses registration after. Throws as
@@ -315,5 +321,13 @@ struct DAGDA_EXPORT FetchedView {
   std::span<const uint8_t> data;
 };
 DAGDA_EXPORT std::vector<FetchedView> decode_fetched_view(std::span<const uint8_t> payload, size_t expected);
+
+/// object_claims: encode_ids, at most max_fetch_batch. object_claims_reply: u32 count of the ids
+/// answered, the leading ones of those asked and at least the first; then for each, in order, u32 n and
+/// its claims (origin 16, u64 sequence) x n. The rest are asked for again.
+DAGDA_EXPORT Bytes encode_claims(const std::vector<std::vector<contract::RetentionDot>>& claims);
+/// Throws dannan::net::DecodeError for a reply that answers none, or more than `asked`, or whose claims do
+/// not match their counts.
+DAGDA_EXPORT std::vector<std::vector<contract::RetentionDot>> decode_claims(std::span<const uint8_t> payload, size_t asked);
 
 }  // namespace dagda::store::message

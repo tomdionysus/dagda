@@ -524,5 +524,50 @@ TEST(StoreMessages, AFetchOfManyNamesItsIdsAndItsReplyCarriesEachOrSaysWhyNot) {
   EXPECT_FALSE(table.allowed(get_objects, Lane::data, FrameType::control));
 }
 
+// The claims a node holds on the objects it has sent: asked by ids, answered with the dots of as many of
+// the leading ids as a reply carries. On the control lane in any class, as a claim is.
+TEST(StoreMessages, AQuestionOfClaimsIsAnsweredForTheLeadingIdsWithTheirDots) {
+  EXPECT_EQ(static_cast<uint16_t>(object_claims), 775);
+  EXPECT_EQ(static_cast<uint16_t>(object_claims_reply), 776);
+  contract::RetentionDot one;
+  one.origin.bytes.fill(0x11);
+  one.sequence = 7;
+  contract::RetentionDot two;
+  two.origin.bytes.fill(0x22);
+  two.sequence = 0x0102;
+  const std::vector<std::vector<contract::RetentionDot>> claims{{one, two}, {}};
+  const auto reply = encode_claims(claims);
+  EXPECT_EQ(hex(reply),
+            "00000002"
+            "00000002"
+            "11111111111111111111111111111111"
+            "0000000000000007"
+            "22222222222222222222222222222222"
+            "0000000000000102"
+            "00000000");
+  EXPECT_EQ(decode_claims(reply, 2), claims);
+  EXPECT_EQ(decode_claims(reply, 5), claims) << "the rest are asked for again";
+  EXPECT_THROW(decode_claims(reply, 1), dannan::net::DecodeError) << "more answered than asked";
+  EXPECT_THROW(decode_claims(Bytes{0, 0, 0, 0}, 2), dannan::net::DecodeError) << "none answered";
+  auto truncated = reply;
+  truncated.pop_back();
+  EXPECT_THROW(decode_claims(truncated, 2), dannan::net::DecodeError);
+  auto longer = reply;
+  longer.push_back(0);
+  EXPECT_THROW(decode_claims(longer, 2), dannan::net::DecodeError);
+  // A count past what is there is refused before anything is reserved for it.
+  EXPECT_THROW(decode_claims(Bytes{0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff}, 1), dannan::net::DecodeError);
+
+  auto table = dannan::net::RouteTable::with_dannan_types();
+  RecordingRoutes routes(table);
+  register_types(routes);
+  using dannan::net::Lane;
+  using dannan::sched::FrameType;
+  for (const auto type : {object_claims, object_claims_reply}) {
+    EXPECT_TRUE(table.allowed(type, Lane::control, FrameType::speculative)) << table.name(type);
+    EXPECT_FALSE(table.allowed(type, Lane::data, FrameType::speculative)) << table.name(type);
+  }
+}
+
 }  // namespace
 }  // namespace dagda::store::message

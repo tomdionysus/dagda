@@ -3136,6 +3136,32 @@ TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) 
   EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the claim was lost with the restart";
 }
 
+// The other way round: the new member's own repair fetches the copy. No node pushed it, so none owes it a
+// claim, and the new member takes those of the node the copy came from.
+TEST(SimStore, ACopyRepairPullsOntoANewMemberIsClaimedThere) {
+  ClaimsOwed c(85, {}, 0, false);
+  const auto ids = c.named_before_node_0_joins(3);
+  for (int pass = 0; pass < 20 && c.held_on(0, ids) < ids.size(); ++pass) {
+    auto repaired = std::async(std::launch::async, [&] { (void)c.stores.node(0).run_maintenance_once(); });
+    ASSERT_TRUE(c.until([&] { return repaired.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })) << "a pass never ended";
+    repaired.get();
+  }
+  ASSERT_EQ(c.held_on(0, ids), ids.size()) << "the new member fetched no copies";
+  EXPECT_EQ(c.stores.node(1).store().repair_diagnostics().copies_pushed + c.stores.node(2).store().repair_diagnostics().copies_pushed, 0u)
+      << "a copy was pushed";
+  EXPECT_EQ(c.claimed_on(0, ids), ids.size()) << "copies fetched and not claimed";
+}
+
+TEST(SimStore, ACopyAskedForOnANewMemberIsClaimedThere) {
+  ClaimsOwed c(86, {}, 0, false);
+  const auto ids = c.named_before_node_0_joins(1);
+  const auto made = call<store::DataLocal>(
+      c.world, [&](auto executor, auto done) { c.stores.api(0).objects().ensure_local(ids.front(), {}, std::chrono::seconds(30), executor, done); });
+  ASSERT_TRUE(made) << "never answered";
+  ASSERT_EQ(c.held_on(0, ids), 1u) << "no copy was made";
+  EXPECT_EQ(c.claimed_on(0, ids), 1u) << "a copy made and not claimed";
+}
+
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,
 // a presence probe and then the graph, so under a one-way cut a caller was held the two call
 // bounds per peer, one peer after another (about 340 s each at the defaults). With the caller's
