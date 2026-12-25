@@ -875,7 +875,9 @@ TEST(HeadsCommit, OwedClaimsPastTheirBoundAreLeftToTheWalk) {
   const auto owed = space->take_owed();
   ASSERT_EQ(owed.claims.size(), 2U);
   // The oldest went to the walk, and the two kept are still to be made.
-  if (!bed.barrier.left().empty()) EXPECT_LT(bed.barrier.left().front(), owed.claims.front().ticket.number());
+  if (!bed.barrier.left().empty()) {
+    EXPECT_LT(bed.barrier.left().front(), owed.claims.front().ticket.number());
+  }
 }
 
 // C9. `replicas: N` at open refused, naming L2. Every-node opens.
