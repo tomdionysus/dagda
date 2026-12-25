@@ -2491,6 +2491,82 @@ TEST(SimStore, AClaimOwedToAHolderThatWasAwayIsMadeWhenItReturns) { a_claim_on_a
 
 TEST(SimStore, AClaimOwedToAHolderThatWasAwayOutlivesTheWritersRestart) { a_claim_on_a_peer_away_is_made_on_its_return(72, true); }
 
+// The peers are listed as present and what the writer sends them is lost: the attempt to claim on
+// them ends unmade. It is made again once they can be reached, not logged and forgotten.
+TEST(SimStore, AClaimWhoseAttemptFailedIsMadeOnceThePeersCanBeReached) {
+  World world(73);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // Nothing marks a peer dead during the case, so no return of theirs prompts the claim.
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.dead_after = std::chrono::seconds(600); };
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 2);
+  const auto written = write_persisted(world, stores, 2, bytes("held by three before a register names it"));
+  ASSERT_TRUE(written.met);
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(written.id) && stores.api(1).objects().has(written.id); }))
+      << "the peers never held their copies";
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "copies were still owed";
+
+  nodes.network().block(2, 0);
+  nodes.network().block(2, 1);
+  const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(2).registers().commit(space, {heads::RegisterOp::put("k", bytes("names it"), {written.id})}, deadline, executor, done);
+  });
+  ASSERT_TRUE(named) << "the commit never answered";
+  ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
+  const auto claimed = [&](size_t i) { return stores.api(i).claims().retained(contract::RetentionClass::data, written.id); };
+  // Past the bound of one attempt, so the first has ended.
+  EXPECT_FALSE(test::run_paced(world, [&] { return claimed(0) || claimed(1); }, std::chrono::seconds(30))) << "the cut did not hold";
+
+  nodes.network().heal();
+  for (size_t i = 0; i < 2; ++i)
+    EXPECT_TRUE(test::run_paced(world, [&] { return claimed(i); })) << "node " << i << " was never given the claim whose first attempt failed";
+}
+
+// A member that joins after the commit is owed nothing for it, and is given a copy by repair. That
+// copy carries the claims the node placing it holds: a node that never claimed an object never frees
+// its copy, so unclaimed it would outlive the register that names it.
+TEST(SimStore, ACopyRepairPlacesOnANewMemberIsClaimedThere) {
+  World world(74);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.configure = owes_quickly;
+  test::SimStore stores(nodes, options);
+  nodes.start(1);
+  nodes.start(2);
+  ASSERT_TRUE(
+      test::run_paced(world, [&] { return nodes.node(1).context().nodes().active().size() == 2 && nodes.node(2).context().nodes().active().size() == 2; }));
+  const auto space = open_registers(world, stores, 2);
+  const auto written = write_persisted(world, stores, 2, bytes("named before the third member joined"));
+  ASSERT_TRUE(written.met);
+  const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(2).registers().commit(space, {heads::RegisterOp::put("k", bytes("names it"), {written.id})}, deadline, executor, done);
+  });
+  ASSERT_TRUE(named) << "the commit never answered";
+  ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
+  ASSERT_TRUE(stores.api(2).claims().retained(contract::RetentionClass::data, written.id));
+
+  nodes.start(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (int pass = 0; pass < 20 && !stores.api(0).objects().has(written.id); ++pass) {
+    auto repaired = std::async(std::launch::async, [&] { (void)stores.node(2).run_maintenance_once(); });
+    ASSERT_TRUE(test::run_paced(world, [&] { return repaired.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })) << "a pass never ended";
+    repaired.get();
+  }
+  ASSERT_TRUE(stores.api(0).objects().has(written.id)) << "no copy was ever placed on the new member";
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).claims().retained(contract::RetentionClass::data, written.id); }))
+      << "the copy placed on the new member has no claim";
+}
+
 // The same for a CONTROL object's offer and its claim on every node.
 TEST(SimStore, AWriterRestartedAloneKeepsItsControlDebtsUntilItsPeersReturn) {
   World world(48);
