@@ -80,3 +80,11 @@ The red cases for A, B and C on `feature/collector-parent`; beside them, written
 register; a node id named as a writer before a restart still overrides a proof after it; a damaged file releases nothing; a peer that
 answers with another record proves nothing. The kept file's own cases
 (over a reopen, damaged, not replaceable, put back from a copy) are in heads_replica_test.cpp. These guard the mends and have not been seen red.
+
+## 2026-12-25: mend B does not work yet
+
+landgreen (09769abd2) was mend B's first run against the rewritten case, and both of its cases failed: the peer that
+holds the head before was never asked for it (0 calls). The cause is not known; what is ruled out and what is to be
+told apart is in ACTIVE.md, "Next, in order". Separately, by reading, an ask that fails is not made again while the
+space stays quiet, against "asked at every inventory until a peer gives it" above: an inventory is built only when
+the generation moves.
