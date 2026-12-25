@@ -19,9 +19,9 @@ The branches in it, red and mend:
 
 **Running, do not poll** (each prints its own summary; logs under /root/dagda-w015 as <tree>.log, <tree>-tests.log on build node C):
 - build node C, 1 core until 09:30Z: `unfounded-run.sh` (bgse9qboh; its green holds mend B's old form, so those two cases fail there, and the four below may), then `claims-run.sh` (item 9's four reds at b013ae76b; b4byv8n4t).
-- build node A, claim "main", 1 core until 10:51Z, in turn: `bound.sh` (boundred f14576fbc, boundgreen c540f9309 with all of NodeMaintenance; bkixdfmbc), `busy.sh` (bpuo4asrz).
+- build node A, claim "main", 1 core until 10:51Z, in turn: `bound.sh` (boundred f14576fbc, boundgreen c540f9309 with all of NodeMaintenance; bkixdfmbc), `busy.sh` (bpuo4asrz; its tree is 0c6dfa501, fff985b52 with the free message numbers).
 - build node D, 3 cores until 10:00Z: `six.sh` (bubjrv3c7; in tip-build, logs <tree>-build.log and <tree>-tests.log), in this order: **stackB 8c620a585**, the stack's tip, the four findings and all of item 9 green; **stackF** df67a97e5, the pushed copies' four cases red (63716798a with the corrected cases); **stackE** ff88ea0d7, the fetched copies' red (2e11afe5e, free numbers, corrected cases); **stackA** ecaa2f929, finding 1 red, 2 and 4 green, 3's print; **stackC** 9f6ad65f7, item 7's mend out, its case must fail; **stackD** ba6e50b42, item 4's reform case must fail. A, C, D, E and F are scratch commits of build/wt-stackred, never merged. The same build serves the whole suite after.
-- build node A, claim "tracker-tsan", 1 core until 08:48Z: /root/dagda-tsan/run.sh, the lock-order case under TSan, red b0928db98 then green 2fa7b135b (be65amsmc). Red is ThreadSanitizer's lock-order-inversion naming the hold and the gate; the case itself passes either way.
+- build node A, claim "tracker-tsan", 1 core until 08:48Z: /root/dagda-tsan/run.sh, the lock-order case under TSan, red 1c6224f5a then green 326514a28 (bkmugkixn): b0928db98 and 2fa7b135b with the free message numbers, since no store opened on either (their first red failed for that and is void). Red is ThreadSanitizer's lock-order-inversion naming the hold and the gate; the case itself passes either way.
 
 **Next, in order:**
 1. Read the runs as they end; mend what they show; counts to COMPLETED.md. Release each claim when its last job ends.
@@ -33,7 +33,7 @@ The branches in it, red and mend:
      4. `SimStore.AShortCommitNamesTheMembersThatDidNotConfirmIt`: the first commit on a founded space reads the peers first. Corrected with one commit before the cut.
    - **Item 9's new member's cases (seeds 74, 82 to 86)** could pass without their mend: `SimStore.ACopyARepeatedWrite...` did, in jpushred (the other three failed as designed). Suspected, from the code: a store's first owed pass marks every member it knows once (`ClaimDebts::begin`), and that thread waits on the machine's clock, so the pass can come after node 0 joins and its walk makes the claim. The cases now see that pass out first (`see_the_first_pass_out`); stackF failing 4 of 4 proves it.
    - **The unnamed member's case** is split (86639285d): node 2 is checked alone after its restart, then node 1 returns and node 0 is named by whether `members()` holds it. Suspected, not proven: a retirement is one node's own, and a peer that still knows the member brings it back (Dannan node.cpp:1318-1328). If stackB shows it, tell Dannan with its retire guard (0.17.0).
-   - The tracker's lock order under TSan (be65amsmc) builds against `build/scratch/dannan-tag`, never `build/dannan-015`.
+   - The tracker's lock order under TSan (bkmugkixn) builds against `build/scratch/dannan-tag`, never `build/dannan-015`.
 2. Item 9: then tell LDC the counts and the rules it has not heard (`2026-12-25-claims-owed-journal.md`: the member without a store, the unseen member's ghost mark, by-object entries, `drop_covered`, the push's crash window, the cache rule for pulled copies, promotion as a job, `retain_dots`). Not covered by a case through a node: by-object entries held back by a member no roster names.
 3. Item 8: tell Lugh the commit (its P8.3 joint run waits on it). If item 4's removed-register case stays red with the mend, tell LDC before a third mend.
 4. **One build and one whole suite of the stack's tip**, the tracker's mend included, once the named runs are read. Then merge to develop, push develop to both remotes. Then: items 2a and 7 to Louhi, item 5 to Aonbharr, the lock order to Ilmarinen, all of it and the older-Dagda choice to LDC.
@@ -1009,6 +1009,18 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 - **The coordinator, about 03:20Z 2026-12-24: keep-both greens accepted.** The six choices are pinned, 2 cases were rewritten, none dropped, the 0.8.6 confirmation and widest are read. Name both mends (the dot's size; read_key's siblings) in the squash message. It lands on develop with no further read once: (1) docs/guide/registers.md's stated revival limit is narrowed to later-write-wins spaces, in the same commit as the code; (2) cases 6, 10, 12, 17 to 19, 27, 24, 21 and 20 are in, each red first; (3) the whole suite has run once at the end, with totals against the 1658 base. A further read is needed only if a case drops or a choice changes.
 
 - **2026-12-24, the coordinator (about 01:55Z), on the repin and the keep-both corner.** (1) The repin's whole suite (1652 of 1655, the known three skipped) is accepted: the repin is green on Dannan 5ad4c7ea. **The shared prefix is not rebuilt onto Dannan's develop until the coordinator says**: Dannan's hosted run went red in three jobs (a clang-only compile error, a tsan report, a stop() that never returned on arm64 release), so its develop past 5ad4c7ea is unproven. (2) Section 6's equal-content rule stands (one register kept where content is alike), because a token must name what a host was shown; the two groupings differ only by a register whose content the overwriter had seen, and they converge. It is to be stated in the design as a known non-associativity with the convergence argument, and the named case asserting both groupings and their merge is **required**. (3) The choices made while writing the cases read right; case 23 green at the red commit is fine and is named in the report.
+
+### `held_by_all()` is for the sweep only (2026-12-25, Ath's question)
+
+By reading: it counts a holder for what any of its heads covers, while `Space::local()` reads one head, which can move back to a concurrent one with a
+lower hash. So it does not say that every node's reads cover a clock, and no clock of the holders stays true once read. Told Ath, with a rule that needs
+none: join a removed lock table's fence into a kept floor, raised before the removal, and wait for the floor where no table is found. Nothing changes in
+Dagda.
+
+### Item 9's question of claims is 777 and 778 (2026-12-25)
+
+775 and 776 are the wrap keys'. A new message number is checked by `HeadsMessages.LanesFramesAndADuplicateRegistration`, which registers every set in one
+table as a node does.
 
 ### Keep-both's last two reads, accepted by the coordinator (2026-12-24, about 08:40Z)
 
