@@ -2884,6 +2884,202 @@ TEST(SimStore, AMemberThatRunsNoStoreIsOwedNothing) {
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; })) << "a debt to a member with no store stayed";
 }
 
+// Three nodes whose stores keep DATA, node 2 the one that writes and commits, for the claims it owes.
+struct ClaimsOwed {
+  explicit ClaimsOwed(uint64_t seed, test::SimStoreOptions given = {}, size_t retain_batch = 0)
+      : world(seed), nodes(world, 3, faults(), 0, 0, false), stores(nodes, options(std::move(given), retain_batch)) {
+    nodes.start_all();
+  }
+
+  static NetworkFaults faults() {
+    NetworkFaults out;
+    out.max_delay_ms = 10;
+    return out;
+  }
+  static test::SimStoreOptions options(test::SimStoreOptions out, size_t retain_batch) {
+    out.keeps_backend = true;
+    out.configure = [retain_batch](size_t i, NodeOptions& node) {
+      owes_quickly(i, node);
+      if (retain_batch) node.store.retain_batch = retain_batch;
+    };
+    return out;
+  }
+
+  bool until(const std::function<bool()>& predicate, std::chrono::milliseconds limit = std::chrono::minutes(2)) {
+    return test::run_paced(world, predicate, limit);
+  }
+  // `count` objects held by every node.
+  std::vector<store::ObjectId> held_by_all(size_t count) {
+    std::vector<store::ObjectId> out;
+    for (size_t k = 0; k < count; ++k) out.push_back(write_persisted(world, stores, 2, bytes("held by three, number " + std::to_string(k))).id);
+    EXPECT_TRUE(until([&] {
+      for (const auto& id : out)
+        if (!stores.api(0).objects().has(id) || !stores.api(1).objects().has(id)) return false;
+      return stores.node(2).store().owed_count() == 0;
+    })) << "the peers never held their copies";
+    return out;
+  }
+  void both_peers_leave() {
+    nodes.stop(0);
+    nodes.stop(1);
+    ASSERT_TRUE(until([&] { return alone(nodes, 2); }));
+  }
+  void name(const heads::SpaceId& space, const std::string& key, const std::vector<store::ObjectId>& ids) {
+    const auto named = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(2).registers().commit(space, {heads::RegisterOp::put(key, bytes("names them"), ids)}, deadline, executor, done);
+    });
+    ASSERT_TRUE(named) << "the commit never answered";
+    ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
+  }
+  size_t claimed_on(size_t i, const std::vector<store::ObjectId>& ids) {
+    return static_cast<size_t>(
+        std::count_if(ids.begin(), ids.end(), [&](const auto& id) { return stores.api(i).claims().retained(contract::RetentionClass::data, id); }));
+  }
+  // The members node 2's status names under `line`; "no such line" when it has none.
+  std::string status(const std::string& line) {
+    stores.node(2).publish_status();
+    const auto values = nodes.node(2).context().status().snapshot().values;
+    const auto found = values.find("dagda.store." + line);
+    return found == values.end() ? "no such line" : std::get<std::string>(found->second);
+  }
+  std::string names(std::vector<size_t> members) {
+    std::vector<dannan::identity::NodeId> ids;
+    for (const auto i : members) ids.push_back(nodes.id(i));
+    std::sort(ids.begin(), ids.end());
+    std::string out;
+    for (const auto& id : ids) out += (out.empty() ? "" : ",") + dannan::identity::to_string(id);
+    return out;
+  }
+
+  World world;
+  SimNodes nodes;
+  test::SimStore stores;
+};
+
+// The walk of a member that was away goes one object a step here, so that it can be met half way.
+TEST(SimStore, AWalkOfTheClaimsOwedCutByARestartIsFinishedAfterIt) {
+  ClaimsOwed c(75, {}, 1);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(8);
+  c.both_peers_leave();
+  c.name(space, "k", ids);
+
+  c.nodes.start(0);
+  ASSERT_TRUE(c.until([&] { return c.claimed_on(0, ids) > 0; })) << "no claim was made on the member that returned";
+  ASSERT_LT(c.claimed_on(0, ids), ids.size()) << "the walk was not met half way";
+  c.nodes.stop(2);
+  ASSERT_LT(c.claimed_on(0, ids), ids.size()) << "the walk ended before the restart";
+  c.nodes.start(2);
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == ids.size(); })) << c.claimed_on(0, ids) << " of " << ids.size() << " claims made";
+}
+
+TEST(SimStore, ACommitMadeWhileAMemberIsWalkedIsClaimedThereToo) {
+  ClaimsOwed c(76, {}, 1);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  auto ids = c.held_by_all(9);
+  const std::vector<store::ObjectId> later{ids.back()};
+  ids.pop_back();
+  c.both_peers_leave();
+  c.name(space, "k", ids);
+
+  c.nodes.start(0);
+  ASSERT_TRUE(c.until([&] { return c.claimed_on(0, ids) > 0; })) << "no claim was made on the member that returned";
+  ASSERT_LT(c.claimed_on(0, ids), ids.size()) << "the walk was not met half way";
+  c.name(space, "later", later);
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == ids.size(); })) << "the walk was not finished";
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, later) == 1; })) << "the commit made during the walk is not claimed";
+}
+
+// A store that is still opening answers as a member with no store does. It is waited for.
+TEST(SimStore, AClaimOwedToAMemberWhoseStoreIsStillOpeningIsMadeOnceItIsOpen) {
+  bool recovering = false;
+  test::SimStoreOptions options;
+  options.opens_later = [&](size_t i) { return i == 0 && recovering; };
+  ClaimsOwed c(77, options);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(1);
+  c.both_peers_leave();
+  c.name(space, "k", ids);
+
+  recovering = true;
+  c.nodes.start(0);
+  ASSERT_TRUE(c.until([&] { return sees_live(c.nodes, 2, 0, false); }));
+  EXPECT_FALSE(c.until([&] { return c.status("claims_behind") != c.names({0, 1}); }, std::chrono::seconds(10)))
+      << "behind while its store opens: " << c.status("claims_behind");
+  c.stores.open(0);
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the claim was never made once the store was open";
+  EXPECT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({1}); })) << c.status("claims_behind");
+}
+
+TEST(SimStore, AMemberThatRunsNoStoreIsNamedApartFromTheMembersBehindOnClaims) {
+  test::SimStoreOptions options;
+  options.runs_store = [](size_t i) { return i != 0; };
+  ClaimsOwed c(78, options);
+  ASSERT_TRUE(c.until([&] { return sees_live(c.nodes, 2, 0, false) && sees_live(c.nodes, 2, 1, true); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto written = write_persisted(c.world, c.stores, 2, bytes("written beside a member with no store"));
+  ASSERT_TRUE(c.until([&] { return c.stores.api(1).objects().has(written.id); }));
+  c.name(space, "k", {written.id});
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(1, {written.id}) == 1; }));
+  EXPECT_TRUE(c.until([&] { return c.status("claims_no_store") == c.names({0}) && c.status("claims_behind").empty(); }))
+      << "no store: " << c.status("claims_no_store") << "; behind: " << c.status("claims_behind");
+}
+
+TEST(SimStore, AMemberRetiredIsOwedNoClaims) {
+  ClaimsOwed c(79);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(1);
+  c.both_peers_leave();
+  c.name(space, "k", ids);
+  EXPECT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({0, 1}); })) << c.status("claims_behind");
+  ASSERT_TRUE(c.nodes.node(2).context().nodes().retire(c.nodes.id(0)));
+  EXPECT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({1}) && c.status("claims_unknown").empty(); }))
+      << "behind: " << c.status("claims_behind") << "; unknown: " << c.status("claims_unknown");
+}
+
+// A member retired, and the node stopped before its next owed pass took the mark away: no roster names the
+// member and the node has not seen it since it started. The same is left when a crash loses a join, which
+// is written late, so the mark is kept and named and not taken for a retirement.
+TEST(SimStore, AMemberMarkedThatNoRosterNamesIsNamedApartAndTheOthersAreClaimedOn) {
+  ClaimsOwed c(81);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(1);
+  c.both_peers_leave();
+  c.name(space, "k", ids);
+  // No step of the world between these two, so no pass.
+  ASSERT_TRUE(c.nodes.node(2).context().nodes().retire(c.nodes.id(0)));
+  c.nodes.stop(2);
+  c.nodes.start(2);
+  c.nodes.start(1);
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(1, ids) == 1; })) << "the member that returned was never claimed on";
+  EXPECT_TRUE(c.until([&] { return c.status("claims_unknown") == c.names({0}) && c.status("claims_behind").empty(); }))
+      << "unknown: " << c.status("claims_unknown") << "; behind: " << c.status("claims_behind");
+}
+
+// What a store of 0.8.6 is at its first open on this version: claims, and no record of what the members
+// are owed. No one knows which were lost, so every member is walked once.
+TEST(SimStore, AStoreWithClaimsAndNoRecordOfWhatIsOwedClaimsThemOnEveryMember) {
+  ClaimsOwed c(80);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(3);
+  c.both_peers_leave();
+  c.name(space, "k", ids);
+  c.nodes.stop(2);
+  EXPECT_TRUE(std::filesystem::remove(c.stores.state(2) / "ledger" / "claim-debts.bin")) << "there was no record to take away";
+  c.nodes.start(2);
+  c.nodes.start(0);
+  c.nodes.start(1);
+  for (size_t i = 0; i < 2; ++i)
+    EXPECT_TRUE(c.until([&] { return c.claimed_on(i, ids) == ids.size(); })) << "node " << i << " has " << c.claimed_on(i, ids) << " of " << ids.size();
+  EXPECT_TRUE(c.until([&] { return c.status("claims_behind").empty(); })) << c.status("claims_behind");
+}
+
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,
 // a presence probe and then the graph, so under a one-way cut a caller was held the two call
 // bounds per peer, one peer after another (about 340 s each at the defaults). With the caller's
