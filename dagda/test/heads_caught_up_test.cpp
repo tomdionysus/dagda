@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <boost/asio/execution.hpp>
 #include <boost/asio/executor_work_guard.hpp>
@@ -21,6 +22,7 @@
 #include <future>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -545,6 +547,135 @@ TEST(HeadsCaughtUp, AnyOtherSpaceIsHeldBackByAnUnheardHolderUntilItLeaves) {
   b.stop();
   ASSERT_TRUE(cluster.dead_to(c, b.id()));
   EXPECT_TRUE(notices.last_is(true));
+}
+
+// ---- What a majority space counts -------------------------------------------
+
+// `gone` stops in an orderly way: `observer` no longer has it active, and holds that it gave up its vote.
+bool stops_cleanly(Cluster& cluster, ClusterNode& observer, ClusterNode& gone) {
+  gone.stop();
+  if (!cluster.dead_to(observer, gone.id())) return false;
+  return wait_until(
+      [&] {
+        const auto departed = observer.context().nodes().partition().departed;
+        return std::find(departed.begin(), departed.end(), gone.id()) != departed.end();
+      },
+      20s);
+}
+
+std::set<heads::NodeId> named(const std::vector<heads::NodeId>& ids) { return {ids.begin(), ids.end()}; }
+
+// Louhi's finding (2026-12-25): a write needs a majority of the agreed members, those that stopped in
+// an orderly way included, so an answer that leaves them out can be true on a node no write could
+// finish on. Caught up counts what the write counts, and names those it cannot hear.
+TEST(HeadsCaughtUp, AMajoritySpaceIsNotCaughtUpOnceTheOthersStoppedCleanlyAndNamesThem) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+  ASSERT_TRUE(ask(a, Freshness::fresh).caught_up);
+
+  ASSERT_TRUE(stops_cleanly(cluster, a, c));
+  ASSERT_TRUE(stops_cleanly(cluster, a, b));
+  for (const auto freshness : {Freshness::table, Freshness::fresh}) {
+    const auto answer = ask(a, freshness, 1s);
+    EXPECT_TRUE(answer.finished) << answer.why;
+    EXPECT_FALSE(answer.caught_up) << "whole by itself, with both peers stopped";
+    EXPECT_EQ(named(answer.unheard), (std::set<heads::NodeId>{b.id(), c.id()}));
+  }
+  EXPECT_THROW(write_key(a, "alone"), heads::CommitNotReplicated) << "the write rule counts another set";
+}
+
+// What the case above can cost: a write the two others acknowledged, which this node never had.
+TEST(HeadsCaughtUp, AMajorityWriteOnlyTheStoppedMembersHoldIsNotReportedWhole) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& c = cluster.add("c", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  hold_back(a, true);
+  starve(b, a);
+  starve(c, a);
+  ASSERT_NO_THROW(write_key(b, "acknowledged"));
+  ASSERT_TRUE(catches_up(c, b));
+  const auto written = space_on(b).replica().committed().hash;
+  ASSERT_NE(space_on(a).replica().committed().hash, written) << "a has the write; the case proves nothing";
+
+  ASSERT_TRUE(stops_cleanly(cluster, a, c));
+  ASSERT_TRUE(stops_cleanly(cluster, a, b));
+  const auto answer = ask(a, Freshness::fresh, 1s);
+  EXPECT_TRUE(answer.finished) << answer.why;
+  ASSERT_NE(answer.at.hash, written) << "a has the write; the case proves nothing";
+  EXPECT_FALSE(answer.caught_up) << "whole without a write a majority acknowledged";
+  EXPECT_EQ(named(answer.unheard), (std::set<heads::NodeId>{b.id(), c.id()}));
+}
+
+// A peer that is active and not in the agreed roster is in no write's majority, so covering it says
+// nothing of what a majority holds.
+TEST(HeadsCaughtUp, APeerOutsideTheAgreedRosterIsNoPartOfAMajority) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  auto& b = cluster.add("b", joiner(true));
+  auto& d = cluster.add("d", joiner(true));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(d, a));
+
+  ASSERT_TRUE(a.context().nodes().retire(d.id()));
+  silence(b);
+  const auto answer = ask(a, Freshness::fresh, 1s);
+  const auto active = a.context().nodes().active();
+  ASSERT_TRUE(std::any_of(active.begin(), active.end(), [&](const auto& node) { return node.id == d.id(); })) << "d has left; the case proves nothing";
+  ASSERT_EQ(a.context().nodes().members(), (std::set<heads::NodeId>{a.id(), b.id()})) << "d is a member again; the case proves nothing";
+  EXPECT_TRUE(answer.finished) << answer.why;
+  EXPECT_FALSE(answer.caught_up) << "a majority made with a peer that is no member";
+  EXPECT_EQ(named(answer.unheard), std::set<heads::NodeId>{b.id()});
+}
+
+// A member that answers that the space is not open there may hold it on disk and be starting, and a
+// write counts it either way: it stays in the count, not covered.
+TEST(HeadsCaughtUp, AMajoritySpaceOpenOnAMinorityOfTheMembersIsNotCaughtUp) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder(true));
+  cluster.add("b");
+  cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto answer = ask(a, Freshness::fresh, 1s);
+  EXPECT_TRUE(answer.finished) << answer.why;
+  EXPECT_FALSE(answer.caught_up) << "whole on one member of three";
+}
+
+// A space without a majority goes on through a planned stop, and says who is away: a host that needs
+// every holder checks that `unheard` is empty.
+TEST(HeadsCaughtUp, AnyOtherSpaceStaysCaughtUpThroughACleanStopAndNamesTheMember) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  auto& c = cluster.add("c", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  ASSERT_TRUE(catches_up(b, a));
+  ASSERT_TRUE(catches_up(c, a));
+
+  ASSERT_TRUE(stops_cleanly(cluster, a, b));
+  const auto answer = ask(a, Freshness::fresh);
+  EXPECT_TRUE(answer.finished) << answer.why;
+  EXPECT_TRUE(answer.caught_up) << "a planned stop holds the rest back";
+  EXPECT_EQ(named(answer.unheard), std::set<heads::NodeId>{b.id()});
 }
 
 // Keep-both's test 12, the holders' clock: a keep-both space sweeps a tombstone only under what
