@@ -149,7 +149,7 @@ Fixed:
   claims stayed, and the objects they hold with them, **with no limit on the time**. Nothing was released wrongly. Now
   what is learnt is kept in each register space's directory (`author-proofs.meta`, under the node-local key; a file that
   is damaged, or in a directory put back from a copy, counts as empty); a head before that is not held is asked of the
-  peers by its hash; and in a `keep_both` space any register the peer has standing tells its author. No format or
+  peers by its hash, at every pass until one gives it; where the head is a merge, the commits it joined are read so; and in a `keep_both` space any register the peer has standing tells its author. No format or
   message changes. What is still open: an author not learnt whose node stays quiet, where no register or head tells it,
   keeps its claims until it commits again (docs/guide/registers.md).
 - **A lease with an empty name, a scope holding a NUL, or a key past `max_lease_name` is `invalid` at once.** An
