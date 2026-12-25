@@ -2886,9 +2886,14 @@ TEST(SimStore, AMemberThatRunsNoStoreIsOwedNothing) {
 
 // Three nodes whose stores keep DATA, node 2 the one that writes and commits, for the claims it owes.
 struct ClaimsOwed {
-  explicit ClaimsOwed(uint64_t seed, test::SimStoreOptions given = {}, size_t retain_batch = 0)
-      : world(seed), nodes(world, 3, faults(), 0, 0, false), stores(nodes, options(std::move(given), retain_batch)) {
-    nodes.start_all();
+  explicit ClaimsOwed(uint64_t seed, test::SimStoreOptions given = {}, size_t retain_batch = 0, bool every_node = true, size_t placed_claims = 0)
+      : world(seed), nodes(world, 3, faults(), 0, 0, false), stores(nodes, options(std::move(given), retain_batch, placed_claims)) {
+    if (every_node) {
+      nodes.start_all();
+    } else {
+      nodes.start(1);
+      nodes.start(2);
+    }
   }
 
   static NetworkFaults faults() {
@@ -2896,17 +2901,36 @@ struct ClaimsOwed {
     out.max_delay_ms = 10;
     return out;
   }
-  static test::SimStoreOptions options(test::SimStoreOptions out, size_t retain_batch) {
+  static test::SimStoreOptions options(test::SimStoreOptions out, size_t retain_batch, size_t placed_claims) {
     out.keeps_backend = true;
-    out.configure = [retain_batch](size_t i, NodeOptions& node) {
+    out.configure = [retain_batch, placed_claims](size_t i, NodeOptions& node) {
       owes_quickly(i, node);
       if (retain_batch) node.store.retain_batch = retain_batch;
+      if (placed_claims) node.store.placed_claims = placed_claims;
     };
     return out;
   }
 
   bool until(const std::function<bool()>& predicate, std::chrono::milliseconds limit = std::chrono::minutes(2)) {
     return test::run_paced(world, predicate, limit);
+  }
+  // `count` objects that nodes 1 and 2 hold and node 2 has named, and node 0 come for the first time after:
+  // a member that no claim is owed to until a copy is placed on it.
+  std::vector<store::ObjectId> named_before_node_0_joins(size_t count) {
+    std::vector<store::ObjectId> out;
+    EXPECT_TRUE(until([&] { return sees_live(nodes, 2, 1, true) && sees_live(nodes, 1, 2, true); }));
+    const auto space = open_registers(world, stores, 2);
+    for (size_t k = 0; k < count; ++k) out.push_back(write_persisted(world, stores, 2, before_the_join(k)).id);
+    name(space, "k", out);
+    EXPECT_TRUE(until([&] { return claimed_on(1, out) == out.size() && status("claims_behind").empty(); })) << "never claimed on the two";
+    nodes.start(0);
+    EXPECT_TRUE(until([&] { return everyone_knows_everyone(nodes); }));
+    EXPECT_EQ(claimed_on(0, out), 0u);
+    return out;
+  }
+  static store::Bytes before_the_join(size_t k) { return bytes("named before the third member joined, number " + std::to_string(k)); }
+  size_t held_on(size_t i, const std::vector<store::ObjectId>& ids) {
+    return static_cast<size_t>(std::count_if(ids.begin(), ids.end(), [&](const auto& id) { return stores.api(i).objects().has(id); }));
   }
   // `count` objects held by every node.
   std::vector<store::ObjectId> held_by_all(size_t count) {
@@ -3078,6 +3102,38 @@ TEST(SimStore, AStoreWithClaimsAndNoRecordOfWhatIsOwedClaimsThemOnEveryMember) {
   for (size_t i = 0; i < 2; ++i)
     EXPECT_TRUE(c.until([&] { return c.claimed_on(i, ids) == ids.size(); })) << "node " << i << " has " << c.claimed_on(i, ids) << " of " << ids.size();
   EXPECT_TRUE(c.until([&] { return c.status("claims_behind").empty(); })) << c.status("claims_behind");
+}
+
+// A write of what is held and named already places it on the members it lacks, the new one here.
+TEST(SimStore, ACopyARepeatedWritePlacesOnANewMemberIsClaimedThere) {
+  ClaimsOwed c(82, {}, 0, false);
+  const auto ids = c.named_before_node_0_joins(1);
+  (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(0));
+  ASSERT_TRUE(c.until([&] { return c.held_on(0, ids) == 1; })) << "the write placed no copy on the new member";
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the copy the write placed has no claim";
+}
+
+// The copies whose claims are still to be made are kept in memory up to a bound. Past it the member is walked.
+TEST(SimStore, CopiesPlacedPastTheBoundOnThoseToClaimAreClaimedByTheWalk) {
+  ClaimsOwed c(83, {}, 0, false, 1);
+  const auto ids = c.named_before_node_0_joins(8);
+  for (size_t k = 0; k < ids.size(); ++k) (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(k));
+  ASSERT_TRUE(c.until([&] { return c.held_on(0, ids) == ids.size(); })) << "the writes placed no copies on the new member";
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == ids.size(); })) << c.claimed_on(0, ids) << " of " << ids.size() << " claims made";
+  EXPECT_TRUE(c.until([&] { return c.status("claims_behind").empty(); })) << c.status("claims_behind");
+}
+
+// The member is marked before the copy goes, so a node stopped between the copy and its claim still owes it.
+TEST(SimStore, ACopyPlacedByANodeStoppedBeforeItsClaimIsClaimedAfterTheRestart) {
+  ClaimsOwed c(84, {}, 0, false);
+  const auto ids = c.named_before_node_0_joins(1);
+  (void)write_persisted(c.world, c.stores, 2, ClaimsOwed::before_the_join(0));
+  ASSERT_TRUE(c.until([&] { return c.held_on(0, ids) == 1; })) << "the write placed no copy on the new member";
+  ASSERT_EQ(c.claimed_on(0, ids), 0u) << "claimed before the node could be stopped";
+  c.nodes.stop(2);
+  ASSERT_EQ(c.claimed_on(0, ids), 0u) << "claimed as the node stopped";
+  c.nodes.start(2);
+  EXPECT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1; })) << "the claim was lost with the restart";
 }
 
 // Ilmarinen's finding (2026-12-14): Control::offer took no deadline and asked each peer in turn,

@@ -423,6 +423,9 @@ struct DAGDA_EXPORT DistributedStoreOptions {
   std::chrono::milliseconds prompt_retry{30000};
   /// How often the owed copies are tried again with no node coming back to wake them.
   std::chrono::milliseconds owed_retry{30000};
+  /// Copies placed on peers whose claims are still to be made there that are kept, in memory. A member that
+  /// is sent one past it is walked for every claim it lacks instead.
+  size_t placed_claims = size_t{1} << 16;
   /// Whether a short write records the copies it owes (the node opens no owed-copies record
   /// when false): off leaves the object to prompt replication and repair alone, as a node
   /// without its node-local key is. On for any node in service; off for a case of repair's.
