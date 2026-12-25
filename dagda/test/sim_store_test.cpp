@@ -3165,6 +3165,30 @@ TEST(SimStore, AStoreWithClaimsAndNoRecordOfWhatIsOwedClaimsThemOnEveryMember) {
   EXPECT_TRUE(c.until([&] { return c.status("claims_behind").empty(); })) << c.status("claims_behind");
 }
 
+// The members are marked at the first open alone. Both opens are looked at with the peers away, where a mark
+// made stays to be seen: the first shows it, the next shows none.
+TEST(SimStore, AStoreWhoseRecordOfWhatIsOwedWasBegunMarksNobodyAtItsNextOpen) {
+  ClaimsOwed c(87);
+  ASSERT_TRUE(c.until([&] { return everyone_knows_everyone(c.nodes); }));
+  const auto space = open_registers(c.world, c.stores, 2);
+  const auto ids = c.held_by_all(1);
+  c.name(space, "k", ids);
+  ASSERT_TRUE(c.until([&] { return c.claimed_on(0, ids) == 1 && c.claimed_on(1, ids) == 1 && c.status("claims_behind").empty(); }));
+  c.both_peers_leave();
+  c.nodes.stop(2);
+  ASSERT_TRUE(std::filesystem::remove(c.stores.state(2) / "ledger" / "claim-debts.bin")) << "there was no record to take away";
+  c.nodes.start(2);
+  ASSERT_TRUE(c.until([&] { return c.status("claims_behind") == c.names({0, 1}); })) << "the first open marked: " << c.status("claims_behind");
+  c.nodes.start(0);
+  c.nodes.start(1);
+  ASSERT_TRUE(c.until([&] { return c.status("claims_behind").empty(); })) << c.status("claims_behind");
+
+  c.both_peers_leave();
+  c.nodes.stop(2);
+  c.nodes.start(2);
+  EXPECT_FALSE(c.until([&] { return !c.status("claims_behind").empty(); }, std::chrono::seconds(10))) << "marked again: " << c.status("claims_behind");
+}
+
 // A write of what is held and named already places it on the members it lacks, the new one here.
 TEST(SimStore, ACopyARepeatedWritePlacesOnANewMemberIsClaimedThere) {
   ClaimsOwed c(82, {}, 0, false);
