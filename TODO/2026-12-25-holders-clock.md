@@ -26,6 +26,18 @@ The two findings are in COMPLETED.md, "The holders' clock: two findings".
   verdict is kept apart from `Peer::holds`.
 - A stopping member answers "unrecognised" too, but its record still shows its Dagda adverts, so it stays unheard.
 
+## How the tracker is built
+
+- `CaughtUpTracker::Services` gains an optional `unhandled(reply)`, "this node has no handler for it" (the refusal `unrecognised`), empty by
+  default; the exchange fills it beside `not_open`. `Peer` keeps the answer as it keeps `holds`: while the peer is away, and until it is
+  active again or answers otherwise.
+- One verdict for each peer serves `held_by_all()` and `holding()` alone, in this order: no incarnation is unheard; `forms_no_heads` holds
+  nothing; a Dagda advert without `forms_keep_both` is unheard; `unhandled` is unheard if the record shows Dagda, and otherwise holds
+  nothing; not holding the space holds nothing; otherwise heard if its heads are known, else unheard.
+- `unheard_since` follows that verdict (only `holding()` reads it), weighed after each change to a peer's record, heads or answer. The
+  caught-up reports do not change.
+- "Shows Dagda" and "reads keep-both" are one helper, shared with `members_not_reading_keep_both` (register_map.cpp).
+
 ## Left as it is
 
 A member that truthfully answered "never held", then opens the space, takes a head and goes away before its advert is heard, is still left
