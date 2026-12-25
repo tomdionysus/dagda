@@ -2453,9 +2453,8 @@ TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
   EXPECT_EQ(read_object(world, stores, 0, id), data);
 }
 
-// The two orders the case above leaves to chance, each forced: the peers return one after the other,
-// or only after the writer has tried again alone. A writer that counts only the members it has heard
-// of since its start takes the debt for paid and forgets the member still away.
+// Two orders the case above leaves to chance, each forced: the peers return one after the other, or
+// only after the writer has tried again alone. The writer knows both from the roster it kept.
 void a_restarted_writer_pays_both(uint64_t seed, bool tries_alone) {
   World world(seed);
   NetworkFaults faults;
@@ -2498,6 +2497,56 @@ void a_restarted_writer_pays_both(uint64_t seed, bool tries_alone) {
 TEST(SimStore, ARestartedWriterPaysPeersThatReturnOneAfterTheOther) { a_restarted_writer_pays_both(88, false); }
 
 TEST(SimStore, ARestartedWriterThatTriedAgainAlonePaysPeersThatReturn) { a_restarted_writer_pays_both(89, true); }
+
+// The order that fails AnObjectsOwedCopiesOutliveItsWritersRestart where a debt counts only the
+// members whose record says they hold DATA: that case stops its peers as soon as they are known,
+// which can be before their stores have opened. Forced here: node 0 is last heard of with its store
+// unopened, the writer restarts knowing it so, and node 1 is back and paid before node 0 returns.
+TEST(SimStore, ARestartedWriterPaysAPeerLastHeardOfBeforeItsStoreOpened) {
+  World world(90);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  bool unopened = false;
+  test::SimStoreOptions options;
+  options.keeps_backend = true;
+  options.opens_later = [&](size_t i) { return i == 0 && unopened; };
+  test::SimStore stores(nodes, options);
+  const auto hears = [&](size_t peer, bool holder) {
+    const auto roster = nodes.node(2).context().nodes().active();
+    return std::any_of(roster.begin(), roster.end(),
+                       [&](const auto& record) { return record.id == nodes.id(peer) && record.adverts.contains(store::extents_advert) == holder; });
+  };
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes) && hears(0, true) && hears(1, true); }));
+  nodes.stop(0);
+  nodes.stop(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+  unopened = true;
+  nodes.start(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return hears(0, false); })) << "node 0 was never heard of with its store unopened";
+  nodes.stop(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return alone(nodes, 2); }));
+
+  const auto written = write_persisted(world, stores, 2, bytes("owed across a restart"));
+  ASSERT_TRUE(written.met);
+  const auto id = written.id;
+  nodes.stop(2);
+  nodes.start(2);
+  ASSERT_TRUE(stores.up(2));
+  ASSERT_EQ(stores.node(2).store().owed_count(), 1u) << "the debt was lost in the restart";
+
+  nodes.start(1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return stores.api(1).objects().has(id); })) << "the first peer back was never paid";
+  // Time for the pass that paid it to end.
+  (void)test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(5));
+  const size_t owed = stores.node(2).store().owed_count();
+  unopened = false;
+  nodes.start(0);
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
+      << "the owed copies never reached the returning nodes; debts before node 0 returned: " << owed;
+}
 
 }  // namespace
 }  // namespace dagda
