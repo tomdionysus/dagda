@@ -77,6 +77,21 @@ TEST(MaintenanceGates, AnInventoryIsNotSweptInThePassThatBuiltIt) {
   EXPECT_TRUE(gates.due(time.now(), false, false).gc_due);
 }
 
+// The window puts a sweep off; it never cancels it. A node whose events come closer together than
+// the window, for as long as it runs, is still swept.
+TEST(MaintenanceGates, ANodeThatIsNeverQuietIsSweptAllTheSame) {
+  dannan::test::SteppedTime time;
+  MaintenanceGates gates(1s);
+  uint64_t events = 0;
+  uint64_t due = 0;
+  gates.observe(time.now(), events, 0);
+  for (const auto end = time.now() + 1h; time.now() < end; time.advance(500ms)) {
+    gates.observe(time.now(), ++events, 0);
+    due += gates.due(time.now(), false, false).gc_due ? 1 : 0;
+  }
+  EXPECT_GT(due, 0u) << "an hour of events half a window apart, and the sweep was never due";
+}
+
 // Busy holds both, as before.
 TEST(MaintenanceGates, BusyHoldsBoth) {
   dannan::test::SteppedTime time;
