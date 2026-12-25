@@ -940,11 +940,11 @@ TEST(StoreRepair, APassOutOfItsTurnSurveysAndSendsNothing) {
   EXPECT_GE(repair.gates().share, before.share + 5);
   EXPECT_EQ(link.arrived(), 0u);
   EXPECT_GT(repair.backlog().below_copies, 0u) << "it did not survey";
-  for (int second = 0; second < 200 && link.arrived() < 1; ++second) {
+  for (int second = 0; second < 200 && link.arrived() < 2; ++second) {
     time.advance(1s);
     (void)link.pass();
   }
-  EXPECT_EQ(link.arrived(), 1u);
+  EXPECT_EQ(link.arrived(), 2u) << "one object, a copy to each of its two peers";
 }
 
 // Garbage on a node short of space raises the share, and the owner's figures are all it takes.
@@ -1168,9 +1168,18 @@ TEST(StoreRepair, RepairIsPacedNotStoppedWhileHigherClassesStayBusy) {
     s2.context().events().notify(storage);
     return std::pair{id, bytes};
   };
-  // One step of repair's time, a whole node pass, then a repair pass at the same
-  // instant: if the first took a turn, the share refuses the second, whatever
-  // the turn took on the real clock.
+  // Turns taken with the clock still, each with an event to look into and each charged: once
+  // what the share has banked is used, it refuses the next.
+  const auto refused = [&](const std::function<void()>& busy_now) {
+    const auto before = s2.repair().gates().share;
+    for (int turn = 0; turn < 1000 && s2.repair().gates().share == before; ++turn) {
+      if (busy_now) busy_now();
+      s2.context().events().notify(storage);
+      (void)s2.repair().pass();
+    }
+    return s2.repair().gates().share > before;
+  };
+  // One step of repair's time, a whole node pass, then a repair pass at the same instant.
   const auto pass = [&](std::chrono::milliseconds by, const std::function<void()>& busy_now) {
     time.advance(by);
     if (busy_now) busy_now();
@@ -1206,12 +1215,14 @@ TEST(StoreRepair, RepairIsPacedNotStoppedWhileHigherClassesStayBusy) {
           return s2.run_maintenance_once().repair.paced_by & paced_by_peer_foreground;
         },
         60s);
+    const bool held = refused({});
     const auto [id, bytes] = lose_a_copy(1);
     const bool restored = within_bound({}, [&] { return s2.data().valid(id); });
     const auto gates = s2.repair().gates();
     watching_on = false;
     player.join();
     ASSERT_TRUE(seen);
+    EXPECT_TRUE(held);
     ASSERT_TRUE(restored);
     EXPECT_EQ(s2.data().get(id), bytes);
     EXPECT_GT(gates.share, share_before);
@@ -1221,12 +1232,9 @@ TEST(StoreRepair, RepairIsPacedNotStoppedWhileHigherClassesStayBusy) {
   for (const auto frame : {FrameType::foreground, FrameType::loader}) {
     // Never quiet: noted at every step, and a step is well inside foreground_quiet.
     const auto working = [&] { s2.dagda_node().activity().note(frame, 64 * 1024); };
-    // The busy class seen holding repair to its share, then a copy lost. On a
-    // stepped clock a turn earns the least rest, 19 ms: a millisecond after the
-    // turn that restored the last copy, the share refuses the pass.
+    // The busy class seen holding repair to its share, then a copy lost.
     const auto share_before = s2.repair().gates().share;
-    pass(1ms, working);
-    ASSERT_GT(s2.repair().gates().share, share_before);
+    ASSERT_TRUE(refused(working));
     const auto [id, bytes] = lose_a_copy(frame == FrameType::foreground ? 2 : 3);
     const bool restored = within_bound(working, [&] { return s2.data().valid(id); });
     const auto gates = s2.repair().gates();

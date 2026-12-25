@@ -309,7 +309,7 @@ TEST(NodeLocalMaintenance, TheVerifyFindsWhatWentAndThenRests) {
 }
 
 // Beside user access or bulk writes the gated stages take turns on background work's share: the
-// first turn runs, one at the same moment is held for the time that one took, and a second later,
+// first turn runs, one at the same moment is held for the time that one took, and within a second,
 // the user still there, they run again (the maintainer, 2026-12-25: they must happen). With nobody
 // present they run every time.
 TEST(NodeLocalMaintenance, BesideAUserTheGatedStagesRunInTheirShare) {
@@ -327,11 +327,16 @@ TEST(NodeLocalMaintenance, BesideAUserTheGatedStagesRunInTheirShare) {
     EXPECT_TRUE(idle.packs_ran);
   }
   for (const auto frame : {dannan::sched::FrameType::loader, dannan::sched::FrameType::foreground}) {
-    time.advance(1s);
-    for (int second = 0; second < 3; ++second) {
-      SCOPED_TRACE(second);
+    for (int turn = 0; turn < 3; ++turn) {
+      SCOPED_TRACE(turn);
+      // Stepped only until the last turn is paid for, so nothing is banked towards the next.
       dagda.activity().note(frame, 64 * 1024);
-      const auto ran = dagda.run_local_stages();
+      auto ran = dagda.run_local_stages();
+      for (int step = 0; step < 100 && !ran.retention_ran; ++step) {
+        time.advance(10ms);
+        dagda.activity().note(frame, 64 * 1024);
+        ran = dagda.run_local_stages();
+      }
       EXPECT_TRUE(ran.retention_ran);
       EXPECT_TRUE(ran.packs_ran);
       const auto held = dagda.run_local_stages();
@@ -339,7 +344,6 @@ TEST(NodeLocalMaintenance, BesideAUserTheGatedStagesRunInTheirShare) {
       EXPECT_FALSE(held.retention_ran);
       EXPECT_FALSE(held.packs_ran);
       EXPECT_FALSE(held.scrub_ran);
-      time.advance(1s);
     }
   }
   EXPECT_EQ(figure(node, "dagda.maintenance.share_per_mille"), 100u);

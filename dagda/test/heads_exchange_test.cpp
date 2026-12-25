@@ -2004,12 +2004,19 @@ TEST(NodeHeads, StopIsRespected) {
   EXPECT_FALSE(replica_on(b).unreconstructable_heads().empty());
 }
 
-// C35. `forced` makes busy false: run_maintenance_once runs them under activity.
+// C35. `forced` makes busy false: run_maintenance_once runs them out of their turn beside a user.
 TEST(NodeHeads, ForcedRunsThem) {
+  dannan::test::SteppedTime time;
+  auto stepped = one_founder();
+  stepped.maintenance.time = &time;
+  stepped.repair.foreground_quiet = 10s;
   Cluster cluster;
-  auto& a = cluster.add("a", one_founder());
+  auto& a = cluster.add("a", stepped);
   a.start();
   ASSERT_TRUE(writes(a, "x"));
+  a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
+  EXPECT_TRUE(a.dagda_node().run_local_stages().history_truncate_ran);
+  // The clock has not moved, so that turn is not paid for.
   a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
   const auto held = a.dagda_node().run_local_stages();
   EXPECT_TRUE(held.heads_repair_ran);
