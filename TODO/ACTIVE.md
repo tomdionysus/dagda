@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25 05:00Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
+**At 2026-12-25 04:43Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
 - `feature/caught-up-count` (8edea5f38, build/wt-caught): item 2a. Red seen 5 of 5.
 - `feature/collector-parent` (e3071943c, build/wt-parent): item 3. Reds seen; mend B's four named cases green on build node A. **The branches below still sit on 09769abd2:** 5b8be9193 and e3071943c are to be carried up to them.
 - `feature/holders-clock` (f1e20aacb red, aa77881f2 mend, build/wt-holders): item 4's two mends.
