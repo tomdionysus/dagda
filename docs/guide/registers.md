@@ -511,6 +511,9 @@ does holds it back. The bound, with the default options:
   (`ExchangeOptions::survey_call`, 2.5 s) and, if it stops answering after that, one offer
   (`ExchangeOptions::write_stall`, 2.5 s). It is then passed over until the next round, and the peers
   that do answer converge without it.
+- Known limit: a commit's head is offered to every peer present at once, so a silent one keeps it from no
+  other. The next head waits for that silent peer's offer to run out, `survey_call` at most, and at most
+  once in each `dead_after`.
 - A member that has not opened the space is no holder of it. It answers so when it is offered the head, and the
   run is complete without it. Once it opens the space there is demand again, and it is offered the head.
 - A run that fails (a peer not answering, a merge that cannot yet be made) is retried once the
