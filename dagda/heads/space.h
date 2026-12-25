@@ -499,29 +499,43 @@ struct DAGDA_EXPORT SpaceSpec {
   bool sweep_after_holders = false;
 };
 
+/// How the offer of a commit to the cluster's agreed members came out (SpaceServices::confirm).
+struct DAGDA_EXPORT MajorityOffer {
+  size_t held = 1;     ///< The members seen to hold it, this node included.
+  size_t members = 1;  ///< The cluster's agreed members, those away included.
+  /// Short of a majority, the other members by id and in order: those nothing was sent to, not being
+  /// active in this node's roster, and those that did not confirm in time that they hold it, which
+  /// may hold it all the same. Both empty with a majority, which does not wait for the rest.
+  std::vector<NodeId> not_offered = {};
+  std::vector<NodeId> unconfirmed = {};  ///< See `not_offered`.
+  /// How many of the members make a majority.
+  size_t needed() const noexcept { return members / 2 + 1; }
+};
+
 /// A commit that stands on this node but did not reach the majority its space asks for
 /// (SpaceSpec::majority, Space::confirm_majority): it is not lost, and the replicator still
 /// owes it to the peers, but it may not yet outlive this node. Asking again confirms it.
 class DAGDA_EXPORT CommitNotReplicated final : public std::runtime_error {
  public:
-  /// Says how many held it of how many were needed, a majority of `members`.
-  CommitNotReplicated(const std::string& why, size_t held, size_t needed, size_t members)
-      : std::runtime_error(why), _held(held), _needed(needed), _members(members) {}
+  /// Says how the offer came out.
+  CommitNotReplicated(const std::string& why, MajorityOffer offer) : std::runtime_error(why), _offer(std::move(offer)) {}
   /// The nodes that held it, this one included.
-  size_t held() const noexcept { return _held; }
+  size_t held() const noexcept { return _offer.held; }
   /// The nodes a majority needed.
-  size_t needed() const noexcept { return _needed; }
+  size_t needed() const noexcept { return _offer.needed(); }
   /// The cluster's agreed members the majority was of, those away included.
-  size_t members() const noexcept { return _members; }
+  size_t members() const noexcept { return _offer.members; }
+  /// The members it was not offered to, not being active in this node's roster (MajorityOffer::not_offered).
+  const std::vector<NodeId>& not_offered() const noexcept { return _offer.not_offered; }
+  /// The members it was offered to that did not confirm in time that they hold it.
+  const std::vector<NodeId>& unconfirmed() const noexcept { return _offer.unconfirmed; }
   /// The commit that stands here, for a mutation's; none when confirm_majority() was asked
   /// outright.
   const std::optional<CommitOutcome>& outcome() const noexcept { return _outcome; }
 
  private:
   friend class Space;
-  size_t _held;
-  size_t _needed;
-  size_t _members;
+  MajorityOffer _offer;
   std::optional<CommitOutcome> _outcome;
 };
 
@@ -584,9 +598,9 @@ struct DAGDA_EXPORT SpaceServices {
   /// the only holder.
   std::function<std::optional<HeadClock>()> held_by_all;
   /// Offers `record`, accepted here, to the active peers until a majority of the cluster's agreed
-  /// members, this node counted, hold it, and answers how many held it and how many members there
-  /// are. None: this node alone, one of one.
-  std::function<std::pair<size_t, size_t>(const Record& record)> confirm;
+  /// members, this node counted, hold it, and answers how that came out. None: this node alone,
+  /// one of one.
+  std::function<MajorityOffer(const Record& record)> confirm;
   /// The cluster's agreed members, this node counted, waiting on nothing. None: one.
   std::function<size_t()> members;
   /// What `converge` answers, read from the peers now, and how many of the nodes a majority is of it
@@ -940,7 +954,7 @@ class DAGDA_EXPORT Space {
   // hold it, how many had to and how many members there are.
   CommitOutcome confirmed(CommitOutcome outcome);
   // confirm_majority(): the nodes that held `record`, and the members a majority is of.
-  std::pair<size_t, size_t> confirm_of_members(const Record& record);
+  MajorityOffer confirm_of_members(const Record& record);
   CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
                      const TreePause& pause);
   // False, and nothing taken, only for a commit under `own`: see Replica::accept_own_commit. `taken` names the commit once the

@@ -943,16 +943,26 @@ std::set<NodeId> Exchange::majority_nodes() const {
 
 size_t Exchange::members() const { return majority_nodes().size(); }
 
-std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
+MajorityOffer Exchange::confirm(const Record& record) {
   const auto active = _context.nodes().active();
   const auto counted = majority_nodes();
   const auto me = self();
-  const size_t count = counted.size();
-  const size_t needed = count / 2 + 1;
+  MajorityOffer out;
+  out.members = counted.size();
+  const size_t needed = out.needed();
+  // What a shortfall names: every other member that did not say it holds the commit.
+  const auto short_with = [&](const std::set<NodeId>& asked, const std::set<NodeId>& took) {
+    for (const auto& member : counted)
+      if (member != me && !took.contains(member)) (asked.contains(member) ? out.unconfirmed : out.not_offered).push_back(member);
+  };
   const auto acceptance = _space->replica().acceptance(record.hash);
   // Not accepted here: nothing to offer, and this node is not yet one of its holders.
-  if (!acceptance) return {0, count};
-  if (needed <= 1) return {1, count};
+  if (!acceptance) {
+    out.held = 0;
+    short_with({}, {});
+    return out;
+  }
+  if (needed <= 1) return out;
 
   // Every active peer that counts is offered it at once, each offer on a thread of its own and bounded by
   // majority_offer_call, and the first majority answers: a peer that takes an offer and never
@@ -962,16 +972,18 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
   struct Tally {
     dannan::contract::Mutex mutex;
     std::condition_variable_any changed;
-    size_t held DANNAN_GUARDED_BY(mutex) = 1;
+    std::set<NodeId> took DANNAN_GUARDED_BY(mutex);
     size_t finished DANNAN_GUARDED_BY(mutex) = 0;
     std::exception_ptr stopping DANNAN_GUARDED_BY(mutex);
   } tally;
   contract::InFlightCalls offer_calls{"the majority was made without this offer; its call was cancelled"};
   const OfferBound bound{_time.now() + _options.majority_offer_call, &offer_calls};
+  std::set<NodeId> asked;
   std::vector<std::jthread> offers;
   offers.reserve(active.size());
   for (const auto& owner : active) {
     if (owner.id == me || !counted.contains(owner.id)) continue;
+    asked.insert(owner.id);
     offers.emplace_back([this, owner, &record, &acceptance, &bound, &tally] {
       current_offer = &bound;
       bool took = false;
@@ -985,22 +997,24 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
       }
       current_offer = nullptr;
       Lock lock(tally.mutex);
-      if (took) ++tally.held;
+      if (took) tally.took.insert(owner.id);
       if (stopping && !tally.stopping) tally.stopping = stopping;
       ++tally.finished;
       tally.changed.notify_all();
     });
   }
-  const size_t asked = offers.size();
   {
     Lock lock(tally.mutex);
-    tally.changed.wait(lock.native(), [&]() DANNAN_REQUIRES(tally.mutex) { return tally.held >= needed || tally.finished == asked || tally.stopping; });
+    tally.changed.wait(lock.native(),
+                       [&]() DANNAN_REQUIRES(tally.mutex) { return tally.took.size() + 1 >= needed || tally.finished == offers.size() || tally.stopping; });
   }
   offer_calls.stop();
   offers.clear();
   Lock lock(tally.mutex);
   if (tally.stopping) std::rethrow_exception(tally.stopping);
-  return {tally.held, count};
+  out.held = 1 + tally.took.size();
+  if (out.held < needed) short_with(asked, tally.took);
+  return out;
 }
 
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }

@@ -463,10 +463,10 @@ CommitOutcome Space::confirmed(CommitOutcome outcome) {
   outcome.members = _services.members ? std::max<size_t>(_services.members(), 1) : 1;
   if (!_spec.majority || _spec.policy.is_node_local()) return outcome;
   try {
-    const auto [held, members] = confirm_of_members(outcome.record);
-    outcome.held = held;
-    outcome.members = members;
-    outcome.needed = members / 2 + 1;
+    const auto offer = confirm_of_members(outcome.record);
+    outcome.held = offer.held;
+    outcome.members = offer.members;
+    outcome.needed = offer.needed();
   } catch (CommitNotReplicated& error) {
     outcome.held = error.held();
     outcome.needed = error.needed();
@@ -481,17 +481,15 @@ CommitOutcome Space::confirmed(CommitOutcome outcome) {
   return outcome;
 }
 
-size_t Space::confirm_majority(const Record& record) { return confirm_of_members(record).first; }
+size_t Space::confirm_majority(const Record& record) { return confirm_of_members(record).held; }
 
-std::pair<size_t, size_t> Space::confirm_of_members(const Record& record) {
-  if (_spec.policy.is_node_local() || !_services.confirm) return {1, 1};
-  const auto [held, members] = _services.confirm(record);
-  const auto needed = members / 2 + 1;
-  if (held < needed)
-    throw CommitNotReplicated("commit generation " + std::to_string(record.generation) + " is held by " + std::to_string(held) + " of the " +
-                                  std::to_string(needed) + " nodes a majority of " + std::to_string(members) + " members needs",
-                              held, needed, members);
-  return {held, members};
+MajorityOffer Space::confirm_of_members(const Record& record) {
+  if (_spec.policy.is_node_local() || !_services.confirm) return {};
+  auto offer = _services.confirm(record);
+  if (offer.held >= offer.needed()) return offer;
+  const auto why = "commit generation " + std::to_string(record.generation) + " is held by " + std::to_string(offer.held) + " of the " +
+                   std::to_string(offer.needed()) + " nodes a majority of " + std::to_string(offer.members) + " members needs";
+  throw CommitNotReplicated(why, std::move(offer));
 }
 
 size_t Space::confirm_majority() { return confirm_majority(replica().committed()); }

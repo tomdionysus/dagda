@@ -321,10 +321,11 @@ class DAGDA_EXPORT Exchange {
   PublishedCommit publish_to_active(const Record& record);
   /// `record`, accepted here, offered on the control frame, at once, to every active peer among the
   /// cluster's agreed members until a majority of the members, this node counted, hold it
-  /// (SpaceSpec::majority): how many held it, and how many members there are. A peer that already holds it counts. Each offer is
+  /// (SpaceSpec::majority): how many held it of how many members, and short of a majority the
+  /// members nothing was sent to and those that did not confirm. A peer that already holds it counts. Each offer is
   /// bounded by majority_offer_call, and those still running once a majority holds it are
   /// cancelled; a peer that fails is passed over. Waits on the peers, majority_offer_call at most.
-  std::pair<size_t, size_t> confirm(const Record& record);
+  MajorityOffer confirm(const Record& record);
   /// The cluster's agreed members, this node counted: what a majority here is of. Waits on nothing.
   size_t members() const;
   /// What this node knows of the peers' heads, for the space's reads.

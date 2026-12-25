@@ -383,7 +383,16 @@ peers get it afterwards.
 When too few members take the commit, `finished` is false and `mutation.short_of_majority` is
 true. The write is not undone and is never dropped. It stands on this node, is owed to the peers,
 and is in `mutation.outcome`, with each key's version in `written`. A node cut off from both
-others in a cluster of three answers `held` 1 of `needed` 2. Write again to confirm it: the next
+others in a cluster of three answers `held` 1 of `needed` 2. `mutation.not_offered` and
+`mutation.unconfirmed` name the other members, and are filled only for such a commit:
+
+- `not_offered`: not active in this node's roster, so nothing was sent. That is how this node sees
+  the cluster, and no proof that the member is down.
+- `unconfirmed`: offered the commit, and did not confirm in time that it holds it. It may hold it
+  all the same, since its answer can have been lost.
+
+Read both as "not seen to hold it", never as "away" or "does not hold it". A finished commit names
+nobody: it answers at the first majority and does not wait for the rest. Write again to confirm it: the next
 commit here that finishes carries the earlier one with it. A conditional write must expect the
 version in `written`, not the one before.
 
@@ -418,7 +427,7 @@ which agree with it:
 | `settled` | What happened | What to do |
 |---|---|---|
 | `finished` | The commit stands here (and on a majority of the members, when the space asks for one), or a commit already there covers it. `held`, `needed` and `members` say how many nodes. | Nothing. |
-| `short_of_majority` | It stands here; too few members were seen to take it. `outcome`, `written`, `held`, `needed` and `members` say what and how many. | Write again to confirm it, expecting the version in `written`. |
+| `short_of_majority` | It stands here; too few members were seen to take it. `outcome`, `written`, `held`, `needed` and `members` say what and how many, `not_offered` and `unconfirmed` which members were not. | Write again to confirm it, expecting the version in `written`. |
 | `refused` | Nothing was written: a condition failed (`conflict`), the space or the register space is not open here, the node is stopping or runs with heads off, or the read the commit would stand on was cut short. `why` says which. | Act on `why`; writing again is safe. |
 | `stopped` | A long walk inside it was told to stop. | Try again once the node is running. |
 | `may_land` | The deadline passed with it still running, or it failed after this node took it. | Read the key before writing again. |

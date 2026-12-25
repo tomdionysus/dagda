@@ -31,6 +31,13 @@ Changed:
   differently because of it. `CommitOutcome::unheard` says the same of the read a space's first commit stands on, which
   may found the space without a member that wrote it alone. Both are new last members of structs in the local API;
   nothing on the wire or on disk changes. `docs/guide/registers.md`, "A converged read has one time point".
+- **NOTICE: a commit short of its majority names the members not seen to hold it.** `MutationEvidence` gains two lists of
+  node ids, filled only with `short_of_majority`: `not_offered`, the members not active in this node's roster, to which
+  nothing was sent, and `unconfirmed`, those offered the commit that did not confirm in time. Neither says that a member
+  is away or does not hold the commit; a lost answer leaves a holder in `unconfirmed`. A finished commit names nobody,
+  since it answers at the first majority. In the C++ API `heads::SpaceServices::confirm` answers a
+  `heads::MajorityOffer`, which `heads::CommitNotReplicated` is now made from. Nothing on the wire or on disk changes.
+  `docs/guide/registers.md`, "A commit that outlives its node".
 - **A keep-both space sweeps a tombstone only when every member that may hold the space is known to have it.** A
   member whose state has a head space it has not opened yet now answers `space_held_not_open` in place of
   `space_not_open`, and holds the sweep, named in `sweep_held_by`, until it opens the space or is retired. Before, a

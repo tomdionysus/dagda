@@ -705,6 +705,8 @@ void say_short(MutationEvidence& out, const heads::CommitNotReplicated& short_of
   out.held = short_of.held();
   out.needed = short_of.needed();
   out.members = short_of.members();
+  out.not_offered = short_of.not_offered();
+  out.unconfirmed = short_of.unconfirmed();
   out.outcome = short_of.outcome();
   out.why = short_of.what();
 }
