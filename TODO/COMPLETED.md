@@ -4,6 +4,19 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The hosted owed-copies failure, forced and explained (2026-12-25)
+
+`SimStore.AnObjectsOwedCopiesOutliveItsWritersRestart` failed once under ASan in hosted CI on 732bcc00f. The mechanism:
+0.8.x forgets a debt for a peer that is back but whose store is not open yet, since only members advertising
+`dagda/extents` are counted. Owed-alone (795c25dda, on develop) mends it. Each case forces it with stepped time,
+one run each, build node A, 1 test run of 1:
+
+- `...ADebtIsKeptForAPeerThatIsBackWithItsStoreUnopened`: red on 0.8.7's source (62.3 s), green on owed-alone (8.1 s).
+- `...ARestartedWriterPaysAPeerLastHeardOfBeforeItsStoreOpened`: red on 0.8.7's source (99.3 s), green on owed-alone.
+
+LDC accepts it: no second fault. A first green of the splitting case was void (0 tests matched, exit 0); the gate
+scripts now check the count. 0.8.6 carries the fault, which 0.9.0's NOTICE must say.
+
 ## The converged read that finished with a view of genesis (2026-12-25)
 
 `SimStore.AConvergedReadDoesNotFinishEmptyWhileAMemberThatWroteAloneIsAway`, the check with node 1 back, finished as converged
