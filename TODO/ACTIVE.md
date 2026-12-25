@@ -17,7 +17,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 `feature/upgrade-guide` (on 63492e81c, build/wt-unheard) holds docs/guide/upgrade.md uncommitted until the journey proves its steps.
 
-**Running, do not poll:** neptune, /root/dagda-w015, 1 core until 09:30Z: `rest-run.sh` (holdersred, emptyred, unheardred, shortred, then shortgreen = 63492e81c, the one green for the stack to item 7; waiter b4srlyo2a). After unfounded-run.sh: `claims-run.sh` (item 9's four reds on b013ae76b, all four expected to fail; waiter b4byv8n4t). jupiter: nothing, claim released 03:42Z.
+**Running, do not poll:** neptune, /root/dagda-w015, 1 core until 09:30Z: `rest-run.sh` (holdersred, emptyred, unheardred, shortred, then shortgreen = 63492e81c, the one green for the stack to item 7; waiter b4srlyo2a). After unfounded-run.sh: `claims-run.sh` (item 9's four reds on b013ae76b, all four expected to fail; waiter b4byv8n4t).  jupiter, 1 core until 04:41Z: the diagnostic run of mend B (/root/dagda-w015/diag-run.sh, log diag.log; its source is build/scratch/diag here), then the journey's run 7. Item 9's class is designed in its file ("The class"); no code yet.
 
 **Next, in order:**
 0. Item 9 (in hand; joins 0.9.0): `TODO/2026-12-25-claims-owed-journal.md`. The reds for (a), (b), (d) and repair's copy are written (b013ae76b) and queued on neptune, not yet built with g++ or run. Repair's copies get no claim (condition 4). Ruled 2026-12-25: owe the member, not the object (B), with six conditions in that file. Next: the mend's interface with red (c) and the crash case, then the mend.
