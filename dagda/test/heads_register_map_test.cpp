@@ -2415,6 +2415,32 @@ TEST(HeadsRegisterKeepBoth, ATombstonePastItsWindowWaitsForEveryHolderAndAPutFro
   ASSERT_TRUE(bench.held(a, "k")) << "the unsettled entry was swept";
 }
 
+// What an old copy brings back once a tombstone is swept: a register the remover had seen stays
+// gone, its dot being in the clock; a put the remover never saw comes back alone, with no
+// tombstone left to stand beside it (add wins; docs/guide/registers.md).
+TEST(HeadsRegisterKeepBoth, AnOldCopyBringsBackOnlyThePutsTheRemoverNeverSaw) {
+  Bench bench(windowed(1h));
+  auto a = bench.node(1);
+  auto b = bench.node(2);
+  (void)bench.commit(a, {RegisterOp::put("seen", text("old")), RegisterOp::put("k", text("old"))});
+  bench.fold(a, b);
+  (void)bench.commit(b, {RegisterOp::put("k", text("unseen"))});
+  (void)bench.commit(a, {RegisterOp::remove("seen"), RegisterOp::remove("k")});
+  bench.covered = bench.map.codec()->head_fields(a.state).clock;  // b is counted as no holder
+  bench.wall.advance(2h);
+  (void)bench.commit(a, {RegisterOp::put("other", text("o"))});
+  ASSERT_FALSE(bench.held(a, "k"));
+  ASSERT_FALSE(bench.held(a, "seen"));
+
+  bench.fold(a, b);
+  EXPECT_FALSE(bench.held(a, "seen")) << "a register the remover had seen came back";
+  const auto k = bench.held(a, "k");
+  ASSERT_TRUE(k);
+  EXPECT_EQ(k->value, text("unseen"));
+  EXPECT_FALSE(k->tombstone);
+  EXPECT_TRUE(k->siblings.empty());
+}
+
 // 13. A commit of several keys with conflicted ones is refused whole, every conflicted
 // entry in the refusal; one commit settles them and puts another key.
 TEST(HeadsRegisterKeepBoth, ACommitWithConflictedKeysIsRefusedWholeNamingEachAndOneCommitSettlesThem) {

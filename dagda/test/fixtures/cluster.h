@@ -185,6 +185,9 @@ struct ClusterNodeOptions {
   // Step 7a's node cases: a node with no key custody (refused), and another
   // node's Dagda state or DATA backend in place of this node's own.
   bool custody = true;
+  // Off: the node runs Dannan alone, with no Dagda node on it (hosts_extents off too, for
+  // Cluster::converged).
+  bool dagda = true;
   // The node in two parts: a case calls open_store() once the Dannan node runs.
   bool open_later = false;
   std::filesystem::path state{};
@@ -636,6 +639,7 @@ inline void ClusterNode::open() {
   }
   _node = std::make_unique<dannan::Node>(_cluster.io().context, ports, config);
   _id = _node->context().identity().id();
+  if (!_options.dagda) return;
   try {
     if (_options.open_later)
       _dagda = std::make_unique<dagda::Node>(_node->context(), _cluster.crypto().suite, known_answer_key(), node_options(), dagda::Node::OpenLater{});

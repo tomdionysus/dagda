@@ -31,6 +31,7 @@
 #include "dagda/context.h"
 #include "dagda/heads/caught_up.h"
 #include "dagda/heads/exchange.h"
+#include "dagda/heads/register_map.h"
 #include "dagda/node.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads_space.h"
@@ -796,6 +797,246 @@ TEST(HeadsCaughtUp, AMemberGoneSilentCountsAsItLastAnsweredUntilItsLeavingIsTold
 
   tracker.roster({dannan::RosterChange::Kind::left, *member});
   EXPECT_FALSE(tracker.held_by_all()) << "known once told that a member is away";
+}
+
+// A member that holds the space in its state and has not opened it yet is a holder: what it holds is
+// not known until it opens it. It answers this node meanwhile, and that answer never lets the sweep
+// go, then or once it is away again.
+TEST(HeadsCaughtUp, AStartingMemberThatHoldsTheSpaceHoldsTheSweepUntilItOpensIt) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  auto& exchange = exchange_on(a);
+  exchange.keep_holders_table();
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 20s)) << "never known with every holder heard";
+
+  const auto spaces = b.options().spaces;
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  b.options().spaces.clear();
+  const auto before = b.calls_of(numbers().get_heads);
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] { return b.calls_of(numbers().get_heads) > before; }, 20s)) << "the starting member was never asked";
+  // Asks it once more, and answers when that ask has ended or at the deadline.
+  const auto answer = ask(a, Freshness::fresh, 2s);
+  EXPECT_TRUE(answer.finished) << answer.why;
+  EXPECT_EQ(named(answer.unheard), std::set<heads::NodeId>{b.id()}) << "what the starting member holds is not known";
+  EXPECT_FALSE(exchange.held_by_all()) << "known while a member that holds the space has not opened it";
+  EXPECT_EQ(exchange.sweep_holding().members, std::vector<heads::NodeId>{b.id()});
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  EXPECT_FALSE(exchange.held_by_all()) << "known while that member is away";
+  EXPECT_EQ(exchange.sweep_holding().members, std::vector<heads::NodeId>{b.id()});
+
+  b.options().spaces = spaces;
+  b.start();
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 20s)) << "it opened the space, and still holds the sweep";
+  EXPECT_TRUE(exchange.sweep_holding().members.empty());
+}
+
+// A member that runs Dannan alone can hold no space, so it holds no sweep, up or away.
+TEST(HeadsCaughtUp, AMemberThatRunsDannanAloneDoesNotHoldTheSweep) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  ClusterNodeOptions alone;
+  alone.dagda = false;
+  alone.hosts_extents = false;
+  auto& b = cluster.add("b", alone);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  write_key(a, "first");
+  auto& exchange = exchange_on(a);
+  exchange.keep_holders_table();
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 10s)) << "a member with no Dagda holds the sweep";
+  EXPECT_TRUE(exchange.sweep_holding().members.empty());
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  EXPECT_TRUE(exchange.held_by_all()) << "it holds the sweep once it is away";
+  EXPECT_TRUE(exchange.sweep_holding().members.empty());
+}
+
+// A member with heads off and no head space in its state holds none, and says so.
+TEST(HeadsCaughtUp, AMemberWithHeadsOffAndNoSpaceInItsStateDoesNotHoldTheSweep) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  ClusterNodeOptions off;
+  off.heads = false;
+  auto& b = cluster.add("b", off);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  write_key(a, "first");
+  auto& exchange = exchange_on(a);
+  exchange.keep_holders_table();
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 10s)) << "a member that holds no head space holds the sweep";
+  EXPECT_TRUE(exchange.sweep_holding().members.empty());
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  EXPECT_TRUE(exchange.held_by_all()) << "it holds the sweep once it is away";
+}
+
+// One with heads off over a state that has the space still holds what is in it, and is named.
+TEST(HeadsCaughtUp, AMemberWithHeadsOffOverAStateThatHasTheSpaceHoldsTheSweepAndIsNamed) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  auto& b = cluster.add("b", joiner());
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  (void)space_on(a).converged();
+  write_key(a, "first");
+  ASSERT_TRUE(catches_up(b, a));
+  auto& exchange = exchange_on(a);
+  exchange.keep_holders_table();
+  ASSERT_TRUE(wait_until([&] { return exchange.held_by_all().has_value(); }, 20s)) << "never known with every holder heard";
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  b.options().heads = false;
+  b.options().spaces.clear();
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  (void)ask(a, Freshness::fresh, 2s);
+  EXPECT_FALSE(exchange.held_by_all()) << "known while a member's state has the space";
+  EXPECT_EQ(exchange.sweep_holding().members, std::vector<heads::NodeId>{b.id()});
+}
+
+// An older Dagda answers "not open" for a space its state holds, so its answer proves nothing: a
+// record that shows Dagda without the word that it reads the keep-both form holds the sweep
+// whatever it answers. A member rolled back to one holds it from the moment its record says so.
+TEST(HeadsCaughtUp, AMemberOnAnOlderDagdaHoldsTheSweepWhateverItAnswers) {
+  Cluster cluster;
+  auto& a = cluster.add("a", founder());
+  a.start();
+  (void)space_on(a).converged();
+  write_key(a, "first");
+
+  dannan::membership::NodeRecord older;
+  older.id = heads::NodeId::random();
+  older.incarnation = heads::NodeId::random();
+  older.host = "older";
+  older.adverts["dagda/extents"] = {1};
+  auto current = older;
+  current.adverts[heads::forms_advert] = dannan::membership::u64_advert(heads::forms_keep_both);
+
+  auto services = services_of(a);
+  services.ask = [](const dannan::membership::NodeRecord&, std::chrono::milliseconds, boost::asio::any_io_executor executor,
+                    std::function<void(dannan::net::CallOutcome)> done) -> std::shared_ptr<dannan::net::CallHandle> {
+    boost::asio::post(executor, [done = std::move(done)] {
+      dannan::net::CallOutcome outcome;
+      outcome.reply = dannan::net::Message{};
+      done(std::move(outcome));
+    });
+    return nullptr;
+  };
+  services.not_open = [](const dannan::net::Message&) { return true; };
+  heads::CaughtUpTracker tracker(std::move(services));
+  (void)tracker.watch(a.context().time().executor(), [](heads::CaughtUpReport) {});
+  const auto asked = [&] {
+    auto told = std::make_shared<std::promise<void>>();
+    auto future = told->get_future();
+    tracker.query(Freshness::fresh, 5s, a.context().time().executor(), [told](heads::CaughtUpReport) { told->set_value(); });
+    return future.wait_for(15s) == std::future_status::ready;
+  };
+
+  tracker.roster({dannan::RosterChange::Kind::joined, current});
+  ASSERT_TRUE(asked());
+  EXPECT_TRUE(tracker.held_by_all()) << "a member that reads the form and has not the space holds the sweep";
+  EXPECT_TRUE(tracker.holding().members.empty());
+
+  tracker.roster({dannan::RosterChange::Kind::changed, older});
+  EXPECT_FALSE(tracker.held_by_all()) << "known with a member on an older Dagda";
+  EXPECT_EQ(tracker.holding().members, std::vector<heads::NodeId>{older.id});
+  EXPECT_TRUE(tracker.holding().since);
+  ASSERT_TRUE(asked());
+  EXPECT_FALSE(tracker.held_by_all()) << "its answer that the space is not open let the sweep go";
+  EXPECT_EQ(tracker.holding().members, std::vector<heads::NodeId>{older.id});
+
+  tracker.roster({dannan::RosterChange::Kind::changed, current});
+  ASSERT_TRUE(asked());
+  EXPECT_TRUE(tracker.held_by_all()) << "upgraded, and still holds the sweep";
+  EXPECT_TRUE(tracker.holding().members.empty());
+}
+
+// The old copy that returns after a reform. b writes on the old form while it is cut off, so its head
+// is no ancestor of the reformed one and still has a register the reformed side removed, with no dot
+// to tell the merge it was seen: only the removal's mark does. b starts again and is asked before it
+// opens the space; the window passes; the register does not come back when b does.
+TEST(HeadsCaughtUp, ARegisterRemovedAfterAReformDoesNotReturnFromAMemberThatWasStarting) {
+  dannan::test::SteppedWall wall;
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.exchange.write_copies = 1;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto text = [](std::string_view value) { return store::Bytes(value.begin(), value.end()); };
+  const auto puts = [&](ClusterNode& node, const std::string& key) {
+    const auto put = node.api().registers().commit(space_of(node), {heads::RegisterOp::put(key, text("v"))}, 10s);
+    EXPECT_TRUE(put.mutation.finished) << put.mutation.why;
+    return put.mutation.finished;
+  };
+  const auto has = [&](ClusterNode& node, const std::string& key) {
+    const auto read = node.api().registers().get(space_of(node), key, 10s);
+    EXPECT_TRUE(read.finished) << read.why;
+    return read.value && !(read.value->tombstone && read.value->siblings.empty());
+  };
+  const auto converges = [&](ClusterNode& node) { return node.api().heads().read(space_of(node), HeadRead::converged, 10s).finished; };
+
+  auto old = Context::Registers::defaults();
+  old.form.concurrent = heads::ConcurrentRule::later_write_wins;
+  ASSERT_TRUE(b.api().registers().open(space_name, old, 10s).opened);
+  ASSERT_TRUE(puts(b, "k"));
+  ASSERT_TRUE(a.api().registers().open(space_name, Context::Registers::defaults(), 10s).opened);
+  ASSERT_TRUE(wait_until([&] { return converges(a) && holds_head_of(a, b); }, 20s));
+  ASSERT_TRUE(has(a, "k"));
+  ASSERT_TRUE(exchange_on(a).keeps_holders_table());
+
+  // Cut off from each other in this space, each still showing the other its record.
+  for (auto* node : {&a, &b})
+    node->interpose(
+        [](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+          const auto& n = numbers();
+          for (const auto cut : {n.put_history_entry, n.put_commit, n.accept_commit, n.get_history_entry, n.has_history_entry, n.get_heads,
+                                 n.get_history_record, n.get_committed, n.get_current, n.notice})
+            if (type == cut) return dannan::net::Handled::failed(503, "cut", "cut off by the test");
+          return std::nullopt;
+        });
+  ASSERT_TRUE(puts(b, "other"));
+  const auto reformed = a.api().registers().reform(space_of(a), 10s);
+  ASSERT_TRUE(reformed.mutation.finished) << reformed.mutation.why;
+  const auto removed = a.api().registers().commit(space_of(a), {heads::RegisterOp::remove("k")}, 10s);
+  ASSERT_TRUE(removed.mutation.finished) << removed.mutation.why;
+  ASSERT_FALSE(has(a, "k"));
+  ASSERT_FALSE(has(a, "other")) << "the two were not cut off: the case proves nothing";
+
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  a.interpose({});
+  b.interpose({});
+  const auto before = b.calls_of(numbers().get_heads);
+  b.start();
+  ASSERT_TRUE(cluster.converged());
+  ASSERT_TRUE(wait_until([&] { return b.calls_of(numbers().get_heads) > before; }, 20s)) << "the starting member was never asked";
+  (void)ask(a, Freshness::fresh, 2s);
+  wall.advance(24h * 31);
+  ASSERT_TRUE(puts(a, "kk"));
+
+  ASSERT_TRUE(b.api().registers().open(space_name, Context::Registers::defaults(), 10s).opened);
+  ASSERT_TRUE(wait_until([&] { return converges(a) && converges(b) && has(a, "other") && holds_head_of(a, b); }, 30s)) << "b's head never came";
+  EXPECT_FALSE(has(a, "k")) << "the removed register came back from the member that was starting";
+  EXPECT_FALSE(has(b, "k"));
 }
 
 // ---- Cost -----------------------------------------------------------------------
