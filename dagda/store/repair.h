@@ -19,6 +19,8 @@
 #include <string_view>
 
 #include "dagda/contract/object_ledger.h"
+#include "dagda/contract/time_budget.h"
+#include "dagda/contract/work_share.h"
 #include "dagda/export.h"
 #include "dagda/ledger/claim_walk.h"
 #include "dagda/store/availability.h"
@@ -26,7 +28,6 @@
 #include "dannan/context.h"
 #include "dannan/contract/time_source.h"
 #include "dannan/sched/cpu_pacing.h"
-#include "dannan/sched/duty_share.h"
 
 namespace dagda::store {
 
@@ -38,14 +39,12 @@ using RepairTrace = std::function<void(std::string_view kind, std::string_view d
 /// Macha's maintenance figures that pace repair (config.hpp
 /// MaintenanceConfig), with its defaults.
 struct DAGDA_EXPORT RepairOptions {
-  /// Repair shares time with every higher class by weight (Dannan's
-  /// DutyShare): while foreground or loader work is present, a turn of
-  /// `slice` earns a rest of foreground_weight / repair_weight times the
-  /// turn. Both at least 1.
-  uint32_t foreground_weight = 95;
-  /// Repair's weight against foreground_weight.
-  uint32_t repair_weight = 5;
-  /// How long a turn runs, while a higher class is present, before it yields.
+  /// What repair is promised while a higher class is present, of the time and of the link: its
+  /// reserve always, more as objects fall short of their copies, to its bound. Used when the owner
+  /// gives no budget of its own (Repair's constructor).
+  contract::WorkShareOptions share;
+  /// The least a turn runs, while a higher class is present, before it yields; longer when the
+  /// budget has more for it. What it uses past the budget is owed before the next turn.
   std::chrono::milliseconds slice{25};
   /// A class counts as present this long after its last activity.
   std::chrono::milliseconds foreground_quiet{2000};
@@ -55,8 +54,8 @@ struct DAGDA_EXPORT RepairOptions {
   std::chrono::milliseconds peer_window{3000};
   /// Repair's byte credit accrues at the link's estimated rate (initial_bandwidth
   /// until one is measured, at most max_bandwidth when set) while nothing of a
-  /// higher class is present, here or at a peer, and at this fraction of it while
-  /// something is; banked to five seconds of the link or an extent. Macha's key of
+  /// higher class is present, here or at a peer, and while something is at this fraction
+  /// of it, or the share promised when that is more; banked to five seconds of the link or an extent. Macha's key of
   /// the name maps here (the maintainer, 2026-11-19: an idle node's repair uses the link).
   double idle_bandwidth_fraction = 0.10;
   /// The link's rate until one is measured, in bytes a second.
@@ -64,7 +63,7 @@ struct DAGDA_EXPORT RepairOptions {
   /// The most the rate is taken to be, in bytes a second; 0: no limit.
   uint64_t max_bandwidth = 0;
   /// Above this share of a CPU in the rest of the process, repair's credit
-  /// shrinks in proportion (Macha's cpu_target). No source: not paced by CPU.
+  /// shrinks in proportion (Macha's cpu_target), never below the share promised. No source: not paced by CPU.
   double cpu_target = 0.10;
   /// Where the process's CPU is read.
   dannan::sched::CpuSource cpu = dannan::sched::system_cpu_sample;
@@ -179,7 +178,7 @@ struct DAGDA_EXPORT RepairGates {
 /// service/maintenance.cpp:309-313 and :674-852): the availability survey
 /// brought up to date, the claim walks with a restorer that spends network
 /// credit, then one repair step from the survey's lists, paced against
-/// foreground and loader work by a duty share and never stopped (law 3: a
+/// foreground and loader work by a time budget and never stopped (law 3: a
 /// node that is always busy still repairs). The rest of Macha's pass (its
 /// metadata and catalogue stages, scrub, local rebalance) is not here.
 ///
@@ -197,9 +196,11 @@ struct DAGDA_EXPORT RepairGates {
 /// Single owner: one thread calls pass() and the steps. gates() is thread-safe.
 class DAGDA_EXPORT Repair {
  public:
-  /// `activity`: the clocks the store notes object work on. None: the node's.
+  /// `activity`: the clocks the store notes object work on. None: the node's. `budget`: the time
+  /// repair's turns are paid from, shared with the owner's other stages on the same thread; the
+  /// owner gives the share with promise(). None: repair's own, at the share its backlog earns.
   Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options = {},
-         dannan::status::ActivityClocks* activity = nullptr);
+         dannan::status::ActivityClocks* activity = nullptr, contract::TimeBudget* budget = nullptr);
   /// Waits for nothing: an owner that wants what is in flight calls drain() first.
   ~Repair();
   /// Not copied.
@@ -215,23 +216,27 @@ class DAGDA_EXPORT Repair {
   /// The gates noted so far. Thread-safe.
   RepairGates gates() const;
 
-  /// A turn of repair: begun against the duty share, and closed when this goes,
-  /// whatever ended it, so a throw cannot leave the share counting it active.
+  /// A turn of repair: begun against the time budget, and charged to it when this goes,
+  /// whatever ended it, so a throw cannot leave the time it took unpaid.
   class Turn {
    public:
     /// Not copied: one turn is closed once.
     Turn(const Turn&) = delete;
     /// Not copied: one turn is closed once.
     Turn& operator=(const Turn&) = delete;
-    /// Closes the turn against the duty share.
+    /// Charges the turn to the budget.
     ~Turn();
 
    private:
     friend class Repair;
-    Turn(Repair& repair, std::optional<bool> peer) : _repair(repair), _peer(peer) {}
+    Turn(Repair& repair, std::optional<bool> peer, std::optional<dannan::contract::TimePoint> contended_from, dannan::contract::TimePoint ends)
+        : _repair(repair), _peer(peer), _contended_from(contended_from), _ends(ends) {}
     Repair& _repair;
     // The peer reading the turn keeps; none: it reads telemetry each time.
     const std::optional<bool> _peer;
+    // Since when a higher class was present in this turn, and when it is to end; none: not so far.
+    std::optional<dannan::contract::TimePoint> _contended_from;
+    dannan::contract::TimePoint _ends{};
   };
 
   /// The steps below are for the one thread that owns the pass.
@@ -248,6 +253,18 @@ class DAGDA_EXPORT Repair {
   /// can bank. Single owner.
   uint64_t credit() const noexcept { return _credit > 0.0 ? static_cast<uint64_t>(_credit) : 0; }
 
+  /// What backlog() waits on.
+  static constexpr dannan::sched::Waits backlog_waits = dannan::sched::Waits::none;
+  /// What repair has waiting, from the last survey: the objects known, those short of copies and
+  /// those on their last. None of them while repair is quiet on that survey's lists, having found
+  /// nothing it can do. The garbage and space figures are the owner's to add.
+  contract::BackgroundBacklog backlog() const;
+  /// The share promised from here on, of the time and the link, by an owner that gave the budget:
+  /// before earn_credit(), each pass.
+  void promise(double share) { _promised = share; }
+  /// The share promised now.
+  double promised() const noexcept { return _promised; }
+
   /// What survey() waits on.
   static constexpr dannan::sched::Waits survey_waits = AvailabilityService::refresh_waits;
   /// Brings the availability survey up to date; whether peers were asked.
@@ -261,7 +278,7 @@ class DAGDA_EXPORT Repair {
   uint8_t paced_by() const;
   /// What may_start() waits on.
   static constexpr dannan::sched::Waits may_start_waits = dannan::sched::Waits::none;
-  /// Whether the duty share lets a turn start, against `paced`. Macha's gate.repair
+  /// Whether the time budget lets a turn start, against `paced`. Macha's gate.repair
   /// "share".
   bool may_start(dannan::contract::TimePoint now, uint8_t paced);
   /// What turn_wait() waits on.
@@ -276,8 +293,9 @@ class DAGDA_EXPORT Repair {
 
   /// What begin_turn() waits on.
   static constexpr dannan::sched::Waits begin_turn_waits = dannan::sched::Waits::none;
-  /// Begins a turn at `now`; `paced` as paced_by() gave it, `reading` how the turn reads peers.
-  [[nodiscard]] Turn begin_turn(dannan::contract::TimePoint now, uint8_t paced, PeerReading reading = PeerReading::each_time);
+  /// Begins a turn at `now`; `paced` as paced_by() gave it, `reading` how the turn reads peers,
+  /// `stages` how many of the owner's stages are still to run on the budget, this one among them.
+  [[nodiscard]] Turn begin_turn(dannan::contract::TimePoint now, uint8_t paced, PeerReading reading = PeerReading::each_time, unsigned stages = 1);
 
   /// What claim_walks() waits on.
   static constexpr dannan::sched::Waits claim_walks_waits =
@@ -297,7 +315,7 @@ class DAGDA_EXPORT Repair {
   /// One repair step from `lists` on the credit there is, which it spends: it tops up
   /// the window of transfers (the credit's burst) and returns without waiting for what
   /// it started, reporting what landed since the last (DistributedStore::repair_step).
-  /// Yields at an operation boundary on the duty share, and otherwise runs until the
+  /// Yields at an operation boundary when the turn's time is up, and otherwise runs until the
   /// credit or the window is spent: nothing here looks at a stop.
   RepairResult transfer(Turn& turn, const RepairLists& lists);
 
@@ -336,8 +354,19 @@ class DAGDA_EXPORT Repair {
   const RepairOptions _options;
   const dannan::status::ScopedLogger _logger;
   const dannan::contract::TimeSource& _time;
-  // Repair's duty share against the classes above it.
-  dannan::sched::DutyShare _share;
+  // Earns the budget's time to `now`.
+  void accrue(dannan::contract::TimePoint now, bool contended) { _budget.earn(now, _promised, contended); }
+  // Whether the turn's time is up: a class that arrives while it runs ends it at once.
+  bool should_yield(Turn& turn);
+  void finish(Turn& turn);
+  // Whether repair went quiet on the lists there are now.
+  bool quiet_on(const RepairLists& lists) const;
+
+  // The time repair may take from the classes above it: the owner's, or its own.
+  contract::TimeBudget _own_budget;
+  contract::TimeBudget& _budget;
+  const bool _owns_budget;
+  double _promised;
   ledger::ClaimWalk _data_walk;
   ledger::ClaimWalk _control_walk;
   dannan::sched::CpuPacer _cpu;

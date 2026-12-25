@@ -59,13 +59,50 @@ TEST(TimeBudget, ARunPastItIsADebtPaidBeforeTheNext) {
   time.advance(1s);
   budget.earn(time.now(), 0.10, true);
   budget.spend(300ms);
-  time.advance(2s);
+  time.advance(1s);
   budget.earn(time.now(), 0.10, true);
   EXPECT_FALSE(budget.open());
   EXPECT_EQ(budget.slice(1), 0ms);
   time.advance(1s);
   budget.earn(time.now(), 0.10, true);
   EXPECT_TRUE(budget.open());
+}
+
+// Owing nothing, the work may start, or a node that is busy from its first moment would wait to
+// earn what it has not been shown to need. What the run took is then owed.
+TEST(TimeBudget, WithNothingBankedAndNothingOwedItMayStart) {
+  dannan::test::SteppedTime time;
+  TimeBudget budget(5s);
+  budget.earn(time.now(), 0.10, true);
+  EXPECT_TRUE(budget.open());
+  EXPECT_EQ(budget.wait(), 0ms);
+  budget.spend(1ms);
+  EXPECT_FALSE(budget.open());
+  EXPECT_EQ(budget.wait(), 10ms);
+  time.advance(10ms);
+  budget.earn(time.now(), 0.10, true);
+  EXPECT_TRUE(budget.open());
+}
+
+// One long run never shuts the work out for longer than the burst takes to earn.
+TEST(TimeBudget, ADebtIsNoLargerThanTheBurst) {
+  dannan::test::SteppedTime time;
+  TimeBudget budget(5s);
+  budget.earn(time.now(), 0.10, true);
+  budget.spend(1h);
+  EXPECT_EQ(budget.wait(), 50s);
+}
+
+TEST(TimeBudget, AnEarlierTimeEarnsNothingTwice) {
+  dannan::test::SteppedTime time;
+  TimeBudget budget(5s);
+  const auto before = time.now();
+  budget.earn(before, 0.10, true);
+  time.advance(1s);
+  budget.earn(time.now(), 0.10, true);
+  budget.earn(before, 0.10, true);
+  budget.earn(time.now(), 0.10, true);
+  EXPECT_EQ(budget.slice(1), 100ms);
 }
 
 TEST(TimeBudget, ALongWaitBanksNoMoreThanTheBurst) {

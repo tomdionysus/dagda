@@ -339,7 +339,8 @@ TEST(NodeLocalMaintenance, BusyHoldsTheGatedStages) {
   }
 }
 
-// The rest of the process's CPU takes rebalance's and repair's credit away.
+// The rest of the process's CPU takes rebalance's and repair's credit away, down to the tenth that is
+// always background work's and no further (the maintainer, 2026-12-25).
 TEST(NodeLocalMaintenance, CpuElsewhereShrinksTheCredit) {
   auto burning = std::make_shared<std::atomic<double>>(0.0);
   const dannan::sched::CpuSource hot = [burning] { return dannan::sched::CpuSample{burning->fetch_add(1000.0), 0.0}; };
@@ -357,8 +358,8 @@ TEST(NodeLocalMaintenance, CpuElsewhereShrinksTheCredit) {
   EXPECT_FALSE(hot_node.dagda_node().run_local_stages().rebalance_ran);
   (void)hot_node.repair().pass();
   std::this_thread::sleep_for(20ms);
-  const auto pass = hot_node.repair().pass();
-  EXPECT_LT(pass.credit, 1024u * 1024u);
+  const auto earned = hot_node.repair().earn_credit(hot_node.context().time().source().now());
+  EXPECT_DOUBLE_EQ(earned.rate, 0.10 * static_cast<double>(1ULL << 30));
 }
 
 // The node's own thread runs the stages.

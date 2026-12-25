@@ -892,6 +892,38 @@ TEST(StoreRepair, ADebtOutlivesAQuietPass) {
   EXPECT_GE(seconds, owed_for) << "the debt was forgotten";
 }
 
+// Beside a user who never stops, repair is promised its bound at once while an object is on its last
+// copy, and its reserve again once there are copies enough (the maintainer, 2026-12-25).
+TEST(StoreRepair, ALastCopyRaisesTheShareUntilItIsMended) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 0.10);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& repair = link.writer->repair();
+  const auto beside_a_user = [&] {
+    link.writer->dagda_node().activity().note(FrameType::foreground, 64 * 1024);
+    time.advance(1s);
+    return link.pass();
+  };
+  (void)beside_a_user();
+  EXPECT_DOUBLE_EQ(repair.promised(), 0.10);
+
+  link.hold(1, 73);
+  double most = 0.0;
+  constexpr int bound = 200;
+  for (int second = 0; second < bound && link.arrived() < 2; ++second) {
+    (void)beside_a_user();
+    most = std::max(most, repair.promised());
+  }
+  EXPECT_EQ(link.arrived(), 2u);
+  EXPECT_DOUBLE_EQ(most, 0.50);
+  bool reserve = false;
+  for (int second = 0; second < bound && !reserve; ++second) {
+    (void)beside_a_user();
+    reserve = repair.promised() == 0.10;
+  }
+  EXPECT_TRUE(reserve) << "a share raised for copies since made was never lowered";
+}
+
 // test_repair_pass_keeps_its_place_across_live_sets_and_restarts: the push
 // keeps its place when a new survey's lists arrive (each object passed again
 // would be sent again), and a pass a new list arrived part-way through is not

@@ -8,6 +8,7 @@
 #include "dagda/store/repair.h"
 
 #include <algorithm>
+#include <stdexcept>
 #include <string>
 
 #include "dagda/store/slow_stage.h"
@@ -46,12 +47,18 @@ class Repair::Restorer final : public ledger::ClaimRestorer {
   const RepairTrace& _trace;
 };
 
-// A throw from either stage must still close the turn, or the share counts it
-// active for ever and never computes another rest.
-Repair::Turn::~Turn() { _repair._share.finished(_repair._time.now(), _repair.higher_class_active(*this)); }
+// A throw from either stage must still charge the turn, or its time is never paid for.
+Repair::Turn::~Turn() { _repair.finish(*this); }
+
+namespace {
+// The most repair's own budget banks or owes.
+constexpr std::chrono::seconds own_budget_burst{5};
+// The least a turn is charged, so a turn shorter than the clock's step still costs.
+constexpr std::chrono::milliseconds least_turn{1};
+}  // namespace
 
 Repair::Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options,
-               dannan::status::ActivityClocks* activity)
+               dannan::status::ActivityClocks* activity, contract::TimeBudget* budget)
     : _context(context),
       _activity(activity ? *activity : context.activity()),
       _store(store),
@@ -60,10 +67,16 @@ Repair::Repair(dannan::Context& context, DistributedStore& store, AvailabilitySe
       _options(options),
       _logger(context.logger("dagda.repair")),
       _time(options.time ? *options.time : context.time().source()),
-      _share(options.foreground_weight, options.repair_weight, options.slice),
+      _own_budget(own_budget_burst),
+      _budget(budget ? *budget : _own_budget),
+      _owns_budget(!budget),
+      _promised(options.share.background_reserved),
       _data_walk(contract::RetentionClass::data, &context.observations()),
       _control_walk(contract::RetentionClass::control, &context.observations()),
-      _cpu(options.cpu) {}
+      _cpu(options.cpu) {
+  contract::check(_options.share);
+  if (_options.slice.count() <= 0) throw std::invalid_argument("repair's slice is above zero");
+}
 
 Repair::~Repair() = default;
 
@@ -118,15 +131,19 @@ uint64_t Repair::burst() const {
 
 RepairCredit Repair::earn_credit(TimePoint now, std::optional<std::chrono::milliseconds> when_no_time_passed) {
   // Credit: the link's rate, banked to a burst. The whole of it while nothing of a higher
-  // class is present, here or at a peer; while something is, its fraction, and the share
-  // holds repair's turns besides (the maintainer, 2026-11-19).
+  // class is present, here or at a peer; while something is, its fraction or the share it is
+  // promised, and the budget holds its turns besides (the maintainer, 2026-11-19 and 2026-12-25).
+  // Whatever the rest of the process uses, never less than that share.
+  if (_owns_budget) _promised = contract::background_share(_options.share, backlog());
+  const auto paced = paced_by();
+  accrue(now, paced != 0);
   const double link = bandwidth();
   double seconds = _last ? std::chrono::duration<double>(now - *_last).count() : 0.0;
   _last = now;
   if (seconds <= 0.0 && when_no_time_passed) seconds = std::chrono::duration<double>(*when_no_time_passed).count();
   const double cpu_scale = _cpu.scale(seconds, _options.cpu_target);
-  const double fraction = paced_by() ? _options.idle_bandwidth_fraction : 1.0;
-  const double rate = link * fraction * cpu_scale;
+  const double fraction = paced ? _options.idle_bandwidth_fraction : 1.0;
+  const double rate = link * std::max(fraction * cpu_scale, _promised);
   _credit = std::min(static_cast<double>(burst()), _credit + rate * std::max(0.0, seconds));
   return {credit(), rate, seconds};
 }
@@ -142,9 +159,50 @@ uint8_t Repair::paced_by() const {
   return out;
 }
 
-bool Repair::may_start(TimePoint now, uint8_t paced) { return _share.may_start(now, paced != 0); }
+contract::BackgroundBacklog Repair::backlog() const {
+  contract::BackgroundBacklog out;
+  const auto last = _availability.snapshot();
+  if (!last) return out;
+  out.objects = last->copies.objects;
+  if (_quiescent && quiet_on(lists())) return out;
+  out.below_copies = last->copies.below;
+  out.last_copy = last->copies.last_copy;
+  return out;
+}
 
-std::chrono::milliseconds Repair::turn_wait(TimePoint now, uint8_t paced) { return _share.wait(now, paced != 0); }
+bool Repair::quiet_on(const RepairLists& lists) const {
+  return lists.inventory == _quiescent_lists[0] && lists.pull == _quiescent_lists[1] && lists.lacks == _quiescent_lists[2];
+}
+
+bool Repair::may_start(TimePoint now, uint8_t paced) {
+  accrue(now, paced != 0);
+  return _budget.open();
+}
+
+std::chrono::milliseconds Repair::turn_wait(TimePoint now, uint8_t paced) {
+  accrue(now, paced != 0);
+  return std::chrono::ceil<std::chrono::milliseconds>(_budget.wait());
+}
+
+bool Repair::should_yield(Turn& turn) {
+  const auto now = _time.now();
+  if (!higher_class_active(turn)) {
+    turn._contended_from.reset();
+    return false;
+  }
+  if (!turn._contended_from) {
+    turn._contended_from = now;
+    turn._ends = now;
+  }
+  return now >= turn._ends;
+}
+
+void Repair::finish(Turn& turn) {
+  if (!turn._contended_from || !higher_class_active(turn)) return;
+  const auto now = _time.now();
+  accrue(now, true);
+  _budget.spend(std::max<contract::TimeBudget::Duration>(now - *turn._contended_from, least_turn));
+}
 
 void Repair::note_gate(RepairGate gate, uint8_t paced) {
   _last_credit.store(credit(), std::memory_order_relaxed);
@@ -165,9 +223,12 @@ void Repair::note_gate(RepairGate gate, uint8_t paced) {
   }
 }
 
-Repair::Turn Repair::begin_turn(TimePoint now, uint8_t paced, PeerReading reading) {
-  _share.started(now, paced != 0);
-  return Turn(*this, reading == PeerReading::as_begun ? std::optional<bool>((paced & paced_by_peer_foreground) != 0) : std::nullopt);
+Repair::Turn Repair::begin_turn(TimePoint now, uint8_t paced, PeerReading reading, unsigned stages) {
+  accrue(now, paced != 0);
+  const auto peer = reading == PeerReading::as_begun ? std::optional<bool>((paced & paced_by_peer_foreground) != 0) : std::nullopt;
+  if (!paced) return Turn(*this, peer, std::nullopt, {});
+  const auto length = std::max<contract::TimeBudget::Duration>(_options.slice, _budget.slice(stages));
+  return Turn(*this, peer, now, now + std::chrono::duration_cast<TimePoint::duration>(length));
 }
 
 RepairWalks Repair::claim_walks(Turn&) {
@@ -198,7 +259,7 @@ RepairLists Repair::lists() const {
 
 RepairResult Repair::transfer(Turn& turn, const RepairLists& lists) {
   const auto started = _time.now();
-  auto out = _store.repair_step(lists, credit(), RepairWindow{burst()}, [&] { return _share.should_yield(_time.now(), higher_class_active(turn)); });
+  auto out = _store.repair_step(lists, credit(), RepairWindow{burst()}, [&] { return should_yield(turn); });
   // Split by whether a higher class was present as the step ended: repair idle
   // against repair on its share.
   const std::string load = higher_class_active(turn) ? "loaded" : "idle";
@@ -253,6 +314,11 @@ RepairPass Repair::pass(std::stop_token stop) {
     if (stop.stop_requested()) throw MaintenanceStopping{};
   });
   out.paced_by = paced_by();
+  const auto begun = _time.now();
+  if (out.surveyed && out.paced_by) {
+    accrue(begun, true);
+    _budget.spend(begun - now);
+  }
   const auto note = [&](RepairGate gate) {
     out.gate = gate;
     out.credit = credit();
@@ -260,21 +326,20 @@ RepairPass Repair::pass(std::stop_token stop) {
   };
 
   const auto current = lists();
-  const std::shared_ptr<const void> identity[3] = {current.inventory, current.pull, current.lacks};
   const auto events = _context.events().total();
   if (_quiescent) {
     const bool retry_due = _quiescent_until && now >= *_quiescent_until;
-    if (!retry_due && events == _quiescent_events && std::equal(std::begin(identity), std::end(identity), std::begin(_quiescent_lists))) {
+    if (!retry_due && events == _quiescent_events && quiet_on(current)) {
       note(RepairGate::quiescent);
       return out;
     }
     _quiescent = false;
   }
-  if (!may_start(now, out.paced_by)) {
+  if (!may_start(begun, out.paced_by)) {
     note(RepairGate::share);
     return out;
   }
-  auto turn = begin_turn(now, out.paced_by);
+  auto turn = begin_turn(begun, out.paced_by);
   const auto walks = claim_walks(turn);
   out.restored = walks.restored;
   out.step = transfer(turn, current);
@@ -291,7 +356,9 @@ RepairPass Repair::pass(std::stop_token stop) {
     _quiescent_until.reset();
     if (out.step.retry_in) _quiescent_until = now + *out.step.retry_in;
     _quiescent_events = events;
-    std::copy(std::begin(identity), std::end(identity), std::begin(_quiescent_lists));
+    _quiescent_lists[0] = current.inventory;
+    _quiescent_lists[1] = current.pull;
+    _quiescent_lists[2] = current.lacks;
   }
   return out;
 }
