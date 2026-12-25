@@ -16,8 +16,8 @@ namespace dagda::contract {
 
 /// The time one thread of background work may take from the classes above it: while they are
 /// present it earns `share` of the time that passes, banked to `burst`, and pays for what it
-/// really used; a run past what it had is a debt, never more than `burst`. With nothing above it, it is not limited and
-/// owes nothing. One owner; not thread-safe.
+/// really used; a run past what it had is a debt, never more than `burst`. With nothing above it, it is not limited,
+/// owes nothing and banks nothing. One owner; not thread-safe.
 class DAGDA_EXPORT TimeBudget {
  public:
   using Duration = std::chrono::nanoseconds;

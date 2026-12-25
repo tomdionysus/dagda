@@ -18,7 +18,8 @@ TimeBudget::TimeBudget(Duration burst) : _burst(burst) {
 }
 
 void TimeBudget::earn(dannan::contract::TimePoint now, double share, bool contended) {
-  const auto passed = _started ? std::max(Duration::zero(), std::chrono::duration_cast<Duration>(now - _at)) : Duration::zero();
+  // Only time the classes above were present throughout: they were at its start and still are.
+  const auto passed = _started && _contended ? std::max(Duration::zero(), std::chrono::duration_cast<Duration>(now - _at)) : Duration::zero();
   _at = _started ? std::max(_at, now) : now;  // A time read before other work never earns that work's span twice.
   _started = true;
   _contended = contended;
