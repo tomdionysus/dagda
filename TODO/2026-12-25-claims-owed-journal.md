@@ -56,8 +56,30 @@ the bound every commit on the node that owes a claim is refused: one absent memb
 - (c) and the crash case need the mend's interface: they come with its declaration. The two cases that pin the drop
   (heads_space_test.cpp:768, heads_exchange_test.cpp:1367) change to no drop and a refusal; neither is deleted.
 
-## Open for the mend
+## The mark, designed (2026-12-25; no code yet)
 
-- A member that is present needs the mark too: a writer that stops before the replicator runs is loss path (a). To
-  write it for each commit and clear it after each claim costs a sync a time, so: set once, kept while commits go on,
-  cleared when every claim made since has landed. To be checked against condition 1 (a second commit writes nothing).
+A new class in ledger/, beside OwedCopies and built as it is (a SealedJournal under the node-local key), held by
+`DistributedStore` and reached from `Space::claim` through `ClaimBarrier`. One record for each member other than this node:
+
+- **Waiting**, or **walking** with a cursor (class, id) and a flag `again`. Durable. No record: nothing owed.
+- In memory beside it: `outstanding`, the commits whose direct claims on the member have not ended, and `missed`, set when
+  one of those attempts failed, and set at open for every record found.
+
+Rules:
+1. A commit that claims, before `accept_locally` (a merge, before `publish_commit`), marks every agreed member but this
+   node: no record, write waiting; waiting, write nothing; walking, write `again` if it is not set. Then `outstanding` rises.
+   So a second commit writes nothing while a member is away, and one write a pass while it is walked (conditions 1, 3).
+2. The replicator claims directly, as today. A failure, or a member not present, sets `missed`.
+3. The owed pass, for each member present: `outstanding` 0 and not `missed`, clear the record. That is lazy, at the pass's
+   pace, so a run of commits writes the mark once. `missed`: walk.
+4. A walk goes over this node's claims, DATA then CONTROL, a bounded batch a step within a deadline. It asks which of the
+   ids the member holds, and claims those under their own dots. The cursor is written after the batch it covers.
+5. At the end: `again` not set, clear. Set, and every direct claim since the pass began landed (same process, not
+   `missed`), clear. Otherwise a further pass from the start. The pass in hand is never restarted.
+6. A member no longer agreed: its record is cleared (condition 4).
+
+A crash between the mark and the acceptance leaves a mark with no commit: a walk that finds nothing to do.
+An object the member does not hold is skipped: whoever places its copy there later gives it the placer's claims.
+**A gap to tell LDC:** the placer may itself still lack the claim. Its copy is then unclaimed until the next claim: kept
+for ever where the member never claimed it, never lost by this rule alone. The walk of a third node may have passed already.
+Entries by object (condition 5): a commit that brings an object this node does not hold, claimed on a node present.
