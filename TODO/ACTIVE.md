@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25 04:43Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
+**At 2026-12-25 04:45Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
 - `feature/caught-up-count` (8edea5f38, build/wt-caught): item 2a. Red seen 5 of 5.
 - `feature/collector-parent` (e3071943c, build/wt-parent): item 3. Reds seen; mend B's four named cases green on build node A. **The branches below still sit on 09769abd2:** 5b8be9193 and e3071943c are to be carried up to them.
 - `feature/holders-clock` (f1e20aacb red, aa77881f2 mend, build/wt-holders): item 4's two mends.
@@ -941,7 +941,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 - **A copy placed on a peer, and one pulled (Dagda, 2026-12-25; LDC to be told).** Any reply but `ok` is a copy not taken. The owed thread reads the ledger, not the completion, since a
   read may wait on the device. A landing brings no pass forward, or a long repair would write and clear a mark for each copy. A pulled copy takes the claims of the node that
-  served it before it is stored; bytes from the cache take those of every member present that answers. Reason: a copy stored first and claimed after could be left unclaimed by a crash.
+  served it before it is stored; bytes from the cache take those of every member present that answers. Repair promotes a cached copy in a store job, not in its step, which a silent member would hold. Reason: a copy stored first and claimed after could be left unclaimed by a crash.
 - **2026-12-25, item 9: a peer is marked before a copy is pushed to it only when this node has a claim on the object then.** Marking before every push would put a
   sync of the state device on the write path. What it leaves open is one crash window, a claim missing on one copy, garbage kept (design file). LDC is to be told.
 - **2026-12-25, item 9: a member that runs no store keeps its mark and holds nothing back; the by-object claims go once every marked member has them.** Reasons and what was rejected: `2026-12-25-claims-owed-journal.md`. A marked member not in the roster and not seen since the start (a join, or a retirement, that a crash lost) holds none back either: otherwise one crash could fill the record for good. The cost is claims missing on objects not held here, so garbage kept, never data lost. This replaces the retired check at a clean stop. LDC is to be told.

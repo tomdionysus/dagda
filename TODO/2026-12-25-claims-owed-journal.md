@@ -306,3 +306,8 @@ Line numbers are store/distributed_store.cpp at 5ab2e7f50.
 - **Reds:** `ACopyRepairPullsOntoANewMemberIsClaimedThere` (seed 85) must be a pull: node 2, whose repair would push, has the claims; assert on node 0's `pulled_copies`.
   One for `ensure_local` on a new member (seed 86). One where the source does not answer `object_claims`: the copy is not stored, and is once it answers.
   store_messages_test.cpp pins the two messages.
+- **Repair's promotion from the cache becomes a job** (settled on reading :5715-5765). It is done inside the step now, and asking the members there would hold repair's thread for a
+  whole control call for each cached object while one member is silent. So it takes the pull's path: the offer book's fetch, an extent of the window, marked moving, then a store
+  job that adopts, stores and lands it. The cache is looked at before `lists.unavailable`, as now. No answer lands as `try_later`: a fetch would have found nobody either.
+- **A copy kept in passing** (`LocalCopy`) carries the node that served it, which `finish_fetch` knows, so only `make_local` and that promotion ask every member. Its claims are asked
+  for only when it is to be stored as DATA, between the cache's admission and the store's: no DATA credit is held while a peer is asked, here or anywhere else.
