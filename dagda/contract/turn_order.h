@@ -18,8 +18,9 @@
 
 namespace dagda::contract {
 
-/// The groups of background work that share one maintenance thread and its TimeBudget.
-enum class BackgroundGroup : uint8_t { collector, repair, local };
+/// The groups of background work that share one maintenance thread and its TimeBudget. `inventory`:
+/// the build of what is referenced, outside a collector's pass.
+enum class BackgroundGroup : uint8_t { inventory, collector, repair, local };
 
 /// Whose turn it is on that budget. The groups ask in a fixed order, so once one long run has put
 /// the budget in debt the first of them would find it open again and the others never would: the

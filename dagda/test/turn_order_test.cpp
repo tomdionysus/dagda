@@ -21,15 +21,16 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr std::array groups{BackgroundGroup::collector, BackgroundGroup::repair, BackgroundGroup::local};
+constexpr std::array groups{BackgroundGroup::inventory, BackgroundGroup::collector, BackgroundGroup::repair, BackgroundGroup::local};
 
-// Every group's runs are longer than a pass earns, so each puts the budget in debt: all three
-// still run, and as often as each other, over an hour of user access without a gap.
+// Every group's runs are longer than a pass earns, so each puts the budget in debt: all four
+// still run, and as often as each other, over an hour of user access without a gap. The inventory is
+// asked for in every pass by an owner that commits before each one.
 TEST(TurnOrder, NoGroupIsStarvedByTheOneThatAsksFirst) {
   dannan::test::SteppedTime time;
   TimeBudget budget(5s);
   TurnOrder order(10s);
-  std::array<int, 3> ran{};
+  std::array<int, groups.size()> ran{};
   for (int pass = 0; pass < 3600; ++pass) {
     budget.earn(time.now(), 0.10, true);
     for (size_t at = 0; at < groups.size(); ++at) {
@@ -39,7 +40,7 @@ TEST(TurnOrder, NoGroupIsStarvedByTheOneThatAsksFirst) {
     }
     time.advance(1s);
   }
-  for (const int count : ran) EXPECT_NEAR(count, 400, 2);
+  for (const int count : ran) EXPECT_NEAR(count, 300, 2);
 }
 
 TEST(TurnOrder, WithTheBudgetOpenAllRunInOnePass) {
