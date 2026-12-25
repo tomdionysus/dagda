@@ -398,6 +398,84 @@ TEST(SimStore, ARegisterCommitSaysHowManyNodesHoldItAndOfHowManyMembers) {
   EXPECT_EQ(alone_plain->mutation.members, 3u);
 }
 
+// Three nodes with a register space that asks for a majority open on each; empty when any is not.
+std::optional<heads::SpaceId> majority_registers(World& world, SimNodes& nodes, test::SimStore& stores, const std::string& name) {
+  nodes.start_all();
+  if (!test::run_paced(world, [&] { return everyone_is_a_member(nodes); })) return std::nullopt;
+  auto options = Context::Registers::defaults();
+  options.majority = true;
+  std::optional<heads::SpaceId> space;
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    const auto opened = call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open(name, options, deadline, executor, done); });
+    if (!opened || !opened->opened) return std::nullopt;
+    space = opened->space;
+  }
+  return space;
+}
+
+std::vector<heads::NodeId> in_order(std::vector<heads::NodeId> ids) {
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
+// A commit short of its majority says which members were not seen to hold it, and whether they were
+// asked. Those this node no longer counts active were sent nothing.
+TEST(SimStore, AShortCommitNamesTheMembersItWasNotOfferedTo) {
+  World world(71);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  const auto space = majority_registers(world, nodes, stores, "test/not-offered");
+  ASSERT_TRUE(space);
+  const auto put = [&](const char* value) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(0).registers().commit(*space, {heads::RegisterOp::put("k", bytes(value))}, deadline, executor, done);
+    });
+  };
+
+  // One away, and a majority without it: finished, and it names nobody.
+  nodes.network().partition({{0, 1}, {2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 2)) << "node 0 still lists the node it is cut off from";
+  const auto two = put("two");
+  ASSERT_TRUE(two && two->mutation.finished) << (two ? two->mutation.why : "never answered");
+  EXPECT_TRUE(two->mutation.not_offered.empty());
+  EXPECT_TRUE(two->mutation.unconfirmed.empty());
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  const auto alone = put("alone");
+  ASSERT_TRUE(alone) << "never answered";
+  ASSERT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_EQ(alone->mutation.not_offered, in_order({nodes.id(1), nodes.id(2)}));
+  EXPECT_TRUE(alone->mutation.unconfirmed.empty());
+}
+
+// Those it still counts active were offered the commit, and one that did not answer is named apart
+// from one that was not asked.
+TEST(SimStore, AShortCommitNamesTheMembersThatDidNotConfirmIt) {
+  World world(73);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  const auto space = majority_registers(world, nodes, stores, "test/unconfirmed");
+  ASSERT_TRUE(space);
+  nodes.network().partition({{0, 1}, {2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 2)) << "node 0 still lists the node it is cut off from";
+
+  // Cut off from the last peer at once, before the roster says so.
+  nodes.network().partition({{0}, {1, 2}});
+  const auto cut = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(*space, {heads::RegisterOp::put("k", bytes("cut"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(cut) << "never answered";
+  ASSERT_TRUE(cut->mutation.short_of_majority) << cut->mutation.why;
+  EXPECT_EQ(cut->mutation.unconfirmed, std::vector<heads::NodeId>{nodes.id(1)});
+  EXPECT_EQ(cut->mutation.not_offered, std::vector<heads::NodeId>{nodes.id(2)});
+  EXPECT_EQ(cut->mutation.held + cut->mutation.unconfirmed.size() + cut->mutation.not_offered.size(), cut->mutation.members);
+}
+
 TEST(SimStore, ANodeCutOffAloneTakesNoLeaseAndTheLargerSideDoes) {
   World world(51);
   NetworkFaults faults;

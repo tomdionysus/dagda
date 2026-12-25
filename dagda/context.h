@@ -219,6 +219,16 @@ struct DAGDA_EXPORT MutationEvidence {
   size_t held = 0;
   size_t needed = 0;   ///< With an `outcome`: the nodes that had to hold it, a majority of `members` where the space asks one, else 1.
   size_t members = 0;  ///< With an `outcome`: the cluster's agreed members when it answered, those away included.
+  /// With `short_of_majority`, and only then: the agreed members not seen to hold the commit, by id
+  /// and in order, in two lists by what was asked of them. With `held` they make up `members`.
+  /// Neither says that a member is away or does not hold it: an answer that was lost leaves a member
+  /// that holds the commit in `unconfirmed`. A finished commit names nobody, since it answers at the
+  /// first majority and does not wait for the rest.
+  ///
+  /// `not_offered`: not active in this node's roster when the commit was to be offered, so nothing was
+  /// sent. That is this node's view, and no proof that the member is down.
+  std::vector<heads::NodeId> not_offered = {};
+  std::vector<heads::NodeId> unconfirmed = {};  ///< Offered the commit, and did not confirm in time that it holds it.
 };
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and
