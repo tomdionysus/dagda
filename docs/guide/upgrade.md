@@ -41,8 +41,11 @@ What changes and what does not:
 - **Objects, claims and registers are served as they were**, on the same layout, v19.
 - **Garbage from before the move goes late, and some of it stays.** What a register dropped before the move is
   collected on a node only once the author that claimed it is known there to be a space's own, which for a
-  peer's author is once that peer has committed again (@ref registers "Registers"). A copy that 0.8.x placed
-  and never claimed on its node is never collected there: it takes space and nothing else.
+  peer's author is once that peer has committed again (@ref registers "Registers"). 0.8.x could also
+  leave a copy on a node with no claim there, and such a copy is never collected. At its first open on 0.9.0
+  each node marks every other member once and makes its own claims on them again, step by step, over restarts
+  (@ref registers_claims_owed). That mends the copies that something still claims. Those whose claims were all
+  let go before the move stay until 0.10.0: they take space and nothing else.
 - **A register space keeps the rule it was founded with.** One founded before 0.9.0 goes on as
   `later_write_wins`, whatever the options it is opened with now ask for, until the host calls
   `Context::Registers::reform()` for it, once every member is up (@ref registers "Registers", "Spaces
@@ -88,6 +91,7 @@ before it starts.
 | `dagda.heads.<space>.convergence.completed_epoch` | equal to `convergence.requested_epoch` |
 | `dagda.heads.<space>.claims_owed_commits` | 0 |
 | `dagda.store.owed` and `dagda.store.owed_control` | 0 |
+| `dagda.store.claims_behind` (from 0.9.0) | empty |
 | `dagda.repair.push_phase_complete` | true |
 | `dagda.repair.unsourceable` | 0 |
 
