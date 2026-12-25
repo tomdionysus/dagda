@@ -141,9 +141,19 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
   commit's own claims do.
 - **Copies placed with no claim:** `put_on` for a peer (:1654; from :2201, :2279, :2682, :3490, :4226, :4253) and repair's push,
   whose landing is a completion on the executor (:5004-5016): the claim after it must not block there.
-- **Open: a copy repair pulls** (:4649) lands on a node whose own ledger may hold no claim for it, and the node it came from does not
-  learn that it was stored. Either the puller asks a holder for the claims it has, a new message, or the holder that served the copy
-  marks the puller behind and a whole walk follows. To settle before the mend; LDC hears which, and why.
+- **A copy this node places on a peer (decided 2026-12-25).** The peer is marked behind before the bytes go (`owe({peer})`: one write
+  a pass, nothing while it is marked), and the id joins a bounded queue in memory. When the copy lands, the owed pass claims it on the
+  peer under every dot this node's ledger holds for it. A failed claim, a full queue or a restart becomes a walk. Not a walk for
+  every landing: a long repair would then walk the whole ledger without end.
+- **A copy repair pulls (decided 2026-12-25).** The puller asks the node the bytes came from which claims it holds on them, records those
+  in its own ledger, and only then stores the copy, all in the store's job, never in the completion. No answer: the copy is not
+  stored and is tried again as a failed fetch is. So no pulled copy is stored with the question unasked, and a crash between leaves a
+  claim with no copy, which the clock that releases it takes away. It needs one new message, `object_claims` (ids in, dots out,
+  control lane); 0.8.6 and 0.9.0 never meet, so nothing old hears it. Rejected:
+  - the server marking the puller behind when it serves the bytes: it cannot tell when the copy is stored, and a walk may pass first;
+  - the puller claiming under a dot of its release horizon: a dot its own ledger has already seen removed adds nothing, and no
+    horizon exists while there are several heads.
+  A forced red of its own: the red for repair's copy (seed 74) may be placed by a push or a pull, so there is to be one of each.
 - Tests' own barriers that change with the interface: `ScriptedBarrier` (test/fixtures/heads_space.h:220), `HeldPeersBarrier`
   (heads_exchange_test.cpp:1323), `PeersRefuse` and `PeersHang` (heads_reconcile_test.cpp:932, :973). A third case pins what a commit
   owes and in what order: heads_space_test.cpp:750.
