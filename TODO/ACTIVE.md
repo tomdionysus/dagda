@@ -13,14 +13,14 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 - `feature/empty-converged` (4aa14b983 red, 79dd0b975 mend, build/wt-empty): item 5.
 - `feature/unheard-members` (5f0d17deb red, 77d7a44e1 mend, build/wt-unheard): item 6.
 - `feature/short-commit-names` (c910e14ad red, dbd8488f2 mend, 63492e81c a shadowed name g++ refuses; same worktree): item 7. The commits from 79dd0b975 to dbd8488f2 do not build with g++ on their own.
-- `feature/unfounded-view` (on 63492e81c, build/wt-unfounded): item 8. 130ee37d4 the three reds and 80de77166 the two forced cases for LDC's condition, then the mend with docs and changelog. Syntax checked only; nothing run.
+- `feature/unfounded-view` (on 63492e81c, build/wt-unfounded): item 8. 130ee37d4 the three reds, 80de77166 the two forced cases for LDC's condition, 88cefefc3 the mend with docs and changelog, 1468f9db9 the lost-heads case. Syntax checked only; its red and green are queued in `unfounded-run.sh`, after `rest-run.sh`. LDC has the answer on its condition and may still ask for the stricter rule.
 
 `feature/upgrade-guide` (on 63492e81c, build/wt-unheard) holds docs/guide/upgrade.md uncommitted until the journey proves its steps.
 
-**Running, do not poll:** neptune, /root/dagda-w015, 1 core until 07:30Z: `green-run.sh` (landgreen = 09769abd2; waiter bd4uqr7h0), then `rest-run.sh` (holdersred, emptyred, unheardred, shortred, then shortgreen = 63492e81c, the one green for the stack to item 7; waiter b4srlyo2a). jupiter, /root/upgrade-journey, 1 core until 04:55Z: the g++ check of the six changed test files, then the upgrade journey (`go.out`; waiter bq0jue0kq).
+**Running, do not poll:** neptune, /root/dagda-w015, 1 core until 09:30Z: `green-run.sh` (landgreen = 09769abd2; waiter bd4uqr7h0), then `rest-run.sh` (holdersred, emptyred, unheardred, shortred, then shortgreen = 63492e81c, the one green for the stack to item 7; waiter b4srlyo2a). jupiter, /root/upgrade-journey, 1 core until 04:55Z: the g++ check of the six changed test files, then the upgrade journey (`go.out`; waiter bq0jue0kq).
 
 **Next, in order:**
-1. Item 8: a red case for a replica that lost its heads (the inventory must stay incomplete); the g++ red run once (80de77166), then the mend's green once; answer LDC on its condition; tell Lugh the commit (its P8.3 joint run waits on it).
+1. Item 8: read `unfounded-run.out` (red: three HeadsCaughtUp/NodeMaintenance view cases and the lost-heads case; the two forced cases are guards, green); tell Lugh the commit (its P8.3 joint run waits on it).
 2. landgreen passes: merge the first two branches into develop, push both remotes. The caught-up commit to Louhi, with word that a space without a majority now names a stopped member in `unheard`; counts and commits to LDC.
 3. The reds of `rest-run.out`, then shortgreen: merge the rest together on that green. Holdersred is red for the starting member, the Dannan-alone and heads-off members, the older Dagda, and the removed register after a reform; two pins are green (heads off over a state that has the space; what an old copy brings back). If the removed-register case stays red with the mend, tell LDC before a third mend. Then item 7's commit to Louhi, item 5's to Aonbharr, all of them and the older-Dagda choice to LDC.
 4. The journey passes: commit the guide, record it, release jupiter.
