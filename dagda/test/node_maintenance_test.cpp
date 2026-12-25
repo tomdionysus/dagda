@@ -550,7 +550,7 @@ TEST(NodeMaintenance, ASpaceWhoseFoundingIsRefusedStopsNoOtherSpacesSweepOrRepai
   auto* here = a.dagda_node().spaces()->find(c.unfounded);
   ASSERT_NE(here, nullptr);
   EXPECT_LE(here->replica().committed_generation(), 1u) << "the space was founded, so nothing is tested";
-  EXPECT_EQ(text(a, "dagda.heads.unfounded"), "test/unfounded");
+  EXPECT_EQ(text(a, "dagda.heads.unfounded"), "test/unfounded:refused");
 
   c.held_back = false;
   const auto founded = a.api().heads().read(c.unfounded, HeadRead::local, register_deadline);
@@ -581,8 +581,8 @@ TEST(NodeMaintenance, ASpaceWaitingForItsFounderHoldsNoOtherSpacesRelease) {
   ASSERT_NE(here, nullptr);
   EXPECT_LE(here->replica().committed_generation(), 1u) << "the space was founded, so nothing is tested";
   // The lowest active id founds a space (heads plan, H27). It runs no pass here, so the lease space
-  // waits for it as this one does, and both are named.
-  EXPECT_EQ(text(a, "dagda.heads.unfounded"), "lease,test/unfounded");
+  // waits for it as this one does, and both are named with that reason.
+  EXPECT_EQ(text(a, "dagda.heads.unfounded"), "lease:waiting,test/unfounded:waiting");
   c.end();
 }
 
