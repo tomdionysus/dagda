@@ -155,14 +155,18 @@ TEST(NodeSeams, ANodeGivenNoStorageKeyIsRefused) {
   EXPECT_NE(why.find("no key for domain"), std::string::npos) << why;
 }
 
-// The bridge (TODO/2026-12-06-layout-v20.md, "The store key"): a v19 store is sealed under
-// a key from the SHA-256 master, so the node says so once at startup, at WARN, and names
-// the way off it, once per store.
+// The bridge (TODO/2026-12-06-layout-v20.md, "The store key"): a v19 store's ledgers are
+// sealed under the node-local bridge key, so the node says so once at startup, at WARN, and
+// names the way off it, once per store: layout v20 in Dagda 0.10.0. It names no tool this
+// release lacks, and claims nothing of which master the root's storage key came from (a
+// cluster founded on the v2 key is not on the SHA-256 bridge).
 TEST(NodeSeams, AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration) {
   Cluster cluster;
   auto& node = cluster.add("node");
   cluster.start_all();
-  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "dagda-migrate --to-v20"), 1u) << node.log().text();
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "layout v20 in Dagda 0.10.0"), 1u) << node.log().text();
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "dagda-migrate"), 0u) << node.log().text();
+  EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "SHA-256 cluster master"), 0u) << node.log().text();
   EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "layout v19"), 1u) << node.log().text();
   // Its ledgers too are on a bridge, the node-local key's (TODO/ACTIVE.md, Decisions): said in the same line.
   EXPECT_EQ(node.log().count(dannan::status::LogLevel::warn, "node-local bridge key"), 1u) << node.log().text();

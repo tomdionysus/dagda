@@ -14,12 +14,14 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
 #include <functional>
 #include <future>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <random>
@@ -1265,6 +1267,79 @@ TEST(HeadsReplica, APeersHeadAtTheLastNumberReservedTellsOfNothing) {
   EXPECT_EQ(replica.reserve_mutation_dot(node, clock), (Dot{own.author, own.sequence + 1}));
 }
 
+// Keep-both design section 12, case 18b: a node put back from a snapshot reverted, which nothing
+// on its disk shows, writes again under a number its peers' heads already cover, on another key.
+// Neither head descends from the other by its links: the reissued dot is told as a fork, from
+// either side.
+TEST(HeadsReplica, ADotIssuedAgainOnAnotherBranchIsAFork) {
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto genesis = bed.genesis();
+  const auto first = record_of(genesis.generation + 1, genesis.hash, head_with({"k1"}, {{author(1), 1}}));
+  const auto peer = record_of(genesis.generation + 1, genesis.hash, head_with({"b"}, {{author(2), 1}}));
+  auto joined = head_with({"k1", "b"}, {{author(1), 1}, {author(2), 1}});
+  joined.merge_parents = {peer.hash};
+  const auto held = record_of(genesis.generation + 2, first.hash, joined);
+  const auto again = record_of(genesis.generation + 1, genesis.hash, head_with({"k2"}, {{author(1), 1}}));
+  for (const auto& record : {first, peer, held, again}) commit_record(*replica, record);
+  ASSERT_EQ(replica->accepted_heads().size(), 2U) << "both heads stand: neither is behind by its links";
+  EXPECT_TRUE(replica->forked(held.hash, again.hash));
+  EXPECT_TRUE(replica->forked(again.hash, held.hash));
+}
+
+// Case 18a: after an ordinary three-way heal, Z = merge(P, Q) and Y = merge(P, merge(Q, R)), Y's
+// clock covers Z's and no link leads from Z to Y. Every commit of Z's that Y lacks is a merge, and
+// R, which Z lacks, raised a number Z has not seen: no fork, so no register Z alone kept comes back.
+TEST(HeadsReplica, AThreeWayHealIsNoFork) {
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto genesis = bed.genesis();
+  const auto p = record_of(genesis.generation + 1, genesis.hash, head_with({"p"}, {{author(1), 1}}));
+  const auto q = record_of(genesis.generation + 1, genesis.hash, head_with({"q"}, {{author(2), 1}}));
+  const auto r = record_of(genesis.generation + 1, genesis.hash, head_with({"r"}, {{author(3), 1}}));
+  auto qr_head = head_with({"q", "r"}, {{author(2), 1}, {author(3), 1}});
+  qr_head.merge_parents = {r.hash};
+  const auto qr = record_of(genesis.generation + 2, q.hash, qr_head);
+  auto y_head = head_with({"p", "q", "r"}, {{author(1), 1}, {author(2), 1}, {author(3), 1}});
+  y_head.merge_parents = {qr.hash};
+  const auto y = record_of(genesis.generation + 3, p.hash, y_head);
+  auto z_head = head_with({"p", "q"}, {{author(1), 1}, {author(2), 1}});
+  z_head.merge_parents = {q.hash};
+  const auto z = record_of(genesis.generation + 2, p.hash, z_head);
+  for (const auto& record : {p, q, r, qr, y, z}) commit_record(*replica, record);
+  ASSERT_EQ(replica->accepted_heads().size(), 2U);
+  EXPECT_FALSE(replica->forked(y.hash, z.hash));
+  EXPECT_FALSE(replica->forked(z.hash, y.hash));
+}
+
+// The node whose number was issued twice turns its author when it finds the fork, as it does
+// when its own commit meets a head bearing its number: no number of the old chain is given again.
+TEST(HeadsReplica, AForkOfItsOwnNumberTurnsTheAuthor) {
+  ReplicaBed bed;
+  test::FakeBirths births;
+  births.unknown = true;
+  auto options = bed.options();
+  options.file_identity = births.reader();
+  Replica replica(std::move(options));
+  const auto node = NodeId::random();
+  const auto own = replica.reserve_mutation_dot(node, {});
+  const auto genesis = bed.genesis();
+  const auto first = record_of(genesis.generation + 1, genesis.hash, head_with({"k1"}, {{own.author, own.sequence}}));
+  const auto peer = record_of(genesis.generation + 1, genesis.hash, head_with({"b"}, {{author(2), 1}}));
+  auto joined = head_with({"k1", "b"}, {{own.author, own.sequence}, {author(2), 1}});
+  joined.merge_parents = {peer.hash};
+  const auto held = record_of(genesis.generation + 2, first.hash, joined);
+  const auto again = record_of(genesis.generation + 1, genesis.hash, head_with({"k2"}, {{own.author, own.sequence}}));
+  for (const auto& record : {first, peer, held, again}) commit_record(replica, record);
+  ASSERT_TRUE(replica.own_files().marks().empty()) << "nothing told of the restore before the fork was looked for";
+  EXPECT_TRUE(replica.forked(held.hash, again.hash));
+  const auto marks = replica.own_files().marks();
+  ASSERT_EQ(marks.size(), 1U);
+  EXPECT_EQ(marks[0].old_author, std::optional(own.author));
+  ASSERT_TRUE(marks[0].new_author);
+  EXPECT_NE(*marks[0].new_author, own.author);
+}
+
 // A merge reserves a number from the clocks it joins, before its head is accepted: the same proof.
 TEST(HeadsReplica, AClockPastTheLastNumberReservedTellsOfARestoreAsTheNextIsGiven) {
   ReplicaBed bed;
@@ -2145,6 +2220,112 @@ TEST(HeadsReplica, TruncationFiresAtItsThresholds) {
   }();
   EXPECT_EQ(reopened->committed().hash, last.hash);
   EXPECT_FALSE(reopened->history_contains(head.hash));
+}
+
+// A history whose one accepted head, at `last`, is the committed record: genesis and the commits after it.
+static Record committed_through(Replica& replica, uint64_t last) {
+  NeutralHead state;
+  Record head = replica.current();
+  for (uint64_t generation = 2; generation <= last; ++generation) {
+    state.notes.set("n", std::to_string(generation));
+    auto next = record_after(head, neutral_payload(state));
+    EXPECT_TRUE(replica.store_commit(next));
+    head = std::move(next);
+  }
+  EXPECT_TRUE(replica.accept_commit(accepted_by_two(head)));
+  return head;
+}
+
+// Lir's finding (2026-12-24): a writer's offer stores a commit on a peer and accepts it there in two
+// calls, and a cut between them took the stored commit with it, so the accept was refused and a
+// healthy commit came back short. A commit stored and not yet accepted outlives the cut, here and
+// after a reopen, for as long as its offer may still be accepted.
+TEST(HeadsReplica, ACutKeepsACommitStoredAndNotYetAccepted) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto head = committed_through(*replica, 255);
+  NeutralHead state;
+  state.notes.set("n", "offered");
+  const auto offered = record_after(head, neutral_payload(state));
+  ASSERT_TRUE(replica->store_commit(offered));
+  ASSERT_EQ(replica->diagnostics().history_records, 256U);
+  bed.time.advance(kept - std::chrono::milliseconds(1));
+
+  EXPECT_TRUE(replica->compact_history_if_safe(256, 64ULL * 1024 * 1024, kept));
+  EXPECT_EQ(replica->diagnostics().history_records, 2U);
+  EXPECT_TRUE(replica->history_contains(offered.hash));
+  EXPECT_FALSE(replica->history_contains(head.previous));
+  replica.reset();
+  replica = bed.open();
+  EXPECT_TRUE(replica->accept_commit(accepted_by_two(offered))) << "the stored commit went with the cut";
+  EXPECT_EQ(replica->committed().hash, offered.hash);
+  EXPECT_EQ(replica->accepted_heads().size(), 1U);
+}
+
+// The same offer from a second writer, made beside a commit of this node's own at the same
+// generation: it is not an ancestor of the committed head, so it is kept, and its accept makes it a
+// second head. Its generation decides nothing.
+TEST(HeadsReplica, ACutKeepsAStoredSiblingOfTheCommittedHead) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto base = committed_through(*replica, 254);
+  const auto theirs = record_after(base, neutral_payload(head_with({"theirs"}, {{author(2), 1}})));
+  ASSERT_TRUE(replica->store_commit(theirs));
+  const auto mine = record_after(base, neutral_payload(head_with({"mine"}, {{author(1), 1}})));
+  ASSERT_TRUE(replica->store_commit(mine));
+  ASSERT_TRUE(replica->accept_commit(accepted_by_two(mine)));
+  ASSERT_EQ(replica->committed().hash, mine.hash);
+  ASSERT_EQ(replica->diagnostics().history_records, 256U);
+
+  EXPECT_TRUE(replica->compact_history_if_safe(256, 64ULL * 1024 * 1024, kept));
+  EXPECT_EQ(replica->diagnostics().history_records, 2U);
+  EXPECT_TRUE(replica->accept_commit(accepted_by_two(theirs))) << "the sibling went with the cut";
+  EXPECT_EQ(replica->accepted_heads().size(), 2U);
+}
+
+// What retires a kept commit is time alone, on this node's steady clock: once its offer can no longer
+// be accepted, the next cut lets it go, and an accept after that is refused and says why.
+TEST(HeadsReplica, ACutLetsGoOfAStoredCommitOnceItsOfferIsOver) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  const auto sink = std::make_shared<test::RecordingSink>();
+  auto options = bed.options();
+  options.logger = test::logger_into(sink);
+  auto replica = std::make_unique<Replica>(std::move(options));
+  const auto head = committed_through(*replica, 255);
+  NeutralHead state;
+  state.notes.set("n", "abandoned");
+  const auto abandoned = record_after(head, neutral_payload(state));
+  ASSERT_TRUE(replica->store_commit(abandoned));
+  bed.time.advance(kept + std::chrono::milliseconds(1));
+
+  EXPECT_TRUE(replica->compact_history_if_safe(256, 64ULL * 1024 * 1024, kept));
+  EXPECT_EQ(replica->diagnostics().history_records, 1U);
+  EXPECT_FALSE(replica->history_contains(abandoned.hash));
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "metadata history cut let go of 1 stored commit"), 1u) << sink->text();
+  EXPECT_FALSE(replica->accept_commit(accepted_by_two(abandoned)));
+  EXPECT_EQ(sink->count(dannan::status::LogLevel::info, "metadata accept refused hash="), 1u) << sink->text();
+  EXPECT_EQ(replica->committed().hash, head.hash);
+}
+
+// A cut that would leave the history no shorter is not made: kept commits alone never rewrite it.
+TEST(HeadsReplica, ACutThatWouldShortenNothingIsNotMade) {
+  constexpr std::chrono::milliseconds kept = std::chrono::minutes(10);
+  ReplicaBed bed;
+  auto replica = bed.open();
+  const auto head = committed_through(*replica, 2);
+  NeutralHead state;
+  state.notes.set("n", "offered");
+  const auto offered = record_after(head, neutral_payload(state));
+  ASSERT_TRUE(replica->store_commit(offered));
+  ASSERT_TRUE(replica->compact_history_if_safe(2, std::numeric_limits<uint64_t>::max(), kept));
+  ASSERT_EQ(replica->diagnostics().history_records, 2U);
+  const auto bytes = replica->diagnostics().history_file_bytes;
+  EXPECT_FALSE(replica->compact_history_if_safe(2, std::numeric_limits<uint64_t>::max(), kept));
+  EXPECT_EQ(replica->diagnostics().history_file_bytes, bytes);
+  EXPECT_TRUE(replica->accept_commit(accepted_by_two(offered)));
 }
 
 // C4: across generations and between siblings, live and after reopen; a set-aside

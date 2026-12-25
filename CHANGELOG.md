@@ -52,8 +52,8 @@ Changed:
 - **Built on Dannan 0.15.0** (its crypto ports and custody v2). The root builds Dannan's `StandardSuite` and gives
   it to `dannan::Node` and custody. The node-local key stays on the bridge until the v20 cut: HKDF-SHA256 from the
   seal root (`Identity::derive_local_v1`), which the ledgers and node-local heads on disk are sealed under, and the
-  node's startup WARN names it; `dagda-migrate --to-v20` re-seals them under Dannan's HKDF-SHA384 `derive_local`,
-  so the cut runs on Dannan 0.15.x. The wrap key moves to `derive_local` now (nothing persisted is wrapped to it).
+  node's startup WARN names it and says the move comes with layout v20 in Dagda 0.10.0, whose migration re-seals
+  them under Dannan's HKDF-SHA384 `derive_local`. The wrap key moves to `derive_local` now (nothing persisted is wrapped to it).
   **`migrate_state`, `migrate_state_back` and `write_manifest` take the node-local key from the root**, not
   custody; `StorageKey::derive_node_local(custody, kdf_v1)` makes it, through the suite's `kdf_v1`. An operator
   runs `dannan-custody upgrade` before `dagda-migrate` on a node whose custody is still v1
@@ -69,6 +69,11 @@ Changed:
   `MigrationOptions::time` and `ManifestOptions::time` are what the progress lines' rate is measured on
   (`dagda-migrate` gives the steady clock); with none, the lines say what was read and no rate. A node's steady time is its Dannan context's, so a test that
   steps a node's clock steps its network too (its dials' retries included).
+- **A release's packages ask for the same Dannan on every architecture, and the package build checks it.** 0.8.6's
+  library asked for Dannan 0.14.2 or newer on arm64 and 0.14.1 on amd64, each from the Dannan on its build machine,
+  and the development package for 0.14.0, so a host pinned to 0.14.1 installed on one architecture and not the
+  other. `tools/build-deb.sh` now reads both floors from the packages it has built and refuses a release build
+  where either is not the version in `tools/dannan-gated`; a build between tags only warns.
 - **The ABI is kept across a minor's patches, and only the public interface is exported.** The library is built
   with `-fvisibility=hidden -fvisibility-inlines-hidden`; the classes and free functions of the installed headers
   carry `DAGDA_EXPORT` (`dagda/export.h`), which the installed fixtures use too. The SONAME is major.minor
@@ -80,11 +85,32 @@ Changed:
 
 Added:
 
+- **A lease answer says how it settled, and names what it proposed** (contract version 9). `lease::Acquisition`
+  and `lease::Release` carry `settled`, a `lease::Settled`: `finished`; `may_land`, when the answer came first
+  and the claim may yet land; `short_of_majority`, when it was offered and no majority was seen to hold it;
+  `refused`, when nothing was written (too few members compared, or the node stopping or stopped); and `invalid`.
+  Both carry `proposed`, the lease the call asked to write, so a host asks `standing()` with it after a
+  `may_land` or `short_of_majority` rather than parsing `why`. `lease::settled_name` names each value. Guide:
+  Leases, "How an answer settled".
+
+- **`Context::Registers::reform()`**, which makes a space founded as `later_write_wins` keep both, by name: one commit
+  that rewrites the head and no register. A write on the old form across it is kept at the heal as an `adopted`
+  sibling. Every Dagda node advertises that it reads the keep-both form (`heads::forms_advert`, "dagda/forms"); founding
+  a keep-both space and the reform wait until every roster member has said so, and while one has not, the open's
+  answer (`SpaceOpened::form_not_read`) and the commit's (`RegisterEvidence::form_not_read`, from
+  `heads::FormNotRead`) name the members and nothing is written. A member running no Dagda does not block
+  (docs/guide/registers.md).
 - **`MutationEvidence::settled`**, how a commit settled in one value: `finished`, `short_of_majority`,
   `refused` (nothing was written), `stopped` or `may_land` (the default: the deadline passed, or it failed after
   this node took it). Set by `Registers::commit`, `Heads::mutate` and `Heads::mutate_delta`; the flags agree with
   it. The table is in docs/guide/registers.md. `heads::CommitMayLand`, a `HeadsNotReady`, is what `heads::Space`
   throws for a commit that failed after its replica took an attempt; every other throw means nothing was written.
+- **A space opened past Dannan's cap on a node's adverts says so.** Each space takes two adverts (its generation
+  and its write copies) of a node's 64, so about 29 spaces fit. Past that a space still opens and commits, by
+  notice, but the refusal was written only at debug. Now `SpaceOpened::adverts_refused` and `adverts_why` say it at
+  the open; `ExchangeStatus::adverts_refused`, `advert_refused_why` and `advert_warnings` count it (published as
+  `dagda.heads.<space>.*`, with `dagda.heads.spaces_advert_refused` for the node); and the space warns once, then
+  at most once per `ExchangeOptions::advert_warn_interval` (a minute). docs/guide/registers.md states the limit.
 - **`agree::DurableStore`**, a durable `dannan::agree::AcceptorStore`: one agreement space's promises and values on
   disk, so a node that restarts still holds every vote it answered for: each file has a salt of its own and is sealed
   under a key drawn from it and the node-local key, by the `dannan::crypto::Suite` given in `Parts`. It takes the
@@ -97,6 +123,9 @@ Added:
   waiting for the disk, and one past it is refused and asked again. No frame is longer than `chunk_bytes` and 1 MiB. `docs/guide/agreement.md` is the guide, and
   `examples/agreement.cpp` a node that stops and comes back. A node restored from a backup removes its stores'
   directories first (`docs/guide/restore.md`), so that it denies no vote.
+  Its files are format 2: every slot record also holds Dannan 0.16.0's stamp floor and forget floor, written as zero
+  here, and a file holding either refuses the open, naming the file and the floor, since this version would drop it.
+  A later Dagda that keeps the floors does so in these bytes, with no migration.
 - `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
 - **`Context::Objects::unreferenced` lists what a node holds that nothing names** (contract version 9): DATA objects
   its inventory does not refer to, no claim holds and nobody has touched for the orphan grace, or for the age the
@@ -115,6 +144,30 @@ Added:
 
 Fixed:
 
+- **A history cut no longer drops a commit that is stored but not yet accepted.** A majority offer stores a commit on
+  a peer and then accepts it there, in two calls. When a peer's history reached 256 records between those calls, its
+  cut re-rooted at the committed head and took the stored commit with it. The accept was then refused without a
+  word, and a healthy commit came back short. The cut now carries every stored entry that is not in the committed
+  head's ancestry: an offer still in flight, or a second writer's sibling. Each goes after the root as a whole entry.
+  It stays until it has been stored, by the node's own steady clock, for longer than the writer's whole offer,
+  doubled (2 x (3 x `call_deadline` + `majority_offer_call`)). Then the next cut lets it go and logs that at info. A
+  refused accept now logs its reason at info, the first and every hundredth. A cut that would leave the history no
+  shorter is not made (`HeadsReplica.ACutKeepsACommitStoredAndNotYetAccepted` and three more).
+- **A lease with an empty name, a scope holding a NUL, or a key past `max_lease_name` is `invalid` at once.** An
+  empty name was written as a lease keyed by its scope alone, and an over-long one failed only after the
+  majority read had been spent; now acquire, take-over and release answer `invalid` and ask nothing of any node.
+- **Head notices arrive in the order of the moves.** Two moves of a space's head told on two threads close together
+  (a commit here and a peer's taken by the exchange) could reach the watcher's executor the other way round, and
+  were then delivered out of order, though `heads::Space::watch` promised the order of the moves. Each watch now keeps
+  its moves in order and each post delivers the oldest not yet delivered, so notices arrive one at a time and chained,
+  on any executor. A host that follows by the names, as `docs/guide/registers.md` advised, needs no change.
+- **A fresh caught-up call is not held by an ask begun before it.** With the table kept (a watch, or keep-both's
+  sweep), an ask of a peer sent into a cut was still in flight when the cut healed, and a fresh call made then waited
+  for it to time out (`caught_up_call`, 2.5 s) and then for the retry backoff, so it named the healed peer unheard.
+  The tracker now replaces such an ask, at most once per `caught_up_min_interval`, and a failed ask that a later call
+  is owed is asked again at once (`SimStore.AnAskStillInFlightIntoAHealedCutDoesNotHoldAFreshCall`).
+- **`heads::RegisterStampAhead` is exported**, so a host can build it and catch it by type across the library's
+  boundary (`HeadsRegisterMap.AHostBuildsAndCatchesAStampAheadRefusal`).
 - **A first commit into a new space no longer outlives its deadline across a split.** A node holding a space only
   at genesis reads its peers before its first commit, and founds the space when none holds it: a survey of
   `founding_survey_call` and then the founding commit stored on every active peer, each waiting out a peer cut off
@@ -254,12 +307,21 @@ Fixed:
 - **Also in 0.8.6:** the lease's majority read, the converged read bounded by one time point and the commit refused on a
   head stamped past `max_ahead` (the next three entries) shipped first in 0.8.6, whose notes below describe them; the
   entries here add what 0.9.0 has beyond that.
+- **A lease stands, and is released, only as the lease the claim answered.** `Leases::standing` held on the holding
+  node for any lease of the record's epoch or an earlier one, whatever else it said: a default `Lease` stood there and
+  `release` with it let the real lease go, and a lease that had ended (released, or taken over by another node) stood
+  again once its node took the name back at a later epoch, and released the new one. `standing` now holds only when the
+  lease given names this node and equals the record (holder, epoch and claim time), and `release` lets go only a lease
+  that stands. A host that keeps the lease `acquire` or `take_over` answered with and passes that is unaffected; one
+  that builds a `Lease` itself, or passes an older one after a later claim, is answered `holds` false
+  (`LeaseKeeperTest.ALeaseTheHolderWasNeverGivenNeitherStandsNorReleasesThere`,
+  `LeaseKeeperTest.AnEndedLeaseDoesNotStandAgainWhenItsNodeTakesTheNameBack`; `docs/guide/leases.md`).
 - **A lease's majority is of the cluster's agreed members, not of the nodes active just then.** After about 30 s of a
   split each side counted itself as the whole cluster, and both could be granted one lease at one epoch. Now a member
   that is down or cut off still counts, so at most one side can. **The cost: no lease is taken, released or taken over
   while half or more of the members are away, so in a cluster of two nodes neither takes over from the other while it
-  is down.** `Nodes::retire()` takes a node gone for good out of the count. Only the lease space counts so
-  (`SpaceSpec::majority_of_members`); a host's own majority spaces keep the active nodes (`docs/guide/leases.md`).
+  is down.** `Nodes::retire()` takes a node gone for good out of the count. Every majority counts so, a host's own
+  majority spaces included (the entry on `heads::RegisterOptions::majority` below; `docs/guide/leases.md`).
 - **A lease is claimed only on a record compared with a majority.** `acquire` and `take_over` can
   now answer `failed`, with nothing written, where they claimed before. `docs/guide/leases.md` says when and what to do.
 - **A converged read holds its space for one `survey_call` at most.** A peer that never answers could hold a converged
@@ -303,11 +365,20 @@ New:
   page): why every node's clock must be synchronised, the bounds Dannan holds it to (two seconds against most of the
   roster, five seconds for a peer's stamp), and what to install and how to wait for it on each platform.
 - **A register commit that outlives its node** (`heads::RegisterOptions::majority`). A commit in a space opened with it
-  finishes only once a majority of the active nodes hold it. One that fewer took is unfinished, with
-  `MutationEvidence::short_of_majority`, `held` and `needed`, and the commit that stands on this node in `outcome` (a
-  register commit's versions in `written`); a head space's mutation with `SpaceSpec::majority` says the same, where it
-  gave only a reason before. Guide: Registers, "A commit that outlives its node". Test:
+  finishes only once a majority of the cluster's agreed members hold it. One that fewer took is unfinished, with
+  `MutationEvidence::short_of_majority`, and the commit that stands on this node in `outcome` (a register commit's
+  versions in `written`); a head space's mutation with `SpaceSpec::majority` says the same, where it gave only a reason
+  before. **The majority is of the members, never of the nodes present** (the maintainer, 2026-12-24): a node cut off
+  from the rest keeps its write and answers short, 1 held of the 2 a cluster of three needs, where it used to count
+  itself the whole cluster after about 30 s and answer finished. **The cost: with half or more of the members away no
+  commit in such a space finishes until they are back or an operator retires those gone for good
+  (`Nodes::retire()`); two members need both.** Guide: Registers, "A commit that outlives its node". Test:
   `SimStore.AMajorityRegisterCommitOutlivesItsNodeAndOneCutOffSaysItStandsHereAlone`.
+- **Every commit says how many nodes hold it.** `MutationEvidence::held`, `needed` and `members` are filled on a
+  finished commit as on a short one (they were filled only on a short one): the nodes seen to hold it, how many had
+  to, and the cluster's agreed members. A space that asks no majority answers held 1, needed 1: the commit is on its
+  node alone when the call returns. `heads::CommitOutcome` and `heads::CommitNotReplicated` carry the same counts.
+  Test: `SimStore.ARegisterCommitSaysHowManyNodesHoldItAndOfHowManyMembers`.
 - **A peer's wrap key, fetched from the node** (`domain::WrapKeys`, `Node::wrap_keys()`). `fetch(peer, deadline,
   executor, done)` asks the node for the key its advert names, over the session Dannan's handshake authenticated,
   checks it against the advertised digest, and keeps it by digest; it gives the key with the certificate Dannan's
@@ -318,8 +389,10 @@ New:
 - **Layout v20's storage key label**, `domain::storage_key_label_v2` ("dagda/storage/2"): the key the v20 cut
   re-seals the store under, `StorageKey(v2.derive(storage_key_label_v2, 32))`, pinned to Dannan's known answer
   (`DomainStorageKey.MatchesDannansVersionTwoKnownAnswer`).
-- **A WARN at startup while the store is on the bridge key**: a v19 store is sealed under a key from the SHA-256
-  cluster master, and the node says so once per store, naming `dagda-migrate --to-v20`
+- **A WARN at startup while the store is on the bridge key**: a v19 store's ledgers are sealed under the node-local
+  bridge key, and the node says so once per store, saying the move to the v2 keys comes with layout v20 in Dagda
+  0.10.0. It names no tool this release lacks and claims nothing of which master the root's storage key came from,
+  so a cluster founded on the v2 storage key is not told it is on the SHA-256 bridge
   (`NodeSeams.AStoreOnTheBridgeKeyWarnsOnceAndNamesTheMigration`).
 - **Layout v20's ids, computed beside v19's**: `store::object_id_v20`, `heads::space_id_v20`, `domain::domain_v2`
   and `domain::node_local_domain_v2`, SHA-384 through the Hash port the root chose, as Dannan's

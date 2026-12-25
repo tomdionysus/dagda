@@ -14,7 +14,9 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <boost/asio/execution.hpp>
 #include <boost/asio/io_context.hpp>
+#include <boost/asio/require.hpp>
 #include <chrono>
 #include <condition_variable>
 #include <functional>
@@ -125,6 +127,69 @@ TEST(HeadsWatch, EveryMoveIsToldOnceAndTheyChain) {
       EXPECT_EQ(moves[i].before, moves[i - 1].after);
     }
   }
+}
+
+// An executor whose first post is held before it is queued until a second post has been
+// queued: two moves told on two threads, the later one's notice queued first.
+struct HoldingFirstPost {
+  dannan::test::Gate first;
+  std::atomic<int> posts{0};
+};
+
+struct HoldingExecutor {
+  boost::asio::io_context::executor_type inner;
+  HoldingFirstPost* held;
+
+  boost::asio::execution_context& query(boost::asio::execution::context_t) const noexcept { return inner.context(); }
+  HoldingExecutor require(boost::asio::execution::blocking_t::never_t) const { return *this; }
+  template <typename Function>
+  void execute(Function function) const {
+    const auto post = ++held->posts;
+    if (post == 1) held->first.enter_and_wait();
+    boost::asio::require(inner, boost::asio::execution::blocking.never).execute(std::move(function));
+    if (post == 2) held->first.open();
+  }
+  friend bool operator==(const HoldingExecutor& a, const HoldingExecutor& b) noexcept { return a.inner == b.inner && a.held == b.held; }
+};
+
+// Stored and accepted, as a peer's commit is taken: accept() holds no mutation lock, so two
+// threads may each move the head and tell of it.
+void taken_from_a_peer(Space& space, const Record& record) {
+  ASSERT_TRUE(space.replica().store_commit(record));
+  ASSERT_TRUE(space.accept(Acceptance{record.generation, record.hash, 1, {test::author(1)}}));
+}
+
+// Two moves told on two threads are delivered in the order of the moves, whatever order their
+// notices reach the executor: the first move's post is held until the second's has been queued,
+// and still the first move is delivered first, its after the second's before.
+TEST(HeadsWatch, MovesToldOnTwoThreadsAreDeliveredInTheOrderOfTheMoves) {
+  SpaceBed bed;
+  auto space = bed.open();
+  auto head = bed.found(*space);
+  const auto founded = space->replica().committed();
+  head.notes.set("one", "");
+  const auto first = test::record_of(founded.generation + 1, founded.hash, head);
+  head.notes.set("two", "");
+  const auto second = test::record_of(first.generation + 1, first.hash, head);
+
+  boost::asio::io_context io;
+  HoldingFirstPost held;
+  dannan::test::GateOpener opener(held.first);
+  Told told;
+  space->watch(HoldingExecutor{io.get_executor(), &held}, [&](HeadMoved move) { told.add(move); });
+
+  std::thread earlier([&] { taken_from_a_peer(*space, first); });
+  ASSERT_TRUE(held.first.wait_for_entries(1));
+  taken_from_a_peer(*space, second);
+  earlier.join();
+  io.run();
+
+  const auto moves = told.taken();
+  ASSERT_EQ(moves.size(), 2U);
+  EXPECT_EQ(moves[0].before, identity_of(founded));
+  EXPECT_EQ(moves[0].after, identity_of(first)) << "the later move was delivered first";
+  EXPECT_EQ(moves[1].before, identity_of(first));
+  EXPECT_EQ(moves[1].after, identity_of(second));
 }
 
 // An acceptance that moves nothing (one already held) tells nothing.

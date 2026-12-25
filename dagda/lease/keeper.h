@@ -70,6 +70,22 @@ struct DAGDA_EXPORT Standing {
   std::string why;
 };
 
+/// How an acquire, take-over or release settled, for a host deciding what to do next without
+/// reading `why` (contract version 9). Exactly one holds for every answer.
+enum class Settled : uint8_t {
+  /// It may yet land: the deadline answered first, or the write failed where it cannot be known
+  /// whether it was written. `proposed` is what may stand: ask standing() with it, or read the
+  /// record, before trying again. The default, so an answer no path set never reads as refused.
+  may_land,
+  finished,           ///< It ran to its end: the outcome, or `released`, says what it came to.
+  short_of_majority,  ///< `proposed` stands on this node and no majority was seen to hold it; it may spread, and is not read as held here.
+  refused,            ///< Nothing was written: no majority to compare the record with, or the node is stopping. `why` says which.
+  invalid,            ///< Nothing was written, and trying again cannot help: an empty name, a scope holding a NUL, or the two past max_lease_name.
+};
+
+/// The settled value's name, for logs and evidence.
+DAGDA_EXPORT const char* settled_name(Settled settled) noexcept;
+
 /// What acquire() did, as evidence.
 struct DAGDA_EXPORT Acquisition {
   /// What happened.
@@ -79,10 +95,15 @@ struct DAGDA_EXPORT Acquisition {
     held_elsewhere,  ///< a member holds it; nothing written
     waiting,         ///< takeable, this node's rank has not come; nothing written
     lost,            ///< written, but another's claim stands
-    failed,          ///< the write did not happen (why)
+    failed,          ///< the write did not happen, or may not have: `settled` says which (why)
   };
   /// What happened; failed until it is known.
   Outcome outcome = Outcome::failed;
+  /// How it settled: finished for every outcome but failed, and for failed which kind.
+  Settled settled = Settled::may_land;
+  /// The claim this call joined into the record, whenever it asked for one: with may_land or
+  /// short_of_majority, the lease that may stand. Empty when nothing was proposed.
+  std::optional<Lease> proposed;
   /// The record as this node holds it afterwards: {holder, epoch, since}.
   /// Empty when there is none and nothing was written.
   std::optional<Lease> lease;
@@ -105,6 +126,11 @@ DAGDA_EXPORT const char* outcome_name(Acquisition::Outcome outcome) noexcept;
 struct DAGDA_EXPORT Release {
   /// True when the record as it stands is this node's release.
   bool released = false;
+  /// How it settled: finished when released, or when the lease was not this node's to release.
+  Settled settled = Settled::may_land;
+  /// The release this call joined into the record, whenever it asked for one (no holder, at the
+  /// lease's epoch + 1): with may_land or short_of_majority, the release that may stand.
+  std::optional<Lease> proposed;
   /// The record as this node holds it afterwards.
   std::optional<Lease> lease;
   /// Why not, when not released.
@@ -129,6 +155,9 @@ class DAGDA_EXPORT LeaseRecords {
     std::optional<Lease> standing;
     /// Empty when the join was written; else why it was not.
     std::string failure;
+    /// With `failure`: how it settled (may_land, short_of_majority, refused or invalid). An
+    /// implementation that cannot tell leaves may_land, never claiming nothing was written.
+    Settled failed_as = Settled::may_land;
   };
   /// Told what a join did.
   using JoinDone = std::function<void(Joined)>;
@@ -176,8 +205,9 @@ class DAGDA_EXPORT LeaseKeeper {
   /// As decide(), when the owner itself says nobody is doing the work (Macha's
   /// request awaiting a node): takeable whoever the record names.
   Decision vacant(const std::string& name, const std::optional<Lease>& current, size_t rank = 0);
-  /// `mine` stands while the record names this node at its epoch or a later
-  /// one of its own; otherwise the holder stands down.
+  /// `mine` stands while it is the record: this node's, at its epoch and claim time. A lease
+  /// this node was never given, and one that ended before this node took the name again at a
+  /// later epoch, do not stand; otherwise the holder stands down.
   Standing standing(const Lease& mine, const std::optional<Lease>& current) const;
   /// This node's claim over `current`: {self, epoch + 1 (or 1), now}. Also a
   /// holder's own re-claim (requirement E8).

@@ -106,6 +106,7 @@ T stopping_answer() {
   T out;
   out.why = node_stopping;
   if constexpr (std::is_same_v<T, MutationEvidence>) out.settled = MutationSettled::refused;
+  if constexpr (std::is_same_v<T, lease::Acquisition> || std::is_same_v<T, lease::Release>) out.settled = lease::Settled::refused;
   return out;
 }
 
@@ -580,6 +581,19 @@ lease::Standing Context::Leases::standing(const std::string& scope, const std::s
 
 // ---- Heads ------------------------------------------------------------------
 
+namespace {
+
+// Whether Dannan refused the opened space an advert here, as its exchange counts them.
+void note_adverts(dagda::Node& node, SpaceOpened& out) {
+  const auto* exchange = node.spaces()->exchange(out.space);
+  if (!exchange) return;
+  const auto status = exchange->status();
+  out.adverts_refused = status.adverts_refused > 0;
+  out.adverts_why = status.advert_refused_why;
+}
+
+}  // namespace
+
 heads::SpaceId Context::Heads::id_of(std::string_view name) const { return heads::space_id(_node.options().domain.id, name); }
 
 void Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Opened done) {
@@ -600,6 +614,7 @@ void Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadl
         auto& space = node->spaces()->open(std::move(*shared_spec));
         out.generation = space.replica().generation();
         out.opened = true;
+        note_adverts(*node, out);
       } catch (const std::exception& error) {
         out.why = error.what();
       }
@@ -680,8 +695,19 @@ void say_short(MutationEvidence& out, const heads::CommitNotReplicated& short_of
   out.short_of_majority = true;
   out.held = short_of.held();
   out.needed = short_of.needed();
+  out.members = short_of.members();
   out.outcome = short_of.outcome();
   out.why = short_of.what();
+}
+
+// A commit that ran to its end: what it did, and how many nodes hold it of how many it needed.
+void say_finished(MutationEvidence& out, heads::CommitOutcome outcome) {
+  out.settled = MutationSettled::finished;
+  out.finished = true;
+  out.held = outcome.held;
+  out.needed = outcome.needed;
+  out.members = outcome.members;
+  out.outcome = std::move(outcome);
 }
 
 // How a commit that threw settled: stopped, may land (heads::CommitMayLand: an attempt reached
@@ -732,9 +758,7 @@ void Context::Heads::commit(const heads::SpaceId& space, heads::MutationFactory 
                 return out;
               }
               try {
-                out.outcome = supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity);
-                out.settled = MutationSettled::finished;
-                out.finished = true;
+                say_finished(out, supplied ? found->mutate_delta(work, mutation, retries, identity) : found->mutate(work, mutation, retries, identity));
               } catch (const heads::CommitNotReplicated& short_of) {
                 say_short(out, short_of);
               } catch (const std::exception& error) {
@@ -795,6 +819,13 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
   check_deadline(deadline);
   if (options.form.stamp == heads::StampKind::hlc && !options.hlc) options.hlc = &_node.dannan().hlc();
   if (!options.logger) options.logger = _node.dannan().logger("dagda.registers");
+  // Every roster member counts (the split rulings); Dannan's context outlives the node's spaces.
+  if (!options.members) options.members = [&dannan = _node.dannan()] { return dannan.nodes().roster().size(); };
+  // The check before a keep-both founding or a reform (design section 9): the members' word, from
+  // the latest record of each the roster holds.
+  if (!options.unread)
+    options.unread = [&dannan = _node.dannan()] { return heads::members_not_reading_keep_both(dannan.nodes().roster(), dannan.nodes().self().id); };
+  const auto unread = options.form.concurrent == heads::ConcurrentRule::keep_both ? options.unread : std::function<std::vector<heads::NodeId>()>{};
   std::shared_ptr<const heads::RegisterMap> map;
   try {
     // Both clocks the node's: a read's budget deadline is set on the node's time source, so the
@@ -821,12 +852,15 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
         auto refused = base;
         refused.why = _node.spaces() ? node_stopping : heads_off;
         auto shared_spec = std::make_shared<heads::SpaceSpec>(std::move(spec));
-        run_on_spaces<SpaceOpened>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &_node, base, shared_spec] {
+        run_on_spaces<SpaceOpened>(_node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &_node, base, shared_spec, unread] {
           auto out = base;
           try {
             auto& space = node->spaces()->open(std::move(*shared_spec));
             out.generation = space.replica().generation();
             out.opened = true;
+            note_adverts(*node, out);
+            // No head here yet: its founding waits on these members (the open itself writes nothing).
+            if (unread && out.generation <= 1) out.form_not_read = unread();
           } catch (const std::exception& error) {
             out.why = error.what();
           }
@@ -845,6 +879,27 @@ SpaceOpened Context::Registers::open(std::string name, heads::RegisterOptions op
 
 void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline,
                                 boost::asio::any_io_executor executor, Committed done) {
+  auto shared = std::make_shared<std::vector<heads::RegisterOp>>(std::move(ops));
+  run(
+      space,
+      [shared](const heads::RegisterMap& map, std::shared_ptr<heads::RegisterWritten> written) { return map.mutation(std::move(*shared), std::move(written)); },
+      true, "dagda::Context::Registers::commit", deadline, std::move(executor), std::move(done));
+}
+
+void Context::Registers::reform(const heads::SpaceId& space, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Committed done) {
+  run(
+      space, [](const heads::RegisterMap& map, std::shared_ptr<heads::RegisterWritten> written) { return map.reform(std::move(written)); }, false,
+      "dagda::Context::Registers::reform", deadline, std::move(executor), std::move(done));
+}
+
+RegisterEvidence Context::Registers::reform(const heads::SpaceId& space, std::chrono::milliseconds deadline) {
+  check_deadline(deadline);
+  return await<RegisterEvidence>(_node, deadline,
+                                 [&](boost::asio::any_io_executor executor, Committed done) { reform(space, deadline, std::move(executor), std::move(done)); });
+}
+
+void Context::Registers::run(const heads::SpaceId& space, Build factory, bool delta, const char* origin, std::chrono::milliseconds deadline,
+                             boost::asio::any_io_executor executor, Committed done) {
   check_deadline(deadline);
   RegisterEvidence late;
   late.mutation.why = "the deadline passed with the commit still running; it may yet land";
@@ -863,9 +918,8 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
     }
     run_on_spaces<RegisterEvidence>(
         _node, deadline, executor, std::move(done), std::move(late), std::move(refused),
-        [node = &_node, space, map, ops = std::move(ops),
-         work = bounded(_node, deadline,
-                        dannan::sched::WorkContext(dannan::sched::FrameType::loader, {}, nullptr, "dagda::Context::Registers::commit"))]() mutable {
+        [node = &_node, space, map, factory = std::move(factory), delta,
+         work = bounded(_node, deadline, dannan::sched::WorkContext(dannan::sched::FrameType::loader, {}, nullptr, origin))]() mutable {
           RegisterEvidence out;
           auto* found = node->spaces()->find(space);
           if (!found) {
@@ -875,9 +929,8 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
           }
           const auto written = std::make_shared<heads::RegisterWritten>();
           try {
-            out.mutation.outcome = found->mutate_delta(work, map->mutation(std::move(ops), written));
-            out.mutation.settled = MutationSettled::finished;
-            out.mutation.finished = true;
+            auto mutation = factory(*map, written);
+            say_finished(out.mutation, delta ? found->mutate_delta(work, std::move(mutation)) : found->mutate(work, std::move(mutation)));
             out.written = written->versions;
           } catch (const heads::CommitNotReplicated& short_of) {
             say_short(out.mutation, short_of);
@@ -887,6 +940,9 @@ void Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::
             out.found = conflict.found();
             out.mutation.settled = MutationSettled::refused;
             out.mutation.why = conflict.what();
+          } catch (const heads::FormNotRead& unread) {
+            out.form_not_read = unread.members();
+            say_thrown(out.mutation, unread);
           } catch (const std::exception& error) {
             say_thrown(out.mutation, error);
           }
@@ -961,7 +1017,13 @@ void read_key(Node& node, std::shared_ptr<const heads::RegisterMap> map, std::st
   register_read<RegisterRead>(node, space, at, std::move(map), std::move(why), deadline, std::move(executor), std::move(done),
                               [key = std::move(key), with_tombstones](RegisterRead& out, const heads::RegisterMap& registers, const heads::SpaceView& view,
                                                                       const heads::Space&, const heads::TreeNodeStore& nodes) {
-                                out.value = with_tombstones ? registers.get_register(view, key, nodes) : registers.get(view, key, nodes);
+                                // The entry's live view: its value, and beside it the key's other registers. A
+                                // tombstone above a live sibling reads as absent through get(), the conflict shown.
+                                auto found = registers.get_register(view, key, nodes);
+                                if (!found) return;
+                                out.siblings = std::move(found->siblings);
+                                found->siblings.clear();
+                                if (with_tombstones || !found->tombstone) out.value = std::move(*found);
                               });
 }
 

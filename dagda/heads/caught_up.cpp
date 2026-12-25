@@ -79,7 +79,7 @@ void CaughtUpTracker::query(Freshness freshness, std::chrono::milliseconds deadl
       if (!peer.asking)
         schedule_locked(peer, true);
       else if (peer.asked_round < round)
-        peer.again = true;
+        owe_locked(peer);
     } else if (peer.asking) {
       pending.awaiting[peer_id] = peer.asked_round;
     } else if (peer.stale || (peer.holds && !peer.heads)) {
@@ -151,7 +151,7 @@ void CaughtUpTracker::roster(const dannan::RosterChange& change) {
     if (_services.context.nodes().members().contains(change.node.id)) {
       // Still a member: a holder this node cannot hear, not one that has gone (absence is no leave).
       peer.active = false;
-      peer.heads.reset();
+      unheard_locked(peer);
       peer.stale = true;
       peer.again = false;
       peer.backoff = std::chrono::milliseconds(0);
@@ -211,7 +211,14 @@ void CaughtUpTracker::floor_reached(const NodeId& id) {
   const auto found = _peers.find(id);
   if (found == _peers.end()) return;
   auto& peer = found->second;
-  if (peer.active && !peer.asking && (peer.stale || peer.again)) ask_locked(peer);
+  if (!peer.active) return;
+  if (peer.asking) {
+    // An ask owed to a fresh call made since this one began: replaced once the floor is passed.
+    // A round older than the newest only: a cancelled ask's answer must not pass for its successor's.
+    if (peer.again && peer.asked_round < _round) replace_locked(peer);
+    return;
+  }
+  if (peer.stale || peer.again) ask_locked(peer);
 }
 
 void CaughtUpTracker::answered(const NodeId& id, uint64_t round, dannan::net::CallOutcome outcome) {
@@ -278,6 +285,74 @@ void CaughtUpTracker::stop() {
   for (auto& gate : gates) gate->close();
 }
 
+std::optional<HeadClock> CaughtUpTracker::held_by_all() {
+  Withdrawal withdrawal{*this};
+  Lock lock(_mutex);
+  if (!_active || _stopped) return std::nullopt;
+  // A member retired since the last roster event is no longer a holder.
+  members_locked();
+  against_locked();
+  try {
+    auto& replica = _services.space.replica();
+    const auto& codec = *_services.space.codec();
+    const auto clock_of = [&](const Hash256& hash) -> std::optional<HeadClock> {
+      const auto held = replica.materialized(hash);
+      if (!held) return std::nullopt;
+      return codec.head_fields(held->state).clock;
+    };
+    auto least = clock_of(_covered_against);
+    if (!least) return std::nullopt;
+    // Every agreed member holding the space counts, unlike the caught-up rule: one drained or stood
+    // down (departed) is away, not gone, and holds the sweep until it is retired (keep-both, case 12).
+    for (const auto& [id, peer] : _peers) {
+      if (!peer.holds) continue;
+      if (!peer.heads) return std::nullopt;
+      HeadClock theirs;
+      for (const auto& head : *peer.heads) {
+        const auto clock = clock_of(head.hash);
+        if (!clock) return std::nullopt;
+        for (const auto& [author, sequence] : *clock) theirs[author] = std::max(theirs[author], sequence);
+      }
+      for (auto at = least->begin(); at != least->end();) {
+        const auto found = theirs.find(at->first);
+        if (found == theirs.end()) {
+          at = least->erase(at);
+          continue;
+        }
+        at->second = std::min(at->second, found->second);
+        ++at;
+      }
+    }
+    return least;
+  } catch (const std::exception& error) {
+    _logger.debug(std::string("the holders' clock could not be had: ") + error.what());
+    return std::nullopt;
+  }
+}
+
+CaughtUpTracker::Holding CaughtUpTracker::holding() {
+  Withdrawal withdrawal{*this};
+  Lock lock(_mutex);
+  Holding out;
+  if (!_active || _stopped) return out;
+  members_locked();
+  // As held_by_all(): a departed member holds the sweep too.
+  for (const auto& [id, peer] : _peers) {
+    if (!peer.holds || peer.heads) continue;
+    out.members.push_back(id);
+    if (!out.since || peer.unheard_since < *out.since) out.since = peer.unheard_since;
+  }
+  std::sort(out.members.begin(), out.members.end());
+  if (out.since)
+    out.held_for = std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(_services.time.now() - *out.since));
+  return out;
+}
+
+void CaughtUpTracker::unheard_locked(Peer& peer) {
+  if (peer.heads) peer.unheard_since = _services.time.now();
+  peer.heads.reset();
+}
+
 // ---- The table --------------------------------------------------------------
 
 void CaughtUpTracker::activate_locked() {
@@ -329,7 +404,9 @@ void CaughtUpTracker::forget_locked(Peer& peer) {
 }
 
 CaughtUpTracker::Peer& CaughtUpTracker::add_peer_locked(const dannan::membership::NodeRecord& record) {
-  auto& peer = _peers[record.id];
+  const auto [at, added] = _peers.try_emplace(record.id);
+  auto& peer = at->second;
+  if (added) peer.unheard_since = _services.time.now();
   peer.record = record;
   peer.advertised = record.advert_u64(_services.generation_advert);
   peer.active = true;
@@ -344,6 +421,7 @@ void CaughtUpTracker::members_locked() {
     auto& peer = _peers[id];
     peer.record.id = id;
     peer.active = false;
+    peer.unheard_since = _services.time.now();
   }
   // Retired: out of the agreed roster, so no longer a holder.
   for (auto at = _peers.begin(); at != _peers.end();) {
@@ -384,6 +462,28 @@ void CaughtUpTracker::schedule_locked(Peer& peer, bool force) {
   if (peer.wait && !peer.wait->over()) return;
   peer.wait = TimeWait::start(_executor, _services.time, floor,
                               [hold = _hold, id = peer.record.id] { through(hold, [&id](CaughtUpTracker& tracker) { tracker.floor_reached(id); }); });
+}
+
+void CaughtUpTracker::owe_locked(Peer& peer) {
+  // The ask in flight began before the call and cannot serve it, and one sent into a cut since healed
+  // would hold the call to its own deadline (caught_up_call). It is replaced, at most once per
+  // min_interval, so a storm of calls still asks a peer at most twice.
+  peer.again = true;
+  const auto floor = peer.last_asked + _services.min_interval;
+  if (_services.time.now() >= floor) {
+    replace_locked(peer);
+    return;
+  }
+  if (peer.wait && !peer.wait->over()) return;
+  peer.wait = TimeWait::start(_executor, _services.time, floor,
+                              [hold = _hold, id = peer.record.id] { through(hold, [&id](CaughtUpTracker& tracker) { tracker.floor_reached(id); }); });
+}
+
+void CaughtUpTracker::replace_locked(Peer& peer) {
+  // The old ask's answer carries its round and is dropped by answered(); the new one serves every
+  // call waiting on either.
+  forget_locked(peer);
+  ask_locked(peer);
 }
 
 void CaughtUpTracker::ask_locked(Peer& peer) {
@@ -428,9 +528,13 @@ void CaughtUpTracker::ended_locked(Peer& peer, uint64_t round, bool answered) {
     return;
   }
   // Unheard: asked again on a doubling backoff while it stays active, the one timer that runs
-  // when no event does.
-  peer.heads.reset();
+  // when no event does; at once when a call made since this ask began is owed one.
+  unheard_locked(peer);
   peer.stale = true;
+  if (peer.again) {
+    schedule_locked(peer, false);
+    return;
+  }
   peer.backoff = peer.backoff.count() == 0 ? _services.retry_first : std::min(peer.backoff * 2, _services.retry_most);
   peer.wait = TimeWait::start(_executor, _services.time, _services.time.now() + peer.backoff,
                               [hold = _hold, id] { through(hold, [&id](CaughtUpTracker& tracker) { tracker.floor_reached(id); }); });

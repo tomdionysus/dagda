@@ -105,6 +105,9 @@ struct DAGDA_EXPORT ExchangeOptions {
   /// and no_progress_backoff.
   std::chrono::milliseconds retry_backoff{30000};
   std::chrono::milliseconds retry_backoff_most{300000};  ///< The most the backoff doubles to.
+  /// A space whose advert Dannan refuses (its cap on a node's adverts) warns once, then at most
+  /// once in this long, however often the refusal recurs; every refusal is counted (ExchangeStatus).
+  std::chrono::milliseconds advert_warn_interval{60000};
   /// History truncation's thresholds. No key on either side.
   size_t truncate_records = 256;
   uint64_t truncate_bytes = 64ULL * 1024 * 1024;  ///< History truncation's byte threshold.
@@ -143,6 +146,11 @@ struct DAGDA_EXPORT ExchangeStatus {
   bool write_available = false;                           ///< Whether a write can be taken now.
   uint64_t head_holders = 0;                              ///< Of the active nodes repair last offered the head, those that took it.
   uint64_t head_present = 0;                              ///< The active nodes repair last offered the head.
+  /// The space's adverts Dannan refused here since it opened (its cap on a node's adverts): each
+  /// refused generation or write-copies advert, counted.
+  uint64_t adverts_refused = 0;
+  std::string advert_refused_why;  ///< The last refusal: which advert, and Dannan's words.
+  uint64_t advert_warnings = 0;    ///< The warnings written for them: at most one an advert_warn_interval.
 };
 
 /// What history transfers have done since start.
@@ -206,7 +214,7 @@ struct DAGDA_EXPORT RepairTurn {
 /// Thread-safe, except that repair_turn() and turn_due() have one owner at a time, the holder of the
 /// node's convergence lock: its convergence thread, or a pass asked for by hand.
 /// Lock order: Space's _mutation_mutex, then _reconciliation_mutex, then a replica's, then
-/// _owed_mutex, _stalled_mutex or _unacceptable_mutex, each a leaf. No lock here is held
+/// _owed_mutex, _stalled_mutex, _unacceptable_mutex or _advert_mutex, each a leaf. No lock here is held
 /// across a call to a peer but the mutation mutex, which a mutation's reconfigure holds across
 /// a publish, as Macha's does (the plan's D6), and the reconciliation's, across a merge's.
 class DAGDA_EXPORT Exchange {
@@ -310,11 +318,13 @@ class DAGDA_EXPORT Exchange {
   /// A policy commit, published to the active set on the control frame (R2).
   PublishedCommit publish_to_active(const Record& record);
   /// `record`, accepted here, offered on the control frame, at once, to every active peer among the
-  /// nodes a majority is of (majority_nodes()) until a majority, this node counted, hold it
-  /// (SpaceSpec::majority): how many held it, and how many nodes the majority is of. A peer that already holds it counts. Each offer is
+  /// cluster's agreed members until a majority of the members, this node counted, hold it
+  /// (SpaceSpec::majority): how many held it, and how many members there are. A peer that already holds it counts. Each offer is
   /// bounded by majority_offer_call, and those still running once a majority holds it are
   /// cancelled; a peer that fails is passed over. Waits on the peers, majority_offer_call at most.
   std::pair<size_t, size_t> confirm(const Record& record);
+  /// The cluster's agreed members, this node counted: what a majority here is of. Waits on nothing.
+  size_t members() const;
   /// What this node knows of the peers' heads, for the space's reads.
   RemoteKnown remote_known() const noexcept;
   /// Nothing, or why `writer` may not commit to this space as the peers see it.
@@ -337,6 +347,15 @@ class DAGDA_EXPORT Exchange {
   // ---- The caught-up signal ------------------------------------------------
   /// This space's, once attached; nothing before.
   CaughtUpTracker* caught_up() noexcept { return _caught_up.get(); }
+  /// Keeps this space's caught-up table from attach to stop, for held_by_all(): a space whose
+  /// tombstones wait for every holder (SpaceSpec::sweep_after_holders). Call once, after attach.
+  void keep_holders_table();
+  /// CaughtUpTracker::held_by_all(), waiting on nothing; none before attach.
+  std::optional<HeadClock> held_by_all();
+  /// Whether keep_holders_table() was called: Status names who holds the sweep only then.
+  bool keeps_holders_table() const noexcept { return _holders_kept.load(std::memory_order_acquire); }
+  /// CaughtUpTracker::holding(), waiting on nothing; none holds it before attach.
+  CaughtUpTracker::Holding sweep_holding();
 
   // ---- The replica's answers, remote's and known generations ---------------
   /// The highest generation a peer has advertised or announced.
@@ -433,9 +452,9 @@ class DAGDA_EXPORT Exchange {
   bool set_aside(const NodeId& peer) const DANNAN_EXCLUDES(_stalled_mutex);
 
   NodeId self() const;
-  // The nodes a majority in this space is of: the agreed members with SpaceSpec::majority_of_members,
-  // else those of `active`; never none.
-  std::set<NodeId> majority_nodes(const std::vector<Peer>& active) const;
+  // The nodes a majority is of: the cluster's agreed members (the maintainer, 2026-12-24), present or
+  // not; never none.
+  std::set<NodeId> majority_nodes() const;
   Bytes addressed(Bytes payload) const;
   PendingCall start_call(const Peer& owner, message::MessageType type, Bytes payload, FrameType frame, std::chrono::milliseconds deadline,
                          dannan::net::CallWatch watch = {}, std::shared_ptr<contract::CallArrivals> arrivals = {});
@@ -553,9 +572,18 @@ class DAGDA_EXPORT Exchange {
   mutable dannan::contract::Mutex _stalled_mutex;
   mutable std::map<NodeId, dannan::contract::TimePoint> _stalled_until DANNAN_GUARDED_BY(_stalled_mutex);
   // Peer certificates this replica cannot accept, not tried again for 30 s: read_group
-  // runs on nearly every read, and would reject and log them afresh.
+  // runs on nearly every read, and would reject and log them afresh. Expired ones go as a new
+  // one is added.
+  struct Unacceptable {
+    dannan::contract::TimePoint until;
+    bool unadmitted = false;  ///< Refused by the owner's admission (D6's HLC): owed, so tried again.
+  };
   mutable dannan::contract::Mutex _unacceptable_mutex;
-  std::map<Hash256, dannan::contract::TimePoint> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
+  std::map<Hash256, Unacceptable> _unacceptable_until DANNAN_GUARDED_BY(_unacceptable_mutex);
+  // The earliest a head left unadmitted may be tried again, noted by any settle since maintenance
+  // last looked: a run that took everything else keeps its demand until then, so the head is
+  // merged once the wall passes its stamp with no event to wake it (keep-both, case 19).
+  std::optional<dannan::contract::TimePoint> _admit_again DANNAN_GUARDED_BY(_unacceptable_mutex);
   mutable dannan::contract::Mutex _refusals_mutex;
   std::map<NodeId, std::string> _refusals DANNAN_GUARDED_BY(_refusals_mutex);
   // The peers whose last answer was that they have not opened the space.
@@ -617,6 +645,14 @@ class DAGDA_EXPORT Exchange {
   std::atomic_uint64_t _head_holders{0};
   std::atomic_uint64_t _head_present{0};
 
+  // The adverts Dannan refused this space, and the warning's pace. A leaf; nothing runs under it.
+  void advert_refused(std::string_view which, std::string_view why) DANNAN_EXCLUDES(_advert_mutex);
+  std::atomic_uint64_t _adverts_refused{0};
+  std::atomic_uint64_t _advert_warnings{0};
+  mutable dannan::contract::Mutex _advert_mutex;
+  std::string _advert_refused_why DANNAN_GUARDED_BY(_advert_mutex);
+  std::optional<dannan::contract::TimePoint> _advert_warned DANNAN_GUARDED_BY(_advert_mutex);
+
   // The turn's: repair_turn() alone reads and writes these.
   ConvergenceDemand _demand;
   uint64_t _absorbed_metadata = 0;
@@ -640,6 +676,7 @@ class DAGDA_EXPORT Exchange {
   std::optional<dannan::contract::TimePoint> _last_event;
 
   std::unique_ptr<CaughtUpTracker> _caught_up;
+  std::atomic<bool> _holders_kept{false};  // keep_holders_table() was called
   std::jthread _replicator;
 };
 

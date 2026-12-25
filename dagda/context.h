@@ -146,6 +146,15 @@ struct DAGDA_EXPORT SpaceOpened {
   heads::SpaceId space{};   ///< The space's id in this node's domain, set whether or not it opened.
   uint64_t generation = 0;  ///< The generation it stands at once open.
   std::string why;          ///< What stopped it, or that the deadline passed; empty when opened.
+  /// Opened, but Dannan refused one of the space's adverts here (its cap on a node's adverts): the
+  /// space works, by notice, and its peers do not see its generation. `adverts_why` says which and why.
+  bool adverts_refused = false;
+  std::string adverts_why;  ///< With `adverts_refused`, the advert refused and Dannan's words.
+  /// A keep-both space this node holds no head of yet, while these members have not said they
+  /// read the form: it is open, and its founding is refused (heads::FormNotRead) until they are
+  /// upgraded and heard, or retired. Nothing is written, and it is never founded as
+  /// later-write-wins instead. Empty otherwise.
+  std::vector<heads::NodeId> form_not_read;
 };
 
 /// How much a head read is asked to do: heads::Space's three.
@@ -187,7 +196,9 @@ enum class MutationSettled : uint8_t {
 /// heads::RegisterOptions::majority), a commit fewer nodes took by then is unfinished with
 /// `short_of_majority`, and `outcome` is the commit that stands on this node: it is owed to the
 /// peers and may reach them all the same, but may not yet outlive this node. The next commit
-/// here that a majority holds confirms it too.
+/// here that a majority holds confirms it too. The majority is of the cluster's agreed members,
+/// those away included. `held`, `needed` and `members` count the nodes for every commit, finished
+/// or short, so no answer claims more nodes than hold it.
 struct DAGDA_EXPORT MutationEvidence {
   MutationSettled settled = MutationSettled::may_land;  ///< How it settled; agrees with the flags below.
   bool finished = false;                                ///< The mutation ran to its end before the deadline.
@@ -195,8 +206,11 @@ struct DAGDA_EXPORT MutationEvidence {
   std::optional<heads::CommitOutcome> outcome;          ///< What it did, when finished or short of its majority.
   std::string why;                                      ///< What refused it, or that the deadline passed.
   bool short_of_majority = false;                       ///< It stands on this node, and no majority was seen to hold it.
-  size_t held = 0;                                      ///< With `short_of_majority`, the nodes that held it, this one included.
-  size_t needed = 0;                                    ///< With `short_of_majority`, the nodes a majority needed.
+  /// With an `outcome`: the nodes seen to hold the commit, this one included. It answers as soon as
+  /// `needed` hold it, so it is not a count of all that do; 1 where the space asks no majority.
+  size_t held = 0;
+  size_t needed = 0;   ///< With an `outcome`: the nodes that had to hold it, a majority of `members` where the space asks one, else 1.
+  size_t members = 0;  ///< With an `outcome`: the cluster's agreed members when it answered, those away included.
 };
 
 /// The heads of a space as this node holds them. `known`: the space is open here, and
@@ -323,6 +337,9 @@ struct DAGDA_EXPORT RegisterEvidence {
   std::map<std::string, heads::RegisterVersion> written;  ///< Each key written, with its new version.
   std::optional<std::string> conflict;                    ///< The key whose condition failed, when one did.
   std::optional<heads::Register> found;                   ///< The register that key's parent held; none when absent.
+  /// Refused, nothing written, because these members have not said they read the keep-both form:
+  /// a founding or a reform (heads::FormNotRead), retried once they are heard or retired.
+  std::vector<heads::NodeId> form_not_read;
 };
 
 /// A register read (D6). `finished`: it could happen, and `value` is what it found, none
@@ -331,8 +348,11 @@ struct DAGDA_EXPORT RegisterEvidence {
 struct DAGDA_EXPORT RegisterRead {
   bool finished = false;                 ///< The read could happen.
   std::optional<heads::Register> value;  ///< What it found; none for nothing.
-  heads::HeadIdentity at;                ///< The head it read.
-  std::string why;                       ///< Why not, or that the deadline passed.
+  /// The key's other registers, in a space that keeps both of two writes neither of which had
+  /// seen the other: held until the owner settles them. Empty for nearly every key.
+  std::vector<heads::Register> siblings;
+  heads::HeadIdentity at;  ///< The head it read.
+  std::string why;         ///< Why not, or that the deadline passed.
 };
 
 /// A page of live registers under a prefix (D6), with `finished`, `at` and `why` as a read's.
@@ -605,6 +625,12 @@ class DAGDA_EXPORT Context {
   /// what a caller gets is cluster-wide and survives a restart. Only a node
   /// with NodeOptions::heads off holds them in its memory alone
   /// (lease::LocalLeaseRecords), seen by no other node and forgotten on restart.
+  /// Every answer of acquire(), take_over() and release() says how it settled
+  /// (lease::Settled, contract version 9) and names the lease it proposed, so a
+  /// host decides from values, never from `why`: a name that cannot be a lease
+  /// is lease::Settled::invalid, a node stopping or stopped answers
+  /// lease::Settled::refused, and a claim that may yet land names the lease to
+  /// ask standing() with.
   class Leases {
    public:
     /// An acquisition's completion, with what it came to.
@@ -647,8 +673,9 @@ class DAGDA_EXPORT Context {
     lease::Release release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline);
     /// The record as this node holds it; nothing when it holds none. Waits on nothing.
     std::optional<lease::Lease> read(const std::string& scope, const std::string& name) const;
-    /// Whether `mine` still stands against the record this node holds, by the lease
-    /// keeper's rule. Waits on nothing.
+    /// Whether `mine` still stands against the record this node holds: only while the record is
+    /// that very lease, this node's at its epoch and claim time (the lease keeper's rule). Waits
+    /// on nothing.
     lease::Standing standing(const std::string& scope, const std::string& name, const lease::Lease& mine) const;
 
    private:
@@ -974,6 +1001,14 @@ class DAGDA_EXPORT Context {
     /// The same, waited for on this thread.
     RegisterEvidence commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline);
 
+    /// The reform (heads::RegisterMap::reform): makes a later-write-wins space keep-both, by name,
+    /// never by default. Refused, filling `form_not_read`, while a member has not said it reads
+    /// the form; refused with `mutation.why` on a head already keep-both.
+    /// The executor must outlive stop(): calls in flight at stop are answered on it.
+    void reform(const heads::SpaceId& space, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Committed done);
+    /// The same, waited for on this thread.
+    RegisterEvidence reform(const heads::SpaceId& space, std::chrono::milliseconds deadline);
+
     /// At the space's current view (Space::entries_waits): get answers none for a tombstone or an
     /// expired register, get_register a tombstone with its flag. A space with no head
     /// decoded here yet answers unfinished, saying so.
@@ -987,7 +1022,9 @@ class DAGDA_EXPORT Context {
     /// The same, waited for on this thread.
     RegisterRead get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline);
     /// Live registers under `prefix` after `from`, one budget operation per key visited, at
-    /// most `operations` of them, the walk also bounded by the deadline.
+    /// most `operations` of them, the walk also bounded by the deadline. A tombstone above a
+    /// live sibling is listed with its flag and siblings (RegisterMap::list), so a load sees
+    /// the conflict that changed() would carry.
     /// The executor must outlive stop(): calls in flight at stop are answered on it.
     void list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline,
               boost::asio::any_io_executor executor, Listed done);
@@ -1033,6 +1070,11 @@ class DAGDA_EXPORT Context {
    private:
     friend class Context;
     Registers(Node& node, heads::RegisterSpaces& spaces) : _node(node), _spaces(spaces) {}
+    // A register commit's work, shared by commit() and reform(): `factory` builds the mutation
+    // from the space's map, filling `written`; `delta` commits it as mutate_delta, else whole.
+    using Build = std::function<heads::MutationFactory(const heads::RegisterMap&, std::shared_ptr<heads::RegisterWritten>)>;
+    void run(const heads::SpaceId& space, Build factory, bool delta, const char* origin, std::chrono::milliseconds deadline,
+             boost::asio::any_io_executor executor, Committed done);
     // The map `space` was opened with here, or none with `why` saying so.
     std::shared_ptr<const heads::RegisterMap> map_of(const heads::SpaceId& space, std::string& why) const;
     Node& _node;

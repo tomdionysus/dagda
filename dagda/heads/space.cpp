@@ -432,10 +432,20 @@ CommitOutcome Space::mutate(const dannan::sched::WorkContext& work, const Mutati
 // mutation lock, so the offers to the peers hold no commit up. The commit stands here by now, so
 // anything but a shortfall or a stop is CommitMayLand.
 CommitOutcome Space::confirmed(CommitOutcome outcome) {
+  // Asked of no majority, the commit is this node's alone when it answers: one holds it, and one had to.
+  outcome.held = 1;
+  outcome.needed = 1;
+  outcome.members = _services.members ? std::max<size_t>(_services.members(), 1) : 1;
   if (!_spec.majority || _spec.policy.is_node_local()) return outcome;
   try {
-    (void)confirm_majority(outcome.record);
+    const auto [held, members] = confirm_of_members(outcome.record);
+    outcome.held = held;
+    outcome.members = members;
+    outcome.needed = members / 2 + 1;
   } catch (CommitNotReplicated& error) {
+    outcome.held = error.held();
+    outcome.needed = error.needed();
+    outcome.members = error.members();
     error._outcome = std::move(outcome);
     throw;
   } catch (const contract::MaintenanceStopping&) {
@@ -446,15 +456,17 @@ CommitOutcome Space::confirmed(CommitOutcome outcome) {
   return outcome;
 }
 
-size_t Space::confirm_majority(const Record& record) {
-  if (_spec.policy.is_node_local() || !_services.confirm) return 1;
-  const auto [held, active] = _services.confirm(record);
-  const auto needed = active / 2 + 1;
+size_t Space::confirm_majority(const Record& record) { return confirm_of_members(record).first; }
+
+std::pair<size_t, size_t> Space::confirm_of_members(const Record& record) {
+  if (_spec.policy.is_node_local() || !_services.confirm) return {1, 1};
+  const auto [held, members] = _services.confirm(record);
+  const auto needed = members / 2 + 1;
   if (held < needed)
     throw CommitNotReplicated("commit generation " + std::to_string(record.generation) + " is held by " + std::to_string(held) + " of the " +
-                                  std::to_string(needed) + " nodes a majority of " + std::to_string(active) + " needs",
-                              held, needed);
-  return held;
+                                  std::to_string(needed) + " nodes a majority of " + std::to_string(members) + " members needs",
+                              held, needed, members);
+  return {held, members};
 }
 
 size_t Space::confirm_majority() { return confirm_majority(replica().committed()); }
@@ -540,7 +552,12 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     if (_spec.tree && !parent_fields.root) throw std::logic_error("metadata head carries no namespace tree");
     const auto reader = _services.read_nodes();
     const auto nodes = _services.commit_nodes();
-    const MutationContext context{current, parent_state, parent_fields, *dot, identity, *reader, *nodes, wall_ns(*_services.wall), pause, _services.self};
+    // What every holder has, for a space whose tombstones wait for them; asked here, under the
+    // mutation lock, so a sweep never stands on an older table than the head it edits.
+    std::optional<HeadClock> holders;
+    if (_spec.sweep_after_holders) holders = _services.held_by_all ? _services.held_by_all() : std::optional<HeadClock>(parent_fields.clock);
+    const MutationContext context{
+        current, parent_state, parent_fields, *dot, identity, *reader, *nodes, wall_ns(*_services.wall), pause, _services.self, holders ? &*holders : nullptr};
     const auto mutation = make(parent_state);
     mutation->edit(context);
     const auto edited = _spec.codec->head_fields(mutation->state());
@@ -808,7 +825,7 @@ uint64_t Space::watch(boost::asio::any_io_executor executor, std::function<void(
   // The first watch takes the head as it stands: what it is told of is a move from here.
   if (_watches.empty()) _told = _replica->committed_identity();
   const auto token = _next_watch++;
-  _watches.emplace(token, Watch{std::move(executor), std::move(notice), std::make_shared<WatchGate>()});
+  _watches.emplace(token, Watch{std::move(executor), std::move(notice), std::make_shared<WatchGate>(), std::make_shared<Moves>()});
   return token;
 }
 
@@ -854,11 +871,28 @@ void Space::notice_if_moved() {
     move = {_told.value_or(HeadIdentity{}), now};
     _told = now;
     told.reserve(_watches.size());
-    for (const auto& [_, watch] : _watches) told.push_back(watch);
+    for (const auto& [_, watch] : _watches) {
+      {
+        Lock queued(watch.moves->mutex);
+        watch.moves->queue.push_back(move);
+      }
+      told.push_back(watch);
+    }
   }
-  // The executor rule: posted, never called here.
+  // The executor rule: posted, never called here. A post carries no move: it delivers the
+  // oldest one not yet delivered, so a post that reaches the executor late still keeps order.
   for (auto& watch : told)
-    boost::asio::post(watch.executor, [gate = std::move(watch.gate), notice = std::move(watch.notice), move] { gate->run([&] { notice(move); }); });
+    boost::asio::post(watch.executor, [gate = std::move(watch.gate), notice = std::move(watch.notice), moves = std::move(watch.moves)] {
+      gate->run([&] {
+        HeadMoved next;
+        {
+          Lock queued(moves->mutex);
+          next = moves->queue.front();
+          moves->queue.pop_front();
+        }
+        notice(next);
+      });
+    });
 }
 
 Space::Upkeep Space::upkeep_node_local(const std::function<void(const std::set<ObjectId>&)>& collect) {

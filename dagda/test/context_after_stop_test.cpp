@@ -179,6 +179,10 @@ TEST(ContextAfterStop, EveryCallOnAStoppedNodeIsRefusedAndNoneCrashes) {
   EXPECT_FALSE(released.released);
   EXPECT_EQ(released.why, stopping);
   EXPECT_EQ(api.leases().release("test", "work", mine, deadline).why, stopping);
+  // Nothing was written, and the node says so as a value too (contract version 9).
+  EXPECT_EQ(acquired.settled, lease::Settled::refused) << lease::settled_name(acquired.settled);
+  EXPECT_EQ(taken.settled, lease::Settled::refused) << lease::settled_name(taken.settled);
+  EXPECT_EQ(released.settled, lease::Settled::refused) << lease::settled_name(released.settled);
   EXPECT_FALSE(api.leases().read("test", "work"));
   const auto standing = api.leases().standing("test", "work", mine);
   EXPECT_FALSE(standing.holds);

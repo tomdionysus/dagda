@@ -13,13 +13,23 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
 #include "dagda/heads/tree.h"
+#include "dannan/net/codec.h"
 
 namespace dagda::heads {
+
+/// A payload in a form this build does not know, a later build's rule or layout: not corrupt.
+/// The replica counts it apart from what it cannot use and warns; the record is not stored, the
+/// peer goes on offering it, and a build that knows the form takes it.
+class DAGDA_EXPORT UnknownForm : public dannan::net::DecodeError {
+ public:
+  using dannan::net::DecodeError::DecodeError;
+};
 
 /// An owner's state: opaque to Dagda, immutable once made, and shared, so a delta
 /// can share what it did not touch.
