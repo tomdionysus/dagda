@@ -258,9 +258,14 @@ Fixed:
   last heard of while it was opening never had its copy, and a write made meanwhile owed it nothing. A node now says from
   its first record that it will hold DATA (the advert `dagda/hosts`), and one that has said so counts as a member still
   to be paid until it has opened; the advert goes once `dagda/extents` stands in its place, so an open store's
-  record carries no more adverts than before. A member that runs no store is owed nothing, as before. Upgrade: a node on 0.8.x
+  record carries no more adverts than before. A member that runs no store is owed nothing, as before. 0.8.x has this fault,
+  0.8.6 included. Upgrade: a node on 0.8.x
   sends no such advert, so while one is still opening it is missed as before. The move to 0.9.0 stops the whole
   cluster and is one way, so no 0.8.x node is present once it is done.
+- **The caught-up tracker takes its locks in one order.** Its notice of the space moving took the tracker's hold inside
+  the watch's gate, and an answer that left the tracker idle closed that gate under the hold. Both run on the tracker's
+  one strand, so they could not deadlock, but ThreadSanitizer reports the inversion in a host's own run (found by a
+  consumer on 0.8.6). The notice now posts what needs the hold. Nothing a caller sees changes.
 - **A retired member is owed nothing and is in no replication set.** `Nodes::retire` takes a node out of the agreed
   roster, but it stayed among the nodes known until the horizon: what was owed to it was never settled, and every
   write, copy count and delete went on naming it as a member without a copy. Its place in the set now goes to the
