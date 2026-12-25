@@ -60,6 +60,13 @@ const NeutralHead& head_of(const SpaceView& view) { return *NeutralCodec::as_hea
 
 Dot dot_of(const CommitOutcome& outcome) { return *outcome.dot; }
 
+// All that is owed, as the replicator's two threads take it between them.
+struct Owed {
+  std::deque<heads::OwedClaims> claims;
+  std::optional<heads::Record> head;
+};
+Owed take_owed(heads::Space& space) { return {space.take_owed_claims(), space.take_owed_head()}; }
+
 // An item naming objects, a gap beside them: a gap is not an object.
 NeutralItem item_of(std::initializer_list<ObjectId> ids) {
   NeutralItem item;
@@ -756,7 +763,7 @@ TEST(HeadsCommit, WhatACommitOwesThePeersIsItsClaimsInOrderAndTheNewestHead) {
   EXPECT_EQ(space->owed_commits(), 0U);
   const auto first = space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["x"] = item_of({test::fake_object(1)}); }));
   const auto second = space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["y"] = item_of({test::fake_object(2)}); }));
-  const auto owed = space->take_owed();
+  const auto owed = take_owed(*space);
   ASSERT_EQ(owed.claims.size(), 2U);
   EXPECT_EQ(owed.claims[0].dot, dot_of(first));
   EXPECT_EQ(owed.claims[1].dot, dot_of(second));
@@ -872,7 +879,7 @@ TEST(HeadsCommit, OwedClaimsPastTheirBoundAreLeftToTheWalk) {
   (void)space->mutate_delta(many);
   EXPECT_EQ(space->owed_backlog().left, 1U);
   EXPECT_EQ(bed.barrier.left().size(), 1U);
-  const auto owed = space->take_owed();
+  const auto owed = take_owed(*space);
   ASSERT_EQ(owed.claims.size(), 2U);
   // The oldest went to the walk, and the two kept are still to be made.
   if (!bed.barrier.left().empty()) {
