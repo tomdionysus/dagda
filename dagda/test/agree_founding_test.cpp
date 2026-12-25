@@ -234,6 +234,29 @@ TEST(SpaceFounding, AFirstNodeThatHasLeftTheRosterIsPassedOverAndNamed) {
   expect_votes(nodes, true);
 }
 
+// Each node keeps its own roster. One that lost its state knows too few, and those it misses are not
+// retired: they are the ones that may remember.
+TEST(SpaceFounding, AMemberOnlyTheOthersKnowOfHoldsTheActByName) {
+  AgreeNodes nodes(3, 3);
+  for (size_t i = 0; i < 3; ++i) nodes.start(i, false);
+  nodes.know(0, {nodes.id(0), nodes.id(1)});
+  const auto report = nodes.act(0);
+  EXPECT_EQ(report.result, Result::held);
+  EXPECT_NE(report.why.find(dannan::identity::to_string(nodes.id(2))), std::string::npos) << report.why;
+  expect_votes(nodes, false);
+}
+
+TEST(SpaceFounding, ANodeThatKnowsOnlyItselfOpensNothing) {
+  AgreeNodes nodes(3, 3);
+  for (size_t i = 0; i < 3; ++i) nodes.start(i, false);
+  nodes.know(0, {nodes.id(0)});
+  nodes.cut_off(0);
+  const auto report = nodes.act(0);
+  EXPECT_EQ(report.result, Result::held);
+  EXPECT_FALSE(report.why.empty());
+  expect_votes(nodes, false);
+}
+
 TEST(SpaceFounding, TwoActsAtOnceLeaveTheSpaceFoundedOnce) {
   AgreeNodes nodes(3, 3);
   for (size_t i = 0; i < 3; ++i) nodes.start(i, false);

@@ -93,7 +93,8 @@ class AgreeNodes {
     std::vector<dannan::identity::NodeId> genesis = _genesis.nodes;
     node.founding = std::make_unique<agree::SpaceFounding>(agree::SpaceFounding::Parts{
         node.id,
-        [this] {
+        [this, i] {
+          if (const auto known = _known.find(i); known != _known.end()) return known->second;
           const auto every = every_id();
           std::set<dannan::identity::NodeId> out(every.begin(), every.end());
           for (const auto& gone : _retired) out.erase(gone);
@@ -134,6 +135,8 @@ class AgreeNodes {
   void set_old(size_t i, bool old) { _nodes.at(i)->old = old; }
   // Node `i` has left the agreed roster for good.
   void retire(size_t i) { _retired.insert(id(i)); }
+  // Node `i` keeps a roster of its own: these and no others.
+  void know(size_t i, std::set<dannan::identity::NodeId> members) { _known[i] = std::move(members); }
   // Only the next `count` requests of an act are delivered, as if the node running it stopped there;
   // none given, all are.
   void pass_founding(std::optional<size_t> count) { _founding_left = count; }
@@ -278,6 +281,7 @@ class AgreeNodes {
   std::map<std::pair<size_t, std::string>, dannan::net::Bytes> _adverts;
   std::set<std::pair<size_t, size_t>> _cut;
   std::set<dannan::identity::NodeId> _retired;
+  std::map<size_t, std::set<dannan::identity::NodeId>> _known;
   std::optional<size_t> _founding_left;
   std::vector<std::pair<size_t, dannan::net::Bytes>> _requests;
   std::vector<std::unique_ptr<Node>> _nodes;
