@@ -123,6 +123,10 @@ Fast-forward from b7b9fd8de, pushed to origin and forge. Red 4e87a5edd: 17 passe
 
 1. **Keep-both background** (history in COMPLETED.md, "Keep-both, the night of 2026-12-24"; design `TODO/2026-12-24-keep-both-design-2.md`, section 15 the tests). It lands on develop with no further read once the cases are in, each red first, and the whole suite has run once (base 1658). Choices accepted by the coordinator (08:40Z): `Registers::open` founds nothing (`SpaceOpened::form_not_read`; the exchange's founding is refused, `RegisterEvidence::form_not_read`); an entry of marks alone is held as its tombstone. On landing tell Hearth (must name `later_write_wins`), Lir (reruns its suite), Aonbharr (tenant paths `later_write_wins`, tenant records `keep_both` settled by an administrator), Ath and Mimir.
 
+## 2026-12-25: 0.8.7, gated and not released
+
+`candidate/0.8.7` (4972353ee, c60d43f84 the red, 9c6387253 the mend, 732bcc00f the version), also `main` on origin and the forge. build node A, 13:52Z, once: Release build, 0 errors, 0 warnings; 1450 run, 1447 passed, 3 skipped as root and passed as nobody, 0 failed; the lock-order case under TSan red on 0.8.6, green here. Hosted CI 51795403799: 7 of 8 jobs green; asan 1378 passed, 1 failed. The maintainer then chose no 0.8.7 (ACTIVE.md, Decisions). No tag, no packages.
+
 ## 2026-12-24 11:23Z: keep-both case 18, the fork rule (feature/keep-both, local)
 
 Tests 074bfdbf5, rule 5f20b4e5a (`Replica::forked`, `MergeHeads::fork`, `Merge::reads_fork()`). build node A, -j2: red 3 failed
