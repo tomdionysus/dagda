@@ -411,8 +411,9 @@ class DAGDA_EXPORT Exchange {
   /// turns of its spaces: the peers in it are passed over, and those that leave an ask of this turn's
   /// unanswered join it. None: this turn's alone. Throws only what a stop throws.
   RepairTurn repair_turn(std::stop_token stop, bool forced = false, PeersPassedOver* round = nullptr);
-  /// Nobody is known to have founded the space and the last run could not: genesis alone here, no
-  /// head lost, no later generation heard of. It names nothing. As repair_turn(), one owner at a time.
+  /// Nobody is known to have founded the space, and the last run could not or waits for its founder:
+  /// genesis alone here, no head lost, no later generation heard of. It names nothing. As
+  /// repair_turn(), one owner at a time.
   bool unfounded() const;
   /// When a turn next has anything to do, with demand standing.
   std::optional<dannan::contract::TimePoint> turn_due() const;
@@ -691,6 +692,7 @@ class DAGDA_EXPORT Exchange {
   std::optional<dannan::contract::TimePoint> _retry_first;
   dannan::contract::TimePoint _retry_last{};
   bool _failed = false;
+  bool _waited = false;  // The last turn with demand waited for a founder, or for the peers to settle.
   // When a turn last saw an event: a run begun within the settle of it had not seen the burst
   // settle, and failing, is retried once it has (a heal's burst, which nothing may follow).
   std::optional<dannan::contract::TimePoint> _last_event;

@@ -481,7 +481,7 @@ which agree with it:
 
 Until a space is founded a `current` read finds no view, and any other read asks the members first.
 Neither the collector's inventory nor a caught-up answer changes that. Beside a founded space, one nobody
-could found holds back neither the sweep nor repair of the node, and `dagda.heads.unfounded` in Status names
+could found, or that waits for its founder, holds back neither the sweep nor repair of the node, and `dagda.heads.unfounded` in Status names
 it. An unfounded space still holds the sweep on a node configured as a joiner, on a node with no space
 founded, where its replica lost its heads and has not recovered them, and where a founding has been heard of
 whose head is not here yet.

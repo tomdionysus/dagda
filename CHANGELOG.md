@@ -17,7 +17,8 @@ Changed:
 
 - **One space nobody can found no longer stops the node's work for the others.** A space whose founding was refused,
   for a member not heard from say, held back garbage collection for every space of the node, and stopped repair and
-  the local stages in each pass that tried it. Beside a founded space it now holds back nothing, and the new
+  the local stages in each pass that tried it; on a node waiting for another to found it, it held back what the
+  other spaces had to release. Beside a founded space it now holds back nothing, and the new
   `dagda.heads.unfounded` in Status names it. A founding heard of whose head is not here yet still holds the marking
   of garbage, and a node with no space founded waits as before.
 - **NOTICE: caught up counts what a majority write counts, and names the members that stopped.** In a space with
