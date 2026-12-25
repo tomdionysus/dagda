@@ -83,6 +83,14 @@ A node made by `--init-custody` that joins before the act has a store that is re
 ## 7. What changes
 
 - `DurableStore`: what it has kept (nothing, or something), bind and open, and the file `founding`. The other files do not change. `ready()` can go from true to false only by binding, only with nothing kept.
+  **The store's part, settled by reading durable_store.cpp (2026-12-25), not yet written:**
+  - Three calls, all on the store's strand, each completion posted: `founding(done)`, `bind(act, opening, done)`, `open_for(act, done)`. Each gives back the same evidence: the `opening` (16 random bytes drawn at each open), `kept`, `failed`, the acts bound (newest eight), the act that opened it; the last two also say whether they did it.
+  - **Kept nothing** means `_next == 1`, `_synced == 0`, and the marker's `head == 1` and `first == 1`. The marker's part is needed: a store that lost its only segment is rewritten into segment 2, so it counts as having kept.
+  - **Bind** refuses if failed, kept, opened, or another opening. It writes `founding`, stops the store being ready, then writes the marker with `whole` false, then answers. The marker stays the one truth about voting after a restart. A crash before the marker leaves a store that never answered "bound", so its vote is still sound. A full disk refuses the bind and leaves the store as it was.
+  - **Open** refuses unless bound to that act with nothing kept. It writes `opened` first, then `caught_up()`'s marker, then votes. Asked again by the same act, it finishes what a crash left.
+  - A keep queued before the bind may land after it. It was synced before it was answered, so the store remembers it: open then refuses with `kept`, and the store recovers from the others.
+  - `founding` found with no marker and no segments: the rest was lost, and votes may have been given. The store then counts as having kept (first sequence 2), and `fresh` is ignored.
+  - The file: `write_marker`'s pattern (`founding.next`, sync, close, rename, directory sync), associated data `aad_of(0)` + "founding". One that does not open is no binding, with a warning; one of a newer format is refused, as the marker's is.
 - One question and one answer in Dagda's message numbers, with a kind byte; numbers to be taken when it is written, checked against the registration case.
 - Contract, docs/guide/agreement.md, upgrade.md, restore.md, an example, CHANGELOG. Hosts change nothing unless they want the act.
 
