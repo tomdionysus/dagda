@@ -6,21 +6,21 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25 03:12Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
+**At 2026-12-25 03:20Z.** develop is d39125acb, on both remotes. Seven branches are stacked on it, all local, none pushed, in this order:
 - `feature/caught-up-count` (8edea5f38, build/wt-caught): item 2a. Red seen 5 of 5.
 - `feature/collector-parent` (09769abd2, build/wt-parent): item 3. Reds seen.
 - `feature/holders-clock` (f1e20aacb red, aa77881f2 mend, build/wt-holders): item 4's two mends.
 - `feature/empty-converged` (4aa14b983 red, 79dd0b975 mend, build/wt-empty): item 5.
 - `feature/unheard-members` (5f0d17deb red, 77d7a44e1 mend, build/wt-unheard): item 6.
 - `feature/short-commit-names` (c910e14ad red, dbd8488f2 mend, 63492e81c a shadowed name g++ refuses; same worktree): item 7. The commits from 79dd0b975 to dbd8488f2 do not build with g++ on their own.
-- `feature/unfounded-view` (on 63492e81c, build/wt-unfounded): item 8. The three red cases are written, not run; the mend is not written.
+- `feature/unfounded-view` (on 63492e81c, build/wt-unfounded): item 8. 130ee37d4 the three reds and 80de77166 the two forced cases for LDC's condition, then the mend with docs and changelog. Syntax checked only; nothing run.
 
 `feature/upgrade-guide` (on 63492e81c, build/wt-unheard) holds docs/guide/upgrade.md uncommitted until the journey proves its steps.
 
 **Running, do not poll:** neptune, /root/dagda-w015, 1 core until 07:30Z: `green-run.sh` (landgreen = 09769abd2; waiter bd4uqr7h0), then `rest-run.sh` (holdersred, emptyred, unheardred, shortred, then shortgreen = 63492e81c, the one green for the stack to item 7; waiter b4srlyo2a). jupiter, /root/upgrade-journey, 1 core until 04:55Z: the g++ check of the six changed test files, then the upgrade journey (`go.out`; waiter bq0jue0kq).
 
 **Next, in order:**
-1. Item 8: the g++ red run once, the mend with docs and changelog, its green once; tell Lugh the commit (its P8.3 joint run waits on it).
+1. Item 8: a red case for a replica that lost its heads (the inventory must stay incomplete); the g++ red run once (80de77166), then the mend's green once; answer LDC on its condition; tell Lugh the commit (its P8.3 joint run waits on it).
 2. landgreen passes: merge the first two branches into develop, push both remotes. The caught-up commit to Louhi, with word that a space without a majority now names a stopped member in `unheard`; counts and commits to LDC.
 3. The reds of `rest-run.out`, then shortgreen: merge the rest together on that green. Holdersred is red for the starting member, the Dannan-alone and heads-off members, the older Dagda, and the removed register after a reform; two pins are green (heads off over a state that has the space; what an old copy brings back). If the removed-register case stays red with the mend, tell LDC before a third mend. Then item 7's commit to Louhi, item 5's to Aonbharr, all of them and the older-Dagda choice to LDC.
 4. The journey passes: commit the guide, record it, release jupiter.
@@ -940,7 +940,7 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
-- **No view comes of the genesis record in a space with an exchange's founding still to do (Dagda, 2026-12-25; 0.9.0, item 8).** `follow()` does nothing at generation 1 or below. It cannot stand alone: an inventory calls a space with no view incomplete, so one unfounded space would hold the collector for good. So the inventory counts a space whose only head is genesis as naming nothing and stays complete, and `registers_behind()` counts no view as generation 1, which is what the exchange answers for an unfounded space. A read at `current` of an unfounded space then always answers no view, where it sometimes gave a genesis one.
+- **No view comes of the genesis record in a space with an exchange's founding still to do (Dagda, 2026-12-25; 0.9.0, item 8).** `follow()` does nothing at generation 1 or below. It cannot stand alone: an inventory calls a space with no view incomplete, so one unfounded space would hold the collector for good. So the inventory counts a space whose only head is genesis as naming nothing and stays complete, unless the replica lost its heads and has not recovered them (what it held is unknown). It does not first ask every member, because one member away would then hold the collector for one unfounded space: a founding heard of shuts the gate, and one not heard of is covered by the claim on each object its head names, and `registers_behind()` counts no view as generation 1, which is what the exchange answers for an unfounded space. A read at `current` of an unfounded space then always answers no view, where it sometimes gave a genesis one.
 - **Both sides of the upgrade journey are built from their README's root, not the test fixture (Dagda, 2026-12-25; 0.9.0).** It is what an operator runs. The fixtures of both versions seal under a fixed key and never derive one from a cluster key file, which is the step the journey has to prove; and the new one's ES256 identities cannot open a node after `dannan-custody upgrade`.
 - **A converged read keeps whom it heard, and `unheard` is told from that at each answer (Dagda, 2026-12-25; 0.9.0, item 6).** A kept list of the unheard goes wrong when the roster moves: it would name a retired member and miss a joiner. Members in `unheard` are only named; those in `short_why` stop work as before.
 - **A short commit names its members in two lists, and the offer answers one value (Dagda, 2026-12-25; 0.9.0, item 7).** `heads::MajorityOffer` replaces a pair of counts between the exchange, the space and `CommitNotReplicated`, so the counts and the names come from the same offer and always add up to `members`.
