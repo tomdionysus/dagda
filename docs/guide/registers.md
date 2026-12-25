@@ -591,6 +591,12 @@ and those offered to it as they were made.
 | `changed(space, before, after, ...)` | The keys whose registers differ between two held heads, both sides. |
 | `now()` | The expiry clock, wall nanoseconds. |
 
+`get`, `get_register` and `list` ask no peer. On a node that is cut off, or only behind, a key written
+elsewhere is finished with no value, and one removed elsewhere is still found; nothing in the answer
+says so. A host that refuses on finding nothing (a token check, say) then reads the space with
+`HeadRead::converged` and, if `short_why` and `unheard` are both empty, the key again with `get_at` at
+that view's head. A member that is down stays in `unheard` until it returns or is retired.
+
 Watches are `heads().watch` on the space's id, as for any head space. Every call takes a
 deadline, and has an asynchronous form whose completion is posted to the executor the caller
 passes, and a synchronous form that waits for it. A space not opened through `registers()`

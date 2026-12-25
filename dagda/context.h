@@ -366,6 +366,10 @@ struct DAGDA_EXPORT RegisterEvidence {
 /// A register read (D6). `finished`: it could happen, and `value` is what it found, none
 /// for nothing; otherwise `why` says why not, or that the deadline passed. `at` is the head
 /// it read, so a host that loads at the current view chains watch notices on from there.
+///
+/// No peer is asked: a node cut off or behind answers from the head it holds, and nothing here says
+/// so. A host that refuses on finding nothing reads the space converged first (HeadRead::converged),
+/// then the key at that head.
 struct DAGDA_EXPORT RegisterRead {
   bool finished = false;                 ///< The read could happen.
   std::optional<heads::Register> value;  ///< What it found; none for nothing.
