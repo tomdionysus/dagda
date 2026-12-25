@@ -124,6 +124,11 @@ Added:
 
 Fixed:
 
+- **The caught-up tracker takes its locks in one order.** Its notice of the space moving took the tracker's hold inside
+  the watch's gate, and an answer that left the tracker idle closed that gate under the hold. Both run on the tracker's
+  one strand, so they could not deadlock, but ThreadSanitizer reports the inversion in a host's own run (found by a
+  consumer on 0.8.6). The notice now posts what needs the hold. Nothing a caller sees changes
+  (`HeadsCaughtUp.ATrackerLeftIdleByAnAnswerAfterItsSpaceNoticeKeepsOneLockOrder`).
 - **A history cut no longer drops a commit that is stored but not yet accepted.** A majority offer stores a commit on
   a peer and then accepts it there, in two calls. When a peer's history reached 256 records between those calls, its
   cut re-rooted at the committed head and took the stored commit with it. The accept was then refused without a
