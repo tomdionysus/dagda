@@ -3,7 +3,8 @@
 Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, and the debt is the member's (B). The five conditions are in
 `TODO/ACTIVE.md`, item 9. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on 1468f9db9.
 Status: the class is built and tested (8584dfb21, 20 of 20 with g++, one run; its cases were written with it, not seen red).
-Nothing calls it yet. The four reds of `SimStore` are queued on build node C (`claims-run.sh`). The wiring is at the end of this file.
+Nothing calls it yet. The four reds of `SimStore` are queued on build node C (`claims-run.sh`). The heads half of the interface is declared
+with its reds (2150ccc24, syntax checked only). The wiring is at the end of this file.
 
 ## What the reading settled
 
@@ -162,3 +163,20 @@ Line numbers are build/wt-peerclaims at 8584dfb21.
 - Tests' own barriers that change with the interface: `ScriptedBarrier` (test/fixtures/heads_space.h:220), `HeldPeersBarrier`
   (heads_exchange_test.cpp:1323), `PeersRefuse` and `PeersHang` (heads_reconcile_test.cpp:932, :973). A third case pins what a commit
   owes and in what order: heads_space_test.cpp:750.
+
+## The heads half (2150ccc24: declared, its behaviour still to write)
+
+- `OwedTicket` (heads/space.h) is held by each `OwedClaims`, moves and does not copy, and goes to `ClaimBarrier::leave_to_walk` unless it
+  was `settled()`. Reason: whatever becomes of a commit's claims (past the bound, a throw, a stop, a commit never accepted), the debt
+  goes to the walk by construction, not by each path remembering to say so. Today `leave()` does nothing: that is the red.
+- `Space::claim` answers `OwedClaims`. The mend calls `owe_peers(dot, elsewhere)` at its end, only where something was claimed and never
+  in a node-local space, and gives `leave()` its body. `StoreClaimBarrier` turns `ClaimDebtsFull` into HeadsNotReady with
+  `Space::owed_full_refusal`. Every DATA id not held here is in `elsewhere`, those the parent carried too.
+- Status: `claims_owed_dropped` becomes `claims_left_to_walk`: commits left to the walk past the bound, nothing lost.
+- Those past the bound are let go outside `_owed_mutex`: leaving one calls the store.
+- The cases, in heads_space_test.cpp: `ThePeersAreOwedAfterTheClaimsHereAndBeforeTheCommitIsAccepted`,
+  `ACommitWhoseDebtCannotBeRecordedIsRefusedByName`, `AnAttemptOnThePeersIsSettledOrLeftToTheWalk`,
+  `WhatACommitOwesThePeersIsItsClaimsInOrderAndTheNewestHead`, and `OwedClaimsPastTheirBoundAreLeftToTheWalk`, which was
+  `...DropTheOldest` (tell LDC of the new name). In heads_exchange_test.cpp `ClaimsOwedToSlowPeersStayWithinTheirBound`; in
+  heads_reconcile_test.cpp `AMergesClaimsOnPeersAreDeferredIfTheyFail`. All are expected red.
+- The walk needs no new ledger scan: `next_retained` with `claims` steps through it, one short lock an object.
