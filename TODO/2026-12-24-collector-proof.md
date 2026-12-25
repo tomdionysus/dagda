@@ -88,3 +88,16 @@ holds the head before was never asked for it (0 calls). The cause is not known; 
 told apart is in ACTIVE.md, "Next, in order". Separately, by reading, an ask that fails is not made again while the
 space stays quiet, against "asked at every inventory until a peer gives it" above: an inventory is built only when
 the generation moves.
+
+## 2026-12-25, 03:55Z: why, and the mend
+
+The mechanism is in ACTIVE.md, item 2: the head here is a merge, and a merge proves nothing by itself. A pair of a plain commit
+and the head before it proves its author wherever in the history it stands, since both are checked by hash. So:
+
+1. `prove` takes a merge head apart: each of its parents (primary and merge parents) is looked at as a head is, until plain commits
+   are reached or every author in the clock is settled. A parent not held here is asked of the peers, as a plain head's is.
+2. What could not be read is tried again at every pass, from `release_head()`, not only when an inventory is built: a quiet space
+   builds none. This corrects "asked at every inventory" above, which a quiet space never did.
+3. Reds, forced, no timing: (i) the node is down holding only the founding head (its peers' offers and answers of heads refused
+   until it stops), so it merges; (ii) the first ask is refused and later ones answered, with no commit between; (iii) the
+   existing case waits for the node to list A's last commit before it stops, so it is always the plain-head case.

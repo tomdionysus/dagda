@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The upgrade journey from 0.8.6 to 0.9.0 (2026-12-25, 03:50Z)
+
+build node A, run 7: every step held, one run. Three nodes in one process, written by 0.8.6 on Dannan 0.14.2 through its README's
+composition root, checked, stopped, moved by the guide's own commands, checked, collected, written, reformed to keep-both and
+checked again on Dannan 0.15.0; then the copies put back and served by 0.8.6, checked and written. A wrong expectation fails, as
+it must (step 04). Runs 3 to 5 failed by the journey's own faults; run 6 by a copy 0.8.6 had never claimed (item 9's gap in
+the release), which the journey now names before the move and accepts, and no other. Not covered: three machines, or two versions
+serving together, which 0.9.0 does not do. The programs are in build/upgrade-journey, out of the repository.
+
 ## Lir on 74d610128 (2026-12-25, about 01:40Z)
 
 Built from empty on Dannan 0.15.0, one run each: Lir's takeover tests 4 of 4, its majority branch's suite 382 of 382
