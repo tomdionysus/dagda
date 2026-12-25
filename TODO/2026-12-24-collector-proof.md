@@ -1,6 +1,6 @@
 # How the collector learns that an author is a space's own
 
-Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). Read from develop 73c2c9e16; built on `feature/collector-parent` (C written, A and B to come). It follows `2026-12-11-forgotten-node.md`, whose rules stand:
+Accepted by LDC 2026-12-24 (A, B and C in 0.9.0; ACTIVE.md, Decisions). Read from develop 73c2c9e16; built on `feature/collector-parent` (all three written, 8ce072bb1, not yet compiled). It follows `2026-12-11-forgotten-node.md`, whose rules stand:
 an author not proven is clocked at zero, and disproof wins over proof.
 
 ## The fault (0.8.5 and 0.8.6)
@@ -27,10 +27,19 @@ writes only on a change. Proof and disproof share one file so that they are lost
 disproof lost alone would not. Two ways a proof could stand without a disproof learnt after it, both closed: a save that fails removes the file it could not replace, is
 warned of and is tried again at the next pass (it neither spoils the inventory nor stops a release); and a directory found at the open to be
 a copy put back loses its file. Another node's copy does not open under this node's key.
+Two more, settled while writing it: a space whose heads cannot be read keeps the proofs it has and gains any disproof of them learnt since; and a
+disproof learnt in a release is saved there too. **Accepted corner:** a disproof learnt while the proof's own space is not open, from a register
+that is gone by the next start, is lost. That is no worse than 0.8.6, which loses every disproof at a restart.
 
 **B. Ask for the missed parent by its hash.** The head names its parent's hash. Where the parent is not held, the pass asks peers for that
 record with `get_history_record`, which exists. The record's hash is checked over its fields (`valid_record`, record.h:160), so a peer can
-withhold it but cannot forge it. Needs a deadline and must not hold up the pass. Closes 2 while any peer still has the parent.
+withhold it but cannot forge it. Closes 2 while any peer still has the parent.
+
+*How B is built (settled 2026-12-25).* `Exchange::fetch_record` asks every active peer at once whether it holds the hash (`has_history_entry`,
+small), then the holders in turn for the whole record, each of the two steps within `survey_call` (2.5 s). Asking all for the record at once
+would bring a whole head body from every holder. The parent's record alone is enough: `sole_author` reads only the two heads' states, never the
+tree. It is asked at every inventory until a peer gives it, then no more while that head stands, and not at all where every author in the clock
+is already settled (proven, known for a node's, or this node's own).
 
 **C. In a keep-both space, read the proof from the registers.** Each register there bears the dot of the commit that wrote it and the node
 that wrote it (register_map.h:113-122). A standing register whose dot's author differs from its node proves that author; an equal pair
@@ -67,6 +76,7 @@ from before the keep-both rule could be in it.
 
 ## Tests
 
-The two red cases on `feature/collector-parent`; then, each red first: a newcomer to a keep-both space proves a quiet author by its
+The red cases for A, B and C on `feature/collector-parent`; beside them, written with the mends: a newcomer to a keep-both space proves a quiet author by its
 register; a node id named as a writer before a restart still overrides a proof after it; a damaged file releases nothing; a peer that
-answers with another record proves nothing.
+answers with another record proves nothing. The kept file's own cases
+(over a reopen, damaged, not replaceable, put back from a copy) are in heads_replica_test.cpp. These guard the mends and have not been seen red.
