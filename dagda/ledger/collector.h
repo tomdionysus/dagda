@@ -217,7 +217,9 @@ class DAGDA_EXPORT Collector {
   // The horizon a pass reads, rebuilt and published when the provider's
   // generation has moved or it is incomplete. `may_rebuild` false holds a stale
   // one back (Macha's repair-only pass while its metadata is not ready), and
-  // never the first. Throws what the provider throws, and what `pause` throws.
+  // never the first. So does CollectorServices::share_open; what a build took,
+  // whatever ended it, goes to share_spend. Throws what the provider throws,
+  // and what `pause` throws.
   static constexpr dannan::sched::ThreadSafety step_safety = dannan::sched::ThreadSafety::single_owner;
   static constexpr dannan::sched::Waits inventory_step_waits = contract::ReachabilityProvider::answer_waits;
   InventoryStep inventory_step(const std::function<void()>& pause = {}, bool may_rebuild = true);

@@ -43,7 +43,7 @@ class DAGDA_EXPORT TurnOrder {
   };
   const Duration _lapse;
   uint64_t _refusals = 0;
-  std::array<std::optional<Refused>, 3> _refused;
+  std::array<std::optional<Refused>, 4> _refused;
 };
 
 }  // namespace dagda::contract

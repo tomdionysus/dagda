@@ -148,7 +148,27 @@ RepairCredit Repair::earn_credit(TimePoint now, std::optional<std::chrono::milli
   return {credit(), rate, seconds};
 }
 
-bool Repair::survey(const std::function<void()>& pause) { return _availability.refresh(pause); }
+bool Repair::survey(const std::function<void()>& pause) {
+  // Never the first: until there is one, repair knows nothing.
+  const auto asked = _time.now();
+  if (const auto paced = paced_by(); _availability.snapshot() && !may_start(asked, paced)) {
+    _availability.defer(asked + turn_wait(asked, paced));
+    return false;
+  }
+  struct Paid {
+    Repair& repair;
+    const TimePoint begun;
+    ~Paid() {
+      const auto now = repair._time.now();
+      // Asked every pass, and nearly always with nothing to do: only a walk is charged.
+      if (now - begun < least_turn || !repair.paced_by()) return;
+      repair.accrue(now, true);
+      repair._budget.spend(now - begun);
+    }
+  };
+  const Paid paid{*this, _time.now()};
+  return _availability.refresh(pause);
+}
 
 uint8_t Repair::paced_by() const {
   uint8_t out = 0;
@@ -315,10 +335,6 @@ RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
   });
   out.paced_by = paced_by();
   const auto begun = _time.now();
-  if (out.surveyed && out.paced_by) {
-    accrue(begun, true);
-    _budget.spend(begun - now);
-  }
   const auto note = [&](RepairGate gate) {
     out.gate = gate;
     out.credit = credit();

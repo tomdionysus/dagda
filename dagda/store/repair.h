@@ -277,6 +277,8 @@ class DAGDA_EXPORT Repair {
   /// Brings the availability survey up to date; whether peers were asked.
   /// `pause` is called between pages and rounds. A peer that cannot answer is the
   /// survey's own; anything else, and what `pause` throws, is thrown from here.
+  /// Beside a higher class it is paid from the time budget, whatever ended it, and while the budget
+  /// owes it is not made (false), the first excepted.
   bool survey(const std::function<void()>& pause = {});
 
   /// What paced_by() waits on.

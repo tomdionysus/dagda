@@ -878,8 +878,9 @@ void Node::ensure_collector_locked() {
     };
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
-      ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id()}, _cache.get(),
-      _options.maintenance.trace);
+      ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id(),
+                                [this] { return inventory_may_build(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }},
+      _cache.get(), _options.maintenance.trace);
 }
 
 ledger::Collector* Node::collector() {
@@ -936,6 +937,22 @@ class StageTime {
   const dannan::contract::TimePoint _begun;
 };
 }  // namespace
+
+// The owner of the pass calls these two through the collector: the node's own loop under
+// _maintenance_mutex, or an owner's thread, which alone runs the steps then.
+bool Node::inventory_may_build() DANNAN_NO_THREAD_SAFETY_ANALYSIS {
+  if (_collector_pass) return true;
+  const auto now = pass_time().now();
+  const bool beside = higher_class_active();
+  earn_background(now, beside);
+  return _turns.take(contract::BackgroundGroup::inventory, now, beside, _background.open());
+}
+
+void Node::inventory_built(contract::TimeBudget::Duration used) DANNAN_NO_THREAD_SAFETY_ANALYSIS {
+  if (_collector_pass || !higher_class_active()) return;
+  earn_background(pass_time().now(), true);
+  _background.spend(std::max<contract::TimeBudget::Duration>(used, least_stage));
+}
 
 void Node::earn_background(dannan::contract::TimePoint now, bool present) {
   // A user at a peer paces repair too: earned as if nobody were present, its debt would be forgotten.
@@ -997,6 +1014,16 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
     earn_background(now, beside);
     held = !_turns.take(contract::BackgroundGroup::collector, now, beside, _background.open());
   }
+  struct Within {
+    explicit Within(bool& flag) : _flag(flag) { _flag = true; }
+    Within(const Within&) = delete;
+    Within& operator=(const Within&) = delete;
+    ~Within() { _flag = false; }
+
+   private:
+    bool& _flag;
+  };
+  const Within within(_collector_pass);
   const StageTime paid(beside && !held ? &_background : nullptr, pass_time(), least_stage);
   // The loop's gates (Macha's): garbage waits for metadata to converge, the sweep for
   // the quiet window. A forced pass is due whatever the activity and the window, but

@@ -139,6 +139,8 @@ class DAGDA_EXPORT AvailabilityService {
   bool unavailable(const ObjectId& id) const;
   /// When refresh() next has something to do with no new event.
   std::optional<dannan::contract::TimePoint> due() const noexcept { return _due; }
+  /// refresh() was not called, held by its caller until `until`: due() says so.
+  void defer(dannan::contract::TimePoint until) { _due = until; }
 
  private:
   dannan::Context& _context;

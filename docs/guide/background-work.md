@@ -35,6 +35,12 @@ be zero, and the two bounds together must leave user access something.
   once that covers what it asks for. The foreground reserve, the ceiling on lower work and the
   device pressure gate still hold.
 
+The two walks over everything referenced are paid from the same budget, whoever's loop runs them:
+the build of the inventory, which takes its turn with the groups when it is not part of a
+collector's pass, and repair's survey of what the peers hold. While the budget owes, a stale
+inventory stays as it is, nothing is deleted by it, and no survey starts. The first of each never
+waits. A survey also waits twenty times what the last one took, one for this node's own gains too.
+
 Head repair and the ledgers' verify run in every turn and are charged for what they use.
 
 ## Reading it

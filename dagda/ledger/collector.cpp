@@ -104,6 +104,7 @@ contract::PassFacts Collector::facts(const PassDue& due, const InventoryStep& in
   out.busy = due.busy;
   out.gc_waiting_for_event = due.gc_waiting_for_event;
   out.rebuilt_inventory = inventory.rebuilt;
+  out.held_back_inventory = inventory.held_back;
   return out;
 }
 
@@ -119,10 +120,18 @@ InventoryStep Collector::inventory_step(const std::function<void()>& pause, bool
   const auto generation = _provider.generation();
   const bool stale = !out.inventory || !out.inventory->complete() || out.inventory->generation() != generation;
   if (!stale) return out;
-  if (out.inventory && !may_rebuild) {
+  if (out.inventory && (!may_rebuild || (_services.share_open && !_services.share_open()))) {
     out.held_back = true;
     return out;
   }
+  struct Paid {
+    const CollectorServices& services;
+    const dannan::contract::TimePoint begun;
+    ~Paid() {
+      if (services.share_spend) services.share_spend(services.time.now() - begun);
+    }
+  };
+  const Paid paid{_services, started};
   // The pass reads what the ledger holds, never its own copy.
   _ledger.publish(_builder.inventory(pause));
   out.inventory = _ledger.inventory();

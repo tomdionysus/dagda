@@ -223,7 +223,6 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     next.copies = ledger::count_copies(inventory->size(contract::RetentionClass::data), lacks, holds, hosts.size(), _options.replication, pause);
     _lacks.publish(std::move(lacks));
     _holds.publish(std::move(holds));
-    _surveyed_at = now;
   } else {
     // Gained alone: what was missing is still missing, less what this node
     // now holds.
@@ -237,7 +236,9 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     kept(next.survey.unavailable);
     kept(next.survey.unknown);
   }
-  if (ask || changed) _surveyed_cost = _time.now() - refresh_started;
+  // A walk that asked nobody is paid for as one that did: the next waits its share from here.
+  _surveyed_at = now;
+  _surveyed_cost = _time.now() - refresh_started;
   // Macha's line but its path table's word (table=), which stays in Macha's.
   const auto referenced = inventory->size(contract::RetentionClass::data);
   _logger.debug("availability surveyed generation=" + std::to_string(next.generation) + " referenced=" + std::to_string(referenced) +

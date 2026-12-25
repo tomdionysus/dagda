@@ -25,6 +25,11 @@ Changed:
   a node gives repair its own. `MaintenanceOptions::idle_bandwidth_fraction` is now 1.0 by default (it was 0.10), and
   neither bandwidth fraction can take rebalance and the scrub below the share. New status lines:
   `dagda.maintenance.share_per_mille` and `.beside_users_us`. `docs/guide/background-work.md`.
+- **The survey and the inventory's build are paid from background work's share.** Each walks everything referenced, and
+  neither was held beside a user; a survey for what the node had itself gained was not paced at all, so a node taking
+  writes could walk it all again in every pass. An owner that runs the steps itself gets both inside
+  `Repair::survey` and `Collector::inventory_step`, which may now answer `held_back` for the share too, and a gate says
+  "inventory behind, its rebuild held back".
 - **NOTICE: caught up counts what a majority write counts, and names the members that stopped.** In a space with
   `majority`, a node is caught up when it and the members it covers are more than half of Dannan's agreed members, the
   set a write there needs a majority of. Members that had stopped in an orderly way, and those answering that the
