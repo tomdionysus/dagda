@@ -4,6 +4,20 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The Dannan 0.16.0 repin (2026-12-25)
+
+`feature/dannan-0160`, 6c77b6dac, pushed to origin and forge; Dagda develop d39125acb merged in, on Dannan develop 2cede831 (g3 with it).
+Dannan 0.16.0 is not tagged; this is no release.
+
+- Release, warnings as errors, no warning. 1730 cases: 1727 passed, 3 skipped, 0 failed, each counted once. The whole suite once on build node B,
+  1659 passed, 71 skipped: `repin-gate.sh` did not set `DAGDA_MACHA_FIXTURES`. The 68 those left out, on build node D with the same binary: 67
+  passed; `MigrateHeadsTool.TheLaterStageAndBackOnARealState` could not start its tool there, and passed once the tool was at its path.
+  The script now sets the fixtures and stops without them: count the skipped as well as the passed.
+- Mended on the way: 56617e048, the old name `ExchangeOptions::numbers` in lease_heads_test.cpp. 12ec568bc, `sim_nodes.h`'s schedule
+  returned nothing for a timer booked off the world's thread, where 0.16.0 expects a `contract::Cancel`; the suite crashed at the first
+  SimStore case. 6c77b6dac, `-Werror=return-type` in every build; it stops the old fixture at sim_nodes.h:431, seen once.
+- It lacks 88cefefc3 and 5f0d17deb, which come with the stack (LDC and Louhi told).
+
 ## Background work's share: the branch's tip, and the repeated repair pass (2026-12-25)
 
 `feature/background-share`, not merged yet. On build node D, one run each, Dannan 0.15.0:
