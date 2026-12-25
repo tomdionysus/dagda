@@ -90,3 +90,24 @@ of theirs and c's copy stayed. So the gap is in the released version, on a healt
 Proposed, to put to LDC: a store opened with claims and no journal (its first open on 0.9.0) marks every agreed member as
 behind, once. The walk then claims every copy that something still claims elsewhere. It does not reach a copy whose
 claims were all let go of before the walk: that one stays until 0.10.0's rule for orphans.
+
+## The class, settled before its code (03:55Z)
+
+`ledger::ClaimDebts`, dagda/ledger/claim_debts.{h,cpp}, tests in test/ledger_claim_debts_test.cpp, modelled on `OwedCopies`.
+It holds the attempts too, under the one lock, so a commit that finds a mark and writes nothing cannot race the pass that
+clears it. The local claims are made before `owe`, always: that is what lets a walk cover them.
+
+- `owe(members)` -> ticket. After the local claims, before the acceptance. No record: write waiting. Waiting: nothing.
+  Walking: write `again` if unset. The ticket joins each member's outstanding set. One sync.
+- `landed(member, ticket)`, `failed(member, ticket)`: the ticket leaves the set; a failure sets `missed`. A ticket not in the
+  set changes nothing (a walk covered it, or the member was retired since).
+- `next(member)`: no record, nothing. Waiting with nothing outstanding and not missed, clear, nothing. Waiting and not missed,
+  nothing yet. Waiting and missed, write walking from the start, `again` unset, and empty the outstanding set and `missed`:
+  every commit marked so far has its claims in the ledger already, so this walk covers it. Walking: the cursor.
+- `advanced(member, cursor)`: durable, after the batch it covers.
+- `finished(member)`: `again` unset, or set with nothing outstanding and not missed: clear. Otherwise waiting.
+- `retired(member)`: the record goes, its outstanding set with it.
+- At open: `missed` is set for a waiting record and for a walking one with `again`; a walk resumes at its cursor.
+- Entries for objects not held here (class, dot, id): written with the marks, walked after the ledger, dropped together once no
+  member has a record. Bounded; at the bound `owe` refuses by name and the commit is refused. In practice: a cluster larger
+  than the write copies, whose commits name objects held elsewhere only, with a member away for long.
