@@ -4145,6 +4145,10 @@ TEST(StoreRepair, BesideAUserASurveysWalkIsPaidForAndTheNextWaits) {
   beside_a_user();
   EXPECT_FALSE(repair.survey({}));
   EXPECT_EQ(writer.availability().snapshot(), last) << "surveyed while the last was still owed";
+  // An owner's own loop sleeps until the budget opens, neither woken at once nor left asleep.
+  ASSERT_TRUE(writer.availability().due().has_value());
+  EXPECT_EQ(*writer.availability().due(), time.now() + repair.turn_wait(time.now(), repair.paced_by()));
+  EXPECT_GT(*writer.availability().due(), time.now());
 
   // Paced, never stopped: it goes within what the least share pays the debt in.
   bool surveyed = false;
