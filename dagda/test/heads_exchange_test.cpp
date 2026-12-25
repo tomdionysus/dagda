@@ -1915,27 +1915,32 @@ TEST(NodeHeads, StagesRunInMachasOrder) {
   EXPECT_TRUE(report.local.history_truncate_ran);
 }
 
-// C35, maintenance.cpp:1134-1150. Head repair is always; truncation only when idle.
-TEST(NodeHeads, RepairRunsWhileBusyAndTruncationDoesNot) {
+// C35, maintenance.cpp:1134-1150. Head repair is always; truncation beside a user takes its turn
+// on background work's share, and out of it is held.
+TEST(NodeHeads, RepairRunsWhileBusyAndTruncationTakesItsTurn) {
+  dannan::test::SteppedTime time;
   Cluster cluster;
-  auto& a = cluster.add("a", one_founder());
+  auto options = one_founder();
+  options.maintenance.time = &time;
+  auto& a = cluster.add("a", options);
   a.start();
   ASSERT_TRUE(writes(a, "x"));
   auto& node = a.dagda_node();
-  LocalTurnOptions busy;
-  busy.busy = true;
-  auto turn = node.begin_local_stages(busy);
-  node.head_repair(turn);
-  node.history_truncate(turn);
-  EXPECT_TRUE(turn.stages.heads_repair_ran);
-  EXPECT_FALSE(turn.stages.history_truncate_ran);
-  LocalTurnOptions idle;
-  idle.busy = false;
-  auto quiet = node.begin_local_stages(idle);
-  node.head_repair(quiet);
-  node.history_truncate(quiet);
-  EXPECT_TRUE(quiet.stages.heads_repair_ran);
-  EXPECT_TRUE(quiet.stages.history_truncate_ran);
+  const auto run = [&](bool present) {
+    LocalTurnOptions options;
+    options.busy = present;
+    auto turn = node.begin_local_stages(options);
+    node.head_repair(turn);
+    node.history_truncate(turn);
+    EXPECT_TRUE(turn.stages.heads_repair_ran);
+    return turn.stages.history_truncate_ran;
+  };
+  EXPECT_TRUE(run(true));
+  EXPECT_FALSE(run(true)) << "the share had not paid for the last turn";
+  time.advance(1s);
+  EXPECT_TRUE(run(true)) << "a user who stays holds truncation for ever";
+  EXPECT_TRUE(run(false));
+  EXPECT_TRUE(run(false));
 }
 
 // C35. Each in its own try, as Macha's are: a throw in either leaves what follows running.
