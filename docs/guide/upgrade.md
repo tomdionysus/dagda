@@ -5,14 +5,51 @@ move to 0.9.0 is not made that way: see the next section.
 
 **No test of Dagda's runs two versions together.** What follows is read from the code of both sides.
 Rehearse it on a copy of the cluster first, the way back included.
+The move to 0.9.0 has been rehearsed so with a cluster of three nodes that 0.8.6 wrote, by the steps below: all
+of it was there after the move and more could be written, and the copies put back with 0.8.6 served again.
 
 ## The move to 0.9.0 is one way and stops the whole cluster
 
 0.9.0 wraps domain keys only by wrap/2, the post-quantum wrap, and runs on Dannan 0.15.0, whose custody is
 version 2 after `dannan-custody upgrade`. A node on 0.8.x cannot read what 0.9.0 wraps, and 0.9.0 refuses
-wrap/1, so the two do not serve one cluster. Stop every node, copy each state directory, move every node,
-then start them. None goes back to 0.8.x except from its copy, and then all together. 0.10.0, the layout
-v20, is a second one-way move of the same kind.
+wrap/1, so the two do not serve one cluster. Every node stops, is moved, and starts together. None goes
+back to 0.8.x except from its copy, and then all together. 0.10.0, the layout v20, is a second one-way move
+of the same kind.
+
+Dannan's part comes from its own guide, `docs/upgrading.md`, "To 0.15.0", which has the commands. In order,
+for a cluster with custody and certificates:
+
+1. **While the cluster still serves:** read each node's clock ceiling with 0.15.0's `dannan-custody ceiling`,
+   from unpacked packages, and make the new CA with `dannan-ca init`, in a new directory. Do not go on while
+   a node answers 3: it would refuse to stamp, and so to commit.
+2. **Stop every node**, and copy each node's whole state directory and its data directories, with the old
+   certificates. The copies are the way back.
+3. **Install** the hosted system built on 0.9.0 on every node. Its root derives the storage key from the same
+   cluster key file as before, by `dagda::domain::storage_key_label_v1` (`README.md`, "Use"). The file does not
+   change: with another, no node can open its data.
+4. **On each node, `dannan-custody upgrade`.** It keeps the node's id and its seal root, under which the
+   node's own ledgers are sealed, and prints the id and a new public key. A node started without it refuses,
+   and says to run it.
+5. **Issue each node a certificate** from the new CA for that id and key, and put it and the new `ca.pem` in
+   place.
+6. **Start every node**, in any order. Check that what the hosted system wrote is there before it writes
+   more: until then the copies lose nothing.
+
+What changes and what does not:
+
+- **The cluster id is new.** A host that keyed anything by the old one moves it.
+- **Objects, claims and registers are served as they were**, on the same layout, v19.
+- **Garbage from before the move goes late, and some of it stays.** What a register dropped before the move is
+  collected on a node only once the author that claimed it is known there to be a space's own, which for a
+  peer's author is once that peer has committed again (@ref registers "Registers"). A copy that 0.8.x placed
+  and never claimed on its node is never collected there: it takes space and nothing else.
+- **A register space keeps the rule it was founded with.** One founded before 0.9.0 goes on as
+  `later_write_wins`, whatever the options it is opened with now ask for, until the host calls
+  `Context::Registers::reform()` for it, once every member is up (@ref registers "Registers", "Spaces
+  founded before 0.9.0, and the reform"). A reform does not go back.
+
+To go back, stop every node, put every copy back with 0.8.x, its hosted system and the old certificates, and
+start them together. What was written on 0.9.0 is lost.
 
 ## Versions that meet
 
