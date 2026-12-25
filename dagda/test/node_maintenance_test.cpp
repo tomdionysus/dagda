@@ -509,7 +509,9 @@ TEST(NodeMaintenance, WhatAPeersUnheardFoundingNamesIsNotCollected) {
   }
   auto* here = a.dagda_node().spaces()->find(space);
   ASSERT_NE(here, nullptr);
-  EXPECT_LE(here->current_generation(), 1u) << "the founding came here, so nothing is tested";
+  // The passes may found the space here, over nothing; what they may not have is the peer's register.
+  const auto read = a.api().registers().get(space, "k", register_deadline);
+  EXPECT_FALSE(read.value) << "the peer's register came here, so nothing is tested";
   EXPECT_FALSE(a.data().has(unnamed)) << "no sweep ran, so nothing is tested";
   EXPECT_TRUE(a.claims().retained(contract::RetentionClass::data, named));
   EXPECT_TRUE(a.data().has(named));
