@@ -2062,6 +2062,11 @@ std::optional<dannan::contract::TimePoint> Exchange::retry_trigger_due() const {
   return std::min(*_retry_first + _options.convergence_max_delay, _retry_last + _options.convergence_settle);
 }
 
+bool Exchange::unfounded() const {
+  const auto& replica = _space->replica();
+  return _failed && !replica.recovery_required() && replica.committed_generation() <= 1 && known_generation() <= 1;
+}
+
 std::optional<dannan::contract::TimePoint> Exchange::turn_due() const {
   if (!_demand.pending()) return std::nullopt;
   const auto now = _time.now();

@@ -1218,14 +1218,25 @@ std::vector<heads::RepairTurn> Node::convergence_round_locked(std::stop_token st
   std::vector<heads::RepairTurn> turns;
   // A peer that does not answer is waited for once a round, not once a space.
   heads::PeersPassedOver passed_over;
-  if (_spaces)
+  if (_spaces) {
+    bool founded = false;
     for (auto* exchange : _spaces->exchanges()) {
       turns.push_back(exchange->repair_turn(stop, forced, &passed_over));
-      state.hold_pass = state.hold_pass || turns.back().hold_pass;
-      state.dirty = state.dirty || turns.back().dirty;
+      turns.back().unfounded = exchange->unfounded();
+      if (turns.back().unfounded) state.unfounded.push_back(exchange->name());
+      founded = founded || exchange->space().replica().committed_generation() > 1;
     }
+    // A space nobody could found names nothing, and may wait for good on a member away: it holds
+    // back no other space's work. A node with no space founded has not met its cluster, and waits.
+    for (auto& turn : turns) {
+      turn.unfounded = turn.unfounded && founded;
+      if (turn.unfounded) continue;
+      state.hold_pass = state.hold_pass || turn.hold_pass;
+      state.dirty = state.dirty || turn.dirty;
+    }
+  }
   dannan::contract::Lock lock(_converged_mutex);
-  _converged = state;
+  _converged = std::move(state);
   _converged_events = events;
   return turns;
 }
@@ -1452,6 +1463,7 @@ MaintenanceReport Node::run_maintenance_once() {
   }
   bool metadata_dirty = false;
   for (const auto& turn : report.metadata) {
+    if (turn.unfounded) continue;
     metadata_dirty = metadata_dirty || turn.dirty;
     if (!turn.hold_pass) continue;
     report.gc_skipped = "metadata repair failed with no head to stand on: " + turn.why;
@@ -1590,7 +1602,8 @@ void Node::stop_maintenance() {
 //   maintenance.verify_recorded, maintenance.verify_lost,
 //   maintenance.verify_passes, maintenance.heads_repaired,
 //   maintenance.history_truncations;
-//   heads.spaces; and for each space under heads.<name>.: generation, history_records,
+//   heads.spaces, heads.unfounded (the spaces nobody could found yet, by name,
+//   comma-separated); and for each space under heads.<name>.: generation, history_records,
 //   history_file_bytes, history_resident_payload_bytes, historical_requests,
 //   historical_reconstructions, historical_deltas_applied,
 //   materialization_cache_hits, _misses, _evictions, _entries, _bytes, _limit_bytes,
@@ -1653,6 +1666,9 @@ void Node::publish_status() {
   if (_spaces) {
     const auto exchanges = _spaces->exchanges();
     put("heads.spaces", u64(exchanges.size()));
+    std::string unfounded;
+    for (const auto& name : convergence_state().unfounded) unfounded += (unfounded.empty() ? "" : ",") + name;
+    put("heads.unfounded", unfounded);
     uint64_t advert_refused_spaces = 0;
     for (const auto* exchange_const : exchanges) {
       auto* exchange = const_cast<heads::Exchange*>(exchange_const);

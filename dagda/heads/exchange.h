@@ -202,6 +202,9 @@ struct DAGDA_EXPORT RepairTurn {
   /// The run failed with recovery required or no head yet: nothing else in the pass may
   /// proceed (maintenance.cpp:514-517). Macha rethrows; this is that, as evidence.
   bool hold_pass = false;
+  /// Exchange::unfounded(), with another space of the node founded: `hold_pass` and `dirty` are
+  /// this space's own, and hold back nothing of the others'. The node's round sets it.
+  bool unfounded = false;
   std::string why;  ///< Why the run failed or waited; empty otherwise.
 };
 
@@ -408,6 +411,9 @@ class DAGDA_EXPORT Exchange {
   /// turns of its spaces: the peers in it are passed over, and those that leave an ask of this turn's
   /// unanswered join it. None: this turn's alone. Throws only what a stop throws.
   RepairTurn repair_turn(std::stop_token stop, bool forced = false, PeersPassedOver* round = nullptr);
+  /// Nobody is known to have founded the space and the last run could not: genesis alone here, no
+  /// head lost, no later generation heard of. It names nothing. As repair_turn(), one owner at a time.
+  bool unfounded() const;
   /// When a turn next has anything to do, with demand standing.
   std::optional<dannan::contract::TimePoint> turn_due() const;
 

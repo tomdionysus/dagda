@@ -606,7 +606,8 @@ class DAGDA_EXPORT Node {
   /// Runs a pass now, as run_maintenance_waits says: metadata repair on each space,
   /// then GC, repair and the local stages. A space whose repair holds the pass (no head
   /// to stand on) ends it after metadata repair, saying why in gc_skipped; dirty metadata
-  /// holds GC's marking. A failed repair pass is logged and its report left empty.
+  /// holds GC's marking. A space nobody could found does neither beside a founded one: Status
+  /// names it (heads.unfounded). A failed repair pass is logged and its report left empty.
   /// The local stages are due as well, with full credit and a whole verify pass,
   /// though the scrub still only when its campaign is and the verify not during
   /// its day's rest. An empty report when the node is not running.
@@ -756,6 +757,9 @@ class DAGDA_EXPORT Node {
     bool hold_pass = true;
     // Demand stands in a space, or came since the round began.
     bool dirty = true;
+    // The spaces nobody could found, by name (Exchange::unfounded()). Beside a founded one
+    // they count in neither of the above.
+    std::vector<std::string> unfounded{};
   };
   ConvergenceState convergence_state() const DANNAN_EXCLUDES(_converged_mutex);
   // The metadata and membership events so far: each is a round's demand.
