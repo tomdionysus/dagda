@@ -248,8 +248,8 @@ class ScriptedBarrier final : public ClaimBarrier {
     return control_holds;
   }
   // Every commit is owed, under a ticket of its own, unless the record is `full`.
-  uint64_t owe_peers(const Dot& dot, const std::vector<ObjectId>& elsewhere) override {
-    note({"owe", elsewhere, dot});
+  uint64_t owe_peers(const Dot& dot, const std::vector<ObjectId>& ids) override {
+    note({"owe", ids, dot});
     if (full) throw heads::HeadsNotReady(std::string(Space::owed_full_refusal));
     std::lock_guard lock(_mutex);
     return ++_last_ticket;
