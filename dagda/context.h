@@ -267,22 +267,25 @@ struct HeadListing {
 /// Whether this node is caught up with its peers in one space (Context::Heads::caught_up). A host
 /// acts on `caught_up` alone; the rest is evidence for Status and audit. A peer's head is covered
 /// when it is this node's committed head, an ancestor of it, or held here with a clock the committed
-/// head's covers. The holders are the members of Dannan's agreed roster, less this node, those
-/// where the space is not open and the departed; one not active in the roster is unheard. A space
-/// with SpaceSpec::majority is caught up when this node and the holders it covers are more than half
-/// of the holders, this node counted. Any other is caught up when this node heard every active
-/// holder, heard more than half of the holders, this node counted, and covers every holder it heard:
-/// a node cut off from most of the cluster is never caught up, and a member down past dead_after
-/// does not hold the rest back. `unheard` names every holder not heard, so a host that needs all
-/// checks that it is empty. A head only an unheard holder has is as lost as that holder until
-/// RegisterOptions::majority (0.9.0) closes the gap for a write. With no peer holding the space it
-/// is caught up, with `peers_compared` zero. A node-local space is always caught up.
+/// head's covers. The members are those of Dannan's agreed roster (Context::Nodes::members()); one
+/// not active is unheard. A space with SpaceSpec::majority is caught up when this node and the
+/// members it covers are more than half of the members, the set a majority write counts: one that
+/// stopped in an orderly way, or has not opened the space, is counted and not covered. Any other
+/// counts the holders, the members less this node, those where the space is not open and the
+/// departed (stopped in an orderly way, drained or stood down). It is caught up when this node heard
+/// every active holder, heard more than half of the holders, this node counted, and covers every
+/// holder it heard: a node cut off from most of the cluster is never caught up, a member down past
+/// dead_after does not hold the rest back, and with no peer holding the space it is caught up, with
+/// `peers_compared` zero. `unheard` names every member not heard, the departed included, so a host
+/// that needs all checks that it is empty. A head only an unheard member has is as lost as that
+/// member, unless the write asked for a majority (RegisterOptions::majority). A node-local space is
+/// always caught up.
 struct DAGDA_EXPORT CaughtUp {
   bool finished = false;                  ///< An answer could be had: the space is open here and the node is not stopping.
   bool caught_up = false;                 ///< What a host acts on.
-  size_t peers_compared = 0;              ///< Holders whose heads were compared.
+  size_t peers_compared = 0;              ///< Peers whose heads were compared.
   std::vector<heads::BehindPeer> behind;  ///< Every head a holder has that this node does not cover.
-  std::vector<heads::NodeId> unheard;     ///< Holders that did not answer (for a fresh answer, not since the call).
+  std::vector<heads::NodeId> unheard;     ///< Members that did not answer (for a fresh answer, not since the call), the departed included.
   heads::HeadIdentity at;                 ///< This node's committed head, the one compared.
   std::string why;                        ///< Why there is no answer: heads off, no such space open here, or stopping.
 };

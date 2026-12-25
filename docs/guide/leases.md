@@ -145,7 +145,8 @@ A member that has gone for good keeps its place in the count until an operator r
 runs on, so a host whose own retirement step is fenced by a lease must let the operator retire first, or a cluster of
 two that has lost one can never take that lease again. Retire only a node that will not come back: retiring one that is
 merely cut off gives both sides a majority again. Join new nodes to a whole cluster, not to one side of a split, for
-the same reason. Standing a member down (`Nodes::stand_down()`) does not take it out of this count.
+the same reason. Change one member at a time, and let every node left be caught up before the next
+(@ref caught_up "Caught up"). Standing a member down (`Nodes::stand_down()`) does not take it out of this count.
 
 Every majority counts this way. A space opened with `RegisterOptions::majority` counts the agreed members too (0.9.0):
 a commit there that half or more of the members cannot take stands on its node, short of its majority

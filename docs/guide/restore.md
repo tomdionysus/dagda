@@ -127,8 +127,8 @@ and votes having forgotten promises.
 
 The node's view of every space is the backup's until its peers' heads arrive. Wait in each space
 for a `Freshness::fresh` answer of `caught_up` whose `peers_compared` is the number of other nodes
-that hold it (@ref caught_up "Caught up"). With no peer up the answer is true and `peers_compared` is zero,
-so the count matters here.
+that hold it (@ref caught_up "Caught up"). In a space without a majority the answer can be true with peers
+that stopped in an orderly way left out, so the count matters here; `unheard` names them.
 
 ## Replacing a DATA disk {#replace-disk}
 

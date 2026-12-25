@@ -13,21 +13,39 @@ the space. A peer's head is covered when it is the committed head, an ancestor o
 held here whose clock the committed head's clock covers: every mutation it holds is in the
 committed head too.
 
-Which peers count. From 0.8.6 the holders are the cluster's agreed members, less this node and
-those that answer that the space is not open there. A member that is not active (cut off, or past
-Dannan's `dead_after`) is still a holder, and is counted as unheard. Before 0.8.6 only the active
-members counted, so a node cut off from every holder compared none and answered caught up.
+Which peers count. From 0.8.6 the count starts from the cluster's agreed members
+(`Nodes::members()`), which only a retirement makes fewer. A member that is not active (cut off, or
+past Dannan's `dead_after`) is still a member, and is unheard. Before 0.8.6 only the active members
+counted, so a node cut off from every holder compared none and answered caught up.
 
-- **A majority space** (`SpaceSpec::majority`) is caught up when this node and the holders it
-  covers are more than half of the holders, this node counted. A holder cut off by a split counts
-  against, so the majority side answers as soon as its peers do, and a minority side answers
-  false.
-- **Any other space** is caught up when every active holder has answered, more than half of the
-  holders have, this node counted, and none of them is ahead. A holder that does not answer holds the answer back
-  until it answers or leaves the active set.
-- **No holder at all** (no other agreed member holds the space): caught up, with `peers_compared`
-  zero. There is no separate "alone" value: a host acts on `caught_up` only, and the count is there
-  for Status and audit.
+- **A majority space** (`SpaceSpec::majority`) is caught up when this node and the members it covers
+  are more than half of the members. That is the set a majority write counts, so any write that was
+  acknowledged is on at least one member of the majority that was compared. A member cut off by a
+  split, one that stopped in an orderly way and one that has not opened the space all count against:
+  the majority side of a split answers as soon as its peers do, and a minority side answers false.
+  A peer that is active and not a member counts for nothing. **With two members, stopping one leaves
+  the other neither caught up nor able to finish a write until the first returns or is retired.**
+  Before 0.9.0 the members that had stopped in an orderly way, and those without the space open,
+  were left out, so the last node up could call itself caught up without a write the others had
+  acknowledged.
+- **Any other space** counts the holders: the members less this node, those that answer that the
+  space is not open there, and those that stopped in an orderly way, drained or stood down. It is
+  caught up when every active holder has answered, more than half of the holders have, this node
+  counted, and none of them is ahead. A holder that does not answer holds the answer back until it
+  answers or leaves the active set; a planned stop holds nothing back.
+- **No holder at all**, in a space without a majority (no other member holds it): caught up, with
+  `peers_compared` zero. There is no separate "alone" value: a host acts on `caught_up` only, and the
+  count is there for Status and audit.
+
+Every member not heard is named in `unheard`, whatever the space's rule. From 0.9.0 that includes one
+that stopped in an orderly way, so a host that needs every member checks that `unheard` is empty, and
+then waits through a planned stop too. A member that answers that the space is not open there was
+heard, and is not named.
+
+Retiring a member (`Nodes::retire()`) takes it out of what a caught-up answer counts and what a
+majority write counts together. Change the members one at a time, one retired or one joined, and let
+every node left be caught up before the next. Two changes before a write has spread can leave a
+majority that never held it. Nothing refuses the second change today: it is the operator's to keep.
 
 A peer head this node does not cover is fetched. With maintenance on, the convergence loop's next
 run does it. With maintenance off, from 0.8.6, one catch-up read at a time runs for it, bounded by
@@ -41,9 +59,9 @@ A node-local space has no peers and is always caught up.
 `dagda::CaughtUp` is evidence, not a boolean:
 
 - `caught_up`, what a host acts on;
-- `peers_compared`, how many holders were compared;
+- `peers_compared`, how many peers were compared;
 - `behind`, each peer head this node does not cover, by peer;
-- `unheard`, the holders that did not answer;
+- `unheard`, the members that did not answer, those that stopped in an orderly way included;
 - `at`, the committed head compared.
 
 A true answer or notice moves the space's current view to `at` before it is posted, so a read

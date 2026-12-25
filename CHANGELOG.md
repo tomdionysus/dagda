@@ -15,6 +15,15 @@ and the storage key (below).
 
 Changed:
 
+- **NOTICE: caught up counts what a majority write counts, and names the members that stopped.** In a space with
+  `majority`, a node is caught up when it and the members it covers are more than half of Dannan's agreed members, the
+  set a write there needs a majority of. Members that had stopped in an orderly way, and those answering that the
+  space is not open there, were left out of the count, so the last node up could report itself caught up without a
+  write the others had acknowledged (Louhi's finding). A peer active and outside the agreed roster now counts for
+  nothing. **With two members, a clean stop of one leaves the other neither caught up nor able to finish a write until
+  it returns or is retired.** In a space without a majority the answer is decided as before, but `CaughtUp::unheard`
+  now names a member that stopped in an orderly way: a host that waits for it to be empty waits through a planned
+  stop too. `docs/guide/caught-up.md` has the rules, and why members are changed one at a time.
 - **The domain key wrap is post-quantum (wrap/2).** A domain key is wrapped to a member by the hybrid KEM
   X25519MLKEM768, the shared secret through HKDF-SHA384 into an AES-256-GCM key, the record signed by the wrapper's
   identity key. The wrap key pair is the KEM's, derived from a node-local seed. Every algorithm is a port of

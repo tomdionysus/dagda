@@ -102,7 +102,7 @@ uint64_t CaughtUpTracker::watch(boost::asio::any_io_executor executor, Answer no
   auto gate = std::make_shared<WatchGate>();
   // A watcher joining a settled table is told where it stands; the rest are told only of a change.
   if (settled_locked()) {
-    auto report = table_report_locked();
+    auto report = report_locked(nullptr);
     _told = report.caught_up;
     post_locked(executor, notice, std::move(report), gate);
   }
@@ -444,8 +444,6 @@ std::set<NodeId> CaughtUpTracker::departed_locked() const {
   return {partition.departed.begin(), partition.departed.end()};
 }
 
-bool CaughtUpTracker::holder_locked(const NodeId& id, const Peer& peer, const std::set<NodeId>& departed) const { return peer.holds && !departed.contains(id); }
-
 void CaughtUpTracker::schedule_locked(Peer& peer, bool force) {
   if (!peer.active) return;
   if (peer.asking) {
@@ -542,12 +540,6 @@ void CaughtUpTracker::ended_locked(Peer& peer, uint64_t round, bool answered) {
 
 // ---- The answer -------------------------------------------------------------
 
-bool CaughtUpTracker::decide(size_t holders, size_t heard, size_t covered, bool active_unheard, bool behind) const noexcept {
-  // This node is counted among the holders, heard and covered by itself.
-  if (_majority) return 2 * (covered + 1) > holders + 1;
-  return !active_unheard && 2 * (heard + 1) > holders + 1 && !behind;
-}
-
 bool CaughtUpTracker::covered_locked(const Acceptance& head) {
   if (head.hash == _covered_against) return true;
   if (const auto found = _covered.find(head.hash); found != _covered.end()) return found->second;
@@ -591,7 +583,45 @@ void CaughtUpTracker::compare_locked(const NodeId& peer, const std::vector<Accep
   if (all) ++covered;
 }
 
-CaughtUpReport CaughtUpTracker::table_report_locked() {
+CaughtUpReport CaughtUpTracker::report_locked(const Pending* fresh) { return _majority ? majority_report_locked(fresh) : holders_report_locked(fresh); }
+
+const std::vector<Acceptance>* CaughtUpTracker::heads_locked(const NodeId& id, const Peer& peer, const Pending* fresh) const {
+  if (!fresh) return peer.heads ? &*peer.heads : nullptr;
+  const auto found = fresh->fresh.find(id);
+  return found == fresh->fresh.end() ? nullptr : &found->second;
+}
+
+CaughtUpReport CaughtUpTracker::majority_report_locked(const Pending* fresh) {
+  against_locked();
+  CaughtUpReport out;
+  out.at = {_covered_generation, _covered_against};
+  // The set a majority write counts (Exchange::majority_nodes): any other, and the two majorities
+  // need not meet, so a node could be whole without a write that was acknowledged.
+  const auto self = _services.context.identity().id();
+  const auto members = _services.context.nodes().members();
+  const bool counted = members.empty() || members.contains(self);
+  size_t covered = 0;
+  for (const auto& id : members) {
+    if (id == self) continue;
+    const auto found = _peers.find(id);
+    if (found == _peers.end()) {
+      out.unheard.push_back(id);
+      continue;
+    }
+    const auto& peer = found->second;
+    if (const auto* heads = heads_locked(id, peer, fresh)) {
+      compare_locked(id, *heads, out, covered);
+      continue;
+    }
+    // One that answered that the space is not open there was heard. It covers nothing all the same.
+    const bool not_open = peer.active && !peer.holds && !(fresh && fresh->awaiting.contains(id));
+    if (!not_open) out.unheard.push_back(id);
+  }
+  out.caught_up = 2 * (covered + (counted ? 1 : 0)) > std::max<size_t>(members.size(), 1);
+  return out;
+}
+
+CaughtUpReport CaughtUpTracker::holders_report_locked(const Pending* fresh) {
   against_locked();
   CaughtUpReport out;
   out.at = {_covered_generation, _covered_against};
@@ -601,42 +631,21 @@ CaughtUpReport CaughtUpTracker::table_report_locked() {
   size_t covered = 0;
   bool active_unheard = false;
   for (const auto& [id, peer] : _peers) {
-    if (!holder_locked(id, peer, departed)) continue;
+    if (!peer.holds || (fresh && !fresh->holders.contains(id))) continue;
+    const auto* heads = heads_locked(id, peer, fresh);
+    if (!heads) out.unheard.push_back(id);
+    // One that stopped in an orderly way is named, and holds nothing back.
+    if (departed.contains(id)) continue;
     ++holders;
-    if (peer.heads) {
+    if (heads) {
       ++heard;
-      compare_locked(id, *peer.heads, out, covered);
+      compare_locked(id, *heads, out, covered);
     } else {
-      out.unheard.push_back(id);
       active_unheard = active_unheard || peer.active;
     }
   }
-  out.caught_up = decide(holders, heard, covered, active_unheard, !out.behind.empty());
-  return out;
-}
-
-CaughtUpReport CaughtUpTracker::fresh_report_locked(const Pending& pending) {
-  against_locked();
-  CaughtUpReport out;
-  out.at = {_covered_generation, _covered_against};
-  const auto departed = departed_locked();
-  size_t holders = 0;
-  size_t heard = 0;
-  size_t covered = 0;
-  bool active_unheard = false;
-  for (const auto& id : pending.holders) {
-    const auto peer = _peers.find(id);
-    if (peer == _peers.end() || !holder_locked(id, peer->second, departed)) continue;
-    ++holders;
-    if (const auto found = pending.fresh.find(id); found != pending.fresh.end()) {
-      ++heard;
-      compare_locked(id, found->second, out, covered);
-    } else {
-      out.unheard.push_back(id);
-      active_unheard = active_unheard || peer->second.active;
-    }
-  }
-  out.caught_up = decide(holders, heard, covered, active_unheard, !out.behind.empty());
+  // This node is counted among the holders, and heard.
+  out.caught_up = !active_unheard && 2 * (heard + 1) > holders + 1 && out.behind.empty();
   return out;
 }
 
@@ -659,11 +668,11 @@ void CaughtUpTracker::settle_locked(std::optional<uint64_t> due) {
     const bool late = due && *due == at->first;
     std::optional<CaughtUpReport> answer;
     if (pending.freshness == Freshness::table) {
-      if (late || pending.awaiting.empty()) answer = table_report_locked();
+      if (late || pending.awaiting.empty()) answer = report_locked(nullptr);
     } else {
       // Fresh waits, by its deadline, for the rule to hold over what was answered after the call:
       // this node's own head moving can make it hold.
-      auto report = fresh_report_locked(pending);
+      auto report = report_locked(&pending);
       if (late || report.caught_up) answer = std::move(report);
     }
     if (!answer) {
@@ -675,7 +684,7 @@ void CaughtUpTracker::settle_locked(std::optional<uint64_t> due) {
     at = _pending.erase(at);
   }
   if (!_watchers.empty() && settled_locked()) {
-    auto report = table_report_locked();
+    auto report = report_locked(nullptr);
     if (!_told || *_told != report.caught_up) {
       _told = report.caught_up;
       for (const auto& [_, watcher] : _watchers) post_locked(watcher.executor, watcher.notice, report, watcher.gate);
