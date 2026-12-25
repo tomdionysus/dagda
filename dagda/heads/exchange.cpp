@@ -58,6 +58,10 @@ thread_local const OfferBound* current_offer = nullptr;
 constexpr std::string_view space_not_open = "space_not_open";
 constexpr std::string_view space_held_not_open = "space_held_not_open";
 
+// Whether a peer refused a message as of a type nothing on it handles: Dannan's own answer for a type
+// no hosted system bound. Told by the status, whose code and text are Dannan's to word.
+bool unhandled_there(const dannan::net::Refusal& refusal) { return refusal.status == 501; }
+
 // A merge that cannot be made with what this node can reach now.
 struct MergeUnavailable : std::runtime_error {
   using std::runtime_error::runtime_error;
@@ -218,7 +222,7 @@ void Exchange::attach(Space& space) {
       .unhandled =
           [](const Message& reply) {
             const auto refusal = dannan::net::refusal_of(reply);
-            return refusal && refusal->code == "unrecognised";
+            return refusal && unhandled_there(*refusal);
           },
       .generation_advert = _services.generation_advert,
       .behind = [this](const Acceptance& head) { note_behind(head); },
@@ -1073,7 +1077,7 @@ bool Exchange::holds_none(const Peer& owner, const Message& reply) const {
   if (refusal->code == space_not_open) return (forms & forms_keep_both) != 0;
   // Only a member that runs no Dagda, or says that its Dagda keeps no heads: one with heads off over
   // a state that has the space handles no message either.
-  return refusal->code == "unrecognised" && owner.incarnation != NodeId{} && (!store::shows_dagda(owner) || (forms & forms_no_heads));
+  return unhandled_there(*refusal) && owner.incarnation != NodeId{} && (!store::shows_dagda(owner) || (forms & forms_no_heads));
 }
 
 bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause) {
