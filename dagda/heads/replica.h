@@ -272,7 +272,11 @@ class DAGDA_EXPORT Replica {
   // How long a cut keeps a commit stored here and never accepted, by default: the exchange passes its own.
   static constexpr std::chrono::milliseconds default_unaccepted_kept{std::chrono::minutes(31)};
   // Re-roots history at the sole accepted head once it is the committed record and
-  // a threshold is met. Never with two heads. Each node does so alone.
+  // a threshold is met. Never with two heads. Each node does so alone. A commit stored and not
+  // in the committed head's ancestry (an offer whose accept has not come, a second writer's
+  // sibling) is carried past the root as a whole entry until it has been stored longer than
+  // `keep_unaccepted` on the steady clock; then it goes, and is logged. A cut that would leave the
+  // history no shorter is not made.
   bool compact_history_if_safe(size_t record_threshold = 256, uint64_t byte_threshold = 64ULL * 1024 * 1024,
                                std::chrono::milliseconds keep_unaccepted = default_unaccepted_kept) DANNAN_EXCLUDES(_mutex, _durable_mutex);
 
@@ -286,6 +290,8 @@ class DAGDA_EXPORT Replica {
     HistoryEntry::Body body = HistoryEntry::Body::full;
     uint64_t file_offset = 0;
     uint64_t frame_bytes = 0;
+    // When this node stored it, on the steady clock; what retires one never accepted.
+    dannan::contract::TimePoint stored_at{};
   };
   struct MaterializedEntry {
     std::shared_ptr<const Materialization> value;
@@ -325,7 +331,8 @@ class DAGDA_EXPORT Replica {
   void load_journal() DANNAN_REQUIRES(_mutex);
   Bytes encode_history_frame(const HistoryEntry& entry) const;
   HistoryEntry read_history_entry(const HistoryIndexEntry& index) const;
-  static HistoryIndexEntry index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes);
+  // Stamped as stored now, on the steady clock: a reopen stamps every entry again.
+  HistoryIndexEntry index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes) const;
   // Writes a frame at `at`, where the history's good bytes end: what a write that failed left past it
   // is cut off first. One that fails leaves nothing, if the disk lets it be cut, and the next write
   // cuts it otherwise. Logged once when writes begin to fail, and once when one is good again.
@@ -472,6 +479,7 @@ class DAGDA_EXPORT Replica {
   std::atomic_uint64_t _persistence_bytes{0};
   std::atomic_uint64_t _persistence_failures{0};
   std::atomic_uint64_t _unknown_forms{0};
+  std::atomic_uint64_t _unheld_accepts{0};
 };
 
 }  // namespace dagda::heads

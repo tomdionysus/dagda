@@ -124,6 +124,15 @@ Added:
 
 Fixed:
 
+- **A history cut no longer drops a commit that is stored but not yet accepted.** A majority offer stores a commit on
+  a peer and then accepts it there, in two calls. When a peer's history reached 256 records between those calls, its
+  cut re-rooted at the committed head and took the stored commit with it. The accept was then refused without a
+  word, and a healthy commit came back short. The cut now carries every stored entry that is not in the committed
+  head's ancestry: an offer still in flight, or a second writer's sibling. Each goes after the root as a whole entry.
+  It stays until it has been stored, by the node's own steady clock, for longer than the writer's whole offer,
+  doubled (2 x (3 x `call_deadline` + `majority_offer_call`)). Then the next cut lets it go and logs that at info. A
+  refused accept now logs its reason at info, the first and every hundredth. A cut that would leave the history no
+  shorter is not made (`HeadsReplica.ACutKeepsACommitStoredAndNotYetAccepted` and three more).
 - **A lease with an empty name, a scope holding a NUL, or a key past `max_lease_name` is `invalid` at once.** An
   empty name was written as a lease keyed by its scope alone, and an over-long one failed only after the
   majority read had been spent; now acquire, take-over and release answer `invalid` and ask nothing of any node.
