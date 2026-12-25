@@ -6,6 +6,10 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
+**From LDC, 12:30Z:** the maintainer chose Dannan 0.16.0 for the shares (Dannan's g5, after g4 and before its part 6); 0.9.0 repins onto it. Item 5 accepted, no rerun. LDC puts the law text to the maintainer before carrying it.
+
+**Claim stripes, waits on LDC to place it in 0.9.0:** `ClaimLocks::stripes` 64 to 32 (object_lock.h:94). A batch of a few hundred ids holds all 64 and `deleting()` takes the 65th, past TSan's deadlock detector (Ilmarinen's ServeTest hangs on it; two of our cases run apart for it). In memory only, no format or message change, no more journal syncs; the cost is more unrelated ids sharing a stripe. Not chosen: splitting batches at 64 stripes, which costs journal writes and misses the two direct `lock(ids)` callers. Proof when placed: one of the two cases with the detector on, red then green, once each.
+
 **0.8.7, 12:28Z:** the lock-order case under TSan on build node A, once each: red on 0.8.6 (lock-order-inversion between the caught-up tracker and the watch gate), green with the mend (no report). The Release build and the whole suite follow there in one job (claim `main`, 2 cores, until 14:58Z).
 
 **12:30Z:** B's first run stopped at a build error, not a test: g++'s dangling-else warning at node_maintenance_test.cpp:1742, braced before on build node A's copies only. Now a commit on the stack, cherry-picked to wt-share, wt-hold, wt-downcalls and wt-ownreads, and made in the staged trees on build node C and build node D. The run was started again on build node C (claim `downcalls`, until 14:50Z), with D's hold-run.sh after it in the same job.
