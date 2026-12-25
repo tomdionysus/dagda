@@ -42,7 +42,8 @@ Changed:
   caught-up answer, left a view of the genesis record in a space not founded yet. For 250 ms after, `local` and
   `converged` reads were answered from it as finished, with no member asked. Now they leave none, and a read asks the
   members as it always should have. A `current` read of such a space finds nothing, where it could find an empty view.
-  The space still holds no sweep back, unless this node's replica of it lost its heads and has not recovered them.
+  The space still holds no sweep back, unless this node's replica of it lost its heads and has not recovered them, or
+  the node is configured as a joiner (`ExchangeOptions::joiner`), where it holds the sweep until founded, as before.
 - **A keep-both space sweeps a tombstone only when every member that may hold the space is known to have it.** A
   member whose state has a head space it has not opened yet now answers `space_held_not_open` in place of
   `space_not_open`, and holds the sweep, named in `sweep_held_by`, until it opens the space or is retired. Before, a

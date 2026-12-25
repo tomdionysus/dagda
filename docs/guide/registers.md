@@ -435,8 +435,9 @@ which agree with it:
 `may_land` is the default, so a case nobody foresaw reads as the safe one.
 
 Until a space is founded a `current` read finds no view, and any other read asks the members first.
-Neither the collector's inventory nor a caught-up answer changes that, and an unfounded space holds no
-sweep back.
+Neither the collector's inventory nor a caught-up answer changes that. An unfounded space holds no sweep
+back, except on a node configured as a joiner, or one whose replica of the space lost its heads and has
+not recovered them.
 
 The first commit into a space a node holds only at genesis reads its peers first, and may found the
 space. That read is bounded by the commit's deadline, less a tenth of it (500 ms at most) kept back

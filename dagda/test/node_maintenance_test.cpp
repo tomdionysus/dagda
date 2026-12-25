@@ -517,6 +517,45 @@ TEST(NodeMaintenance, WhatAPeersUnheardFoundingNamesIsNotCollected) {
   a.stop();
 }
 
+// Genesis alone is not proof that nothing was written: this node's heads file is one from before the
+// founding, put back over a checkpoint that is past it. The replica knows it must recover, and until it
+// has, what the lost head named is unknown and the inventory is not complete.
+TEST(NodeMaintenance, AReplicaThatLostItsHeadsIsNotCountedAsUnfounded) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  const std::string name = "test/lost-heads";
+  auto registers = Context::Registers::defaults();
+  registers.unread = [stranger = heads::NodeId::random()] { return std::vector<heads::NodeId>{stranger}; };
+  const auto unfounded = a.api().registers().open(name, registers, register_deadline);
+  ASSERT_TRUE(unfounded.opened) << unfounded.why;
+  const auto file = heads::space_directory(a.state(), unfounded.space) / "heads.meta";
+  a.stop();
+  ASSERT_TRUE(std::filesystem::exists(file));
+  dannan::test::TempDir saved;
+  std::filesystem::copy_file(file, saved.path() / "heads.meta");
+
+  a.start();
+  const auto space = open_registers(a, name);
+  ASSERT_EQ(space, unfounded.space);
+  ASSERT_TRUE(commit_refs(a, space, "k", {orphan(a, 90)}));
+  a.stop();
+  std::filesystem::copy_file(saved.path() / "heads.meta", file, std::filesystem::copy_options::overwrite_existing);
+
+  a.start();
+  const auto opened = a.api().registers().open(name, registers, register_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  auto* here = a.dagda_node().spaces()->find(space);
+  ASSERT_NE(here, nullptr);
+  ASSERT_TRUE(here->replica().recovery_required()) << "nothing was lost, so nothing is tested";
+  const auto held = here->usable_head_identities();
+  ASSERT_EQ(held.size(), 1u);
+  ASSERT_LE(held.front().generation, 1u);
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  EXPECT_FALSE(provider.inventory({}).complete);
+  a.stop();
+}
+
 // Another author's commit on `parent`, as a peer makes it: key `key` naming `refs`.
 heads::Record peer_commit(ClusterNode& node, const heads::SpaceId& space, const heads::SpaceView& parent, const heads::Record& record, const std::string& key,
                           std::vector<store::ObjectId> refs) {
