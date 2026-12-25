@@ -40,7 +40,20 @@ Collection ties the object to the entry naming it, which P0 stage 2 gives.
 - **`ephemeral`:** a reference may sit on one node until its merge run is sent, and a cut-off node keeps answering, so that can last. The rule Mimir needs: an object not yet on a majority is never collected by a node other than the one holding the reference.
 - Agreed: an object readable locally at once, replicated after, with its state visible. Mimir sets the grace before a key's commit.
 - **Collections past 1 MiB are in scope, as a section** (the coordinator). Mimir owes the shape; tell Mimir when the design begins.
-- Valkey figures (SET at 1, 2, 4, 8, 16 MiB, one connection) come when Mimir next holds cores.
+- **Valkey figures, received 2026-12-25; for sizing, not a gate.** Valkey 8.1.1 on build node C (Pi 5, NVMe, ext4), one connection over
+  loopback, no pipelining, 1 GiB over 8 keys a cell, a fresh server a cell, one run. SETs a second (p50 ms / p99 ms):
+
+  | size | no AOF | AOF everysec | AOF always |
+  |---|---|---|---|
+  | 1 MiB | 1,101 (0.87 / 1.7) | 233 (2.4 / 52) | 88 (10.0 / 36) |
+  | 2 MiB | 531 (1.8 / 2.9) | 121 (4.6 / 73) | 36 (26.2 / 63) |
+  | 4 MiB | 266 (3.6 / 6.5) | 44 (11.2 / 178) | 17 (60.2 / 81) |
+  | 8 MiB | 80 (11.9 / 26) | 18 (38.1 / 248) | 17 (55.4 / 109) |
+  | 16 MiB | 37 (26.5 / 35) | 9.1 (80.1 / 407) | 9.4 (101.6 / 130) |
+
+  Limits, Mimir's: Dagda and Ath each held a core there, so disk and memory were shared; "always" moved 69 to 88 MiB/s up to
+  4 MiB and 138 to 151 at 8 and 16, unexplained; one node, no replica, no network to peers. Mimir reruns on a quiet machine any
+  cell that decides something.
 
 ## Aonbharr's needs (2026-12-23)
 
@@ -172,7 +185,7 @@ words are "a larger value lives in Dagda by reference". For a collection Mimir r
 its structure split over registers, none past the limit, no message past a round. Mimir's file has a table of the two other
 readings and why each costs an object write per member write; the design carries that section.
 
-Still owed by Mimir: the Valkey SET figures (1 to 16 MiB) when it holds cores; its 2026-12-15 proposal brought up to the
+Still owed by Mimir (the Valkey SET figures came 2026-12-25, above): its 2026-12-15 proposal brought up to the
 one-piece shape when Dagda asks.
 
 ## What the code does today (read 2026-12-23 on `feature/dannan-0160`; lines are that branch's)
