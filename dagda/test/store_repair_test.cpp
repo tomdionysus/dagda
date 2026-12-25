@@ -527,6 +527,41 @@ TEST(StoreRepair, ASettledPassIsNotMadeAgainOverTheSameLists) {
   EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 5 * held.size());
 }
 
+// What is listed is not what there is to do: an object asked for and refused stays listed and
+// is due again only when its retry is.
+TEST(StoreRepair, ThePullsDueAreSaidBesideThePullsListed) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(2);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  auto& peer = cluster.add("peer", options(2));
+  peer.interpose([](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::get_object || seen == message::get_objects) return Handled::failed(503, "storage_busy", "busy");
+    return std::nullopt;
+  });
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto ids = unheld_ids(12);
+  const RepairLists lists{inventory_of(ids), list_of(ids), lacks_of({}), {}};
+  constexpr uint64_t budget = 64ULL * 1024 * 1024;
+
+  // No credit: nothing starts, and everything listed is still to be tried.
+  (void)landed_step(node.store(), lists, 0);
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_listed, ids.size());
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_due, ids.size());
+
+  bool complete = false;
+  for (int step = 0; step < 20 && !complete; ++step) complete = landed_step(node.store(), lists, budget).complete;
+  ASSERT_TRUE(complete);
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_listed, ids.size());
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_due, 0u);
+
+  time.advance(1s);
+  (void)landed_step(node.store(), lists, 0);
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_due, ids.size());
+}
+
 // An object passed because nobody present could supply it has no retry of its own: a settled
 // pass is made again as soon as one of them can be had, not at the end of the rest.
 TEST(StoreRepair, ASettledPassIsMadeAgainWhenWhatWasUnavailableCanBeHad) {

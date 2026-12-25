@@ -156,6 +156,20 @@ enum class RepairSettled : uint8_t { credit, yielded, more_work, waiting_for_cre
 /// began the turn, as Macha's does (maintenance.cpp:710-714).
 enum class PeerReading : uint8_t { each_time, as_begun };
 
+/// Why repair has more to do, as the last turn left it: what settle() found first, asked in
+/// this order. `nothing`: the turn left nothing owing.
+enum class RepairOwing : uint8_t {
+  nothing,
+  credit,        ///< The transfer ran out of credit.
+  higher_class,  ///< It gave way to user access or bulk writes.
+  in_flight,     ///< Transfers started and not landed.
+  pass,          ///< The pass over the lists has not ended.
+  restored,      ///< A claim walk brought an object back.
+  landed,        ///< A transfer landed.
+  claim_walk,    ///< A claim walk has claims left.
+  claim_credit,  ///< A claim walk waits for credit.
+};
+
 /// How often each gate was noted since the start, and the last one.
 struct DAGDA_EXPORT RepairGates {
   /// Times RepairGate::ran was noted.
@@ -172,6 +186,12 @@ struct DAGDA_EXPORT RepairGates {
   uint8_t paced_by = 0;
   /// The credit when a gate was last noted, in bytes (Macha's last_credit_bytes).
   uint64_t last_credit_bytes = 0;
+  /// Why repair has more to do, from the last settle(); none before the first.
+  std::optional<RepairOwing> owing;
+  /// How far each claim walk has come, in thousandths of the id space; zero at the start of a
+  /// round. A walk ends a round and begins the next.
+  uint32_t data_walk_per_mille = 0;
+  uint32_t control_walk_per_mille = 0;  ///< The CONTROL walk's, as data_walk_per_mille.
 };
 
 /// The repair stage of a node's maintenance pass (Macha's

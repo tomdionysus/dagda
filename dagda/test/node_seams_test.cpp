@@ -387,6 +387,37 @@ TEST(NodeSeams, TheTraceReachesRepairsClaimWalk) {
   EXPECT_TRUE(trace.saw("claim-walk"));
 }
 
+// How far a claim walk has come is told: a walk is sixteen claims a step, so over many claims it
+// is what keeps repair turning, and nothing else shows that it moves.
+TEST(NodeSeams, WhereTheClaimWalksAreIsTold) {
+  Cluster cluster;
+  auto& node = cluster.add("node");
+  cluster.start_all();
+  dannan::identity::NodeId origin;
+  origin.bytes.fill(7);
+  std::vector<store::ObjectId> ids;
+  for (int n = 0; n < 40; ++n) {
+    const auto bytes = test::numbered(n);
+    ids.push_back(store::object_id(bytes));
+    ASSERT_TRUE(node.data().put(ids.back(), bytes));
+    node.claims().retain(contract::RetentionClass::data, ids.back(), {origin, 1});
+  }
+  std::sort(ids.begin(), ids.end());
+  const auto place = [](const store::ObjectId& id) { return static_cast<uint32_t>((uint32_t{id.bytes[0]} << 8 | id.bytes[1]) * 1000 >> 16); };
+  auto& repair = node.repair();
+  const auto step = [&] {
+    auto turn = repair.begin_turn(node.context().time().source().now(), 0);
+    (void)repair.claim_walks(turn);
+    return repair.gates().data_walk_per_mille;
+  };
+  EXPECT_EQ(repair.gates().data_walk_per_mille, 0u);
+  EXPECT_EQ(step(), place(ids[15]));
+  EXPECT_EQ(step(), place(ids[31]));
+  // The round ends, and the next begins at the start.
+  EXPECT_EQ(step(), 0u);
+  EXPECT_EQ(repair.gates().control_walk_per_mille, 0u);
+}
+
 // Two owners would race: the steps are single owner.
 TEST(NodeSeams, TheCollectorIsNotHandedOutWhileTheNodesThreadRuns) {
   Cluster cluster;
@@ -458,6 +489,11 @@ TEST(NodeSeams, MachasOtherMaintenanceFiguresArePublished) {
                            "repair.push_phase_complete",
                            "repair.unsourceable_sample",
                            "repair.estimated_network_bps",
+                           "repair.pulls_listed",
+                           "repair.pulls_due",
+                           "repair.owing",
+                           "repair.claim_walk.data_per_mille",
+                           "repair.claim_walk.control_per_mille",
                            "activity.foreground_idle_ms",
                            "activity.loader_idle_ms",
                            "cache.capacity_bytes",
