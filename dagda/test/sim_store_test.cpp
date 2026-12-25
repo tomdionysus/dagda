@@ -3097,10 +3097,20 @@ TEST(SimStore, AMemberMarkedThatNoRosterNamesIsNamedApartAndTheOthersAreClaimedO
   ASSERT_TRUE(c.nodes.node(2).context().nodes().retire(c.nodes.id(0)));
   c.nodes.stop(2);
   c.nodes.start(2);
+  // Alone, so that no peer's word of the member reaches it.
+  ASSERT_FALSE(c.nodes.node(2).context().nodes().members().contains(c.nodes.id(0)));
+  EXPECT_TRUE(c.until([&] { return c.status("claims_unknown") == c.names({0}) && c.status("claims_behind") == c.names({1}); }))
+      << "unknown: " << c.status("claims_unknown") << "; behind: " << c.status("claims_behind");
+
   c.nodes.start(1);
   EXPECT_TRUE(c.until([&] { return c.claimed_on(1, ids) == 1; })) << "the member that returned was never claimed on";
-  EXPECT_TRUE(c.until([&] { return c.status("claims_unknown") == c.names({0}) && c.status("claims_behind").empty(); }))
-      << "unknown: " << c.status("claims_unknown") << "; behind: " << c.status("claims_behind");
+  // A retirement is one node's own: a peer that still counts the member may bring it back to the roster
+  // here. It is named under the one line or the other, by the roster, and the mark is kept either way.
+  EXPECT_TRUE(c.until([&] {
+    const bool member = c.nodes.node(2).context().nodes().members().contains(c.nodes.id(0));
+    return c.status(member ? "claims_behind" : "claims_unknown") == c.names({0}) && c.status(member ? "claims_unknown" : "claims_behind").empty();
+  })) << "unknown: "
+      << c.status("claims_unknown") << "; behind: " << c.status("claims_behind");
 }
 
 // What a store of 0.8.6 is at its first open on this version: claims, and no record of what the members

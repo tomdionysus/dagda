@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "dagda/domain/storage_key.h"
+#include "dagda/domain/wrap_keys.h"
 #include "dagda/heads/exchange.h"
 #include "dagda/heads/messages.h"
 #include "dagda/heads/sealed_file.h"
@@ -173,10 +174,12 @@ TEST(HeadsMessages, LanesFramesAndADuplicateRegistration) {
   // The five retired numbers are registered by nobody: their slots stay free.
   for (const int retired : {7, 8, 11, 17, 18}) EXPECT_EQ(table.find(dannan::net::MessageType{static_cast<uint16_t>(512 + retired)}), nullptr) << retired;
 
-  // Dagda's own and the store's, in one table, as a node with no owner's numbers registers them.
+  // The store's, the wrap keys' and the heads' in one table, as a node with no owner's numbers registers
+  // them: a number taken twice keeps every store from opening.
   auto own_table = RouteTable::with_dannan_types();
   Recorder own_routes(own_table);
   store::message::register_types(own_routes);
+  EXPECT_NO_THROW(domain::message::register_wrap_types(own_routes));
   EXPECT_NO_THROW(message::register_types(own_routes, message::Numbers{}));
 }
 
