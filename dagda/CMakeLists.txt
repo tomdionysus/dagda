@@ -15,6 +15,7 @@ add_library(dagda SHARED
   contract/gates.cpp
   contract/horizon.cpp
   contract/time_budget.cpp
+  contract/turn_order.cpp
   contract/work_share.cpp
   domain/domain.cpp
   domain/domain_id.cpp

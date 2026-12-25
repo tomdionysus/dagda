@@ -85,6 +85,7 @@ add_executable(dagda_tests
   node_local_maintenance_test.cpp
   maintenance_gates_test.cpp
   time_budget_test.cpp
+  turn_order_test.cpp
   work_share_test.cpp
   maintenance_steps_test.cpp
   node_maintenance_test.cpp
