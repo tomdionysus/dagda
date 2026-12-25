@@ -31,15 +31,17 @@ The last two cannot be told from the first on the node itself. So no node decide
 
 ## 4. The act
 
-`dagda::agree::SpaceFounding`, one beside each store, given its store, the node's calls, the roster, the clock and an executor. `found(deadline, executor, done)` does:
+`dagda::agree::SpaceFounding`, one for a node, since a Dannan message type takes one handler. It is given the node's calls, the roster, a timer and an executor, and each space's store by name (`serve`). `found(space, deadline, executor, done)` does:
 
-1. **Ask** every member in the agreed roster (`Context::nodes().members()`), itself included. Each answers: nothing kept; bound to these acts; opened by this act; has kept something; or does not serve this space. With it comes a random number drawn when its store was opened.
+1. **Ask** every member in the agreed roster (`Context::nodes().members()`), itself included. Each answers: nothing kept; bound to these acts; opened by this act; has kept something; or does not serve this space. With it comes a random number drawn when its store was opened, and the roster the member keeps.
 2. **Bind.** If every answer allows it, each member is asked to bind to this act's id, quoting the number it gave. The member writes the id to a small sealed file, `founding`, in the store's directory, syncs it and answers. A member that has kept something, was opened, or was opened again since (another number) refuses.
 3. **Wait** `recovery_wait`, so that a promise given by a node before a wipe is past counting.
 4. **Open.** Only when all have bound: each member is told to open. It does so if it is bound to that id and has kept nothing. "Opened by this act" is synced before the store votes.
 5. `Agreement::found(space)`, so the command ends with a space that works.
 
 The answer names what happened at every member, never a bare yes: opened; already founded; or held, with the members that did not answer, or that hold something.
+
+**Rosters are compared.** A node keeps its roster itself. One that lost it knows too few, and would take the members it misses for retired. A member that another counts and this node does not holds the act, by name; so does a roster without a majority of the space's first nodes.
 
 **The whole roster is asked, not only the genesis set,** because slots move. A space may have left its first nodes, and those say "nothing kept" once their disks are replaced.
 
@@ -113,6 +115,7 @@ Three simulated nodes, stepped time, every store on a simulated disk.
 13. **A lone genesis node, wiped:** genesis {A}, members A, B, C; the space has a value; A's store is emptied and A starts with B and C out of reach. It must not vote. When they are back, it recovers the value.
 14. A cluster of one, upgraded in place: it works with no act.
 15. The status and the log before the act: waiting to be founded, the act named, not working.
+16. A member that only the others count holds the act, by name; a node that knows only itself opens nothing.
 
 ## 9. The coordinator's conditions (2026-12-25)
 
