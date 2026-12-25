@@ -476,6 +476,23 @@ short read take its answer rather than asking the same silent peer again, until 
 heard. `Space::converged_short()` counts the reads cut short since start, and
 `Space::converged_short_last()` gives the last one's why.
 
+A read does not wait for a member that is away, and no read is refused because a node is down.
+`SpaceView::unheard` names the agreed members and active peers that have not said what they hold,
+those away among them: any of them may hold a write this view lacks. **A read is whole only when
+`short_why` and `unheard` are both empty.** The two differ in what they stop. A read with a
+`short_why` is not written on, starts no merge and founds nothing. A member in `unheard` stops
+none of that: the space is merged, founded and written as ever, and that member's own head is
+merged when it is heard. Until it returns or is retired it is named in every converged read.
+
+A view is reused for a moment (`ExchangeOptions::view_ttl`, 250 ms, unless a peer says something
+new, and longer while this node itself writes). It keeps what its read heard, and members away by
+now are named as well. The first commit into a space stands on a read of the peers' heads and may
+found the space: `CommitOutcome::unheard`, in `mutation.outcome`, names the members that read had
+not heard. A later commit asks nobody and names nobody. `HeadRead::local` and `HeadRead::current`
+ask nobody, so an empty `unheard` there says nothing (a local read on a node with no head yet
+converges, and names them). A read by majority (`Space::converged_by_majority`) names nobody here:
+short of its majority it says who does not count in `ComparedView::left_out`.
+
 A read takes another node's head for this node's own only once every node of that head's tree is
 here, since the head's author may be the only one that has them. Those not had by the time point
 make the read short; what was fetched stays, and the next read, or maintenance, goes on from there.

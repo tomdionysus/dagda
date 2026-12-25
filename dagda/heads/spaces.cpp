@@ -260,6 +260,7 @@ Space& Spaces::open(SpaceSpec spec) {
   services.view_ttl = _services.exchange.view_ttl;
   services.view_time = _services.exchange.view_time;
   services.remote = [exchanging] { return exchanging->remote_known(); };
+  services.others = [exchanging] { return exchanging->others(); };
   const auto writer = services.self;
   services.scope_refusal = [exchanging, writer] { return exchanging->scope_refusal(writer); };
 

@@ -172,6 +172,9 @@ enum class HeadRead : uint8_t {
 /// not said it reads the form) is finished with no view only when every agreed member and active
 /// peer has answered that it holds no head of it. While one is away, silent, or gives an answer
 /// that does not say, the read is unfinished and `why` names it.
+///
+/// A converged read that finished with a view may not have heard every member: `view->unheard` names
+/// those it did not, and `view->short_why` what its time point cut off. It is whole when both are empty.
 struct DAGDA_EXPORT HeadReadEvidence {
   bool finished = false;                 ///< The read could happen.
   bool stopped = false;                  ///< A long walk was told to stop (contract::MaintenanceStopping).

@@ -303,6 +303,8 @@ class DAGDA_EXPORT Exchange {
   /// epoch, ends the read there instead (a commit's deadline): a founding survey it cuts short
   /// founds nothing, and the read throws HeadsNotReady saying so.
   ConvergedRecord read_base(dannan::contract::TimePoint by = {});
+  /// The agreed members and active peers but this node, and those of them not active now.
+  OtherNodes others() const;
   /// read_base(), and how many of the nodes a majority is of (majority_nodes()) its head covers: a node counts when it
   /// answered the read's survey with its heads and each is in the head's history, never by the
   /// clocks alone. One that did not answer, has not opened this space, or holds a head that could
@@ -483,6 +485,9 @@ class DAGDA_EXPORT Exchange {
     // When the read began: its first survey was given `by - started`, which the time point cut short
     // only if that is less than the survey's own call.
     dannan::contract::TimePoint started{};
+    // The peers whose answer to its last survey said what they hold. One missing here is only named
+    // (SpaceView::unheard); it stops nothing, as one in `left` does.
+    std::set<NodeId> heard{};
     void leave(const std::string& host, std::string_view stage);
     std::string why() const;  // `left`, joined; empty for a whole read.
   };
@@ -506,10 +511,10 @@ class DAGDA_EXPORT Exchange {
   using HeadSurvey = std::vector<std::pair<Peer, Acceptance>>;
   // Every head the `nodes` hold: every peer but those in `missed` is asked at once and given
   // `bound`, and one that leaves it unanswered joins them.
-  // Those that answered that they hold no head join `none`, when given (holds_none()).
+  // Those whose answer says what they hold, their heads or none (holds_none()), join `heard`, when given.
   HeadSurvey discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound, PeersPassedOver& missed,
-                                     std::set<NodeId>* none = nullptr);
-  // Whether `reply` to a head survey proves that `owner` holds no head of the space.
+                                     std::set<NodeId>* heard = nullptr);
+  // Whether `reply`, a refusal of a head survey, proves that `owner` holds no head of the space.
   bool holds_none(const Peer& owner, const dannan::net::Message& reply) const;
   bool replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause);
   // The survey, the import, the fold of what stands (mgr:1127-1315), and the one head left.

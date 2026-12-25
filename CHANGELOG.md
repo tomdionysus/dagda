@@ -24,6 +24,13 @@ Changed:
   it returns or is retired.** In a space without a majority the answer is decided as before, but `CaughtUp::unheard`
   now names a member that stopped in an orderly way: a host that waits for it to be empty waits through a planned
   stop too. `docs/guide/caught-up.md` has the rules, and why members are changed one at a time.
+- **NOTICE: a converged read names the members it did not hear.** `heads::SpaceView::unheard` lists every agreed member
+  and active peer that has not said what it holds, those away among them. A read was called whole when only the peers
+  asked had answered, so a member that was down, or silent for the whole call, went unsaid. A host that must know it
+  has seen every write now checks that `short_why` and `unheard` are both empty. Nothing is refused, delayed or merged
+  differently because of it. `CommitOutcome::unheard` says the same of the read a space's first commit stands on, which
+  may found the space without a member that wrote it alone. Both are new last members of structs in the local API;
+  nothing on the wire or on disk changes. `docs/guide/registers.md`, "A converged read has one time point".
 - **A keep-both space sweeps a tombstone only when every member that may hold the space is known to have it.** A
   member whose state has a head space it has not opened yet now answers `space_held_not_open` in place of
   `space_not_open`, and holds the sweep, named in `sweep_held_by`, until it opens the space or is retired. Before, a

@@ -158,6 +158,20 @@ SpaceView Space::local() {
 }
 
 SpaceView Space::converged() {
+  auto [view, heard] = converged_view();
+  view.unheard = unheard_of(heard);
+  return view;
+}
+
+std::vector<NodeId> Space::unheard_of(const std::set<NodeId>& heard) const {
+  if (!_services.others) return {};
+  auto others = _services.others();
+  const auto& away = others.away;
+  std::erase_if(others.all, [&](const NodeId& id) { return heard.contains(id) && std::find(away.begin(), away.end(), id) == away.end(); });
+  return std::move(others.all);
+}
+
+Space::HeardView Space::converged_view() {
   if (auto cached = cached_view()) return *cached;
   const auto read = read_record();
   const auto& record = read.record;
@@ -167,9 +181,9 @@ SpaceView Space::converged() {
     // error: the coherent state just obtained serves, and the next read refreshes.
     Lock lock(_view_mutex);
     if (_view_state && (_view_generation > record.generation || (_view_generation == record.generation && _view_hash >= record.hash)))
-      return SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
+      return {SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short}, _view_heard_from};
   }
-  return SpaceView{record.generation, 0, record.hash, state_of(record), read.short_why};
+  return {SpaceView{record.generation, 0, record.hash, state_of(record), read.short_why}, read.heard};
 }
 
 ComparedView Space::converged_by_majority(dannan::contract::TimePoint by) {
@@ -186,15 +200,21 @@ ConvergedRecord Space::read_record() {
   // Before any peer is asked: one that speaks while the read is out may have answered it already.
   const auto heard = _services.remote ? std::optional(_services.remote().heard) : std::nullopt;
   // The view as installed: a newer one than this read's stands, with its own label.
-  const auto installed = [&](const Record& record, State state, std::string short_why) -> ConvergedRecord {
-    auto kept = cache_record(record, std::move(state), short_why, heard);
-    if (kept.hash == record.hash) return {std::move(kept), std::move(short_why)};
+  const auto installed = [&](const Record& record, State state, std::string short_why, std::set<NodeId> heard_from) {
+    ConvergedRecord out{cache_record(record, std::move(state), short_why, heard, heard_from)};
+    if (out.record.hash == record.hash) {
+      out.short_why = std::move(short_why);
+      out.heard = std::move(heard_from);
+      return out;
+    }
     Lock lock(_view_mutex);
-    return {std::move(kept), _view_short};
+    out.short_why = _view_short;
+    out.heard = _view_heard_from;
+    return out;
   };
   try {
     auto read = read_uncached();
-    return installed(read.record, state_of(read.record), std::move(read.short_why));
+    return installed(read.record, state_of(read.record), std::move(read.short_why), std::move(read.heard));
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
@@ -205,7 +225,7 @@ ConvergedRecord Space::read_record() {
       if (own.generation > 1) {
         auto why = std::string("this node's own head, the read having failed: ") + error.what();
         noted_short(why);
-        return installed(own, state_of(own), std::move(why));
+        return installed(own, state_of(own), std::move(why), {});
       }
     }
     throw;
@@ -337,13 +357,15 @@ State Space::state_of(const Record& record) const {
   return _spec.codec->decode_full(record.payload);
 }
 
-Record Space::cache_record(const Record& record, State state, std::string short_why, std::optional<uint64_t> heard) {
+Record Space::cache_record(const Record& record, State state, std::string short_why, std::optional<uint64_t> heard,
+                           std::optional<std::set<NodeId>> heard_from) {
   if (_spec.on_head) _spec.on_head(state);
   Lock lock(_view_mutex);
   // Reads can complete out of order; never back to an older record.
   if (_view_record && newer_than(_view_record->generation, _view_record->hash, record)) return *_view_record;
   _view_record = record;
   _view_short = std::move(short_why);
+  if (heard_from) _view_heard_from = std::move(*heard_from);
   view_taken_locked();
   if (heard) _view_heard = std::max(_view_heard, *heard);
   if (!_view_state || _view_generation != record.generation || _view_hash != record.hash) {
@@ -394,16 +416,18 @@ bool Space::view_current_locked(uint64_t generation) const {
 std::optional<ConvergedRecord> Space::cached_record() const {
   Lock lock(_view_mutex);
   if (!_view_record || !view_current_locked(_view_record->generation)) return std::nullopt;
-  return ConvergedRecord{*_view_record, _view_short};
+  ConvergedRecord out{*_view_record, _view_short};
+  out.heard = _view_heard_from;
+  return out;
 }
 
 // The decoded state is valid for its record but no proof the record is current: this
 // honours cached_record()'s lifetime, so a missed notice eventually forces a real read.
-std::optional<SpaceView> Space::cached_view() const {
+std::optional<Space::HeardView> Space::cached_view() const {
   Lock lock(_view_mutex);
   if (!_view_record || !_view_state || _view_record->generation != _view_generation || _view_record->hash != _view_hash) return std::nullopt;
   if (!view_current_locked(_view_generation)) return std::nullopt;
-  return SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short};
+  return HeardView{SpaceView{_view_generation, _view_revision, _view_hash, _view_state, _view_short}, _view_heard_from};
 }
 
 // ---- The commit -------------------------------------------------------------
@@ -497,6 +521,9 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
   std::optional<Dot> dot;
   // The proposal under `dot` that the replica took, if it took one.
   std::optional<Hash256> stands;
+  // Whom the read of the peers' heads that this stands on heard; none while it stands on none.
+  std::optional<std::set<NodeId>> heard;
+  std::vector<NodeId> unheard;
   if (identity && !identity->sequence) throw std::invalid_argument("metadata mutation identity sequence must be non-zero");
 
   // An attempt that only finds this node restored is not counted: it has a new author after it, whom no head names.
@@ -509,6 +536,8 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
       // No write stands on a read cut short (the ruling of 2026-12-13): the caller is told why.
       if (!read.short_why.empty()) throw HeadsNotReady("not written: the read of the peers' heads it would stand on was cut short: " + read.short_why);
       current = std::move(read.record);
+      unheard = unheard_of(read.heard);
+      heard = std::move(read.heard);
       if (recovering) _replica->mark_recovered();
     } else {
       // A mutation asks no peer and waits for no merge. With several heads here it
@@ -521,8 +550,9 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     const auto parent_fields = _spec.codec->head_fields(parent_state);
     const auto covered = [&] {
       owe(current, std::nullopt);
-      (void)cache_record(current, parent_state);
+      (void)cache_record(current, parent_state, {}, std::nullopt, heard);
       CommitOutcome out;
+      out.unheard = unheard;
       out.kind = CommitOutcome::Kind::covered;
       out.record = current;
       out.dot = dot;
@@ -576,7 +606,8 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     if (current.payload == payload) {
       CommitOutcome out;
       out.kind = CommitOutcome::Kind::unchanged;
-      out.record = cache_record(current, next);
+      out.record = cache_record(current, next, {}, std::nullopt, heard);
+      out.unheard = unheard;
       out.dot = dot;
       out.attempts = attempt + 1;
       return out;
@@ -617,7 +648,8 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
       _publish_ms_total.fetch_add(publish_ms, std::memory_order_relaxed);
       raise_to(_retention_ms_max, retention_ms);
       raise_to(_publish_ms_max, publish_ms);
-      (void)cache_record(proposed, next);
+      (void)cache_record(proposed, next, {}, std::nullopt, heard);
+      out.unheard = unheard;
       owe(proposed, OwedClaims{*dot, claims});
       out.record = std::move(proposed);
       out.dot = dot;

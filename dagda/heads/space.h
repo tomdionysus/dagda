@@ -340,8 +340,9 @@ struct DAGDA_EXPORT SpaceView {
   /// said what they hold, those away among them. Any of them may hold a head this view lacks, so a
   /// read is whole only with this and `short_why` both empty. Unlike `short_why` it stops nothing:
   /// the view is merged and written on as ever, and a member's own head is merged when it is heard.
-  /// A cached view keeps the list of the read it came from, with the members away since then added.
-  /// Empty for a view no peer was asked for (Space::local, Space::current) and in a node-local space.
+  /// A cached view stands on whom its read heard; a member away since then is named too. Empty for a
+  /// view no peer was asked for (Space::current, and Space::local where this node has a head), for a
+  /// read by majority (ComparedView::left_out) and in a node-local space.
   std::vector<NodeId> unheard = {};
 };
 
@@ -957,11 +958,23 @@ class DAGDA_EXPORT Space {
   // view from a read cut short, set with it so no reader sees it unlabelled.
   // `heard` is RemoteKnown::heard from before the peers were asked; none from what asked none,
   // which leaves unread whatever they have said.
-  Record cache_record(const Record& record, State state, std::string short_why = {}, std::optional<uint64_t> heard = std::nullopt) DANNAN_EXCLUDES(_view_mutex);
+  // `heard_from` is ConvergedRecord::heard of the read behind the record; none from what asked no
+  // peer, whose view stands on what the last read heard.
+  Record cache_record(const Record& record, State state, std::string short_why = {}, std::optional<uint64_t> heard = std::nullopt,
+                      std::optional<std::set<NodeId>> heard_from = std::nullopt) DANNAN_EXCLUDES(_view_mutex);
   std::optional<ConvergedRecord> cached_record() const DANNAN_EXCLUDES(_view_mutex);
   // Counts a read that served less than a whole one, and keeps what it left.
   void noted_short(const std::string& why) DANNAN_EXCLUDES(_view_mutex);
-  std::optional<SpaceView> cached_view() const DANNAN_EXCLUDES(_view_mutex);
+  // A view, and the peers heard by the read it stands on: `unheard` is told from them at each
+  // answer, so it is right for a member that joined, left or was retired since.
+  struct HeardView {
+    SpaceView view;
+    std::set<NodeId> heard;
+  };
+  std::optional<HeardView> cached_view() const DANNAN_EXCLUDES(_view_mutex);
+  HeardView converged_view();
+  // SpaceView::unheard for a read that heard `heard`. Takes Dannan's locks: never called under one here.
+  std::vector<NodeId> unheard_of(const std::set<NodeId>& heard) const DANNAN_EXCLUDES(_view_mutex);
   // A cached record at `generation` still stands: its lifetime, the peers' epoch, and
   // nothing newer known here or there.
   bool view_current_locked(uint64_t generation) const DANNAN_REQUIRES(_view_mutex);
@@ -1002,6 +1015,8 @@ class DAGDA_EXPORT Space {
   // A view from a read cut short: what it left, and the peers' generation it was read at. It
   // stands while nothing newer is heard, so readers queued behind it take it, not a survey each.
   std::string _view_short DANNAN_GUARDED_BY(_view_mutex);
+  // The peers the last read heard: nobody before one, or after one that failed.
+  std::set<NodeId> _view_heard_from DANNAN_GUARDED_BY(_view_mutex);
   uint64_t _view_remote_generation DANNAN_GUARDED_BY(_view_mutex) = 0;
   std::string _converged_short_last DANNAN_GUARDED_BY(_view_mutex);
   std::atomic_uint64_t _converged_short{0};

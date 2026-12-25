@@ -1006,16 +1006,18 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
 Exchange::HeadSurvey Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound,
-                                                       PeersPassedOver& missed, std::set<NodeId>* none) {
+                                                       PeersPassedOver& missed, std::set<NodeId>* heard) {
   HeadSurvey out;
   const auto found = [&](const Peer& owner, std::vector<Acceptance> heads) {
     for (auto& head : heads) out.emplace_back(owner, std::move(head));
   };
   const auto take = [&](const Peer& owner, CallOutcome outcome) {
     const auto reply = reply_of(std::move(outcome));
-    if (none && holds_none(owner, reply)) none->insert(owner.id);
-    if (reply.type != _options.numbers.heads_reply) return;
-    found(owner, decode_acceptance_set(reply.payload));
+    if (reply.type == _options.numbers.heads_reply)
+      found(owner, decode_acceptance_set(reply.payload));
+    else if (!holds_none(owner, reply))
+      return;
+    if (heard) heard->insert(owner.id);
   };
   // Every peer asked at once, each given `bound`, so a peer cut off costs the survey that long at
   // most, and nothing once it has missed an ask.
@@ -1048,10 +1050,6 @@ Exchange::HeadSurvey Exchange::discover_accepted_heads(const std::vector<Peer>& 
 }
 
 bool Exchange::holds_none(const Peer& owner, const Message& reply) const {
-  if (reply.type == _options.numbers.heads_reply) {
-    const auto heads = decode_acceptance_set(reply.payload);
-    return std::all_of(heads.begin(), heads.end(), [](const Acceptance& head) { return head.generation <= 1; });
-  }
   const auto refusal = dannan::net::refusal_of(reply);
   if (!refusal) return false;
   // A build that reads the keep-both form says apart a space its state has; an older one says "not
@@ -1090,7 +1088,8 @@ Record Exchange::read_group(const std::vector<Peer>& given, FrameType frame, con
     std::erase_if(asked, [&](const Peer& peer) { return peer.id != self(); });
   }
   const auto before = missed;
-  auto surveyed = discover_accepted_heads(asked, frame, bound, missed);
+  if (read) read->heard.clear();
+  auto surveyed = discover_accepted_heads(asked, frame, bound, missed, read ? &read->heard : nullptr);
   // A peer that missed a survey the time point cut short is left by it; one that missed a whole
   // survey_call is cut off, as without a time point.
   if (read && bound < _options.survey_call)
@@ -1269,7 +1268,7 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       if (!materialized) throw HeadsNotReady("selected metadata head cannot be materialized");
       // A short read's head is the Space's to install, labelled.
       if (read && !read->left.empty()) return selected;
-      return _space->cache_record(selected, materialized->state);
+      return _space->cache_record(selected, materialized->state, {}, std::nullopt, read ? std::optional(read->heard) : std::nullopt);
     }
 
     // A read falls back to this node's own head, as Macha's read_record does on any failure,
@@ -1455,8 +1454,9 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   const auto full = _options.joiner ? _options.survey_call : _options.founding_survey_call;
   const auto bound = read ? std::min(full, survey_bound(read)) : full;
   const auto before = missed;
-  std::set<NodeId> none;
-  auto surveyed = discover_accepted_heads(active, FrameType::control, bound, missed, &none);
+  std::set<NodeId> heard;
+  auto surveyed = discover_accepted_heads(active, FrameType::control, bound, missed, &heard);
+  if (read) read->heard = heard;
   // A peer that missed a survey the time point cut short may hold the space: none is founded on it.
   // The cut is the read's allowance against the call, not the time this survey started into the read,
   // or a read given exactly the founding call would leave a peer it had waited the whole call for.
@@ -1493,12 +1493,10 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
     state = founding(*nodes);
   } catch (NotFounded& refused) {
     // A read answers this as finding nothing only over every member, those away included: one may
-    // have founded the space and written alone.
-    auto owed = _context.nodes().members();
-    for (const auto& peer : active) owed.insert(peer.id);
-    owed.erase(self());
-    std::erase_if(owed, [&](const NodeId& id) { return none.contains(id); });
-    refused.asked({owed.begin(), owed.end()});
+    // have founded the space and written alone. No head past genesis was found, so those heard hold none.
+    auto owed = others().all;
+    std::erase_if(owed, [&](const NodeId& id) { return heard.contains(id); });
+    refused.asked(std::move(owed));
     throw;
   }
   Record formed;
@@ -1513,7 +1511,7 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   std::erase_if(answered, [&](const Peer& peer) { return missed.contains(peer.id) && peer.id != self(); });
   (void)publish_commit(answered, formed, {}, FrameType::control);
   _logger.info("metadata replica set formed active=" + std::to_string(active.size()));
-  return _space->cache_record(formed, std::move(state));
+  return _space->cache_record(formed, std::move(state), {}, std::nullopt, std::move(heard));
 }
 
 ConvergedRecord Exchange::read_base(dannan::contract::TimePoint by) {
@@ -1523,7 +1521,21 @@ ConvergedRecord Exchange::read_base(dannan::contract::TimePoint by) {
   ReadBound read{until, {}, now};
   auto record = _space->replica().committed().generation <= 1 ? discover_or_form({}, nullptr, &read)
                                                               : read_group(_context.nodes().active(), FrameType::control, {}, nullptr, &read);
-  return {std::move(record), read.why()};
+  ConvergedRecord out{std::move(record), read.why()};
+  out.heard = std::move(read.heard);
+  return out;
+}
+
+OtherNodes Exchange::others() const {
+  auto all = _context.nodes().members();
+  std::set<NodeId> active;
+  for (const auto& peer : _context.nodes().active()) active.insert(peer.id);
+  all.insert(active.begin(), active.end());
+  all.erase(self());
+  OtherNodes out;
+  out.all.assign(all.begin(), all.end());
+  std::copy_if(out.all.begin(), out.all.end(), std::back_inserter(out.away), [&](const NodeId& id) { return !active.contains(id); });
+  return out;
 }
 
 ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
