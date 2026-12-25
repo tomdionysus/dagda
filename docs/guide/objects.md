@@ -101,6 +101,12 @@ claimed and lost. To other nodes, repair sends only the DATA that the owner's pr
 register space names; on a node with no provider registered, nothing else is copied again. That is a
 fault, to be removed in a later release.
 
+A copy that one node brings to another has its claims there too. Placed by a write, prompt replication or repair, it
+is claimed after it lands, from the claims of the node that sent it, and that is owed until it is done. Fetched to be
+kept, by repair, `ensure_local` or a read, it takes the claims of the member that served it before it is stored; if they
+cannot be had, the copy is not stored and `ensure_local` says so. So each copy goes when its claims are released, whichever
+node it came to and however. registers.md has the rules, under "What a member that was away is owed".
+
 It frees an object only after its node has seen it unreferenced and unclaimed for
 `NodeOptions::garbage_grace`, 30 days unless the host sets it. Set it no shorter than the longest time
 a node may be away or cut off. A node counts what a head names from the moment it accepts the head,
