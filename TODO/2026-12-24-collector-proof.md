@@ -24,8 +24,9 @@ space. A file that cannot be read counts as empty: garbage waits, nothing is rel
 key, the associated-data rule and the injected durable replace, so the root wires nothing new. `RegisterReachability` recalls it when it first
 sees a space open, in `inventory()` and in `release_head()` both, and saves after a space's inventory and when a node id becomes known; it
 writes only on a change. Proof and disproof share one file so that they are lost together, which is safe; proof lost alone would be too, but
-disproof lost alone would not. A proof is a fact that never changes, so an older copy put back is safe, and another node's copy does not open
-under this node's key. A save that fails is warned of and tried again at the next pass: it neither spoils the inventory nor stops a release.
+disproof lost alone would not. Two ways a proof could stand without a disproof learnt after it, both closed: a save that fails removes the file it could not replace, is
+warned of and is tried again at the next pass (it neither spoils the inventory nor stops a release); and a directory found at the open to be
+a copy put back loses its file. Another node's copy does not open under this node's key.
 
 **B. Ask for the missed parent by its hash.** The head names its parent's hash. Where the parent is not held, the pass asks peers for that
 record with `get_history_record`, which exists. The record's hash is checked over its fields (`valid_record`, record.h:160), so a peer can
