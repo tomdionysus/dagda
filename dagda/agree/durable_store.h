@@ -124,7 +124,8 @@ class DAGDA_EXPORT DurableStore final : public dannan::agree::AcceptorStore {
   void load(Slot slot, std::span<const Name> names, bool every, bool values, std::function<void(dannan::agree::Held)> done) override;
   /// The space's floor only rises: the higher of the one held and the one given.
   void keep(Slot slot, const dannan::agree::Held& held, std::function<void(Kept)> done) override;
-  /// Whether the store may vote: it has caught up, now or before a restart, and has not failed.
+  /// Whether the store may vote: it has caught up, now or before a restart, is not bound to an act of
+  /// founding that has not opened it, and has not failed.
   bool ready() const override;
   /// Every slot held, each with its state, for recovery and for a caller that lists them.
   void records(std::function<void(std::vector<std::pair<Slot, dannan::agree::SlotState>>)> done) override;

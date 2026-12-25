@@ -50,6 +50,26 @@ A store that does not vote is caught up from the other replicas by
 has finished; from then on it votes, and after its next restart too. `recover()` reads from a
 majority of the replicas, so it ends uncommitted while too few of them can vote.
 
+## Founding a space whose stores are all empty
+
+A space whose every store is new, and none of them `fresh`, has no majority to recover from. It can be
+founded only by an act that shows no store in it has ever voted. The store gives such an act three calls;
+each answers with a `DurableStore::Founding`:
+
+- `founding()` says what the store can prove: whether it has kept anything, which acts it is bound to,
+  and the name of this opening of it, drawn afresh each time. A vote is kept before it is given, so a
+  store that has kept nothing has never voted.
+- `bind(act, opening)` stops the store voting until that act opens it. It is refused once the store has
+  kept anything, and if the store has been opened again since it was asked. The binding is on disk before
+  it is answered. A store holds its newest eight.
+- `open_for(act)` lets a store bound to that act vote. It is refused if anything was kept since the
+  binding. Asked again for the same act, it finishes what a crash or a full disk left undone.
+
+An act binds every member and opens none until all of them are bound; opening a store on anything less may
+lose a committed write. A store that lost its log and still has its record of founding counts as having
+kept something, and `fresh` is not honoured for it. `recover()` still works on a bound store: once caught
+up from a majority, it votes.
+
 ## What can still be lost
 
 A keep is answered only after it was synced, and a crash drops only writes that were never

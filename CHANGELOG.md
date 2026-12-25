@@ -166,6 +166,8 @@ Added:
   Its files are format 2: every slot record also holds Dannan 0.16.0's stamp floor and forget floor, written as zero
   here, and a file holding either refuses the open, naming the file and the floor, since this version would drop it.
   A later Dagda that keeps the floors does so in these bytes, with no migration.
+  `founding()`, `bind()` and `open_for()` let an act that founds a space show that no store in it ever voted: a store
+  that has kept nothing can be bound to the act, does not vote while it is bound, and votes once the act opens it.
 - `dagda-agree-bench`, built and not installed: keeps a second on a given disk, beside what the disk itself allows.
 - **`Context::Objects::unreferenced` lists what a node holds that nothing names** (contract version 9): DATA objects
   its inventory does not refer to, no claim holds and nobody has touched for the orphan grace, or for the age the

@@ -121,7 +121,8 @@ A restored node must not deny a vote it cast after the backup either. Remove eac
 `dagda::agree::DurableStore` was made on, and leave `DurableStoreOptions::fresh` false. The store then
 does not vote until `Agreement::recover()` has caught it up from the other replicas
 (@ref agreement "Agreement kept on disk"). A restored copy must not be used: it opens as a sound store,
-and votes having forgotten promises.
+and votes having forgotten promises. Remove the directory whole: a store that finds its record of founding
+without its log counts as having lost state, and no act of founding opens it.
 
 ## Before the host serves
 
