@@ -2561,7 +2561,17 @@ void see_the_first_pass_out(World& world, SimNodes& nodes, test::SimStore& store
   ASSERT_TRUE(named->mutation.finished) << named->mutation.why;
   ASSERT_TRUE(test::run_paced(world, [&] { return !members_named(nodes, stores, 2, "claims_behind").empty(); })) << "node 1 was never marked";
   nodes.start(1);
-  ASSERT_TRUE(test::run_paced(world, [&] { return members_named(nodes, stores, 2, "claims_behind").empty(); })) << "node 1 was never walked";
+  // Whether node `i` has `peer` present, and with the advert of a node whose store is open.
+  const auto sees = [&](size_t i, size_t peer) -> std::string {
+    for (const auto& record : nodes.node(i).context().nodes().active())
+      if (record.id == nodes.id(peer)) return record.adverts.contains(store::extents_advert) ? "with its store" : "with no store open";
+    return "not at all";
+  };
+  EXPECT_TRUE(test::run_paced(world, [&] { return sees(2, 1) == "with its store"; })) << "node 1 never came back: node 2 sees it " << sees(2, 1);
+  ASSERT_TRUE(test::run_paced(world, [&] { return members_named(nodes, stores, 2, "claims_behind").empty(); }))
+      << "node 1 was never walked: node 2 sees it " << sees(2, 1) << ", it sees node 2 " << sees(1, 2) << "; owed copies "
+      << stores.node(2).store().owed_count() << ", control " << stores.node(2).store().control_owed_count() << "; node 1 holds the copy "
+      << stores.api(1).objects().has(written.id) << ", its claim " << stores.api(1).claims().retained(contract::RetentionClass::data, written.id);
 }
 
 // A member that joins after the commit is owed nothing for it, and is given a copy by repair. That
