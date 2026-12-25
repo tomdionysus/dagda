@@ -4,7 +4,13 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The collector's proofs: the reds read (2026-12-25)
 
+neptune, one run each. e4797b22d: the restart case (A, `AQuietPeersGarbageGoesAfterARestartHere`) and the keep-both case (C,
+`AQuietPeersGarbageGoesByTheRegistersItHasStanding`) failed as designed, the garbage still there after sixty days. The missed-parent case
+(B) passed without its mend, so it proved nothing: a head stored as a delta brings its chain back to the nearest whole body, the parent with
+it, and only a head served whole comes alone. It was rewritten at 80b34cc2c to force that (the serving node cuts its history while the
+parent's holder is away). Hosted CI on 74d610128 (the history cut; run 51692969139): green throughout.
 
 ## Keep-both, the split and the advert cap: the plan's working notes (moved from ACTIVE.md 2026-12-24, about 21:35Z, as they stood)
 
