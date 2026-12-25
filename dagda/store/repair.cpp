@@ -69,7 +69,6 @@ Repair::Repair(dannan::Context& context, DistributedStore& store, AvailabilitySe
       _time(options.time ? *options.time : context.time().source()),
       _own_budget(own_budget_burst),
       _budget(budget ? *budget : _own_budget),
-      _owns_budget(!budget),
       _promised(options.share.background_reserved),
       _data_walk(contract::RetentionClass::data, &context.observations()),
       _control_walk(contract::RetentionClass::control, &context.observations()),
@@ -134,7 +133,7 @@ RepairCredit Repair::earn_credit(TimePoint now, std::optional<std::chrono::milli
   // class is present, here or at a peer; while something is, its fraction or the share it is
   // promised, and the budget holds its turns besides (the maintainer, 2026-11-19 and 2026-12-25).
   // Whatever the rest of the process uses, never less than that share.
-  if (_owns_budget) _promised = contract::background_share(_options.share, backlog());
+  _promised = contract::background_share(_options.share, backlog());
   const auto paced = paced_by();
   accrue(now, paced != 0);
   const double link = bandwidth();
@@ -160,7 +159,7 @@ uint8_t Repair::paced_by() const {
 }
 
 contract::BackgroundBacklog Repair::backlog() const {
-  contract::BackgroundBacklog out;
+  auto out = _space;
   const auto last = _availability.snapshot();
   if (!last) return out;
   out.objects = last->copies.objects;
@@ -306,7 +305,7 @@ RepairSettled Repair::settle(const RepairWalks& walks, const RepairResult& step)
   return RepairSettled::quiescent;
 }
 
-RepairPass Repair::pass(std::stop_token stop) {
+RepairPass Repair::pass(std::stop_token stop, unsigned stages) {
   RepairPass out;
   const auto now = _time.now();
   (void)earn_credit(now);
@@ -335,11 +334,11 @@ RepairPass Repair::pass(std::stop_token stop) {
     }
     _quiescent = false;
   }
-  if (!may_start(begun, out.paced_by)) {
+  if (!stages || !may_start(begun, out.paced_by)) {
     note(RepairGate::share);
     return out;
   }
-  auto turn = begin_turn(begun, out.paced_by);
+  auto turn = begin_turn(begun, out.paced_by, PeerReading::each_time, stages);
   const auto walks = claim_walks(turn);
   out.restored = walks.restored;
   out.step = transfer(turn, current);

@@ -197,8 +197,8 @@ struct DAGDA_EXPORT RepairGates {
 class DAGDA_EXPORT Repair {
  public:
   /// `activity`: the clocks the store notes object work on. None: the node's. `budget`: the time
-  /// repair's turns are paid from, shared with the owner's other stages on the same thread; the
-  /// owner gives the share with promise(). None: repair's own, at the share its backlog earns.
+  /// repair's turns are paid from, shared with the owner's other stages on the same thread and clock.
+  /// None: repair's own.
   Repair(dannan::Context& context, DistributedStore& store, AvailabilityService& availability, contract::ObjectLedger& ledger, RepairOptions options = {},
          dannan::status::ActivityClocks* activity = nullptr, contract::TimeBudget* budget = nullptr);
   /// Waits for nothing: an owner that wants what is in flight calls drain() first.
@@ -211,8 +211,9 @@ class DAGDA_EXPORT Repair {
   /// What pass() waits on.
   static constexpr dannan::sched::Waits pass_waits = AvailabilityService::refresh_waits | dannan::sched::Waits::data_device;
   /// One whole pass: credit, survey, and a turn when one is due. Throws MaintenanceStopping out of the survey's walks once `stop` is
-  /// requested.
-  RepairPass pass(std::stop_token stop = {});
+  /// requested. `stages`: how many of the owner's stages are still to run on the budget, this one
+  /// among them; 0: it is another's turn, so it surveys and starts none (RepairGate::share).
+  RepairPass pass(std::stop_token stop = {}, unsigned stages = 1);
   /// The gates noted so far. Thread-safe.
   RepairGates gates() const;
 
@@ -257,12 +258,17 @@ class DAGDA_EXPORT Repair {
   static constexpr dannan::sched::Waits backlog_waits = dannan::sched::Waits::none;
   /// What repair has waiting, from the last survey: the objects known, those short of copies and
   /// those on their last. None of them while repair is quiet on that survey's lists, having found
-  /// nothing it can do. The garbage and space figures are the owner's to add.
+  /// nothing it can do. The garbage and space figures are as note_space() last gave them.
   contract::BackgroundBacklog backlog() const;
-  /// The share promised from here on, of the time and the link, by an owner that gave the budget:
-  /// before earn_credit(), each pass.
-  void promise(double share) { _promised = share; }
-  /// The share promised now.
+  /// The owner's part of the backlog: whether the collector has a sweep to finish, and the node's
+  /// free bytes under its limit (0: none). Read by the next earn_credit().
+  void note_space(bool garbage, uint64_t free_bytes, uint64_t limit_bytes) {
+    _space.garbage = garbage;
+    _space.free_bytes = free_bytes;
+    _space.limit_bytes = limit_bytes;
+  }
+  /// The share of the time and the link promised to background work now, as the last
+  /// earn_credit() worked it out from backlog().
   double promised() const noexcept { return _promised; }
 
   /// What survey() waits on.
@@ -365,8 +371,9 @@ class DAGDA_EXPORT Repair {
   // The time repair may take from the classes above it: the owner's, or its own.
   contract::TimeBudget _own_budget;
   contract::TimeBudget& _budget;
-  const bool _owns_budget;
   double _promised;
+  // Only its garbage and space figures are used.
+  contract::BackgroundBacklog _space;
   ledger::ClaimWalk _data_walk;
   ledger::ClaimWalk _control_walk;
   dannan::sched::CpuPacer _cpu;

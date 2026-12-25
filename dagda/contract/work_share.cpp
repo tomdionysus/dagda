@@ -19,7 +19,7 @@ double between(double reserved, double bound, double need) { return reserved + (
 
 // How far free space has run into what is short: 0 at the threshold, 1 with none left.
 double space_need(const WorkShareOptions& options, const BackgroundBacklog& backlog) {
-  if (!backlog.garbage_bytes || !backlog.limit_bytes || options.free_space_short <= 0.0) return 0.0;
+  if (!backlog.garbage || !backlog.limit_bytes || options.free_space_short <= 0.0) return 0.0;
   return std::max(0.0, 1.0 - fraction(backlog.free_bytes, backlog.limit_bytes) / options.free_space_short);
 }
 

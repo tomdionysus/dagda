@@ -34,6 +34,7 @@ void TimeBudget::earn(dannan::contract::TimePoint now, double share, bool conten
 
 void TimeBudget::spend(Duration used) {
   if (!_contended || used <= Duration::zero()) return;
+  _spent += used;
   // Bounded before the subtraction, so no length of run overflows it.
   _left = std::max(-_burst, _left - std::min(used, 2 * _burst));
 }

@@ -50,27 +50,27 @@ TEST(WorkShare, TheShareRisesWithTheFractionBelowItsCopies) {
 
 TEST(WorkShare, GarbageCountsOnlyWhenFreeSpaceRunsShort) {
   auto backlog = healthy();
-  backlog.garbage_bytes = 300 * gib;
+  backlog.garbage = true;
   EXPECT_DOUBLE_EQ(background_share({}, backlog), 0.10) << "space enough";
   backlog.free_bytes = 50 * gib;  // Half of the tenth that is short.
   EXPECT_DOUBLE_EQ(background_share({}, backlog), 0.30);
   backlog.free_bytes = 0;
   EXPECT_DOUBLE_EQ(background_share({}, backlog), 0.50);
-  backlog.garbage_bytes = 0;
+  backlog.garbage = false;
   EXPECT_DOUBLE_EQ(background_share({}, backlog), 0.10) << "a full node with nothing to free gains nothing by it";
 }
 
 TEST(WorkShare, TheLargerNeedDecides) {
   auto backlog = healthy();
   backlog.below_copies = 250;
-  backlog.garbage_bytes = gib;
+  backlog.garbage = true;
   backlog.free_bytes = 50 * gib;
   EXPECT_DOUBLE_EQ(background_share({}, backlog), 0.30);
 }
 
 TEST(WorkShare, ANodeWithNoLimitIsNeverShortOfSpace) {
   auto backlog = healthy();
-  backlog.garbage_bytes = gib;
+  backlog.garbage = true;
   backlog.free_bytes = 0;
   backlog.limit_bytes = 0;
   EXPECT_DOUBLE_EQ(background_share({}, backlog), 0.10);

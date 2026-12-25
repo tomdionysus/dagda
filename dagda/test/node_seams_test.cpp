@@ -932,12 +932,18 @@ TEST_F(LocalStagesBed, TheStagesRunOneByOneWithAnOwnersBetweenThem) {
   EXPECT_TRUE(turn.stages.verify_ran);
 }
 
-// Each behind its gate: the node's activity holds them, and an owner's pass that
-// has decided for itself is taken at its word.
+// Each behind its gate: beside a user a turn follows another only once the share has paid for
+// it, and an owner's pass that has decided for itself is taken at its word.
 TEST_F(LocalStagesBed, TheStagesKeepTheirGates) {
   dagda().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
+  auto first = dagda().begin_local_stages();
+  EXPECT_TRUE(first.busy);
+  EXPECT_FALSE(first.held);
+  dagda().retention_compact(first);
+  EXPECT_TRUE(first.stages.retention_ran);
   auto held = dagda().begin_local_stages();
   EXPECT_TRUE(held.busy);
+  EXPECT_TRUE(held.held);
   dagda().local_rebalance(held);
   dagda().retention_compact(held);
   dagda().compact_packs(held);

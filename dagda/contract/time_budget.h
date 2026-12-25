@@ -37,10 +37,13 @@ class DAGDA_EXPORT TimeBudget {
   /// What a stage may use with `stages` still to run, itself among them: an equal part of what is
   /// left, so none is starved and what one leaves goes to the next. Duration::max() when not limited.
   Duration slice(unsigned stages) const;
+  /// All that was ever charged: the time the work took beside the classes above it.
+  Duration spent() const { return _spent; }
 
  private:
   const Duration _burst;
   Duration _left{};
+  Duration _spent{};
   double _share = 0.0;
   bool _contended = false;
   bool _started = false;

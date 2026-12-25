@@ -924,6 +924,46 @@ TEST(StoreRepair, ALastCopyRaisesTheShareUntilItIsMended) {
   EXPECT_TRUE(reserve) << "a share raised for copies since made was never lowered";
 }
 
+// Out of its turn on the owner's budget a pass surveys and sends nothing, and says the share held it.
+TEST(StoreRepair, APassOutOfItsTurnSurveysAndSendsNothing) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& repair = link.writer->repair();
+  link.hold(1, 74);
+  const auto before = repair.gates();
+  for (int second = 0; second < 5; ++second) {
+    time.advance(1s);
+    (void)repair.pass({}, 0);
+  }
+  EXPECT_EQ(repair.gates().ran, before.ran);
+  EXPECT_GE(repair.gates().share, before.share + 5);
+  EXPECT_EQ(link.arrived(), 0u);
+  EXPECT_GT(repair.backlog().below_copies, 0u) << "it did not survey";
+  for (int second = 0; second < 200 && link.arrived() < 1; ++second) {
+    time.advance(1s);
+    (void)link.pass();
+  }
+  EXPECT_EQ(link.arrived(), 1u);
+}
+
+// Garbage on a node short of space raises the share, and the owner's figures are all it takes.
+TEST(StoreRepair, GarbageOnAFullNodeRaisesTheShare) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  auto& repair = link.writer->repair();
+  const auto promised = [&](bool garbage, uint64_t free_bytes) {
+    repair.note_space(garbage, free_bytes, 1000);
+    time.advance(1s);
+    (void)repair.earn_credit(time.now());
+    return repair.promised();
+  };
+  EXPECT_DOUBLE_EQ(promised(true, 500), 0.10);
+  EXPECT_DOUBLE_EQ(promised(true, 50), 0.30);
+  EXPECT_DOUBLE_EQ(promised(true, 0), 0.50);
+  EXPECT_DOUBLE_EQ(promised(false, 0), 0.10);
+}
+
 // test_repair_pass_keeps_its_place_across_live_sets_and_restarts: the push
 // keeps its place when a new survey's lists arrive (each object passed again
 // would be sent again), and a pass a new list arrived part-way through is not

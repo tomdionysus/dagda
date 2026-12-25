@@ -128,5 +128,16 @@ TEST(TimeBudget, EachStageGetsAPartAndWhatOneLeavesGoesOn) {
 
 TEST(TimeBudget, ABurstOfNothingIsRefused) { EXPECT_THROW(TimeBudget(0ms), std::invalid_argument); }
 
+TEST(TimeBudget, OnlyWhatRanBesideAUserIsCountedAsSpent) {
+  TimeBudget budget(5s);
+  budget.earn({}, 0.10, false);
+  budget.spend(3s);
+  EXPECT_EQ(budget.spent(), 0s);
+  budget.earn({}, 0.10, true);
+  budget.spend(20s);  // Past the debt's bound, and counted whole.
+  budget.spend(1s);
+  EXPECT_EQ(budget.spent(), 21s);
+}
+
 }  // namespace
 }  // namespace dagda::contract

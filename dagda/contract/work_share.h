@@ -40,8 +40,8 @@ struct DAGDA_EXPORT BackgroundBacklog {
   uint64_t below_copies = 0;
   /// Of those, the ones down to their last copy.
   uint64_t last_copy = 0;
-  /// Bytes the collector could free.
-  uint64_t garbage_bytes = 0;
+  /// The collector has a sweep to finish, which may free something.
+  bool garbage = false;
   /// The node's free bytes under its limit.
   uint64_t free_bytes = 0;
   /// The node's limit; 0: none, so space is never short.
