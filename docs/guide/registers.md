@@ -71,6 +71,11 @@ until every marked member has them. At most 262144 are kept. A commit that would
 accepted, with a reason that says the record is full; it takes a member that runs a store and stays away, and that many
 such claims. The member's return, or its retirement, frees them.
 
+A copy this node places on another member, by a write, prompt replication or repair, carries this node's claims on the
+object: the member is marked before the copy goes, and the claims are made there once it has landed. So a member that
+joins later, and was owed nothing, does not keep a copy that no claim lets go of. If the claims cannot be made then,
+or more copies than `StoreOptions::placed_claims` wait for theirs, the member is walked.
+
 The node's status names the members that may lack its claims, by id:
 
 - `dagda.store.claims_behind`: those that are walked now, or will be when they are back. Empty means that every member

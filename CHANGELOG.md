@@ -45,7 +45,8 @@ Changed:
   walked for it when it is back, over restarts of either. A member away stops no commit. One refusal is new: past 262144
   claims kept on objects this node does not hold, a commit is refused with a reason that says the record is full. Each
   commit that marks a member writes one more small record to the state device. At its first open on 0.9.0 a store walks
-  every member once. New status lines: `dagda.store.claims_behind`, `.claims_no_store`, `.claims_unknown`,
+  every member once. A copy placed on another member is claimed there too once it lands (`StoreOptions::placed_claims`
+  bounds those waiting). New status lines: `dagda.store.claims_behind`, `.claims_no_store`, `.claims_unknown`,
   `.claims_elsewhere` and `.claims_elsewhere_bound`; `dagda.heads.<space>.claims_left_to_walk` replaces
   `.claims_owed_dropped`. `docs/guide/registers.md`, "What a member that was away is owed".
 - **A space nobody has founded is never read from the collector's own look at it.** The collector's inventory, and a
