@@ -6,10 +6,17 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Runs, 2026-12-25, about 14:55Z.** Running:
-- build node D (claim `main`, 2 cores, until 17:13Z): share-run.sh, its last tree `sharetip`. **When it ends, start `bash build-d-next.sh 2>&1 | tee build-d-next.out` there** (/root/dagda-w015; copy in build/scratch), under the same claim, once each: sharered1 and sharered2 (both stopped at gcc's shadow error, renamed in 43d927c78), owngreen (860d23544), headred, headgreen, foundred. Then release.
-- build node C (claim `downcalls`, 1 core, until 16:06Z): trees/holdgreen (fb3c4dea3), `NodeMaintenance.ASpaceWaitingForItsFounderHoldsNoOtherSpacesRelease` alone, once (the other 539 of 540 passed). Then release.
-- build node A: waiting in line for 1 core (claim name `forced`), for the two forced cases below.
+**Runs, 2026-12-25, about 15:25Z.** Running, once each; release each claim when its job ends:
+- build node D (claim `main`, 2 cores, until 17:13Z): build-d-next.sh (/root/dagda-w015, copy in build/scratch): sharered1, sharered2, owngreen, headred, headgreen, foundred.
+- build node C (claim `downcalls`, 1 core, until 16:06Z): `NodeMaintenance.ASpaceWaitingForItsFounderHoldsNoOtherSpacesRelease` alone on fb3c4dea3 (the other 539 of 540 passed).
+- build node A (claim `forced`, 1 core, until 16:46Z): the two forced cases on 0.8.7's build (/root/dagda-087, 046fc12fb's test file), both expected red. Then the same on 795c25dda (24e8610f3), which needs its own build, both expected green.
+
+**E, sharetip's run (43d927c78, build node D, once): 294 run, 287 passed, 6 failed, 1 neither.** One failure was expected (`WithACommitBeforeEveryPassWhatTheySupersedeStillGoes`, the maintainer's question (i)). By reading:
+- `BesideAUserTheGatedStagesRunInTheirShare`, `NodeHeads.ForcedRunsThem`, `RepairIsPacedNotStoppedWhileHigherClassesStayBusy`: the cases expected the old fixed rest after a turn, where the budget keeps unspent share. They now force the debt that holds a turn (8269e5edd).
+- `APassOutOfItsTurnSurveysAndSendsNothing`: the case's error; the fixture makes two copies of the object.
+- `AnInventoryLeavesNoViewOfASpaceNobodyHasFoundedAndIsNotHeldByIt`: not the share's; it was red in the stack before and passed with item D's branch.
+- **A fault in the product, found on the way:** `TimeBudget::earn` credited time nobody was present, so a user arriving after an idle spell met a full bank. Red 12c73a89f, mend 2af866b9e; `AnIdleNodeLimitsNothingAndLeavesNoDebt` had pinned it and changed (to report with the others).
+- **Next:** all five files are syntax checked, not built or run. One build of the branch's tip and the changed cases once on build node D, after build-d-next.
 
 **The hosted failure's cause (owed to LDC before 0.9.0's tag; read in 0.8.7's code, not yet run).** Not "restarted alone": the run failed at about 62 s, before the 30 s retry could come first. What fits: `replication_set` holds only the hosting members heard of since the restart, so when the first peer is back and paid before the second is heard of, `settle_owed` finds the set full, the debt is forgotten, and the second is never paid. Heard of together, the case passes, hence one run in five. Forced, in sim_store_test.cpp: `SimStore.ARestartedWriterPaysPeersThatReturnOneAfterTheOther` (that order) and `SimStore.ARestartedWriterThatTriedAgainAlonePaysPeersThatReturn` (a retry while alone). The same text on two branches: `feature/owed-forced-087` (build/wt-forced-087, on 732bcc00f; both expected red) and `feature/owed-forced` (build/wt-forced-alone, on 795c25dda; both expected green). Each once, on build node A: /root/dagda-087/build is 0.8.7's Release build, so only the test file is built there; 795c25dda needs its own build. If the first is not red on 732bcc00f it is a second fault: to LDC. Then merge `feature/owed-forced` into the stack, tell LDC, and word the 0.9.0 note on 0.8.6 from the result.
 
