@@ -192,22 +192,22 @@ class AgreeNodes {
   // Told once: by the answer, or by the deadline.
   void send(size_t from, size_t to, dannan::net::MessageType type, dannan::net::Bytes payload, std::chrono::milliseconds deadline, Answer done) {
     auto told = std::make_shared<bool>(false);
-    auto finish = [told, done = std::move(done)](std::optional<dannan::net::Bytes> reply, std::string why) {
+    auto finish = [told, tell = std::move(done)](std::optional<dannan::net::Bytes> reply, std::string why) {
       if (std::exchange(*told, true)) return;
-      done(std::move(reply), std::move(why));
+      tell(std::move(reply), std::move(why));
     };
     world.after(static_cast<uint64_t>(deadline.count()), [finish] { finish(std::nullopt, "no answer within the deadline"); });
     if (to >= _nodes.size() || _cut.contains({from, to})) return;
-    world.after(link_ms, [this, from, to, type, payload = std::move(payload), finish] {
+    world.after(link_ms, [this, from, to, type, body = std::move(payload), finish] {
       if (!up(to)) return;
       const auto reply = [this, from, to, finish](dannan::net::Message message) {
         if (_cut.contains({to, from})) return;
-        world.after(link_ms, [finish, message = std::move(message)] {
-          if (const auto refusal = dannan::net::refusal_of(message)) return finish(std::nullopt, refusal->message);
-          finish(message.payload, {});
+        world.after(link_ms, [finish, back = std::move(message)] {
+          if (const auto refusal = dannan::net::refusal_of(back)) return finish(std::nullopt, refusal->message);
+          finish(back.payload, {});
         });
       };
-      if (auto now = agreement(to).serve_request(id(from), dannan::net::Message{type, payload, {}}, reply)) reply(std::move(*now));
+      if (auto now = agreement(to).serve_request(id(from), dannan::net::Message{type, body, {}}, reply)) reply(std::move(*now));
     });
   }
 
