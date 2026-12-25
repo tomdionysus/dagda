@@ -2,7 +2,8 @@
 
 Ruled by LDC, 2026-12-25: a durable debt, not a strict claim before the answer, and the debt is the member's (B). The five conditions are in
 `TODO/ACTIVE.md`, item 9. Branch `feature/owed-claims`, worktree build/wt-peerclaims, on 1468f9db9.
-Status: from reading the code. Nothing here is built or run, and no mend is written.
+Status: the class is built and tested (8584dfb21, 20 of 20 with g++, one run; its cases were written with it, not seen red).
+Nothing calls it yet. The four reds of `SimStore` are queued on build node C (`claims-run.sh`). The wiring is at the end of this file.
 
 ## What the reading settled
 
@@ -56,7 +57,7 @@ the bound every commit on the node that owes a claim is refused: one absent memb
 - (c) and the crash case need the mend's interface: they come with its declaration. The two cases that pin the drop
   (heads_space_test.cpp:768, heads_exchange_test.cpp:1367) change to no drop and a refusal; neither is deleted.
 
-## The mark, designed (2026-12-25; no code yet)
+## The mark, designed (2026-12-25)
 
 A new class in ledger/, beside OwedCopies and built as it is (a SealedJournal under the node-local key), held by
 `DistributedStore` and reached from `Space::claim` through `ClaimBarrier`. One record for each member other than this node:
@@ -91,7 +92,7 @@ Proposed, to put to LDC: a store opened with claims and no journal (its first op
 behind, once. The walk then claims every copy that something still claims elsewhere. It does not reach a copy whose
 claims were all let go of before the walk: that one stays until 0.10.0's rule for orphans.
 
-## The class, settled before its code (03:55Z)
+## The class (8584dfb21)
 
 `ledger::ClaimDebts`, dagda/ledger/claim_debts.{h,cpp}, tests in test/ledger_claim_debts_test.cpp, modelled on `OwedCopies`.
 It holds the attempts too, under the one lock, so a commit that finds a mark and writes nothing cannot race the pass that
@@ -116,5 +117,33 @@ clears it. The local claims are made before `owe`, always: that is what lets a w
 
 A store opened with claims and no record of debts marks every agreed member behind, once. Forced cases: a real 0.8.6 directory opened on
 0.9.0 is marked and the walk makes the claims; a second open marks nothing new; a crash in the middle of the walk resumes. The mark
-must be tellable from a record that is empty because nothing is owed, so an open that finds nothing owed has to leave something
-durable. Copies whose claims were all let go stay until 0.10.0; docs/guide/upgrade.md says so.
+must be tellable from a record that is empty because nothing is owed: `ClaimDebts::begin(members)` marks them all and writes a last
+frame that says so, which compaction keeps; with that frame there, `begin` changes nothing. Copies whose claims were all let go stay until 0.10.0; docs/guide/upgrade.md says so.
+
+## The wiring, from reading the code (04:05Z; no code yet)
+
+Line numbers are build/wt-peerclaims at 8584dfb21.
+
+- **Where the member is marked.** At the end of `Space::claim` (heads/space.cpp:674-725), after the local claims and before
+  `accept_locally` (:641); for a merge, before `publish_commit` (heads/exchange.cpp:1376-1389). A node-local space owes nobody.
+  `ClaimBarrier` (heads/space.h:267) gains the call, `OwedClaims` (:289) carries the ticket, and `ClaimDebtsFull` refuses the
+  commit by name.
+- **No drop in memory (red c).** `queue_owed` (space.cpp:999-1008) keeps its byte bound, but what does not fit becomes `failed` for
+  its commit's ticket: the walk makes those claims. The same for an attempt that throws (exchange.cpp:1882). `owed_dropped`
+  then has nothing to count: it goes, or stays zero with a test.
+- **Landed or failed, for each member.** `retain_on_peers` (heads/spaces.cpp:43-57) ignores both results today. `retain_control`
+  names who failed (`given_up`), not who was absent. `retain_data` with a deadline claims on `write_copies` holders at most, so a
+  member that holds a copy and was not chosen, or was away, has not landed: only a member on which every id it holds was claimed has.
+- **The walk's step** goes into `owed_loop` (store/distributed_store.cpp:2289-2316), which `on_roster` already wakes. It asks
+  `have_objects` or `have_control_objects` first: the claim handler refuses a whole message if one id is absent
+  (storage_server.cpp:461-467). It needs a bounded public scan of the ledger, the private `scan_locked` (ledger/retention.h:181).
+- **Claims are made under their own dots,** and the ledger keeps the dot, not the writer, so the walk claims as this node, as the
+  commit's own claims do.
+- **Copies placed with no claim:** `put_on` for a peer (:1654; from :2201, :2279, :2682, :3490, :4226, :4253) and repair's push,
+  whose landing is a completion on the executor (:5004-5016): the claim after it must not block there.
+- **Open: a copy repair pulls** (:4649) lands on a node whose own ledger may hold no claim for it, and the node it came from does not
+  learn that it was stored. Either the puller asks a holder for the claims it has, a new message, or the holder that served the copy
+  marks the puller behind and a whole walk follows. To settle before the mend; LDC hears which, and why.
+- Tests' own barriers that change with the interface: `ScriptedBarrier` (test/fixtures/heads_space.h:220), `HeldPeersBarrier`
+  (heads_exchange_test.cpp:1323), `PeersRefuse` and `PeersHang` (heads_reconcile_test.cpp:932, :973). A third case pins what a commit
+  owes and in what order: heads_space_test.cpp:750.
