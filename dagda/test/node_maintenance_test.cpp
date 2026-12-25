@@ -24,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -1604,9 +1605,12 @@ TEST(NodeMaintenance, ALivePeersGarbageGoesOnceItWritesAgain) {
 // to it: a whole body, which brings nothing before it, so the head is read here without the one before. The peer still
 // has that one, and its garbage goes. A later-write-wins space, whose registers do not say which author wrote them, so
 // only the head before can.
-enum class Parent : uint8_t { given, forged };
+enum class Parent : uint8_t { given, forged, refused_once };
+// The head this node was down with: the peer's last then, or the founding one, whose empty clock no other covers, so
+// with the history between cut it is merged with the peer's, and the head to prove by is a merge.
+enum class DownWith : uint8_t { the_last, the_founding };
 
-void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent) {
+void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent, DownWith down_with = DownWith::the_last) {
   test::TestPorts ports;
   dannan::test::SteppedWall wall(ports.wall().unix_ms());
   Cluster cluster;
@@ -1626,16 +1630,45 @@ void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent
     ASSERT_EQ(orphan(*node, 104), garbage);
     ASSERT_EQ(orphan(*node, 105), kept);
   }
+  const auto b_id = b.id();
+  const auto usable_at_b = [&] { return b.dagda_node().spaces()->find(registers)->usable_heads(); };
+  if (down_with == DownWith::the_founding) {
+    ASSERT_TRUE(test::wait_until([&] {
+      const auto held = usable_at_b();
+      return held.size() == 1 && held.front().generation == 2;
+    }));
+    // Neither offered to it nor answered it: the claims reach it and no head does.
+    const auto& numbers = a.options().exchange.numbers;
+    const std::set<dannan::net::MessageType> offers{numbers.put_history_entry, numbers.put_commit, numbers.accept_commit, numbers.notice};
+    const std::set<dannan::net::MessageType> reads{numbers.get_heads, numbers.get_committed, numbers.get_current, numbers.get_identity};
+    const auto refused = [] { return dannan::net::Handled::failed(503, "held_back", "no head reaches this node"); };
+    b.interpose([=](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      return offers.contains(type) ? std::optional(refused()) : std::nullopt;
+    });
+    for (auto* node : {&a, &c})
+      node->interpose(
+          [=](dannan::net::MessageType type, const dannan::membership::NodeRecord& peer, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+            return peer.id == b_id && reads.contains(type) ? std::optional(refused()) : std::nullopt;
+          });
+  }
   const auto first = commit_refs(a, registers, "k", {garbage});
   ASSERT_NE(first.author, a.id());
-  ASSERT_TRUE(commit_refs(a, registers, "kept", {kept}));
+  const auto second = commit_refs(a, registers, "kept", {kept});
+  ASSERT_TRUE(second);
   ASSERT_TRUE(test::wait_until([&] {
     const auto under = [&](const store::ObjectId& id) { return b.claims().claims(contract::RetentionClass::data, id).adds.contains(first.author); };
     return under(garbage) && under(kept);
   })) << "the peer's claims never reached this node";
+  // The claims come before the head, so which head it goes down with is waited for too.
+  if (down_with == DownWith::the_last) {
+    ASSERT_TRUE(lists(b, registers, second));
+  } else {
+    ASSERT_EQ(usable_at_b().size(), 1u);
+    ASSERT_EQ(usable_at_b().front().generation, 2u) << "a head reached it";
+  }
 
-  const auto b_id = b.id();
   b.stop();
+  for (auto* node : {&a, &b, &c}) node->interpose({});
   ASSERT_TRUE(cluster.dead_to(a, b_id));
   ASSERT_TRUE(cluster.dead_to(c, b_id));
   ASSERT_TRUE(commit_refs(a, registers, "k", {}));
@@ -1665,6 +1698,11 @@ void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent
   ASSERT_TRUE(holds_parent(a)) << "no node has the head before, so nothing can bring it";
   ASSERT_FALSE(holds_parent(b));
   ASSERT_TRUE(b.claims().retained(contract::RetentionClass::data, garbage)) << "collected before any pass, so nothing is tested";
+  if (down_with == DownWith::the_founding) {
+    const auto view = b.dagda_node().spaces()->find(registers)->current();
+    ASSERT_TRUE(view);
+    ASSERT_FALSE(b.dagda_node().spaces()->find(registers)->fields(*view).merge_parents.empty()) << "no merge, so nothing is tested";
+  }
   const auto record_ask = a.options().exchange.numbers.get_history_record;
   if (parent == Parent::forged)
     // The record asked for under its own hash, one field of it changed: read unchecked, it would prove the author.
@@ -1688,10 +1726,19 @@ void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent
     c.stop();
     return;
   }
+  // The first ask for that record fails, as one to a peer just stopping does, and nothing commits after it.
+  std::atomic_size_t refusals{0};
+  if (parent == Parent::refused_once)
+    a.interpose([&](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type != record_ask || refusals.fetch_add(1) != 0) return std::nullopt;
+      return dannan::net::Handled::failed(503, "stopping", "refused once");
+    });
   collect_for_sixty_days(b, wall, [&](const std::string& when) {
     EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when << ", the head before held: " << holds_parent(b);
     EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
   });
+  if (parent == Parent::refused_once) EXPECT_GT(refusals.load(), 0u) << "never asked, so nothing is tested";
+  a.interpose({});
   EXPECT_FALSE(b.data().has(garbage));
   EXPECT_TRUE(b.data().has(kept));
   a.stop();
@@ -1701,7 +1748,97 @@ void a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent parent
 
 TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed) { a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent::given); }
 
+TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheHeadIsAMergeOverTheOneMissed) {
+  a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent::given, DownWith::the_founding);
+}
+
+TEST(NodeMaintenance, ALivePeersGarbageGoesWhereTheFirstAskForTheHeadBeforeFailed) {
+  a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent::refused_once);
+}
+
 TEST(NodeMaintenance, AHeadThatIsNotTheOneAskedForProvesNoPeersAuthor) { a_live_peers_garbage_where_the_head_before_its_own_was_missed(Parent::forged); }
+
+// A merge joins `joined` commits, the peer's own word on its author the last of them: with the merge, the commit
+// `joined + 1` of the walk. Past the walk's bound it proves nothing, so the peer's garbage stays, and Status names the
+// space; the bound itself is still within. No live path joins so many at once: the merge is written here by hand.
+void a_peers_author_behind_a_merge_of(size_t joined, bool reached) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  auto& a = cluster.add("a", stepped_options(wall, 2));
+  auto& b = cluster.add("b", stepped_options(wall, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto registers = open_registers(a, "test/directory", heads::ConcurrentRule::later_write_wins);
+  ASSERT_EQ(open_registers(b, "test/directory", heads::ConcurrentRule::later_write_wins), registers);
+  const auto garbage = orphan(a, 104);
+  const auto kept = orphan(a, 105);
+  ASSERT_EQ(orphan(b, 104), garbage);
+  ASSERT_EQ(orphan(b, 105), kept);
+  auto& space = *b.dagda_node().spaces()->find(registers);
+
+  // This node's own commits, whose clocks list no other author: the walk goes through them and learns nothing.
+  std::vector<heads::Hash256> parents;
+  heads::Dot own;
+  while (parents.size() + 1 < joined) {
+    own = commit_refs(b, registers, "mine", {});
+    const auto heads = space.replica().usable_heads();
+    ASSERT_EQ(heads.size(), 1u);
+    parents.push_back(heads.front().hash);
+  }
+  ASSERT_TRUE(lists(a, registers, own));
+  const auto first = commit_refs(a, registers, "k", {garbage});
+  ASSERT_NE(first.author, a.id());
+  ASSERT_TRUE(commit_refs(a, registers, "kept", {kept}));
+  const auto last = commit_refs(a, registers, "k", {});
+  ASSERT_EQ(last.author, first.author);
+  ASSERT_TRUE(lists(b, registers, last));
+  ASSERT_TRUE(test::wait_until([&] {
+    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(contract::RetentionClass::data, id).adds.contains(first.author); };
+    return under(garbage) && under(kept);
+  })) << "the peer's claims never reached this node";
+
+  const auto told = space.replica().usable_heads();
+  ASSERT_EQ(told.size(), 1u);
+  parents.push_back(told.front().hash);
+  ASSERT_EQ(std::set(parents.begin(), parents.end()).size(), joined);
+  auto merged = heads::RegisterMap::head_of(space.spec().codec->decode_full(told.front().payload));
+  const auto dot = space.replica().reserve_mutation_dot(b.id(), merged.clock);
+  merged.clock[dot.author] = dot.sequence;
+  merged.merge_parents.assign(parents.begin() + 1, parents.end());
+  const auto merge =
+      test::make_record(told.front().generation + 1, parents.front(), space.spec().codec->encode_full(std::make_shared<const heads::RegisterHead>(merged)));
+  ASSERT_TRUE(space.replica().store_commit(merge));
+  ASSERT_TRUE(space.replica().accept_commit({merge.generation, merge.hash, 1, {b.id()}}));
+  ASSERT_TRUE(lists(b, registers, dot));
+  const auto standing = space.replica().usable_heads();
+  ASSERT_EQ(standing.size(), 1u);
+  ASSERT_EQ(standing.front().hash, merge.hash) << "the merge is not the head, so nothing is tested";
+
+  collect_for_sixty_days(b, wall, [&](const std::string& when) {
+    EXPECT_EQ(b.claims().retained(contract::RetentionClass::data, garbage), !reached) << when;
+    EXPECT_TRUE(b.claims().retained(contract::RetentionClass::data, kept)) << when;
+    EXPECT_EQ(text(b, "dagda.gc.merges_past_bound"), reached ? "" : "test/directory") << when;
+  });
+  EXPECT_EQ(b.data().has(garbage), !reached);
+  EXPECT_TRUE(b.data().has(kept));
+  if (!reached) {
+    // The peer's next commit is a head, which gives its author again: the garbage goes and the space is named no more.
+    const auto again = commit_refs(a, registers, "again", {});
+    ASSERT_TRUE(lists(b, registers, again));
+    collect_for_sixty_days(b, wall, [&](const std::string& when) {
+      EXPECT_FALSE(b.claims().retained(contract::RetentionClass::data, garbage)) << when;
+      EXPECT_EQ(text(b, "dagda.gc.merges_past_bound"), "") << when;
+    });
+    EXPECT_TRUE(b.data().has(kept));
+  }
+  a.stop();
+  b.stop();
+}
+
+TEST(NodeMaintenance, APeersAuthorAtTheMergeBoundIsProven) { a_peers_author_behind_a_merge_of(31, true); }
+
+TEST(NodeMaintenance, APeersAuthorPastTheMergeBoundIsNotProvenAndStatusNamesTheSpace) { a_peers_author_behind_a_merge_of(32, false); }
 
 // A peer's author known here for a space's stays known after a restart, though another node commits last and the peer
 // never writes again: what the peer let go of before is still collected. A later-write-wins space, as above.

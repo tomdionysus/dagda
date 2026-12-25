@@ -29,6 +29,8 @@ using dannan::identity::Sha256Hasher;
 
 // The release heads kept for release(): the collector asks for the one it was last answered.
 constexpr size_t releases_kept = 8;
+// The commits one look for a space's authors goes through, its heads and those its merges joined.
+constexpr size_t commits_looked_at = 32;
 
 void hash_u64(Sha256Hasher& hash, uint64_t value) {
   std::array<uint8_t, 8> encoded{};
@@ -71,6 +73,11 @@ RegisterWriters refer(const Space& space, const RegisterMap& map, const SpaceVie
   if (!space.spec().tree) return writers;
   if (const auto root = space.fields(view).root) space.spec().tree->collect_nodes(*root, nodes, out.control, pause);
   return writers;
+}
+
+// A commit's head, by its record alone: it may be one this node does not hold.
+SpaceView viewed(const Space& space, const Record& record) {
+  return SpaceView{record.generation, 0, record.hash, space.spec().codec->decode_full(record.payload), {}};
 }
 
 // The open spaces' stamp, as generation() answers it.
@@ -123,6 +130,14 @@ std::vector<RegisterReachability::Open> RegisterReachability::open() const {
   return out;
 }
 
+std::vector<std::string> RegisterReachability::merges_past_bound() const {
+  std::vector<std::string> names;
+  for (const auto& id : _past_bound)
+    if (const auto* space = _spaces->find(id)) names.push_back(space->spec().name);
+  std::sort(names.begin(), names.end());
+  return names;
+}
+
 size_t RegisterReachability::open_spaces() const { return open_register_spaces(_registers, _spaces); }
 
 std::set<NodeId> RegisterReachability::listed_elsewhere() const {
@@ -137,40 +152,107 @@ std::set<NodeId> RegisterReachability::listed_elsewhere() const {
   return out;
 }
 
-void RegisterReachability::prove(const Open& entry, Space& space, const Record& head, const SpaceView& view, const RegisterWriters& writers,
-                                 const std::function<void()>& pause) {
-  if (head.generation < 2 || writers.newest.empty()) return;
+void RegisterReachability::prove(const Open& entry, Space& space, const std::function<void()>& pause) {
   const auto here = space.replica().own_authors().own;
-  const auto clock = space.fields(view).clock;
+  const auto nodes = space.reader();
   // An author known for a node's stays withheld whatever is proven.
-  const auto settled = [&](const NodeId& author) {
-    return _proven.contains(author) || _known_nodes.contains(author) || std::find(here.begin(), here.end(), author) != here.end();
+  const auto settled = [&](const SpaceView& at) {
+    const auto clock = space.fields(at).clock;
+    return std::all_of(clock.begin(), clock.end(), [&](const auto& listed) {
+      const auto& author = listed.first;
+      return _proven.contains(author) || _known_nodes.contains(author) || std::find(here.begin(), here.end(), author) != here.end();
+    });
   };
-  if (std::all_of(clock.begin(), clock.end(), [&](const auto& at) { return settled(at.first); })) return;
-  std::optional<NodeId> author;
-  try {
-    const auto parent = space.replica().history_contains(head.previous) ? std::optional(space.view_of(HeadIdentity{head.generation - 1, head.previous}))
-                                                                        : missed_parent(entry.id, space, head, pause);
-    if (parent) author = entry.map->sole_author(*parent, view);
-  } catch (const contract::MaintenanceStopping&) {
-    throw;
-  } catch (const std::exception&) {
-    return;  // A parent that cannot be read proves nothing.
+  auto& told = _told[entry.id];
+  std::set<Hash256> told_now;
+  bool unread = false;
+  bool past_bound = false;
+  // The heads, and through a merge its parents: a merge raises more than one author's clock, so it is no
+  // commit's own word, and the commits it joined are.
+  auto commits = space.usable_heads();
+  const size_t heads = commits.size();
+  std::set<Hash256> seen;
+  for (const auto& head : commits) seen.insert(head.hash);
+  for (size_t next = 0; next < commits.size(); ++next) {
+    if (pause) pause();
+    const Record commit = commits[next];
+    if (commit.generation < 2) continue;
+    if (told.contains(commit.hash)) {
+      told_now.insert(commit.hash);
+      continue;
+    }
+    try {
+      const auto view = viewed(space, commit);
+      if (settled(view)) continue;
+      const auto joined = space.fields(view).merge_parents;
+      if (!joined.empty()) {
+        auto parents = joined;
+        parents.insert(parents.begin(), commit.previous);
+        bool all = true;
+        for (const auto& hash : parents) {
+          if (seen.contains(hash)) continue;
+          if (seen.size() >= commits_looked_at) {
+            past_bound = true;  // Not looked at, so it proves nothing.
+            break;
+          }
+          if (auto parent = commit_of(entry.id, space, hash, pause)) {
+            seen.insert(hash);
+            commits.push_back(std::move(*parent));
+          } else {
+            all = false;
+          }
+        }
+        unread = unread || !all;
+        continue;
+      }
+      const auto parent = commit_of(entry.id, space, commit.previous, pause);
+      if (!parent) {
+        unread = true;
+        continue;
+      }
+      const auto author = parent->generation + 1 == commit.generation ? entry.map->sole_author(viewed(space, *parent), view) : std::nullopt;
+      if (author) {
+        // Every register it wrote bears its stamp, above any its parent carried, and names the node
+        // that wrote it. Where that is the author itself, the space wrote under the node's id.
+        RegisterWriters writers;
+        entry.map->named_objects(view, *nodes, pause, &writers);
+        _known_nodes.insert(writers.all.begin(), writers.all.end());
+        if (!writers.newest.empty() && !writers.newest.contains(*author)) _proven.insert(*author);
+      }
+      told_now.insert(commit.hash);
+    } catch (const contract::MaintenanceStopping&) {
+      throw;
+    } catch (const std::exception&) {
+      unread = true;  // What cannot be read proves nothing, now.
+    }
   }
-  // Every register it wrote bears its stamp, above any its parent carried, and names the node
-  // that wrote it. Where that is the author itself, the space wrote under the node's id.
-  if (author && !writers.newest.contains(*author)) _proven.insert(*author);
+  told = std::move(told_now);
+  // Named only while an author its heads list is still not known.
+  past_bound = past_bound && !std::all_of(commits.begin(), commits.begin() + static_cast<std::ptrdiff_t>(heads), [&](const Record& head) {
+                 try {
+                   return head.generation < 2 || settled(viewed(space, head));
+                 } catch (const contract::MaintenanceStopping&) {
+                   throw;
+                 } catch (const std::exception&) {
+                   return false;
+                 }
+               });
+  if (past_bound) {
+    _past_bound.insert(entry.id);
+  } else {
+    _past_bound.erase(entry.id);
+  }
+  if (unread) {
+    _unread.insert(entry.id);
+  } else {
+    _unread.erase(entry.id);
+  }
 }
 
-std::optional<SpaceView> RegisterReachability::missed_parent(const SpaceId& id, const Space& space, const Record& head, const std::function<void()>& pause) {
-  // A parent already read for this head has told what it can.
-  if (const auto read = _parents_read.find(id); read != _parents_read.end() && read->second == head.hash) return std::nullopt;
+std::optional<Record> RegisterReachability::commit_of(const SpaceId& id, Space& space, const Hash256& hash, const std::function<void()>& pause) const {
+  if (auto held = space.replica().historical(hash)) return held;
   auto* exchange = _spaces->exchange(id);
-  if (!exchange) return std::nullopt;
-  const auto parent = exchange->fetch_record(head.previous, dannan::sched::FrameType::speculative, pause);
-  if (!parent || parent->generation + 1 != head.generation) return std::nullopt;
-  _parents_read[id] = head.hash;
-  return SpaceView{parent->generation, 0, parent->hash, space.spec().codec->decode_full(parent->payload), {}};
+  return exchange ? exchange->fetch_record(hash, dannan::sched::FrameType::speculative, pause) : std::nullopt;
 }
 
 void RegisterReachability::recall(const std::vector<Open>& spaces) {
@@ -186,7 +268,9 @@ void RegisterReachability::recall(const std::vector<Open>& spaces) {
     recalled.insert(entry.id);
   }
   _recalled = std::move(recalled);
-  std::erase_if(_parents_read, [&](const auto& read) { return !_recalled.contains(read.first); });
+  std::erase_if(_told, [&](const auto& told) { return !_recalled.contains(told.first); });
+  std::erase_if(_unread, [&](const auto& id) { return !_recalled.contains(id); });
+  std::erase_if(_past_bound, [&](const auto& id) { return !_recalled.contains(id); });
 }
 
 void RegisterReachability::remember(const std::vector<Open>& spaces) {
@@ -258,17 +342,16 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
         generation = view->generation;
         revision = view->revision;
         const auto nodes = space->reader();
-        const auto read = [&](const SpaceView& at, const Record* head) {
+        const auto read = [&](const SpaceView& at) {
           const auto writers = refer(*space, *entry.map, at, *nodes, pause, out);
           _known_nodes.insert(writers.all.begin(), writers.all.end());
           _proven.insert(writers.spaces_own.begin(), writers.spaces_own.end());
-          if (head) prove(entry, *space, *head, at, writers, pause);
         };
-        const auto viewed = std::find_if(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == view->hash; });
-        read(*view, viewed == heads.end() ? nullptr : &*viewed);
+        read(*view);
         // What every other usable head names stays too, whichever a merge keeps.
         for (const auto& head : heads)
-          if (head.hash != view->hash) read(space->view_of(HeadIdentity{head.generation, head.hash}), &head);
+          if (head.hash != view->hash) read(space->view_of(HeadIdentity{head.generation, head.hash}));
+        prove(entry, *space, pause);
       } else if (heads.size() != 1 || heads.front().generation > 1 || space->replica().recovery_required()) {
         // Genesis alone names nothing: a space nobody is known to have founded holds no sweep back. One a
         // peer founded is seen by registers_behind() once heard of, and its objects are kept by their claims.
@@ -293,6 +376,10 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
   if (spaces.empty()) return std::nullopt;
   recall(spaces);
   const auto known = _known_nodes.size();
+  const auto proven = _proven.size();
+  // A space that is quiet has no other inventory to try again in.
+  for (const auto& entry : spaces)
+    if (auto* space = _unread.contains(entry.id) ? _spaces->find(entry.id) : nullptr) prove(entry, *space, {});
   std::vector<HeldSpace> held;
   auto spaces_own = _proven;
   Sha256Hasher hash;
@@ -316,7 +403,7 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
     held.push_back(std::move(one));
   }
   for (const auto& node : _nodes()) _known_nodes.insert(node);
-  if (_known_nodes.size() != known) remember(spaces);
+  if (_known_nodes.size() != known || _proven.size() != proven) remember(spaces);
   std::set<NodeId> elsewhere;
   try {
     elsewhere = listed_elsewhere();

@@ -962,8 +962,11 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
   const auto& pass = *report.gc;
   // Never swept in the pass that built it (Macha's maintenance.cpp:649-652).
   if (pass.rebuilt_inventory && _gates) _gates->rebuilt_inventory(pass_time().now());
+  std::string past_bound;
+  for (const auto& name : _register_reachability->merges_past_bound()) past_bound += (past_bound.empty() ? "" : ", ") + name;
   note([&](GcFigures& figures) {
     ++figures.passes;
+    figures.merges_past_bound = past_bound;
     figures.inventories += pass.rebuilt_inventory ? 1 : 0;
     figures.released_data += pass.released_data;
     figures.released_control += pass.released_control;
@@ -1602,7 +1605,9 @@ void Node::stop_maintenance() {
 //   history_entries_submitted, history_peak_in_flight; announcements; convergence.events_received,
 //   .runs_scheduled, .runs_completed, .requested_epoch, .completed_epoch,
 //   .latest_generation, .scheduled; restored_marks, restore_peers_compared (Heads::restored);
-//   gc.provider (an owner's), gc.register_spaces (open here), gc.grace_ms, gc.passes, gc.skipped
+//   gc.provider (an owner's), gc.register_spaces (open here), gc.merges_past_bound
+//   (the register spaces whose merges join more commits than one look for
+//   their authors goes through, so a peer's garbage waits there), gc.grace_ms, gc.passes, gc.skipped
 //   (the collector not running), gc.failures (the provider could not answer),
 //   gc.inventories, gc.released_data, gc.released_control,
 //   gc.removed_control, gc.examined, gc.reclaimed_bytes, gc.pruned, gc.state
@@ -1828,6 +1833,7 @@ void Node::publish_status() {
   put("maintenance.history_truncations", u64(local.history_truncations));
   put("gc.provider", provider);
   put("gc.register_spaces", u64(register_spaces));
+  put("gc.merges_past_bound", gc.merges_past_bound);
   put("gc.grace_ms", u64(static_cast<uint64_t>(_options.garbage_grace.count())));
   put("gc.passes", u64(gc.passes));
   put("gc.skipped", u64(gc.skipped));
