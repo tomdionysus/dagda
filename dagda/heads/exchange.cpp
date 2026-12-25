@@ -1911,8 +1911,12 @@ void Exchange::truncate_history(size_t record_threshold, uint64_t byte_threshold
     _logger.warn("metadata: dropped " + std::to_string(dropped) + " head(s) set aside for the absence horizon; their content never arrived");
   // A node's history is its own: once it holds one head and the history has grown past the
   // thresholds, the head becomes its root. Nothing a peer may still hold depends on it, as
-  // heads merge without ancestry.
-  (void)replica.compact_history_if_safe(record_threshold, byte_threshold);
+  // heads merge without ancestry. A commit stored here and not yet accepted is kept while its
+  // offer may still be accepted: its store with the delta retry and the whole fallback, each a
+  // commit call, then the accept, twice over. Past that its writer has stopped waiting: the
+  // writer counts a node only on that node's own taken, given only while the commit is held, so
+  // letting it go can make a commit short, which repair delivers, and never counts it twice.
+  (void)replica.compact_history_if_safe(record_threshold, byte_threshold, 2 * (3 * _options.call_deadline + _options.majority_offer_call));
 }
 
 void Exchange::truncate_history() { truncate_history(_options.truncate_records, _options.truncate_bytes); }
