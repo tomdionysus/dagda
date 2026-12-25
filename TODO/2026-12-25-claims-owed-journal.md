@@ -111,3 +111,10 @@ clears it. The local claims are made before `owe`, always: that is what lets a w
 - Entries for objects not held here (class, dot, id): written with the marks, walked after the ledger, dropped together once no
   member has a record. Bounded; at the bound `owe` refuses by name and the commit is refused. In practice: a cluster larger
   than the write copies, whose commits name objects held elsewhere only, with a member away for long.
+
+## The first open of an older store (LDC accepted, 2026-12-25)
+
+A store opened with claims and no record of debts marks every agreed member behind, once. Forced cases: a real 0.8.6 directory opened on
+0.9.0 is marked and the walk makes the claims; a second open marks nothing new; a crash in the middle of the walk resumes. The mark
+must be tellable from a record that is empty because nothing is owed, so an open that finds nothing owed has to leave something
+durable. Copies whose claims were all let go stay until 0.10.0; docs/guide/upgrade.md says so.
