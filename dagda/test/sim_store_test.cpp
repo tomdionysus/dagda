@@ -1074,6 +1074,40 @@ TEST(SimStore, ACallTheNetworkLostEndsAtItsNoProgressWatch) {
   }
 }
 
+// A call to a node that is down fails, though the node comes back before the call's deadline, as a real
+// connection is refused or reset. Left to its deadline, a copy sent as its peer stopped held the
+// sender's one thread for owed work for minutes, and nothing else that was owed was paid.
+TEST(SimStore, ACallToANodeThatIsDownFailsThoughTheNodeComesBack) {
+  World world(21);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto roster = nodes.node(0).context().nodes().active();
+  const auto peer = std::find_if(roster.begin(), roster.end(), [&](const auto& record) { return record.id == nodes.id(1); });
+  ASSERT_TRUE(peer != roster.end());
+
+  nodes.stop(1);
+  std::optional<dannan::net::CallOutcome> ended;
+  constexpr dannan::net::MessageType unhandled{60000};
+  (void)nodes.node(0).context().routes().call(*peer, unhandled, {}, dannan::sched::FrameType::control, std::chrono::minutes(5), world.io.get_executor(),
+                                              [&](dannan::net::CallOutcome outcome) { ended = std::move(outcome); });
+  // Past the longest delay, so the call has arrived where nobody is.
+  const auto sent = world.now_ms();
+  ASSERT_TRUE(test::run_paced(world, [&] { return world.now_ms() > sent + 50; }));
+  ASSERT_FALSE(ended) << "ended before the node was back: " << ended->failure;
+  nodes.start(1);
+  EXPECT_TRUE(test::run_paced(world, [&] { return ended.has_value(); }, std::chrono::seconds(10))) << "still unanswered with the node back";
+  if (ended) {
+    EXPECT_FALSE(ended->reply);
+    EXPECT_NE(ended->failure.find("connection closed"), std::string::npos) << ended->failure;
+  }
+  // The call's outcome is this case's: no node is left to give it.
+  nodes.stop(0);
+}
+
 // A split held long enough for maintenance's failed runs to double their backoff (30, 60, 120 s)
 // converges just as promptly once healed: the heal's adverts and notices are the trigger, and the
 // first pass after it is retried within the settle and at most convergence_max_delay after it,
