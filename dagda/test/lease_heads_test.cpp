@@ -23,6 +23,7 @@
 #include "dagda/context.h"
 #include "dagda/lease/fence.h"
 #include "dagda/test/fixtures/cluster.h"
+#include "dagda/test/fixtures/heads_space.h"
 
 namespace dagda {
 namespace {
@@ -473,6 +474,75 @@ TEST(LeaseHeads, ANodeAloneTakesALease) {
   const auto taken = a.api().leases().acquire("test", "work", deadline);
   ASSERT_EQ(taken.outcome, Acquisition::Outcome::taken) << taken.why;
   EXPECT_EQ(taken.lease->epoch, 1u);
+}
+
+// Three members, one of which loses its disk and comes back unable to reach the other two: its
+// only seed answers nothing, and it listens where nobody looks for it. The two still count three.
+void lose_the_disk_and_cut_off(Cluster& cluster, ClusterNode& node) {
+  node.stop();
+  std::filesystem::remove_all(cluster.dir() / node.name());
+  std::filesystem::create_directories(cluster.dir() / node.name());
+  node.options().configure = [](dannan::NodeConfig& config) {
+    config.port = dannan::test::free_port();
+    config.bootstrap = {{"127.0.0.1", dannan::test::free_port()}};
+  };
+  node.start();
+}
+
+// The two sides hear nothing of each other, so whatever each was granted, it was granted alone.
+void expect_apart(ClusterNode& whole, ClusterNode& alone) {
+  EXPECT_EQ(whole.context().nodes().members().size(), 3u);
+  EXPECT_EQ(alone.context().nodes().active().size(), 1u) << "the node heard the others: the case proves nothing";
+  for (const auto& record : whole.context().nodes().active()) EXPECT_NE(record.id, alone.id()) << "the others heard the node: the case proves nothing";
+}
+
+// A lease is granted by a majority of the members. A node that has lost its disk must not count
+// itself as all of them and take a lease the others hold.
+TEST(MemberCount, ANodeThatLostItsDiskTakesNoLeaseTheOthersHold) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  auto& b = cluster.add("b");
+  auto& c = cluster.add("c");
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto was = c.id();
+  lose_the_disk_and_cut_off(cluster, c);
+  ASSERT_TRUE(cluster.dead_to(a, was));
+  ASSERT_TRUE(cluster.dead_to(b, was));
+
+  const auto held = a.api().leases().acquire("test", "work", deadline);
+  ASSERT_EQ(held.outcome, Acquisition::Outcome::taken) << held.why;
+  const auto other = c.api().leases().acquire("test", "work", deadline);
+  expect_apart(a, c);
+  EXPECT_NE(other.outcome, Acquisition::Outcome::taken) << "one lease granted twice, at epochs " << held.lease->epoch << " and " << other.lease->epoch;
+  EXPECT_FALSE(other.lease && a.api().leases().standing("test", "work", *held.lease).holds && c.api().leases().standing("test", "work", *other.lease).holds)
+      << "two holders of one lease";
+}
+
+// The same of a commit in a space that asks for a majority: both sides cannot finish one.
+TEST(MemberCount, ANodeThatLostItsDiskFinishesNoMajorityCommitAlone) {
+  ClusterNodeOptions options;
+  auto spec = test::founded_spec("test/majority");
+  spec.majority = true;
+  options.spaces = {spec};
+  Cluster cluster;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  auto& c = cluster.add("c", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto was = c.id();
+  lose_the_disk_and_cut_off(cluster, c);
+  ASSERT_TRUE(cluster.dead_to(a, was));
+  ASSERT_TRUE(cluster.dead_to(b, was));
+
+  const auto commit = [](ClusterNode& node, uint8_t value) {
+    return node.api().registers().commit(node.api().heads().id_of("test/majority"), {heads::RegisterOp::put("key", store::Bytes{value}, {})}, deadline);
+  };
+  ASSERT_TRUE(commit(a, 1).mutation.finished) << "two of three members could not finish a commit";
+  const auto alone = commit(c, 2);
+  expect_apart(a, c);
+  EXPECT_FALSE(alone.mutation.finished) << "a node that has heard nobody finished a majority commit";
 }
 
 }  // namespace
