@@ -2338,6 +2338,84 @@ TEST(NodeMaintenance, AProviderRegisteredLaterIsReadWhileTheCollectorRests) {
   a.stop();
 }
 
+// An owner that commits before every look at it and whose walk is slow. It moves the stepped time
+// itself, a pass's worth a look, so the node's loop runs its passes back to back.
+class RestlessOwner final : public contract::ReachabilityProvider {
+ public:
+  static constexpr auto look = 50ms;
+  static constexpr auto walk = 1s;
+
+  explicit RestlessOwner(dannan::test::SteppedTime& time) : _time(time) {}
+
+  uint64_t generation() override {
+    _time.advance(look);
+    return ++_generation;
+  }
+  uint64_t known_generation() override { return _generation; }
+  contract::Reachability inventory(const std::function<void()>&) override {
+    _time.advance(walk);
+    ++walks;
+    contract::Reachability out;
+    out.complete = true;
+    out.generation = _generation;
+    return out;
+  }
+  // Asked only by a collector's pass that has its turn.
+  std::optional<contract::Hash256> release_head() override {
+    ++collector_turns;
+    return std::nullopt;
+  }
+  contract::Reachability release(const contract::Hash256&) override { throw std::runtime_error("no head"); }
+  std::optional<contract::ControlEpoch> control_epoch() override { return std::nullopt; }
+  bool within_control_epoch(uint64_t, const std::function<void()>&) override { return false; }
+  void collect_garbage(const contract::GarbageCollection&) override {}
+
+  std::atomic<uint64_t> walks{0};
+  std::atomic<uint64_t> collector_turns{0};
+
+ private:
+  dannan::test::SteppedTime& _time;
+  std::atomic<uint64_t> _generation{0};
+};
+
+// Beside a user who never stops, with a commit before every pass and an inventory that takes a
+// second to build, every group of background work still gets its turns, and the builds leave the
+// user at least half of the time (the maintainer, 2026-12-25).
+TEST(NodeMaintenance, ACommitBeforeEveryPassStarvesNoGroupBesideAUser) {
+  constexpr uint64_t wanted = 4;
+  dannan::test::SteppedTime time;
+  RestlessOwner owner(time);
+  std::atomic<uint64_t> local_turns{0};
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.maintenance.automatic = true;
+  options.maintenance.time = &time;
+  options.maintenance.interval = RestlessOwner::look;
+  options.maintenance.gc_interval = RestlessOwner::look;
+  options.maintenance.stage = [&local_turns](std::string_view stage) {
+    if (stage == "retention-compact") ++local_turns;
+  };
+  options.repair.foreground_quiet = 24h;
+  auto& a = cluster.add("a", options);
+  a.start();
+  a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
+  const auto begun = time.now();
+  const uint64_t repair_before = a.repair().gates().ran;
+  const uint64_t local_before = local_turns;
+  a.dagda_node().register_reachability(domain::domain_v1, owner);
+  const auto repair_turns = [&] { return a.repair().gates().ran - repair_before; };
+  // Real time only bounds a hang.
+  const bool all = test::wait_until(
+      [&] { return owner.walks >= 2 * wanted && owner.collector_turns >= wanted && repair_turns() >= wanted && local_turns - local_before >= wanted; }, 60s);
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+  EXPECT_TRUE(all) << "walks " << owner.walks << ", collector " << owner.collector_turns << ", repair " << repair_turns() << ", local "
+                   << local_turns - local_before;
+  const auto walked = owner.walks.load() * std::chrono::duration_cast<std::chrono::nanoseconds>(RestlessOwner::walk);
+  // The first is never held, and one more may be under way.
+  EXPECT_LE(walked, (time.now() - begun) / 2 + 2 * RestlessOwner::walk);
+  a.stop();
+}
+
 // A new reference reaches the inventory in the pass that sees the owner's generation
 // move, not when the collector's rest ends: the survey and repair work from it, so a
 // copy a write could not make would otherwise wait out the rest. Macha's pass runs its
