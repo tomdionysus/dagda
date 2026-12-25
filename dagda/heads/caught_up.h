@@ -89,7 +89,8 @@ struct CaughtUpReport {
 /// is posted, so a read at none right after sees what it covered (the maintainer, 2026-12-02).
 ///
 /// Thread-safe. Every answer and notice is posted to the caller's executor, never called inline.
-/// Lock order: this tracker's mutex, then the replica's.
+/// Lock order: the hold its strand's calls run under, then its space watch's gate; and this tracker's
+/// mutex, then the replica's.
 class CaughtUpTracker {
  public:
   /// What the tracker runs on; the exchange fills it.
@@ -190,8 +191,7 @@ class CaughtUpTracker {
     std::shared_ptr<WatchGate> gate;
   };
   // Withdraws the space watches retired under _mutex once it is released: declared before an
-  // entry point's lock, so it runs after the lock's end. Its notice takes _mutex, so the space
-  // watch is never withdrawn under it.
+  // entry point's lock, so it runs after the lock's end: a gate is never closed under _mutex.
   struct Withdrawal {
     CaughtUpTracker& tracker;
     ~Withdrawal() { tracker.withdraw_retired(); }
