@@ -715,7 +715,7 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
       }
       {
         // The commit is what is shown now, unless a head past its parent already is.
-        Lock lock(_view_mutex);
+        Lock viewing(_view_mutex);
         if (_shown == proposed.previous) show_locked({proposed.generation, proposed.hash}, next);
       }
       _replica->note_author_accepted(*dot);
