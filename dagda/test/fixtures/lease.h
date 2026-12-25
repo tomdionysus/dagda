@@ -80,10 +80,12 @@ class TestMembership final : public lease::Membership {
 
 class MemoryLeaseRecords final : public lease::LeaseRecords {
  public:
-  // The next join fails with this reason, as a head write past its deadline.
-  void fail_next(std::string reason) {
+  // The next join fails with this reason, settled `as` (a head write past its deadline unless
+  // told otherwise).
+  void fail_next(std::string reason, lease::Settled as = lease::Settled::may_land) {
     dannan::contract::Lock lock(_mutex);
     _failure = std::move(reason);
+    _failed_as = as;
   }
 
   std::optional<lease::Lease> read(const std::string& scope, const std::string& name) const override {
@@ -103,6 +105,7 @@ class MemoryLeaseRecords final : public lease::LeaseRecords {
       ++_joins;
       if (!_failure.empty()) {
         joined.failure = std::exchange(_failure, {});
+        joined.failed_as = _failed_as;
       } else {
         joined.standing = _tables[scope].join(lease::LeaseEntry{name, proposed, 0}).lease;
       }
@@ -135,6 +138,7 @@ class MemoryLeaseRecords final : public lease::LeaseRecords {
   mutable dannan::contract::Mutex _mutex;
   std::map<std::string, lease::LeaseTable> _tables DANNAN_GUARDED_BY(_mutex);
   std::string _failure DANNAN_GUARDED_BY(_mutex);
+  lease::Settled _failed_as DANNAN_GUARDED_BY(_mutex) = lease::Settled::may_land;
   int _joins DANNAN_GUARDED_BY(_mutex) = 0;
 };
 

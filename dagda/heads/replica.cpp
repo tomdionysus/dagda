@@ -714,8 +714,9 @@ void Replica::load_journal() {
 
 Bytes Replica::encode_history_frame(const HistoryEntry& entry) const { return seal_frame(*_content_key, _history_aad, encode_history_entry(entry)); }
 
-Replica::HistoryIndexEntry Replica::index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes) {
-  return HistoryIndexEntry{entry.generation, entry.previous, entry.hash, entry.previous_known, entry.merge_parents, entry.body, file_offset, frame_bytes};
+Replica::HistoryIndexEntry Replica::index_history_entry(const HistoryEntry& entry, uint64_t file_offset, uint64_t frame_bytes) const {
+  return HistoryIndexEntry{entry.generation, entry.previous, entry.hash,  entry.previous_known, entry.merge_parents,
+                           entry.body,       file_offset,    frame_bytes, _time.now()};
 }
 
 HistoryEntry Replica::read_history_entry(const HistoryIndexEntry& index) const {
@@ -1417,6 +1418,7 @@ ReplicaDiagnostics Replica::diagnostics() const {
       _persistence_writes.load(std::memory_order_relaxed),
       _persistence_bytes.load(std::memory_order_relaxed),
       _persistence_failures.load(std::memory_order_relaxed),
+      _unknown_forms.load(std::memory_order_relaxed),
   };
 }
 
@@ -1755,6 +1757,13 @@ bool Replica::store_commit(const Record& record, std::span<const uint8_t> encode
   entry.previous_known = record.generation > 1 && record.previous != Hash256{} && history_contains(record.previous);
   try {
     entry.merge_parents = _codec->head_fields(decode_counted(record.payload)).merge_parents;
+  } catch (const UnknownForm& error) {
+    // A later build's form: counted apart, warned first and then every hundredth.
+    const auto refused = _unknown_forms.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (refused == 1 || refused % 100 == 0)
+      _logger.warn("not storing metadata record hash=" + dannan::encoding::hex(record.hash.bytes) + ": " + error.what() + " (" + std::to_string(refused) +
+                   " refused so; a build that knows the form takes it)");
+    return false;
   } catch (...) {
     return false;
   }
@@ -1852,7 +1861,17 @@ Replica::Own Replica::accept(const Acceptance& input, const Dot* own, bool* head
 
   // Warm the cache off the lock so the locked validation below hits it.
   const auto prepared = materialized(value.hash);
-  if (!prepared || prepared->record.generation != value.generation) return Own::refused;
+  if (!prepared || prepared->record.generation != value.generation) {
+    // Said first and then every hundredth: a peer's offer that finds nothing here is refused, and its writer counts it short.
+    const auto refused = _unheld_accepts.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (refused == 1 || refused % 100 == 0)
+      _logger.info("metadata accept refused hash=" + hex(value.hash.bytes) + " generation=" + std::to_string(value.generation) + ": " +
+                   (prepared                       ? "held at another generation"
+                    : history_contains(value.hash) ? "stored but not reconstructable"
+                                                   : "not held here: never stored, or let go by a history cut") +
+                   " (" + std::to_string(refused) + " refused so)");
+    return Own::refused;
+  }
 
   Lock durable(_durable_mutex);
   // A head change rewrites the checkpoint: it is written after releasing _mutex,
@@ -2002,6 +2021,72 @@ std::optional<Hash256> Replica::history_common_ancestor(const Hash256& left, con
   return history_common_ancestor_locked(left, right);
 }
 
+bool Replica::forked(const Hash256& left, const Hash256& right) {
+  Lock lock(_mutex);
+  bool fork = false;
+  bool own = false;
+  const auto traversable = [&](const HistoryIndexEntry& entry)
+                               DANNAN_REQUIRES(_mutex) { return entry.previous_known || (entry.previous != Hash256{} && _history.contains(entry.previous)); };
+  const auto side = [&](const Hash256& from, const Hash256& against) DANNAN_REQUIRES(_mutex) {
+    const auto other = materialized_locked(against);
+    if (!other) return;
+    // The other's ancestors by their links. Below a cut its ancestry is unknown: a commit of
+    // `from` under the highest cut may be one of them.
+    std::set<Hash256> ancestors;
+    uint64_t cut_at = 0;
+    std::vector<Hash256> pending{against};
+    while (!pending.empty()) {
+      pause_walk();
+      const auto current = pending.back();
+      pending.pop_back();
+      if (!ancestors.insert(current).second) continue;
+      const auto found = _history.find(current);
+      if (found == _history.end()) continue;
+      const auto& entry = found->second;
+      if (traversable(entry))
+        pending.push_back(entry.previous);
+      else if (entry.previous != Hash256{})
+        cut_at = std::max(cut_at, entry.generation);
+      for (const auto& parent : entry.merge_parents) {
+        if (_history.contains(parent))
+          pending.push_back(parent);
+        else
+          cut_at = std::max(cut_at, entry.generation);
+      }
+    }
+    pending = {from};
+    std::set<Hash256> seen;
+    while (!pending.empty()) {
+      pause_walk();
+      const auto current = pending.back();
+      pending.pop_back();
+      if (ancestors.contains(current) || !seen.insert(current).second) continue;
+      const auto found = _history.find(current);
+      if (found == _history.end()) continue;
+      const auto entry = found->second;
+      if (traversable(entry)) pending.push_back(entry.previous);
+      for (const auto& parent : entry.merge_parents)
+        if (_history.contains(parent)) pending.push_back(parent);
+      if (!entry.merge_parents.empty() || entry.previous == Hash256{} || entry.generation < cut_at) continue;
+      const auto commit = materialized_locked(current);
+      const auto parent = materialized_locked(entry.previous);
+      if (!commit || !parent) continue;
+      for (const auto& [author, sequence] : commit->fields.clock) {
+        const auto before = parent->fields.clock.find(author);
+        if (before != parent->fields.clock.end() && before->second >= sequence) continue;
+        const auto shown = other->fields.clock.find(author);
+        if (shown == other->fields.clock.end() || shown->second < sequence) continue;
+        fork = true;
+        if (_author_loaded && author == _author.id) own = true;
+      }
+    }
+  };
+  side(left, right);
+  side(right, left);
+  if (own && _own_files.looks()) leave_restored_author_locked();
+  return fork;
+}
+
 std::optional<Record> Replica::historical(const Hash256& hash) const {
   const auto value = materialized(hash);
   if (!value) return std::nullopt;
@@ -2130,15 +2215,45 @@ void Replica::compact() {
                 " journal_bytes=" + std::to_string(bytes) + " snapshot_bytes=" + std::to_string(checkpoint.payload.size()));
 }
 
-bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_threshold) {
+bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_threshold, std::chrono::milliseconds keep_unaccepted) {
   Lock durable(_durable_mutex);
   Lock lock(_mutex);
   if ((_history_records < record_threshold && _history_bytes < byte_threshold) || _current.generation != _committed.generation ||
       _current.hash != _committed.hash || _pending_history || _accepted_heads.size() != 1 || !_accepted_heads.contains(_committed.hash))
     return false;
 
+  // What the cut may drop: the committed head's ancestry, by the links held here.
+  std::set<Hash256> ancestry;
+  for (std::vector<Hash256> walk{_committed.hash}; !walk.empty();) {
+    const auto at = walk.back();
+    walk.pop_back();
+    if (!ancestry.insert(at).second) continue;
+    const auto found = _history.find(at);
+    if (found == _history.end()) continue;
+    if (found->second.generation > 1) walk.push_back(found->second.previous);
+    walk.insert(walk.end(), found->second.merge_parents.begin(), found->second.merge_parents.end());
+  }
+  // The rest was stored and never accepted here: a writer may still be offering it, so it is kept
+  // while it is younger than keep_unaccepted, read whole before the history it replays from goes.
+  const auto now = _time.now();
+  std::vector<std::pair<HistoryIndexEntry, std::shared_ptr<const Materialization>>> kept;
+  size_t retired = 0;
+  size_t unreadable = 0;
+  for (const auto& [hash, index] : _history) {
+    if (ancestry.contains(hash)) continue;
+    if (index.stored_at + keep_unaccepted < now) {
+      ++retired;
+    } else if (auto value = materialized_locked(hash)) {
+      kept.emplace_back(index, std::move(value));
+    } else {
+      ++unreadable;
+    }
+  }
+  if (1 + kept.size() >= _history_records) return false;
+  std::sort(kept.begin(), kept.end(), [](const auto& left, const auto& right) { return left.first.generation < right.first.generation; });
+
   // The sole accepted head becomes a whole entry with no known previous: the root
-  // of this node's history.
+  // of this node's history. What is kept follows it as whole entries, a parent before its child.
   HistoryEntry root;
   root.generation = _committed.generation;
   root.previous = _committed.previous;
@@ -2148,17 +2263,39 @@ bool Replica::compact_history_if_safe(size_t record_threshold, uint64_t byte_thr
   root.body = HistoryEntry::Body::full;
   root.payload.assign(_committed.payload.begin(), _committed.payload.end());
 
-  const auto frame = encode_history_frame(root);
-  replace_file(_history_path, frame);
+  auto file = encode_history_frame(root);
+  std::map<Hash256, HistoryIndexEntry> history;
+  history.emplace(root.hash, index_history_entry(root, 0, file.size()));
+  for (const auto& [old, value] : kept) {
+    HistoryEntry entry;
+    entry.generation = old.generation;
+    entry.previous = old.previous;
+    entry.hash = old.hash;
+    entry.previous_known = history.contains(old.previous);
+    entry.merge_parents = old.merge_parents;
+    entry.body = HistoryEntry::Body::full;
+    entry.payload.assign(value->record.payload.begin(), value->record.payload.end());
+    const auto frame = encode_history_frame(entry);
+    auto index = index_history_entry(entry, file.size(), frame.size());
+    index.stored_at = old.stored_at;
+    history.emplace(entry.hash, std::move(index));
+    file.insert(file.end(), frame.begin(), frame.end());
+  }
+  replace_file(_history_path, file);
 
-  _history.clear();
-  _history.emplace(root.hash, index_history_entry(root, 0, frame.size()));
+  _history = std::move(history);
   _materialized.clear();
   _materialized_clock = 0;
   _materialized_bytes = 0;
   (void)cache_materialization_locked(_committed);
-  _history_records = 1;
-  _history_bytes = frame.size();
+  for (const auto& [old, value] : kept) (void)cache_materialization_locked(value);
+  _history_records = _history.size();
+  _history_bytes = file.size();
+  if (retired != 0)
+    _logger.info("metadata history cut let go of " + std::to_string(retired) + " stored commit(s) never accepted within " +
+                 std::to_string(keep_unaccepted.count()) + " ms; kept " + std::to_string(kept.size()));
+  if (unreadable != 0)
+    _logger.warn("metadata history cut could not read " + std::to_string(unreadable) + " stored commit(s) never accepted; they went with it");
   return true;
 }
 

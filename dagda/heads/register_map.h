@@ -24,6 +24,7 @@
 #include "dagda/heads/tree.h"
 #include "dannan/contract/hlc.h"
 #include "dannan/contract/time_source.h"
+#include "dannan/membership/node_record.h"
 #include "dannan/sched/walk.h"
 #include "dannan/status/log.h"
 
@@ -75,8 +76,33 @@ struct DAGDA_EXPORT RegisterVersion {
   auto operator<=>(const RegisterVersion&) const = default;
 };
 
+/// What a space does with two writes to one key that neither side saw of the other. Recorded
+/// in every head; a space keeps the rule it was founded or reformed with.
+enum class ConcurrentRule : uint8_t {
+  /// The lesser of the two by (stamp, node id) is dropped at the merge. Only a space asked
+  /// for by this name, and one founded before 0.9.0 until its owner reforms it.
+  later_write_wins = 1,
+  /// Both are kept: the greater is the key's value and the other its sibling, until the
+  /// owner settles them. The default.
+  keep_both = 2
+};
+
+/// Names one register's bytes: what a settle says it read. Opaque to a host.
+using RegisterToken = Hash256;
+
+/// What a keep-both entry keeps of a register without a dot that a commit took out of it (an
+/// adopted one, or one the reform held), so a later-write-wins head that still holds it does
+/// not bring it back. Never read, listed or counted as a sibling (design section 9).
+struct DAGDA_EXPORT RegisterAnswered {
+  uint64_t stamp = 0;     ///< The register's stamp: an entry keeps the greatest by (stamp, token).
+  RegisterToken token{};  ///< The register's token (RegisterMap::token).
+  /// Equal when every field is.
+  bool operator==(const RegisterAnswered&) const = default;
+};
+
 /// What a key holds: a value or a tombstone, with its version, its expiry and the objects
-/// it names.
+/// it names. In a keep-both space a key may hold more than one: the greatest is the value
+/// and carries the others as its siblings.
 struct DAGDA_EXPORT Register {
   Bytes value;  ///< The value's bytes, at most RegisterMap::value_max_bytes; empty for a tombstone.
   /// Objects the register names, claimed by the commit that writes it; at most
@@ -91,9 +117,20 @@ struct DAGDA_EXPORT Register {
   /// The wall time of the commit that wrote it, in nanoseconds: what the tombstone window
   /// is measured from.
   int64_t written_ns = 0;
+  /// The dot of the commit that wrote it, in a keep-both space; none in a later-write-wins
+  /// space, on a register the space's reform held and on an adopted one.
+  Dot dot{};
+  /// Taken from a later-write-wins head at a merge with a keep-both one.
+  bool adopted = false;
+  /// The key's other registers, greatest first; empty on a sibling and wherever the key
+  /// holds one register. Each names its own refs, claimed until the owner settles.
+  std::vector<Register> siblings;
+  /// The entry's answered marks, at most RegisterMap::answered_max, on the first register of a
+  /// keep-both entry only; empty in everything a read returns.
+  std::vector<RegisterAnswered> answered;
   /// Its place in the order.
   RegisterVersion version() const noexcept { return {stamp, node}; }
-  /// Equal when every field is.
+  /// Equal when every field is, the siblings' included.
   bool operator==(const Register&) const = default;
 };
 
@@ -110,6 +147,10 @@ struct DAGDA_EXPORT RegisterForm {
   /// A tombstone is above any value of its key. Only with TombstonePolicy::never, under
   /// which a removed key is also never written again.
   bool tombstone_wins = false;
+  /// What becomes of two writes neither side saw of the other. An existing head's rule
+  /// governs: a later-write-wins space opened with the default is served as it is, and a
+  /// keep-both space opened as later_write_wins is refused.
+  ConcurrentRule concurrent = ConcurrentRule::keep_both;
   /// Equal when every field is.
   bool operator==(const RegisterForm&) const = default;
 };
@@ -120,8 +161,9 @@ struct DAGDA_EXPORT RegisterOptions {
   /// The founding entries' values, written with stamp zero and no node.
   std::map<std::string, Bytes> founding;
   Policy policy;  ///< Where the space's heads are kept.
-  /// A commit this node makes here returns only once a majority of the active nodes hold it, and
-  /// otherwise throws CommitNotReplicated with the write standing here (SpaceSpec::majority).
+  /// A commit this node makes here returns only once a majority of the cluster's agreed members
+  /// hold it, and otherwise throws CommitNotReplicated with the write standing here
+  /// (SpaceSpec::majority, which says what a majority is of).
   /// Not recorded in the head: it binds the commits of the node that opens with it, so every
   /// node that writes the space sets it alike. Off: a commit returns once this node holds it.
   bool majority = false;
@@ -132,6 +174,16 @@ struct DAGDA_EXPORT RegisterOptions {
   /// Where an hlc space says its head is stamped past the bound, and that it no longer is.
   /// Context::Registers::open fills it with the node's when it is none; none writes nothing.
   std::optional<dannan::status::ScopedLogger> logger;
+  /// The cluster's agreed members, counted (Dannan's Nodes::members()). A keep-both entry holds
+  /// one register per author chain that wrote it unseen, so more than the members only after
+  /// disk losses or restores while it stayed unsettled: a fold that widens an entry past them
+  /// warns through `logger`, once per new width. Context::Registers::open fills it when it is
+  /// none; none warns of nothing.
+  std::function<size_t()> members;
+  /// The members that have not said they read the keep-both form (members_not_reading_keep_both
+  /// over the roster): founding a keep-both space and the reform are refused with FormNotRead
+  /// while it names any. Context::Registers::open fills it when it is none; none asks nobody.
+  std::function<std::vector<NodeId>()> unread;
 };
 
 /// What dagda-restamp records in the head it writes: the head it rewrote and the `--at` it was
@@ -158,6 +210,11 @@ struct DAGDA_EXPORT RegisterHead {
   /// Set by dagda-restamp and kept after it; none on every head the tool never touched, whose
   /// bytes are then those of a head before it existed.
   std::optional<RegisterRestamp> restamp;
+  /// The dot of the commit that reformed the space to keep both; none on a head founded so
+  /// and on a later-write-wins one. A register without a dot stands as if it bore this.
+  Dot reform{};
+  uint64_t unsettled = 0;  ///< Keys holding more than one register. Keep-both only.
+  uint32_t widest = 0;     ///< The most registers one key holds. Keep-both only.
   /// Equal when every field is.
   bool operator==(const RegisterHead&) const = default;
 };
@@ -170,16 +227,26 @@ struct DAGDA_EXPORT RegisterExpect {
   enum class Kind : uint8_t {
     any,      ///< Nothing: the write is unconditional.
     version,  ///< The key holds `version` (a tombstone's included), not expired.
-    absent    ///< The key holds nothing live: never written, expired, or a tombstone (unless tombstone_wins, where a tombstone fails it).
+    absent,   ///< The key holds nothing live: never written, expired, or a tombstone (unless tombstone_wins, where a tombstone fails it).
+    settling  ///< The key holds exactly the registers `tokens` name, and the write replaces them all.
   };
-  Kind kind = Kind::any;      ///< What is expected.
-  RegisterVersion version{};  ///< The version expected, for Kind::version.
+  Kind kind = Kind::any;              ///< What is expected.
+  RegisterVersion version{};          ///< The version expected, for Kind::version.
+  std::vector<RegisterToken> tokens;  ///< The registers read, for Kind::settling; their order is not looked at.
   /// Unconditional.
   static RegisterExpect any() { return {}; }
   /// The key still holds the version `read`.
-  static RegisterExpect at(RegisterVersion read) { return {Kind::version, read}; }
+  static RegisterExpect at(RegisterVersion read) { return {Kind::version, read, {}}; }
   /// The key holds nothing.
-  static RegisterExpect absent() { return {Kind::absent, {}}; }
+  static RegisterExpect absent() { return {Kind::absent, {}, {}}; }
+  /// The key holds exactly the registers `read` names (RegisterMap::tokens of what a read
+  /// answered), and the write replaces them all: how an owner settles a key that holds more
+  /// than one, and a conditional write by the bytes read on a key that holds one. Naming
+  /// none is absent().
+  static RegisterExpect settling(std::vector<RegisterToken> read) {
+    if (read.empty()) return absent();
+    return {Kind::settling, {}, std::move(read)};
+  }
 };
 
 /// One write in a commit: a put or a remove of one key.
@@ -206,10 +273,37 @@ struct DAGDA_EXPORT RegisterOp {
   static RegisterOp remove(std::string name, RegisterExpect expected = {});
 };
 
+/// Why a write was refused on a key, as a value.
+enum class RegisterConflictKind : uint8_t {
+  stale,      ///< The key moved since it was read: read it again.
+  unsettled,  ///< The key holds more than one register: settle it (RegisterExpect::settling).
+  tombstoned  ///< A tombstone_wins space, where a removed key is never written again: such a key settles only as a remove.
+};
+
+/// One register of a key with the token that names it.
+struct DAGDA_EXPORT RegisterHeld {
+  RegisterToken token{};  ///< Names this register's bytes.
+  Register value;         ///< The register; its siblings are the entry's other items, not repeated here.
+};
+
+/// One key a refused commit touched, with everything it holds on the refusing node's view.
+struct DAGDA_EXPORT RegisterConflicted {
+  std::string key;                                          ///< The key.
+  RegisterConflictKind kind = RegisterConflictKind::stale;  ///< Which refusal.
+  std::vector<RegisterHeld> entry;                          ///< Every live register the key holds, greatest first; empty when it holds none.
+};
+
 /// A conditional write refused on this node's view: nothing was committed. what() names the
 /// key and the reason.
 class DAGDA_EXPORT RegisterConflict final : public std::runtime_error {
  public:
+  /// Every conflicted key the commit touched; key() and found() speak of the first.
+  explicit RegisterConflict(std::vector<RegisterConflicted> conflicted, const std::string& why);
+  /// Every conflicted key the commit touched, in key order of the commit's ops, each with
+  /// its whole entry: one retry can settle them all.
+  const std::vector<RegisterConflicted>& conflicted() const noexcept { return _conflicted; }
+  /// Which refusal the first key's was.
+  RegisterConflictKind kind() const noexcept { return _conflicted.empty() ? RegisterConflictKind::stale : _conflicted.front().kind; }
   /// The conflict on `key`, the register its parent held, and why.
   RegisterConflict(std::string key, std::optional<Register> found, const std::string& why);
   /// The key whose condition failed.
@@ -220,6 +314,7 @@ class DAGDA_EXPORT RegisterConflict final : public std::runtime_error {
  private:
   std::string _key;
   std::optional<Register> _found;
+  std::vector<RegisterConflicted> _conflicted;
 };
 
 /// A head recording other options than this node opened the space with, or a stamp kind
@@ -230,11 +325,36 @@ class DAGDA_EXPORT RegisterRefused final : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+/// Founding a keep-both space, or the reform, refused while members have not said they read the
+/// form (design section 9, the check): nothing is written, and it is retried once they are
+/// upgraded and heard, or retired. Never founded as later-write-wins instead.
+class DAGDA_EXPORT FormNotRead final : public HeadsNotReady {
+ public:
+  /// The refusal naming `members`.
+  explicit FormNotRead(std::vector<NodeId> members);
+  /// The members not yet heard to read the form, in roster order.
+  const std::vector<NodeId>& members() const noexcept { return _members; }
+
+ private:
+  std::vector<NodeId> _members;
+};
+
+/// The node advert saying which register forms this build reads: a u64 of flags.
+inline constexpr const char* forms_advert = "dagda/forms";
+/// The flag in forms_advert for the keep-both form.
+inline constexpr uint64_t forms_keep_both = 1;
+
+/// The members of `roster` other than `self` that have not said they read the keep-both form:
+/// one whose record shows a Dagda advert (a key starting "dagda") without the word, and one
+/// never heard (no incarnation in its record). One heard that shows nothing of Dagda runs no
+/// Dagda and is never counted. In roster order; waits on nothing.
+DAGDA_EXPORT std::vector<NodeId> members_not_reading_keep_both(const std::vector<dannan::membership::NodeRecord>& roster, const NodeId& self);
+
 /// A commit refused in an hlc space whose head carries a stamp further past this node's wall
 /// time than the clock's max_ahead: every peer would refuse the head it made, so nothing is
 /// written (TODO/2026-12-13-future-stamp.md, item 2). It clears when the wall passes the stamp,
 /// or when dagda-restamp rewrites the space. Not a RegisterRefused, which is a form mismatch.
-class RegisterStampAhead final : public std::runtime_error {
+class DAGDA_EXPORT RegisterStampAhead final : public std::runtime_error {
  public:
   /// The refusal in `space`, its head `ahead` of the wall, past `bound`.
   RegisterStampAhead(std::string space, std::chrono::milliseconds ahead, std::chrono::milliseconds bound);
@@ -313,6 +433,8 @@ class DAGDA_EXPORT RegisterMap {
   static constexpr size_t value_max_bytes = 64 * 1024;
   /// The bound on the objects one register names.
   static constexpr size_t refs_max = 4096;
+  /// The most answered marks one keep-both entry keeps; past it the least goes.
+  static constexpr size_t answered_max = 8;
 
   /// Throws RegisterRefused for StampKind::hlc with no clock in the options, and
   /// std::invalid_argument for tombstone_wins without TombstonePolicy::never, a window not
@@ -356,6 +478,11 @@ class DAGDA_EXPORT RegisterMap {
   /// The same through Space::mutate_delta with its default retries, with each key's new
   /// version. Throws what mutation() and Space::mutate_delta throw. mutate_waits.
   RegisterCommit commit(Space& space, std::vector<RegisterOp> ops, std::optional<ExternalIdentity> identity = {}) const;
+  /// The reform (design section 9): one commit that makes a later-write-wins space keep-both,
+  /// its own dot the head's `reform`, writing the head whole and no leaf. Refused
+  /// (RegisterRefused) on genesis and on a head already keep-both. Asked for by a host by
+  /// name, never by an option's default.
+  MutationFactory reform(std::shared_ptr<RegisterWritten> written = nullptr) const;
 
   /// Nothing, or why this node may not read or write `view` with these options. Genesis
   /// records no options and is never refused. Waits on nothing.
@@ -371,8 +498,9 @@ class DAGDA_EXPORT RegisterMap {
   /// The register with its tombstone flag; absent for none or an expired one.
   std::optional<Register> get_register(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const;
   /// Live registers under `prefix` after the cursor, in key order, one budget operation per
-  /// key visited, tombstones and expired ones passed over but paid for. A page stopped by
-  /// the budget carries the cursor to go on from; the last says Stop::end.
+  /// key visited, tombstones and expired ones passed over but paid for. A tombstone above a
+  /// live sibling is listed, with its flag and its siblings: the key is unsettled, not absent.
+  /// A page stopped by the budget carries the cursor to go on from; the last says Stop::end.
   dannan::sched::Page<std::pair<std::string, Register>, std::string> list(const SpaceView& view, std::string_view prefix,
                                                                           dannan::sched::Cursor<std::string> cursor, dannan::sched::Budget& budget,
                                                                           const TreeNodeStore& nodes) const;
@@ -420,6 +548,21 @@ class DAGDA_EXPORT RegisterMap {
   bool expired(const Register& value) const noexcept { return expired_at(value, now()); }
   /// Whether `value` has expired by `now_ns`: its expiry is at or before it.
   static bool expired_at(const Register& value, int64_t now_ns) noexcept { return value.expires_ns && *value.expires_ns <= now_ns; }
+
+  /// The token of one register: SHA-256 over the domain "dagda/register/token/v1", the
+  /// register as a later-write-wins delta carries it (flags, stamp, writing node, written
+  /// wall time, expiry when it has one, value with its length, refs with their count), then
+  /// its dot when it bears one. Not the key, not the adopted mark, nothing of its siblings.
+  static RegisterToken token(const Register& value);
+  /// The tokens of a register as a read answered it, its own first and then its siblings':
+  /// what RegisterExpect::settling takes to settle the key.
+  static std::vector<RegisterToken> tokens(const Register& read);
+  /// The keys under `prefix` that hold more than one register, in key order, each with its
+  /// value and siblings; RegisterHead::unsettled says how many without a walk. Costs one
+  /// operation of the budget per key passed, held one or many.
+  dannan::sched::Page<std::pair<std::string, Register>, std::string> unsettled(const SpaceView& view, std::string_view prefix,
+                                                                               dannan::sched::Cursor<std::string> cursor, dannan::sched::Budget& budget,
+                                                                               const TreeNodeStore& nodes) const;
 
  private:
   std::optional<Register> held(const SpaceView& view, std::string_view key, const TreeNodeStore& nodes) const;

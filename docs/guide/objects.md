@@ -11,18 +11,37 @@ placement over every node the roster knows that hosts extents, dead ones include
 the members present, this node first, and its evidence names every member and what became of its
 copy. The level decides when the write answers:
 
+- `ephemeral`: at once, the bytes held in memory and queued for the store's ordinary write. Best
+  effort: it may be lost, and nothing is said of any disk;
 - `persisted`: once one copy is on a disk, this node's first;
 - `replicated`: once a majority of the set has it on disk, dead members counted;
 - `durable`: once every member present has it, the dead ones following when they return.
 
+`durable` waits for more copies than `replicated` only while the members are in reach. It counts
+the members this node sees, so a node cut off from every other meets it with one copy, on its own
+disk. `replicated` counts the whole set, the dead included, and cannot be met without a majority
+of it. A host that promises its client a write survives the loss of a node asks for `replicated`.
+
 A write that answers before every member holds a copy leaves the rest to the store, not to the
 caller.
+
+`replication` is `DistributedStoreOptions::replication`, read when the store is made: a node takes
+a new value at its restart, and every node is given the same one. Raised, each node copies what it
+holds to the owners that now lack it, in repair's own time; lowered, a node drops a copy it no
+longer keeps only once the keepers are known to hold theirs. A set is never larger than the nodes
+there are. While the nodes differ, as in a restart one at a time, each works to its own number:
+restart them all before relying on the new count.
 
 The evidence's `met` says the level holds, and nothing less: for `replicated`, `acknowledged()` has
 reached `sought`, a majority of the set. A *deferred* write (`WriteOptions::deferred`, made durable by
 a later `tickets().wait`) that could get no further copy promptly ends short. It is still made durable
 at what landed, and the rest is owed, as below, but it is not met. `landed_durable` says every copy
-that landed is on disk. A host that answers its own client on durability answers on `met`.
+that landed is on disk.
+
+`acknowledged()` is the number of disks that hold the copy, at every level and whether or not the
+level was met. A host that answers its own client on durability answers on `met` at `replicated`. At
+`durable`, `met` says every member present holds the copy, which may be this node alone, so the host
+reads `acknowledged()` as well and promises no more than it says.
 
 ## Seals under each key
 

@@ -184,8 +184,8 @@ void Exchange::attach(Space& space) {
   try {
     nodes.advertise(_services.write_copies_advert, dannan::membership::u64_advert(_options.write_copies));
   } catch (const std::invalid_argument& error) {
-    // Dannan's cap on a node's adverts; Macha's one space is well under it (the plan's F5).
-    _logger.warn("metadata write copies not advertised: " + std::string(error.what()));
+    // Dannan's cap on a node's adverts: peers take this node's copies as the default.
+    advert_refused("write copies advert", error.what());
   }
   _roster_hold = std::make_shared<RosterHold>();
   {
@@ -233,6 +233,17 @@ void Exchange::attach(Space& space) {
   _replicator =
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.replicator", stop, [this, stop] { replication_loop(stop); }); });
 }
+
+void Exchange::keep_holders_table() {
+  // The notice is nothing: the watch only keeps the table, which held_by_all() reads. stop()
+  // withdraws it with the tracker's other watches.
+  if (_caught_up) (void)_caught_up->watch(_context.time().executor(), [](CaughtUpReport) {});
+  _holders_kept.store(true, std::memory_order_release);
+}
+
+CaughtUpTracker::Holding Exchange::sweep_holding() { return _caught_up ? _caught_up->holding() : CaughtUpTracker::Holding{}; }
+
+std::optional<HeadClock> Exchange::held_by_all() { return _caught_up ? _caught_up->held_by_all() : std::nullopt; }
 
 void Exchange::begin_stop() noexcept {
   _stopping.store(true, std::memory_order_release);
@@ -875,19 +886,17 @@ PublishedCommit Exchange::publish_commit(const std::vector<Peer>& nodes, const R
 
 PublishedCommit Exchange::publish_to_active(const Record& record) { return publish_commit(_context.nodes().active(), record, {}, FrameType::control); }
 
-std::set<NodeId> Exchange::majority_nodes(const std::vector<Peer>& active) const {
-  std::set<NodeId> out;
-  if (_space->spec().majority_of_members)
-    out = _context.nodes().members();
-  else
-    for (const auto& peer : active) out.insert(peer.id);
+std::set<NodeId> Exchange::majority_nodes() const {
+  auto out = _context.nodes().members();
   if (out.empty()) out.insert(self());
   return out;
 }
 
+size_t Exchange::members() const { return majority_nodes().size(); }
+
 std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
   const auto active = _context.nodes().active();
-  const auto counted = majority_nodes(active);
+  const auto counted = majority_nodes();
   const auto me = self();
   const size_t count = counted.size();
   const size_t needed = count / 2 + 1;
@@ -1080,7 +1089,8 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
     {
       Lock lock(_unacceptable_mutex);
       const auto found = _unacceptable_until.find(hash);
-      if (found != _unacceptable_until.end() && _time.now() < found->second) {
+      if (found != _unacceptable_until.end() && _time.now() < found->second.until) {
+        if (found->second.unadmitted && (!_admit_again || found->second.until < *_admit_again)) _admit_again = found->second.until;
         leave(head);
         continue;
       }
@@ -1142,7 +1152,11 @@ Record Exchange::settle_heads(const std::vector<Peer>& nodes, HeadSurvey surveye
       leave(head);
       {
         Lock lock(_unacceptable_mutex);
-        _unacceptable_until[hash] = _time.now() + unacceptable_cooldown;
+        const auto now = _time.now();
+        std::erase_if(_unacceptable_until, [&](const auto& entry) { return entry.second.until <= now; });
+        const auto until = now + unacceptable_cooldown;
+        _unacceptable_until[hash] = Unacceptable{until, refused.has_value()};
+        if (refused && (!_admit_again || until < *_admit_again)) _admit_again = until;
       }
       if (refused)
         _logger.warn("not admitting metadata head hash=" + dannan::encoding::hex(hash.bytes) + ": " + *refused);
@@ -1254,7 +1268,9 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   // `left` is the primary parent, the lower hash, so every reconciler of the same head pair
   // produces the same merge commit. A merge is a pure join, not a mutation: a fresh dot of this
   // node's in its clock would make simultaneous reconcilers mint sibling merges for ever.
-  auto result = merge.merge(base, MergeHeads{left, right, left_materialized->state, right_materialized->state, *reader, *commit_nodes, pause});
+  // A fork found turns this node's author where the dot issued twice is its own.
+  const bool fork = merge.reads_fork() && local.forked(left.hash, right.hash);
+  auto result = merge.merge(base, MergeHeads{left, right, left_materialized->state, right_materialized->state, *reader, *commit_nodes, pause, fork});
   if (!result.state) throw MergeUnavailable(result.why.empty() ? "the owner's merge gave no state" : result.why);
   const auto merged_fields = codec.head_fields(result.state);
   if (merged_fields.merge_parents != std::vector<Hash256>{right.hash}) throw std::logic_error("a merge names exactly its secondary as its merge parent");
@@ -1439,7 +1455,7 @@ ComparedHead Exchange::read_by_majority(dannan::contract::TimePoint by) {
   if (replica.committed().generation <= 1) (void)discover_or_form({}, nullptr, &read);
   read.left.clear();
   const auto active = _context.nodes().active();
-  auto silent = majority_nodes(active);  // those not asked below: members that are not active
+  auto silent = majority_nodes();  // those not asked below: members that are not active
   const size_t count = silent.size();
   const size_t needed = count / 2 + 1;
 
@@ -1571,8 +1587,28 @@ void Exchange::advertise_generation(uint64_t generation) {
   try {
     _context.nodes().advertise(_services.generation_advert, dannan::membership::u64_advert(generation));
   } catch (const std::invalid_argument& error) {
-    _logger.debug("metadata generation not advertised: " + std::string(error.what()));
+    // Dannan's cap on a node's adverts: the space goes on by notice, and says so.
+    advert_refused("generation advert", error.what());
   }
+}
+
+void Exchange::advert_refused(std::string_view which, std::string_view why) {
+  _adverts_refused.fetch_add(1, std::memory_order_relaxed);
+  const auto now = _time.now();
+  std::string said = std::string(which) + " refused: " + std::string(why);
+  bool warn = false;
+  {
+    Lock lock(_advert_mutex);
+    _advert_refused_why = said;
+    if (!_advert_warned || now - *_advert_warned >= _options.advert_warn_interval) {
+      _advert_warned = now;
+      warn = true;
+    }
+  }
+  if (!warn) return;
+  _advert_warnings.fetch_add(1, std::memory_order_relaxed);
+  _logger.warn("the space's " + said + "; its peers learn its generation by notice alone until this node carries fewer adverts (" +
+               std::to_string(_adverts_refused.load(std::memory_order_relaxed)) + " refused so far)");
 }
 
 void Exchange::notify_metadata() {
@@ -1875,8 +1911,12 @@ void Exchange::truncate_history(size_t record_threshold, uint64_t byte_threshold
     _logger.warn("metadata: dropped " + std::to_string(dropped) + " head(s) set aside for the absence horizon; their content never arrived");
   // A node's history is its own: once it holds one head and the history has grown past the
   // thresholds, the head becomes its root. Nothing a peer may still hold depends on it, as
-  // heads merge without ancestry.
-  (void)replica.compact_history_if_safe(record_threshold, byte_threshold);
+  // heads merge without ancestry. A commit stored here and not yet accepted is kept while its
+  // offer may still be accepted: its store with the delta retry and the whole fallback, each a
+  // commit call, then the accept, twice over. Past that its writer has stopped waiting: the
+  // writer counts a node only on that node's own taken, given only while the commit is held, so
+  // letting it go can make a commit short, which repair delivers, and never counts it twice.
+  (void)replica.compact_history_if_safe(record_threshold, byte_threshold, 2 * (3 * _options.call_deadline + _options.majority_offer_call));
 }
 
 void Exchange::truncate_history() { truncate_history(_options.truncate_records, _options.truncate_bytes); }
@@ -1984,6 +2024,10 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
   }
 
   const auto run = _demand.begin();
+  {
+    Lock lock(_unacceptable_mutex);
+    _admit_again.reset();
+  }
   // This run covers every demand so far, but begun within the settle of the last event it has
   // not seen its burst settle: failing, it is retried once the burst has, not after the backoff,
   // even if nothing more arrives. A heal is such a burst, on both sides at once (Lir's finding
@@ -2035,6 +2079,17 @@ RepairTurn Exchange::repair_turn(std::stop_token stop, bool forced, PeersPassedO
     turn.ran = true;
     _retry_due = {};
     _retry.succeeded();
+    // A head left unadmitted is owed: the demand stands until it may be tried again.
+    std::optional<dannan::contract::TimePoint> admit_again;
+    {
+      Lock lock(_unacceptable_mutex);
+      admit_again = _admit_again;
+    }
+    if (admit_again) {
+      (void)_demand.request(known_generation());
+      turn.dirty = true;
+      _retry_due = *admit_again;
+    }
   } catch (const MaintenanceStopping&) {
     throw;
   } catch (const std::exception& error) {
@@ -2105,6 +2160,12 @@ ExchangeStatus Exchange::status() const noexcept {
   out.write_available = _status_write_available.load(std::memory_order_acquire);
   out.head_holders = _head_holders.load(std::memory_order_relaxed);
   out.head_present = _head_present.load(std::memory_order_relaxed);
+  out.adverts_refused = _adverts_refused.load(std::memory_order_relaxed);
+  out.advert_warnings = _advert_warnings.load(std::memory_order_relaxed);
+  {
+    Lock lock(_advert_mutex);
+    out.advert_refused_why = _advert_refused_why;
+  }
   return out;
 }
 

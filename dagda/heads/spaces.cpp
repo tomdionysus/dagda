@@ -253,6 +253,7 @@ Space& Spaces::open(SpaceSpec spec) {
   services.owed_changed = [exchanging] { exchanging->wake_replicator(); };
   services.publish_policy = [exchanging](const Record& record) { (void)exchanging->publish_to_active(record); };
   services.confirm = [exchanging](const Record& record) { return exchanging->confirm(record); };
+  services.members = [exchanging] { return exchanging->members(); };
   services.compare = [exchanging](dannan::contract::TimePoint by) { return exchanging->read_by_majority(by); };
   services.view_ttl = _services.exchange.view_ttl;
   services.view_time = _services.exchange.view_time;
@@ -261,9 +262,12 @@ Space& Spaces::open(SpaceSpec spec) {
   services.scope_refusal = [exchanging, writer] { return exchanging->scope_refusal(writer); };
 
   const bool unaddressed = spec.unaddressed;
+  const bool sweep_after_holders = spec.sweep_after_holders;
+  if (sweep_after_holders) services.held_by_all = [exchanging] { return exchanging->held_by_all(); };
   auto space = std::make_unique<Space>(std::move(spec), std::move(replica), std::move(services));
   auto& out = *space;
   exchanging->attach(out);
+  if (sweep_after_holders) exchanging->keep_holders_table();
   if (unaddressed) _unaddressed = exchanging;
   _opened.push_back(exchanging);
   _exchanges.emplace(id, std::move(exchange));

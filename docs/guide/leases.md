@@ -63,7 +63,10 @@ never goes back, and the fence depends on that.
 - `read(scope, name)` is the record as this node holds it now, empty when there is none. It waits
   on nothing, and it asks for the lease space to be brought up to the newest head the peers hold,
   so a later read sees what they committed.
-- `standing(scope, name, mine)` says whether the lease `mine` still stands against that record.
+- `standing(scope, name, mine)` says whether the lease `mine` still stands against that record. It
+  stands only while the record is that very lease, so pass the lease `acquire` or `take_over`
+  answered with. A lease that ended does not stand again when its node takes the name back at a
+  later epoch, and `release` lets go only a lease that stands.
 
 `acquire` reports what happened as a `lease::Acquisition`, whose `lease` is the record as this
 node holds it afterwards and whose `why` says how it decided:
@@ -78,6 +81,24 @@ node holds it afterwards and whose `why` says how it decided:
 | `failed`         | unknown  | The write did not complete; `why` says why.                             |
 
 A `failed` acquisition whose deadline passed may still land. Reading the record tells you.
+
+### How an answer settled (from 0.9.0, contract version 9)
+
+Decide what to do next from `settled`, never from `why`. `lease::Acquisition` and `lease::Release` both
+carry it, a `lease::Settled`, and `proposed`, the lease the call asked to write: this node at the next
+epoch for a claim, no holder at the next epoch for a release. `proposed` is empty when nothing was asked.
+
+| `settled`           | What it means                                                                                  | What to do |
+|---------------------|------------------------------------------------------------------------------------------------|------------|
+| `finished`          | The call ran to its end: every outcome but `failed`, and every release that was answered.      | Act on the outcome. |
+| `may_land`          | The answer came first (the deadline passed, or the fault is not placed): the claim may land.   | Ask `standing(scope, name, *proposed)` later; never claim the name again as if it were free. |
+| `short_of_majority` | The claim was offered and no majority was seen to hold it. It may stand on some nodes.         | As `may_land`: `proposed` names it. Try again after a pause. |
+| `refused`           | Nothing was written: too few members compared, or the node is stopping or stopped.             | Try again later; no epoch was used. |
+| `invalid`           | The name cannot be a lease: it is empty, the scope holds a NUL byte, or the scope, a NUL and the name take more than `max_lease_name` (4096) bytes. | Fix the call. Nothing was asked of any node. |
+
+`may_land` is the value nothing has set, so an answer is never read as refused by mistake. Before 0.9.0 an
+empty name was written as a lease named only by its scope, and a name past the bound failed only after the
+majority read; both are now `invalid` at once.
 
 ### The record is compared with a majority before a claim is written
 
@@ -126,7 +147,9 @@ two that has lost one can never take that lease again. Retire only a node that w
 merely cut off gives both sides a majority again. Join new nodes to a whole cluster, not to one side of a split, for
 the same reason. Standing a member down (`Nodes::stand_down()`) does not take it out of this count.
 
-Only leases count this way. A space opened with `RegisterOptions::majority` still counts the active nodes.
+Every majority counts this way. A space opened with `RegisterOptions::majority` counts the agreed members too (0.9.0):
+a commit there that half or more of the members cannot take stands on its node, short of its majority
+("A commit that outlives its node" in registers.md).
 
 `rank` orders several candidate takers: a node the owner ranks `r` waits `r` times the rank step
 (`LeaseOptions::rank_step`, 30 s by default) from when it first found the lease free, so the

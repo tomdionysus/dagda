@@ -73,6 +73,9 @@ struct DAGDA_EXPORT TreeLimits {
   size_t child_inline_max = 8;
   size_t child_target_fanout = 256;
   size_t child_max_fanout = 1024;
+  // A spill leaf, in a form that spills, holds records to at most this many bytes
+  // (and child_max_fanout records); a record is never longer.
+  size_t spill_max_bytes = size_t{1} << 20;
   // The longest key: a reader refuses one past it and a writer throws
   // std::invalid_argument.
   size_t key_max_bytes = 8192;
@@ -91,6 +94,10 @@ struct DAGDA_EXPORT TreeForm {
   NodeMagic branch_magic{};
   NodeMagic child_leaf_magic{};
   NodeMagic child_branch_magic{};
+  // The leaves of a spill: a value's records of varying length kept out of its leaf,
+  // under a child spine. All zero: the form spills nothing, and a reader refuses a
+  // spill.
+  NodeMagic spill_magic{};
   std::string entry_domain;
   std::string branch_domain;
   std::string child_domain;
@@ -164,6 +171,12 @@ class DAGDA_EXPORT TreeChildWriter {
   // `records` is a whole number of records of the form's length, at least one.
   // Throws std::logic_error otherwise. Returns the sequence's root.
   ObjectId build(std::span<const uint8_t> records);
+  // Puts records the owner encoded, of any length up to the form's spill_max_bytes,
+  // into spill leaves cut by that bound and child_max_fanout, in order, under a child
+  // spine: the same records always make the same nodes. Returns its root. Throws
+  // std::logic_error if the form spills nothing, if there are none, or if one is too
+  // long.
+  ObjectId spill(const std::vector<Bytes>& records);
 
  private:
   TreeNodeStore& _store;
@@ -180,9 +193,15 @@ class DAGDA_EXPORT TreeChildReader {
   // below its parent's, or once the sequence passes `max_records`; nothing past
   // that bound is fetched. A value's count is its bound.
   void read(const ObjectId& root, Bytes& out, uint64_t max_records = std::numeric_limits<uint64_t>::max()) const;
+  // A spill's leaves in order, each given to `records` with its count to read all of
+  // them from the reader; it is then finished. `count` is the spill's records, its
+  // bound: the same refusals as `read`, and a leaf of any other kind is refused.
+  using SpillRecords = std::function<void(dannan::net::Reader& leaf, uint32_t count)>;
+  void read_spill(const ObjectId& root, uint64_t count, const SpillRecords& records) const;
 
  private:
   void read_node(const ObjectId& id, Bytes& out, uint64_t& budget, unsigned above) const;
+  void read_spill_node(const ObjectId& id, uint64_t& budget, unsigned above, const SpillRecords& records) const;
 
   const TreeNodeStore& _store;
   const TreeForm& _form;
@@ -195,6 +214,9 @@ struct DAGDA_EXPORT TreeRecordShape {
   // How many child records the value says it has, inline or in its sequence.
   uint64_t items = 0;
   std::optional<ObjectId> child_root;
+  // The root of the value's spill, the third kind of child: records of its own kept
+  // out of the leaf, whose references the spill's leaves say (TreeRecords::spill_shape).
+  std::optional<ObjectId> spill;
 };
 
 // What a tree needs to know of a leaf record's value whatever its type. A record
@@ -210,6 +232,12 @@ class DAGDA_EXPORT TreeRecords {
   // of the record) and the DATA it names, if it names any.
   virtual std::span<const uint8_t> child_boundary(std::span<const uint8_t> record) const = 0;
   virtual std::optional<ObjectId> child_data(std::span<const uint8_t> record) const = 0;
+  // Steps over one record of a spill leaf and says what it references; `spill` and
+  // `child_root` stay empty. Only a form that spills is asked. Throws DecodeError.
+  virtual TreeRecordShape spill_shape(dannan::net::Reader& record) const {
+    (void)record;
+    throw DecodeError("this tree's values spill nothing");
+  }
 };
 
 // What one value references (section 2.5): the census's counts come from this.

@@ -21,6 +21,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -32,6 +33,9 @@
 #include "dagda/store/placement.h"
 #include "dagda/test/fixtures/heads_space.h"
 #include "dagda/test/fixtures/sim_nodes.h"
+#include "dannan/contract/hlc.h"
+#include "dannan/encoding/base.h"
+#include "dannan/test/fixtures/stepped_time.h"
 
 namespace dagda {
 namespace {
@@ -296,6 +300,92 @@ std::optional<lease::Acquisition> acquire(World& world, test::SimStore& stores, 
   return call<lease::Acquisition>(world, [&](auto executor, auto done) { stores.api(i).leases().acquire("test", name, deadline, executor, done); });
 }
 
+// "Kept, not yet safe" (the maintainer, 2026-12-23): a register commit that stands says how many nodes
+// were seen to hold it, how many its answer needed and how many members the cluster has, whether it
+// finished or not and whether its space asks for a majority or not. A node cut off long enough to count
+// itself alone keeps the write on its own disk and says 1 of 3: no answer claims more than is true.
+TEST(SimStore, ARegisterCommitSaysHowManyNodesHoldItAndOfHowManyMembers) {
+  World world(67);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto asking = Context::Registers::defaults();
+  asking.majority = true;
+  heads::SpaceId majority;
+  heads::SpaceId plain;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto first =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/evidence-majority", asking, deadline, executor, done); });
+    ASSERT_TRUE(first && first->opened) << (first ? first->why : "never answered");
+    majority = first->space;
+    const auto second = call<SpaceOpened>(world, [&](auto executor, auto done) {
+      stores.api(i).registers().open("test/evidence-plain", Context::Registers::defaults(), deadline, executor, done);
+    });
+    ASSERT_TRUE(second && second->opened) << (second ? second->why : "never answered");
+    plain = second->space;
+  }
+  const auto put = [&](const heads::SpaceId& space, const char* value) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes(value))}, deadline, executor, done);
+    });
+  };
+
+  // The cluster whole: a majority of three was needed and seen, and the answer says of how many.
+  const auto whole = put(majority, "whole");
+  ASSERT_TRUE(whole && whole->mutation.finished) << (whole ? whole->mutation.why : "never answered");
+  EXPECT_GE(whole->mutation.held, 2u);
+  EXPECT_LE(whole->mutation.held, 3u);
+  EXPECT_EQ(whole->mutation.needed, 2u);
+  EXPECT_EQ(whole->mutation.members, 3u);
+
+  // No majority asked: this node's disk is all the answer needed, and all it saw hold the commit.
+  const auto unasked = put(plain, "unasked");
+  ASSERT_TRUE(unasked && unasked->mutation.finished) << (unasked ? unasked->mutation.why : "never answered");
+  EXPECT_EQ(unasked->mutation.held, 1u);
+  EXPECT_EQ(unasked->mutation.needed, 1u);
+  EXPECT_EQ(unasked->mutation.members, 3u);
+
+  // One member gone and counted gone: two of the three agreed members are still a majority, and say so.
+  nodes.network().partition({{0, 1}, {2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 2)) << "node 0 still lists the node it is cut off from";
+  const auto two = put(majority, "two");
+  ASSERT_TRUE(two && two->mutation.finished) << (two ? two->mutation.why : "never answered");
+  EXPECT_EQ(two->mutation.held, 2u);
+  EXPECT_EQ(two->mutation.needed, 2u);
+  EXPECT_EQ(two->mutation.members, 3u);
+
+  // Cut off from the last peer at once, before the roster says so: it stands here, short, 1 of 3.
+  nodes.network().partition({{0}, {1, 2}});
+  const auto cut = put(majority, "cut");
+  ASSERT_TRUE(cut) << "never answered";
+  ASSERT_TRUE(cut->mutation.short_of_majority) << cut->mutation.why;
+  EXPECT_EQ(cut->mutation.held, 1u);
+  EXPECT_EQ(cut->mutation.needed, 2u);
+  EXPECT_EQ(cut->mutation.members, 3u);
+
+  // Cut off long enough to count itself alone. A majority is of the agreed members, never of the nodes
+  // in reach (the maintainer, 2026-12-24: "Count the agreed members"): the write is kept, and the answer
+  // is short of majority, one disk of the two needed, of three members.
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  const auto alone = put(majority, "alone");
+  ASSERT_TRUE(alone) << "never answered";
+  ASSERT_TRUE(alone->mutation.outcome) << alone->mutation.why;
+  EXPECT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_FALSE(alone->mutation.finished);
+  EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.needed, 2u);
+  EXPECT_EQ(alone->mutation.members, 3u);
+  const auto alone_plain = put(plain, "alone");
+  ASSERT_TRUE(alone_plain) << "never answered";
+  ASSERT_TRUE(alone_plain->mutation.outcome) << alone_plain->mutation.why;
+  EXPECT_EQ(alone_plain->mutation.held, 1u);
+  EXPECT_EQ(alone_plain->mutation.needed, 1u);
+  EXPECT_EQ(alone_plain->mutation.members, 3u);
+}
+
 TEST(SimStore, ANodeCutOffAloneTakesNoLeaseAndTheLargerSideDoes) {
   World world(51);
   NetworkFaults faults;
@@ -363,9 +453,11 @@ TEST(SimStore, OneOfTwoMembersTakesALeaseOnlyOnceTheOtherIsRetired) {
   EXPECT_EQ(after->outcome, lease::Acquisition::Outcome::taken) << lease::outcome_name(after->outcome) << ": " << after->why;
 }
 
-// The control: a host's own majority space keeps its rule, a majority of the active nodes, so a
-// node long cut off still finishes a register commit there.
-TEST(SimStore, AMajorityRegisterSpaceStillCountsTheActiveNodes) {
+// A host's own majority space counts the agreed members as the lease space does (the maintainer,
+// 2026-12-24: "Count the agreed members"; until then it counted the active nodes, and this case said
+// so). A node long cut off keeps its commit and answers short of a majority; the larger side finishes;
+// and the count follows the members: with the node that has gone retired, two of two are needed.
+TEST(SimStore, AMajorityRegisterSpaceCountsTheAgreedMembersAndFollowsARetirement) {
   World world(54);
   NetworkFaults faults;
   faults.max_delay_ms = 10;
@@ -382,15 +474,337 @@ TEST(SimStore, AMajorityRegisterSpaceStillCountsTheActiveNodes) {
     ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
     space = opened->space;
   }
+  const auto put = [&](size_t i, const char* key) {
+    return call<RegisterEvidence>(
+        world, [&](auto executor, auto done) { stores.api(i).registers().commit(space, {heads::RegisterOp::put(key, bytes("v"))}, deadline, executor, done); });
+  };
 
   nodes.network().partition({{0}, {1, 2}});
   ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
-  const auto put = call<RegisterEvidence>(
-      world, [&](auto executor, auto done) { stores.api(0).registers().commit(space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done); });
-  ASSERT_TRUE(put) << "never answered";
-  EXPECT_TRUE(put->mutation.finished) << put->mutation.why;
-  nodes.network().heal();
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+
+  const auto alone = put(0, "alone");
+  ASSERT_TRUE(alone) << "never answered";
+  ASSERT_TRUE(alone->mutation.outcome) << alone->mutation.why;
+  EXPECT_FALSE(alone->mutation.finished) << "one node of three finished a majority commit";
+  EXPECT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.needed, 2u);
+  EXPECT_EQ(alone->mutation.members, 3u);
+
+  const auto larger = put(1, "larger");
+  ASSERT_TRUE(larger) << "never answered";
+  EXPECT_TRUE(larger->mutation.finished) << larger->mutation.why;
+  EXPECT_EQ(larger->mutation.held, 2u);
+  EXPECT_EQ(larger->mutation.needed, 2u);
+  EXPECT_EQ(larger->mutation.members, 3u);
+
+  ASSERT_TRUE(nodes.node(1).context().nodes().retire(nodes.id(0)));
+  const auto after = put(1, "after");
+  ASSERT_TRUE(after) << "never answered";
+  EXPECT_TRUE(after->mutation.finished) << after->mutation.why;
+  EXPECT_EQ(after->mutation.held, 2u);
+  EXPECT_EQ(after->mutation.needed, 2u);
+  EXPECT_EQ(after->mutation.members, 2u);
 }
+
+// A register space's hybrid clock on a wall the case moves, in place of the node's.
+struct SteppedHlc {
+  struct Ceiling final : dannan::contract::HlcCeiling {
+    uint64_t value = 0;
+    uint64_t load() override { return value; }
+    void raise(uint64_t unix_ms) override { value = unix_ms; }
+  };
+  dannan::test::SteppedWall wall;
+  Ceiling ceiling;
+  dannan::contract::HybridClock clock;
+  explicit SteppedHlc(uint64_t start_ms) : wall(start_ms), clock(wall, ceiling, std::chrono::seconds(5)) {}
+};
+
+// Keep-both's test 19: a head refused by HLC admission is merged once the wall passes its
+// stamp, its write the value or a sibling. Node 0's space stamps a minute ahead of the others';
+// cut off, it and node 1 each put the key. At the heal node 1 refuses node 0's head and keeps
+// its own value alone; once its wall has passed the stamp it takes the head, and the key holds
+// both writes, never node 0's dropped.
+TEST(SimStore, AKeepBothHeadRefusedByAdmissionIsMergedOnceTheWallPassesItsStamp) {
+  constexpr uint64_t start = 1793700000000ull;  // Behind the real wall: no node calls its own head ahead.
+  std::vector<std::unique_ptr<SteppedHlc>> clocks;
+  clocks.push_back(std::make_unique<SteppedHlc>(start + 60'000));
+  clocks.push_back(std::make_unique<SteppedHlc>(start));
+  clocks.push_back(std::make_unique<SteppedHlc>(start));
+  World world(63);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  // The retry is maintenance's, with no event to wake it: the nodes run their own passes.
+  test::SimStoreOptions store_options;
+  store_options.maintenance = true;
+  test::SimStore stores(nodes, store_options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    auto options = Context::Registers::defaults();
+    options.hlc = &clocks[i]->clock;
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/admitted-later", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto commit = [&](size_t node, heads::RegisterOp op) {
+    return call<RegisterEvidence>(world,
+                                  [&](auto executor, auto done) { stores.api(node).registers().commit(space, {std::move(op)}, deadline, executor, done); });
+  };
+  const auto read = [&](size_t node) {
+    return call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(node).registers().get(space, "k", deadline, executor, done); });
+  };
+  const auto holds = [](const std::optional<RegisterRead>& got, const std::vector<uint8_t>& value) {
+    return got && got->finished &&
+           ((got->value && got->value->value == value) ||
+            std::any_of(got->siblings.begin(), got->siblings.end(), [&](const auto& sibling) { return sibling.value == value; }));
+  };
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the pair";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+  const auto ahead = commit(0, heads::RegisterOp::put("k", bytes("ahead")));
+  ASSERT_TRUE(ahead && ahead->mutation.finished) << (ahead ? ahead->mutation.why : "never answered");
+  const auto here = commit(1, heads::RegisterOp::put("k", bytes("here")));
+  ASSERT_TRUE(here && here->mutation.finished) << (here ? here->mutation.why : "never answered");
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto healed_at = world.now_ms();
+  while (world.now_ms() - healed_at < 5000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+  const auto refused = read(1);
+  ASSERT_TRUE(refused && refused->finished);
+  EXPECT_FALSE(holds(refused, bytes("ahead"))) << "node 1 took a head stamped a minute past its wall";
+  EXPECT_TRUE(holds(refused, bytes("here")));
+
+  // What each node held, for a failure: its heads, how its exchange stood and its clock's refusals.
+  const auto evidence = [&] {
+    std::string out;
+    for (size_t i = 0; i < 3; ++i) {
+      const auto held = stores.api(i).heads().heads(space);
+      out += "\nnode " + std::to_string(i) + ": known=" + std::to_string(held.known) + " preferred=" + std::to_string(held.report.preferred.generation) +
+             " usable=";
+      for (const auto& head : held.report.usable) out += std::to_string(head.generation) + ":" + dannan::encoding::hex(head.hash.bytes).substr(0, 8) + " ";
+      out += "stable=" + std::to_string(held.status.stable) + " holders=" + std::to_string(held.status.head_holders) + "/" +
+             std::to_string(held.status.head_present) + " recovery=" + std::to_string(held.report.recovery_required) +
+             " not_merged=" + std::to_string(clocks[i]->clock.stats().not_merged) + " events=" + std::to_string(held.convergence.events_received) +
+             " runs=" + std::to_string(held.convergence.runs_scheduled) + "/" + std::to_string(held.convergence.runs_completed) +
+             " epoch=" + std::to_string(held.convergence.requested_epoch) + "/" + std::to_string(held.convergence.completed_epoch) +
+             " latest=" + std::to_string(held.convergence.latest_generation) + " scheduled=" + std::to_string(held.convergence.scheduled);
+    }
+    return out;
+  };
+  const auto before_the_wall = evidence();
+  clocks[1]->wall.advance(std::chrono::milliseconds(61'000));
+  clocks[2]->wall.advance(std::chrono::milliseconds(61'000));
+  std::optional<RegisterRead> got;
+  const auto passed_at = world.now_ms();
+  while (world.now_ms() - passed_at < 90'000) {
+    got = read(1);
+    if (holds(got, bytes("ahead"))) break;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(500));
+  }
+  ASSERT_TRUE(holds(got, bytes("ahead"))) << "node 1 never took node 0's head once its wall passed the stamp\nbefore the wall moved:" << before_the_wall
+                                          << "\nat the end:" << evidence();
+  EXPECT_TRUE(holds(got, bytes("here"))) << "node 1's own write was dropped at the merge";
+  EXPECT_EQ(got->siblings.size(), 1u) << "the two writes are the value and one sibling";
+}
+
+// Keep-both's test 12: a tombstone past its window is not swept while a member is away. Node 2
+// is cut off; the pair removes a key, waits past the window and writes again, which would sweep
+// it; node 2 puts the key, never having seen the remove. At the heal both are kept, the put and
+// the remove, one the value and the other its sibling. Swept, the put would come back alone.
+TEST(SimStore, AKeepBothTombstonePastItsWindowIsNotSweptWhileAMemberIsAway) {
+  World world(62);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto options = Context::Registers::defaults();
+  options.form.tombstones = heads::TombstonePolicy::within(std::chrono::seconds(2));
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/sweep-waits", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto commit = [&](size_t node, heads::RegisterOp op) {
+    return call<RegisterEvidence>(world,
+                                  [&](auto executor, auto done) { stores.api(node).registers().commit(space, {std::move(op)}, deadline, executor, done); });
+  };
+  const auto before = commit(0, heads::RegisterOp::put("k", bytes("before")));
+  ASSERT_TRUE(before && before->mutation.finished) << (before ? before->mutation.why : "never answered");
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(reads(world, stores, i, space, "k", bytes("before"))) << "node " << i;
+
+  nodes.network().partition({{2}, {0, 1}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 2)) << "node 0 still lists node 2";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 2, 1)) << "node 2 still lists the pair";
+  const auto removed = commit(0, heads::RegisterOp::remove("k"));
+  ASSERT_TRUE(removed && removed->mutation.finished) << (removed ? removed->mutation.why : "never answered");
+  const auto removed_at = world.now_ms();
+  while (world.now_ms() - removed_at < 4000) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(100));
+  const auto later = commit(0, heads::RegisterOp::put("other", bytes("o")));
+  ASSERT_TRUE(later && later->mutation.finished) << (later ? later->mutation.why : "never answered");
+  const auto theirs = commit(2, heads::RegisterOp::put("k", bytes("theirs")));
+  ASSERT_TRUE(theirs && theirs->mutation.finished) << (theirs ? theirs->mutation.why : "never answered");
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  std::optional<RegisterRead> got;
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    (void)call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(0).heads().read(space, HeadRead::converged, deadline, executor, done); });
+    got = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "k", deadline, executor, done); });
+    const bool put_seen = got && got->finished &&
+                          ((got->value && got->value->value == bytes("theirs")) ||
+                           std::any_of(got->siblings.begin(), got->siblings.end(), [](const auto& sibling) { return sibling.value == bytes("theirs"); }));
+    if (put_seen) break;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(got && got->finished) << "node 0 never read the key";
+  // The greater of the two is the value, whichever it is; the remove kept beside the put either way.
+  ASSERT_EQ(got->siblings.size(), 1u) << "the remove was swept while node 2 was away, and the put came back alone";
+  const auto& sibling = got->siblings.front();
+  if (sibling.tombstone) {
+    ASSERT_TRUE(got->value);
+    EXPECT_EQ(got->value->value, bytes("theirs"));
+  } else {
+    EXPECT_EQ(sibling.value, bytes("theirs"));
+    EXPECT_TRUE(!got->value || got->value->tombstone);
+  }
+}
+
+// A long split with the same key written on both sides (the maintainer, 2026-12-23: "Kept, not
+// yet safe"; nothing dropped at the heal). Three nodes, a majority register space, node 0 cut off
+// from the pair until each side's roster holds only its own nodes. Each side then changes the same
+// key on the condition that it still holds the version all three last agreed. The pair's commit
+// finishes, 2 held of 2 needed; node 0's is kept and answered short, 1 held of 2. Once healed,
+// every node holds both: each reads the same one value for the key, with the other beside it as
+// its sibling, and neither is read nowhere. Before 0.9.0 the heal kept the greater and dropped the
+// other without a word (this case as it was written first, 2026-12-23).
+// With restart, keep-both's test 6: node 0 is then cut off and restarted between the heal and any
+// settle, and reads the same value and sibling from its own disk.
+void a_long_split_keeps_both(bool restart) {
+  World world(61);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_is_a_member(nodes); }));
+  auto options = Context::Registers::defaults();
+  options.majority = true;
+  heads::SpaceId space;
+  for (size_t i = 0; i < 3; ++i) {
+    const auto opened =
+        call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(i).registers().open("test/split-keeps-both", options, deadline, executor, done); });
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    space = opened->space;
+  }
+  const auto put = [&](size_t node, const std::string& key, const char* value, heads::RegisterExpect expect = {}) {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) {
+      stores.api(node).registers().commit(space, {heads::RegisterOp::put(key, bytes(value), {}, {}, expect)}, deadline, executor, done);
+    });
+  };
+
+  const auto before = put(0, "k", "before");
+  ASSERT_TRUE(before && before->mutation.finished) << (before ? before->mutation.why : "never answered");
+  ASSERT_TRUE(before->written.contains("k"));
+  const auto agreed_version = before->written.at("k");
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(reads(world, stores, i, space, "k", bytes("before"))) << "node " << i;
+
+  nodes.network().partition({{0}, {1, 2}});
+  ASSERT_TRUE(roster_falls_to(world, nodes, 0, 1)) << "node 0 still lists the nodes it is cut off from";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 1, 2)) << "node 1 still lists node 0";
+  ASSERT_TRUE(roster_falls_to(world, nodes, 2, 2)) << "node 2 still lists node 0";
+
+  const auto alone = put(0, "k", "alone", heads::RegisterExpect::at(agreed_version));
+  ASSERT_TRUE(alone) << "never answered";
+  EXPECT_FALSE(alone->mutation.finished);
+  EXPECT_TRUE(alone->mutation.short_of_majority) << alone->mutation.why;
+  EXPECT_EQ(alone->mutation.held, 1u);
+  EXPECT_EQ(alone->mutation.needed, 2u);
+  ASSERT_TRUE(alone->written.contains("k")) << "the write kept on node 0 names its version";
+  const auto pair = put(1, "k", "pair", heads::RegisterExpect::at(agreed_version));
+  ASSERT_TRUE(pair) << "never answered";
+  EXPECT_TRUE(pair->mutation.finished) << pair->mutation.why;
+  EXPECT_EQ(pair->mutation.held, 2u);
+  ASSERT_TRUE(pair->written.contains("k"));
+  const auto only = put(0, "only", "on node 0");
+  ASSERT_TRUE(only) << "never answered";
+  EXPECT_TRUE(only->mutation.short_of_majority) << only->mutation.why;
+
+  nodes.network().heal();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto entry = [&](size_t i) {
+    (void)call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(i).heads().read(space, HeadRead::converged, deadline, executor, done); });
+    return call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(i).registers().get(space, "k", deadline, executor, done); });
+  };
+  // Every node past the value all three agreed before the split, and the three reading alike.
+  std::optional<RegisterRead> got[3];
+  bool settled = false;
+  for (int attempt = 0; attempt < 200 && !settled; ++attempt) {
+    for (size_t i = 0; i < 3; ++i) got[i] = entry(i);
+    settled = true;
+    for (size_t i = 0; i < 3; ++i)
+      settled = settled && got[i] && got[i]->finished && got[i]->value && got[i]->value->value != bytes("before") && got[i]->at.hash == got[0]->at.hash;
+    if (!settled) test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(settled) << "the three never reached one head past the split";
+  for (size_t i = 0; i < 3; ++i) {
+    ASSERT_TRUE(got[i]->value) << "node " << i;
+    EXPECT_EQ(got[i]->value->value, got[0]->value->value) << "node " << i << " reads another value than node 0";
+    ASSERT_EQ(got[i]->siblings.size(), 1u) << "node " << i << " holds " << got[i]->siblings.size() << " siblings: the write the order placed second is gone";
+    const auto& value = got[i]->value->value;
+    const auto& sibling = got[i]->siblings[0].value;
+    EXPECT_TRUE((value == bytes("alone") && sibling == bytes("pair")) || (value == bytes("pair") && sibling == bytes("alone")))
+        << "node " << i << " reads " << std::string(value.begin(), value.end()) << " beside " << std::string(sibling.begin(), sibling.end());
+    // The value is the greater by the order; the sibling keeps its own version.
+    const auto first = got[i]->value->version();
+    const auto second = got[i]->siblings[0].version();
+    EXPECT_GT(first, second) << "node " << i;
+    const auto versions = std::set<heads::RegisterVersion>{alone->written.at("k"), pair->written.at("k")};
+    EXPECT_EQ((std::set<heads::RegisterVersion>{first, second}), versions) << "node " << i;
+  }
+  for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "only", bytes("on node 0"))) << "node " << i;
+  if (!restart) return;
+
+  // Cut off, so nothing it reads after the restart can come from a peer.
+  nodes.network().partition({{0}, {1, 2}});
+  nodes.restart(0);
+  ASSERT_TRUE(stores.up(0));
+  const auto reopened =
+      call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(0).registers().open("test/split-keeps-both", options, deadline, executor, done); });
+  ASSERT_TRUE(reopened && reopened->opened) << (reopened ? reopened->why : "never answered");
+  // Still cut off: whatever it reads is from its own disk. A register read takes the head already
+  // decoded and asks no one, and a node alone decodes nothing by itself, so its own head is read
+  // first: every commit it made or accepted, no peer asked.
+  std::optional<RegisterRead> again;
+  for (int attempt = 0; attempt < 200; ++attempt) {
+    const auto own =
+        call<HeadReadEvidence>(world, [&](auto executor, auto done) { stores.api(0).heads().read(space, HeadRead::local, deadline, executor, done); });
+    ASSERT_TRUE(own && own->finished) << "node 0 could not read its own head after its restart: " << (own ? own->why : "never answered");
+    again = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "k", deadline, executor, done); });
+    if (again && again->finished) break;
+    test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(again && again->finished) << "node 0 could not read after its restart: " << (again ? again->why : "never answered");
+  ASSERT_TRUE(again->value) << "node 0 read nothing for the key after its restart";
+  EXPECT_EQ(again->value->value, got[0]->value->value);
+  ASSERT_EQ(again->siblings.size(), 1u) << "the sibling was not on node 0's disk";
+  EXPECT_EQ(again->siblings[0].value, got[0]->siblings[0].value);
+  EXPECT_EQ(again->siblings[0].version(), got[0]->siblings[0].version());
+}
+
+TEST(SimStore, BothSidesOfALongSplitWriteTheSameKeyAndTheHealKeepsBoth) { a_long_split_keeps_both(false); }
+
+TEST(SimStore, TheSiblingsOfALongSplitAreOnDiskAcrossARestartBeforeTheSettle) { a_long_split_keeps_both(true); }
 
 // A register list runs on the node's clock (Dannan: a hosted system takes every clock from
 // context.time()). Its budget's deadline is set on the node's time source, so the map checks it
@@ -1106,6 +1520,44 @@ TEST(SimStore, ANodeIsNotCaughtUpWhileAnActiveHolderHasNotAnswered) {
   EXPECT_TRUE(answered->unheard.empty());
 }
 
+// The ordering the case above met on keep-both (whose sweep keeps the table, as the watch here does):
+// an ask of node 2 sent into the cut is still in flight when the cut heals, for caught_up_call. A fresh
+// call made then is not held by that ask, which began before it: the ask is replaced, and the call
+// answers within a deadline shorter than the old ask's own.
+TEST(SimStore, AnAskStillInFlightIntoAHealedCutDoesNotHoldAFreshCall) {
+  World world(11);
+  NetworkFaults faults;
+  faults.max_delay_ms = 5;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto space = open_registers(world, stores, 0);
+  ASSERT_EQ(open_registers(world, stores, 1), space);
+  ASSERT_EQ(open_registers(world, stores, 2), space);
+  ASSERT_TRUE(put_key(world, stores, 0, space, "before"));
+  // The table is kept between the calls, so the ask into the cut outlives the first.
+  const auto watch = stores.api(0).heads().watch_caught_up(space, world.io.get_executor(), [](CaughtUp) {});
+  ASSERT_TRUE(watch.watching) << watch.why;
+
+  nodes.network().partition({{0, 1}, {2}});
+  const auto silent = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(300), executor, done);
+  });
+  ASSERT_TRUE(silent) << "never answered";
+  ASSERT_FALSE(silent->caught_up) << "node 2 was heard through the cut: the case proves nothing";
+  ASSERT_EQ(nodes.node(0).context().nodes().active().size(), 3u) << "node 2 left the roster: the case needs it active";
+
+  nodes.network().heal();
+  const auto answered = call<CaughtUp>(world, [&](auto executor, auto done) {
+    stores.api(0).heads().caught_up(space, heads::Freshness::fresh, std::chrono::milliseconds(1000), executor, done);
+  });
+  ASSERT_TRUE(answered) << "never answered";
+  EXPECT_TRUE(answered->caught_up) << "peers compared " << answered->peers_compared << ", unheard " << answered->unheard.size();
+  EXPECT_TRUE(answered->unheard.empty());
+  stores.api(0).heads().unwatch_caught_up(space, watch.token);
+}
+
 // Aonbharr's order as its fixture has it (names_tenant_intake_test.cpp, 0.8.5): node 1 opens the
 // space while both are up; a cut and a heal pass with node 0 making no store call; once the nodes
 // see each other again node 0 opens the space for the first time, takes a lease and commits at once.
@@ -1553,6 +2005,67 @@ TEST(SimStore, AFirstCommitWhoseDeadlineCutsTheFoundingSurveyShortIsRefusedAndFo
   const auto got = call<RegisterRead>(world, [&](auto executor, auto done) { stores.api(0).registers().get(space, "a", deadline, executor, done); });
   ASSERT_TRUE(got && got->finished);
   EXPECT_TRUE(got->value) << "node 0's commit did not stand on node 1's founding";
+}
+
+// Dannan caps the adverts a node carries (64 on 0.15.0), and each exchanged space takes two: its
+// generation and its write copies. A space opened past the cap still opens and commits, by notice,
+// but its peers no longer see its generation. The open says so; the space's status counts every
+// refused advert with the last reason; and the warning is written at most once a minute, however
+// often the space commits, on the world's clock. The minute is ExchangeOptions' default; the case
+// runs with ten seconds of it, so the world need not be paced through a whole minute.
+TEST(SimStore, ASpaceOpenedPastTheAdvertCapSaysSoAndWarnsAtMostOnceAMinute) {
+  World world(21);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 2, faults, 0, 0, false);
+  constexpr size_t cap = 24;
+  nodes.configure = [](size_t, dannan::NodeConfig& config) { config.roster_limits.records.max_adverts = cap; };
+  EXPECT_EQ(heads::ExchangeOptions{}.advert_warn_interval, std::chrono::minutes(1));
+  test::SimStoreOptions options;
+  options.configure = [](size_t, NodeOptions& node) { node.exchange.advert_warn_interval = std::chrono::seconds(10); };
+  test::SimStore stores(nodes, options);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  const auto adverts = [&] { return nodes.node(0).context().nodes().self().adverts.size(); };
+  ASSERT_LT(adverts() + 2, cap) << "the node's own adverts leave no room for a space";
+  const auto open_on_0 = [&](const std::string& name) {
+    return call<SpaceOpened>(world,
+                             [&](auto executor, auto done) { stores.api(0).registers().open(name, Context::Registers::defaults(), deadline, executor, done); });
+  };
+  // Filled to the cap. A space with room for both its adverts is not flagged.
+  for (size_t s = 0; adverts() < cap; ++s) {
+    ASSERT_LT(s, cap) << "the spaces took no adverts";
+    const bool room = adverts() + 2 <= cap;
+    const auto opened = open_on_0("test/fits-" + std::to_string(s));
+    ASSERT_TRUE(opened && opened->opened) << (opened ? opened->why : "never answered");
+    if (room) {
+      EXPECT_FALSE(opened->adverts_refused) << opened->adverts_why;
+    }
+  }
+
+  const auto over = open_on_0("test/over");
+  ASSERT_TRUE(over && over->opened) << (over ? over->why : "never answered");
+  EXPECT_TRUE(over->adverts_refused) << "the open did not say its adverts were refused";
+  EXPECT_NE(over->adverts_why.find("advert"), std::string::npos) << over->adverts_why;
+  (void)open_registers(world, stores, 1, "test/over");
+  const auto at_open = stores.api(0).heads().heads(over->space);
+  ASSERT_TRUE(at_open.known) << at_open.why;
+  EXPECT_GE(at_open.status.adverts_refused, 2u) << "the generation and the write copies were both refused";
+  EXPECT_FALSE(at_open.status.advert_refused_why.empty());
+
+  // It commits all the same, three times inside the interval: each commit's generation is refused
+  // again and counted, and no second warning is written.
+  for (int i = 0; i < 3; ++i) ASSERT_TRUE(put_key(world, stores, 0, over->space, "v" + std::to_string(i)));
+  const auto committed = stores.api(0).heads().heads(over->space);
+  EXPECT_GT(committed.status.adverts_refused, at_open.status.adverts_refused) << "a commit's refused generation was not counted";
+  EXPECT_EQ(committed.status.advert_warnings, 1u) << "warned more than once inside the interval";
+  EXPECT_TRUE(reads(world, stores, 1, over->space, "k", bytes("v2"))) << "the peer did not see the commit by notice";
+
+  // The interval on, by the world's clock, the next refusal warns once more.
+  const auto from = world.now_ms();
+  ASSERT_TRUE(test::run_paced(world, [&] { return world.now_ms() - from >= 11000; }));
+  ASSERT_TRUE(put_key(world, stores, 0, over->space, "v3"));
+  EXPECT_EQ(stores.api(0).heads().heads(over->space).status.advert_warnings, 2u);
 }
 
 // A node stops promptly whatever its peers do (law 4: an ordinary stop always works). Stopped in
@@ -2669,6 +3182,76 @@ TEST(SimStore, AnObjectsOwedCopiesOutliveItsWritersRestart) {
 
   nodes.stop(2);
   EXPECT_EQ(read_object(world, stores, 0, id), data);
+}
+
+// Keep-both case 20 (c) and (d) at the host's calls: every node advertises that it reads the
+// keep-both form. Node 2 withdraws the word, as an older Dagda shows; a keep-both space founded
+// by default on node 0 is refused, naming node 2, on the open's answer and the commit's, with
+// nothing written; a reform of a later-write-wins space is refused alike. Once node 2 says it
+// again, both go.
+TEST(SimStore, AKeepBothFoundingAndAReformWaitForEveryMemberToSayItReadsTheForm) {
+  World world(83);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+  for (size_t i = 0; i < 3; ++i) ASSERT_TRUE(stores.up(i));
+  const auto says = [&](size_t i, size_t j) {
+    for (const auto& record : nodes.node(i).context().nodes().roster())
+      if (record.id == nodes.id(j)) return record.advert_u64(heads::forms_advert).value_or(0) & heads::forms_keep_both;
+    return uint64_t{0};
+  };
+  ASSERT_TRUE(test::run_paced(world, [&] { return says(0, 1) && says(0, 2) && says(1, 2); })) << "a node never said it reads the form";
+
+  // The old space, founded later-write-wins by name while every member reads the form.
+  auto old = Context::Registers::defaults();
+  old.form.concurrent = heads::ConcurrentRule::later_write_wins;
+  const auto old_opened =
+      call<SpaceOpened>(world, [&](auto executor, auto done) { stores.api(0).registers().open("test/old", old, deadline, executor, done); });
+  ASSERT_TRUE(old_opened && old_opened->opened);
+  const auto old_written = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(old_opened->space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(old_written && old_written->mutation.finished) << (old_written ? old_written->mutation.why : "never answered");
+  const auto joined = open_registers(world, stores, 1, "test/old");
+  ASSERT_TRUE(reads(world, stores, 1, joined, "k", bytes("v")));
+
+  nodes.node(2).context().nodes().withdraw(heads::forms_advert);
+  ASSERT_TRUE(test::run_paced(world, [&] { return !says(0, 2) && !says(1, 2); })) << "node 2's withdrawal never arrived";
+
+  const auto opened = call<SpaceOpened>(
+      world, [&](auto executor, auto done) { stores.api(0).registers().open("test/new", Context::Registers::defaults(), deadline, executor, done); });
+  ASSERT_TRUE(opened);
+  EXPECT_EQ(opened->form_not_read, std::vector<heads::NodeId>{nodes.id(2)}) << opened->why;
+  const auto refused = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(opened->space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->mutation.settled, MutationSettled::refused) << refused->mutation.why;
+  EXPECT_EQ(refused->form_not_read, std::vector<heads::NodeId>{nodes.id(2)});
+  EXPECT_TRUE(refused->written.empty()) << "nothing written";
+
+  const auto reform = [&] {
+    return call<RegisterEvidence>(world, [&](auto executor, auto done) { stores.api(1).registers().reform(joined, deadline, executor, done); });
+  };
+  const auto not_yet = reform();
+  ASSERT_TRUE(not_yet);
+  EXPECT_EQ(not_yet->mutation.settled, MutationSettled::refused) << not_yet->mutation.why;
+  EXPECT_EQ(not_yet->form_not_read, std::vector<heads::NodeId>{nodes.id(2)});
+
+  nodes.node(2).context().nodes().advertise(heads::forms_advert, dannan::membership::u64_advert(heads::forms_keep_both));
+  ASSERT_TRUE(test::run_paced(world, [&] { return says(0, 2) && says(1, 2); })) << "node 2's word never came back";
+  const auto founded = call<RegisterEvidence>(world, [&](auto executor, auto done) {
+    stores.api(0).registers().commit(opened->space, {heads::RegisterOp::put("k", bytes("v"))}, deadline, executor, done);
+  });
+  ASSERT_TRUE(founded);
+  EXPECT_TRUE(founded->mutation.finished) << founded->mutation.why;
+  EXPECT_TRUE(founded->form_not_read.empty());
+  const auto reformed = reform();
+  ASSERT_TRUE(reformed);
+  EXPECT_TRUE(reformed->mutation.finished) << reformed->mutation.why;
 }
 
 }  // namespace

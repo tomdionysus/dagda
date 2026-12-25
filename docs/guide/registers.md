@@ -90,7 +90,8 @@ write for as long as it stood. So a peer's head is admitted when it is offered f
 acceptance, by the highest stamp it carries, through `HlcClock::admit`: if the highest is
 within the clock's `max_ahead` of this node's wall time, every stamp in the head is. A head
 refused there (its stamp too far ahead, or this node's own clock out of bounds and unable to
-judge) stays out of the head set and is offered again later. The admission is made at
+judge) stays out of the head set and is tried again once a 30-second cooldown ends, by
+maintenance with no event needed, until this node's wall passes its stamp. The admission is made at
 acceptance, never in the merge, because it depends on this node's clock and the merge must
 not.
 
@@ -111,6 +112,41 @@ highest stamp in its parent's map. It needs no clock and orders writes causally,
 time across nodes. It is the seam's stand-in for the tests and for a space with no clock; no
 space is opened on it in a release.
 
+### How many siblings an entry holds
+
+In a `keep_both` space an entry holds one register for each author chain that wrote it without
+seeing the others, so at most one per member in a split. A node refuses a blind write to an
+unsettled entry, showing both, so its own writes never widen it. It grows past the member count
+only when a node loses or restores its disk while the entry stays unsettled, which starts a new
+chain: the node warns, once for each new width past the members (every roster member counts),
+and the remedy is to settle the entry.
+
+### Spaces founded before 0.9.0, and the reform
+
+A space keeps the rule it was founded with. One founded before 0.9.0 is `later_write_wins`, and a
+0.9.0 node opening it with the defaults serves it as it is. Its owner makes it keep both by name,
+with `Context::Registers::reform()`: one commit that rewrites the head and no register. A write
+made on the old form across the reform, by a node cut off before it, is kept at the heal as a
+sibling marked `adopted`; nothing is judged by its stamp.
+
+When the owner settles, replaces or removes a register that bears no dot (an adopted one, or one
+the reform held), the entry keeps an answered mark for it, so an old-form head that still holds it
+does not bring it back. A mark is never read, listed or counted; an entry keeps at most eight,
+and they go once every holder's last reported head covers the reform. The cap of eight is
+metadata whose overflow costs one extra settle, not a limit on a user: a register whose mark was
+pushed out comes back as a sibling once more, and is never dropped. A space founded keep-both
+never writes a mark. An entry removed while it
+carries marks keeps its tombstone until then.
+
+Every Dagda node advertises that it reads the keep-both form (`heads::forms_advert`). Founding a
+keep-both space, and the reform, wait for every roster member to say so: a member showing a
+Dagda advert without the word (an older Dagda, or one rolled back), or never heard, blocks; one
+heard that runs no Dagda does not. While one blocks, the open's answer and the commit's carry
+`form_not_read` naming the members, nothing is written, and the host retries once they are
+upgraded and heard, or retired. The space is never founded as `later_write_wins` instead: a
+host that wants the old rule asks for it by name. A space already keep-both is not undone by a
+member that comes back on an older build.
+
 ## Tombstones and expiry
 
 How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
@@ -118,8 +154,21 @@ How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
 - **A window**, 30 days by default (`register_tombstone_window`, Dannan's `forget_after`). A
   tombstone whose commit is older than the window is dropped by the next mutation that
   touches its leaf; the merge never drops one. A fold inside the window never revives a
-  removed key. A node whose state is older than the window, after a long absence or from a
-  backup, can revive a removed key, and nothing in Dagda refuses or warns: see @ref restore "Restoring a node".
+  removed key. In a `later_write_wins` space, a node whose state is older than the window,
+  after a long absence or from a backup, can revive a removed key, and nothing in Dagda
+  refuses or warns: see @ref restore "Restoring a node". A `keep_both` space does not revive
+  one: the node that removed the key had seen the old write's dot, so the merge knows that
+  write as superseded, whatever its age. A write the remover never saw is concurrent with the
+  remove, and is kept beside it for the owner to settle.
+
+  In a `keep_both` space a tombstone past its window is dropped only once every holder of the
+  space is known to have it: each member's last reported heads cover its commit. Nothing is
+  dropped during a split, or while any member is away, however long; a member that has gone for
+  good holds every such drop until an operator retires it (`dannan::Nodes::retire()`, on each
+  node that is left; see "A member that has gone for good keeps its place in the count", below). Status
+  names the members holding the sweep back, `dagda.heads.<space>.sweep_held_by` (comma-separated
+  node ids, empty when none), and how long it has been held, `sweep_held_ms`. The answered marks
+  of a reform wait on the same members.
 - **Never**: tombstones are kept for good. With `tombstone_wins` as well, a removed key is
   never written again: a put onto its tombstone is refused as a conflict.
 
@@ -135,6 +184,24 @@ Both nodes open the space under one name with the same options, `Registers::defa
 (HLC stamps, a tombstone window, every node holding the space):
 
 @snippet registers.cpp open
+
+### How many spaces a node can open
+
+Each space a node opens takes two of the node's Dannan adverts: its generation and its write
+copies. Dannan caps a node at 64 adverts (`RecordLimits::max_adverts`), and the store uses about
+four of its own, so about 29 spaces fit on a node, over every hosted system sharing it.
+
+A space opened past that still opens, commits and converges: its peers are told of each commit
+by notice. What they lose is the advert, so a peer that missed a notice learns of the newer
+generation only at its next maintenance pass, not from the roster. Dagda says so three ways:
+
+- `SpaceOpened::adverts_refused` is set, and `adverts_why` names the advert and gives Dannan's words.
+- `HeadsEvidence::status` counts every refusal in `adverts_refused` and keeps the last in
+  `advert_refused_why`. The same figures are published as `dagda.heads.<space>.adverts_refused`,
+  `.advert_refused_why` and `.advert_warnings`, with `dagda.heads.spaces_advert_refused` for the node.
+- The space's log warns once, then at most once a minute (`ExchangeOptions::advert_warn_interval`).
+
+A host that needs more spaces than fit should put several keys in one space rather than open more.
 
 A commit (`Registers::commit`) takes a list of `heads::RegisterOp`, puts and removes, and
 applies them all or none. A put or a remove past the bounds (an empty key, a key past the
@@ -163,8 +230,10 @@ was absent), so the caller can decide again without another read:
 @snippet registers.cpp conflict
 
 The condition is checked against this node's view only. Two nodes can each pass the same
-condition at once, and the merge then decides by the order. It prevents a stale overwrite
-through one node; it is not a lock. Anything that must be unique across the cluster belongs
+condition at once, and the merge then decides by the order: it keeps the greater register and
+drops the other, though that one's commit finished and its condition held where it was made.
+Nothing tells the node whose write went, short of reading the key again. It prevents a stale
+overwrite through one node; it is not a lock. Anything that must be unique across the cluster belongs
 on an agreement, not on a conditional write.
 
 ## Reading at the current view
@@ -180,7 +249,9 @@ node that has not arrived yet.
 - `list(space, prefix, from, operations)` answers a page of live registers under `prefix`,
   in key order, after the cursor `from`. Each key visited costs one of `operations`,
   tombstones and expired registers included though they are not answered, and the walk also
-  stops at the call's deadline. A page that stopped before the end carries `page.next`, the
+  stops at the call's deadline. A key whose greatest register is a tombstone with a live
+  sibling is answered, the tombstone with its flag and its siblings: the key is unsettled,
+  not absent, and a load from `list` or `list_at` sees what `changed` would carry. A page that stopped before the end carries `page.next`, the
   cursor to pass as `from` for the next page.
 
 A remove writes a tombstone, which the two reads tell apart:
@@ -208,10 +279,11 @@ whole from there. Never go on at another head with the pages already read.
 Once loaded at one head, a host follows the space from there. `Context::heads().watch()` on
 the space's id posts a notice (`heads::HeadMoved`, a `before` and an `after`) to the
 executor given, never inline, each time this node's committed head moves, by a commit here or
-one taken from a peer. The notices form one chain: each one's `before` is the `after` of the one
-before it. Follow them by those names, not by arrival, since two moves made close together on two
-threads can be posted the other way round: a notice whose `before` is not the head the host stands
-at is early, and waits for the one it follows.
+one taken from a peer. The notices form one chain, each one's `before` the `after` of the one
+before it, and from 0.9.0 they are delivered one at a time in that order, whichever threads moved
+the head and on any executor. Before 0.9.0 two moves made close together on two threads could be
+delivered the other way round; a host built against an older Dagda that follows by the names, a
+notice whose `before` is not the head it stands at waiting for the one it follows, keeps working.
 
 Read at the head the notice names, its `after`, with `get_at`, `get_register_at`, `list_at` or
 `changed`. Do not read the current view for it, with `get`, `list` or a `local` read of the head: a notice can
@@ -241,6 +313,12 @@ its stamps and takes it. The other node then reads the same register with the sa
 
 @snippet registers.cpp peer
 
+A node takes only the forms its build knows. A head written by a later build, in a rule this
+build does not know, is not stored and is not taken as corrupt: the node counts it in the space's
+`unknown_form_refused` status figure and warns on the first and then every hundredth. Nothing is
+remembered against it, so the peer keeps offering the head and the node takes it once its build
+knows the form. Upgrade every member before a space is given a rule older builds cannot read.
+
 ### Before a node goes for good
 
 A commit returns once the node that made it holds the new head and the tree under it. The peers
@@ -267,16 +345,43 @@ Do this on as many of the nodes that stay as should hold the space.
 ### A commit that outlives its node
 
 Since 0.9.0, `RegisterOptions::majority = true` makes a commit finish only once a majority of the
-active nodes hold it, with the tree nodes it added. Use it for a record that must survive the loss
-of the node that wrote it. It costs a round trip to the peers for each commit. A node alone is its
-own majority, and two nodes need both. The option is not recorded in the head: it binds only the
-commits of the node that opens with it, so every node that writes the space sets it alike.
+cluster's agreed members hold it, with the tree nodes it added. Use it for a record that must
+survive the loss of the node that wrote it. It costs a round trip to the peers for each commit.
+The option is not recorded in the head: it binds only the commits of the node that opens with it,
+so every node that writes the space sets it alike.
 
-When too few nodes take the commit, `finished` is false and `mutation.short_of_majority` is true.
-The write is not undone. It stands on this node, may still reach the peers, and is in
-`mutation.outcome`, with each key's version in `written`; `held` and `needed` count the nodes.
-Write again to confirm it: the next commit here that finishes carries the earlier one with it. A
-conditional write must expect the version in `written`, not the one before.
+The majority is of the members, not of the nodes present just then. A member that is down or cut
+off still counts. In a cluster of three, two nodes that reach each other finish their commits, and
+one cut off from both does not. A cluster of one member is its own majority, and two members need
+both. So no answer claims more nodes than hold the commit.
+
+Every commit's evidence counts the nodes, whether it finished or not: `mutation.held` is how many
+were seen to hold it, this node included, `mutation.needed` how many had to, and
+`mutation.members` how many members the cluster has, those away included. `held` is not a count of
+all that hold it: the call answers as soon as enough do. In a space opened without the option a
+commit answers `held` 1 and `needed` 1: it is on this node alone when the call returns, and the
+peers get it afterwards.
+
+When too few members take the commit, `finished` is false and `mutation.short_of_majority` is
+true. The write is not undone and is never dropped. It stands on this node, is owed to the peers,
+and is in `mutation.outcome`, with each key's version in `written`. A node cut off from both
+others in a cluster of three answers `held` 1 of `needed` 2. Write again to confirm it: the next
+commit here that finishes carries the earlier one with it. A conditional write must expect the
+version in `written`, not the one before.
+
+**A member that has gone for good keeps its place in the count.** While half or more of the
+members are away no commit in such a space finishes: each stands on its node, short of its
+majority. An operator takes a lost member out with `dannan::Nodes::retire()`, on each node that is
+left, and the rest are a majority again. Retire only a node that will not come back: retiring one
+that is merely cut off lets both sides of the split finish commits. Leases count the same way
+(see leases.md). Until it is retired, drained or stood down included, it also holds back the dropping of tombstones in every
+`keep_both` space with a window (see "Tombstones and expiry").
+
+Every member of the roster counts, whether or not it runs Dagda. Which nodes run Dagda is something
+each node advertises, not something the members agree, so it cannot be what a majority is counted
+of. A cluster in which the nodes running Dagda are not a majority of the members finishes no commit
+in such a space and grants no lease. Run Dagda on every member of the cluster it shares, or give it
+a cluster of its own.
 
 When the deadline passes first, neither flag is set and the commit may or may not have landed, as
 in any space: read the key before writing again.
@@ -291,8 +396,8 @@ which agree with it:
 
 | `settled` | What happened | What to do |
 |---|---|---|
-| `finished` | The commit stands here (and on a majority, when the space asks for one), or a commit already there covers it. | Nothing. |
-| `short_of_majority` | It stands here; too few peers were seen to take it. `outcome`, `written`, `held` and `needed` say what and how many. | Write again to confirm it, expecting the version in `written`. |
+| `finished` | The commit stands here (and on a majority of the members, when the space asks for one), or a commit already there covers it. `held`, `needed` and `members` say how many nodes. | Nothing. |
+| `short_of_majority` | It stands here; too few members were seen to take it. `outcome`, `written`, `held`, `needed` and `members` say what and how many. | Write again to confirm it, expecting the version in `written`. |
 | `refused` | Nothing was written: a condition failed (`conflict`), the space or the register space is not open here, the node is stopping or runs with heads off, or the read the commit would stand on was cut short. `why` says which. | Act on `why`; writing again is safe. |
 | `stopped` | A long walk inside it was told to stop. | Try again once the node is running. |
 | `may_land` | The deadline passed with it still running, or it failed after this node took it. | Read the key before writing again. |
@@ -371,6 +476,7 @@ and those offered to it as they were made.
 | `defaults()` | The options a hosted system opens with: HLC stamps, a 30-day tombstone window, every node. |
 | `open(name, options)` | Opens or joins the space; a head recording other options is refused, saying so. The node's HLC clock is filled in for an HLC space. |
 | `commit(space, ops)` | The ops in one commit, all or nothing, with each key's new version or the conflict. |
+| `reform(space)` | Makes a `later_write_wins` space keep both, by name; refused with `form_not_read` while a member has not said it reads the form. |
 | `get`, `get_register`, `list` | Reads at the current view, each naming the head it read. |
 | `get_at`, `get_register_at`, `list_at` | The same reads at a named head this node holds. |
 | `changed(space, before, after, ...)` | The keys whose registers differ between two held heads, both sides. |

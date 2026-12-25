@@ -246,16 +246,18 @@ void Node::prepare() {
   _context.budget().add_owner(std::string(store::object_payload_owner_name));
   // In this node's first record, so a peer that hears of it while its store opens owes it copies.
   if (_options.server.hosts_extents) _context.nodes().advertise(store::hosting_advert, {1});
+  // That this build reads the keep-both form, which a peer asks before founding or reforming a space to it.
+  _context.nodes().advertise(heads::forms_advert, dannan::membership::u64_advert(heads::forms_keep_both));
 }
 
 void Node::open() {
   const auto scheme = store::SealingScheme::v19(_options.domain.id);
   // The bridges (layout v20's design, "The store key"; TODO/ACTIVE.md, "the node-local
-  // bridge"): until the cut, the store is sealed under a key from the cluster key's SHA-256
-  // master and its ledgers under 0.14's HKDF-SHA256 node-local key.
+  // bridge"): until the cut, the store's ledgers are sealed under 0.14's HKDF-SHA256
+  // node-local key. The store key is whatever the root gave, so the line claims no master.
   _logger.warn("store " + _options.state.string() + " is layout v" + std::to_string(store::layout_version) +
-               ", sealed under the bridge key from the SHA-256 cluster master and its ledgers under the node-local bridge key (HKDF-SHA256); "
-               "dagda-migrate --to-v20 moves both to the v2 keys");
+               ", sealed under the storage key the root gave and its ledgers under the node-local bridge key (HKDF-SHA256); "
+               "the move to the v2 keys comes with layout v20 in Dagda 0.10.0");
 
   // The state first: its lock, then nothing else on it until its layout is
   // accepted. A v18 backend is refused here too, before anything is written.
@@ -1633,6 +1635,7 @@ void Node::publish_status() {
   if (_spaces) {
     const auto exchanges = _spaces->exchanges();
     put("heads.spaces", u64(exchanges.size()));
+    uint64_t advert_refused_spaces = 0;
     for (const auto* exchange_const : exchanges) {
       auto* exchange = const_cast<heads::Exchange*>(exchange_const);
       const auto head = [&](const std::string& name, dannan::status::Surface::Value value) { put("heads." + exchange->name() + "." + name, std::move(value)); };
@@ -1654,6 +1657,15 @@ void Node::publish_status() {
       head("accepted_head_persistence_writes", u64(replica.accepted_head_persistence_writes));
       head("accepted_head_persistence_bytes", u64(replica.accepted_head_persistence_bytes));
       head("accepted_head_persistence_failures", u64(replica.accepted_head_persistence_failures));
+      head("unknown_form_refused", u64(replica.unknown_form_refused));
+      if (exchange->keeps_holders_table()) {
+        // Keep-both's sweep: the members holding it back, and for how long (design section 5).
+        const auto held = exchange->sweep_holding();
+        std::string by;
+        for (const auto& member : held.members) by += (by.empty() ? "" : ",") + dannan::identity::to_string(member);
+        head("sweep_held_by", by);
+        head("sweep_held_ms", u64(uint64_t(held.held_for.count())));
+      }
       const auto status = exchange->status();
       head("head_holders", u64(status.head_holders));
       head("head_holders_present", u64(status.head_present));
@@ -1683,6 +1695,10 @@ void Node::publish_status() {
       head("replicas_online", u64(status.replicas_online));
       head("write_replicas_required", u64(status.write_replicas_required));
       head("observed_unix_ms", u64(status.observed_unix_ms));
+      head("adverts_refused", u64(status.adverts_refused));
+      head("advert_refused_why", status.advert_refused_why);
+      head("advert_warnings", u64(status.advert_warnings));
+      if (status.adverts_refused > 0) ++advert_refused_spaces;
       const auto transfers = exchange->transfers();
       head("history_transfers", u64(transfers.transfers));
       head("history_entries_submitted", u64(transfers.entries_submitted));
@@ -1700,6 +1716,8 @@ void Node::publish_status() {
       if (const auto& owner = space.spec().status)
         for (const auto& [name, value] : owner()) head(name, u64(value));
     }
+    // The spaces whose peers do not see their generation: Dannan's cap on a node's adverts.
+    put("heads.spaces_advert_refused", u64(advert_refused_spaces));
   }
 
   const auto data_store = _data->diagnostics();
