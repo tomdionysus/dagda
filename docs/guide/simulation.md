@@ -46,6 +46,10 @@ that are ready on the world's io run at once; only the move to the next timed ev
 real time to catch up. It returns whether `done` held within `bound` of real time (60 s by
 default).
 
+One thread makes the fixture, steps the world and destroys the fixture. If another thread steps the
+world, `run_paced` throws `std::logic_error` saying so as soon as a node posts anything to the
+world. To make a blocking call, put the call on a thread of its own and keep stepping on the test's.
+
 ## Asynchronous calls only
 
 The world moves only when the test steps it, on the test's thread. A synchronous call through the
