@@ -245,6 +245,7 @@ void Exchange::attach(Space& space) {
   });
   _replicator =
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.replicator", stop, [this, stop] { replication_loop(stop); }); });
+  _claimer = std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.heads.claimer", stop, [this, stop] { claims_loop(stop); }); });
 }
 
 void Exchange::keep_holders_table() {
@@ -282,14 +283,14 @@ void Exchange::stop() {
     }
     _roster_hold.reset();
   }
-  if (_replicator.joinable()) {
-    _replicator.request_stop();
-    {
-      Lock lock(_owed_mutex);
-    }
-    _owed_changed.notify_all();
-    _replicator.join();
+  _replicator.request_stop();
+  _claimer.request_stop();
+  {
+    Lock lock(_owed_mutex);
   }
+  _owed_changed.notify_all();
+  if (_replicator.joinable()) _replicator.join();
+  if (_claimer.joinable()) _claimer.join();
 }
 
 NodeId Exchange::self() const { return _context.identity().id(); }
@@ -1861,58 +1862,20 @@ void Exchange::observe_roster(const dannan::RosterChange& change) {
 
 // ---- The replicator ---------------------------------------------------------
 
+// Two threads, so that no peer's claims keep a head from another: a claim may wait for its peer
+// up to its own bound, and the head does not need it. A head whose claims have not been made is
+// safe, since a peer keeps what its own heads name.
 void Exchange::replication_loop(std::stop_token stop) {
-  const TreePause pause = [&stop] {
-    if (stop.stop_requested()) throw MaintenanceStopping{};
-  };
   for (;;) {
-    OwedWork owed;
+    std::optional<Record> head;
     {
       Lock lock(_owed_mutex);
-      _owed_changed.wait(lock.native(), stop, [&]() DANNAN_REQUIRES(_owed_mutex) { return _space->owed_commits() > 0; });
+      _owed_changed.wait(lock.native(), stop, [&]() DANNAN_REQUIRES(_owed_mutex) { return _space->head_owed(); });
       if (stop.stop_requested()) return;
-      owed = _space->take_owed();
+      head = _space->take_owed_head();
       _replicating = true;
     }
-    try {
-      // Each commit's claims on the peers, in order, then the newest head once: its history
-      // carries the commits before it.
-      for (auto& claims : owed.claims) {
-        if (stop.stop_requested()) break;
-        if (!_services.claims) continue;
-        try {
-          _services.claims->retain_on_peers(claims.dot, claims.claims, claims.ticket.number());
-          claims.ticket.settled();
-        } catch (const MaintenanceStopping&) {
-          throw;
-        } catch (const std::exception& error) {
-          claims.ticket.leave();
-          _logger.debug("metadata claims on peers deferred sequence=" + std::to_string(claims.dot.sequence) + " error=" + error.what());
-        }
-      }
-      if (owed.head && !stop.stop_requested()) {
-        // To every node present, not only the copies a commit seeks: nobody is waiting on
-        // this.
-        const auto acceptance = _space->replica().acceptance(owed.head->hash);
-        for (const auto& owner : _context.nodes().active()) {
-          if (!acceptance || owner.id == self() || stop.stop_requested()) continue;
-          try {
-            if (!replicate_accepted_head(owner, *owed.head, *acceptance, FrameType::read_ahead, pause))
-              _logger.debug("metadata head offer deferred peer=" + owner.host + " generation=" + std::to_string(owed.head->generation));
-          } catch (const MaintenanceStopping&) {
-            throw;
-          } catch (const std::exception& error) {
-            _logger.debug("metadata head offer deferred peer=" + owner.host + " generation=" + std::to_string(owed.head->generation) +
-                          " error=" + error.what());
-          }
-        }
-      }
-    } catch (const MaintenanceStopping&) {
-      Lock lock(_owed_mutex);
-      _replicating = false;
-      _owed_changed.notify_all();
-      return;
-    }
+    if (head) offer_to_all(*head, stop);
     {
       Lock lock(_owed_mutex);
       _replicating = false;
@@ -1921,14 +1884,72 @@ void Exchange::replication_loop(std::stop_token stop) {
   }
 }
 
+void Exchange::offer_to_all(const Record& head, const std::stop_token& stop) {
+  const auto acceptance = _space->replica().acceptance(head.hash);
+  if (!acceptance) return;
+  const TreePause pause = [&stop] {
+    if (stop.stop_requested()) throw MaintenanceStopping{};
+  };
+  // To every node present, not only the copies a commit seeks: nobody is waiting on this. All at
+  // once, so a peer that answers nothing costs the others nothing.
+  std::vector<std::jthread> offers;
+  for (const auto& owner : _context.nodes().active()) {
+    if (owner.id == self() || stop.stop_requested()) continue;
+    offers.emplace_back([this, owner, &head, &acceptance, &pause] {
+      try {
+        if (!replicate_accepted_head(owner, head, *acceptance, FrameType::read_ahead, pause))
+          _logger.debug("metadata head offer deferred peer=" + owner.host + " generation=" + std::to_string(head.generation));
+      } catch (const MaintenanceStopping&) {
+        // The loop sees the stop itself.
+      } catch (const std::exception& error) {
+        _logger.debug("metadata head offer deferred peer=" + owner.host + " generation=" + std::to_string(head.generation) + " error=" + error.what());
+      }
+    });
+  }
+}
+
+void Exchange::claims_loop(std::stop_token stop) {
+  for (;;) {
+    std::deque<OwedClaims> owed;
+    {
+      Lock lock(_owed_mutex);
+      _owed_changed.wait(lock.native(), stop, [&]() DANNAN_REQUIRES(_owed_mutex) { return _space->owed_backlog().commits > 0; });
+      if (stop.stop_requested()) return;
+      owed = _space->take_owed_claims();
+      _claiming = true;
+    }
+    // Each commit's claims on the peers, in order. What a stop leaves here goes to the walk with
+    // its ticket.
+    for (auto& claims : owed) {
+      if (stop.stop_requested()) break;
+      if (!_services.claims) continue;
+      try {
+        _services.claims->retain_on_peers(claims.dot, claims.claims, claims.ticket.number());
+        claims.ticket.settled();
+      } catch (const MaintenanceStopping&) {
+        break;
+      } catch (const std::exception& error) {
+        claims.ticket.leave();
+        _logger.debug("metadata claims on peers deferred sequence=" + std::to_string(claims.dot.sequence) + " error=" + error.what());
+      }
+    }
+    {
+      Lock lock(_owed_mutex);
+      _claiming = false;
+    }
+    _owed_changed.notify_all();
+  }
+}
+
 size_t Exchange::replication_pending() const {
   Lock lock(_owed_mutex);
-  return _space->owed_commits() + (_replicating ? 1 : 0);
+  return _space->owed_commits() + (_replicating ? 1 : 0) + (_claiming ? 1 : 0);
 }
 
 bool Exchange::wait_replicated(std::chrono::milliseconds timeout) {
   Lock lock(_owed_mutex);
-  return _owed_changed.wait_for(lock.native(), timeout, [&]() DANNAN_REQUIRES(_owed_mutex) { return _space->owed_commits() == 0 && !_replicating; });
+  return _owed_changed.wait_for(lock.native(), timeout,
+                                [&]() DANNAN_REQUIRES(_owed_mutex) { return _space->owed_commits() == 0 && !_replicating && !_claiming; });
 }
 
 void Exchange::wake_replicator() {

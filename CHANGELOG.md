@@ -238,6 +238,11 @@ Fixed:
   stored on this node and the peers that answered the survey, not waited for again on one that was silent (every
   founder builds the same one).
 
+- **One silent peer no longer keeps a new head from the others.** After a commit, a node made the commit's claims on
+  each peer and only then offered the head, to one peer after another. A peer that was present and answered nothing
+  held every other peer back for as long as those calls could wait (Ilmarinen's finding). The claims and the head now
+  go on a thread each, and the head is offered to every peer present side by side. The next head can still wait for a
+  silent peer's offer to run out, `survey_call` at most. Nothing on the wire or on disk changes.
 - **A member that has not opened a head space no longer holds its convergence back.** A node offers each space's head
   to every active member, and counted one that answered `space_not_open` as one still to be reached. So where members
   open different spaces, the holders' demand stood for ever: the run was retried without end, released objects were

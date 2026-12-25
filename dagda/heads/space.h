@@ -336,14 +336,6 @@ struct DAGDA_EXPORT OwedClaims {
   OwedTicket ticket;    ///< The attempt on the peers.
 };
 
-/// What the replicator (session S5) owes the peers: each commit's claims in order, and
-/// the newest head, whose history carries the rest. Past the bound the oldest are left
-/// to the walk of the members owed.
-struct DAGDA_EXPORT OwedWork {
-  std::deque<OwedClaims> claims;  ///< Each commit's claims, oldest first.
-  std::optional<Record> head;     ///< The newest head to offer; none when nothing is owed.
-};
-
 /// What the peers are owed, as Status shows it.
 struct DAGDA_EXPORT OwedBacklog {
   size_t commits = 0;        ///< Commits whose claims are queued.
@@ -856,8 +848,13 @@ class DAGDA_EXPORT Space {
 
   /// Owes the peers `claims`, a merge's, beside whatever head is owed already. Waits on nothing.
   void owe_claims(OwedClaims claims) DANNAN_EXCLUDES(_owed_mutex);
-  /// Takes what is owed for the replicator to deliver, leaving nothing owed.
-  OwedWork take_owed() DANNAN_EXCLUDES(_owed_mutex);
+  /// Takes the claims owed, each commit's, oldest first, leaving none. Past the bound the oldest
+  /// were left to the walk of the members owed.
+  std::deque<OwedClaims> take_owed_claims() DANNAN_EXCLUDES(_owed_mutex);
+  /// Takes the newest head owed, whose history carries the rest, leaving none; none when none is.
+  std::optional<Record> take_owed_head() DANNAN_EXCLUDES(_owed_mutex);
+  /// Whether a head is owed.
+  bool head_owed() const DANNAN_EXCLUDES(_owed_mutex);
   /// Commits whose claims are owed, and one more while a head is owed.
   size_t owed_commits() const DANNAN_EXCLUDES(_owed_mutex);
   /// What the peers are owed, for Status.

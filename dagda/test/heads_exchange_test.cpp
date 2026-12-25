@@ -1055,6 +1055,87 @@ TEST(HeadsExchange, ACommitIsClaimedHereWhenThePeerNeverAnswersTheClaim) {
   EXPECT_TRUE(b.claims().retained(contract::RetentionClass::control, *root));
 }
 
+// One silent peer never keeps a head from the others (Ilmarinen's finding, 2026-12-25). a's clock
+// stands still and its bounds are an hour, so nothing that waits for the silent peer ends; a refuses
+// to be asked for its heads, so what reaches a peer is what a offered it.
+struct OneSilentPeer {
+  OneSilentPeer() {
+    auto author = joined(1);
+    author.time = &time;
+    author.store.control_call = 1h;
+    author.exchange.survey_call = 1h;
+    author.exchange.call_no_progress = 1h;
+    a = &cluster.add("a", author);
+    b = &cluster.add("b", joined(1));
+    c = &cluster.add("c", joined(1));
+    cluster.start_all();
+  }
+  bool ready() {
+    const auto all_met = [&] {
+      for (auto* node : {a, b, c})
+        if (node->context().nodes().active().size() < 3) return false;
+      return true;
+    };
+    if (!wait_until(all_met) || !writes(*a, "warm") || !exchange_on(*a).wait_replicated(10s)) return false;
+    const auto get_heads = a->options().exchange.numbers.get_heads;
+    a->interpose(
+        [get_heads](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+          if (type == get_heads) return dannan::net::Handled::failed(503, "refused", "the test's author is not asked for its heads");
+          return std::nullopt;
+        });
+    return true;
+  }
+  // `peer` holds a's committed head within real time that no call of a's can run out in.
+  bool offered_to(ClusterNode& peer) {
+    const auto head = replica_on(*a).committed().hash;
+    return wait_until([&] { return replica_on(peer).acceptance(head).has_value(); }, 10s);
+  }
+
+  dannan::test::SteppedTime time;
+  dannan::test::Gate silent;
+  Cluster cluster{std::chrono::hours(24)};
+  dannan::test::GateOpener open_on_exit{silent};
+  ClusterNode* a = nullptr;
+  ClusterNode* b = nullptr;
+  ClusterNode* c = nullptr;
+};
+
+// The silent peer answers no claim: neither the commit whose claims it holds up nor the one after
+// it waits to be offered.
+TEST(HeadsExchange, APeerSilentOnTheClaimsHoldsNoHeadBackFromTheOthers) {
+  OneSilentPeer nodes;
+  ASSERT_TRUE(nodes.ready());
+  stall(*nodes.b, store::message::retain_objects, nodes.silent);
+  write_key(*nodes.a, "first");
+  ASSERT_TRUE(nodes.silent.wait_for_entries(1, 15s));
+  EXPECT_TRUE(nodes.offered_to(*nodes.c)) << "the head waited for the silent peer's claims";
+  write_key(*nodes.a, "second");
+  EXPECT_TRUE(nodes.offered_to(*nodes.c)) << "the next head waited for the claims of the commit before it";
+  EXPECT_GT(exchange_on(*nodes.a).replication_pending(), 0u) << "the silent peer's claims ended, so this shows nothing";
+}
+
+// The first peer offered the head says nothing, whichever of the two that is.
+TEST(HeadsExchange, APeerSilentOnTheOfferHoldsNoHeadBackFromTheOthers) {
+  OneSilentPeer nodes;
+  ASSERT_TRUE(nodes.ready());
+  const auto& numbers = nodes.a->options().exchange.numbers;
+  const std::set<dannan::net::MessageType> offer{numbers.has_history_entry, numbers.put_history_entry, numbers.put_commit, numbers.accept_commit};
+  const auto first = std::make_shared<std::atomic<ClusterNode*>>(nullptr);
+  for (auto* peer : {nodes.b, nodes.c})
+    peer->interpose([&nodes, first, offer, peer](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                                 const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (!offer.contains(type)) return std::nullopt;
+      ClusterNode* none = nullptr;
+      if (first->compare_exchange_strong(none, peer) || none == peer) nodes.silent.enter_and_wait();
+      return std::nullopt;
+    });
+  write_key(*nodes.a, "offered");
+  ASSERT_TRUE(nodes.silent.wait_for_entries(1, 15s));
+  auto& other = first->load() == nodes.b ? *nodes.c : *nodes.b;
+  EXPECT_TRUE(nodes.offered_to(other)) << "the head waited for the silent peer's answer to its own offer";
+  nodes.silent.open();
+}
+
 // Macha's test_a_peer_that_stalls_on_a_commit_is_not_waited_for_again (RPC:5758).
 TEST(HeadsExchange, APeerThatStallsOnACommitIsNotWaitedForAgain) {
   dannan::test::Gate silent;

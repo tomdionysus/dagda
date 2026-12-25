@@ -419,9 +419,9 @@ class DAGDA_EXPORT Exchange {
   std::optional<dannan::contract::TimePoint> turn_due() const;
 
   // ---- The replicator ------------------------------------------------------
-  /// Commits accepted here that the replicator has not yet offered.
+  /// Commits accepted here whose head is not yet offered or whose claims are not yet made.
   size_t replication_pending() const DANNAN_EXCLUDES(_owed_mutex);
-  /// Waits until the replicator has offered what is owed. False on timeout.
+  /// Waits until the replicator has offered the head owed and made the claims owed. False on timeout.
   bool wait_replicated(std::chrono::milliseconds timeout) DANNAN_EXCLUDES(_owed_mutex);
   /// The space's seam: a commit is owed.
   void wake_replicator() DANNAN_EXCLUDES(_owed_mutex);
@@ -568,6 +568,8 @@ class DAGDA_EXPORT Exchange {
   void notify_metadata();
   void observe_roster(const dannan::RosterChange& change) DANNAN_EXCLUDES(_roster_mutex);
   void replication_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
+  void offer_to_all(const Record& head, const std::stop_token& stop);
+  void claims_loop(std::stop_token stop) DANNAN_EXCLUDES(_owed_mutex);
   bool absorb_events();
   void note_retry_trigger(dannan::contract::TimePoint now);
   std::optional<dannan::contract::TimePoint> retry_trigger_due() const;
@@ -646,10 +648,11 @@ class DAGDA_EXPORT Exchange {
   std::atomic_uint64_t _conflicts_superseded{0};
   std::atomic_uint64_t _heads_set_aside{0};
 
-  // What the replicator is doing, beside the space's own queue.
+  // What the replicator's two threads are doing, beside the space's own queue.
   mutable dannan::contract::Mutex _owed_mutex;
   std::condition_variable_any _owed_changed;
-  bool _replicating DANNAN_GUARDED_BY(_owed_mutex) = false;
+  bool _replicating DANNAN_GUARDED_BY(_owed_mutex) = false;  // offering a head
+  bool _claiming DANNAN_GUARDED_BY(_owed_mutex) = false;     // making commits' claims
 
   std::atomic_uint64_t _history_transfers{0};
   std::atomic_uint64_t _history_entries_submitted{0};
@@ -699,7 +702,8 @@ class DAGDA_EXPORT Exchange {
 
   std::unique_ptr<CaughtUpTracker> _caught_up;
   std::atomic<bool> _holders_kept{false};  // keep_holders_table() was called
-  std::jthread _replicator;
+  std::jthread _replicator;                // offers heads
+  std::jthread _claimer;                   // makes commits' claims on the peers
 };
 
 }  // namespace dagda::heads

@@ -1033,13 +1033,20 @@ std::vector<OwedClaims> Space::queue_owed(OwedClaims claims) {
   return left;
 }
 
-OwedWork Space::take_owed() {
+std::deque<OwedClaims> Space::take_owed_claims() {
   Lock lock(_owed_mutex);
-  OwedWork out;
-  out.claims.swap(_owed_claims);
   _owed_claim_bytes = 0;
-  out.head.swap(_owed_head);
-  return out;
+  return std::exchange(_owed_claims, {});
+}
+
+std::optional<Record> Space::take_owed_head() {
+  Lock lock(_owed_mutex);
+  return std::exchange(_owed_head, std::nullopt);
+}
+
+bool Space::head_owed() const {
+  Lock lock(_owed_mutex);
+  return _owed_head.has_value();
 }
 
 size_t Space::owed_commits() const {
