@@ -22,6 +22,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -144,6 +145,31 @@ TEST(SimStore, ARegisterWrittenOnOneNodeIsReadOnTheOthers) {
   ASSERT_TRUE(written);
   ASSERT_TRUE(written->mutation.finished) << written->mutation.why;
   for (size_t i = 0; i < 3; ++i) EXPECT_TRUE(reads(world, stores, i, space, "k", bytes("v"))) << "node " << i << " never read it";
+}
+
+// The world is one thread's: the one that made the fixture. Stepped on another, what the nodes post
+// to the world would touch it from there, or post itself again for ever; it says so by name instead.
+TEST(SimStore, AWorldSteppedOffItsOwnThreadSaysSo) {
+  World world(12);
+  NetworkFaults faults;
+  faults.max_delay_ms = 10;
+  SimNodes nodes(world, 3, faults, 0, 0, false);
+  test::SimStore stores(nodes);
+  nodes.start_all();
+  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
+
+  auto stepped = std::async(std::launch::async, [&]() -> std::string {
+    try {
+      (void)test::run_paced(world, [] { return false; }, std::chrono::seconds(5));
+    } catch (const std::logic_error& error) {
+      return error.what();
+    }
+    return "nothing was said";
+  });
+  EXPECT_NE(stepped.get().find("stepped on another thread"), std::string::npos);
+
+  // Its own thread steps it on as before.
+  EXPECT_FALSE(test::run_paced(world, [] { return false; }, std::chrono::milliseconds(50)));
 }
 
 // RegisterOptions::majority: a commit that finished outlives the node that made it, cut off at once;
