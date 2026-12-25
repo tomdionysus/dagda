@@ -6,9 +6,12 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Runs, 2026-12-25, about 15:50Z.** Running, once each; release each claim when its job ends:
+**Runs, 2026-12-25, about 16:05Z.** Running, once each; release each claim when its job ends:
 - build node D (claim `main`, 2 cores, until 17:13Z): build-d-next.sh (/root/dagda-w015, copy in build/scratch), at owngreen, then headred, headgreen, foundred (the tree of 6700673e8, without the store's new cases).
 - build node A (claim `forced`, 1 core, until 16:46Z; Manannan has the core next): the forced case below once on 795c25dda (forcedalone*.log).
+- **The founding act (`feature/space-founding`, tip fd3830cb7):** 035e63596 the store's mend and docs; fd3830cb7 `SpaceFounding`'s header, a stub, the fixture and 13 red cases, syntax checked, nothing built or run. One object per node serves every space by name, since a Dannan message type takes one handler (section 4 of the design said one beside each store). **Next:** the implementation, then the node's wiring, Status, docs, an example; then the names to Manannan and LDC.
+- **Owed to LDC and Macha:** whether 0.5.0's survey explains forge node 1's 1.1 million small reads a minute, and what 0.9.0 changes (reading only).
+- **The splitting case** `SimStore.ADebtIsKeptForAPeerThatIsBackWithItsStoreUnopened` (ca628a898 on 0.8.7, d85d93ee0 on owed-alone): owed once on each. Red on 0.8.7 proves the reading; green means a second fault, for LDC.
 - **Owed on build node D:** sharered1 and sharered2 did not build (a dangling else at the red commit, node_maintenance_test.cpp:1782, fixed on the tip). sharered1's tree there is braced, sharered2's not yet. One build and the named cases once each, with the branch's tip.
 - **Owed on build node C, one core:** item B's two cases (4210de136), once. Its claim there was released at 15:46Z.
 
