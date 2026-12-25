@@ -2542,11 +2542,26 @@ TEST(SimStore, ARestartedWriterPaysAPeerLastHeardOfBeforeItsStoreOpened) {
   (void)test::run_paced(world, [&] { return stores.node(2).store().owed_count() == 0; }, std::chrono::seconds(5));
   const size_t owed = stores.node(2).store().owed_count();
   unopened = false;
+  const bool knew_before = hears(0, true);
   nodes.start(0);
-  ASSERT_TRUE(test::run_paced(world, [&] { return everyone_knows_everyone(nodes); }));
-  EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).objects().has(id) && stores.api(1).objects().has(id); }))
-      << "the owed copies never reached the returning nodes; debts before node 0 returned: " << owed << ", now: " << stores.node(2).store().owed_count()
-      << "; node 0 holds it " << stores.api(0).objects().has(id);
+  // What the writer knew of node 0 when it forgot the debt.
+  std::string forgotten = "never";
+  const auto watch = [&] {
+    if (forgotten == "never" && stores.node(2).store().owed_count() == 0)
+      forgotten = std::string("node 0 heard with its store open: ") + (hears(0, true) ? "yes" : "no") +
+                  ", heard without it: " + (hears(0, false) ? "yes" : "no") + ", holding the object: " + (stores.api(0).objects().has(id) ? "yes" : "no");
+  };
+  ASSERT_TRUE(test::run_paced(world, [&] {
+    watch();
+    return everyone_knows_everyone(nodes);
+  }));
+  EXPECT_TRUE(test::run_paced(world,
+                              [&] {
+                                watch();
+                                return stores.api(0).objects().has(id) && stores.api(1).objects().has(id);
+                              }))
+      << "the owed copies never reached the returning nodes; debts before node 0 returned: " << owed << " (node 0 active and open then: " << knew_before
+      << "), now: " << stores.node(2).store().owed_count() << "; debt forgotten: " << forgotten;
 }
 
 }  // namespace
