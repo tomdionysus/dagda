@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <optional>
 
 #include "dagda/export.h"
 #include "dagda/ledger/collector.h"
@@ -21,10 +22,17 @@ namespace dagda {
 // !metadata_dirty`, :575), and the sweep waits out a quiet window, `foreground_quiet`
 // long, that any node event, any move of a space's committed generation (:347-362) and
 // the pass that rebuilt the inventory (:649-652: "never consumed destructively in the
-// pass that built it") start again. Owned by the maintenance thread; not thread-safe.
+// pass that built it") start again. The window puts a sweep off and never cancels it: one
+// refused for `longest_hold` is due at the next pass, and stays due until one has run. The
+// pass that built the inventory is never that pass. Owned by the maintenance thread; not
+// thread-safe.
 class DAGDA_EXPORT MaintenanceGates {
  public:
-  explicit MaintenanceGates(std::chrono::milliseconds quiet) : _quiet(quiet) {}
+  // The windows a sweep may be put off by when no longest hold is given.
+  static constexpr int hold_windows = 10;
+
+  explicit MaintenanceGates(std::chrono::milliseconds quiet) : MaintenanceGates(quiet, quiet * hold_windows) {}
+  MaintenanceGates(std::chrono::milliseconds quiet, std::chrono::milliseconds longest_hold) : _quiet(quiet), _longest_hold(longest_hold) {}
 
   // Seen at the start of each pass: the node's event count and the sum of its spaces'
   // committed generations. A change from the last pass starts the quiet window; the
@@ -37,13 +45,24 @@ class DAGDA_EXPORT MaintenanceGates {
   }
 
   // The pass rebuilt the inventory: it is not swept until the window has passed.
-  void rebuilt_inventory(dannan::contract::TimePoint now) { _quiet_until = now + _quiet; }
+  void rebuilt_inventory(dannan::contract::TimePoint now) {
+    _quiet_until = now + _quiet;
+    _built_at = now;
+  }
 
-  ledger::PassDue due(dannan::contract::TimePoint now, bool busy, bool metadata_dirty) const {
+  // A sweep ran: the next is put off afresh.
+  void swept() { _refused_since.reset(); }
+
+  // What this pass may do. Asked only when a sweep is wanted: the first refusal by the
+  // window starts the hold's bound.
+  ledger::PassDue due(dannan::contract::TimePoint now, bool busy, bool metadata_dirty) {
+    const bool quiet = now >= _quiet_until;
+    if (!quiet && !_refused_since) _refused_since = now;
+    const bool overdue = _refused_since && now - *_refused_since >= _longest_hold && (!_built_at || now > *_built_at);
     ledger::PassDue out;
     out.busy = busy;
     out.garbage_due = !busy && !metadata_dirty;
-    out.gc_due = !busy && now >= _quiet_until;
+    out.gc_due = !busy && (quiet || overdue);
     return out;
   }
 
@@ -51,10 +70,13 @@ class DAGDA_EXPORT MaintenanceGates {
 
  private:
   const std::chrono::milliseconds _quiet;
+  const std::chrono::milliseconds _longest_hold;
   bool _observed = false;
   uint64_t _events = 0;
   uint64_t _generations = 0;
   dannan::contract::TimePoint _quiet_until{};
+  std::optional<dannan::contract::TimePoint> _refused_since;
+  std::optional<dannan::contract::TimePoint> _built_at;
 };
 
 }  // namespace dagda

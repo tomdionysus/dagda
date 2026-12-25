@@ -962,6 +962,8 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
   const auto& pass = *report.gc;
   // Never swept in the pass that built it (Macha's maintenance.cpp:649-652).
   if (pass.rebuilt_inventory && _gates) _gates->rebuilt_inventory(pass_time().now());
+  // One that yielded has not had its turn: it stays due.
+  if (pass.data && pass.data->permitted && !pass.swept_data.yielded && _gates) _gates->swept();
   std::string past_bound;
   for (const auto& name : _register_reachability->merges_past_bound()) past_bound += (past_bound.empty() ? "" : ", ") + name;
   note([&](GcFigures& figures) {

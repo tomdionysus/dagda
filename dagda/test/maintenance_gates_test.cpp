@@ -92,6 +92,50 @@ TEST(MaintenanceGates, ANodeThatIsNeverQuietIsSweptAllTheSame) {
   EXPECT_GT(due, 0u) << "an hour of events half a window apart, and the sweep was never due";
 }
 
+// Once overdue it stays due, whatever the events, until a sweep has run; the next is then put
+// off by the window as the first was.
+TEST(MaintenanceGates, AnOverdueSweepStaysDueUntilOneHasRun) {
+  dannan::test::SteppedTime time;
+  MaintenanceGates gates(1s, 5s);
+  uint64_t events = 0;
+  const auto pass = [&] {
+    time.advance(500ms);
+    gates.observe(time.now(), ++events, 0);
+    return gates.due(time.now(), false, false).gc_due;
+  };
+  gates.observe(time.now(), events, 0);
+  for (int i = 0; i < 10; ++i) ASSERT_FALSE(pass()) << i;
+  EXPECT_TRUE(pass());
+  EXPECT_TRUE(pass()) << "a pass that swept nothing does not use it up";
+  gates.swept();
+  EXPECT_FALSE(pass());
+}
+
+// The hold is counted from a sweep refused, not from the first change: a node that has been
+// changing while no sweep was wanted still gives the first one its window.
+TEST(MaintenanceGates, ChangesBeforeASweepIsWantedDoNotUseUpItsWindow) {
+  dannan::test::SteppedTime time;
+  MaintenanceGates gates(1s, 5s);
+  for (uint64_t events = 0; events < 100; ++events) {
+    gates.observe(time.now(), events, 0);
+    time.advance(500ms);
+  }
+  EXPECT_FALSE(gates.due(time.now(), false, false).gc_due);
+}
+
+// Overdue or not, the pass that built the inventory never sweeps it.
+TEST(MaintenanceGates, AnOverdueSweepStillWaitsForThePassAfterTheBuild) {
+  dannan::test::SteppedTime time;
+  MaintenanceGates gates(1s, 5s);
+  gates.rebuilt_inventory(time.now());
+  ASSERT_FALSE(gates.due(time.now(), false, false).gc_due);
+  time.advance(6s);
+  gates.rebuilt_inventory(time.now());
+  EXPECT_FALSE(gates.due(time.now(), false, false).gc_due);
+  time.advance(500ms);
+  EXPECT_TRUE(gates.due(time.now(), false, false).gc_due);
+}
+
 // Busy holds both, as before.
 TEST(MaintenanceGates, BusyHoldsBoth) {
   dannan::test::SteppedTime time;
