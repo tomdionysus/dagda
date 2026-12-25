@@ -1546,7 +1546,7 @@ RegisterMap::RegisterMap(RegisterOptions options, const dannan::contract::WallCl
 }
 
 FormNotRead::FormNotRead(std::vector<NodeId> members)
-    : HeadsNotReady([&] {
+    : NotFounded([&] {
         std::string out = "members not yet heard to read the keep-both form:";
         for (const auto& member : members) out += " " + to_string(member);
         return out + "; retry once they are upgraded and heard, or retired";

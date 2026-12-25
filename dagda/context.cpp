@@ -672,6 +672,15 @@ void Context::Heads::read(const heads::SpaceId& space, HeadRead how, std::chrono
           } catch (const contract::MaintenanceStopping& stopping) {
             out.stopped = true;
             out.why = stopping.what();
+          } catch (const heads::NotFounded& refused) {
+            // Nobody has written the space, by every member's word: the read finds nothing.
+            const auto& unproven = refused.unproven();
+            out.finished = unproven && unproven->empty();
+            if (!out.finished) out.why = refused.what();
+            if (unproven && !unproven->empty()) {
+              out.why += "; not shown to hold no head of the space:";
+              for (const auto& member : *unproven) out.why += " " + to_string(member);
+            }
           } catch (const std::exception& error) {
             out.why = error.what();
           }

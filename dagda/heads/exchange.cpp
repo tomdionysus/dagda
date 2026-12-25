@@ -20,6 +20,7 @@
 #include <thread>
 
 #include "dagda/contract/stopping.h"
+#include "dagda/heads/register_map.h"
 #include "dagda/store/messages.h"
 #include "dannan/contract/time_wait.h"
 #include "dannan/encoding/base.h"
@@ -1005,13 +1006,14 @@ std::pair<size_t, size_t> Exchange::confirm(const Record& record) {
 std::vector<Acceptance> Exchange::certificates() const { return _space->replica().accepted_head_certificates(); }
 
 Exchange::HeadSurvey Exchange::discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound,
-                                                       PeersPassedOver& missed) {
+                                                       PeersPassedOver& missed, std::set<NodeId>* none) {
   HeadSurvey out;
   const auto found = [&](const Peer& owner, std::vector<Acceptance> heads) {
     for (auto& head : heads) out.emplace_back(owner, std::move(head));
   };
   const auto take = [&](const Peer& owner, CallOutcome outcome) {
     const auto reply = reply_of(std::move(outcome));
+    if (none && holds_none(owner, reply)) none->insert(owner.id);
     if (reply.type != _options.numbers.heads_reply) return;
     found(owner, decode_acceptance_set(reply.payload));
   };
@@ -1043,6 +1045,22 @@ Exchange::HeadSurvey Exchange::discover_accepted_heads(const std::vector<Peer>& 
     }
   }
   return out;
+}
+
+bool Exchange::holds_none(const Peer& owner, const Message& reply) const {
+  if (reply.type == _options.numbers.heads_reply) {
+    const auto heads = decode_acceptance_set(reply.payload);
+    return std::all_of(heads.begin(), heads.end(), [](const Acceptance& head) { return head.generation <= 1; });
+  }
+  const auto refusal = dannan::net::refusal_of(reply);
+  if (!refusal) return false;
+  // A build that reads the keep-both form says apart a space its state has; an older one says "not
+  // open" of that too, which proves nothing.
+  const auto forms = owner.advert_u64(forms_advert).value_or(0);
+  if (refusal->code == space_not_open) return (forms & forms_keep_both) != 0;
+  // Only a member that runs no Dagda, or says that its Dagda keeps no heads: one with heads off over
+  // a state that has the space handles no message either.
+  return refusal->code == "unrecognised" && owner.incarnation != NodeId{} && (!shows_dagda(owner) || (forms & forms_no_heads));
 }
 
 bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause) {
@@ -1437,7 +1455,8 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   const auto full = _options.joiner ? _options.survey_call : _options.founding_survey_call;
   const auto bound = read ? std::min(full, survey_bound(read)) : full;
   const auto before = missed;
-  auto surveyed = discover_accepted_heads(active, FrameType::control, bound, missed);
+  std::set<NodeId> none;
+  auto surveyed = discover_accepted_heads(active, FrameType::control, bound, missed, &none);
   // A peer that missed a survey the time point cut short may hold the space: none is founded on it.
   // The cut is the read's allowance against the call, not the time this survey started into the read,
   // or a read given exactly the founding call would leave a peer it had waited the whole call for.
@@ -1469,7 +1488,19 @@ Record Exchange::discover_or_form(const TreePause& pause, PeersPassedOver* round
   // Founders agree with no coordinator: the state is a function of what the owner was
   // configured with, so its tree is too.
   const auto nodes = _space->commit_nodes();
-  State state = founding(*nodes);
+  State state;
+  try {
+    state = founding(*nodes);
+  } catch (NotFounded& refused) {
+    // A read answers this as finding nothing only over every member, those away included: one may
+    // have founded the space and written alone.
+    auto owed = _context.nodes().members();
+    for (const auto& peer : active) owed.insert(peer.id);
+    owed.erase(self());
+    std::erase_if(owed, [&](const NodeId& id) { return none.contains(id); });
+    refused.asked({owed.begin(), owed.end()});
+    throw;
+  }
   Record formed;
   formed.generation = base.generation + 1;
   formed.previous = base.hash;

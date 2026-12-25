@@ -97,6 +97,12 @@ Added:
   answer (`SpaceOpened::form_not_read`) and the commit's (`RegisterEvidence::form_not_read`, from
   `heads::FormNotRead`) name the members and nothing is written. A member running no Dagda does not block
   (docs/guide/registers.md).
+- **A read of a keep-both space nobody has written finishes empty**, though its founding waits on a member:
+  `Context::Heads::read` answers `finished` with no view once every agreed member and every active peer has answered
+  that it holds no head of the space. Until then it is unfinished and `why` names those that have not: one away or
+  silent, one that has the space in its state and has not opened it, or an older Dagda that has not opened it. The
+  read founds nothing. `heads::NotFounded`, a `HeadsNotReady` and now the base of `heads::FormNotRead`, carries them
+  in `unproven()` (docs/guide/registers.md).
 - **`MutationEvidence::settled`**, how a commit settled in one value: `finished`, `short_of_majority`,
   `refused` (nothing was written), `stopped` or `may_land` (the default: the deadline passed, or it failed after
   this node took it). Set by `Registers::commit`, `Heads::mutate` and `Heads::mutate_delta`; the flags agree with

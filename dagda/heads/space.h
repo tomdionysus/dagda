@@ -45,6 +45,23 @@ class DAGDA_EXPORT HeadsNotReady : public std::runtime_error {
   using std::runtime_error::runtime_error;
 };
 
+/// A space with no head here, whose owner refuses to found it now (SpaceSpec::founding): nothing is
+/// written. A read tells from `unproven()` whether that is because nobody has written the space.
+class DAGDA_EXPORT NotFounded : public HeadsNotReady {
+ public:
+  /// Takes the reason as std::runtime_error does.
+  using HeadsNotReady::HeadsNotReady;
+  /// The members that did not show, when asked, that they hold no head of the space: those away,
+  /// those that did not answer, and those whose answer does not say. Empty: every agreed member and
+  /// every active peer holds none, so a read finds nothing. None: the members were not asked.
+  const std::optional<std::vector<NodeId>>& unproven() const noexcept { return _unproven; }
+  /// Records what the members answered.
+  void asked(std::vector<NodeId> unproven) { _unproven = std::move(unproven); }
+
+ private:
+  std::optional<std::vector<NodeId>> _unproven;
+};
+
 /// A commit that failed after this node took one of its attempts: it may stand here, and may yet
 /// reach the peers, so the caller reads before writing again. Every other exception out of a
 /// commit, CommitNotReplicated and contract::MaintenanceStopping aside, means nothing was written

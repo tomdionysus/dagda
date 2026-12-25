@@ -167,6 +167,11 @@ enum class HeadRead : uint8_t {
 /// What a head read came to. `finished`: it could happen, and `view` is what it found,
 /// empty for finding nothing. Otherwise `why` says why it could not, or that the
 /// deadline passed, and `stopped` that a long walk was told to stop.
+///
+/// A space with no head here whose founding is refused for now (a keep-both one, while a member has
+/// not said it reads the form) is finished with no view only when every agreed member and active
+/// peer has answered that it holds no head of it. While one is away, silent, or gives an answer
+/// that does not say, the read is unfinished and `why` names it.
 struct DAGDA_EXPORT HeadReadEvidence {
   bool finished = false;                 ///< The read could happen.
   bool stopped = false;                  ///< A long walk was told to stop (contract::MaintenanceStopping).

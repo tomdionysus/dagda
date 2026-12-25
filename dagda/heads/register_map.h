@@ -328,7 +328,7 @@ class DAGDA_EXPORT RegisterRefused final : public std::runtime_error {
 /// Founding a keep-both space, or the reform, refused while members have not said they read the
 /// form (design section 9, the check): nothing is written, and it is retried once they are
 /// upgraded and heard, or retired. Never founded as later-write-wins instead.
-class DAGDA_EXPORT FormNotRead final : public HeadsNotReady {
+class DAGDA_EXPORT FormNotRead final : public NotFounded {
  public:
   /// The refusal naming `members`.
   explicit FormNotRead(std::vector<NodeId> members);

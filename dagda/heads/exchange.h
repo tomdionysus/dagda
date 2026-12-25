@@ -506,7 +506,11 @@ class DAGDA_EXPORT Exchange {
   using HeadSurvey = std::vector<std::pair<Peer, Acceptance>>;
   // Every head the `nodes` hold: every peer but those in `missed` is asked at once and given
   // `bound`, and one that leaves it unanswered joins them.
-  HeadSurvey discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound, PeersPassedOver& missed);
+  // Those that answered that they hold no head join `none`, when given (holds_none()).
+  HeadSurvey discover_accepted_heads(const std::vector<Peer>& nodes, FrameType frame, std::chrono::milliseconds bound, PeersPassedOver& missed,
+                                     std::set<NodeId>* none = nullptr);
+  // Whether `reply` to a head survey proves that `owner` holds no head of the space.
+  bool holds_none(const Peer& owner, const dannan::net::Message& reply) const;
   bool replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause);
   // The survey, the import, the fold of what stands (mgr:1127-1315), and the one head left.
   // A head no merge can be made with is set aside, so this never waits for one. Throws

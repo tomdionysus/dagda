@@ -154,6 +154,12 @@ upgraded and heard, or retired. The space is never founded as `later_write_wins`
 host that wants the old rule asks for it by name. A space already keep-both is not undone by a
 member that comes back on an older build.
 
+A `converged` or `local` read of such a space, with no head on this node, finishes with no view
+once every agreed member and every active peer has answered that it holds no head of it. It is
+unfinished, and `HeadReadEvidence::why` names the members, while one is away or silent, has the
+space in its state and has not opened it, or runs an older Dagda that has not opened it: any of
+them may hold a write made alone. Such a read founds nothing.
+
 ## Tombstones and expiry
 
 How long tombstones are kept is chosen per space (`heads::TombstonePolicy`):
