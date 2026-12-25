@@ -220,6 +220,32 @@ TEST(HeadsCaughtUp, APeerWithoutTheSpaceIsNotComparedAndHoldsNothingBack) {
   (void)b;
 }
 
+// Lugh's finding (2026-12-25): the view follows a true to what it covered, and in a space nobody has
+// founded that is the genesis record, which no write made. The answer stands, and no view comes of it.
+TEST(HeadsCaughtUp, ATrueInASpaceNobodyHasFoundedLeavesNoView) {
+  Cluster cluster;
+  auto& a = cluster.add("a");
+  a.start();
+  auto registers = Context::Registers::defaults();
+  registers.unread = [stranger = heads::NodeId::random()] { return std::vector<heads::NodeId>{stranger}; };
+  const auto opened = a.api().registers().open("test/unfounded", registers, 10s);
+  ASSERT_TRUE(opened.opened) << opened.why;
+  for (const auto freshness : {Freshness::table, Freshness::fresh}) {
+    auto answer = std::make_shared<std::promise<CaughtUp>>();
+    auto future = answer->get_future();
+    a.api().heads().caught_up(opened.space, freshness, 5s, a.context().time().executor(),
+                              [answer](CaughtUp caught_up) { answer->set_value(std::move(caught_up)); });
+    ASSERT_EQ(future.wait_for(15s), std::future_status::ready);
+    const auto got = future.get();
+    ASSERT_TRUE(got.finished) << got.why;
+    ASSERT_TRUE(got.caught_up) << "nothing was followed, so nothing is tested";
+    EXPECT_EQ(got.at.generation, 1u);
+    const auto read = a.api().heads().current(opened.space);
+    EXPECT_TRUE(read.finished) << read.why;
+    EXPECT_FALSE(read.view) << "generation " << read.view->generation;
+  }
+}
+
 TEST(HeadsCaughtUp, ASpaceNotOpenHereHasNoAnswer) {
   Cluster cluster;
   auto& a = cluster.add("a");

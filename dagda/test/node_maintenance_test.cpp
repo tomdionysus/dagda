@@ -373,6 +373,80 @@ TEST(NodeMaintenance, TheRegisterSpacesAnswerWhatTheirHeadsName) {
   a.stop();
 }
 
+// Lugh's finding (2026-12-25): a space nobody has founded holds the genesis record alone, which says
+// nothing of what the cluster wrote. An inventory counts it as naming nothing, so it holds no sweep
+// back, and leaves no view of it: a read after the inventory asks the members and founds, as one
+// before it does. The view's clock stands still, so a view the inventory left would answer.
+TEST(NodeMaintenance, AnInventoryLeavesNoViewOfASpaceNobodyHasFoundedAndIsNotHeldByIt) {
+  dannan::test::SteppedTime still;
+  std::atomic<bool> held_back{true};
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.exchange.view_time = &still;
+  auto& a = cluster.add("a", options);
+  a.start();
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  auto registers = Context::Registers::defaults();
+  registers.unread = [&held_back, stranger = heads::NodeId::random()] {
+    return held_back ? std::vector<heads::NodeId>{stranger} : std::vector<heads::NodeId>{};
+  };
+  const auto opened = a.api().registers().open("test/unfounded", registers, register_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+
+  for (const auto how : {HeadRead::current, HeadRead::local, HeadRead::converged}) {
+    SCOPED_TRACE(static_cast<int>(how));
+    const auto inventory = provider.inventory({});
+    EXPECT_TRUE(inventory.complete);
+    EXPECT_TRUE(inventory.data.empty());
+    EXPECT_TRUE(inventory.control.empty());
+    EXPECT_EQ(provider.known_generation(), inventory.generation) << "the collector waits on a space nobody has founded";
+    const auto read = a.api().heads().read(opened.space, how, register_deadline);
+    EXPECT_TRUE(read.finished) << read.why;
+    EXPECT_FALSE(read.view) << "generation " << read.view->generation;
+  }
+  (void)a.run_maintenance_once();
+  const auto swept = a.run_maintenance_once();
+  ASSERT_TRUE(swept.gc && swept.gc->data) << swept.gc_skipped;
+  EXPECT_TRUE(swept.gc->data->permitted) << swept.gc->data->reason;
+
+  (void)provider.inventory({});
+  held_back = false;
+  const auto founded = a.api().heads().read(opened.space, HeadRead::local, register_deadline);
+  ASSERT_TRUE(founded.finished) << founded.why;
+  ASSERT_TRUE(founded.view);
+  EXPECT_EQ(founded.view->generation, 2u) << "the read did not found the space";
+  EXPECT_EQ(provider.known_generation(), std::numeric_limits<uint64_t>::max()) << "the founding did not move the stamp";
+  EXPECT_TRUE(provider.inventory({}).complete);
+  a.stop();
+}
+
+// The same view would answer a converged read as finished while a member that may hold the space's
+// writes is away. The read names that member instead, whatever inventory came before it.
+TEST(NodeMaintenance, AConvergedReadAfterAnInventoryStillNamesTheMemberNotHeard) {
+  dannan::test::SteppedTime still;
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.exchange.view_time = &still;
+  auto& a = cluster.add("a", options);
+  auto& b = cluster.add("b", options);
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  b.stop();
+  ASSERT_TRUE(cluster.dead_to(a, b.id()));
+  heads::RegisterReachability provider(a.dagda_node().register_spaces(), a.dagda_node().spaces(), [&a] { return std::vector<heads::NodeId>{a.id()}; });
+  auto registers = Context::Registers::defaults();
+  registers.unread = [away = b.id()] { return std::vector<heads::NodeId>{away}; };
+  const auto opened = a.api().registers().open("test/unfounded", registers, register_deadline);
+  ASSERT_TRUE(opened.opened) << opened.why;
+
+  (void)provider.inventory({});
+  const auto read = a.api().heads().read(opened.space, HeadRead::converged, register_deadline);
+  EXPECT_FALSE(read.finished) << "answered with a member not heard";
+  EXPECT_FALSE(read.view);
+  EXPECT_NE(read.why.find(dannan::identity::to_string(b.id())), std::string::npos) << read.why;
+  a.stop();
+}
+
 // Another author's commit on `parent`, as a peer makes it: key `key` naming `refs`.
 heads::Record peer_commit(ClusterNode& node, const heads::SpaceId& space, const heads::SpaceView& parent, const heads::Record& record, const std::string& key,
                           std::vector<store::ObjectId> refs) {
