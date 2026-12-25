@@ -237,6 +237,11 @@ Written in three commits: the commit path and the walk; placed copies pushed; pl
   `adds` still lists what `removed` covers is to be read (ledger/retention.cpp) before it is used.
 - `Stores` gains `ledger::ClaimDebts* claim_debts`; node.h declares the record beside `_owed` (:858), before the store that uses it. The store's
   tests build through the node, not through a fixture of their own.
-- **To read before the retired rule is written:** whether `Nodes::members()` is whole right after a restart. If it is not, "no longer in `everyone()`"
-  would drop the mark of a member not yet heard of; the rule must then rest on Dannan naming the retirement.
-
+- Read: `claims().adds` holds only what no release has covered (`release_changes_locked` erases the rest), so the walk claims every dot in it.
+- **The retired rule (decided 2026-12-25).** Dannan holds a join in memory until its roster loop flushes it and writes a retirement at once
+  (agreed_roster.h:114-117), so after a crash a marked member may be missing from `everyone()` and never have been retired. A mark is dropped only for
+  a member this process has seen in the roster and which has since gone from it. One not seen since the start keeps its mark and the status names it.
+  Left: a member retired within one pass of a crash keeps its mark for good. Tell LDC.
+- **A member that runs Dannan alone** answers 501 to every store call. It holds no copy, so its walk is done, not failed; otherwise it is behind for ever. Case:
+  `SimStoreOptions::runs_store`. A store not open yet must not answer the same: check what it answers.
+- `ClaimDebts*` is the last member of `Stores`, since node.cpp fills it by position.
