@@ -27,7 +27,8 @@ be zero, and the two bounds together must leave user access something.
 - **The maintenance thread's time.** While user access or bulk writes are present, the collector,
   repair and the local stages take turns on one budget: the share of the time that passes. The
   group refused longest goes first, so a long sweep does not keep the others out. A run that
-  overspends is paid for before the next begins.
+  overspends is paid for before the next begins. Share left unspent beside a user is kept, up to
+  a few seconds of work; time the node was idle earns nothing against the user who ends it.
 - **The link.** Repair and rebalance earn credit in bytes at the share of the node's estimated
   rate, and never less than the share however busy the CPU is.
 - **The DATA credit.** A class that waits earns its share of every byte admitted, and goes next
