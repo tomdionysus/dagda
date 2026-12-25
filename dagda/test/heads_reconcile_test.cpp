@@ -937,13 +937,17 @@ class PeersRefuse final : public heads::ClaimBarrier {
     control_here.fetch_add(ids.size());
     return true;
   }
-  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&) override {
+  uint64_t owe_peers(const heads::Dot&, const std::vector<ObjectId>&) override { return owed.fetch_add(1) + 1; }
+  void leave_to_walk(uint64_t) noexcept override { left.fetch_add(1); }
+  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&, uint64_t) override {
     peers.fetch_add(1);
     if (throwing) throw std::runtime_error("no peer took them");
     if (stopping) throw MaintenanceStopping{};
   }
   std::atomic_uint64_t control_here{0};
   std::atomic_uint64_t peers{0};
+  std::atomic_uint64_t owed{0};
+  std::atomic_uint64_t left{0};
   std::atomic_bool throwing{true};
   std::atomic_bool stopping{false};
 };
@@ -967,6 +971,9 @@ TEST(HeadsReconcile, AMergesClaimsOnPeersAreDeferredIfTheyFail) {
   ASSERT_TRUE(exchange_on(node).wait_replicated(10s));
   EXPECT_GT(barrier.peers.load(), peers_before);
   EXPECT_GT(barrier.control_here.load(), 0u);
+  // Item 9: an attempt that fails is not forgotten.
+  EXPECT_GT(barrier.owed.load(), 0u);
+  EXPECT_EQ(barrier.left.load(), barrier.owed.load());
 }
 
 // A barrier whose peers' share a case holds, as a peer cut off in the middle of it does.
@@ -976,7 +983,7 @@ class PeersHang final : public heads::ClaimBarrier {
   std::vector<ObjectId> retain_data_here(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>&, const heads::Dot&) override { return {}; }
   bool retain_control_here(const std::vector<ObjectId>&, const heads::Dot&) override { return true; }
-  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&) override { _gate.enter_and_wait(); }
+  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&, uint64_t) override { _gate.enter_and_wait(); }
 
  private:
   dannan::test::Gate& _gate;

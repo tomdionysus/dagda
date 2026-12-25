@@ -628,7 +628,7 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
     // This node's own claims, then the commit, both on this node alone. The caller is
     // answered from here; the peers' share is owed.
     const auto retention_started = _time->now();
-    auto claims = claim(*dot, parent_fields, _spec.codec->head_fields(next), mutation->introduced(context), *reader, pause);
+    auto owed = claim(*dot, parent_fields, _spec.codec->head_fields(next), mutation->introduced(context), *reader, pause);
     const auto retention_ms = ms_since(*_time, retention_started);
 
     try {
@@ -651,11 +651,11 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
       raise_to(_publish_ms_max, publish_ms);
       (void)cache_record(proposed, next, {}, std::nullopt, heard);
       out.unheard = unheard;
-      owe(proposed, OwedClaims{*dot, claims});
+      out.claims = owed.claims;
+      owe(proposed, std::move(owed));
       out.record = std::move(proposed);
       out.dot = dot;
       out.attempts = attempt + 1;
-      out.claims = std::move(claims);
       return out;
     } catch (const HeadsNotReady& error) {
       // If the commit was accepted but what follows acceptance was interrupted, the
@@ -671,9 +671,10 @@ CommitOutcome Space::commit_attempts(const MutationFactory& make, size_t retries
   throw HeadsNotReady("metadata mutation could not be accepted");
 }
 
-CommitClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
-                          const TreePause& pause) {
-  CommitClaims claims;
+OwedClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
+                        const TreePause& pause) {
+  OwedClaims owed{dot, {}, {}};
+  auto& claims = owed.claims;
   claims.data = introduced.data;
   claims.control = introduced.control;
   // Tree nodes this commit introduced need claims, or the collector sees them as
@@ -683,7 +684,7 @@ CommitClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFi
   claims.data.erase(std::unique(claims.data.begin(), claims.data.end()), claims.data.end());
   std::sort(claims.control.begin(), claims.control.end());
   claims.control.erase(std::unique(claims.control.begin(), claims.control.end()), claims.control.end());
-  if (!_services.claims) return claims;
+  if (!_services.claims) return owed;
 
   // Measured for its log line alone. A slow or refused barrier names its phase.
   const auto started = _time->now();
@@ -721,7 +722,7 @@ CommitClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFi
   }
   _services.claims->claimed();
   report("ok");
-  return claims;
+  return owed;
 }
 
 bool Space::accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own, std::optional<Hash256>* taken) {
@@ -978,33 +979,53 @@ SpaceView Space::view_of(const HeadIdentity& head) const {
 void Space::owe(Record head, std::optional<OwedClaims> claims) {
   // A node-local space owes nobody anything (D3).
   if (_spec.policy.is_node_local()) return;
+  std::vector<OwedClaims> left;
   {
     Lock lock(_owed_mutex);
     // Only the newest head is offered: its history carries the others.
     _owed_head = std::move(head);
-    if (claims) queue_owed(std::move(*claims));
+    if (claims) left = queue_owed(std::move(*claims));
   }
+  left.clear();
   if (_services.owed_changed) _services.owed_changed();
 }
 
 void Space::owe_claims(OwedClaims claims) {
   if (_spec.policy.is_node_local()) return;
+  std::vector<OwedClaims> left;
   {
     Lock lock(_owed_mutex);
-    queue_owed(std::move(claims));
+    left = queue_owed(std::move(claims));
   }
+  left.clear();
   if (_services.owed_changed) _services.owed_changed();
 }
 
-void Space::queue_owed(OwedClaims claims) {
-  if (claims.claims.data.empty() && claims.claims.control.empty()) return;
+void OwedTicket::leave() noexcept {}
+
+OwedTicket& OwedTicket::operator=(OwedTicket&& other) noexcept {
+  if (this == &other) return *this;
+  leave();
+  _barrier = other._barrier;
+  _ticket = std::exchange(other._ticket, 0);
+  return *this;
+}
+
+std::vector<OwedClaims> Space::queue_owed(OwedClaims claims) {
+  std::vector<OwedClaims> left;
+  if (claims.claims.data.empty() && claims.claims.control.empty()) {
+    left.push_back(std::move(claims));
+    return left;
+  }
   _owed_claim_bytes += claims.claims.bytes();
   _owed_claims.push_back(std::move(claims));
   while (_owed_claim_bytes > owed_claim_bytes_max && _owed_claims.size() > 1) {
     _owed_claim_bytes -= _owed_claims.front().claims.bytes();
+    left.push_back(std::move(_owed_claims.front()));
     _owed_claims.pop_front();
-    _owed_dropped.fetch_add(1, std::memory_order_relaxed);
+    _owed_left.fetch_add(1, std::memory_order_relaxed);
   }
+  return left;
 }
 
 OwedWork Space::take_owed() {
@@ -1023,7 +1044,7 @@ size_t Space::owed_commits() const {
 
 OwedBacklog Space::owed_backlog() const {
   Lock lock(_owed_mutex);
-  return {_owed_claims.size(), _owed_claim_bytes, _owed_dropped.load(std::memory_order_relaxed)};
+  return {_owed_claims.size(), _owed_claim_bytes, _owed_left.load(std::memory_order_relaxed)};
 }
 
 MutationTiming Space::mutation_timing() const noexcept {

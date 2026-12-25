@@ -1592,7 +1592,7 @@ void Node::stop_maintenance() {
 //   reconciliations, conflicts_created,
 //   conflicts_superseded; mutations, mutation_retention_ms_total, _max,
 //   mutation_publish_ms_total, _max; claims_owed_commits, claims_owed_bytes,
-//   claims_owed_dropped; availability, write_available, stable, replicas, replicas_online,
+//   claims_left_to_walk; availability, write_available, stable, replicas, replicas_online,
 //   write_replicas_required, observed_unix_ms; history_transfers,
 //   history_entries_submitted, history_peak_in_flight; announcements; convergence.events_received,
 //   .runs_scheduled, .runs_completed, .requested_epoch, .completed_epoch,
@@ -1693,7 +1693,7 @@ void Node::publish_status() {
       const auto owed = space.owed_backlog();
       head("claims_owed_commits", u64(owed.commits));
       head("claims_owed_bytes", u64(owed.claim_bytes));
-      head("claims_owed_dropped", u64(owed.dropped));
+      head("claims_left_to_walk", u64(owed.left));
       head("availability", std::string(heads::availability_name(status.availability)));
       head("write_available", status.write_available);
       head("stable", status.stable);

@@ -53,7 +53,7 @@ class DAGDA_EXPORT StoreClaimBarrier final : public ClaimBarrier {
   /// Claims each CONTROL object on this node; false when the claim could not be recorded.
   bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
   /// Offers the commit's claims to the peers.
-  void retain_on_peers(const Dot& dot, const CommitClaims& claims) override;
+  void retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t ticket) override;
 
  private:
   store::DistributedStore& _store;
@@ -75,7 +75,7 @@ class DAGDA_EXPORT NodeLocalClaimBarrier final : public ClaimBarrier {
   /// No CONTROL claim is needed: the space's pack holds its nodes.
   bool retain_control_here(const std::vector<ObjectId>&, const Dot&) override { return true; }
   /// Nothing goes to a peer.
-  void retain_on_peers(const Dot&, const CommitClaims&) override {}
+  void retain_on_peers(const Dot&, const CommitClaims&, uint64_t) override {}
 };
 
 /// Where a space's tree nodes come from when this node lacks one: a peer's history push applied in

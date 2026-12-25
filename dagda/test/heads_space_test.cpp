@@ -745,7 +745,8 @@ TEST(HeadsCommit, AStopInAWalkPassesThroughAndCommitsNothing) {
   EXPECT_TRUE(bed.barrier.taken().empty());
 }
 
-// mgr:93-109: claims owed in order, the newest head alone, the oldest dropped past 32 MiB.
+// mgr:93-109: claims owed in order, the newest head alone. Past 32 MiB the oldest are left to the walk of
+// the members owed (item 9), where Macha's were dropped.
 // The replicator that takes them is S5's; test_claims_owed_to_slow_peers is too.
 TEST(HeadsCommit, WhatACommitOwesThePeersIsItsClaimsInOrderAndTheNewestHead) {
   SpaceBed bed;
@@ -760,12 +761,81 @@ TEST(HeadsCommit, WhatACommitOwesThePeersIsItsClaimsInOrderAndTheNewestHead) {
   EXPECT_EQ(owed.claims[0].dot, dot_of(first));
   EXPECT_EQ(owed.claims[1].dot, dot_of(second));
   EXPECT_EQ(owed.claims[0].claims.data, first.claims.data);
+  EXPECT_NE(owed.claims[0].ticket.number(), 0U);
+  EXPECT_GT(owed.claims[1].ticket.number(), owed.claims[0].ticket.number());
+  EXPECT_TRUE(bed.barrier.left().empty());
   ASSERT_TRUE(owed.head);
   EXPECT_EQ(owed.head->hash, second.record.hash);
   EXPECT_EQ(space->owed_commits(), 0U);
 }
 
-TEST(HeadsCommit, OwedClaimsPastTheirBoundDropTheOldest) {
+// Item 9: the debt is recorded once the claims are made here, and before the commit is accepted, so a crash
+// can leave a debt with no commit and never a commit with no debt.
+TEST(HeadsCommit, ThePeersAreOwedAfterTheClaimsHereAndBeforeTheCommitIsAccepted) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  bed.barrier.here = {test::fake_object(1)};
+  const auto before = space->replica().committed();
+  std::vector<uint64_t> generations;
+  bed.barrier.on_claim = [&] { generations.push_back(space->replica().committed().generation); };
+  const auto outcome = space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["x"] = item_of({test::fake_object(1)}); }));
+  const auto taken = bed.barrier.taken();
+  ASSERT_FALSE(taken.empty());
+  EXPECT_EQ(taken.back().kind, "owe");
+  EXPECT_EQ(taken.back().dot, dot_of(outcome));
+  EXPECT_TRUE(taken.back().ids.empty());
+  EXPECT_EQ(std::count_if(taken.begin(), taken.end(), [](const auto& claim) { return claim.kind == "owe"; }), 1);
+  ASSERT_FALSE(generations.empty());
+  EXPECT_EQ(generations.back(), before.generation);
+  EXPECT_GT(space->replica().committed().generation, before.generation);
+}
+
+// Item 9, ruling 2: at its bound the record refuses the commit by name, and no older debt goes.
+TEST(HeadsCommit, ACommitWhoseDebtCannotBeRecordedIsRefusedByName) {
+  SpaceBed bed;
+  auto space = bed.open();
+  bed.found(*space);
+  bed.barrier.here = {test::fake_object(1)};
+  bed.barrier.full = true;
+  const auto before = space->replica().committed();
+  try {
+    (void)space->mutate_delta(neutral_mutation([](NeutralEditing& editing) { editing.delta.upsert_keys["x"] = item_of({test::fake_object(1)}); }));
+    ADD_FAILURE() << "the commit was answered with nothing owed";
+  } catch (const HeadsNotReady& error) {
+    EXPECT_NE(std::string(error.what()).find(Space::owed_full_refusal), std::string::npos);
+  }
+  EXPECT_EQ(space->replica().committed().hash, before.hash);
+}
+
+TEST(HeadsCommit, AnAttemptOnThePeersIsSettledOrLeftToTheWalk) {
+  test::ScriptedBarrier barrier;
+  {
+    OwedTicket none;
+  }
+  {
+    OwedTicket dropped(barrier, 1);
+  }
+  EXPECT_EQ(barrier.left(), (std::vector<uint64_t>{1}));
+  {
+    OwedTicket made(barrier, 2);
+    made.settled();
+  }
+  EXPECT_EQ(barrier.left(), (std::vector<uint64_t>{1}));
+  {
+    OwedTicket first(barrier, 3);
+    OwedTicket second(std::move(first));
+    EXPECT_EQ(first.number(), 0U);
+    EXPECT_EQ(second.number(), 3U);
+    second = OwedTicket(barrier, 4);
+    EXPECT_EQ(barrier.left(), (std::vector<uint64_t>{1, 3}));
+    second.leave();
+    EXPECT_EQ(barrier.left(), (std::vector<uint64_t>{1, 3, 4}));
+  }
+  EXPECT_EQ(barrier.left(), (std::vector<uint64_t>{1, 3, 4}));
+}
+
+TEST(HeadsCommit, OwedClaimsPastTheirBoundAreLeftToTheWalk) {
   class Many final : public Mutation {
    public:
     Many(const State& parent, size_t count) : _inner(parent, nullptr), _count(count) {}
@@ -797,10 +867,15 @@ TEST(HeadsCommit, OwedClaimsPastTheirBoundDropTheOldest) {
   const size_t count = 16 * 1024 * 1024 / sizeof(ObjectId);
   const MutationFactory many = [count](const State& parent) { return std::make_unique<Many>(parent, count); };
   for (int i = 0; i < 2; ++i) (void)space->mutate_delta(many);
-  EXPECT_EQ(space->owed_dropped(), 0U);
+  EXPECT_EQ(space->owed_backlog().left, 0U);
+  EXPECT_TRUE(bed.barrier.left().empty());
   (void)space->mutate_delta(many);
-  EXPECT_EQ(space->owed_dropped(), 1U);
-  EXPECT_EQ(space->take_owed().claims.size(), 2U);
+  EXPECT_EQ(space->owed_backlog().left, 1U);
+  EXPECT_EQ(bed.barrier.left().size(), 1U);
+  const auto owed = space->take_owed();
+  ASSERT_EQ(owed.claims.size(), 2U);
+  // The oldest went to the walk, and the two kept are still to be made.
+  if (!bed.barrier.left().empty()) EXPECT_LT(bed.barrier.left().front(), owed.claims.front().ticket.number());
 }
 
 // C9. `replicas: N` at open refused, naming L2. Every-node opens.

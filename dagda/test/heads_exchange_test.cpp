@@ -1326,7 +1326,11 @@ class HeldPeersBarrier final : public heads::ClaimBarrier {
   std::vector<store::ObjectId> retain_data_here(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
   std::vector<store::ObjectId> retain_data(const std::vector<store::ObjectId>&, const heads::Dot&) override { return {}; }
   bool retain_control_here(const std::vector<store::ObjectId>&, const heads::Dot&) override { return true; }
-  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&) override { _peers.enter_and_wait(); }
+  void retain_on_peers(const heads::Dot&, const heads::CommitClaims&, uint64_t) override { _peers.enter_and_wait(); }
+  uint64_t owe_peers(const heads::Dot&, const std::vector<store::ObjectId>&) override { return owed.fetch_add(1) + 1; }
+  void leave_to_walk(uint64_t) noexcept override { left.fetch_add(1); }
+  std::atomic_uint64_t owed{0};
+  std::atomic_uint64_t left{0};
 
  private:
   dannan::test::Gate& _peers;
@@ -1363,7 +1367,7 @@ class ManyClaims final : public heads::Mutation {
 };
 
 // Macha's test_claims_owed_to_slow_peers_stay_within_their_bound (test_invariants.cpp:3030), every
-// assertion. H15. The replicator's second half, past the claims, is RPC:5758 above.
+// assertion but that what is past the bound is dropped: it is left to the walk (item 9). H15. The replicator's second half, past the claims, is RPC:5758 above.
 TEST(HeadsExchange, ClaimsOwedToSlowPeersStayWithinTheirBound) {
   // 1.6 MB of claim ids a commit: twenty commits are past the 32 MB bound.
   constexpr size_t ids_per_commit = 50000;
@@ -1390,7 +1394,9 @@ TEST(HeadsExchange, ClaimsOwedToSlowPeersStayWithinTheirBound) {
   const uint64_t bound = 32ULL * 1024 * 1024;
   EXPECT_LE(backlog.claim_bytes, bound);
   EXPECT_GT(backlog.claim_bytes + ids_per_commit * sizeof(store::ObjectId), bound);
-  EXPECT_GT(backlog.dropped, 0u);
+  EXPECT_GT(backlog.left, 0u);
+  EXPECT_EQ(barrier.left.load(), backlog.left);
+  EXPECT_GE(barrier.owed.load(), 41u);
   EXPECT_LT(backlog.commits, 40u);
 
   peers.open();

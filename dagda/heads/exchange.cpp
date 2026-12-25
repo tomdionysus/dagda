@@ -1379,7 +1379,7 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
     Introduced introduced;
     introduced.data = result.claims.data;
     introduced.control = result.claims.control;
-    claimed = OwedClaims{dot, _space->claim(dot, left_fields, merged_fields, introduced, *reader, pause)};
+    claimed = _space->claim(dot, left_fields, merged_fields, introduced, *reader, pause);
   }
   const auto retention_ms = stage_ms();
   (void)publish_commit(nodes, reconciliation, delta, frame, pause);
@@ -1872,14 +1872,16 @@ void Exchange::replication_loop(std::stop_token stop) {
     try {
       // Each commit's claims on the peers, in order, then the newest head once: its history
       // carries the commits before it.
-      for (const auto& claims : owed.claims) {
+      for (auto& claims : owed.claims) {
         if (stop.stop_requested()) break;
         if (!_services.claims) continue;
         try {
-          _services.claims->retain_on_peers(claims.dot, claims.claims);
+          _services.claims->retain_on_peers(claims.dot, claims.claims, claims.ticket.number());
+          claims.ticket.settled();
         } catch (const MaintenanceStopping&) {
           throw;
         } catch (const std::exception& error) {
+          claims.ticket.leave();
           _logger.debug("metadata claims on peers deferred sequence=" + std::to_string(claims.dot.sequence) + " error=" + error.what());
         }
       }

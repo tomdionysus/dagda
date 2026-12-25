@@ -276,24 +276,69 @@ class DAGDA_EXPORT ClaimBarrier {
   virtual bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) = 0;
   /// A commit's claims on this node stand: what a claim's waiters wake on. Does nothing here.
   virtual void claimed() {}
-  /// The peers' share of a commit or merge already accepted here, from the replicator. An object no
-  /// node present holds is repair's to find, not a reason to stop. May throw, leaving it owed.
-  /// Does nothing here.
-  virtual void retain_on_peers(const Dot& dot, const CommitClaims& claims) {
+  /// Records, durably before it returns, that every other member is owed the claims just made here under
+  /// `dot`; `elsewhere` are the DATA objects among them this node does not hold. Called before the commit
+  /// is accepted, so an answer never goes out with nothing owed. Names the attempt on the peers, which
+  /// ends in retain_on_peers() or leave_to_walk(); zero when nobody is owed. Throws HeadsNotReady, and the
+  /// commit is refused, when the record is full. Owes nobody here.
+  virtual uint64_t owe_peers(const Dot& dot, const std::vector<ObjectId>& elsewhere) {
+    (void)dot;
+    (void)elsewhere;
+    return 0;
+  }
+  /// The peers' share of a commit or merge already accepted here, from the replicator, under the ticket
+  /// owe_peers() gave. A member on which not every claim was made stays owed. May throw, and then the
+  /// caller leaves the ticket to the walk. Does nothing here.
+  virtual void retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t ticket) {
     (void)dot;
     (void)claims;
+    (void)ticket;
   }
+  /// The attempt `ticket` names will not be made: the walk of each member owed makes its claims. Does
+  /// nothing here.
+  virtual void leave_to_walk(uint64_t ticket) noexcept { (void)ticket; }
+};
+
+/// One attempt on the peers that owe_peers() named. Whatever becomes of its holder, it is settled or left
+/// to the walk, so a claim owed is never dropped. Not thread-safe.
+class DAGDA_EXPORT OwedTicket {
+ public:
+  /// None.
+  OwedTicket() = default;
+  /// `ticket`, of `barrier`, which outlives it.
+  OwedTicket(ClaimBarrier& barrier, uint64_t ticket) noexcept : _barrier(&barrier), _ticket(ticket) {}
+  /// Takes the other's, leaving it none.
+  OwedTicket(OwedTicket&& other) noexcept : _barrier(other._barrier), _ticket(std::exchange(other._ticket, 0)) {}
+  /// Leaves its own to the walk, and takes the other's.
+  OwedTicket& operator=(OwedTicket&& other) noexcept;
+  /// Not copyable.
+  OwedTicket(const OwedTicket&) = delete;
+  /// Not copyable.
+  OwedTicket& operator=(const OwedTicket&) = delete;
+  /// Leaves it to the walk, unless it was settled.
+  ~OwedTicket() { leave(); }
+  /// Its number; zero for none.
+  uint64_t number() const noexcept { return _ticket; }
+  /// The attempt was made: the barrier knows on whom.
+  void settled() noexcept { _ticket = 0; }
+  /// Leaves it to the walk now.
+  void leave() noexcept;
+
+ private:
+  ClaimBarrier* _barrier = nullptr;
+  uint64_t _ticket = 0;
 };
 
 /// One commit's claims, kept for the peers.
 struct DAGDA_EXPORT OwedClaims {
   Dot dot;              ///< The commit's dot, the claims' name.
   CommitClaims claims;  ///< What the commit claimed.
+  OwedTicket ticket;    ///< The attempt on the peers.
 };
 
 /// What the replicator (session S5) owes the peers: each commit's claims in order, and
-/// the newest head, whose history carries the rest. Past the bound the oldest are
-/// dropped and the peer's own head protects what it holds.
+/// the newest head, whose history carries the rest. Past the bound the oldest are left
+/// to the walk of the members owed.
 struct DAGDA_EXPORT OwedWork {
   std::deque<OwedClaims> claims;  ///< Each commit's claims, oldest first.
   std::optional<Record> head;     ///< The newest head to offer; none when nothing is owed.
@@ -303,7 +348,7 @@ struct DAGDA_EXPORT OwedWork {
 struct DAGDA_EXPORT OwedBacklog {
   size_t commits = 0;        ///< Commits whose claims are queued.
   uint64_t claim_bytes = 0;  ///< Those claims' size in bytes.
-  uint64_t dropped = 0;      ///< Claims dropped past the bound since start.
+  uint64_t left = 0;         ///< Commits whose claims were left to the walk past the bound, since start.
 };
 
 /// Mutation wall time split into the claims and the local commit; totals and maxima since
@@ -648,7 +693,9 @@ class DAGDA_EXPORT Space {
   static constexpr std::string_view data_unheld_refusal = "DATA object is held by no node present before metadata publication";
   /// A claim barrier's refusal of CONTROL, in Macha's words: it names the floor that failed.
   static constexpr std::string_view control_unclaimed_refusal = "CONTROL retention claim could not be recorded on this node";
-  /// The bound on owed claims in bytes; past it the oldest commits' claims are dropped.
+  /// A commit's refusal when what the other members are owed cannot be recorded: the record is full.
+  static constexpr std::string_view owed_full_refusal = "the record of claims owed to other members is full";
+  /// The bound on owed claims in bytes; past it the oldest commits' claims are left to the walk.
   static constexpr uint64_t owed_claim_bytes_max = 32ULL * 1024 * 1024;
   /// Attempts a mutation makes by default before HeadsNotReady.
   static constexpr size_t default_retries = 8;
@@ -811,8 +858,6 @@ class DAGDA_EXPORT Space {
   void owe_claims(OwedClaims claims) DANNAN_EXCLUDES(_owed_mutex);
   /// Takes what is owed for the replicator to deliver, leaving nothing owed.
   OwedWork take_owed() DANNAN_EXCLUDES(_owed_mutex);
-  /// Claims dropped past the bound since start. Waits on nothing.
-  uint64_t owed_dropped() const noexcept { return _owed_dropped.load(std::memory_order_relaxed); }
   /// Commits whose claims are owed, and one more while a head is owed.
   size_t owed_commits() const DANNAN_EXCLUDES(_owed_mutex);
   /// What the peers are owed, for Status.
@@ -957,8 +1002,9 @@ class DAGDA_EXPORT Space {
   CommitOutcome confirmed(CommitOutcome outcome);
   // confirm_majority(): the nodes that held `record`, and the members a majority is of.
   MajorityOffer confirm_of_members(const Record& record);
-  CommitClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
-                     const TreePause& pause);
+  // The commit's claims made here, and owed to the peers before it returns.
+  OwedClaims claim(const Dot& dot, const HeadFields& before, const HeadFields& after, const Introduced& introduced, const TreeNodeStore& reader,
+                   const TreePause& pause);
   // False, and nothing taken, only for a commit under `own`: see Replica::accept_own_commit. `taken` names the commit once the
   // replica has the commit, whatever what follows throws.
   bool accept_locally(const Record& record, std::span<const uint8_t> delta, HistoryEntry::Body* body, const Dot* own = nullptr,
@@ -966,7 +1012,8 @@ class DAGDA_EXPORT Space {
   // What follows a commit the replica took.
   void accepted(const Acceptance& acceptance, const HeadIdentity& before, bool heads_changed);
   void owe(Record head, std::optional<OwedClaims> claims) DANNAN_EXCLUDES(_owed_mutex);
-  void queue_owed(OwedClaims claims) DANNAN_REQUIRES(_owed_mutex);
+  // Those past the bound, for the caller to leave to the walk once it has let the mutex go.
+  std::vector<OwedClaims> queue_owed(OwedClaims claims) DANNAN_REQUIRES(_owed_mutex);
   // The state of a record this node holds, shared where it can be. Throws when the
   // record decodes to nothing.
   State state_of(const Record& record) const;
@@ -1052,7 +1099,7 @@ class DAGDA_EXPORT Space {
   std::deque<OwedClaims> _owed_claims DANNAN_GUARDED_BY(_owed_mutex);
   uint64_t _owed_claim_bytes DANNAN_GUARDED_BY(_owed_mutex) = 0;
   std::optional<Record> _owed_head DANNAN_GUARDED_BY(_owed_mutex);
-  std::atomic_uint64_t _owed_dropped{0};
+  std::atomic_uint64_t _owed_left{0};
 
   std::atomic_uint64_t _mutations{0};
   std::atomic_uint64_t _retention_ms_total{0};

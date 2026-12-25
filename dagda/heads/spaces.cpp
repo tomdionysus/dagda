@@ -50,7 +50,7 @@ bool StoreClaimBarrier::retain_control_here(const std::vector<ObjectId>& ids, co
   return _store.retain_control(ids, retention_dot(dot), store::DistributedStore::ClaimScope::here);
 }
 
-void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& claims) {
+void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t) {
   const auto claim = retention_dot(dot);
   if (!claims.data.empty()) (void)_store.retain_data(claims.data, claim);
   if (!claims.control.empty()) (void)_store.retain_control(claims.control, claim, store::DistributedStore::ClaimScope::every_node);

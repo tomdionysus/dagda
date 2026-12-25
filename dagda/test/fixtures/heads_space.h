@@ -247,10 +247,27 @@ class ScriptedBarrier final : public ClaimBarrier {
     note({"control", ids, dot});
     return control_holds;
   }
+  // Every commit is owed, under a ticket of its own, unless the record is `full`.
+  uint64_t owe_peers(const Dot& dot, const std::vector<ObjectId>& elsewhere) override {
+    note({"owe", elsewhere, dot});
+    if (full) throw heads::HeadsNotReady(std::string(Space::owed_full_refusal));
+    std::lock_guard lock(_mutex);
+    return ++_last_ticket;
+  }
+  void leave_to_walk(uint64_t ticket) noexcept override {
+    std::lock_guard lock(_mutex);
+    _left.push_back(ticket);
+  }
   std::vector<Claim> taken() {
     std::lock_guard lock(_mutex);
     return _claims;
   }
+  // The tickets left to the walk, in order.
+  std::vector<uint64_t> left() {
+    std::lock_guard lock(_mutex);
+    return _left;
+  }
+  bool full = false;
 
  private:
   void note(Claim claim) {
@@ -260,6 +277,8 @@ class ScriptedBarrier final : public ClaimBarrier {
   }
   std::mutex _mutex;
   std::vector<Claim> _claims;
+  std::vector<uint64_t> _left;
+  uint64_t _last_ticket = 0;
 };
 
 inline SpaceSpec neutral_spec(std::string name = "test/neutral", std::shared_ptr<const Codec> codec = std::make_shared<NeutralCodec>()) {
