@@ -210,6 +210,8 @@ struct ClusterNodeOptions {
   // The lease keeper's absence window and rank step: a case about a takeover makes the
   // window short.
   lease::LeaseOptions leases;
+  // The times an act of founding keeps.
+  agree::SpaceFoundingOptions founding;
   // A node other machines reach (the harness's two-machine workloads): the address it
   // listens on and advertises (none: loopback), its port (0: a free one), and nodes of
   // the same cluster in other processes to bootstrap from, beside this process's.
@@ -572,6 +574,7 @@ inline dagda::NodeOptions ClusterNode::node_options() {
   out.exchange = _options.exchange;
   out.exchange.dead_after = _cluster.dead_after();
   out.leases = _options.leases;
+  out.founding = _options.founding;
   // In front of the server: count, then let the test answer instead.
   out.front = [this](const dannan::membership::NodeRecord& peer, dannan::sched::FrameType frame,
                      const dannan::net::Message& request) -> std::optional<dannan::net::Handled> {
