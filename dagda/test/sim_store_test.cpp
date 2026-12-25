@@ -2649,6 +2649,8 @@ TEST(SimStore, ACopyRepairPlacesOnANewMemberIsClaimedThere) {
     auto repaired = std::async(std::launch::async, [&] { (void)stores.node(2).run_maintenance_once(); });
     ASSERT_TRUE(test::run_paced(world, [&] { return repaired.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })) << "a pass never ended";
     repaired.get();
+    // A pass starts a copy and does not wait for it, and moves the world on by hardly a millisecond.
+    (void)test::run_paced(world, [&] { return stores.api(0).objects().has(written.id); }, std::chrono::seconds(1));
   }
   ASSERT_TRUE(stores.api(0).objects().has(written.id)) << "no copy was ever placed on the new member";
   EXPECT_TRUE(test::run_paced(world, [&] { return stores.api(0).claims().retained(contract::RetentionClass::data, written.id); }))
@@ -3244,6 +3246,7 @@ TEST(SimStore, ACopyRepairPullsOntoANewMemberIsClaimedThere) {
     auto repaired = std::async(std::launch::async, [&] { (void)c.stores.node(0).run_maintenance_once(); });
     ASSERT_TRUE(c.until([&] { return repaired.wait_for(std::chrono::seconds(0)) == std::future_status::ready; })) << "a pass never ended";
     repaired.get();
+    (void)c.until([&] { return c.held_on(0, ids) == ids.size(); }, std::chrono::seconds(1));
   }
   ASSERT_EQ(c.held_on(0, ids), ids.size()) << "the new member fetched no copies";
   EXPECT_EQ(c.stores.node(1).store().repair_diagnostics().copies_pushed + c.stores.node(2).store().repair_diagnostics().copies_pushed, 0u)
