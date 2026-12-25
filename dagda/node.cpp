@@ -524,10 +524,15 @@ void Node::open() {
   // node-local key that seals it).
   if (_node_local && store_options.owed_copies)
     _owed = std::make_unique<ledger::OwedCopies>(_options.state / "ledger" / "owed-copies.bin", _node_local, _context.logger("dagda.owed"), *_options.files);
-  _store = std::make_unique<store::DistributedStore>(
-      _context,
-      store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(), _activity.get(), _owed.get(), &_currency},
-      store_options);
+  // The claims owed to the members, whatever owed_copies says: a claim lost is never made again.
+  if (_node_local)
+    _claim_debts =
+        std::make_unique<ledger::ClaimDebts>(_options.state / "ledger" / "claim-debts.bin", _node_local, _context.logger("dagda.claim-debts"), *_options.files);
+  _store =
+      std::make_unique<store::DistributedStore>(_context,
+                                                store::DistributedStore::Stores{*_data, *_control, *_cache, *_claims, _credit.get(), _io.get(), _ledger.get(),
+                                                                                _activity.get(), _owed.get(), &_currency, _claim_debts.get()},
+                                                store_options);
 
   if (_options.heads) {
     // A space replays with the owner's codec, so its plane cannot be marked until it
@@ -1603,6 +1608,8 @@ void Node::stop_maintenance() {
 //   gc.removed_control, gc.examined, gc.reclaimed_bytes, gc.pruned, gc.state
 //   (what the last pass came to, in words), gc.data_gate (open, or why
 //   shut);
+//   store.owed, store.owed_control; store.claims_behind, .claims_no_store, .claims_unknown (members
+//   that may lack this node's claims, by id), .claims_elsewhere, .claims_elsewhere_bound;
 //   prompt.queued, prompt.copies, prompt.failures, prompt.skipped_no_room,
 //   prompt.dropped;
 //   and with admission: admission.credit_used, admission.device_pressured,
@@ -1750,6 +1757,18 @@ void Node::publish_status() {
   // What this node's writes, offers and claims still owe the nodes that were away.
   put("store.owed", u64(_store->owed_count()));
   put("store.owed_control", u64(_store->control_owed_count()));
+  // The members that may lack this node's claims, by id: walked, with no store, in no roster.
+  const auto claims = _store->claims_owed();
+  const auto named = [](const std::vector<dannan::identity::NodeId>& members) {
+    std::string out;
+    for (const auto& member : members) out += (out.empty() ? "" : ",") + dannan::identity::to_string(member);
+    return out;
+  };
+  put("store.claims_behind", named(claims.behind));
+  put("store.claims_no_store", named(claims.no_store));
+  put("store.claims_unknown", named(claims.unknown));
+  put("store.claims_elsewhere", u64(claims.elsewhere));
+  put("store.claims_elsewhere_bound", u64(claims.elsewhere_bound));
 
   const auto repair = _store->repair_diagnostics();
   put("repair.passes", u64(repair.passes_completed));

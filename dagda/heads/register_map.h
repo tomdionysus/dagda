@@ -347,9 +347,6 @@ inline constexpr uint64_t forms_keep_both = 1;
 /// state has none. It holds back no keep-both sweep.
 inline constexpr uint64_t forms_no_heads = 2;
 
-/// Whether a member's record shows it runs Dagda: an advert whose key starts "dagda".
-DAGDA_EXPORT bool shows_dagda(const dannan::membership::NodeRecord& record);
-
 /// The members of `roster` other than `self` that have not said they read the keep-both form:
 /// one whose record shows a Dagda advert (a key starting "dagda") without the word, and one
 /// never heard (no incarnation in its record). One heard that shows nothing of Dagda runs no

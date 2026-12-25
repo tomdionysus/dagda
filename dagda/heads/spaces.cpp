@@ -50,10 +50,16 @@ bool StoreClaimBarrier::retain_control_here(const std::vector<ObjectId>& ids, co
   return _store.retain_control(ids, retention_dot(dot), store::DistributedStore::ClaimScope::here);
 }
 
-void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t) {
-  const auto claim = retention_dot(dot);
-  if (!claims.data.empty()) (void)_store.retain_data(claims.data, claim);
-  if (!claims.control.empty()) (void)_store.retain_control(claims.control, claim, store::DistributedStore::ClaimScope::every_node);
+void StoreClaimBarrier::retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t ticket) {
+  _store.claim_on_members(retention_dot(dot), claims.data, claims.control, ticket);
+}
+
+uint64_t StoreClaimBarrier::owe_peers(const Dot& dot, const std::vector<ObjectId>& elsewhere) {
+  try {
+    return _store.owe_claims(retention_dot(dot), elsewhere);
+  } catch (const ledger::ClaimDebtsFull&) {
+    throw HeadsNotReady(std::string(Space::owed_full_refusal));
+  }
 }
 
 namespace {

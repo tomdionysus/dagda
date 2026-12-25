@@ -14,6 +14,7 @@
 
 #include "dagda/heads/register_map.h"
 #include "dagda/heads/space.h"
+#include "dagda/store/placement.h"
 
 namespace dagda::heads {
 namespace {
@@ -359,7 +360,7 @@ CaughtUpTracker::Holding CaughtUpTracker::holding() {
 CaughtUpTracker::Sweep CaughtUpTracker::sweep_of(const Peer& peer) {
   // Never heard by this node: nothing is known of it.
   if (peer.record.incarnation == NodeId{}) return Sweep::unheard;
-  const bool dagda = shows_dagda(peer.record);
+  const bool dagda = store::shows_dagda(peer.record);
   if (dagda) {
     const auto forms = peer.record.advert_u64(forms_advert).value_or(0);
     if (forms & forms_no_heads) return Sweep::holds_nothing;

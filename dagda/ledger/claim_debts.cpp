@@ -92,7 +92,11 @@ ClaimDebts::ClaimDebts(std::filesystem::path path, std::shared_ptr<const domain:
   _journal = std::make_unique<SealedJournal>(_path, _key, aad, max_frame, _logger, _files, _read);
   _frames = _journal->replay([this](std::span<const uint8_t> frame) DANNAN_REQUIRES(_mutex) { apply(frame); }, max_frame, "claim debts");
   // What was outstanding then is not known to have landed. A walk not marked again covers all there was.
-  for (const auto& [member, mark] : _marks) _attempts[member].missed = !mark.walking || mark.again;
+  for (const auto& [member, mark] : _marks) {
+    auto& attempts = _attempts[member];
+    if (mark.walking) attempts.walked_for = 0;
+    if (!mark.walking || mark.again) attempts.miss(0);
+  }
   if (!_marks.empty()) _logger.info("claim debts: " + std::to_string(_marks.size()) + " members may lack claims made here");
 }
 
@@ -107,7 +111,7 @@ void ClaimDebts::apply(std::span<const uint8_t> frame) {
     return;
   }
   if (op == op_elsewhere) {
-    _elsewhere.insert(decode_elsewhere(frame));
+    _elsewhere.emplace(decode_elsewhere(frame), 0);
     return;
   }
   const auto member = get<NodeId>(frame, 1);
@@ -160,7 +164,7 @@ bool ClaimDebts::begin(const std::vector<NodeId>& members) {
   for (const auto& member : fresh) _marks[member] = Mark{};
   // Walked whatever its attempts come to; a walk already begun covers all there was.
   for (const auto& member : members)
-    if (!_marks[member].walking) _attempts[member].missed = true;
+    if (!_marks[member].walking) _attempts[member].miss(0);
   return true;
 }
 
@@ -191,9 +195,9 @@ ClaimDebts::Ticket ClaimDebts::owe(const std::vector<NodeId>& members, const std
     _journal->sync();
     _frames += marks.size() + fresh.size();
     for (const auto& [member, mark] : marks) _marks[member] = mark;
-    _elsewhere.insert(fresh.begin(), fresh.end());
   }
   const auto ticket = ++_last_ticket;
+  for (const auto& claim : elsewhere) _elsewhere[claim] = ticket;
   for (const auto& member : members) _attempts[member].outstanding.insert(ticket);
   compact_if_due();
   return ticket;
@@ -206,7 +210,13 @@ void ClaimDebts::landed(const NodeId& member, Ticket ticket) {
 
 void ClaimDebts::failed(const NodeId& member, Ticket ticket) {
   Lock lock(_mutex);
-  if (const auto found = _attempts.find(member); found != _attempts.end() && found->second.outstanding.erase(ticket) != 0) found->second.missed = true;
+  if (const auto found = _attempts.find(member); found != _attempts.end() && found->second.outstanding.erase(ticket) != 0) found->second.miss(ticket);
+}
+
+void ClaimDebts::failed(Ticket ticket) {
+  Lock lock(_mutex);
+  for (auto& [member, attempts] : _attempts)
+    if (attempts.outstanding.erase(ticket) != 0) attempts.miss(ticket);
 }
 
 std::optional<WalkCursor> ClaimDebts::next(const NodeId& member) {
@@ -214,14 +224,15 @@ std::optional<WalkCursor> ClaimDebts::next(const NodeId& member) {
   const auto found = _marks.find(member);
   if (found == _marks.end()) return std::nullopt;
   if (found->second.walking) return found->second.cursor;
-  const auto& attempts = _attempts[member];
+  auto& attempts = _attempts[member];
   if (!attempts.missed) {
     if (attempts.outstanding.empty()) clear(member);
     return std::nullopt;
   }
   // Every commit marked so far has its claims in this node's ledger, so the walk covers them all.
+  const auto first = attempts.first_lacking();
   write(member, Mark{true, false, {}});
-  _attempts[member] = {};
+  attempts = Attempts{{}, {}, first};
   return WalkCursor{};
 }
 
@@ -238,11 +249,10 @@ void ClaimDebts::finished(const NodeId& member) {
   Lock lock(_mutex);
   const auto found = _marks.find(member);
   if (found == _marks.end() || !found->second.walking) return;
-  const auto& attempts = _attempts[member];
-  if (!attempts.missed && attempts.outstanding.empty())
-    clear(member);
-  else
-    write(member, Mark{});
+  auto& attempts = _attempts[member];
+  if (!attempts.missed && attempts.outstanding.empty()) return clear(member);
+  write(member, Mark{});
+  attempts.walked_for.reset();
 }
 
 bool ClaimDebts::retired(const NodeId& member) {
@@ -250,6 +260,25 @@ bool ClaimDebts::retired(const NodeId& member) {
   if (!_marks.contains(member)) return false;
   clear(member);
   return true;
+}
+
+std::optional<ClaimDebts::Ticket> ClaimDebts::Attempts::first_lacking() const {
+  auto first = missed;
+  if (walked_for) first = std::min(first.value_or(*walked_for), *walked_for);
+  if (!outstanding.empty()) first = std::min(first.value_or(*outstanding.begin()), *outstanding.begin());
+  return first;
+}
+
+size_t ClaimDebts::drop_covered(const std::set<NodeId>& apart) {
+  Lock lock(_mutex);
+  std::optional<Ticket> first;
+  for (const auto& [member, attempts] : _attempts) {
+    if (apart.contains(member)) continue;
+    if (const auto lacking = attempts.first_lacking()) first = std::min(first.value_or(*lacking), *lacking);
+  }
+  const auto went = std::erase_if(_elsewhere, [&](const auto& kept) { return !first || kept.second < *first; });
+  if (went != 0) compact_if_due();
+  return went;
 }
 
 std::vector<NodeId> ClaimDebts::behind() const {
@@ -260,9 +289,20 @@ std::vector<NodeId> ClaimDebts::behind() const {
   return out;
 }
 
+std::vector<NodeId> ClaimDebts::lacking() const {
+  Lock lock(_mutex);
+  std::vector<NodeId> out;
+  for (const auto& [member, mark] : _marks)
+    if (const auto found = _attempts.find(member); mark.walking || (found != _attempts.end() && found->second.missed)) out.push_back(member);
+  return out;
+}
+
 std::vector<ElsewhereClaim> ClaimDebts::elsewhere() const {
   Lock lock(_mutex);
-  return {_elsewhere.begin(), _elsewhere.end()};
+  std::vector<ElsewhereClaim> out;
+  out.reserve(_elsewhere.size());
+  for (const auto& [claim, ticket] : _elsewhere) out.push_back(claim);
+  return out;
 }
 
 size_t ClaimDebts::elsewhere_size() const {
@@ -295,7 +335,7 @@ void ClaimDebts::compact() {
       std::filesystem::remove(next, ignored);
       SealedJournal fresh(next, _key, aad, max_frame, _logger, _files);
       for (const auto& [member, mark] : _marks) (void)fresh.append_unsynced(encode(member, mark.walking, mark.again, mark.cursor));
-      for (const auto& claim : _elsewhere) (void)fresh.append_unsynced(encode(claim));
+      for (const auto& [claim, ticket] : _elsewhere) (void)fresh.append_unsynced(encode(claim));
       if (_begun) (void)fresh.append_unsynced(std::array<uint8_t, begun_bytes>{op_begun});
       fresh.sync();
     }

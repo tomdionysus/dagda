@@ -38,6 +38,16 @@ Changed:
   since it answers at the first majority. In the C++ API `heads::SpaceServices::confirm` answers a
   `heads::MajorityOffer`, which `heads::CommitNotReplicated` is now made from. Nothing on the wire or on disk changes.
   `docs/guide/registers.md`, "A commit that outlives its node".
+- **NOTICE: a member that was away gets the claims made meanwhile.** A register commit's claims on the other members were
+  owed in memory: a restart lost them, so did a bound on their number, and a member that did not answer in time could
+  stay without them. Its copies of those objects were then never collected there. Now the commit marks each other member
+  behind, durably, before it is answered, and a member whose claims did not all land has this node's claims ledger
+  walked for it when it is back, over restarts of either. A member away stops no commit. One refusal is new: past 262144
+  claims kept on objects this node does not hold, a commit is refused with a reason that says the record is full. Each
+  commit that marks a member writes one more small record to the state device. At its first open on 0.9.0 a store walks
+  every member once. New status lines: `dagda.store.claims_behind`, `.claims_no_store`, `.claims_unknown`,
+  `.claims_elsewhere` and `.claims_elsewhere_bound`; `dagda.heads.<space>.claims_left_to_walk` replaces
+  `.claims_owed_dropped`. `docs/guide/registers.md`, "What a member that was away is owed".
 - **A space nobody has founded is never read from the collector's own look at it.** The collector's inventory, and a
   caught-up answer, left a view of the genesis record in a space not founded yet. For 250 ms after, `local` and
   `converged` reads were answered from it as finished, with no member asked. Now they leave none, and a read asks the

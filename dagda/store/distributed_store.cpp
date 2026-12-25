@@ -795,6 +795,7 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
       _ledger(stores.ledger),
       _currency(stores.currency),
       _owed(stores.owed),
+      _claim_debts(stores.claim_debts),
       _options(options),
       _time(context.time().source()),
       _self(context.identity().id()),
@@ -828,10 +829,10 @@ DistributedStore::DistributedStore(dannan::Context& context, Stores stores, Dist
   _local_writer =
       std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.local-copy-writer", stop, [this, stop] { local_writer_loop(stop); }); });
   // A debt kept from before a restart is drained from the start.
-  if (_owed) {
+  if (_owed || _claim_debts) {
     {
       Lock lock(_owed_mutex);
-      _owed_due = _owed->size() > 0;
+      _owed_due = (_owed && _owed->size() > 0) || (_claim_debts && !_claim_debts->behind().empty());
     }
     _owed_thread = std::jthread([this](std::stop_token stop) { _context.threads().loop("dagda.owed-copies", stop, [this, stop] { owed_loop(stop); }); });
   }
@@ -2161,7 +2162,7 @@ void DistributedStore::note_acknowledged(const ObjectId& id, const NodeId& node)
 void DistributedStore::on_roster(const dannan::RosterChange& change) {
   if (change.kind == dannan::RosterChange::Kind::left) return;
   // A node back, or new: what is owed may now be paid.
-  if (_owed && (_owed->size() || _owed->control_size())) wake_owed();
+  if ((_owed && (_owed->size() || _owed->control_size())) || (_claim_debts && !_claim_debts->behind().empty())) wake_owed();
   // A member a durable write found dead is back: its ticket brings it the
   // object.
   std::vector<std::shared_ptr<TicketRecord>> records;
@@ -2302,7 +2303,7 @@ void DistributedStore::owed_loop(std::stop_token stop) {
       _owed_due = false;
     }
     next_pass = _time.now() + _options.owed_retry;
-    for (const auto& id : _owed->owed()) {
+    for (const auto& id : _owed ? _owed->owed() : std::vector<ObjectId>{}) {
       if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
       try {
         if (settle_owed(id) && _owed->paid(id)) _owed_paid.fetch_add(1, std::memory_order_relaxed);
@@ -2311,8 +2312,232 @@ void DistributedStore::owed_loop(std::stop_token stop) {
       }
     }
     if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return;
-    settle_control_owed(stop);
+    if (_owed) settle_control_owed(stop);
+    try {
+      walk_claims(stop);
+    } catch (const std::exception& error) {
+      _logger.warn("claims owed: the walk stopped: " + std::string(error.what()));
+    }
   }
+}
+
+// ---- Claims owed to the members ---------------------------------------------
+
+namespace {
+
+// A member heard whose record shows no Dagda. One whose store is not open yet shows it already, and
+// answers a store's message with the same refusal.
+bool runs_no_store(const NodeRecord& member) { return member.incarnation != NodeId{} && !shows_dagda(member); }
+
+}  // namespace
+
+uint64_t DistributedStore::owe_claims(const contract::RetentionDot& dot, const std::vector<ObjectId>& elsewhere) {
+  if (!_claim_debts) return 0;
+  auto members = everyone();
+  members.erase(_self);
+  std::vector<ledger::ElsewhereClaim> claims;
+  claims.reserve(elsewhere.size());
+  for (const auto& id : elsewhere) claims.push_back({contract::RetentionClass::data, id, dot});
+  return _claim_debts->owe({members.begin(), members.end()}, claims);
+}
+
+void DistributedStore::leave_claims_to_walk(uint64_t ticket) noexcept {
+  if (_claim_debts && ticket) _claim_debts->failed(ticket);
+}
+
+std::optional<std::vector<ObjectId>> DistributedStore::held_on(const NodeRecord& target, contract::RetentionClass object_class,
+                                                               const std::vector<ObjectId>& ids, const std::function<std::chrono::milliseconds()>& remaining) {
+  const bool data = object_class == contract::RetentionClass::data;
+  const size_t batch = data ? std::max<size_t>(1, _options.retention_check_batch_size) : 4096;
+  std::vector<Request> requests;
+  for (size_t offset = 0; offset < ids.size(); offset += batch) {
+    const std::span<const ObjectId> chunk(ids.data() + offset, std::min(batch, ids.size() - offset));
+    requests.push_back({target, data ? message::have_objects : message::have_control_objects, message::encode_ids(chunk), FrameType::loader});
+  }
+  const auto outcomes =
+      call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.presence_call, {}, &_calls, remaining);
+  const auto expected = data ? message::have_objects_reply : message::have_control_objects_reply;
+  std::vector<ObjectId> held;
+  for (size_t i = 0; i < outcomes.size(); ++i) {
+    if (!outcomes[i].reply || outcomes[i].reply->type != expected) {
+      _logger.debug("claims owed: presence peer=" + target.host + " error=" + outcome_text(outcomes[i]));
+      return std::nullopt;
+    }
+    const size_t offset = i * batch;
+    const auto present = message::decode_presence(outcomes[i].reply->payload, std::min(batch, ids.size() - offset));
+    for (size_t k = 0; k < present.size(); ++k)
+      if (present[k]) held.push_back(ids[offset + k]);
+  }
+  return held;
+}
+
+void DistributedStore::claim_on_members(const contract::RetentionDot& dot, const std::vector<ObjectId>& data, const std::vector<ObjectId>& control,
+                                        uint64_t ticket) {
+  std::vector<NodeRecord> peers;
+  for (const auto& node : _context.nodes().active())
+    if (node.id != _self && !runs_no_store(node)) peers.push_back(node);
+  std::set<NodeId> made;
+  for (const auto& peer : peers) made.insert(peer.id);
+  if (!control.empty()) {
+    const auto claim = retain_control(control, dot, ClaimScope::every_node, {}, claim_bound());
+    std::erase_if(made, [&](const NodeId& id) { return !std::binary_search(claim.claimed_on.begin(), claim.claimed_on.end(), id); });
+  }
+  if (!data.empty()) {
+    const auto writer = writer_of({}, {});
+    const auto ends = _time.now() + claim_bound();
+    const std::function<std::chrono::milliseconds()> remaining = [&] {
+      return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+    };
+    std::vector<std::future<std::optional<std::vector<ObjectId>>>> running;
+    running.reserve(peers.size());
+    for (const auto& peer : peers)
+      running.push_back(std::async(std::launch::async, [&, &target = peer]() -> std::optional<std::vector<ObjectId>> {
+        try {
+          auto held = held_on(target, contract::RetentionClass::data, data, remaining);
+          if (held && !retain_on(target, contract::RetentionClass::data, *held, dot, writer, nullptr, remaining)) held.reset();
+          return held;
+        } catch (const std::exception& error) {
+          _logger.debug("claims owed: peer=" + target.host + " error=" + error.what());
+          return std::nullopt;
+        }
+      }));
+    std::map<ObjectId, size_t> claimed;
+    for (const auto& id : data) claimed[id] = _data.has(id) ? 1 : 0;
+    for (size_t p = 0; p < peers.size(); ++p) {
+      const auto held = running[p].get();
+      if (!held) made.erase(peers[p].id);
+      for (const auto& id : held.value_or(std::vector<ObjectId>{})) ++claimed[id];
+    }
+    // On fewer nodes than a write must reach: placed again, and claimed there.
+    std::vector<ObjectId> lacking;
+    for (const auto& [id, count] : claimed)
+      if (count < std::max<size_t>(1, _options.write_copies)) lacking.push_back(id);
+    if (!lacking.empty())
+      for (const auto& node : retain_data(lacking, dot, {}, claim_bound()).given_up) made.erase(node);
+  }
+  if (!_claim_debts || !ticket) return;
+  for (const auto& member : made) _claim_debts->landed(member, ticket);
+  _claim_debts->failed(ticket);
+}
+
+void DistributedStore::walk_claims(const std::stop_token& stop) {
+  if (!_claim_debts) return;
+  auto known = everyone();
+  known.erase(_self);
+  if (!known.empty()) (void)_claim_debts->begin({known.begin(), known.end()});
+  _members_seen.insert(known.begin(), known.end());
+  std::map<NodeId, NodeRecord> present;
+  for (const auto& node : _context.nodes().active()) present.emplace(node.id, node);
+  // Marked, and holding no claim by object back: a member that runs no store, which holds no copy, and
+  // one unknown since the start, which would hold them for good if it never returns.
+  std::set<NodeId> apart;
+  for (const auto& node : _context.nodes().roster())
+    if (runs_no_store(node)) apart.insert(node.id);
+  std::vector<NodeRecord> walked;
+  for (const auto& member : _claim_debts->behind()) {
+    // Seen and gone is retired. One not seen since the start may be a join that a crash lost.
+    if (!known.contains(member)) {
+      if (!_members_seen.contains(member))
+        apart.insert(member);
+      else
+        (void)_claim_debts->retired(member);
+    } else if (const auto found = present.find(member); found != present.end() && !apart.contains(member)) {
+      walked.push_back(found->second);
+    }
+  }
+  const auto ends = _time.now() + _options.owed_retry;
+  while (!walked.empty() && _time.now() < ends) {
+    std::erase_if(walked, [&](const NodeRecord& member) {
+      if (stop.stop_requested() || _stopping.load(std::memory_order_acquire)) return true;
+      auto cursor = _claim_debts->next(member.id);
+      if (!cursor) return true;
+      bool done = false;
+      if (!walk_step(member, *cursor, done)) return true;
+      if (!done) {
+        _claim_debts->advanced(member.id, *cursor);
+        return false;
+      }
+      _claim_debts->finished(member.id);
+      _logger.info("claims owed: every claim made here is made on " + member.host);
+      return true;
+    });
+  }
+  (void)_claim_debts->drop_covered(apart);
+}
+
+DistributedStore::ClaimsOwed DistributedStore::claims_owed() const {
+  ClaimsOwed out;
+  if (!_claim_debts) return out;
+  const auto known = everyone();
+  std::set<NodeId> without_store;
+  for (const auto& node : _context.nodes().roster())
+    if (runs_no_store(node)) without_store.insert(node.id);
+  for (const auto& member : _claim_debts->lacking())
+    (!known.contains(member) ? out.unknown : without_store.contains(member) ? out.no_store : out.behind).push_back(member);
+  out.elsewhere = _claim_debts->elsewhere_size();
+  out.elsewhere_bound = _claim_debts->elsewhere_bound();
+  return out;
+}
+
+bool DistributedStore::walk_step(const NodeRecord& target, ledger::WalkCursor& cursor, bool& done) {
+  using Stage = ledger::WalkCursor::Stage;
+  // Each dot is a message and a journal frame on the peer, so a step is bounded by both.
+  constexpr size_t most_dots = 64;
+  const auto object_class = cursor.stage == Stage::control ? contract::RetentionClass::control : contract::RetentionClass::data;
+  std::vector<ObjectId> ids;
+  std::map<contract::RetentionDot, std::vector<ObjectId>> by_dot;
+  bool ended = false;
+  if (cursor.stage == Stage::elsewhere) {
+    ended = true;
+    for (const auto& claim : _claim_debts->elsewhere()) {
+      if (claim.object_class != object_class || (cursor.after != ObjectId{} && claim.id <= cursor.after)) continue;
+      if (ids.empty() || ids.back() != claim.id) {
+        if (ids.size() >= _options.retain_batch || by_dot.size() >= most_dots) {
+          ended = false;
+          break;
+        }
+        ids.push_back(claim.id);
+      }
+      by_dot[claim.dot].push_back(claim.id);
+    }
+  } else {
+    std::optional<ObjectId> at;
+    if (cursor.after != ObjectId{}) at = cursor.after;
+    while (ids.size() < _options.retain_batch && by_dot.size() < most_dots) {
+      const auto id = _claims.next_retained(object_class, at, ended);
+      if (!id) break;
+      ids.push_back(*id);
+      for (const auto& [origin, sequence] : _claims.claims(object_class, *id).adds) by_dot[{origin, sequence}].push_back(*id);
+    }
+  }
+  if (!ids.empty()) {
+    const auto ends = _time.now() + claim_bound();
+    const std::function<std::chrono::milliseconds()> remaining = [&] {
+      return std::max(std::chrono::milliseconds(0), std::chrono::duration_cast<std::chrono::milliseconds>(ends - _time.now()));
+    };
+    const auto held = held_on(target, object_class, ids, remaining);
+    if (!held) return false;
+    const std::set<ObjectId> there(held->begin(), held->end());
+    const auto writer = writer_of({}, {});
+    std::vector<Request> requests;
+    for (auto& [dot, claimed] : by_dot) {
+      std::erase_if(claimed, [&](const ObjectId& id) { return !there.contains(id); });
+      if (!claimed.empty())
+        requests.push_back({target, message::retain_objects, message::encode_retain({object_class, dot, claimed, writer}), FrameType::loader});
+    }
+    const auto outcomes =
+        call_all(_context.routes(), _executor, std::move(requests), _options.retention_check_concurrency, _options.control_call, {}, &_calls, remaining);
+    for (const auto& outcome : outcomes)
+      if (!outcome.reply || outcome.reply->type != dannan::net::message::ok) {
+        _logger.debug("claims owed: walk peer=" + target.host + " error=" + outcome_text(outcome));
+        return false;
+      }
+    cursor.after = ids.back();
+  }
+  if (!ended) return true;
+  done = cursor.stage == Stage::elsewhere;
+  if (!done) cursor = {cursor.stage == Stage::data ? Stage::control : Stage::elsewhere, {}};
+  return true;
 }
 
 void DistributedStore::note_control_owed(const std::vector<ledger::ControlDebt>& debts) {
@@ -3896,6 +4121,7 @@ ControlClaim DistributedStore::retain_control(const std::vector<ObjectId>& input
     ++tried;
     if (claim_on(candidate)) {
       ++retained;
+      out.claimed_on.push_back(_self);
       local_retained = true;
     }
   }
@@ -3910,13 +4136,16 @@ ControlClaim DistributedStore::retain_control(const std::vector<ObjectId>& input
     for (size_t k = 0; k < wave; ++k) running.push_back(std::async(std::launch::async, [&claim_on, &target = peers[next + k]] { return claim_on(target); }));
     for (size_t k = 0; k < wave; ++k) {
       ++tried;
-      if (running[k].get())
+      if (running[k].get()) {
         ++retained;
-      else
+        out.claimed_on.push_back(peers[next + k].id);
+      } else {
         out.given_up.push_back(peers[next + k].id);
+      }
     }
     next += wave;
   }
+  std::sort(out.claimed_on.begin(), out.claimed_on.end());
   std::sort(out.given_up.begin(), out.given_up.end());
   if (scope != ClaimScope::here) {
     if (retained < std::min(sought, everyone().size())) {

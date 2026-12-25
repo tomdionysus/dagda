@@ -229,6 +229,85 @@ TEST_F(LedgerClaimDebts, ClaimsOnObjectsNotHeldHereStayUntilNoMemberIsMarked) {
   EXPECT_EQ(open()->elsewhere(), std::vector<ElsewhereClaim>{claim(3)}) << "those dropped with the last mark came back";
 }
 
+TEST_F(LedgerClaimDebts, AnAttemptThatIsOverFailsForEveryMemberItIsOutstandingOn) {
+  auto debts = open();
+  const auto over = debts->owe({b, c});
+  const auto other = debts->owe({b, c});
+  debts->landed(b, over);
+  debts->failed(over);
+  debts->landed(b, other);
+  debts->landed(c, other);
+  EXPECT_FALSE(debts->next(b)) << "it had landed there";
+  EXPECT_EQ(debts->next(c), WalkCursor{});
+  EXPECT_EQ(debts->behind(), std::vector<NodeId>{c});
+}
+
+// A writer that is never without an attempt outstanding clears no mark: with every member present, what
+// it keeps by object must go all the same, or its record fills and refuses its commits.
+TEST_F(LedgerClaimDebts, AWriterNeverIdleKeepsOnlyTheClaimsAMemberMayLack) {
+  auto debts = open(0x0e, 4);
+  auto outstanding = debts->owe({b, c}, {claim(1)});
+  for (uint32_t n = 2; n < 40; ++n) {
+    const auto next = debts->owe({b, c}, {claim(n)});
+    debts->landed(b, outstanding);
+    debts->landed(c, outstanding);
+    outstanding = next;
+    EXPECT_FALSE(debts->next(b));
+    EXPECT_EQ(debts->drop_covered(), 1u);
+    EXPECT_EQ(debts->elsewhere(), std::vector<ElsewhereClaim>{claim(n)}) << "the one whose attempt is outstanding";
+  }
+  EXPECT_EQ(debts->behind(), (std::vector<NodeId>{b, c}));
+}
+
+TEST_F(LedgerClaimDebts, AClaimOneMemberMissedStaysUntilItsWalkEnds) {
+  auto debts = open();
+  const auto missed = debts->owe({b, c}, {claim(1)});
+  debts->landed(b, missed);
+  debts->failed(c, missed);
+  EXPECT_EQ(debts->drop_covered(), 0u);
+  ASSERT_TRUE(debts->next(c));
+  const auto during = debts->owe({b, c}, {claim(2)});
+  debts->landed(b, during);
+  EXPECT_EQ(debts->drop_covered(), 0u) << "the walk has not reached them";
+  debts->finished(c);
+  EXPECT_EQ(debts->drop_covered(), 1u);
+  EXPECT_EQ(debts->elsewhere(), std::vector<ElsewhereClaim>{claim(2)}) << "made since the walk began, and not landed on every member";
+}
+
+TEST_F(LedgerClaimDebts, ClaimsFoundAtTheOpenGoOnceEveryMemberIsWalkedThoughAnAttemptIsOutstanding) {
+  {
+    auto debts = open();
+    const auto first = debts->owe({b, c}, {claim(1)});
+    debts->landed(b, first);
+    debts->landed(c, first);
+    (void)debts->owe({b, c}, {claim(2)});
+    EXPECT_EQ(debts->drop_covered(), 1u);
+  }
+  auto debts = open();
+  EXPECT_EQ(debts->elsewhere(), (std::vector<ElsewhereClaim>{claim(1), claim(2)})) << "one let go is only made again";
+  (void)debts->owe({b, c}, {claim(3)});
+  for (const auto& behind : {b, c}) {
+    EXPECT_EQ(debts->drop_covered(), 0u);
+    ASSERT_TRUE(debts->next(behind));
+    (void)debts->owe({b, c});
+    debts->finished(behind);
+  }
+  EXPECT_EQ(debts->drop_covered(), 3u) << "each walk began after the third was made";
+  EXPECT_EQ(debts->behind(), (std::vector<NodeId>{b, c})) << "each has an attempt outstanding";
+}
+
+TEST_F(LedgerClaimDebts, AMemberThatRunsNoStoreKeepsNoClaimBackAndStaysMarked) {
+  auto debts = open();
+  const auto ticket = debts->owe({b, c}, {claim(1)});
+  debts->landed(b, ticket);
+  debts->failed(c, ticket);
+  EXPECT_FALSE(debts->next(b));
+  EXPECT_EQ(debts->drop_covered(), 0u);
+  EXPECT_EQ(debts->drop_covered({c}), 1u);
+  EXPECT_EQ(debts->behind(), std::vector<NodeId>{c}) << "it is walked once it runs a store";
+  EXPECT_EQ(debts->next(c), WalkCursor{});
+}
+
 TEST_F(LedgerClaimDebts, PastTheirBoundACommitIsRefusedAndNoneIsDropped) {
   auto debts = open(0x0e, 2);
   (void)debts->owe({b}, {claim(1), claim(2)});

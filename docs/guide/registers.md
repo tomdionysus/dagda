@@ -56,6 +56,38 @@ it at once; no claim is released by the collector itself until a space is open. 
 while an object is named again holds only the released claim, so it frees its copy, and repair restores it from
 the nodes that hold the new claim.
 
+### What a member that was away is owed {#registers_claims_owed}
+
+A commit makes its claims on this node first, durably. Then it marks every other member behind, in a sealed record
+beside the claims ledger, and that too is durable before the commit is answered. The claims are made on the other
+members after that. One that has taken them all has its mark removed; one that was away, or did not answer, keeps its
+mark, over a restart of this node. When it is back, this node walks its own claims ledger for it, asks which of the
+objects it holds, and claims those there. The walk goes in steps, goes on from its last step after a restart, and
+removes the mark at its end. A commit made during a walk is claimed on the member directly, and if that fails a second
+walk follows the first. So a member away for a month costs a mark, whatever is written meanwhile, and stops no commit.
+
+A claim on an object that this node does not hold is not in its ledger, so those are kept in the record one by one,
+until every marked member has them. At most 262144 are kept. A commit that would pass that is refused, nothing of it
+accepted, with a reason that says the record is full; it takes a member that runs a store and stays away, and that many
+such claims. The member's return, or its retirement, frees them.
+
+The node's status names the members that may lack its claims, by id:
+
+- `dagda.store.claims_behind`: those that are walked now, or will be when they are back. Empty means that every member
+  has every claim this node made.
+- `dagda.store.claims_no_store`: those that run no Dagda. They hold no objects, keep nothing in the record, and are
+  walked should they run one later.
+- `dagda.store.claims_unknown`: those that are marked and that the node's roster does not name. A crash that lost a
+  join leaves one, and so does one just after a retirement. It keeps nothing in the record, and is walked if it is heard of again.
+- `dagda.store.claims_elsewhere` and `dagda.store.claims_elsewhere_bound`: how many claims on objects not held here are
+  kept, and how many may be.
+
+A store that has no such record yet, as every store has at its first open on 0.9.0, marks every member once, since
+nothing says which claims an earlier version lost.
+
+A copy that lacks a claim is kept for longer than it need be, never freed too early: the collector frees only a copy
+that was claimed on its node and whose claims are all released.
+
 A host must not use the same identity both as an `ExternalIdentity` author and as the origin of
 a claim it makes directly: the space's release clock covers its authors' claims, and a direct
 claim under the same origin would be released with them.

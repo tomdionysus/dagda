@@ -70,7 +70,7 @@ class DAGDA_EXPORT ClaimDebtsFull final : public std::runtime_error {
 /// mark says nothing of which claims: those are in this node's claims ledger, and a member whose direct
 /// claims did not all land has that ledger walked for it. What is kept grows with the members and not with
 /// what is claimed while one is away, but for the claims on objects this node does not hold
-/// (ElsewhereClaim), which are kept by object, up to a bound, until no member is marked.
+/// (ElsewhereClaim), which are kept by object, up to a bound, until every member marked has them.
 ///
 /// A sealed journal under the node-local key, one frame a change, compacted once its frames outnumber what
 /// it holds by far. The attempts on the peers are in memory alone: after a restart a member that was marked
@@ -114,6 +114,8 @@ class DAGDA_EXPORT ClaimDebts {
   /// One was not, or the member is away: it is walked. Neither does anything for a ticket no longer
   /// outstanding, as one a walk has covered since.
   void failed(const NodeId& member, Ticket ticket) DANNAN_EXCLUDES(_mutex);
+  /// The same for every member `ticket` is still outstanding on. In memory alone: waits on nothing.
+  void failed(Ticket ticket) DANNAN_EXCLUDES(_mutex);
 
   /// What to do for `member`, which is present: the place to walk on from, or nothing. A member all of
   /// whose attempts landed has its mark cleared here; one with an attempt outstanding is left to it. Throws
@@ -127,12 +129,24 @@ class DAGDA_EXPORT ClaimDebts {
   /// `member` is a member no longer: its mark goes. False when it had none.
   bool retired(const NodeId& member) DANNAN_EXCLUDES(_mutex);
 
+  /// Lets go of the claims on objects not held here that every member marked has: its direct attempt
+  /// landed, or a walk begun after has ended. A node that is never without an attempt outstanding clears no
+  /// mark, and would fill the record. `apart` are members that keep none of these back and stay marked: one that
+  /// runs no store holds no copy, and one no roster knows may never return. How many went. The journal
+  /// loses them at its next compaction; found again at an open, they are walked again.
+  size_t drop_covered(const std::set<NodeId>& apart = {}) DANNAN_EXCLUDES(_mutex);
+
   /// The members marked, in id order.
   std::vector<NodeId> behind() const DANNAN_EXCLUDES(_mutex);
+  /// Those a walk is owed to or is under way on, in id order: a mark alone may be only a commit whose
+  /// attempt on the member is outstanding.
+  std::vector<NodeId> lacking() const DANNAN_EXCLUDES(_mutex);
   /// The claims kept on objects not held here, in order.
   std::vector<ElsewhereClaim> elsewhere() const DANNAN_EXCLUDES(_mutex);
   /// How many of those are kept.
   size_t elsewhere_size() const DANNAN_EXCLUDES(_mutex);
+  /// How many may be, past which owe() refuses.
+  size_t elsewhere_bound() const noexcept { return _elsewhere_max; }
   /// Frames in the journal now, for tests of what is written.
   size_t frames() const DANNAN_EXCLUDES(_mutex);
 
@@ -147,7 +161,14 @@ class DAGDA_EXPORT ClaimDebts {
   // The attempts on one member, since the start or since its walk began.
   struct Attempts {
     std::set<Ticket> outstanding;
-    bool missed = false;
+    // The first that was missed; zero for what was owed before the start.
+    std::optional<Ticket> missed;
+    // The first the walk in hand is made for, until it ends.
+    std::optional<Ticket> walked_for;
+
+    void miss(Ticket ticket) { missed = std::min(missed.value_or(ticket), ticket); }
+    // The first ticket whose claims the member may lack.
+    std::optional<Ticket> first_lacking() const;
   };
 
   void write(const NodeId& member, const Mark& mark) DANNAN_REQUIRES(_mutex);
@@ -168,7 +189,8 @@ class DAGDA_EXPORT ClaimDebts {
   std::unique_ptr<SealedJournal> _journal DANNAN_GUARDED_BY(_mutex);
   std::map<NodeId, Mark> _marks DANNAN_GUARDED_BY(_mutex);
   std::map<NodeId, Attempts> _attempts DANNAN_GUARDED_BY(_mutex);
-  std::set<ElsewhereClaim> _elsewhere DANNAN_GUARDED_BY(_mutex);
+  // Each with the last commit that made it; zero for one found at the open.
+  std::map<ElsewhereClaim, Ticket> _elsewhere DANNAN_GUARDED_BY(_mutex);
   bool _begun DANNAN_GUARDED_BY(_mutex) = false;
   Ticket _last_ticket DANNAN_GUARDED_BY(_mutex) = 0;
   size_t _frames DANNAN_GUARDED_BY(_mutex) = 0;

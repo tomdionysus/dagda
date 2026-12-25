@@ -83,4 +83,7 @@ DAGDA_EXPORT dannan::membership::NodeRecord placement_candidate(const dannan::id
 DAGDA_EXPORT std::vector<dannan::identity::NodeId> data_order(std::span<const uint8_t> key, const std::vector<dannan::membership::NodeRecord>& candidates,
                                                               size_t count);
 
+/// Whether a member's record shows it runs Dagda: an advert whose key starts "dagda".
+DAGDA_EXPORT bool shows_dagda(const dannan::membership::NodeRecord& record);
+
 }  // namespace dagda::store

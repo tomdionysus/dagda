@@ -22,6 +22,7 @@
 #include "dagda/contract/stopping.h"
 #include "dagda/heads/register_map.h"
 #include "dagda/store/messages.h"
+#include "dagda/store/placement.h"
 #include "dannan/contract/time_wait.h"
 #include "dannan/encoding/base.h"
 #include "dannan/identity/node_id.h"
@@ -1072,7 +1073,7 @@ bool Exchange::holds_none(const Peer& owner, const Message& reply) const {
   if (refusal->code == space_not_open) return (forms & forms_keep_both) != 0;
   // Only a member that runs no Dagda, or says that its Dagda keeps no heads: one with heads off over
   // a state that has the space handles no message either.
-  return refusal->code == "unrecognised" && owner.incarnation != NodeId{} && (!shows_dagda(owner) || (forms & forms_no_heads));
+  return refusal->code == "unrecognised" && owner.incarnation != NodeId{} && (!store::shows_dagda(owner) || (forms & forms_no_heads));
 }
 
 bool Exchange::replicate_accepted_head(const Peer& owner, const Record& record, const Acceptance& acceptance, FrameType frame, const TreePause& pause) {

@@ -52,7 +52,11 @@ class DAGDA_EXPORT StoreClaimBarrier final : public ClaimBarrier {
   std::vector<ObjectId> retain_data(const std::vector<ObjectId>& ids, const Dot& dot) override;
   /// Claims each CONTROL object on this node; false when the claim could not be recorded.
   bool retain_control_here(const std::vector<ObjectId>& ids, const Dot& dot) override;
-  /// Offers the commit's claims to the peers.
+  /// Marks every other member behind in the store's record; HeadsNotReady when that is full.
+  uint64_t owe_peers(const Dot& dot, const std::vector<ObjectId>& elsewhere) override;
+  /// Leaves each member still owed to the store's walk.
+  void leave_to_walk(uint64_t ticket) noexcept override { _store.leave_claims_to_walk(ticket); }
+  /// Makes the commit's claims on each member present.
   void retain_on_peers(const Dot& dot, const CommitClaims& claims, uint64_t ticket) override;
 
  private:

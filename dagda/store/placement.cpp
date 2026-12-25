@@ -72,4 +72,8 @@ std::vector<dannan::identity::NodeId> data_order(std::span<const uint8_t> key, c
   return out;
 }
 
+bool shows_dagda(const dannan::membership::NodeRecord& record) {
+  return std::any_of(record.adverts.begin(), record.adverts.end(), [](const auto& advert) { return advert.first.starts_with("dagda"); });
+}
+
 }  // namespace dagda::store
