@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**At 2026-12-25 07:32Z.** develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed. **It is merged on `feature/stack-090` (build/wt-stack, 8c620a585)**, the tracker's lock order (2fa7b135b) and the corrected late joiner included. Clang syntax only. One merge conflict, in `RegisterReachability::inventory`, resolved to the collector's `read` and `prove` with item 8's genesis condition.
+**At 2026-12-25 08:00Z.** develop is d39125acb, on both remotes. All of 0.9.0's code so far is stacked on it, local, not pushed. **It is merged on `feature/stack-090` (build/wt-stack, 224a7bc0a)**, the tracker's lock order (2fa7b135b) and the corrected late joiner included. Clang syntax only. One merge conflict, in `RegisterReachability::inventory`, resolved to the collector's `read` and `prove` with item 8's genesis condition.
 
 The branches in it, red and mend:
 - `feature/caught-up-count`: item 2a, 8cb4e9087, 8edea5f38. Red seen 5 of 5.
@@ -18,10 +18,17 @@ The branches in it, red and mend:
 - `feature/upgrade-guide` (b7aae39b6): docs/guide/upgrade.md.
 
 **Running, do not poll** (each prints its own summary; logs under /root/dagda-w015 as <tree>.log, <tree>-tests.log on build node C):
-- build node C, 1 core until 09:30Z: `unfounded-run.sh` (bgse9qboh; its green holds mend B's old form, so those two cases fail there, and the four below may), then `claims-run.sh` (item 9's four reds at b013ae76b; b4byv8n4t).
-- build node A, claim "main", 1 core until 10:51Z, in turn: `bound.sh` (boundred f14576fbc, boundgreen c540f9309 with all of NodeMaintenance; bkixdfmbc), `busy.sh` (bpuo4asrz; its tree is 0c6dfa501, fff985b52 with the free message numbers).
-- build node D, 3 cores until 10:00Z: `six.sh` (bubjrv3c7; in tip-build, logs <tree>-build.log and <tree>-tests.log), in this order: **stackB 8c620a585**, the stack's tip, the four findings and all of item 9 green; **stackF** df67a97e5, the pushed copies' four cases red (63716798a with the corrected cases); **stackE** ff88ea0d7, the fetched copies' red (2e11afe5e, free numbers, corrected cases); **stackA** ecaa2f929, finding 1 red, 2 and 4 green, 3's print; **stackC** 9f6ad65f7, item 7's mend out, its case must fail; **stackD** ba6e50b42, item 4's reform case must fail. A, C, D, E and F are scratch commits of build/wt-stackred, never merged. The same build serves the whole suite after.
+- build node C, 1 core until 09:30Z: `claims-run.sh` (item 9's four reds at b013ae76b; b4byv8n4t). `unfounded-run.sh` has ended (COMPLETED.md).
+- build node A, claim "main", 1 core until 10:51Z, in turn: `busy.sh` (bpuo4asrz; its tree is 0c6dfa501, fff985b52 with the free message numbers), then `bound.sh` again (bx99yajto; boundred f14576fbc, boundgreen c540f9309 with all of NodeMaintenance). Its first run built neither: g++ refuses the unbraced `if` round an EXPECT in `a_live_peers_garbage...`. Braced by hand in src and the three trees there; the stack has its own braces, so f14576fbc to c540f9309 and fff985b52 do not build with g++ on their own.
+- build node D, 3 cores until 10:00Z: `six.sh` (bubjrv3c7; in tip-build, logs <tree>-build.log and <tree>-tests.log), in this order: **stackB 8c620a585** ended: 187 pass, 3 fail (below); **stackF** df67a97e5, the pushed copies' four cases red (63716798a with the corrected cases); **stackE** ff88ea0d7, the fetched copies' red (2e11afe5e, free numbers, corrected cases); **stackA** ecaa2f929, finding 1 red, 2 and 4 green, 3's print; **stackC** 9f6ad65f7, item 7's mend out, its case must fail; **stackD** ba6e50b42, item 4's reform case must fail. A, C, D, E and F are scratch commits of build/wt-stackred, never merged. The same build serves the whole suite after.
 - build node A, claim "tracker-tsan", 1 core until 08:48Z: /root/dagda-tsan/run.sh, the lock-order case under TSan, red 1c6224f5a then green 326514a28 (bkmugkixn): b0928db98 and 2fa7b135b with the free message numbers, since no store opened on either (their first red failed for that and is void). Red is ThreadSanitizer's lock-order-inversion naming the hold and the gate; the case itself passes either way.
+
+- build node D, after `six.sh`: `own.sh` (b5eai69rh), then `diag.sh` (beqxr52c4; trees/stackG = 224a7bc0a, stackG-tests.log): the three failures of stackB with a helper that says what failed, item 8's two, the merge bound's two.
+
+**Open from the runs of 07:55Z:**
+- **stackB: node 1 back after a stop, and node 2 still behind on its claims a minute later**, in `ACopyRepairPlacesOnANewMember...`, `ACopyRepairPulls...`, `ACopyAskedForOn...` (seeds 74, 85, 86); 82, 83 and 84 pass through the same `see_the_first_pass_out`. Not explained. Dannan redials a seed and every known member each heartbeat, so a node 1 that never returned is unlikely; a walk that never ends would be ours. stackG's text decides; no mend before it. The four findings of shortgreen all pass on stackB.
+- **Item 8 is not whole: `AnInventoryLeavesNoView...` is red with the mend (line 409).** The view is mended, but a space not founded, whose founding a member not heard refuses, still sets `hold_pass` (exchange.cpp:2164: generation 1 or below), and a held pass collects nothing in any space. The case stands as written. With LDC: hold only for a replica that must recover or a founding known of (recommended), or keep the hold and say so. It touches what may be deleted, so no code before the ruling.
+- `WhatAPeersUnheardFoundingNamesIsNotCollected` failed red and green on its own setup only: the passes found the space here, at generation 2. It now asks that the peer's register is not here (62c1b0695); what it guards held in both.
 
 **Next, in order:**
 1. Read the runs as they end; mend what they show; counts to COMPLETED.md. Release each claim when its last job ends.

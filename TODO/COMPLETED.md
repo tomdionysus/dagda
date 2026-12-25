@@ -4994,6 +4994,10 @@ On develop at d39125acb. Hosted CI on it (run 51699661856) is green: check, tidy
 
 ### Runs read on 2026-12-25, morning (0.9.0's stack; not landed)
 
+- Item 8 on build node C (80de77166 with the lost-heads case red, 1468f9db9 green): red 5 of 6 failed; green the whole suite, 682 cases, 7 failed: mend B's two old forms (`ALivePeersGarbageGoesWhereTheHeadBeforeItsOwnWasMissed`, `AHeadThatIsNotTheOneAskedForProvesNoPeersAuthor`) and three of shortgreen's findings, all expected of that tree; and two of item 8's own, in the plan. Mended by it: the caught-up view, the converged read after an inventory, the lost heads.
+- stackB (8c620a585) on build node D: 190 named cases, 187 passed, 3 failed, in the plan. `HeadsMessages.LanesFramesAndADuplicateRegistration` passes.
+- `bound.sh`, first run: void, neither tree built.
+
 - `rest-run.sh`: emptyred 2 of 2, unheardred 5 of 5 and shortred 2 of 2 failed as designed. shortgreen (63492e81c): 688 ran, 682 passed, 6 failed: two
   are mend B's old form, four are the findings in ACTIVE.md.
 - Item 9's walk: walkred (85cba88b4) ten SimStore cases failed on their own assertions, 20 ClaimDebts cases passed; walkgreen (af167467c) nine of ten passed.
