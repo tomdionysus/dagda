@@ -720,6 +720,9 @@ OwedClaims Space::claim(const Dot& dot, const HeadFields& before, const HeadFiel
     report("control-claim-failed");
     throw std::runtime_error(std::string(control_unclaimed_refusal));
   }
+  // After the claims here, so the walk of a member that is behind covers them, and before the acceptance.
+  if (!_spec.policy.is_node_local() && !(claims.data.empty() && claims.control.empty()))
+    owed.ticket = OwedTicket(*_services.claims, _services.claims->owe_peers(dot, elsewhere));
   _services.claims->claimed();
   report("ok");
   return owed;
@@ -1001,7 +1004,9 @@ void Space::owe_claims(OwedClaims claims) {
   if (_services.owed_changed) _services.owed_changed();
 }
 
-void OwedTicket::leave() noexcept {}
+void OwedTicket::leave() noexcept {
+  if (const auto ticket = std::exchange(_ticket, 0); ticket != 0) _barrier->leave_to_walk(ticket);
+}
 
 OwedTicket& OwedTicket::operator=(OwedTicket&& other) noexcept {
   if (this == &other) return *this;
