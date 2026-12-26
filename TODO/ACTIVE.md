@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:28Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -21,9 +21,12 @@ maintainer chooses. **Our own fault, for step 7, test red first:** CONTROL is co
 removed something (`ledger/collector.cpp`, end of `control_gc_step`), and the maintenance compaction covers DATA only, so
 space stalls after a big removal: compact CONTROL as a maintenance stage until no dead bytes are left.
 
-**Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) (d) compiles on build node D since 20:23Z (`/root/dagda-5c`, `obj5c.py`, result in `obj.exit`, tree `2ca3b40fe`; claim `objects5d`):
-mend, release. (2) When build node C's `run45` ends: check counts 32, 31, 52 and
-the suite, release `step4`, record, tell LDC and (through LDC) Ath. (3) Run 5c and (d) on build node C's tree: the reds, then green. (4) Step 5 (e),
+**Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) (d)'s
+compile on build node D (`/root/dagda-5c`, claim `objects5d`): `node.cpp` failed because the tree shipped held an unresolved merge
+conflict; mended by the real merge, `feature/cluster-merges` `0176b6354` (origin), and compiled again there (`again.exit`). Release at the end.
+(2) When build node C's `run45` ends: check counts (red45 ran 32, 13 failed as expected; then 31, 52) and the suite, release `step4`, record, tell LDC and
+(through LDC) Ath. (3) Then `/root/dagda-base/run5cd.sh`, shipped and not started: 5c's two red trees (4 and 8 cases), (d)'s red
+tree (6), the green one (20 cases) and the suites they touch; result in `run5cd.exit`; claim first, giving way to Ilmarinen. (4) Step 5 (e),
 (f), then tell every host. (5) Header revision four with the seven host questions. (6) Step 6, then step 7's declaration. On "FORGE
 MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE MENDED"; Dannan for the several-keys model
 (step 12 only) and the asynchronous UserStore. Ilmarinen has the declaration's shape and is asked for nothing.
