@@ -93,7 +93,7 @@ announcement waits for fresh yeses.
      a held ledger of its own (`open_control_store` gives it `ledger/control`); a trie journal cut at damage (`before_cut`)
      loses records, found again as unknown only once the marker is there; what a host's `replication` means once
      classes are given; that Dagda 0.5.0 opens a state with the marker and other values (the revert rule).
-   - *5b, the local store and the pool: designed 19:30Z, tests and code next, in build/wt-classes.* From reading
+   - *5b, the local store and the pool: designed 19:30Z, tests written (`c13dc2d5d`, red, not compiled), code next, in build/wt-classes.* From reading
      `local_store.cpp` (line numbers there):
      - Only two of its ledger records are writes, both under the index lock: a loose install (860) and a packed one (919). The
        others are finds or removals and stay `record`.
