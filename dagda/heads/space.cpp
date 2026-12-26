@@ -368,6 +368,19 @@ std::optional<HeadHold> Space::hold(const SpaceView& view) const {
   return hold;
 }
 
+std::optional<Space::Kept> Space::kept() const {
+  constexpr int tries = 8;
+  auto before = usable_head_identities();
+  for (int attempt = 0; attempt < tries; ++attempt) {
+    auto held = held_beside(before);
+    auto after = usable_head_identities();
+    const auto same = [](const HeadIdentity& a, const HeadIdentity& b) { return a.hash == b.hash; };
+    if (std::is_permutation(before.begin(), before.end(), after.begin(), after.end(), same)) return Kept{std::move(before), std::move(held)};
+    before = std::move(after);
+  }
+  return std::nullopt;
+}
+
 std::vector<HeadIdentity> Space::usable_head_identities() const {
   clear_stale_set_aside();
   return _replica->usable_head_identities();

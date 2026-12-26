@@ -154,8 +154,9 @@ uint64_t stamp(const RegisterSpaces& registers, const Spaces* spaces) {
     const auto* space = spaces->find(id);
     if (!space) continue;
     any = true;
-    const auto heads = space->usable_head_identities();
-    stamp_space(hash, id, space->current_generation(), space->current_revision(), heads, space->held_beside(heads));
+    // Heads that would not stay still are in no inventory: with none in the stamp it matches none.
+    const auto kept = space->kept().value_or(Space::Kept{});
+    stamp_space(hash, id, space->current_generation(), space->current_revision(), kept.heads, kept.held);
   }
   return any ? as_generation(hash.finish()) : 0;
 }
@@ -443,11 +444,13 @@ contract::Reachability RegisterReachability::inventory(const std::function<void(
     uint64_t generation = 0;
     uint64_t revision = 0;
     try {
-      identities = space->usable_head_identities();
+      auto kept = space->kept();
+      if (!kept) throw std::runtime_error("the heads moved at every look");
+      identities = std::move(kept->heads);
+      held = std::move(kept->held);
       // A sole head held here and not yet read: the view moves to it, as a read would, so the
       // collector is not held behind a space no host has read since.
       const auto heads = space->usable_heads();
-      held = space->held_beside(identities);
       // One accepted and not among those read cannot be read here: what it refers to is unknown.
       for (const auto& at : identities)
         if (std::none_of(heads.begin(), heads.end(), [&](const Record& head) { return head.hash == at.hash; })) out.complete = false;
@@ -508,8 +511,10 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
     spaces_own.insert(authors.own.begin(), authors.own.end());
     if (authors.node) _known_nodes.insert(*authors.node);
     HeldSpace one{entry.id, {}, {}};
-    for (const auto& head : space->usable_heads()) one.heads.push_back(HeadIdentity{head.generation, head.hash});
-    if (one.heads.empty()) return std::nullopt;
+    auto kept = space->kept();
+    if (!kept || kept->heads.empty()) return std::nullopt;
+    one.heads = std::move(kept->heads);
+    one.held = std::move(kept->held);
     std::sort(one.heads.begin(), one.heads.end(), [](const HeadIdentity& a, const HeadIdentity& b) { return a.hash < b.hash; });
     hash.update(one.id.bytes);
     hash_u64(hash, one.heads.size());
@@ -517,7 +522,6 @@ std::optional<contract::Hash256> RegisterReachability::release_head() {
       hash_u64(hash, head.generation);
       hash.update(head.hash.bytes);
     }
-    one.held = space->held_beside(one.heads);
     hash_u64(hash, one.held.size());
     for (const auto& view : one.held) hash.update(view.hash.bytes);
     held.push_back(std::move(one));

@@ -846,6 +846,15 @@ class DAGDA_EXPORT Space {
   /// The views held whose heads are not among `standing`: read `standing` first, so a head replaced
   /// meanwhile is in one or the other.
   std::vector<SpaceView> held_beside(std::span<const HeadIdentity> standing) const { return _held->replaced(standing); }
+  /// What a sweep keeps of this space: its usable heads, and the views held whose heads no longer stand.
+  struct Kept {
+    std::vector<HeadIdentity> heads;  ///< The usable heads.
+    std::vector<SpaceView> held;      ///< Those held beside them.
+  };
+  /// Both as they stood at one moment. A merge published between a look at the heads and one at what is held
+  /// would be in neither, so the heads are read on either side until they agree. None when they moved at every
+  /// look, of which there are a few: nothing may be released on it. Waits on nothing.
+  std::optional<Kept> kept() const;
   /// The owner's judgement of the head `hash` a peer offers (SpaceSpec::admit): nothing to
   /// admit it, or why not; and Dagda's own (declaration_refusal), which stands before it. A head
   /// whose state cannot be had here is left to acceptance, which refuses it. Waits on what materializing it reads.

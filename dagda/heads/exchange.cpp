@@ -1367,6 +1367,11 @@ void Exchange::reconcile(const std::vector<Peer>& nodes, const Record& left, con
   const auto left_materialized = local.materialized(left.hash);
   const auto right_materialized = local.materialized(right.hash);
   if (!left_materialized || !right_materialized) throw MergeUnavailable("metadata merge head cannot be materialized");
+  // All a merge brings is named by one of its two heads, so both are held until it is published. One already
+  // replaced ends it: the caller reads the heads again.
+  const auto held_left = _space->hold(SpaceView{left.generation, 0, left.hash, left_materialized->state, {}});
+  const auto held_right = _space->hold(SpaceView{right.generation, 0, right.hash, right_materialized->state, {}});
+  if (!held_left || !held_right) return;
   const auto materialise_ms = stage_ms();
   const auto left_fields = codec.head_fields(left_materialized->state);
   const auto right_fields = codec.head_fields(right_materialized->state);
