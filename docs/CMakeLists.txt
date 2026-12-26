@@ -14,6 +14,7 @@ find_package(Doxygen 1.9 REQUIRED)
 
 set(DAGDA_DOC_HEADERS
   agree/durable_store.h
+  agree/space_founding.h
   context.h
   contract/in_flight.h
   heads/caught_up.h

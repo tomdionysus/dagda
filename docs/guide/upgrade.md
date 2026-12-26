@@ -74,6 +74,11 @@ Stop the node and copy its whole state directory, then upgrade it. The copy is t
 - **A node that votes through `dagda::agree::DurableStore` does not go back to a store in memory.** It
   would come up with no votes, having cast some, and could vote against them
   (@ref agreement "Agreement kept on disk").
+- **A space moved from a store in memory to `dagda::agree::DurableStore` waits to be founded.** Once every node
+  has been upgraded no store may vote, and none can be caught up from another. When the last node is up, look at
+  `dagda.agree.<space>.state` on it; if it says `unfounded`, run `SpaceFounding::found()` once, on one node
+  (@ref agreement "Founding a space whose stores are all empty"). Until then the space takes no change. What it
+  held in memory went with the old programs.
 - **A store a later Dagda kept slot floors in does not open here.** Dagda on Dannan 0.16.0 keeps each slot's
   stamp floor and forget floor; this version would drop them, and a lost floor is lost state, so it refuses
   such a file, naming it and the floor, and changes nothing. Go back only from the copy.

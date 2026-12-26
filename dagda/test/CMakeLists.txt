@@ -19,6 +19,7 @@ add_executable(dagda_tests
   three_in_a_row_test.cpp
   context_after_stop_test.cpp
   agree_durable_store_test.cpp
+  agree_founding_test.cpp
   contract_gates_test.cpp
   contract_include_direction_test.cpp
   contract_ioc_check_test.cpp

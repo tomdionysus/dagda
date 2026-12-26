@@ -272,6 +272,7 @@ void Node::prepare() {
   try {
     store::message::register_types(_context.routes());
     domain::message::register_wrap_types(_context.routes());
+    agree::message::register_founding_types(_context.routes());
     if (_options.heads) heads::message::register_types(_context.routes(), _options.exchange.types);
   } catch (const std::invalid_argument& error) {
     throw NodeRefused(std::string("Dagda's message types are registered already, so a store runs on this Dannan node: ") + error.what());
@@ -640,6 +641,41 @@ void Node::open() {
                              });
   }
 
+  _space_founding = std::make_unique<agree::SpaceFounding>(
+      agree::SpaceFounding::Parts{_context.identity().id(), [this] { return _context.nodes().members(); }, _context.agreement().table().genesis.nodes,
+                                  [this](const dannan::identity::NodeId& to, dannan::net::MessageType type, dannan::net::Bytes payload,
+                                         std::chrono::milliseconds deadline, agree::SpaceFounding::Answer done) {
+                                    for (const auto& peer : _context.nodes().roster()) {
+                                      if (peer.id != to) continue;
+                                      (void)_context.routes().call(
+                                          peer, type, std::move(payload), dannan::sched::FrameType::control, deadline, _context.time().executor(),
+                                          [done = std::move(done)](dannan::net::CallOutcome outcome) {
+                                            if (!outcome.reply) return done(std::nullopt, outcome.failure);
+                                            if (const auto refusal = dannan::net::refusal_of(*outcome.reply))
+                                              return done(std::nullopt, std::to_string(refusal->status) + " " + refusal->code + ": " + refusal->message);
+                                            done(std::move(outcome.reply->payload), {});
+                                          });
+                                      return;
+                                    }
+                                    done(std::nullopt, "this node has never heard from it");
+                                  },
+                                  [this](std::chrono::milliseconds delay, std::function<void()> task) { _context.time().after(delay, std::move(task)); },
+                                  [this](std::string space, std::chrono::milliseconds deadline, std::function<void(dannan::agree::Outcome)> done) {
+                                    _context.agreement().found(std::move(space), deadline, _context.time().executor(), std::move(done));
+                                  },
+                                  _context.time().executor(), _crypto.entropy, _context.logger("dagda.founding")},
+      _options.founding);
+  _context.routes().bind_deferred(agree::message::founding, [founding = _space_founding.get()](const dannan::membership::NodeRecord&, dannan::sched::FrameType,
+                                                                                               dannan::net::Message request, dannan::net::Answer& answer) {
+    const auto later = std::make_shared<dannan::net::Answer>(std::move(answer));
+    try {
+      founding->handle(request.payload, [later](dannan::net::Bytes reply) { (*later)({agree::message::founding_reply, std::move(reply), {}}); });
+    } catch (const dannan::net::DecodeError& error) {
+      later->fail(400, "invalid_request", error.what());
+    }
+    return dannan::net::Handled::deferred();
+  });
+
   _membership = std::make_unique<lease::RosterMembership>(_context.nodes(), _context.time().source());
   _keeper = std::make_unique<lease::LeaseKeeper>(*_membership, _context.time().source(), *_options.wall, _options.leases);
   if (_spaces) _head_lease_records = std::make_unique<lease::HeadLeaseRecords>(*_spaces, _context.time());
@@ -780,6 +816,8 @@ void Node::stop() {
   };
   // A reload in progress finishes before what it changes goes, and none starts after.
   dannan::contract::Lock reloading(_reload_mutex);
+  if (_space_founding) _context.routes().unbind(agree::message::founding);
+  close("space-founding", _space_founding);
   _keeper.reset();
   _head_lease_records.reset();
   _membership.reset();
@@ -1739,6 +1777,8 @@ void Node::stop_maintenance() {
 //   context_version; domain, domain.name, domain.role;
 //   restored.marks (restores found of the state directory, not cleared);
 //   keys.domain.seals, keys.node_local.seals (seals under each root key since the node opened);
+//   agree.<space>.state (working, recovering, unfounded, unknown) and .why (what an operator does
+//   about it), for each space served to space_founding();
 //   storage.used, storage.limit, storage.backends_online, storage.degraded,
 //   storage.barriers (the DATA pool); control.used, control.limit;
 //   data_store.loose_reaffirmation_fast_paths,
@@ -1827,6 +1867,22 @@ void Node::publish_status() {
   // Seals under each root key since the node opened (the nonce finding): a key takes about 2^32.
   if (_key) put("keys.domain.seals", u64(_key->seals()));
   if (_node_local) put("keys.node_local.seals", u64(_node_local->seals()));
+
+  if (_space_founding) {
+    dannan::contract::Lock lock(_agree_shown_mutex);
+    const auto states = _space_founding->states();
+    for (const auto& [space, state] : states) {
+      put("agree." + space + ".state", std::string(agree::space_state_name(state)));
+      put("agree." + space + ".why", agree::space_state_why(state));
+      _agree_shown.insert(space);
+    }
+    std::erase_if(_agree_shown, [&](const std::string& space) {
+      if (states.contains(space)) return false;
+      surface.withdraw("dagda.agree." + space + ".state");
+      surface.withdraw("dagda.agree." + space + ".why");
+      return true;
+    });
+  }
 
   if (_spaces) {
     const auto exchanges = _spaces->exchanges();

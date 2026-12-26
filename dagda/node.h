@@ -25,6 +25,7 @@
 #include <thread>
 #include <vector>
 
+#include "dagda/agree/space_founding.h"
 #include "dagda/contract/reachability.h"
 #include "dagda/contract/time_budget.h"
 #include "dagda/contract/turn_order.h"
@@ -363,6 +364,8 @@ struct DAGDA_EXPORT NodeOptions {
   MaintenanceOptions maintenance;
   /// The lease keeper's.
   lease::LeaseOptions leases;
+  /// The times an act of founding an agreement space keeps (Node::space_founding()).
+  agree::SpaceFoundingOptions founding;
   /// How often the node's figures are published to Dannan's Status surface.
   std::chrono::milliseconds status_interval{10000};
   /// The clock dates on disk are written by; the steady clock is the node's,
@@ -557,6 +560,10 @@ class DAGDA_EXPORT Node {
   const domain::WrapKey& wrap_key() const noexcept { return *_wrap; }
   /// Peers' wrap keys, fetched from each node and checked against its advert. Valid while running().
   domain::WrapKeys& wrap_keys() noexcept { return *_wrap_keys; }
+  /// Founds the agreement spaces a hosted system keeps in agree::DurableStore, over this node's
+  /// Agreement. The host serves each space here too, with the store it gave the Agreement; a node
+  /// that serves none answers for itself all the same. Valid while running().
+  agree::SpaceFounding& space_founding() noexcept { return *_space_founding; }
   /// The lease keeper, over Dannan's roster. Valid while running().
   lease::LeaseKeeper& lease_keeper() noexcept { return *_keeper; }
   /// Where leases are recorded. In the node's head spaces, so every node holding a scope
@@ -929,6 +936,12 @@ class DAGDA_EXPORT Node {
   bool _collector_pass = false;
   std::unique_ptr<store::Repair> _repair;
   std::unique_ptr<store::StorageServer> _server;
+
+  std::unique_ptr<agree::SpaceFounding> _space_founding;
+  // The spaces whose state the status shows. Taken with no other lock held, and none is taken inside it
+  // but the founding's and the surface's own.
+  dannan::contract::Mutex _agree_shown_mutex;
+  std::set<std::string> _agree_shown DANNAN_GUARDED_BY(_agree_shown_mutex);
 
   std::unique_ptr<lease::RosterMembership> _membership;
   std::unique_ptr<lease::LeaseKeeper> _keeper;

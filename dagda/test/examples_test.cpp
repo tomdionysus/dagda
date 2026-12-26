@@ -38,7 +38,7 @@ TEST_P(Examples, EachRunsAndSucceeds) {
   EXPECT_EQ(run(GetParam(), output), 0) << output;
 }
 
-INSTANTIATE_TEST_SUITE_P(Guides, Examples, ::testing::Values("registers", "leases", "fenced_write", "simulated"),
+INSTANTIATE_TEST_SUITE_P(Guides, Examples, ::testing::Values("registers", "leases", "fenced_write", "simulated", "caught_up", "agreement", "founding"),
                          [](const auto& example) { return example.param; });
 
 }  // namespace

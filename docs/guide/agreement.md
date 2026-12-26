@@ -50,6 +50,56 @@ A store that does not vote is caught up from the other replicas by
 has finished; from then on it votes, and after its next restart too. `recover()` reads from a
 majority of the replicas, so it ends uncommitted while too few of them can vote.
 
+## Founding a space whose stores are all empty
+
+A space whose every store is new, and none of them `fresh`, has no majority to recover from. It can be
+founded only by an act that shows no store in it has ever voted. The store gives such an act three calls;
+each answers with a `DurableStore::Founding`:
+
+- `founding()` says what the store can prove: whether it has kept anything, which acts it is bound to,
+  and the name of this opening of it, drawn afresh each time. A vote is kept before it is given, so a
+  store that has kept nothing has never voted.
+- `bind(act, opening)` stops the store voting until that act opens it. It is refused once the store has
+  kept anything, and if the store has been opened again since it was asked. The binding is on disk before
+  it is answered. A store holds its newest eight.
+- `open_for(act)` lets a store bound to that act vote. It is refused if anything was kept since the
+  binding. Asked again for the same act, it finishes what a crash or a full disk left undone.
+
+`agree::SpaceFounding` is that act, and every Dagda node has one: `Node::space_founding()`. The host serves
+each space there with the same store it gave the Agreement, on every node:
+
+@snippet founding.cpp serve
+
+An operator then has one node run `found()`, once:
+
+@snippet founding.cpp found
+
+The `FoundingReport` says `founded`, `already` (the space had voted, and nothing was changed) or `held`,
+with every member named and what its store could show. `look()` asks the same and changes nothing.
+
+- **A new cluster needs none of this.** Its stores are made `fresh`. Nor does a cluster whose stores vote
+  already, one node or many: upgraded in place, they go on voting.
+- **Every member of the agreed roster must answer**, whether it serves the space or not. One that is down, or
+  runs a Dagda without this call, holds the act by name: a majority is not enough, since the one missing may
+  hold a vote. Bring it back, upgrade it, or retire it (`dannan::Nodes::retire`) if it has left for good.
+- **The members' rosters are compared.** A member that one of them counts and this node does not holds the act
+  too: run it where that member is known, or retire it on every node.
+- **It may be run again, on any node.** That finishes an act a crash or a deadline left part done.
+- **Restore a backup first, if there is one.** Where every node lost the space, the act makes an empty one.
+- It waits `SpaceFoundingOptions::settle` between binding and opening, 11 seconds by default, so give it a
+  deadline well past that; 30 seconds is enough for a cluster that answers.
+
+Until then the space takes no change, and the node says so: `dagda.agree.<space>.state` is `unfounded`, with
+what to do in `dagda.agree.<space>.why` and a warning in the log. `recovering` means a member that answered
+has voted, so `recover()` is what is needed; `unknown`, that too few members have answered to say which.
+`SpaceFounding::state()` gives the same to the host. The members are asked again every
+`SpaceFoundingOptions::look_every`, 30 seconds by default, while the store here does not vote.
+
+An act binds every member and opens none until all of them are bound; opening a store on anything less may
+lose a committed write. A store that lost its log and still has its record of founding counts as having
+kept something, and `fresh` is not honoured for it. `recover()` still works on a bound store: once caught
+up from a majority, it votes.
+
 ## What can still be lost
 
 A keep is answered only after it was synced, and a crash drops only writes that were never

@@ -65,6 +65,8 @@ constexpr std::string_view label = "dagda/agree/1";
 constexpr std::string_view segment_suffix = ".seg";
 // The two copies of the note lie this far apart, so that one bad sector takes one of them.
 constexpr uint64_t note_spacing = 4096;
+// The acts of founding a store stays bound to; the oldest goes first.
+constexpr size_t most_bound = 8;
 
 constexpr uint8_t flag_held = 1;
 constexpr uint8_t flag_has_value = 2;
@@ -324,7 +326,10 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     if (_failed.load()) return;
     _ready.store(true);
     boost::asio::post(_strand, [self = shared_from_this()] {
-      if (self->_failed.load() || self->_marker.whole) return;
+      if (self->_failed.load()) return;
+      // Again, on the strand: a binding between the call and here had stopped it.
+      self->_ready.store(true);
+      if (self->_marker.whole) return;
       auto marker = self->_marker;
       marker.whole = true;
       try {
@@ -363,6 +368,22 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     out.failed = _failed.load();
     out.seals = _seals.load(std::memory_order_relaxed);
     return out;
+  }
+
+  void founding(std::function<void(Founding)> done) {
+    boost::asio::post(_strand, [self = shared_from_this(), done = std::move(done)]() mutable { self->answer(std::move(done), self->proof(false)); });
+  }
+  void bind(const Token& act, const Token& opening, std::function<void(Founding)> done) {
+    boost::asio::post(_strand, [self = shared_from_this(), act, opening, done = std::move(done)]() mutable {
+      const bool bound = self->bind_now(act, opening);
+      self->answer(std::move(done), self->proof(bound));
+    });
+  }
+  void open_for(const Token& act, std::function<void(Founding)> done) {
+    boost::asio::post(_strand, [self = shared_from_this(), act, done = std::move(done)]() mutable {
+      const bool opened = self->open_now(act);
+      self->answer(std::move(done), self->proof(opened));
+    });
   }
 
  private:
@@ -607,8 +628,12 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     out.u64(marker.head);
     out.u64(marker.synced);
     write(out, marker.floor);
-    const auto sealed = seal_file(aad_of(0), out.data());
-    const auto next = _directory / "state.next";
+    replace_file("state", seal_file(aad_of(0), out.data()));
+    _marker = marker;
+  }
+  // The whole of a small file, or the one there before.
+  void replace_file(const std::string& name, const Bytes& sealed) {
+    const auto next = _directory / (name + ".next");
     {
       auto mode = OpenMode::creating();
       mode.truncate = true;
@@ -617,9 +642,110 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       file->sync().or_throw();
       file->close().or_throw();
     }
-    _files.rename(next, _directory / "state").or_throw();
+    _files.rename(next, _directory / name).or_throw();
     _files.sync_directory(_directory).or_throw();
-    _marker = marker;
+  }
+
+  // ---- The act that founds the space.
+
+  // A store that lost its only segment goes on in the second, so the marker's part is needed too.
+  bool kept_anything() const { return _next != 1 || _synced != 0 || _marker.head != 1 || _marker.first != 1; }
+
+  Founding proof(bool done) const {
+    Founding out;
+    out.opening = _opening;
+    out.kept = kept_anything();
+    out.failed = _failed.load();
+    out.bound = _bound;
+    out.opened = _opened;
+    out.done = done && !out.failed;
+    return out;
+  }
+
+  bool is_bound(const Token& act) const { return std::find(_bound.begin(), _bound.end(), act) != _bound.end(); }
+
+  // The marker stays the one word on voting after a restart: `founding` is written before it, so a
+  // crash between the two leaves a store that never answered that it was bound, and may still vote.
+  bool bind_now(const Token& act, const Token& opening) {
+    if (_failed.load() || kept_anything() || _opened || opening != _opening) return false;
+    if (is_bound(act) && !_marker.whole && !_ready.load()) return true;
+    const auto before = _bound;
+    const bool voted = _ready.load();
+    return attempt(
+        "bind it to an act of founding",
+        [&] {
+          if (!is_bound(act)) {
+            if (_bound.size() == most_bound) _bound.erase(_bound.begin());
+            _bound.push_back(act);
+            write_founding();
+          }
+          _ready.store(false);
+          auto marker = marker_now();
+          marker.whole = false;
+          write_marker(marker);
+        },
+        [&] {
+          _bound = before;
+          _ready.store(voted);
+        });
+  }
+
+  // `opened` is written before the marker, so that what a crash or a full disk leaves between the two
+  // is finished by the same act asking again.
+  bool open_now(const Token& act) {
+    if (_failed.load()) return false;
+    if (_opened == act && _marker.whole) return true;
+    if (kept_anything() || !is_bound(act) || (_opened && _opened != act)) return false;
+    const auto before = _opened;
+    return attempt(
+        "open it for the act that founds its space",
+        [&] {
+          if (!_opened) {
+            _opened = act;
+            write_founding();
+          }
+          auto marker = marker_now();
+          marker.whole = true;
+          write_marker(marker);
+          _ready.store(true);
+        },
+        [&] { _opened = before; });
+  }
+
+  // A full disk refuses the call and `undo` takes back what memory held of it; any other fault stops
+  // the store.
+  template <class Step, class Undo>
+  bool attempt(std::string_view what, Step step, Undo undo) {
+    try {
+      step();
+      return true;
+    } catch (const StorageError& error) {
+      if (error.error().kind != ErrorClass::no_room) {
+        fail(error.what());
+        return false;
+      }
+      undo();
+      _logger.warn("the disk is full: the acceptor store " + _directory.string() + " could not " + std::string(what));
+    } catch (const std::exception& error) {
+      fail(error.what());
+    }
+    return false;
+  }
+
+  Bytes founding_aad() const {
+    Writer out;
+    out.raw(aad_of(0));
+    out.raw(bytes_of("founding"));
+    return out.take();
+  }
+  void write_founding() {
+    Writer out;
+    out.u8(format_version);
+    out.u8(_opened ? 1 : 0);
+    out.fixed(_opened.value_or(Token{}));
+    out.u8(static_cast<uint8_t>(_bound.size()));
+    for (const auto& act : _bound) out.fixed(act);
+    replace_file("founding", seal_file(founding_aad(), out.data()));
   }
 
   Bytes note_aad() const {
@@ -1204,7 +1330,9 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       }
     read_note();
     const auto marker = read_marker();
-    if (!marker && total == 0 && !_files.stat(_directory / "state")) return open_new(found);
+    _suite.entropy.fill(_opening);
+    const bool had_founding = read_founding();
+    if (!marker && total == 0 && !_files.stat(_directory / "state")) return open_new(found, had_founding);
 
     bool lost = !marker;
     std::vector<uint64_t> leftover;
@@ -1286,7 +1414,8 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     }
   }
 
-  void open_new(const std::map<uint64_t, uint64_t>& empties) {
+  // `had_founding`: that file outlived the log, so the store was opened before and may have voted.
+  void open_new(const std::map<uint64_t, uint64_t>& empties, bool had_founding) {
     for (const auto& [index, size] : empties) _files.remove(_directory / segment_name(index)).or_throw();
     // Every directory above, since any of them may have been made just now, or by a start that died.
     for (auto path = _directory; path.has_relative_path() && path != path.parent_path(); path = path.parent_path()) {
@@ -1294,12 +1423,15 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
       const auto synced = _files.sync_directory(path.parent_path());
       if (!synced && synced.error().kind != ErrorClass::denied) synced.or_throw();
     }
-    if (_noted > 0) _logger.warn("the acceptor store " + _directory.string() + " has lost every file but its note: it will not vote until it has caught up");
-    _synced = _noted;
+    if (_noted > 0 || had_founding)
+      _logger.warn("the acceptor store " + _directory.string() + " has lost every file but its " + (_noted > 0 ? "note" : "record of founding") +
+                   ": it will not vote until it has caught up");
+    // At least one, so that this start and every later one count it as having kept something.
+    _synced = had_founding ? std::max<uint64_t>(_noted, 1) : _noted;
     _next = _synced + 1;
     _segments.emplace(1, make_segment(1));
     Marker marker;
-    marker.whole = _options.fresh && _noted == 0;
+    marker.whole = _options.fresh && _synced == 0;
     marker.first = _next;
     marker.synced = _synced;
     write_marker(marker);
@@ -1358,6 +1490,34 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
     out.floor = read_ballot(in);
     in.finish();
     return out;
+  }
+
+  // Whether the file is there at all. One that does not open binds the store to nothing: the marker
+  // still says whether it votes.
+  bool read_founding() {
+    const auto path = _directory / "founding";
+    auto opened = _files.open(path, OpenMode::reading());
+    if (!opened) {
+      if (opened.error().kind == ErrorClass::absent) return false;
+      throw StorageError(opened.error());
+    }
+    auto& file = *opened.value();
+    Bytes sealed(static_cast<size_t>(std::min<uint64_t>(file.size().or_throw(), 4096)));
+    sealed.resize(file.read_at(0, sealed).or_throw());
+    const auto plain = open_file(sealed, founding_aad());
+    if (!plain) {
+      _logger.warn(path.string() + " does not open: the store is bound to no act of founding");
+      return true;
+    }
+    Reader in(*plain);
+    require_version(in.u8(), path, 0);
+    const bool was_opened = in.u8() != 0;
+    const auto act = in.fixed<16>();
+    if (was_opened) _opened = act;
+    const auto count = in.u8();
+    for (uint8_t i = 0; i < count; ++i) _bound.push_back(in.fixed<16>());
+    in.finish();
+    return true;
   }
 
   static void require_version(uint8_t version, const Path& path, uint64_t offset) {
@@ -1600,6 +1760,10 @@ class DurableStore::Core : public std::enable_shared_from_this<DurableStore::Cor
   std::unique_ptr<dannan::storage::Lock> _lock;
 
   Marker _marker;
+  // What the file `founding` holds, and this opening's name.
+  Token _opening{};
+  std::vector<Token> _bound;
+  std::optional<Token> _opened;
   // Oldest to newest; the newest is written to.
   std::map<uint64_t, Segment> _segments;
   // Frames sealed and not yet written to the newest segment.
@@ -1646,5 +1810,8 @@ void DurableStore::page(Slot slot, std::optional<Name> after, PageBounds bounds,
   _core->page(slot, after, bounds, std::move(done));
 }
 DurableStore::Figures DurableStore::figures() const { return _core->figures(); }
+void DurableStore::founding(std::function<void(Founding)> done) const { _core->founding(std::move(done)); }
+void DurableStore::bind(const Token& act, const Token& opening, std::function<void(Founding)> done) { _core->bind(act, opening, std::move(done)); }
+void DurableStore::open_for(const Token& act, std::function<void(Founding)> done) { _core->open_for(act, std::move(done)); }
 
 }  // namespace dagda::agree
