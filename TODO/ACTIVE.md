@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 17:55Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 18:05Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -34,39 +34,38 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis at this mome
      `probe_on`); no answer leaves the debt owed and sends nothing. Red first, on the unmended store.
      Prompt replication (3067) reads silence the same way; a put it sends in vain fails and is retried, so it is to
      be judged by itself, after.
-     NEXT: when build node C's two cores come (a `claim-board wait` is queued), restore `sim_store_test.orig`, copy the
-     base over `/root/dagda-base/src` and touch what changed, build -j2, run the two SimStore cases and the new one
-     (red expected on the new one only), mend, green, commit, push the base, tell LDC.
-  build node C: `/root/dagda-base` (build dir `build`, Dannan prefix `/root/dagda-0160c/prefix`, dumps `bt-*.log`). Its
-  `src/dagda/test/sim_store_test.cpp` carries a temporary dump and is NOT to be copied back: put
-  `/root/dagda-base/sim_store_test.orig` in its place before any gate or red run.
+     NEXT: build node C's cores are reserved for this about 19:16Z (`claim-board wait`, task of this session). The base with
+     the new test is ALREADY copied over `/root/dagda-base/src` (the diagnostic copy is gone; sums compared). Then:
+     `/root/dagda-base/hdr.sh` (syntax check of the header's third revision; `hdr.exit`, `hdr.log`) and
+     `/root/dagda-base/step2.sh '<filter>'` (build -j2, then the filter; `step2.exit`, `step2-build.log`,
+     `step2-run.log`). Filter: the new `DistributedStore` case, the two SimStore cases above, `StoreMessages.*`, and
+     the two calls-to-a-node-that-is-down cases at `sim_store_test.cpp:1068` and `1106`. Red expected on the new case
+     only. Then mend, green, commit, push the base, tell LDC.
+- **The merge list, ahead of the run.** `build/wt-merges` (`feature/cluster-merges`, from the base's `06057ff60`, LOCAL):
+  own-reads and claim-stripes merged clean (`029eac3f3`); the merge of background-share is IN PROGRESS, conflicts in
+  `CHANGELOG.md` and `dagda/node.cpp`; then space-founding (`dagda/node.cpp`). None of it compiled. When the base is
+  green, merge the base into it and carry the base forward to it; the suite once there.
+- **The header's third revision.** `build/wt-contract` (`feature/cluster-contract`), written, UNCOMMITTED, not yet
+  compiled (staged as `/root/dagda-base/hdr`): `BroughtHead`, `BroughtMerged`, `LateDataPort::read_head` and
+  `merge_head`; `EntryVersion`, `Covering` (`cannot_say`, `covers`, `does_not_cover`), `VersionedRead`,
+  `CoveringRead`, `EntryVersions`. Commit and push after the syntax check, merge into the base, tell LDC and Dannan
+  (entry 115, for Aonbharr).
 - **Step 3, write level and evidence.** `build/wt-writelevel` (`feature/write-level`, at d7e844f9a), seven files
   uncommitted, formatted, NEVER COMPILED: the skeleton `dagda/classed_objects.h/.cpp`, fourteen cases in
   `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`, both CMake lines. The mend is drafted in
   `build/scratch/classed_objects_mend.cpp`; the store's one line is `distributed_store.cpp:1201` (with
   `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named, else
   `kept / 2 + 1`).
-- **LDC's questions 3 and 4, to be answered.** (3) Does a revert to 0.6.1 or 0.5.0 work with set-aside by rename
-  alone? By reading: NO; the finding and what replaces it are in `TODO/2026-12-26-cluster-design-dagda-half.md`
-  under "The revert, corrected". (4) Is it ever wrong that a brought write below the frontier is kept because the
-  cluster still holds an OLDER write at the key? Yes, it can be: the cluster may have seen the brought write and its
-  removal, dropped both, and then taken a write whose stamp is older (a lagging clock, a late write kept as
-  written); older by stamp is not earlier in the cluster's order; and a keep-both space keeps siblings, so an older
-  one surviving proves nothing. The host may still choose to keep it, but as a choice, not as proof.
 
 **Next, in order.**
-1. Answer LDC's 3 and 4.
-2. Mend the two SimStore failures: mechanism proved first; the named cases; commit the number test's mend by itself;
-   push the base; tell LDC. The base is not called green before that.
-3. Step 3's red run: copy the seven files over `/root/dagda-base/src`, touch them, build -j2, run
+1. Step 2 as above: red, mend, green, push, tell LDC. The base is not called green before that.
+2. The header's third revision: checked, committed, pushed, told.
+3. Step 3's red run: copy the seven files over the build node C tree, touch them, build -j2, run
    `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
    16 expected, red on assertions; commit; the mend; green; commit; push; tell LDC.
-4. The merge list onto the base: own-reads (step 2a), claim-stripes, down-node-calls (conflict in
-   `fixtures/sim_nodes.h`), background-share (`CHANGELOG.md`, `node.cpp`), space-founding (`node.cpp`); the suite once
-   at the end; tell LDC, and Ath through LDC how a host learns of each own-reads exception.
-5. The header's third revision: a read of a batch's brought head (record, state bytes, a reader over its tree) and a
-   merge of it by the space's own `heads::Merge`, dots as written, refused below the dropped frontier unless the
-   host says so. Declarations first, code in step 9.
+4. The merge list onto the base; the suite once at the end; tell LDC, and Ath through LDC how a host learns of each
+   own-reads exception.
+5. Code for the header's late data and entry versions comes with step 9 and step 6.
 6. Step 4, the read's four answers. Today the read asks only the nodes present (`fetch_next`, near
    `distributed_store.cpp:3449`) and says `not_found` when every one ASKED said absent, so a member that is down is
    never counted. Sketch: `ReadResult` and `DataLocal` gain the peers that answered absent; `Members` returns
@@ -74,7 +73,7 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis at this mome
    Dagda holds names it; `named_and_gone` when a reference does (the seam is `StoragePool::ClaimCheck`,
    `storage_pool.h:181`); otherwise `copies_unreachable`, naming the unheard. Tests first.
 7. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
-   Read 4g entries 89 to 114. When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
+   4g's entries 89 to 119 are read (2026-12-26). When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
    look-alike `Refusal` and `Absence` by `using`.
 8. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
@@ -93,10 +92,10 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
   cover, cannot say (expired, marker dropped, restored copy; a claim is never given up on it). Keep-both spaces
   compare the dot against the head's clock, never the stamp; the version is a whole key's register's. (c) Macha's
   condition on 110 agreed: an old store answers nothing for the set's REGISTERS only.
-- LDC's five things are ANSWERED (2026-12-26).
 - Dagda waits on Dannan: the asynchronous `UserStore`; the 4.7 model
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
-  binding file. On LDC: which hosts besides Lir want the UserStore adapter.
+  binding file. On LDC: Lugh's view of the UserStore
+  adapter, and whether an administrator's removal is final.
 - Entry 110, ANSWERED to Dannan 2026-12-26 (LDC to be told): yes for a restored member, with three collisions. (1)
   Stores found whole and carried (4.8): their contents count as state in a close only where the opening has no
   deciding half without them, and a removal's record is not dropped between the decision that ends a seat and the end
@@ -1423,6 +1422,15 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **An entry's version answers one of three, and the default proves nothing (Dagda, 2026-12-26, entry 115; declared in
+  the header's third revision, for the hosts' reading).** `cannot_say` is the zero value; a key with neither value nor
+  marker is `cannot_say`; the version is opaque, bounded, and of the key's whole entry. A keep-both space is judged by
+  what the head has incorporated, never by which write is later. Reason: a claim freed wrongly gives one name to two
+  owners, while a claim kept too long is only an operator's act.
+- **A whole brought head is merged only by the space's own merge, and refused below the dropped frontier unless the
+  host says so (the same revision).** Reason: a host whose space is not a register map cannot choose key by key, and
+  nothing may be merged blind.
 
 - **The administrators' store adapter has five takers** (LDC, 2026-12-26: Lir, Kvasir, Mimir, Ilmarinen, Manannan), so
   it is built after step 6: one record per administrator under a random id, with room for a removal marker.
