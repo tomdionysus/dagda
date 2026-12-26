@@ -2104,3 +2104,36 @@ of the code (lines below are the tag's); the paths not read are named.
 - What it costs is therefore "sets aside what was written since the founding", not
   "loses it"; getting it back into a reverted cluster is the host's own work.
 - Every node reverts or none: a reverted node and a founded node are two clusters.
+
+### The revert, corrected (2026-12-26; replaces the first two points of the section above)
+
+LDC asked, with Macha's pins (0.5.0 live now; 0.6.1 if Macha 0.98.0 goes out first), whether those builds open what the
+new build writes and whether setting aside by rename is enough. Answered by reading 0.5.0 against the base; 0.6.1 was
+not read file by file, and nothing was run. **Rename alone is not enough**, for two reasons.
+
+1. **Custody.** The new line needs Dannan 0.15.0 or later, whose `dannan-custody upgrade` rewrites the node's custody
+   (a new node key, node-local counters sealed again, `identity/revocations` renamed). The old builds read only the
+   earlier form, and the changelog calls the move one way. Not read: whether the upgrade keeps the old files aside,
+   and what a counter restored to an older value may repeat.
+2. **Files appended in place.** The claims journal, the ledger tries (`journal.log`, `nodes-*`, `root`), the heads'
+   history and the packs hold old and new entries in one file, and a checkpoint or a history cut rewrites them. What
+   is newer than a point cannot be renamed away, and a journal position recorded at the act means nothing after a
+   checkpoint.
+
+What the old build would make of the files themselves:
+
+- Read as unchanged from 0.5.0 to the base: the sealed journal's frame, the retention journal's operations and state,
+  the trie's frames, the heads' sealed files and history frames. The base adds `author-proofs.meta` to a space's
+  directory, which 0.5.0 never lists.
+- NOT compatible: a head whose tree or register records use the forms added since (the spill leaves, and the
+  keep-both spaces' records). 0.5.0 has no reader for them. Whether any space of Macha's comes to hold one is to be
+  established on the copy.
+- Not read: the packs' own format file, the backend marker, the reference counts, the full list of new files.
+
+**The revert that replaces it.** At the act, with the node stopped, each node preserves its metadata whole beside
+itself: custody, the ledgers, the heads. That is small against the objects, which are not copied. Hard links serve only
+for files that are replaced and never for those appended in place, which need a real copy. A revert moves the newer
+metadata aside whole and puts the preserved set back; objects written since stay where they are, are claimed by
+nothing in the old ledgers, and collection is held until the operator has the report. Packs are the open point: the
+old build scans them and would find objects its ledgers do not name. All of this is to be proved on a copy, at Macha's
+real pin, before any live act.

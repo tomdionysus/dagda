@@ -6,186 +6,86 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 16:15Z by the Pis' clock. (The times written on today's working notes below, "16:20Z" to
-"17:40Z", were guessed and ran ahead of the clock; their order is right, their figures are not.) The detail behind
-each line is in "Working notes, 2026-12-26" below; the rulings are under "Decisions".
+State at 2026-12-26, 17:55Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
-Dannan's draft 4f line; work continuously; questions go to LDC in batches, never to the maintainer directly. Dagda's
-headers are the critical path. The release of it is Dagda 0.9.0, contract version 10, the one release (Decisions); every
-tag, bump or announcement still waits for fresh yeses.
+Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
+maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
+announcement waits for fresh yeses. Dagda holds no claim on the Pis at this moment.
 
 **In progress.**
-- Step 2, the one base: `feature/cluster-base`, now **0b4eda68e** (main checkout, local only). The release build
-  failed on build node C at 16:10Z (130 of 226; `exit=1`): six errors, all in `dagda/test/heads_caught_up_test.cpp`,
-  whose helper is `types()` (line 56) in the merged file while five lines from the other merged branch still called
-  it `numbers()`; the merge took both without conflict. **Mended in 0b4eda68e** (the name only, five lines), the file
-  copied to `/root/dagda-base/src`; not yet compiled. The claim was released when the build stopped. **Dagda waits
-  in the queue for 2 cores on build node C** (background task b1ajdh6ll, `claim-board wait build node C --only`; its
-  exit 0 is not a grant: check `claims_list`). No test has run.
-- LDC has the report (delivered before 16:20Z after two timed-out sends; the 16:55Z once written here was a guess): the base's fault and mend, the header's
-  new names, the 4g check's three objections, Dannan's taking of both sentences. No reply yet.
-- The header's second revision is WRITTEN in `build/wt-contract` (`dagda/context_v10.h`, 114 lines added, formatted,
-  NOT committed, never compiled): the ten items of this revision (item 8 is step 6's). New names: `LateKey`,
-  `LateKeys`, `KeptAsWritten`, `HandoverSide`, `ObjectLocal`; `LateDataPort::keys` and `keep_as_written`;
-  `Catalogue::look_fixed`; `ClassedObjects::ensure_local`; `ClassedWrite::spread`; `SpreadEvidence::members`;
-  `HandoverRead::held_register`, `brought_register`, `first`; `DomainEntry::fixed`; `not_known_decided` on
-  `DomainAnswer` and `DomainSpaceOpened`.
-- Step 3, write level and evidence: `build/wt-writelevel`, `feature/write-level` (at 0ac9744ba: it needs the base's
-  0b4eda68e and the revised header merged in before it compiles). `dagda/classed_objects.h` and `.cpp` are now the
-  SKELETON for commit 1 (rewritten 16:25Z, not committed, never compiled): every call posts an empty answer to the
-  caller's executor; `class_of` returns null; the constructor checks nothing yet. The constructor takes
-  `(Context::Objects&, NodeId self, DomainId domain, std::vector<ObjectClass> classes, Members members)`, `Members`
-  being `std::function<uint32_t(const ObjectClass&)>`: the members that may hold a class, in reach or not, asked at
-  each write (the composition root passes the agreed list's count; a test passes a lambda). `ensure_local` is
-  overridden. Classes may be empty. Still to write: `dagda/test/context_classed_objects_test.cpp`, the CMake lines,
-  `WriteOptions::spread`, one store test. Facts for them: `Context::Objects::write` takes `(data, WriteOptions,
-  deadline, executor, done)`; `ReadResult` has `answer` (`store::FetchAnswer`) and `object`; the helpers
-  `options(replication, write_copies, limit)` and `hold(type, gate)` are local to
-  `store_distributed_store_test.cpp` (lines 57 and 67) and are copied, not shared; `on_strand` is local to
-  `context_test.cpp` (77).
-- Dannan took the 4g check whole (its fourth pass, entries 72 to 88 of `draft4g-changes.md`; the draft is now 2771
-  lines): O1 in Dagda's corrected words, O2 both parts, O3 by the second mend plus a digest of the decided state the
-  proposer read. Dagda answered (about 16:25Z): keep the digest (a count does not name one value: an accepted, undecided
-  value may sit at a member behind); the digest is of the DECIDED state, over kind (nothing, value, removal), count
-  and bytes; a dropped record is taken from a holder, or the offer is refused as behind the floors. Dannan took those
-  as entry 88. A background agent is reading entries 72 to 88 against the draft; its report goes to
-  `build/scratch/4g-check-pass4.md`; judge it, then tell Dannan. New in Dannan's header: `SetState::holders_reached`;
-  the last reason is `numbers_spent`. Epona builds on "a decided space is one set".
-- Dannan asked (about 16:35Z) whether two lines that flooded Aonbharr's unfounded trial were Dagda's. They are
-  Dannan's: `dannan/placement/roster_driver.cpp:83` and `dannan/placement/served_gate.cpp:132` in the 0.16.0 tree the
-  trial ran (checked on build node B in Louhi's prefix; `libdagda.so.0.8.6` holds neither string). Told Dannan; nothing owed.
-  Dannan's contract-2 header corrections are committed as e34cf0bb on its `feature/contract-2`. Dannan waits on one
-  thing from Dagda: the read of 4g entries 72 to 88.
-- Dannan agreed the flood lines are its own (closed). Ilmarinen reported a read of a register space nobody has
-  written giving no value at generation 1 and asked whether 88cefefc3 was meant to change it. Answered: by design
-  (genesis is generation 1, `dagda/heads/record.h` and `record.cpp`); 88cefefc3 is the unfounded-space view fix and is
-  on the base; not run against Ilmarinen's probe. DOCS OWED with the 4f line: `docs/guide/registers.md` does not say
-  that an empty space reads generation 1, nor how "founded and empty" differs from "not founded".
-- 4g: Dannan took the read of entries 72 to 88 whole in a FIFTH pass (entries 89 to 101 of
-  `../dannan/build/draft4g-changes.md`, the draft now 2856 lines; NOT yet read by Dagda). It took one kind,
-  "nothing held", for an offer's read key, and asked whether Dagda's decided spaces need the engine to tell "never
-  written" from "removed": answered NO (see Decisions). Dannan will send its model's result; Dagda asked that one
-  mutation be a weakened drop. Open, unhurried: read entries 89 to 101; Dannan did not re-read 4.2 to 4.6 or 8.
-- Step 4's "named, and gone": the store has the seam already (`StoragePool::ClaimCheck`, `storage_pool.h` near 181,
-  "whether an object is claimed here"); inject the same question into `ContextClassedObjects`.
-- STEP 4, found while the suite ran (nothing written yet): today the store's read asks only the nodes present
-  (`ranked(id)`, then the active peers without the extents advert; `distributed_store.cpp` `fetch_next` near 3449 to
-  3469) and concludes `not_found` when every one ASKED said absent (`fetch->all_absent`), so a member that is down
-  and may hold the object is never counted: that is the hole the four answers close. `ReadResult` names who did not
-  answer (`given_up`) but not who answered absent. Sketch: (a) the store's `ReadResult` and `DataLocal` gain the
-  peers that answered they do not hold it, sorted (evidence; tracked beside `fetch->silent`); (b)
-  `ContextClassedObjects::Members` returns the members' identities, not a count (the count is its size; the test
-  helper `members(count)` is rewritten to give identities, no case weakened); (c) `none` only when every member
-  that may hold the class answered absent and no reference Dagda holds names it; `named_and_gone` when all answered
-  absent and a reference names it (where a node learns that locally is still to be looked up: the claims ledger);
-  otherwise `copies_unreachable` with `unheard` naming the members not heard. Tests first, red, as step 3.
-- THE BASE BUILDS (release, build node C, exit 0, no error line; the build ended 16:47Z). The header's second revision
-  passed its one syntax-only compile and is committed: 2bd42dd22 on `feature/cluster-contract` (origin and forge),
-  sha256 c9c752f4326d0026554f9ee7a78bdb88c8c58b9d0ca279571995d347bc5d1b2f; merged into the base (d7e844f9a, LOCAL
-  ONLY until the suite is in) and fast-forwarded into `build/wt-writelevel`. LDC told of both.
-- THE BASE'S SUITE, once, on build node C (built at 0b4eda68e): 1827 ran, 1753 passed, 71 skipped, 3 FAILED, 9 disabled.
-  NOT green: `feature/cluster-base` (d7e844f9a) stays local until mended. LDC has been told.
-  1. The pinned message numbers: MENDED, uncommitted in the main checkout (`store_messages_test.cpp:554`: the case
-     now pins the names the numbers come from, 0.16.0's rule); `StoreMessages.*` 18 of 18 on build node C.
-  2. and 3. `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere`, `...PullsOntoANewMemberIsClaimedThere`: STEADY,
-     fail alone too, at `sim_store_test.cpp:2584` (`see_the_first_pass_out`): node 1 returns, node 2 sees it with its
-     store, and node 2's claims, copies and control owed are not made good. That helper came in after the
-     `dannan-0160` branch point, so it had never run on Dannan 0.16.0. CAUSE NOT KNOWN. Known from a log dump of
-     the wait: no failed call is logged by any node; one "every claim made here is made on" line (node not told);
-     node(s) log "bootstrap: deadline of 30000 ms passed before an answer" twice; the io thread is at 100% CPU for
-     the whole wait. To look at next: whether node 2's owed pass is stuck in one call or starved of the world's
-     time (`run_paced`, `fixtures/sim_nodes.h:55`; `owed_loop`, `distributed_store.cpp:2299`), and what Dannan
-     0.16.0 changed for a node that returns. build node C's `/root/dagda-base/src/dagda/test/sim_store_test.cpp` carries
-     the dump and is NOT to be copied back; the original is `/root/dagda-base/sim_store_test.orig`.
-  The build node C claim was released 2026-12-26; take one for each run. After the mend: the three named cases, push the
-  base, tell LDC. Then step 3's red run: put `sim_store_test.orig` back, copy the seven changed files of
-  `build/wt-writelevel` over `/root/dagda-base/src` and touch them, build -j2, run
-  `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
-  check 16 ran; commit red; then the mend (`build/scratch/classed_objects_mend.cpp`, one line at
-  `distributed_store.cpp:1201`).
-- ANSWERED TO LDC (2026-12-26). (a) Ilmarinen: the hand-over does not cover a head space with a host's codec, merge
-  and tree; the header's THIRD REVISION is to add a read of the batch's brought head (record, state bytes, a reader
-  over its tree) and a call that merges it by the space's own `heads::Merge`, dots as written; declarations first,
-  code in step 9. Open: what the merge may do below the dropped frontier; intent, refused unless the host says so.
-  Dannan needs nothing changed for it. (b) Lir's UserStore adapter: yes if the interface is Dannan's, two hosts use
-  it, and it holds no policy; after step 6. Dannan OWNS the interface (`dannan/admin/sign_on.h` on its develop,
-  today one synchronous `users()`), will make it asynchronous with a deadline, a named result and held and sought;
-  LDC is asked which hosts want it. (c) `below_frontier`: by position, never by time away; 3.9 now says so.
-- OWED TO DANNAN: a check of 4g entry 110 (4.7): "seen to hold" ends with a member's incarnation, a new incarnation's
-  seat starts from what its opening gives it, and its old store answers no ask and no promise. Is it what Dagda
-  would build, and does it break step 11's seeding from old stores? 4g entries 89 to 114 are otherwise unread.
-- Step 3's red commit is ready but for the header: `build/wt-writelevel` (fast-forwarded to the base, 0b4eda68e) holds
-  the tests, both CMake lines, `WriteOptions::spread` (declared, read nowhere yet) and two store tests
-  (`AReplicatedWriteThatNamesItsSpreadWaitsForThatManyCopies`, `ASpreadAboveTheCopiesKeptIsTheCopiesKept`), all
-  formatted, none compiled. It needs the header's second revision merged in first (syntax check, commit on
-  `feature/cluster-contract`, merge). The mend is drafted in `build/scratch/classed_objects_mend.cpp` (drop it over
-  `dagda/classed_objects.cpp` after the red run) and the store's one line is `distributed_store.cpp:1201`: with
-  `kept = max(1, set.size())`, the floor is 1 for persisted, `min(options.spread, kept)` when a spread is named,
-  else `kept / 2 + 1`. That line is the only place the majority is computed.
-- Step 3's test file in `build/wt-writelevel`: fourteen cases in
-  `dagda/test/context_classed_objects_test.cpp` (suite `ContextClassedObjects`). Still to do for the red commit: the
-  two CMake lines (`classed_objects.cpp` in `dagda/CMakeLists.txt`, the test after `context_after_stop_test.cpp` in
-  `dagda/test/CMakeLists.txt`), `WriteOptions::spread` with one store test, clang-format, merge the base (0b4eda68e)
-  and the revised header in, one red run on a claimed Pi. The cores on build node C are Dagda's (claim to 18:50Z): the
-  base's build restarts first.
-- Step 3's test file, the facts it was written from:
-  `dagda/test/context_classed_objects_test.cpp`, namespace `dagda::v10`, anonymous; includes
-  `dagda/classed_objects.h`, `dagda/store/messages.h` (`store::message::put_object`),
-  `dagda/test/fixtures/cluster.h`, `dagda/test/fixtures/store.h` (`test::pattern(size, salt)`, `test::numbered(n)`,
-  `test::wait_until`), `dannan/test/fixtures/gate.h` (`Gate::enter_and_wait`, `wait_for_entries(n)`, `open`;
-  `GateOpener opener(gate)`). Built as `ContextClassedObjects objects(a.api().objects(), a.id(), domain::domain_v1,
-  classes, [n](const ObjectClass&) { return n; })`; "another domain" is `domain::node_local_domain(a.id())`, its
-  name `domain::to_string(id)`. The write's deadline is `how.options.deadline` (WriteOptions has one), a
-  non-positive one throws. The class's copies are not yet the store's replication (that is step 5): a test cluster
-  sets `options.store.replication` to the class's copies. To let one peer's put through and hold the rest, one
-  shared counter in the interpose on every peer (the first `put_object` passes, later ones wait at the gate).
-  `ReadResult`: `object` (ObjectData, `->bytes`), `source`, `answer` (`FetchAnswer::ok|not_found|try_later`), `end`,
-  `given_up`. `ReplicaEvidence`: `node`, `state` (`ReplicaState::acknowledged|pending|refused`), `in_set`, `why`.
-  `dagda/test/CMakeLists.txt` lists test files one a line in `add_executable(dagda_tests ...)` (add after
-  `context_after_stop_test.cpp`); the library's source list is in `dagda/CMakeLists.txt` (not yet read).
-- The header check's `tu.cpp` now names every new type and is on build node C beside the revised header
-  (`/root/dagda-contract`; local copy `build/scratch/tu.cpp`).
-- Draft 4g: Dagda's check is DONE and SENT to Dannan (2026-12-26, about 16:50Z; the whole of it in
-  `build/scratch/4g-check.md`): 38 entries stand; three objections with schedules (entries 35 to 38, the floor
-  clause of the removal record's drop, Dagda's own sentence, withdrawn: see Decisions; entry 23, the telling must
-  not ride on a difference of summaries; entry 39, a key read and not changed keeps a stale value under the offer's
-  ballot at a member behind); seven wordings (25, 26, 32, 47, 48, 49, 50). Awaiting Dannan's answer. None touches
-  the header or steps 1 to 9: objections 1 and 2 land in step 10, 3 in step 12.
+- **Step 2, the one base.** `feature/cluster-base` d7e844f9a (main checkout, LOCAL ONLY, one uncommitted test edit).
+  It builds. Its suite, once, on build node C: 1827 ran, 1753 passed, 71 skipped, 3 FAILED, 9 disabled. NOT green.
+  1. The pinned message numbers: mended (`store_messages_test.cpp`, near 554), 18 of 18, uncommitted.
+  2. and 3. `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere` and `...PullsOntoANewMemberIsClaimedThere`,
+     steady, at `see_the_first_pass_out` (`sim_store_test.cpp:2584`), never run on Dannan 0.16.0 before.
+     KNOWN: three backtraces, about 13 s and 17 s apart, all show node 2's owed thread waiting inside `settle_owed` ->
+     `put_on` -> `call_and_wait` (a DATA copy to a peer); owed copies 2, control 2; node 1 holds neither the copy nor
+     its claim. The pass never gets past that call, so control debts and claims are never reached.
+     NOT KNOWN: whether it is one call that is never answered or one call after another timing out.
+     Next: the deadlines (`object_transfer_call`, `peer_call_watch()` at `distributed_store.cpp:5473`), and the watch:
+     Dannan 0.16.0's simulated transport now keeps the call's own watch (`sim/nodes.h` 155, 397), and the fixture's
+     `WorldBoundTransport::watch_call` keeps a second one, said in its comment to go when Dannan's does.
+     `run_paced` spins by design; 100% CPU on the test's thread is no fault.
+  build node C: `/root/dagda-base` (build dir `build`, Dannan prefix `/root/dagda-0160c/prefix`, dumps `bt-*.log`). Its
+  `src/dagda/test/sim_store_test.cpp` carries a temporary dump and is NOT to be copied back: put
+  `/root/dagda-base/sim_store_test.orig` in its place before any gate or red run.
+- **Step 3, write level and evidence.** `build/wt-writelevel` (`feature/write-level`, at d7e844f9a), seven files
+  uncommitted, formatted, NEVER COMPILED: the skeleton `dagda/classed_objects.h/.cpp`, fourteen cases in
+  `context_classed_objects_test.cpp`, two store tests, `WriteOptions::spread`, both CMake lines. The mend is drafted in
+  `build/scratch/classed_objects_mend.cpp`; the store's one line is `distributed_store.cpp:1201` (with
+  `kept = max(1, set.size())`: floor 1 for persisted, `min(options.spread, kept)` when a spread is named, else
+  `kept / 2 + 1`).
+- **LDC's questions 3 and 4, to be answered.** (3) Does a revert to 0.6.1 or 0.5.0 work with set-aside by rename
+  alone? By reading: NO; the finding and what replaces it are in `TODO/2026-12-26-cluster-design-dagda-half.md`
+  under "The revert, corrected". (4) Is it ever wrong that a brought write below the frontier is kept because the
+  cluster still holds an OLDER write at the key? Yes, it can be: the cluster may have seen the brought write and its
+  removal, dropped both, and then taken a write whose stamp is older (a lagging clock, a late write kept as
+  written); older by stamp is not earlier in the cluster's order; and a keep-both space keeps siblings, so an older
+  one surviving proves nothing. The host may still choose to keep it, but as a choice, not as proof.
 
 **Next, in order.**
-1. When the cores are Dagda's (check `claims_list`): `cd /root/dagda-base && nice -n 19 ninja -C build -j2 >
-   build.log 2>&1; echo exit=$? > build.exit` in the background (the 130 done are kept); fix what else the compile
-   shows; release; claim again; `build/dagda_tests` once; exact counts; release; push the base to origin and forge;
-   tell LDC the result, the fault and the counts.
-2. Under the same claim as the build's end: the header's one syntax-only compile (the revised header is already
-   at `/root/dagda-contract/dagda/context_v10.h`; add the new types to `tu.cpp` first; the command is in the 15:53Z
-   note), then commit, push both remotes, merge into the base, tell LDC the commit and sha256.
-3. (Done: the 4g check is answered.) When Dannan replies, read what it took and what it did not.
-4. The merge list onto the base: own-reads (step 2a), claim-stripes, down-node-calls, background-share,
-   space-founding; each conflict read first; the suite once at the end; tell LDC when M.16 is green, and Ath (through
-   LDC) how a host learns of each own-reads exception.
-5. Step 3's commit 1 (skeleton and tests, red on assertions, one red run on a claimed Pi), then the mend. Before
-   commit 1: `read` becomes a stub; the header's oversize-bytes claim goes; classes may be empty; a class with
-   spread 0, spread above copies or a repeated name is rejected; the tests as revised in the "17:20Z" note, written
-   against the revised header's `members` and `ClassedWrite::spread`.
-6. Step 4 (the four-answer read), then steps 5 to 12 of the build order. Step 5 changes the contract for object
-   classes: tell every host, Ilmarinen by name, and Macha.
-7. When the base is on a Dannan carrying `dannan/cluster/reason.h`: replace the look-alike `Refusal` and `Absence`
-   by `using`.
+1. Answer LDC's 3 and 4.
+2. Mend the two SimStore failures: mechanism proved first; the named cases; commit the number test's mend by itself;
+   push the base; tell LDC. The base is not called green before that.
+3. Step 3's red run: copy the seven files over `/root/dagda-base/src`, touch them, build -j2, run
+   `--gtest_filter='ContextClassedObjects.*:DistributedStore.AReplicatedWriteThatNamesItsSpread*:DistributedStore.ASpreadAboveTheCopiesKept*'`,
+   16 expected, red on assertions; commit; the mend; green; commit; push; tell LDC.
+4. The merge list onto the base: own-reads (step 2a), claim-stripes, down-node-calls (conflict in
+   `fixtures/sim_nodes.h`), background-share (`CHANGELOG.md`, `node.cpp`), space-founding (`node.cpp`); the suite once
+   at the end; tell LDC, and Ath through LDC how a host learns of each own-reads exception.
+5. The header's third revision: a read of a batch's brought head (record, state bytes, a reader over its tree) and a
+   merge of it by the space's own `heads::Merge`, dots as written, refused below the dropped frontier unless the
+   host says so. Declarations first, code in step 9.
+6. Step 4, the read's four answers. Today the read asks only the nodes present (`fetch_next`, near
+   `distributed_store.cpp:3449`) and says `not_found` when every one ASKED said absent, so a member that is down is
+   never counted. Sketch: `ReadResult` and `DataLocal` gain the peers that answered absent; `Members` returns
+   identities, not a count; `none` only when every member that may hold the class answered absent and no reference
+   Dagda holds names it; `named_and_gone` when a reference does (the seam is `StoragePool::ClaimCheck`,
+   `storage_pool.h:181`); otherwise `copies_unreachable`, naming the unheard. Tests first.
+7. Steps 5 to 12. Step 5 changes the contract for object classes: tell every host, Ilmarinen by name, and Macha.
+   Read 4g entries 89 to 114. When the base is on a Dannan carrying `dannan/cluster/reason.h`, replace the
+   look-alike `Refusal` and `Absence` by `using`.
+8. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
+   "founded and empty" differs from "not founded".
 
 **Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
 for a read; that merged data needs no founding; that one place decides whether a node may vote. Carried from before
 the stop: the law text; Ilmarinen's held-token question; `durable` after a clean stop.
 
 **Who waits on what.**
-- Dannan waits on Dagda: the 4g check. Dagda waits on Dannan: `registers.h`'s final shape; whether Dannan at Macha's
-  pin opens over a binding file; the model of 4.7 (step 12 only). Settled: Dannan took the removal-marker
-  sentence in Dagda's words (section 10 and 3.10) and `no_entry` for a fixed domain whose identity has not arrived
-  (no new name); a new reason `numbers_spent` comes last in its list and does not touch Dagda's half.
-- LDC and the hosts wait on Dagda: the base's result and counts; the header's second revision; each piece as it lands.
-- Owed to peers from before the stop (in the block "State at the stop"): replies to Mimir and Hearth; fold-rule
-  figures for LDC; Lugh's P8.3 run and Hearth's cut-off write are theirs to send.
+- Dagda waits on Dannan: a reply to the answer on entry 110 (below); the asynchronous `UserStore`; the 4.7 model
+  (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
+  binding file. On LDC: which hosts besides Lir want the UserStore adapter.
+- Entry 110, ANSWERED to Dannan 2026-12-26 (LDC to be told): yes for a restored member, with three collisions. (1)
+  Stores found whole and carried (4.8): their contents count as state in a close only where the opening has no
+  deciding half without them, and a removal's record is not dropped between the decision that ends a seat and the end
+  of the opening that replaces it. (2) An adopter answering a close under a new incarnation (4.9) gives evidence for
+  the hand-over, never choosable state. (3) Founding over old stores (step 11): the founder's opening takes its
+  state from its own stores; later joiners bring theirs as late data. Decided sets only.
+- LDC and the hosts wait on Dagda: the base's result; each piece as it lands.
+- Owed to peers from before the stop: replies to Mimir (large-object draft 3) and Hearth; fold-rule figures for LDC.
+  Lugh's P8.3 run and Hearth's cut-off write are theirs to send.
 
 ### Working notes, 2026-12-26 (the detail behind the above, oldest first)
 
@@ -1503,6 +1403,15 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **The header's third revision is accepted by LDC, and Lir's administrators live in a merged space, later write
+  wins (LDC, 2026-12-26).** Dannan extends `UserStore` in its kit; Dagda's adapter for it comes after step 6, on three
+  conditions: the interface is Dannan's, at least two hosts use it, and it holds no policy.
+
+- **A revert is not set-aside by rename alone; the metadata is preserved whole at the act (Dagda's proposal,
+  2026-12-26, from reading 0.5.0 and the base; nothing run; for LDC).** Reason: custody is rewritten in a form the old
+  build cannot read, and journals, tries and packs are appended in place, so what is newer than a point in them cannot
+  be renamed away. Objects are still never copied. Corrects the found-over section of Dagda's half.
 
 - **Dagda's decided spaces do not need the engine to tell "never written" from "removed" (2026-12-26, answered to
   Dannan).** Reason: the register condition `absent()` already answers both alike; the one case that tells them
