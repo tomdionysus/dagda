@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -72,7 +72,7 @@ reference as DATA, and its delta lost the reference's kind.
 **`run7c.sh` with its `red7c`, `part7c`, `broken7c` and `green7c` trees is on build node C**, not started; it refuses before `run7b.exit`.
 Expected: red7c 10 ran, 9 failed; part7c (no guard) 1 of 1 failed on `own` and the undeclared space's nodes, not on `dropped`;
 broken7c 2 of 2 failed; green7c 9 of the 10 named pass, `WhatAPeerReplacedGoesHereToo` waiting on the members' answer, the
-suites beside it green. `build/scratch/t7c` holds the trees unpacked (green3, red3, part3, broken3). Next
+suites beside it green. `build/scratch/t7c` holds the trees unpacked (green3, red3, part3, broken3). Next:
 the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
@@ -1646,6 +1646,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### What a declared head names beside its tree is the owner's to list in full (Dagda, 2026-12-26)
+
+`HeadFields::named_data` and `named_control` are read by the provider and kept; the codec is their only source. Why: the collector
+cannot find them in a head it does not understand, and without them declaring a space would free what its heads name (a retirement
+batch, for one). Whether the mutation refuses a claim on an object the next head does not list is open (see "Resume here").
 
 ### The spaces have a CONTROL epoch of their own, moved by time as well (Dagda, 2026-12-26)
 Any open register or declared space gives one, and it moves with the heads' stamp and after each retry window. Why: the sweep needs a
