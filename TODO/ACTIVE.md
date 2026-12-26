@@ -1,12 +1,46 @@
 # Dagda - Active Work
 
-Last updated: 2026-12-25 (UTC). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
+Last updated: 2026-12-26 (UTC). `COMPLETED.md` is the record; `README.md` says what each dated design file is and its state.
 The maintainer: complete the TODO autonomously, flag him for the apt upload. Every hosted system gets up to date on Dannan and
 Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-**Order (LDC, 2026-12-25; the maintainer: "All resume please"):** the 0.16.0 repin (done, LDC has the hash); the repeated-pass runs (done); the runs owed on 9cfe467f9; then the rest of 0.9.0. **One run of a forced case, never more**, and its count of tests checked. Any new port goes to LDC first: live nodes drop inbound by default.
+**2026-12-26: the stop is lifted and the cluster design is the work.** The maintainer stopped all development on
+2026-12-25 about 22:00Z ("So, STOP all development."), and lifted it on 2026-12-26 through LDC: "build stop is lifted for
+everyone - BUT the focus is on building out and integrating with the new Dannan/Dagda structure. All Tir projects must
+conform to it ASAP. Everything comes through you. All questions are posed to me, here." and "work can start on the stable
+parts ... in parallel complete the spec by negotiation, and finish it autonomously." Questions go to LDC in batches, never
+to the maintainer directly. LDC runs the critical path, and **Dagda's headers are the critical path.**
+
+- **The design:** Dannan's draft 4f, `../dannan/build/cluster-design-draft4f-2026-12-26.md` (sha256 1fd014fad51e7ccb), with
+  the rulings of rounds one to thirty in `../dannan/TODO/2026-12-25-cluster-model.md` (on its develop worktree). All
+  fourteen hosts and Dagda answered "no objection". Dagda's half, every condition it raised and how each was taken, is
+  `build/scratch/state-table-dagda-half.md` (untracked; to be brought into `TODO/` as a dated design file).
+- **What the design makes Dagda build** (nothing built yet): many domains a node through one catalogue per storing system,
+  domains made and ended at run time and on a cut-off node; object classes inside a domain (round twenty-nine, a contract
+  change, hosts told when it lands, Ilmarinen by name); a one-node write level with the spread reached as evidence, a
+  shortfall a report and not a refusal; the object read's four answers (found, `copies_unreachable`, not found,
+  `named_and_gone`) on a repair-complete record of one key per member; the delete rule on merged spaces (writer and number
+  on every register, a dropped frontier per space, the late judgement, `options_differ`); collection only when every member
+  answered or was retired, with the keep time after a founding again; late data handed to the host and `read_handover`; a
+  brought domain decided or ended by its host (round thirty); founding over old stores in place, identities and keys kept;
+  decided spaces on Dannan's engine with formations, the close, the opened and held marks, removal records and both floors;
+  then offers over several keys, which wait on the model of 4.7.
+- **Faults of ours found by reading during the stop, none run, none mended:** T13 the later-write-wins merge ignores
+  expiry; T14 fork detection and the writer's turn only for a merge that reads the fork; T15 a commit is refused for an
+  object with no reachable copy; T16 the hybrid clock refuses its own writes and a peer's whole head; T17 an object read
+  asks only nodes heard within `dead_after`, a false "not found", live in 0.8.6. Each is mended inside the build above.
+- **Owed to LDC now:** the numbered build order; the first header, version 10 of the contract for the stable parts
+  (`dagda/context_v10.h` on `feature/cluster-contract`, off the stack, pushed to both remotes, for hosts' fakes); answers
+  to Q1 (a key turning decided: creation first, then the merged removal, never one commit), Q2 (stores in place at a
+  founding over, and the revert) and Q3 (the header to fake against). Each piece is reported to LDC as it lands.
+- **Stopped runs, not restarted:** the gain case's pair on build node D (the tree /root/dagda-w015 is part-built from a killed
+  compile), the unfounded-reasons cases, the watch chain, the member-count red (`count-red.sh`, superseded as a mend by the
+  design), item B. Whether any still runs is decided against the build order, not resumed by rote. build node A is down.
+- Everything below this block is the state at the stop; where it differs from this block, this block stands.
+
+**Order before the stop (LDC, 2026-12-25; the maintainer: "All resume please"):** the 0.16.0 repin (done, LDC has the hash); the repeated-pass runs (done); the runs owed on 9cfe467f9; then the rest of 0.9.0. **One run of a forced case, never more**, and its count of tests checked. Any new port goes to LDC first: live nodes drop inbound by default.
 
 **Running (21:45Z):**
 - **The repin is green, pushed and shared: 6c77b6dac** (COMPLETED.md). The read-only pair is on all four Pis at /root/dagda-0160c (`dagda-prefix/usr`, `prefix/usr`); LDC told the waiters, Manannan links it. Nothing left here until Dannan 0.16.0 is tagged.
