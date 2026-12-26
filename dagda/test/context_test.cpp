@@ -301,6 +301,7 @@ constexpr bool objects_wait_without_a_deadline =
     requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.put_here(id, data, dannan::sched::FrameType::loader); } ||
     requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.put_deferred_here(id, data); } ||
     requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.put_deferred_here(id, data, dannan::sched::FrameType::loader); } ||
+    requires(Objects& objects, const ObjectId& id, std::span<const uint8_t> data) { objects.cache_local(id, data); } ||
     requires(Objects& objects, const ObjectId& id) { objects.ensure_local(id); } ||
     requires(Objects& objects, const ObjectId& id) { objects.ensure_local(id, true); };
 
@@ -316,6 +317,7 @@ constexpr bool deadline_forms_stand = requires(Objects& objects, Control& contro
                                                const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline) {
   objects.put_here(id, data, dannan::sched::FrameType::loader, deadline);
   objects.put_deferred_here(id, data, dannan::sched::FrameType::loader, deadline);
+  objects.cache_local(id, data, deadline);
   objects.ensure_local(id, ReadOptions{}, deadline);
   control.ensure_local(id, deadline);
   control.offer(ids, deadline);
