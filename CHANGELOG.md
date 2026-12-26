@@ -35,6 +35,13 @@ and the storage key (below).
 
 Changed:
 
+- **An asynchronous call into the store is answered by its deadline, its wait for a worker included.** `write`, `read`,
+  `copies`, `control_copies`, `ensure_local`, `ensure_control_local`, `offer_control`, `retain`, `remove` and
+  `unreferenced` are queued for the store's workers. Most began their
+  deadline only when a worker came, and none was answered while every worker was busy, a silent peer enough to keep one so. The
+  deadline now runs from the call. A call it ends in the queue never begins and is taken out of the queue; one begun
+  late has only what is left; and a call still queued as the store stops is answered, where it was dropped. A `write`
+  or `read` whose options name no deadline still has none of its own (`store_call_bound_test.cpp`).
 - **One space nobody can found no longer stops the node's work for the others.** A space whose founding was refused,
   for a member not heard from say, held back garbage collection for every space of the node, and stopped repair and
   the local stages in each pass that tried it; on a node waiting for another to found it, it held back what the

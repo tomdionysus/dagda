@@ -52,6 +52,7 @@
 #include "dannan/contract/scope.h"
 #include "dannan/contract/thread_safety.h"
 #include "dannan/contract/time_source.h"
+#include "dannan/contract/time_wait.h"
 #include "dannan/net/message.h"
 
 namespace dagda::store {
@@ -1089,6 +1090,21 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// Queues a job for the workers; false when `ephemeral_bytes` would take the
   /// ephemeral queue past its bound.
   bool submit(std::function<void()> job, size_t ephemeral_bytes = 0);
+  /// Why a queued call is answered by its refusal: its deadline passed before a worker came
+  /// or the store is stopping, and it never began; or it began and threw.
+  enum class Unrun : uint8_t { late, stopping, failed };
+  /// A call's answer when its job gives none. It posts the answer, never tells it inline.
+  using Refuse = std::function<void(Unrun, const std::string& why)>;
+  /// Queues a caller's asynchronous call, its deadline running from now, the wait for a worker
+  /// included. Exactly one of three answers it: a worker, `run` given what is left of the
+  /// deadline; the deadline, on the node's time, or the store's stop, each by `refuse`, and then
+  /// `run` never begins. None for a deadline: the call has none, and `run` is given
+  /// no_caller_deadline.
+  void submit_call(std::optional<std::chrono::milliseconds> deadline, std::function<void(std::chrono::milliseconds)> run, Refuse refuse);
+  /// Answers the queued call as late, unless a worker or the stop took it first.
+  void expire_call(uint64_t serial);
+  /// The nodes present but this one, sorted: who has not said, for a call that asked nobody.
+  std::vector<dannan::identity::NodeId> peers_present() const;
   void worker_loop(std::stop_token stop);
   /// A copy acknowledged by `node` outside a write's own calls (prompt
   /// replication, a ticket's catch-up): every ticket for `id` hears of it.
@@ -1323,10 +1339,21 @@ class DAGDA_EXPORT DistributedStore final : public ControlObjectSource {
   /// The calls to peers the store waits on, which the stop ends.
   contract::InFlightCalls _calls{"the store is stopping; the call to the peer was cancelled"};
 
-  /// The workers' queue. Lock order: taken with no other lock held.
+  /// The workers' queue. Lock order: taken with no other lock held but Shared::alive, by a
+  /// call's timer; only a timer's own locks are taken under it.
   mutable dannan::contract::Mutex _jobs_mutex;
   std::condition_variable_any _jobs_wake;
-  std::deque<std::function<void()>> _jobs DANNAN_GUARDED_BY(_jobs_mutex);
+  /// A job queued. A caller's call carries its refusal and its deadline's timer, the store's own
+  /// work neither.
+  struct Job {
+    std::function<void()> run;
+    Refuse refuse;
+    std::shared_ptr<dannan::contract::TimeWait> timer;
+  };
+  /// By serial, so in the order queued. Whoever takes a job out answers it: a worker, its
+  /// deadline or the stop.
+  std::map<uint64_t, Job> _jobs DANNAN_GUARDED_BY(_jobs_mutex);
+  uint64_t _next_job DANNAN_GUARDED_BY(_jobs_mutex) = 0;
   bool _jobs_stopped DANNAN_GUARDED_BY(_jobs_mutex) = false;
   size_t _ephemeral_bytes DANNAN_GUARDED_BY(_jobs_mutex) = 0;
   std::vector<std::jthread> _workers;

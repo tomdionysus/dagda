@@ -310,6 +310,10 @@ struct ReplicaRecord {
   bool running = false;
 };
 
+// Why a queued call was answered without having begun.
+constexpr const char* call_late = "the deadline passed before the call began";
+constexpr const char* call_stopping = "the store is stopping";
+
 // A local copy left undone on purpose, already logged.
 struct Skipped {};
 
@@ -968,6 +972,16 @@ DistributedStore::~DistributedStore() {
   for (auto& worker : _workers) worker.request_stop();
   for (auto& worker : _workers)
     if (worker.joinable()) worker.join();
+  // No worker is left and no timer reaches the store: what is still queued is answered here.
+  std::map<uint64_t, Job> left;
+  {
+    Lock lock(_jobs_mutex);
+    left.swap(_jobs);
+  }
+  for (auto& [serial, job] : left) {
+    if (job.timer) job.timer->cancel();
+    if (job.refuse) job.refuse(Unrun::stopping, call_stopping);
+  }
   _local_writer.request_stop();
   _local_copy_wake.notify_all();
   if (_local_writer.joinable()) _local_writer.join();
@@ -1128,6 +1142,14 @@ uint64_t DistributedStore::reachability_epoch() const noexcept {
 
 // ---- Workers ---------------------------------------------------------------
 
+namespace {
+// A read's or write's own deadline, where zero is none.
+std::optional<std::chrono::milliseconds> own_deadline(std::chrono::milliseconds deadline) {
+  if (deadline.count() <= 0) return std::nullopt;
+  return deadline;
+}
+}  // namespace
+
 bool DistributedStore::submit(std::function<void()> job, size_t ephemeral_bytes) {
   {
     Lock lock(_jobs_mutex);
@@ -1147,26 +1169,82 @@ bool DistributedStore::submit(std::function<void()> job, size_t ephemeral_bytes)
         inner();
       };
     }
-    _jobs.push_back(std::move(job));
+    _jobs.emplace(_next_job++, Job{std::move(job), {}, {}});
   }
   _jobs_wake.notify_one();
   return true;
 }
 
+void DistributedStore::submit_call(std::optional<std::chrono::milliseconds> deadline, std::function<void(std::chrono::milliseconds)> run, Refuse refuse) {
+  std::optional<dannan::contract::TimePoint> until;
+  if (deadline) until = _time.now() + *deadline;
+  auto job = [this, until, run = std::move(run), refuse] {
+    const auto left = left_of(until);
+    // Taken as its deadline passed: it has not begun, and is not begun now.
+    if (until && left->count() <= 0) return refuse(Unrun::late, call_late);
+    try {
+      run(*left);
+    } catch (const std::exception& error) {
+      refuse(Unrun::failed, error.what());
+    }
+  };
+  {
+    Lock lock(_jobs_mutex);
+    if (!_jobs_stopped) {
+      const auto serial = _next_job++;
+      auto& queued = _jobs.emplace(serial, Job{std::move(job), std::move(refuse), {}}).first->second;
+      // Armed under the lock, so neither a worker nor the timer finds the job half made. The
+      // timer reaches the store only while it lives; the stop answers what it leaves.
+      if (until)
+        queued.timer = dannan::contract::TimeWait::start(_executor, _time, *until, [weak = std::weak_ptr<Shared>(_shared), serial] {
+          const auto shared = weak.lock();
+          if (!shared) return;
+          ReadLock alive(shared->alive);
+          if (shared->store) shared->store->expire_call(serial);
+        });
+      lock.unlock();
+      _jobs_wake.notify_one();
+      return;
+    }
+  }
+  refuse(Unrun::stopping, call_stopping);
+}
+
+void DistributedStore::expire_call(uint64_t serial) {
+  Job late;
+  {
+    Lock lock(_jobs_mutex);
+    const auto found = _jobs.find(serial);
+    if (found == _jobs.end()) return;
+    late = std::move(found->second);
+    _jobs.erase(found);
+  }
+  late.refuse(Unrun::late, call_late);
+}
+
+std::vector<NodeId> DistributedStore::peers_present() const {
+  std::set<NodeId> out;
+  for (const auto& node : _context.nodes().active())
+    if (node.id != _self) out.insert(node.id);
+  return {out.begin(), out.end()};
+}
+
 void DistributedStore::worker_loop(std::stop_token stop) {
   while (true) {
-    std::function<void()> job;
+    Job job;
     {
       Lock lock(_jobs_mutex);
       _jobs_wake.wait(lock.native(), stop, [&]() DANNAN_REQUIRES(_jobs_mutex) { return !_jobs.empty() || _jobs_stopped; });
-      // Jobs still queued as the store goes are dropped: an ephemeral write
-      // among them is lost, as its level allows.
+      // Of the jobs still queued as the store goes, the destructor answers the callers'
+      // calls; the store's own are dropped, and an ephemeral write among them is lost, as
+      // its level allows.
       if (stop.stop_requested() || _jobs_stopped) return;
-      job = std::move(_jobs.front());
-      _jobs.pop_front();
+      job = std::move(_jobs.begin()->second);
+      _jobs.erase(_jobs.begin());
     }
+    if (job.timer) job.timer->cancel();
     try {
-      job();
+      job.run();
     } catch (const std::exception& error) {
       _logger.warn(std::string("store job failed: ") + error.what());
     }
@@ -1671,18 +1749,23 @@ void DistributedStore::write(const ObjectId& id, Bytes data, WriteOptions option
     boost::asio::post(executor, [done = std::move(done), evidence = std::move(evidence)] { done(evidence); });
     return;
   }
-  auto job = [this, id, bytes = std::move(data), options, executor, done]() {
-    auto evidence = run_write(id, bytes, options);
-    boost::asio::post(executor, [done, evidence = std::move(evidence)] { done(evidence); });
-  };
-  if (!submit(std::move(job))) {
-    WriteEvidence refused_evidence;
-    refused_evidence.id = id;
-    refused_evidence.ack_level = options.ack_level;
-    refused_evidence.settled = true;
-    refused_evidence.lost = true;
-    boost::asio::post(executor, [done = std::move(done), refused_evidence] { done(refused_evidence); });
-  }
+  const auto ack_level = options.ack_level;
+  submit_call(
+      own_deadline(options.deadline),
+      [this, id, bytes = std::move(data), options, executor, done](std::chrono::milliseconds left) mutable {
+        if (options.deadline.count() > 0) options.deadline = left;
+        auto evidence = run_write(id, bytes, options);
+        boost::asio::post(executor, [done, evidence = std::move(evidence)] { done(evidence); });
+      },
+      [id, ack_level, executor, done](Unrun unrun, const std::string&) {
+        WriteEvidence refused;
+        refused.id = id;
+        refused.ack_level = ack_level;
+        refused.settled = true;
+        // One that never began landed nowhere; one that threw may have landed.
+        refused.lost = unrun != Unrun::failed;
+        boost::asio::post(executor, [done, refused = std::move(refused)] { done(refused); });
+      });
 }
 
 ObjectId DistributedStore::put(std::span<const uint8_t> data, WriteOptions options) {
@@ -3083,15 +3166,20 @@ size_t DistributedStore::control_owed_count() const { return _owed ? _owed->cont
 void DistributedStore::send_copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                                    std::function<void(CopyCount)> done, bool control) {
   auto shared = std::make_shared<std::function<void(CopyCount)>>(std::move(done));
-  const bool queued = submit([this, id, deadline, executor, shared, control] {
-    auto count = control ? control_copies(id, deadline) : copies(id, deadline);
-    boost::asio::post(executor, [shared, count = std::move(count)]() mutable { (*shared)(std::move(count)); });
-  });
-  if (!queued) {
-    CopyCount none;
-    none.id = id;
-    boost::asio::post(executor, [shared, none]() mutable { (*shared)(std::move(none)); });
-  }
+  submit_call(
+      deadline,
+      [this, id, executor, shared, control](std::chrono::milliseconds left) {
+        auto count = control ? control_copies(id, left) : copies(id, left);
+        boost::asio::post(executor, [shared, count = std::move(count)]() mutable { (*shared)(std::move(count)); });
+      },
+      [this, id, executor, shared](Unrun, const std::string&) {
+        // Nobody was asked, this node included: every node present has not said.
+        CopyCount none;
+        none.id = id;
+        none.unanswered = peers_present();
+        none.unanswered.insert(std::lower_bound(none.unanswered.begin(), none.unanswered.end(), _self), _self);
+        boost::asio::post(executor, [shared, none = std::move(none)]() mutable { (*shared)(std::move(none)); });
+      });
 }
 
 // ---- Prompt replication ----------------------------------------------------
@@ -3248,11 +3336,19 @@ void DistributedStore::prompt_replication_loop(std::stop_token stop) {
 ReadResult DistributedStore::read(const ObjectId& id, ReadOptions options) { return read_impl(id, options); }
 
 void DistributedStore::read(const ObjectId& id, ReadOptions options, boost::asio::any_io_executor executor, ReadDone done) {
-  auto job = [this, id, options, executor, done]() {
-    auto result = read_impl(id, options);
-    boost::asio::post(executor, [done, result = std::move(result)] { done(result); });
-  };
-  if (!submit(std::move(job))) boost::asio::post(executor, [done = std::move(done)] { done(ReadResult{}); });
+  const auto deadline = own_deadline(options.deadline);
+  submit_call(
+      deadline,
+      [this, id, options = std::move(options), executor, done](std::chrono::milliseconds left) mutable {
+        if (options.deadline.count() > 0) options.deadline = left;
+        auto result = read_impl(id, options);
+        boost::asio::post(executor, [done, result = std::move(result)] { done(result); });
+      },
+      [executor, done](Unrun unrun, const std::string&) {
+        ReadResult none;
+        if (unrun == Unrun::late) none.end = ReadEnd::timed_out;
+        boost::asio::post(executor, [done, none = std::move(none)] { done(none); });
+      });
 }
 
 std::optional<Bytes> DistributedStore::get(const ObjectId& id, ReadOptions options) {
@@ -4198,15 +4294,17 @@ ControlLocal DistributedStore::ensure_control_local(const ObjectId& id, std::chr
 void DistributedStore::ensure_control_local(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                                             std::function<void(ControlLocal)> done) {
   auto shared = std::make_shared<std::function<void(ControlLocal)>>(std::move(done));
-  const bool queued = submit([this, id, deadline, executor, shared] {
-    auto local = ensure_control_local(id, deadline);
-    boost::asio::post(executor, [shared, local = std::move(local)]() mutable { (*shared)(std::move(local)); });
-  });
-  if (!queued) {
-    ControlLocal stopping;
-    stopping.why = "the store is stopping";
-    boost::asio::post(executor, [shared, stopping = std::move(stopping)]() mutable { (*shared)(std::move(stopping)); });
-  }
+  submit_call(
+      deadline,
+      [this, id, executor, shared](std::chrono::milliseconds left) {
+        auto local = ensure_control_local(id, left);
+        boost::asio::post(executor, [shared, local = std::move(local)]() mutable { (*shared)(std::move(local)); });
+      },
+      [executor, shared](Unrun, const std::string& why) {
+        ControlLocal none;
+        none.why = why;
+        boost::asio::post(executor, [shared, none = std::move(none)]() mutable { (*shared)(std::move(none)); });
+      });
 }
 
 bool DistributedStore::ensure_control_local_within(const ObjectId& id, std::chrono::milliseconds bound, dannan::sched::FrameType frame) {
@@ -4277,11 +4375,17 @@ void DistributedStore::offer_control(std::vector<ObjectId> ids, std::chrono::mil
                                      std::function<void(ControlOffer)> done) {
   auto shared = std::make_shared<std::function<void(ControlOffer)>>(std::move(done));
   auto input = std::make_shared<std::vector<ObjectId>>(std::move(ids));
-  const bool queued = submit([this, input, deadline, executor, shared] {
-    auto offered = offer_control(*input, deadline);
-    boost::asio::post(executor, [shared, offered = std::move(offered)]() mutable { (*shared)(std::move(offered)); });
-  });
-  if (!queued) boost::asio::post(executor, [shared]() mutable { (*shared)(ControlOffer{}); });
+  submit_call(
+      deadline,
+      [this, input, executor, shared](std::chrono::milliseconds left) {
+        auto offered = offer_control(*input, left);
+        boost::asio::post(executor, [shared, offered = std::move(offered)]() mutable { (*shared)(std::move(offered)); });
+      },
+      [this, executor, shared](Unrun, const std::string&) {
+        ControlOffer none;
+        none.given_up = peers_present();
+        boost::asio::post(executor, [shared, none = std::move(none)]() mutable { (*shared)(std::move(none)); });
+      });
 }
 
 ControlOffer DistributedStore::offer_control(const std::vector<ObjectId>& input, std::chrono::milliseconds deadline) {
@@ -4561,15 +4665,15 @@ void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectI
 
 void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer, ClaimScope scope,
                               std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, RetainDone done) {
-  auto job = [this, type, ids, dot, writer = std::move(writer), scope, deadline, executor, done]() {
+  auto run = [this, type, ids = std::move(ids), dot, writer = std::move(writer), scope, executor, done](std::chrono::milliseconds left) {
     RetainOutcome outcome;
     try {
       if (type == contract::RetentionClass::data) {
-        auto claim = retain_data(ids, dot, writer, deadline);
+        auto claim = retain_data(ids, dot, writer, left);
         outcome.unheld = std::move(claim.unheld);
         outcome.given_up = std::move(claim.given_up);
       } else {
-        auto claim = retain_control(ids, dot, scope, writer, deadline);
+        auto claim = retain_control(ids, dot, scope, writer, left);
         // The barrier lets a commit pass with every object dropped; a caller is told that
         // nothing was claimed, and which objects were not.
         std::vector<ObjectId> asked = ids;
@@ -4586,11 +4690,11 @@ void DistributedStore::retain(contract::RetentionClass type, std::vector<ObjectI
     }
     boost::asio::post(executor, [done, outcome = std::move(outcome)] { done(outcome); });
   };
-  if (!submit(std::move(job))) {
+  submit_call(deadline, std::move(run), [executor, done](Unrun, const std::string& why) {
     RetainOutcome refused;
-    refused.why = "the store is stopping";
-    boost::asio::post(executor, [done = std::move(done), refused = std::move(refused)] { done(refused); });
-  }
+    refused.why = why;
+    boost::asio::post(executor, [done, refused = std::move(refused)] { done(refused); });
+  });
 }
 
 // ---- The instant delete ----------------------------------------------------
@@ -4701,29 +4805,31 @@ RemoveEvidence DistributedStore::remove(const std::vector<ObjectId>& input, cons
 
 void DistributedStore::remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
                               boost::asio::any_io_executor executor, RemoveDone done) {
-  auto job = [this, ids, observed, writer = std::move(writer), deadline, executor, done]() {
+  auto run = [this, ids, observed = std::move(observed), writer = std::move(writer), executor, done](std::chrono::milliseconds left) {
     RemoveEvidence evidence;
     try {
-      evidence = remove(ids, observed, writer, deadline);
+      evidence = remove(ids, observed, writer, left);
     } catch (const std::exception& error) {
       evidence.sought = ids;
       evidence.why = error.what();
     }
     boost::asio::post(executor, [done, evidence = std::move(evidence)] { done(evidence); });
   };
-  if (!submit(std::move(job))) {
+  submit_call(deadline, std::move(run), [ids, executor, done](Unrun, const std::string& why) {
     RemoveEvidence refused;
-    refused.sought = std::move(ids);
-    refused.why = "the store is stopping";
-    boost::asio::post(executor, [done = std::move(done), refused = std::move(refused)] { done(refused); });
-  }
+    refused.sought = ids;
+    std::sort(refused.sought.begin(), refused.sought.end());
+    refused.sought.erase(std::unique(refused.sought.begin(), refused.sought.end()), refused.sought.end());
+    refused.why = why;
+    boost::asio::post(executor, [done, refused = std::move(refused)] { done(refused); });
+  });
 }
 
 // ---- What nothing names ----------------------------------------------------
 
 void DistributedStore::unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, UnreferencedDone done) {
   const auto older_than = query.older_than.value_or(std::chrono::milliseconds(0));
-  auto job = [this, query = std::move(query), until = _time.now() + deadline, executor, done]() {
+  auto run = [this, query = std::move(query), until = _time.now() + deadline, executor, done](std::chrono::milliseconds) {
     UnreferencedEvidence evidence;
     try {
       evidence = unreferenced_here({_data, _claims, _ledger, &_cache, _currency}, query, [&]() -> std::optional<std::string> {
@@ -4738,12 +4844,12 @@ void DistributedStore::unreferenced(UnreferencedQuery query, std::chrono::millis
     }
     boost::asio::post(executor, [done, evidence = std::move(evidence)] { done(evidence); });
   };
-  if (!submit(std::move(job))) {
+  submit_call(deadline, std::move(run), [older_than, executor, done](Unrun, const std::string& why) {
     UnreferencedEvidence refused;
     refused.older_than = older_than;
-    refused.why = "the store is stopping";
-    boost::asio::post(executor, [done = std::move(done), refused = std::move(refused)] { done(refused); });
-  }
+    refused.why = why;
+    boost::asio::post(executor, [done, refused = std::move(refused)] { done(refused); });
+  });
 }
 
 // ---- Admission -------------------------------------------------------------
@@ -4963,17 +5069,17 @@ DataLocal DistributedStore::ensure_local(const ObjectId& id, ReadOptions options
 void DistributedStore::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                                     std::function<void(DataLocal)> done) {
   auto shared = std::make_shared<std::function<void(DataLocal)>>(std::move(done));
-  const auto until = _time.now() + deadline;
-  options.deadline = deadline;
-  const bool queued = submit([this, id, options = std::move(options), until, executor, shared] {
-    auto local = make_local(id, options, until);
-    boost::asio::post(executor, [shared, local = std::move(local)]() mutable { (*shared)(std::move(local)); });
-  });
-  if (!queued) {
-    DataLocal stopping;
-    stopping.why = "the store is stopping";
-    boost::asio::post(executor, [shared, stopping = std::move(stopping)]() mutable { (*shared)(std::move(stopping)); });
-  }
+  submit_call(
+      deadline,
+      [this, id, options = std::move(options), executor, shared](std::chrono::milliseconds left) {
+        auto local = ensure_local(id, options, left);
+        boost::asio::post(executor, [shared, local = std::move(local)]() mutable { (*shared)(std::move(local)); });
+      },
+      [executor, shared](Unrun, const std::string& why) {
+        DataLocal none;
+        none.why = why;
+        boost::asio::post(executor, [shared, none = std::move(none)]() mutable { (*shared)(std::move(none)); });
+      });
 }
 
 DataLocal DistributedStore::make_local(const ObjectId& id, const ReadOptions& options, std::optional<dannan::contract::TimePoint> until) {

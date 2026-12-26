@@ -38,6 +38,11 @@ has an asynchronous form, whose completion is posted to the executor the caller 
 run inline, even when the answer is already known), and a synchronous form that waits for it.
 No call waits without a deadline.
 
+A deadline covers the whole call, its wait for one of the store's workers included: with every
+worker busy an asynchronous call is still answered by its deadline. A call answered so never
+began, so a write among them landed nowhere (`lost` and `settled`), and one that begins late has
+only what is left.
+
 The executor must outlive stop(): calls in flight at stop are answered on it. Stopping a node
 answers every call still running, each on the executor it was given, so a hosted system stops
 the node (or its store) before it destroys any executor it handed to a call, never after.
