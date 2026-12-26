@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:20Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:25Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -86,7 +86,8 @@ the commit's share. As written:
 Still owed in (b): put again after the replacement with no hold, kept for the whole grace, loose, packed and on a node the put did not reach.
 By reading, the first two hold already (`put_impl` renews both ages), so those cases pass by nature; the third is not settled.
 Then (c) a member's answer counting its holds, with the sooner window, which must compare an object's age with when the claim ended (put
-again since: the whole grace); (d) the hold in the header's fourth revision. `run7f.sh` (after `run7e.exit`) covers (b).
+again since: the whole grace); (d) the hold in the header's fourth revision. `3191ce9c4` documents the hold (changelog, registers guide). `run7f.sh` and
+its three trees are on the build machine, checksums matched; it refuses before `run7e.exit`: red7f 2 of 2 failed, part7f 1 of 2 failed, green7f all.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
