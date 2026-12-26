@@ -551,8 +551,8 @@ TEST(StoreMessages, AFetchOfManyNamesItsIdsAndItsReplyCarriesEachOrSaysWhyNot) {
 // The claims a node holds on the objects it has sent: asked by ids, answered with the dots of as many of
 // the leading ids as a reply carries. On the control lane in any class, as a claim is.
 TEST(StoreMessages, AQuestionOfClaimsIsAnsweredForTheLeadingIdsWithTheirDots) {
-  EXPECT_EQ(static_cast<uint16_t>(object_claims), 777);
-  EXPECT_EQ(static_cast<uint16_t>(object_claims_reply), 778);
+  EXPECT_EQ(object_claims, dannan::net::message_type("dagda/object_claims"));
+  EXPECT_EQ(object_claims_reply, dannan::net::message_type("dagda/object_claims_reply"));
   contract::RetentionDot one;
   one.origin.bytes.fill(0x11);
   one.sequence = 7;
