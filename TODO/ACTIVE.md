@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:21Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -16,19 +16,22 @@ announcement waits for fresh yeses.
 **In progress.**
 - **Step 3, write level and evidence: DONE at `523e1b6bd`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
   named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
-- The build tree is on build node C (`/root/dagda-base`, `step2.sh '<filter>'`: build -j2, then the filter; `step2.exit`,
-  `step2-build.log`, `step2-run.log`). Its <lab address> address timed out at 19:09Z; <lab address> answers.
+- **One run waits for its cores: `/root/dagda-base/run45.sh` on build node C** (<lab address>; the <lab address> address timed out).
+  Queued as `step4` (2 cores, that machine only; reserved at 21:24Z, when Dannan's claim ends). On the grant:
+  `setsid nohup ./run45.sh`, wait for `run45.exit` ("red run N; green run N; suite N", or where it stopped). It ships
+  `red45.tar` (branch `red-answers-classes` `e8fe55c3e`, build/wt-red45: the merge list with only the tests of steps 4
+  and 5a), builds, runs `ContextClassedObjects.*:LedgerHeldLedger.*`; then `green45.tar` (`dcff7bc7b`), the same
+  filter, then the whole suite once. Logs `red45-*.log`, `green45-*.log`. Expected: 21 and 11 cases; note which new ones
+  pass by nature in the red run. Release `step4` at the end, also on failure.
 - **The forge refuses Dagda's pushes** since about 19:05Z (its own storage; LDC told). Origin has all; the forge lacks
   `feature/write-level` and the plan's commits since. Push again later, never forced.
-- **The merge list is building on build node C** since 19:10Z (claim: 2 cores to 21:07Z): `a79608ed0`, all 498 files checked by
-  hash, `/root/dagda-base/merges.sh` (build -j2, then the whole suite once), `merges.exit`, `merges-build.log`,
-  `merges-suite.log`. When it ends: check the counts, release the claim. That tree is no longer step 3's.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
-- **The merge list: all four MERGED, being compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
-  `a79608ed0`, step 3 merged in cleanly): own-reads, claim-stripes, background-share, space-founding. The conflicts were text and one
-  registration line; the founding act's messages have types by name (`dagda/founding`, `dagda/founding_reply`), with the
-  messages test covering them. The base is merged in as `1ef3616ee`, cleanly.
+- **The merge list: `feature/cluster-merges` `dcff7bc7b`** (origin; build/wt-merges): own-reads, claim-stripes,
+  background-share, space-founding, the base, step 3, and since 19:26Z steps 4 and 5a (`feature/object-classes`). Its first
+  build (`a79608ed0`, 19:10Z) stopped at one file: `test/fixtures/agree_nodes.h` was written for an older Dannan's
+  `Agreement::Call` and `Schedule`. Mended to the shape of Dannan's own fixture (`6dfaebf2a`); no case changed. No
+  suite has run on it.
 - `feature/cluster-contract` `1f0584be5` (origin and forge): the base plus the header's third revision (`d3f71d763`).
   Not built against Dannan's `feature/contract-2`.
 - `build/wt-read-0.5.0` and `build/wt-read-0.6.1` are detached worktrees of the two tags, for reading; remove at the end
@@ -37,17 +40,15 @@ announcement waits for fresh yeses.
 **Next, in order.**
 1. Push `feature/write-level` to the forge: refused since about 19:05Z ("cluster could not store the pack", its
    own storage); origin has it. Never forced.
-2. The merge list with step 3 merged in: compiled, the base carried forward to it, the suite once; tell LDC, and Ath
-   through LDC how a host learns of each own-reads exception.
+2. The merge list's run (above): counts against 1827 plus the merged branches' cases, the base carried forward to it; tell
+   LDC, and Ath through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
 4. **Step 4, the read's four answers: written, NOT YET COMPILED.** `build/wt-readanswers`, branch
    `feature/read-answers` (on origin) off `feature/write-level` (`523e1b6bd`). `330d7271b` is the red commit: eight new
    tests in `context_classed_objects_test.cpp` (21 cases in all) and `Members` giving identities, not a count. Its
-   tip is the code. Merges cleanly onto `a79608ed0` (tried, not made). Waiting in the queue
-   for 2 cores on build node C, claim name `step4`, separate from the merge list's `main`.
-   - *To run:* when the merge list is green, merge the branch onto it and build in `/root/dagda-base` (incremental): the red
-     commit first, `ContextClassedObjects.*`, 21 run; then the tip, the same filter with `StoreRepair.TheServerRefusesInMachasCodes`,
-     `StoreDistributedStore*` and the read and ensure-local cases; the whole suite once with the next merge.
+   tip is the code. Merged into the merge list.
+   - *To run:* with the merge list, above. The read and ensure-local cases and `StoreRepair.TheServerRefusesInMachasCodes`
+     run in its whole suite.
    - *What it does.* `ReadOptions::settle_absence` (set by the classed calls, off for others): found nowhere, the read asks
      every node a second time in the same deadline. `ReadResult` and `DataLocal` gain `absent` (who said in every
      round that it holds no copy), `claimed` and `settled` (two rounds asked). A reader that joined a fetch in flight
@@ -59,7 +60,7 @@ announcement waits for fresh yeses.
      they stand when the answer comes, less `absent`. Any left: `copies_unreachable`, naming them. No time
      for the second round and none left: `copies_unreachable`, naming all. Else `named_and_gone` or `none`.
    - *Not in this step:* `handover` (step 9), the event for `named_and_gone`, and a read made through a register's reference.
-5. **Step 5, object classes served: design proposed below, no test or code yet.**
+5. **Step 5, object classes served: 5a, the held ledger's classes, written, NOT YET COMPILED; the rest is the design below.**
    - *Found (2026-12-26, read in the code).* The classed write already takes a class's `copies` and `spread`, but only for
      that write. Placement, repair, owed copies and capacity all use the one `DistributedStoreOptions::replication`
      (`distributed_store.cpp`: `ranked`, `write_placement`, `replication_set`, `should_own`, `logical_capacity`, and
@@ -80,12 +81,19 @@ announcement waits for fresh yeses.
      the union, and a known class replaces unknown. (e) Placement, repair, owed copies and capacity ask for the count
      and capability of the object. Two classes: the greater count. (f) Unknown class, or a class the domain has not:
      copied as wanted, never removed (`finish_push` refuses the drop).
-   - *Still to check:* how the survey (`store/availability.*`) reads an id both sides hold with other values; every place
-     `local_store.cpp` records in the ledger (the put, the seed, the check against the disk); CONTROL objects, which that
-     ledger does not cover; what a host's `replication` means once classes are given; that Dagda 0.5.0 opens a state
-     with the marker and other values (the revert rule).
-   - *Order:* the ledger's value and marker with their tests (branch `feature/object-classes`, worktree
-     build/wt-classes, off feature/read-answers at `56f722dd9`, nothing on it yet), then the wire, then placement and repair.
+   - *Checked since:* the survey (`ledger/availability.cpp:72-79`) counts only an id that one side lacks, so other values are
+     never read as a missing copy; it does nothing yet for an id both hold with other values, which is where (d) goes.
+   - *5a, written* (`feature/object-classes` `67166342b`, build/wt-classes; red `09b059796`, 7 new cases, 11 in the file):
+     `HeldClasses {unknown, stored_kind, names}`; `HeldLedger::record_written`, `learn`, `classes`; the marker file `classed`,
+     durable before the first record that names a class. A name is at most 255 bytes, a record at most 32
+     names (more: also unknown). A record that cannot be read is unknown. A store that names no class writes what it
+     always has. Nothing calls the new three yet.
+   - *Still to check:* every place `local_store.cpp` records in the ledger (the main checkout's lines 182, 436, 860, 919,
+     1150, 1197, 1232, 1261, 1937, 1952, 2050: which are writes and which finds); CONTROL objects, whether their store has
+     a held ledger of its own (`open_control_store` gives it `ledger/control`); a trie journal cut at damage (`before_cut`)
+     loses records, found again as unknown only once the marker is there; what a host's `replication` means once
+     classes are given; that Dagda 0.5.0 opens a state with the marker and other values (the revert rule).
+   - *Next:* `LocalStore`'s put takes the class, then the wire (puts and fetch replies), then placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.

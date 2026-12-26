@@ -5137,3 +5137,10 @@ On develop at d39125acb. Hosted CI on it (run 51699661856) is green: check, tidy
 - Void: `push.sh`'s red and the four late-joiner failures in its green, and repair's copy in `claims-run.sh` (node 0 is the only bootstrap, so the other two
   never met); item 4's reform case in holdersred; `pull.sh`'s fetched copies and `tip.sh`'s named case (no store opened: two messages had one number).
 - Item 8's red (unfoundedred): 5 of 6 failed, the lost-heads case and the unheard founding's among them; `AFoundingHeardOfAndNotYetHeldHoldsTheCollector` passed, a guard.
+
+### Ilmarinen's owed-copies warning on 0.7.0, answered (2026-12-26, 19:25Z)
+
+"compaction failed ... cannot rename owed-copies.bin.next", twice, on a live node with Dagda 0.7.0. By reading: with
+the last debt paid, 0.7.0 to 0.8.4 compact to a journal of no frames, which makes no file, so there is nothing to
+rename. The old journal is kept and no debt is lost. Mended in 0.8.5 (`21cbdf4f9`). Also answered: a control store
+full at its limit takes puts again when opened with a higher one (the limit is not kept on disk). Neither was run.
