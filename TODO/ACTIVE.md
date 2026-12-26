@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:14Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:17Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -156,7 +156,16 @@ MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE
        `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
        `.ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass` (its part where no class was ever named passes by nature in red).
        `replicate_all` has no case: it is a host's unclassed write, not a holder's copy.
+   - *5c compiled on build node D (20:17Z):* all 13 changed objects, no error; claim released. Two warnings to mend first:
+     `context_classed_objects_test.cpp:686-687` (braces) and one `RepairLists` built without `unavailable`
+     (`store_repair_test.cpp`, 4720 in the merged tree). Its red and green runs follow the build node C run, in the same build directory.
    - *Then (d), designed, nothing written* (build/wt-classes; tests first):
+     - The rule for two holders' classes is the same whichever is asked first: all names of both, the lowest 32 kept; unknown
+       when both are, when a name was left out, or when either is unknown with 32 names (it may have left one out).
+       Today's `learn` clears that last one, which loses a class: a red case of its own.
+     - `LocalStore::learn_classes` queues under `_mutex`, as `verify_step` records, then flushes; a disk not seeded: nothing.
+     - Tests go in `ledger_held_ledger_test.cpp`, `ledger_trie_union_test.cpp`, `ledger_availability_test.cpp`,
+       `store_storage_pool_test.cpp` (two disks) and `store_repair_test.cpp` (`ClassedElsewhere`, near 4300).
      - `held_ledger.h`: `HeldLedger::classes_of(value)`, public static (today's private `decode_classes`), and one rule for
        putting two holders' classes together (`add_classes` plus "known ends unknown"), used by `learn`'s install, by
        `StoragePool::classes` and by the union.
