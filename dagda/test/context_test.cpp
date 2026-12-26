@@ -20,6 +20,7 @@
 #include <future>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -307,6 +308,9 @@ template <class Control>
 constexpr bool control_waits_without_a_deadline = requires(Control& control, const ObjectId& id) { control.ensure_local(id); } ||
                                                   requires(Control& control, const std::vector<ObjectId>& ids) { control.offer(ids); };
 
+template <class Devices>
+constexpr bool devices_wait_without_a_deadline = requires(Devices& devices) { devices.admit_data(dannan::sched::FrameType::loader, 1, std::nullopt); };
+
 template <class Objects, class Control>
 constexpr bool deadline_forms_stand = requires(Objects& objects, Control& control, const ObjectId& id, std::span<const uint8_t> data,
                                                const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline) {
@@ -320,6 +324,7 @@ constexpr bool deadline_forms_stand = requires(Objects& objects, Control& contro
 TEST(Context, NoFormThatMayWaitGoesWithoutADeadline) {
   EXPECT_FALSE(objects_wait_without_a_deadline<Context::Objects>);
   EXPECT_FALSE(control_waits_without_a_deadline<Context::Control>);
+  EXPECT_FALSE(devices_wait_without_a_deadline<Context::Devices>);
   EXPECT_TRUE((deadline_forms_stand<Context::Objects, Context::Control>));
 }
 

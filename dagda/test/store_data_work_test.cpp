@@ -218,6 +218,30 @@ TEST(StoreDataWork, AHundredYearWindowDoesNotOverflow) {
   EXPECT_TRUE(test::saw(*sink, "abandoned after 3153600000000 ms"));
 }
 
+// The caller's wait is one time over both: what the credit took of it is gone when the device
+// slot is waited for, so a node short of both ends the call at the caller's figure.
+TEST(StoreDataWork, ACallersWaitIsOneTimeOverTheCreditAndTheSlot) {
+  dannan::test::SteppedTime time;
+  DataResourceArbiter arbiter(4 * 1024 * 1024, 1024 * 1024, 1, 1h, time);
+  IoReserve io(IoReserveOptions{1, 0}, time);
+  const auto slot = io.try_data(DataWorkContext(FrameType::foreground, 1024));
+  ASSERT_TRUE(slot.has_value());
+  auto held = arbiter.try_acquire(DataWorkContext(FrameType::loader, 1024), 1024);
+  ASSERT_TRUE(held.has_value());
+  auto waiter = std::async(std::launch::async, [&] { return admit_data(&arbiter, &io, FrameType::loader, 1024, 10s); });
+  EXPECT_TRUE(wait_until([&] { return arbiter.stats().loader_waits == 1; }));
+  time.advance(8s);
+  held.reset();
+  EXPECT_TRUE(wait_until([&] { return io.stats().data_waits == 1; }));
+  time.advance(3s);
+  io.time_advanced();
+  EXPECT_EQ(waiter.wait_for(5s), std::future_status::ready) << "still waiting 11 s into a wait of 10 s";
+  // Ends one that still waits, so that the case ends whatever it found.
+  arbiter.stop();
+  io.stop();
+  EXPECT_FALSE(waiter.get().has_value());
+}
+
 // Macha has no reserve. Where a node has one, a request with no deadline waits
 // for its slot as long as the window: never without a bound.
 TEST(StoreDataWork, ASlotWaitWithNoDeadlineEndsAtTheWindow) {
