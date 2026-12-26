@@ -33,6 +33,11 @@ in turn. The new line has a deadline form of both, every peer asked at once, but
 - The same in asynchronous `write` and `read`: the options' deadline starts when a worker takes the job. And in all of them, DATA
   `ensure_local` included, nothing answers at the deadline while every worker is busy: the answer waits for one to come free.
 - To check: the domains part of `context_v10.h`, and whether a caller can end a call early (only the node's stop is known to).
+**Ruled (22:50Z):** the maintainer: "Ship, gap recorded": no 0.7.x patch; the forge records the 0.7.0 breach and moves to the new line. LDC accepts the
+mend: the end time is fixed when the call is made, queue included; zero refused by name; contract 10 drops the forms without a deadline; **the 5 s margin of
+`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (red first, not written). Also owed: the asynchronous write and read checked, the
+domains part of the header, a way for a host to end one call early or the reason the deadline is enough, and the changed calls listed with the header's
+fourth revision, which LDC relays to the hosts.
 Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): red `53182f532` and
 `a566e00af` (twelve cases, one for a call queued as the store stops, which was dropped unanswered), code `75f3cb8bf`: calls queued by
 serial, and whoever takes one out (a worker, its deadline's timer, the stop) answers it. Not compiled; `runbound.sh` on build node C, right
@@ -106,8 +111,9 @@ Then (c), the sooner window: **the put again time, the removal and the question 
 - *The question to the members* is written: red `10753a7b9`, code `0a59f591a`, guide and changelog after it; not compiled or run. `store/unkept.h/.cpp` holds the member's half (`unkept_here`)
   and the asker's (`UnkeptSurvey`); `message::UnkeptAnswer` is the reply; `StorageServer::Stores::unkept` is what a node answers from, and `Node::ensure_collector_locked` sets
   `control_sooner` and `control_unkept`. Each call to a peer is bounded by `store.control_call` (30 s), one peer at a time, on the maintenance thread; a stop ends it. Expected red:
-  `StoreUnkept.*` 9 ran, 8 failed (`ANodeAloneAsksNobody` passes by nature), `StoreMessages.AnUnkeptReplyIsItsMembersThenAByteAnId` 1 of 1; the node cases below are still to write,
-  as is `upgrade.md`'s line, which goes in with the release's upgrade section.
+  `StoreUnkept.*` 9 ran, 8 failed (`ANodeAloneAsksNobody` passes by nature), `StoreMessages.AnUnkeptReplyIsItsMembersThenAByteAnId` 1 of 1; the node cases are written:
+  eight `NodeDeclaredSpaces.Sooner*`. Their red run is the red commit's `store/unkept.cpp` under them: `...DoesNotAnswer`, `...AReadersHoldOnAnotherMember...` and `...PutAgainOnOneMember...`
+  fail, 3 of 8; the other five pass by nature of a stub that lets all go. Test 11d is the put again and the holds of test 8. `upgrade.md`'s line goes in with the release's upgrade section.
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
   again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
   "gone, read again" (which call answers that today is not read yet).
