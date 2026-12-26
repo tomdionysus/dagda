@@ -61,14 +61,12 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   members, retired, settings, holds}`, `Member {node, incarnation, systems, came, former_of, since, silent_since,
   leaving}`), `cluster.h` (the `Cluster` port: `list()`, `place()`, `set_state()`, the events, `held()`), and
   `registers.h` changed once (`At` is generation, formation, count; `Expect::at_is(At)`).
-  **In hand in `context_v10.h` (edited in build/wt-contract, not compiled or committed):** `Refusal`'s fields named as
-  Dannan's (`names`, `time_left`); the read's answer as a found flag beside an `Absence`, `ReadAnswer` gone;
-  `HandoverRead` with an `Absence` and the unheard nodes (P7 below); `directory_recovering` among
-  `LateDataPort::answer`'s refusals (P9). Look-alikes until the base is on a Dannan that carries `reason.h`, then
-  Dannan's types by `using`. A wait for one core on any Pi is in the queue; then: rsync the header to
-  /root/dagda-contract on that Pi (the tree and `tu.cpp` are on build node B only; the stack's Dannan pin is
-  /root/dagda-w015/pin/usr), clang-format, one syntax-only compile, release, commit, push to both remotes, tell LDC
-  the commit and the three changed names.
+  **Done in `context_v10.h` (6ed22b571 on `feature/cluster-contract`, origin and forge; LDC told):** `Refusal`'s
+  fields named as Dannan's (`names`, `time_left`); the read's answer as a found flag beside an `Absence`, `ReadAnswer`
+  gone; `ObjectRead` gained `refused`; `HandoverRead` with an `Absence` and the unheard nodes (P7 below);
+  `directory_recovering` among `LateDataPort::answer`'s refusals (P9). Look-alikes until the base is on a Dannan that
+  carries `reason.h`, then Dannan's types by `using`. Gate: one syntax-only compile on build node C (g++ -std=c++20 -Wall
+  -Wextra, a small unit naming the changed types) against the stack's Dannan pin, exit 0, no warning.
 - **The safety review of 4e's new text** (`../dannan/build/review-safety-draft4e-2026-12-26.md`, P1 to P13; two
   blocking, both in the several-keys rule and the removal's floors). Dagda's reading of the mends in its joins, sent to
   Dannan 2026-12-26 (see the reply; changed sentences come from Dannan after its headers):
@@ -98,13 +96,21 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   `List::member_throughout(node, incarnation, from_version)` answers P6's question; P8 went to LDC's batch from Dannan
   with one recommendation from all three (the refusal by name), so Dagda sends no second copy. Dannan folds the mends
   into changed sentences (4g) after its engine header and sends them to Dagda to check against its half first.
-- **Step 2 in progress, the one base:** branch `feature/cluster-base` off `feature/cluster-contract` (39a030177),
-  worktree `build/wt-base`, local only. The merge of `feature/dannan-0160` (15 commits) is open there with five files
-  in conflict, one hunk each: `dagda/heads/exchange.cpp`, `dagda/heads/spaces.cpp`, `dagda/store/messages.cpp`,
-  `dagda/store/messages.h`, `dagda/test/heads_messages_test.cpp`. Not resolved, not committed. Then merge
-  `feature/register-gc`, then one release build and the whole suite once on a claimed Pi against the 0.16.0 prefix
-  (build node B: /root/dagda-0160c/prefix/usr), counts checked, then tell LDC.
-- **Next, in order:** finish step 2; the header change above (compile, commit, push, tell LDC); then steps 3 and 4.
+- **Step 2 in progress, the one base:** branch `feature/cluster-base` (d97cd85d9, local only until it has built), now
+  the main checkout's branch, so the code index reads the tree being worked on. It is the stack with the contract
+  header and `feature/dannan-0160` merged. The merge's five conflicts were the 0.16.0 line's move of message types from
+  numbers to names: resolved by keeping the stack's logic under the new names (`object_claims` and its reply are named
+  types now; the heads registration test keeps both sides' checks), and the stack's remaining `.numbers` uses renamed
+  to `.types` in `heads/exchange.cpp` and two test files. Not compiled yet.
+  **Finding: `feature/register-gc` is not merged, because it is stale.** Its work is in the stack already as b2d8dc34a
+  ("Feed register spaces to the collector", released in 0.8.1); the branch is the same work before the history was
+  rewritten, with stub bodies the stack since filled. The build order's "stack + register-gc + dannan-0160" was wrong
+  by one branch; LDC is told with the build's result.
+  **Next for it:** a wait for two cores on build node C or build node B is in the queue. Then: copy the tree to
+  /root/dagda-base/src there, configure a release build with tests against /root/dagda-0160c/prefix/usr, build -j2
+  nice 19, run `dagda_tests` once, check the exact counts, release the claim, push the branch to both remotes, tell
+  LDC.
+- **Next, in order:** finish step 2; then steps 3 and 4 (write level and evidence; the four-answer read).
   The rest of this file below the block is still to be rationalised against the build order.
 - **Stopped runs, not restarted:** the gain case's pair on build node D (the tree /root/dagda-w015 is part-built from a killed
   compile), the unfounded-reasons cases, the watch chain, the member-count red (`count-red.sh`, superseded as a mend by the
