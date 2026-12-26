@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:47Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:07Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -37,9 +37,19 @@ build node C, to start when `run45.exit` is there (red 3 of 3, then green with e
   inline, child record and spill each say it, in `references` and in `node_children`; the census counts it, follows it out, and equals
   a walk; `build` and `update` refuse a codec that differs, either way round, naming the key.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-Then, in order: the space's option and head state; (settled 2026-12-26 in the design, "Where the state lies": `HeadFields::values_say_references`, `named_data`,
-`named_control`, and the option in `SpaceSpec`, walked by the space's own tree shape, on feature/space-references; tests 3, 6, 9 first); `says_all`; the provider for a declared space (beside `RegisterReachability`, whose
-author proofs, release clock and withheld authors it must share, `register_reachability.cpp` 155-250 and 374-471); holds; the window.
+**Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
+nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
+`TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
+`run7b.sh` with its two trees is on build node C and refuses to start before `run7a.exit` (red 9 of 9, then green with the suites beside it).
+Watch when it compiles: the constructor decodes the heads at open for spaces without `on_head` (cost tests), and whether the
+reconcile's `std::logic_error` text reaches the caller of `converged()`.
+
+**Step 7, next: the provider** (design settled 2026-12-26, "One provider, not two" in `2026-12-13-space-reachability.md`; nothing written).
+`RegisterReachability` takes declared spaces beside the register spaces. Red tests first, in `node_maintenance_test.cpp`, after the
+pattern of `WithNoOwnerTheRegisterSpacesFeedTheCollector` (844) and `what_a_tree_space_claimed_stays` (1102, whose undeclared
+cases must stay green): forced tests 1, 2, 4, 5, 6, and the two-node one for a peer's author. Then `named_data`/`named_control`, a
+CONTROL epoch for declared spaces (none exists without an owner), holds, the sooner window, test 12.
+Places: `node.cpp` 700, 794, 911, 919, 922, 1111, 1136; `register_reachability.cpp` 143-153, 312-471; `union_reachability.{h,cpp}`.
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
 uses (g5) (see Decisions).
@@ -69,7 +79,7 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
   of steps 4 and 5a without their code), `red5b.tar` (`1bbc93f09`: those done, 5b's tests without its code),
   `green5b.tar` (`f2d30698d`: all); then the whole suite once. Logs `<tree>-build.log`, `<tree>-run.log`,
   `green5b-suite.log`. Check the count of cases, and which new ones pass by nature in red.
-  So far: red45 32 ran, 13 failed, as expected; red5b 31 ran, 15 passed, 16 failed, as expected; green5b was building at 20:57Z. Release `step4` at the end,
+  So far: red45 32 ran, 13 failed, as expected; red5b 31 ran, 15 passed, 16 failed, as expected; green5b was building at 21:06Z (57 of 114). Release `step4` at the end,
   also on failure.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
@@ -1612,6 +1622,12 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### One provider answers for register and declared spaces (Dagda, 2026-12-26)
+`RegisterReachability` is widened, in place of a second provider beside it. Why: the stamp, the release head, the lowest clock across
+spaces and the kept author proofs are the same for both, and two would each have to withhold what the other lists. A peer's
+author in a declared space is proven by that member's own answer, because a value of an owner's own names no writer; until the
+answer exists only this node's own claims are released.
 
 ### Whether a value says all is read from its record, not asked of the typed value (Dagda, 2026-12-26)
 `TreeRecordShape::says_all`, true unless a codec sets it. Why: a space holds only the untyped `TreeShape`, and what matters is what
