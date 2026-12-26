@@ -193,8 +193,8 @@ class DAGDA_EXPORT HeldLedger {
     HeldClasses classes;
     bool anew = false;
   };
-  // Journals and installs what is queued, in order; `seeding`, over a seed's records.
-  void install_queued(bool seeding) DANNAN_REQUIRES(_flush_mutex);
+  // Journals and installs what is queued, in order. `any_class`: an object found with no record may be of any class.
+  void install_queued(bool any_class) DANNAN_REQUIRES(_flush_mutex);
   // Journals without the lookup lock: it touches only the trie's journal,
   // never the nodes or cache a lookup reads, and every journal write and
   // install happens under _flush_mutex, in order.

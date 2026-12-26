@@ -214,10 +214,10 @@ void HeldLedger::flush() {
     _classed.store(true, std::memory_order_release);
     return;
   }
-  install_queued(false);
+  install_queued(_classed.load(std::memory_order_acquire));
 }
 
-void HeldLedger::install_queued(bool seeding) {
+void HeldLedger::install_queued(bool any_class) {
   std::vector<Queued> queued;
   {
     Lock lock(_queue_mutex);
@@ -228,9 +228,6 @@ void HeldLedger::install_queued(bool seeding) {
   // In order for each id.
   std::stable_sort(queued.begin(), queued.end(), [](const Queued& a, const Queued& b) { return a.id < b.id; });
   const bool classed = _classed.load(std::memory_order_acquire);
-  // An object with no record may have been of any class once one was named; a seed's own were
-  // found on the disk before this ledger named any.
-  const bool any_class = seeding ? _classed_at_open : classed;
   // Where no class was ever named, and none is here, every held object's record is the same, and
   // the one it has need not be read, but to find that there is nothing to write.
   const bool by_record = classed || std::any_of(queued.begin(), queued.end(), [](const Queued& change) { return names_class(change.classes); });
@@ -296,9 +293,12 @@ void HeldLedger::seed(const std::function<std::vector<ObjectId>()>& snapshot) {
   // Flushes leave the trie alone until _seeded is set, so the build runs
   // without the flush lock and a write never waits for it.
   const auto present = snapshot();
+  // A first seed's objects were on the disk before this ledger named any class, but for those whose put is
+  // queued and says its own. One seeded before replaces records that may have named some.
+  const bool any_class = _classed_at_open || (seeded() && _classed.load(std::memory_order_acquire));
   std::vector<ObjectTrie::Record> records;
   records.reserve(present.size());
-  const auto value = _classed_at_open ? encode_classes(not_known) : held_value;
+  const auto value = any_class ? encode_classes(not_known) : held_value;
   for (const auto& id : present) records.emplace_back(id, value);
   {
     Lock lock(_trie_mutex);
@@ -312,7 +312,7 @@ void HeldLedger::seed(const std::function<std::vector<ObjectId>()>& snapshot) {
     // before the marker seeds again, so what was queued is never lost; a reader
     // that finds it seeded finds every change a returned write made.
     Lock flushing(_flush_mutex);
-    install_queued(true);
+    install_queued(any_class);
     dannan::identity::durable_replace_file(_dir / "seeded", "1\n", _files);
     _seeded.store(true, std::memory_order_release);
   }
