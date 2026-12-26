@@ -631,7 +631,7 @@ class Tree : public TreeShape {
     ObjectId current = root;
     for (;;) {
       auto encoded = store.get(current);
-      if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(current));
+      if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(current));
       dannan::net::Reader reader(*encoded);
       const auto magic = reader.fixed<4>();
       if (magic == _form.leaf_magic) {
@@ -975,7 +975,7 @@ class Tree : public TreeShape {
 
   void walk_subtree(const ObjectId& id, const TreeNodeStore& store, const Visitor& visit) const {
     auto encoded = store.get(id);
-    if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(id));
+    if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
     dannan::net::Reader reader(*encoded);
     const auto magic = reader.fixed<4>();
     if (magic == _form.leaf_magic) {
@@ -995,7 +995,7 @@ class Tree : public TreeShape {
 
   void walk_subtree_prefix(const ObjectId& id, const TreeNodeStore& store, std::string_view prefix, std::string_view upper, const Visitor& visit) const {
     auto encoded = store.get(id);
-    if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(id));
+    if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
     dannan::net::Reader reader(*encoded);
     const auto magic = reader.fixed<4>();
     if (magic == _form.leaf_magic) {
@@ -1026,7 +1026,7 @@ class Tree : public TreeShape {
   bool walk_subtree_after(const ObjectId& id, const TreeNodeStore& store, const std::optional<std::string>& after, const std::function<bool(Item&&)>& take,
                           bool inclusive = false) const {
     auto encoded = store.get(id);
-    if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(id));
+    if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
     dannan::net::Reader reader(*encoded);
     const auto magic = reader.fixed<4>();
     if (magic == _form.leaf_magic) {
@@ -1063,7 +1063,7 @@ class Tree : public TreeShape {
     ObjectId current = root;
     for (;;) {
       auto encoded = store.get(current);
-      if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(current));
+      if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(current));
       dannan::net::Reader reader(*encoded);
       const auto magic = reader.fixed<4>();
       if (magic == _form.leaf_magic) {

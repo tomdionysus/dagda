@@ -1153,6 +1153,20 @@ SpaceView Space::view_of(const HeadIdentity& head) const {
   return {held->record.generation, 0, held->record.hash, held->state, {}};
 }
 
+Space::ReadFailure Space::read_failure(std::span<const HeadIdentity> read, const std::exception& error) const {
+  ReadFailure out{error.what(), false};
+  if (!dynamic_cast<const TreeNodeUnavailable*>(&error) && !dynamic_cast<const HeadsNotReady*>(&error)) return out;
+  const auto standing = _replica->usable_head_identities();
+  const auto newest = _replica->committed_identity().generation;
+  for (const auto& head : read) {
+    if (head.generation > newest || std::find(standing.begin(), standing.end(), head) != standing.end()) continue;
+    out.read_again = true;
+    out.why += "; the head at generation " + std::to_string(head.generation) + " was replaced and what it named may be gone: read again";
+    break;
+  }
+  return out;
+}
+
 void Space::owe(Record head, std::optional<OwedClaims> claims) {
   // A node-local space owes nobody anything (D3).
   if (_spec.policy.is_node_local()) return;

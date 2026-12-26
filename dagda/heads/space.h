@@ -837,6 +837,16 @@ class DAGDA_EXPORT Space {
   /// The view of a head this node holds, a notice's before or after; its revision is zero.
   /// Throws HeadsNotReady for one it does not hold. Waits on what materializing it reads.
   SpaceView view_of(const HeadIdentity& head) const;
+  /// Why a read of this space's tree at heads failed, and whether to read again at the head as it is now.
+  struct ReadFailure {
+    std::string why;          ///< What failed; ends by saying to read again where that is the answer.
+    bool read_again = false;  ///< A head read was replaced here, so what it named may be gone.
+  };
+  /// What `error`, thrown by a read at `read`, comes to. It is `read_again` only where a node of a tree or a head
+  /// itself could not be had, and one of `read` was replaced: it stands here no longer and is no newer than this
+  /// node's committed head. A miss under a head that stands is a loss, and one ahead of this node has yet to come.
+  /// Waits on nothing.
+  ReadFailure read_failure(std::span<const HeadIdentity> read, const std::exception& error) const;
   /// A node store to read this space's tree through, as its own reads do: a node not yet
   /// here is asked of a peer, so a read through it waits as entries_waits.
   std::unique_ptr<TreeNodeStore> reader() const { return _services.read_nodes(); }

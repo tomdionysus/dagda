@@ -194,7 +194,7 @@ void TreeChildReader::read_spill(const ObjectId& root, uint64_t count, const Spi
 void TreeChildReader::read_spill_node(const ObjectId& id, uint64_t& budget, unsigned above, const SpillRecords& records) const {
   if (!budget) throw DecodeError("tree spill past its count");
   auto encoded = _store.get(id);
-  if (!encoded) throw DecodeError("tree spill node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree spill node unavailable: " + store::to_string(id));
   Reader reader(*encoded);
   const auto magic = reader.fixed<4>();
   if (magic == _form.spill_magic) {
@@ -219,7 +219,7 @@ void TreeChildReader::read_spill_node(const ObjectId& id, uint64_t& budget, unsi
 void TreeChildReader::read_node(const ObjectId& id, Bytes& out, uint64_t& budget, unsigned above) const {
   if (!budget) throw DecodeError("tree child sequence past its count");
   auto encoded = _store.get(id);
-  if (!encoded) throw DecodeError("tree child node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree child node unavailable: " + store::to_string(id));
   Reader reader(*encoded);
   const auto magic = reader.fixed<4>();
   if (magic == _form.child_leaf_magic) {
@@ -330,7 +330,7 @@ ObjectId TreeShape::build_spine(std::vector<Child> children, TreeNodeStore& stor
 
 TreeShape::SpineNode TreeShape::read_spine_node(const ObjectId& id, const TreeNodeStore& store) const {
   auto encoded = store.get(id);
-  if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
   Reader reader(*encoded);
   const auto magic = reader.fixed<4>();
   SpineNode node;
@@ -448,7 +448,7 @@ std::vector<TreeShape::SpineItem> TreeShape::splice_spine_level(std::vector<Spin
 
 void TreeShape::read_leaf_records(const ObjectId& id, const TreeNodeStore& store, std::deque<Bytes>& backing, std::vector<LeafRecord>& out) const {
   auto encoded = store.get(id);
-  if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
   backing.push_back(std::move(*encoded));
   const Bytes& bytes = backing.back();
   Reader reader(bytes);
@@ -544,7 +544,7 @@ void TreeShape::diff_nodes(const ObjectId& before, const ObjectId& after, const 
 
 void TreeShape::walk_child_stats(const ObjectId& id, const TreeNodeStore& store, TreeStats& stats, unsigned above) const {
   auto encoded = store.get(id);
-  if (!encoded) throw DecodeError("tree child node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree child node unavailable: " + store::to_string(id));
   ++stats.child_nodes;
   stats.bytes += encoded->size();
   stats.largest_node_bytes = std::max<uint64_t>(stats.largest_node_bytes, encoded->size());
@@ -558,7 +558,7 @@ void TreeShape::walk_child_stats(const ObjectId& id, const TreeNodeStore& store,
 
 void TreeShape::walk_stats(const ObjectId& id, const TreeNodeStore& store, TreeStats& stats, size_t depth) const {
   auto encoded = store.get(id);
-  if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
   stats.bytes += encoded->size();
   stats.largest_node_bytes = std::max<uint64_t>(stats.largest_node_bytes, encoded->size());
   stats.depth = std::max(stats.depth, depth);
@@ -610,7 +610,7 @@ struct NodeShape {
 
 NodeShape read_shape(const ObjectId& id, const TreeNodeStore& store, const TreeForm& form, const TreeRecords& records) {
   auto encoded = store.get(id);
-  if (!encoded) throw DecodeError("tree node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree node unavailable: " + store::to_string(id));
   Reader reader(*encoded);
   const auto magic = reader.fixed<4>();
   NodeShape shape;
@@ -644,7 +644,7 @@ NodeShape read_shape(const ObjectId& id, const TreeNodeStore& store, const TreeF
 void TreeShape::collect_child_sequence(const ObjectId& id, const TreeNodeStore& store, std::vector<ObjectId>& out, unsigned above) const {
   out.push_back(id);
   auto encoded = store.get(id);
-  if (!encoded) throw DecodeError("tree child node unavailable: " + store::to_string(id));
+  if (!encoded) throw TreeNodeUnavailable("tree child node unavailable: " + store::to_string(id));
   Reader reader(*encoded);
   const auto magic = reader.fixed<4>();
   if (magic == _form.child_leaf_magic || is_spill_leaf(_form, magic)) return;

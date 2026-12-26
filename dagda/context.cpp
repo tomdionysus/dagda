@@ -1005,11 +1005,13 @@ namespace {
 
 // Runs a register read on the spaces' thread, as Registers' reads do, at `at` or, with none,
 // at the space's current view: `read` is given the map, the view and a node store to read
-// through. A result with an `at` is told the head it read.
+// through. A result with an `at` is told the head it read. `compared`: the heads `read` takes for
+// itself, when they are not that one.
 template <class T>
 void register_read(Node& node, const heads::SpaceId& space, std::optional<heads::HeadIdentity> at, std::shared_ptr<const heads::RegisterMap> map,
                    std::string why_unknown, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(T)> done,
-                   std::function<void(T&, const heads::RegisterMap&, const heads::SpaceView&, const heads::Space&, const heads::TreeNodeStore&)> read) {
+                   std::function<void(T&, const heads::RegisterMap&, const heads::SpaceView&, const heads::Space&, const heads::TreeNodeStore&)> read,
+                   std::vector<heads::HeadIdentity> compared = {}) {
   // The node first: a stopped node says so whatever the register table holds.
   const bool ran = NodeAlive::run(node, [&] {
     if (!map) {
@@ -1022,28 +1024,34 @@ void register_read(Node& node, const heads::SpaceId& space, std::optional<heads:
     late.why = "the deadline passed with the read still running";
     T refused;
     refused.why = node.spaces() ? node_stopping : heads_off;
-    run_on_spaces<T>(node, deadline, executor, std::move(done), std::move(late), std::move(refused), [node = &node, space, at, map, read = std::move(read)] {
-      T out;
-      auto* found = node->spaces()->find(space);
-      if (!found) {
-        out.why = space_not_open;
-        return out;
-      }
-      try {
-        const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
-        if (!view) {
-          out.why = "no head of this space is decoded here yet";
-          return out;
-        }
-        if constexpr (requires { out.at; }) out.at = heads::HeadIdentity{view->generation, view->hash};
-        const auto reader = found->reader();
-        read(out, *map, *view, *found, *reader);
-        out.finished = true;
-      } catch (const std::exception& error) {
-        out.why = error.what();
-      }
-      return out;
-    });
+    run_on_spaces<T>(node, deadline, executor, std::move(done), std::move(late), std::move(refused),
+                     [node = &node, space, at, map, read = std::move(read), compared = std::move(compared)] {
+                       T out;
+                       auto* found = node->spaces()->find(space);
+                       if (!found) {
+                         out.why = space_not_open;
+                         return out;
+                       }
+                       auto heads_read = compared;
+                       if (heads_read.empty() && at) heads_read.push_back(*at);
+                       try {
+                         const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
+                         if (!view) {
+                           out.why = "no head of this space is decoded here yet";
+                           return out;
+                         }
+                         if (heads_read.empty()) heads_read.push_back({view->generation, view->hash});
+                         if constexpr (requires { out.at; }) out.at = heads::HeadIdentity{view->generation, view->hash};
+                         const auto reader = found->reader();
+                         read(out, *map, *view, *found, *reader);
+                         out.finished = true;
+                       } catch (const std::exception& error) {
+                         auto failure = found->read_failure(heads_read, error);
+                         out.why = std::move(failure.why);
+                         out.read_again = failure.read_again;
+                       }
+                       return out;
+                     });
   });
   if (!ran) refuse(executor, std::move(done), stopping_answer<T>());
 }
@@ -1184,7 +1192,8 @@ void Context::Registers::changed(const heads::SpaceId& space, heads::HeadIdentit
         dannan::sched::Budget budget;
         budget.operations(operations).deadline(node->dannan().time().source().now() + deadline);
         out.page = registers.changed(found.view_of(before), found.view_of(after), prefix, from, budget, nodes);
-      });
+      },
+      {before, after});
 }
 
 RegisterChanges Context::Registers::changed(const heads::SpaceId& space, heads::HeadIdentity before, heads::HeadIdentity after, std::string prefix,
@@ -1214,18 +1223,23 @@ void Context::Heads::read_tree(const heads::SpaceId& space, std::optional<heads:
                                     out.why = space_not_open;
                                     return out;
                                   }
+                                  std::vector<heads::HeadIdentity> heads_read;
+                                  if (at) heads_read.push_back(*at);
                                   try {
                                     const auto view = at ? std::optional<heads::SpaceView>(found->view_of(*at)) : found->current();
                                     if (!view) {
                                       out.why = "no head of this space is decoded here yet";
                                       return out;
                                     }
+                                    if (heads_read.empty()) heads_read.push_back({view->generation, view->hash});
                                     const auto reader = found->reader();
                                     read(*found, *view, *reader);
                                     out.at = heads::HeadIdentity{view->generation, view->hash};
                                     out.finished = true;
                                   } catch (const std::exception& error) {
-                                    out.why = error.what();
+                                    auto failure = found->read_failure(heads_read, error);
+                                    out.why = std::move(failure.why);
+                                    out.read_again = failure.read_again;
                                   }
                                   return out;
                                 });

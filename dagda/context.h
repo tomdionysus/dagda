@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <boost/asio/any_io_executor.hpp>
 #include <chrono>
@@ -844,7 +845,10 @@ class DAGDA_EXPORT Context {
           out.page = found.changed(tree, before, after, from, budget);
           out.finished = true;
         } catch (const std::exception& error) {
-          out.why = error.what();
+          const std::array read{before, after};
+          auto failure = found.read_failure(read, error);
+          out.why = std::move(failure.why);
+          out.read_again = failure.read_again;
         }
       });
       return out;
@@ -971,6 +975,7 @@ class DAGDA_EXPORT Context {
       bool finished = false;
       heads::HeadIdentity at;
       std::string why;
+      bool read_again = false;
     };
     // Runs `read` on the spaces' thread at `at` or the current view, through the space's node
     // store, and answers `done` on `executor` (never inline) by `deadline`.
@@ -988,6 +993,7 @@ class DAGDA_EXPORT Context {
       if (!read.finished) {
         Result out;
         out.why = std::move(read.why);
+        out.read_again = read.read_again;
         return out;
       }
       Result out = std::move(filled);
