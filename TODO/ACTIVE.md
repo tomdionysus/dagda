@@ -175,16 +175,10 @@ announcement waits for fresh yeses.
      `Objects::remove` is DATA only; the collector removes CONTROL only with a host's reachability provider, which does not
      have Dagda's own tree nodes added for it. Relief without a delete: a higher `NodeOptions::control.limit`, a live
      change, so the maintainer's yes. The forge has 12,570 dead index objects, 3.87 of 4.27 GB, on one node.
-   - **To settle before step 7 ships; asked of the maintainer through LDC (2026-12-26): may superseded CONTROL objects go
-     sooner than the grace, 30 days by default?** Dagda's recommendation: yes, when both hold: a commit replaced or removed the
-     value that named it (so it was named, and is not one put and not yet named), and every member has answered that it
-     holds no reference, or was retired. It then waits only the retry window, for a read begun on the older value. Anything never named, and
-     anything while a member is unheard, keeps the 30 days. Why: the grace stands in for what is not known, a writer not
-     finished or a branch not seen; here both are known. On a node alone it frees at once after the window. The cost: a
-     reader keeping an older value past the window finds its CONTROL objects gone. By design, not yet tested; red first with step 7.
-     The forge's own limit is being raised meanwhile (the maintainer's yes, relayed; Ilmarinen's 0.1.2), so this does not block it.
-     Ilmarinen (2026-12-26): 30 days is fine for the forge; it registers no provider on 0.7.0 and drops nothing itself; its 0.1.3
-     stops writing both whole indexes after every push. So nothing waits on a shorter wait. It waits for the declaration's shape.
+   - **Settled: superseded CONTROL objects go sooner than the 30-day grace** (the maintainer, 2026-12-26; Decisions). Tests, each
+     red first: every member answered it holds no reference (or was retired), and one is unheard (kept); never named
+     (kept 30 days); a reader on an older value past the window gets the named "gone, read again" and its retry succeeds.
+     No host waits on it: Ilmarinen's limit is being raised and its 0.1.3 stops writing both whole indexes. It waits for the declaration's shape.
 7. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
@@ -1552,6 +1546,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **Superseded CONTROL objects go sooner than the grace (the maintainer through LDC, 2026-12-26): "Sooner, as proposed".**
+  Both must hold: a commit replaced or removed the value that named the object, and every member has answered that it holds no
+  reference or was retired. Then only the collector's retry window. Never named, or any member unheard: the 30-day grace.
+  LDC's condition, part of it: a reader holding an older value past the window gets a named "gone, read again" answer and
+  retries, never a wrong result. Why: the grace stands in for what is not known, and here both things are known.
 - **A copy promoted from the cache is of unknown class once a class was ever named here (2026-12-26, Dagda's; no code yet).**
   The cache keeps bytes only. Taking such a copy for one of its stored kind's class would let repair drop copies a
   class asked for; unknown is copied as wanted and never removed. So a copy that says a class, on going into the cache, first
