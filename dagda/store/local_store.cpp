@@ -262,7 +262,14 @@ contract::HeldView LocalStore::held_view() const {
 
 std::optional<ledger::HeldClasses> LocalStore::classes(const ObjectId& id) const { return _ledger ? _ledger->classes(id) : std::nullopt; }
 
-void LocalStore::learn_classes(std::span<const ledger::ObjectClasses>) {}
+void LocalStore::learn_classes(std::span<const ledger::ObjectClasses> learnt) {
+  if (!_ledger || !_ledger->seeded()) return;
+  {
+    Lock lock(_mutex);
+    for (const auto& [id, classes] : learnt) _ledger->learn(id, classes);
+  }
+  flush_ledger();
+}
 
 void LocalStore::flush_ledger() const {
   if (_ledger) _ledger->flush();

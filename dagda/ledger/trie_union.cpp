@@ -31,9 +31,14 @@ TrieUnion::TrieUnion(std::vector<ObjectTrie::Snapshot> parts, const TrieUnion* h
 ObjectTrie::Summary TrieUnion::root() const noexcept { return _root ? _root->summary : ObjectTrie::Summary{}; }
 
 std::optional<Bytes> TrieUnion::get(const ObjectId& id) const {
-  for (const auto& part : _parts)
-    if (auto value = part.get(id)) return value;
-  return std::nullopt;
+  std::optional<Bytes> out;
+  for (const auto& part : _parts) {
+    auto value = part.get(id);
+    if (!value) continue;
+    if (!_join) return value;
+    out = out ? _join(*out, *value) : std::move(*value);
+  }
+  return out;
 }
 
 std::shared_ptr<const TrieUnion::Node> TrieUnion::merge(const ObjectTrie::Prefix& prefix, std::vector<ObjectTrie::Summary> inputs,
@@ -100,6 +105,7 @@ std::vector<ObjectTrie::Record> TrieUnion::merged_records(const ObjectTrie::Pref
       } else if (a == out.end() || b->first < a->first) {
         merged.push_back(std::move(*b++));
       } else {
+        if (_join && a->second != b->second) a->second = _join(a->second, b->second);
         merged.push_back(std::move(*a++));
         ++b;
       }

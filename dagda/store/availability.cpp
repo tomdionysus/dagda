@@ -196,7 +196,17 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     std::vector<ledger::TrieSource*> sources;
     for (const auto& host : hosts) sources.push_back(&tries.emplace_back(_context, _time, _calls, host, _options.call, _options.call_no_progress));
     std::vector<ledger::PeerDiff> diffs;
-    next.survey = ledger::survey_by_diff(view.trie, *missing_here, inventory->lookup(contract::RetentionClass::data), sources, diffs, pause, _options.diff);
+    std::vector<ledger::ObjectClasses> learnt;
+    const auto tell = [&] {
+      if (!learnt.empty()) _learn(learnt);
+      learnt.clear();
+    };
+    next.survey = ledger::survey_by_diff(view.trie, *missing_here, inventory->lookup(contract::RetentionClass::data), sources, diffs, pause, _options.diff,
+                                         [&](const ObjectId& id, const ledger::HeldClasses& classes) {
+                                           learnt.push_back({id, classes});
+                                           if (learnt.size() >= learn_batch) tell();
+                                         });
+    tell();
     ledger::PeerLacks lacks;
     lacks.generation = inventory->generation();
     lacks.complete = true;

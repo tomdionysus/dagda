@@ -56,7 +56,7 @@ void keep_unavailable(AvailabilitySurvey& next, const AvailabilitySurvey& last, 
 
 AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, const std::vector<ObjectId>& missing_here, const contract::IdLookup& referenced,
                                   std::span<TrieSource* const> sources, std::vector<PeerDiff>& peers, const std::function<void()>& pause,
-                                  const TrieDiffOptions& diff, const std::function<void(const ObjectId&, const HeldClasses&)>&) {
+                                  const TrieDiffOptions& diff, const std::function<void(const ObjectId&, const HeldClasses&)>& learn) {
   AvailabilitySurvey survey;
   std::vector<ObjectId> held_elsewhere;
   peers.assign(sources.size(), {});
@@ -75,6 +75,10 @@ AvailabilitySurvey survey_by_diff(const std::shared_ptr<const TrieUnion>& mine, 
             } else if (!difference.left && difference.right) {
               // Referenced and lacking here, or the peer's own garbage: kept apart below.
               holds.push_back(difference.id);
+            } else if (learn && difference.left && difference.right) {
+              const auto ours = HeldLedger::classes_of(*difference.left);
+              const auto theirs = HeldLedger::classes_of(*difference.right);
+              if (HeldLedger::join(ours, theirs) != ours) learn(difference.id, theirs);
             }
           },
           pause, diff);
