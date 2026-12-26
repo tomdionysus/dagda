@@ -18,7 +18,8 @@
 #include "dagda/context.h"
 
 // Version 10 of the contract, declared before it is served: what the cluster design
-// (draft 4f, 2026-12-26) asks of the store for its stable parts. A hosted system
+// (draft 4f, 2026-12-26) asks of the store for its stable parts. Second revision, from
+// the hosts' reading of the first. A hosted system
 // writes its fakes against these declarations now; each noun is turned on by a step
 // of the build and reported as it lands, and context_version moves to 10 when the
 // last of them is served. Until then nothing here is implemented, and a name may
@@ -55,7 +56,9 @@ struct DAGDA_EXPORT Refusal {
 enum class Absence : uint8_t {
   none = 0,            ///< A value, or plainly nothing.
   copies_unreachable,  ///< No copy is in reach now; the value may exist. Ask again; never "not found".
-  named_and_gone       ///< Named, and collected: a reference names it and no member holds it.
+  /// Named, and collected: a reference the store holds (a register naming the object, a claim) names it
+  /// and no member holds it. A path only the host knows is not a reference.
+  named_and_gone
 };
 
 // Object classes (design 4.1; ruled in round twenty-nine). One domain has a small
@@ -64,8 +67,8 @@ enum class Absence : uint8_t {
 /// One class of a domain's objects.
 struct DAGDA_EXPORT ObjectClass {
   std::string name;        ///< Unique in its domain, fixed at the domain's birth.
-  uint32_t copies = 3;     ///< Copies kept of each object: what repair restores.
-  uint32_t spread = 2;     ///< Copies a write seeks before it answers; a shortfall is reported, never refused.
+  uint32_t copies = 3;     ///< Copies kept of each object: what repair restores. At least one.
+  uint32_t spread = 2;     ///< Copies a write seeks before it answers, from one to `copies`; a shortfall is reported, never refused.
   std::string capability;  ///< The capability a node needs to hold the class; empty, any storing node.
 };
 
@@ -86,22 +89,30 @@ struct DAGDA_EXPORT ClassOfKind {
 /// When a write answers.
 enum class WriteLevel : uint8_t {
   one_node,  ///< When this node holds the object durably; the class's other copies are owed.
-  spread     ///< When the class's spread holds, or at the deadline with what was reached.
+  spread     ///< When the spread sought holds, or at the deadline with what was reached.
 };
 
 /// How a write of version 10 is made, beside WriteOptions.
 struct DAGDA_EXPORT ClassedWrite {
   std::string object_class;               ///< The class written; empty, the domain's first class.
   WriteLevel level = WriteLevel::spread;  ///< When the write answers.
-  WriteOptions options;                   ///< Deadline, frame, cancellation and scope, as before.
+  /// At `spread`, the copies this write seeks; nought, the class's spread. Never above the class's
+  /// copies: a greater count seeks them all. A majority of the copies is copies / 2 + 1.
+  uint32_t spread = 0;
+  WriteOptions options;  ///< Deadline, frame, cancellation and scope, as before.
 };
 
 /// What a write reached, beside WriteEvidence.
 struct DAGDA_EXPORT SpreadEvidence {
-  Refusal refused;               ///< Set only when the write could not happen at all, never for a shortfall.
-  WriteEvidence write;           ///< Each node's part, as before.
-  std::string object_class;      ///< The class it was written under.
-  uint32_t spread_sought = 0;    ///< The class's spread when the write was made.
+  Refusal refused;           ///< Set only when the write could not happen at all, never for a shortfall.
+  WriteEvidence write;       ///< Each node's part, as before.
+  std::string object_class;  ///< The class it was written under.
+  /// The members that may hold the class when the write was made, in reach or not: the agreed list's,
+  /// by the class's capability. One on a node that is its cluster's only member.
+  uint32_t members = 0;
+  /// The copies sought: the write's count or the class's spread, and never above `members`. A cluster
+  /// of one member seeks one and is not short; a member that is down still counts, and its copy is short.
+  uint32_t spread_sought = 0;
   uint32_t spread_reached = 0;   ///< Copies durably held when the write answered.
   bool here = false;             ///< This node holds one of them.
   bool short_of_spread = false;  ///< Fewer than sought: a report. The rest is owed to repair.
@@ -111,7 +122,8 @@ struct DAGDA_EXPORT SpreadEvidence {
 // The object read's four answers (design 5).
 
 /// A read's evidence. The four answers: found; not found and `Absence::none`, which is final (every
-/// member answered or was retired, and none holds or names it); `copies_unreachable`; `named_and_gone`.
+/// member answered or was retired, and none holds it or a reference to it); `copies_unreachable`;
+/// `named_and_gone`. Under a hand-over neither not found nor `named_and_gone` is final.
 struct DAGDA_EXPORT ObjectRead {
   Refusal refused;                  ///< Why the read could not happen at all.
   bool found = false;               ///< The bytes are in `result`.
@@ -121,12 +133,24 @@ struct DAGDA_EXPORT ObjectRead {
   bool handover = false;            ///< Answered under a hand-over: `brought` may yet change it.
 };
 
+/// What making an object local came to: the same four answers, with no bytes handed back.
+struct DAGDA_EXPORT ObjectLocal {
+  Refusal refused;                  ///< Why it could not happen at all.
+  bool here = false;                ///< This node holds the object on return.
+  Absence absence = Absence::none;  ///< When not here: what more is known, as ObjectRead says.
+  store::DataLocal local;           ///< How it was made local and the peers given up on, as before.
+  std::vector<NodeId> unheard;      ///< For `copies_unreachable`, the members not heard.
+  bool handover = false;            ///< Answered under a hand-over: `brought` may yet change it.
+};
+
 // The catalogue of domains (design 4.1): one a storing system, many domains a node.
 
 /// What a domain is made with; fixed at its birth save the classes' settings.
 struct DAGDA_EXPORT DomainSettings {
-  std::string name;                  ///< The name its writes are scoped under by default.
-  std::vector<ObjectClass> classes;  ///< Its object classes; at least one.
+  std::string name;  ///< The name its writes are scoped under by default.
+  /// Its object classes, the first being the one an empty class name means. None: the domain holds
+  /// no object, and an object write to it is refused `no_such_class`.
+  std::vector<ObjectClass> classes;
   /// The sets its own directory is spread over; never changes. The directory holds one entry for each
   /// decided space of the domain and its classes' settings: no object, no byte, no merged space. It caps
   /// nothing, a set holding any number of entries; one suits a domain of few decided spaces.
@@ -148,12 +172,18 @@ struct DAGDA_EXPORT DomainEntry {
   DomainSettings settings;                    ///< What it was made with.
   DomainState state = DomainState::no_entry;  ///< Where its entry stands.
   std::optional<NodeId> bringer;              ///< For a brought domain decided by its host, the node that brought it.
+  /// A fixed domain: declared by the system with its release, never made by Catalogue::make. Its
+  /// identity is drawn once for the cluster and reaches a node with the member list.
+  bool fixed = false;
 };
 
 /// What making, looking up or ending a domain answered.
 struct DAGDA_EXPORT DomainAnswer {
   Refusal refused;    ///< `no_majority` for an end while cut off; `domain_ended` for deciding an ended one.
   DomainEntry entry;  ///< The entry as it stands after the call.
+  /// The deadline passed with the change sent: it may yet be decided, and is not refused. The same call
+  /// is safe to repeat, an end and a decided entry each being decided once.
+  bool not_known_decided = false;
 };
 
 /// The catalogue of one storing system's domains.
@@ -162,12 +192,17 @@ class DAGDA_EXPORT Catalogue {
   using Done = std::function<void(DomainAnswer)>;  ///< A call's completion.
   /// Destroying it withdraws nothing; a watch is withdrawn by unwatch.
   virtual ~Catalogue() = default;
-  /// Makes a domain. Answers at once with its identity, `to_be`, on a node cut off or not: no round trip.
-  /// The decided entry follows unchanged when a deciding half of the catalogue's set is in reach.
-  /// Waits on this node's durable write only. Thread-safe.
+  /// Makes a domain a host makes; a fixed domain is declared with the system and never made here. Answers at once with its identity, `to_be`, on a node cut off
+  /// or not: no round trip. The decided entry follows unchanged when a deciding half of the catalogue's set is in reach. Waits on this node's durable write
+  /// only. Thread-safe.
   virtual void make(DomainSettings settings, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done) = 0;
   /// Looks a domain up in this node's copy of the catalogue. Waits on nothing. Thread-safe.
   virtual DomainEntry look(const domain::DomainId& id) const = 0;
+  /// Looks up a fixed domain by the name its system declared it under. `no_entry` until its decided
+  /// identity has reached this node: until then the node takes no write in it and refuses `no_entry`,
+  /// naming it, cut off or not, so that two nodes apart never make one fixed domain as two. Waits on
+  /// nothing. Thread-safe.
+  virtual DomainEntry look_fixed(const std::string& name) const = 0;
   /// The domains this node knows, decided or to be. Waits on nothing. Thread-safe.
   virtual std::vector<DomainEntry> list() const = 0;
   /// Ends a domain: decided, so refused `no_majority` while cut off. Its bytes are freed when every
@@ -205,7 +240,9 @@ struct DAGDA_EXPORT LateData {
 
 /// The host's answer to a batch.
 enum class LateAnswer : uint8_t {
-  take,          ///< The host has read it and written what it wants anew; the batch goes.
+  /// The host has read it, kept what it wants (LateDataPort::keep_as_written) or written it anew; the
+  /// batch goes. The batch is answered whole, after the host's own writes.
+  take,
   drop,          ///< The batch goes unread.
   decide_entry,  ///< For `no_entry`: decide the domain's entry as its maker fixed it, under its identity.
   end_domain     ///< For `no_entry`: end it; its data is the host's to take first.
@@ -219,11 +256,47 @@ enum class BroughtStanding : uint8_t {
   below_frontier     ///< It lies below the space's dropped frontier: removed and forgotten, or never seen; it cannot be told.
 };
 
+/// One side of a hand-over.
+enum class HandoverSide : uint8_t {
+  neither = 0,  ///< Neither side holds a write there.
+  held,         ///< What the cluster holds.
+  brought       ///< What the returning node brought.
+};
+
+/// One register key of a batch, as LateDataPort::keys lists it.
+struct DAGDA_EXPORT LateKey {
+  std::string key;                                   ///< The key in the batch's space.
+  BroughtStanding standing = BroughtStanding::none;  ///< What this node knows of the brought write.
+  bool removal = false;                              ///< The brought write is a removal, not a value.
+};
+
+/// A page of a batch's keys.
+struct DAGDA_EXPORT LateKeys {
+  Refusal refused;            ///< Why the list could not be read.
+  std::vector<LateKey> keys;  ///< In key order.
+  std::string next;           ///< Pass as `after` for the next page; empty at the end.
+};
+
+/// What keeping a brought key as written came to.
+struct DAGDA_EXPORT KeptAsWritten {
+  Refusal refused;                                   ///< Why nothing was merged.
+  BroughtStanding standing = BroughtStanding::none;  ///< What the cluster knew of the brought write.
+  bool merged = false;                               ///< The brought write is merged here at its own stamp and spreads as any write does.
+  /// Which side the key now reads as, by the space's rule: `held` where a later write or a removal
+  /// the cluster saw stands, `brought` where the brought write does.
+  HandoverSide stands = HandoverSide::neither;
+};
+
 /// What a hand-over read found: both sides, for the host to choose.
 struct DAGDA_EXPORT HandoverRead {
-  Refusal refused;                                   ///< Why the read could not happen.
-  std::optional<store::Bytes> held;                  ///< What the cluster holds.
-  std::optional<store::Bytes> brought;               ///< What the returning node brought.
+  Refusal refused;                      ///< Why the read could not happen.
+  std::optional<store::Bytes> held;     ///< What the cluster holds; none where it holds a removal or nothing.
+  std::optional<store::Bytes> brought;  ///< What the returning node brought; none where it brought a removal or nothing.
+  /// For a key: each side's register as it was written, with its value, the objects it names, its
+  /// stamp, the node that wrote it and whether it is a removal. None where that side never held the key.
+  std::optional<heads::Register> held_register;
+  std::optional<heads::Register> brought_register;   ///< The same, for the brought side.
+  HandoverSide first = HandoverSide::neither;        ///< For a key: the side the space's own rule puts first.
   BroughtStanding standing = BroughtStanding::none;  ///< For a brought write: what the cluster knows of it.
   /// When neither side holds it: `named_and_gone`, or `copies_unreachable` while a node the bringer
   /// placed the domain's objects on has neither returned nor been marked gone.
@@ -242,6 +315,18 @@ class DAGDA_EXPORT LateDataPort {
   virtual uint64_t watch(boost::asio::any_io_executor executor, std::function<void(LateData)> notice) = 0;
   /// Withdraws a watch; waits for a notice in flight. Thread-safe.
   virtual void unwatch(uint64_t token) = 0;
+  /// Lists the register keys of a batch of one space, `limit` at most from after `after` (empty: from
+  /// the first), each with its standing as this node knows it. Waits on this node only. Thread-safe.
+  virtual void keys(uint64_t token, std::string after, uint32_t limit, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                    std::function<void(LateKeys)> done) = 0;
+  /// Keeps one brought key as it was written: merged under its own stamp, writer and number by the
+  /// space's ordinary rule, so a write made since anywhere still wins and nothing is re-stamped. Where
+  /// the cluster saw the write and removed it the removal stands and nothing is merged. A write below
+  /// the dropped frontier is merged only with `below_frontier_too`, the host knowing it cannot be told
+  /// from one removed and forgotten; otherwise nothing is merged and the answer's standing says so.
+  /// Waits on this node's durable write only. Thread-safe.
+  virtual void keep_as_written(uint64_t token, std::string key, bool below_frontier_too, std::chrono::milliseconds deadline,
+                               boost::asio::any_io_executor executor, std::function<void(KeptAsWritten)> done) = 0;
   /// Reads a late write's value at `key` of the batch's space, beside what the cluster holds there.
   virtual void read_handover(uint64_t token, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                              std::function<void(HandoverRead)> done) = 0;
@@ -266,6 +351,10 @@ class DAGDA_EXPORT ClassedObjects {
   /// Reads an object: one of the four answers of ObjectRead. Waits on the members that may hold it, to the deadline. Thread-safe.
   virtual void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
                     boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) = 0;
+  /// Makes an object local: held and valid, else fetched and written here. A read alone leaves no copy.
+  /// Waits as read does, and on this node's durable write. Thread-safe.
+  virtual void ensure_local(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
+                            boost::asio::any_io_executor executor, std::function<void(ObjectLocal)> done) = 0;
 };
 
 // Heads spaces of a domain (design 4.1; round twelve). A space's identity is the cluster's, its
@@ -275,8 +364,13 @@ class DAGDA_EXPORT ClassedObjects {
 struct DAGDA_EXPORT DomainSpaceOpened {
   /// `no_entry` on a node that does not hold the domain's entry; `domain_ended`; for a decided space,
   /// `domain_not_decided` in a domain to be and `no_majority` where its birth cannot be decided now.
+  /// On a node not yet founded a decided space is refused `not_founded`, and `opened.why` names the
+  /// founding command to run.
   Refusal refused;
   SpaceOpened opened;  ///< What the open came to, as Context::Heads::open answers it.
+  /// For a decided space's birth: the deadline passed with the birth sent; it may yet be decided, and is
+  /// not refused. The same open is safe to repeat, a birth being decided once.
+  bool not_known_decided = false;
 };
 
 /// The heads spaces of a storing system's domains.
