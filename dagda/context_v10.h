@@ -29,9 +29,11 @@
 // succeeds with an empty value; nothing that happened on more than one node is a
 // bare boolean. The blocking forms are waits on these and follow with each noun.
 //
-// A refusal is by name. The names are the design's (section 5): Dannan's reasons
-// (`no_majority`, `not_founded`, `change_pending` and the rest) become Dannan's own
-// type when its header names one; none is copied here.
+// A refusal is by name. The names are the design's (section 5) and their one list is
+// Dannan's: `dannan::cluster::Reason`, `Refusal`, `Absence` and `Marks`, in
+// dannan/cluster/reason.h. `Refusal` and `Absence` below are shaped as Dannan's and
+// are replaced by them, by `using`, when this library is built on a Dannan that
+// carries that header; `Refusal::reason` holds what `reason_name()` gives.
 namespace dagda::v10 {
 
 /// The contract version these declarations become.
@@ -42,11 +44,18 @@ using NodeId = dannan::identity::NodeId;
 
 /// Why an operation did not happen. Empty `reason`: it happened.
 struct DAGDA_EXPORT Refusal {
-  std::string reason;                 ///< The reason's name as the design spells it; empty when not refused.
-  std::chrono::milliseconds wait{0};  ///< For `lease_wait`, the time left; otherwise zero.
-  std::string detail;                 ///< For a person: the member, space or setting concerned.
+  std::string reason;                      ///< The reason's name as the design spells it; empty when not refused.
+  std::string names;                       ///< What the reason names: the set, domain, change or capability. Empty otherwise.
+  std::chrono::milliseconds time_left{0};  ///< For `lease_wait`, the time left; otherwise zero.
   /// Whether the operation was refused.
   bool refused() const noexcept { return !reason.empty(); }
+};
+
+/// What a read found where it found no value and was not refused.
+enum class Absence : uint8_t {
+  none = 0,            ///< A value, or plainly nothing.
+  copies_unreachable,  ///< No copy is in reach now; the value may exist. Ask again; never "not found".
+  named_and_gone       ///< Named, and collected: a reference names it and no member holds it.
 };
 
 // Object classes (design 4.1; ruled in round twenty-nine). One domain has a small
@@ -101,20 +110,15 @@ struct DAGDA_EXPORT SpreadEvidence {
 
 // The object read's four answers (design 5).
 
-/// What a read of an object found.
-enum class ReadAnswer : uint8_t {
-  found,               ///< The bytes are in `ObjectRead::result`.
-  copies_unreachable,  ///< A member that may hold it was not heard: ask again; never "not found".
-  not_found,           ///< Final: every member answered or was retired, and none holds or names it.
-  named_and_gone       ///< A reference names it and no member holds it.
-};
-
-/// A read's evidence.
+/// A read's evidence. The four answers: found; not found and `Absence::none`, which is final (every
+/// member answered or was retired, and none holds or names it); `copies_unreachable`; `named_and_gone`.
 struct DAGDA_EXPORT ObjectRead {
-  ReadAnswer answer = ReadAnswer::not_found;  ///< Which of the four.
-  ReadResult result;                          ///< The bytes and their source, when found.
-  std::vector<NodeId> unheard;                ///< For `copies_unreachable`, the members not heard.
-  bool handover = false;                      ///< Answered under a hand-over: `brought` may yet change it.
+  Refusal refused;                  ///< Why the read could not happen at all.
+  bool found = false;               ///< The bytes are in `result`.
+  Absence absence = Absence::none;  ///< When not found: what more is known.
+  ReadResult result;                ///< The bytes and their source, when found.
+  std::vector<NodeId> unheard;      ///< For `copies_unreachable`, the members not heard.
+  bool handover = false;            ///< Answered under a hand-over: `brought` may yet change it.
 };
 
 // The catalogue of domains (design 4.1): one a storing system, many domains a node.
@@ -209,7 +213,10 @@ struct DAGDA_EXPORT HandoverRead {
   Refusal refused;                      ///< Why the read could not happen.
   std::optional<store::Bytes> held;     ///< What the cluster holds.
   std::optional<store::Bytes> brought;  ///< What the returning node brought.
-  bool named_and_gone = false;          ///< Named by one side and held by neither.
+  /// When neither side holds it: `named_and_gone`, or `copies_unreachable` while a node the bringer
+  /// placed the domain's objects on has neither returned nor been marked gone.
+  Absence absence = Absence::none;
+  std::vector<NodeId> unheard;  ///< For `copies_unreachable`, those nodes.
 };
 
 /// Late data and hand-over, as a host sees them.
@@ -230,7 +237,8 @@ class DAGDA_EXPORT LateDataPort {
   virtual void read_handover(uint64_t token, const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                              std::function<void(HandoverRead)> done) = 0;
   /// Answers a batch. `decide_entry` is refused `domain_ended` where the catalogue still holds the end,
-  /// and `no_majority` while cut off; the others wait on this node only. Thread-safe.
+  /// `no_majority` while cut off, and `directory_recovering` while a catalogue set re-formed with a loss
+  /// is being told its entries; the others wait on this node only. Thread-safe.
   virtual void answer(uint64_t token, LateAnswer answer, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                       std::function<void(DomainAnswer)> done) = 0;
 };
@@ -243,7 +251,7 @@ class DAGDA_EXPORT ClassedObjects {
   /// Writes an object of a class. Never refused for a shortfall of copies. Thread-safe.
   virtual void write(const domain::DomainId& domain, store::Bytes data, ClassedWrite how, boost::asio::any_io_executor executor,
                      std::function<void(SpreadEvidence)> done) = 0;
-  /// Reads an object: one of the four answers. Waits on the members that may hold it, to the deadline. Thread-safe.
+  /// Reads an object: one of the four answers of ObjectRead. Waits on the members that may hold it, to the deadline. Thread-safe.
   virtual void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
                     boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) = 0;
 };
