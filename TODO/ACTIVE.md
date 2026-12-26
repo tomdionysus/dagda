@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:45Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -87,7 +87,7 @@ the commit's share. As written:
   (`put_impl` renews both ages) and is in green7f only. The node the put did not reach belongs to (c): every copy a write counts is a put at
   its node, which renews it (read), and the other node's own 30 days hold. Only the shorter wait could take its copy early.
 
-Then (c), the sooner window: **the put again time is written; the question and the removal are proposed by reading.**
+Then (c), the sooner window: **the put again time, the removal and the question are written, not compiled; the node cases are next.**
 - *Which objects:* CONTROL whose claims were released here, unreferenced for the retry window and not yet for the grace, and not put again since.
 - *Put again since* cannot be told from a copy's age: a repair push renews that too. **Written, not compiled or run** (feature/space-references,
   local): red `4f70284ed` (three cases, `LedgerRetention.WhenAKnownObjectWasPutAgainOutlivesARestart`, `APutAgainIsKeptOnlyWithTheRecordOfAClaim`,
@@ -102,24 +102,12 @@ Then (c), the sooner window: **the put again time is written; the question and t
   own inventory, which must be current and include its held heads. An inventory behind its heads is no answer.
 - *The removal* is written in `Collector::control_gc_step`, red `b752df0bb` (six cases in `ledger_collector_test.cpp`: expected red 5 of 6: `AControlObjectNotDueSoonerIsNeverAskedAbout` passes by nature), code `c980ffd67`. Not compiled or run. An object past `retry_window` but not the grace,
   for which `CollectorOptions::control_sooner` answers yes, is a candidate; `control_unkept` is asked once a sweep, outside the epoch, and each id it gives back goes through the same
-  removal as before (generation, epoch, claim stripe, `remove_if_older_than`) with `retry_window` in place of the grace. With either option unset nothing changes, and
-  `node.cpp` sets neither yet. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
-- *Next, the question, decided and not written:* it is the store's, not a space's, since it is of claims and the node's whole inventory.
-  1. `store/messages.h`: `dagda/unkept_objects` (ids as `encode_ids`, at most `max_unkept_batch` 256) and `dagda/unkept_objects_reply` (the members counted, then one bit an id), with byte tests
-     in `store_messages_test.cpp` and the fuzz corpus.
-  2. `store/unkept.h/.cpp`: `unkept_here(replica, ids, unix_ms, why)`, the member's half, over `ClaimStore`, `ObjectLedger::inventory()`, `InventoryCurrency` (as `remove_here` judges, `store/remove.cpp`),
-     `held_here` and the grace for a put again. The currency is asked before the look and again after it. No inventory, one incomplete or one behind: no answer (503 `inventory_behind`).
-  3. `UnkeptSurvey`, the asker's half, in the same files: `Nodes::members()` and `active()` joined; a member not active ends it before anyone is asked; one peer at a time through
-     `store::call_and_wait` (`store/peer_call.h`) with a deadline, stopping at the first that does not answer or names a member not asked; `begin_stop()` beside `_availability`'s in `Node::stop`.
-  4. `StorageServer::served()` and `handle`: under `admit_control`, as `have_control_objects`.
-  5. `Node::ensure_collector_locked`: `control_sooner` = released here (a record with no adds) and no `put_again_ms` within the grace; `control_unkept` = the survey. Then the changelog, `docs/guide/registers.md`, `upgrade.md`.
-- *Its shape, settled 2026-12-26 on reading the code it joins:* `message::UnkeptAnswer{members, unkept}` with `encode_unkept`/`decode_unkept(payload, expected)`, the count of
-  members checked against the bytes left. `UnkeptReplica{claims, ledger, currency, held_here, put_again_grace, wall}` is the node's, handed to the server as the last
-  field of `StorageServer::Stores` (none: 503, not answered) and used by the node's own `control_sooner`, so the two judge a put again alike. `unkept_here` takes the inventory, asks the currency, looks at
-  claims, holds and references, then asks the currency again: a claim made, published and released meanwhile has moved the generation. `UnkeptSurvey(context, deadline, logger)`:
-  `unkept(ids)` returns those every member said it does not keep; a later peer is asked only about what the earlier ones let go; a member or active peer that came while it asked voids the answer.
-  A Dannan-only peer has no route for the question, so it does not answer, and the object waits its 30 days: said in `docs/guide/registers.md`.
-  Red commit: the declarations with stubs that let everything go, `store_messages_test`, `store_fuzz`, a new `store_unkept_test.cpp` over `Cluster` (`Owners` and `ScriptedCurrency` of `store_remove_test.cpp` as patterns, `ClusterNode::interpose` for a silent peer).
+  removal as before (generation, epoch, claim stripe, `remove_if_older_than`) with `retry_window` in place of the grace. With either option unset nothing changes. A repair push that renews a copy's age only delays it by the window. A node deletes its own copy only.
+- *The question to the members* is written: red `10753a7b9`, code `0a59f591a`, guide and changelog after it; not compiled or run. `store/unkept.h/.cpp` holds the member's half (`unkept_here`)
+  and the asker's (`UnkeptSurvey`); `message::UnkeptAnswer` is the reply; `StorageServer::Stores::unkept` is what a node answers from, and `Node::ensure_collector_locked` sets
+  `control_sooner` and `control_unkept`. Each call to a peer is bounded by `store.control_call` (30 s), one peer at a time, on the maintenance thread; a stop ends it. Expected red:
+  `StoreUnkept.*` 9 ran, 8 failed (`ANodeAloneAsksNobody` passes by nature), `StoreMessages.AnUnkeptReplyIsItsMembersThenAByteAnId` 1 of 1; the node cases below are still to write,
+  as is `upgrade.md`'s line, which goes in with the release's upgrade section.
 - *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
   again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
   "gone, read again" (which call answers that today is not read yet).
