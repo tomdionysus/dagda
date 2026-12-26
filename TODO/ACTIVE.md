@@ -112,6 +112,24 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     from before the history rewrite of 2026-12-14 or already squashed in shows as "ahead" and is not: register-gc
     was such a one), one at a time after step 2's build, the suite once at the end. Step 2's first build is of the
     base as it stands, so a compile fault is the merge's and not a branch's.
+  - **Dannan's answers on the store port (store.h at 5c406365, read whole):** votes confirmed (too high harmless,
+    too low the fault); A `closed_for` is one Formation; B a removal's record is OUTSIDE the summary, the port
+    gains `removals(set, after, limit)` (Dagda keeps a second small index a set, written in the keep's own step),
+    the engine drops a record by keeping a default state; C two sets' requests finish in either order; D
+    `Loaded::directory` and `sets()` answering `SetHeld` (Dagda answers its state directory's name); the node id
+    is `dannan::identity::NodeId`, which the header already uses, so nothing moves. **One finding sent back:** the
+    bound on `StoreMark::starts` ("the list plus one") fails on a lost answer (a peer remembers a start the member
+    never heard it remember, the member drops it, and is then either falsely `restored` or blind to a real
+    restore). The rule that holds: keep every start from the lowest any list member was last HEARD to remember up
+    to the present; its bound is the starts since the least recently heard member, with removal at each hearing
+    and retirement; no hard limit. Waiting on Dannan's answer.
+  - **AthenaSIP's two questions answered (2026-12-26):** expiry is the writer's absolute wall time, judged by each
+    reader's clock; the merge is per key (a commit can be split: a key only the earlier commit wrote stays); a
+    delete is a write, remembered for the space's window; T13 named to them as ours and unmended.
+  - **Macha's MA1 point 3 read and written** into Dagda's half ("Found-over: the revert, and what a released
+    Dagda does with files it does not know"): 0.5.0 ignores unknown names at the top of the state directory and
+    of a marked storage directory; it refuses a layout that is not v19. So the binding and mark files go at those
+    two top levels only, and the move to layout v20 is its own step after the founding, never part of it.
   - **Header revision WRITTEN, not checked, not committed** (`build/wt-contract/dagda/context_v10.h`, uncommitted;
     the check unit `build/scratch/contract/tu.cpp` names the new types). Next: when the build node C cores come, rsync
     the worktree to `/root/dagda-contract`, clang-format, the syntax-only compile as before (against

@@ -2046,3 +2046,61 @@ F4. N2 (Macha), Dagda's part. A member's one answer for an ended domain is "noth
 The maintainer's ruling on how work starts (relayed by Dannan, not a lift of the
 stop): stable parts built, the several-keys rule modelled first, the hosts' agreement
 in place of the maintainer's own review. Dagda's stop lifts only through LDC.
+
+## Found-over: the revert, and what a released Dagda does with files it does not know (Macha, 2026-12-26)
+
+Macha asked what going back costs after a founding over old stores, and whether Dagda
+0.5.0 opens a store directory that still holds the founding's binding and mark files.
+Nothing here is built or run. The 0.5.0 reading was made at the tag by a delegated read
+of the code (lines below are the tag's); the paths not read are named.
+
+### What 0.5.0 does with names it does not know
+
+- **Top of the state directory:** never listed; a name it does not know is ignored
+  (`store/state_layout.cpp:41-76`). The `storage-layout` file must read exactly
+  `dagda-state-layout-v19 <domain>`; any other text refuses the node (`:62-63`).
+- **Top of a storage directory** that carries a valid backend marker: never listed; an
+  unknown name is ignored (`store/storage_pool.cpp:287-467`). A marker not of five fields
+  beginning `dagda-backend-v19` takes that backend offline and the node still opens
+  (`:339-340`, `:463-465`). A storage directory with NO marker and no identity is refused
+  if it holds anything but the lock file (`:366-372`).
+- **Inside `objects/` and `packs/`:** a file whose name holds `.tmp` or begins
+  `.compact-` is deleted at the scan; a name shaped as an object or a pack is read as
+  data; any other name is ignored but counted as used bytes
+  (`store/local_store.cpp:661-789`, `:1974-2071`).
+- **Inside a ledger trie directory:** every `nodes-*` entry but the current generation is
+  deleted; a `root` of another format and a journal of another version throw
+  (`ledger/object_trie.cpp:400-457`, `:570`).
+- **Under `<state>/retention`:** `claims.current`, `claims.meta` and `checkpoints/` are
+  deleted at each checkpoint (`ledger/retention.cpp:43-49`, `:212-220`, `:302-307`).
+- **A heads space directory:** named files only, never listed (`heads/replica.cpp:132-238`).
+- Not read: Dannan's own files (key custody, the lock), `migrate/`, `local_format.cpp`,
+  the rest of `replica.cpp` and `node.cpp`.
+
+### What that makes the design hold to
+
+1. The founding's binding and each store directory's mark are files at the TOP of the
+   state directory or of a marked storage directory, never inside `objects/`, `packs/`, a
+   ledger or `retention/`, and their names hold no `.tmp`. A released Dagda then opens
+   over them as if they were not there.
+2. The founding act does not rewrite `storage-layout`, a backend marker, a trie root or
+   a journal. Object bytes are never rewritten (already ruled).
+3. **The layout is the point of no cheap return.** Step 6 moves the store to layout v20
+   (the dropped frontier, the per-writer marks). A released Dagda refuses a state that
+   is not v19. So a store is revertible by the plain act below only until its layout
+   moves; the move to v20 is therefore its own step after the founding, taken when the
+   operator says the cluster is not going back, and never as part of the founding act.
+   A revert after it is a migration back, which is not designed and is not offered.
+
+### The revert, before the layout moves
+
+- The founding act records in each store, beside the mark, the point its own writes
+  began after: for each ledger the journal position, for each heads space the head held.
+- Reverting a node: stop it; hold collection; move aside, by rename within the same
+  directory tree (no second copy), every object written after that point and every head
+  and ledger entry newer than it; remove the binding and the mark; start the released
+  build. What was moved aside is kept for the operator and named in a report, never
+  deleted by the act.
+- What it costs is therefore "sets aside what was written since the founding", not
+  "loses it"; getting it back into a reverted cluster is the host's own work.
+- Every node reverts or none: a reverted node and a founded node are two clusters.
