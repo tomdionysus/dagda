@@ -1183,7 +1183,8 @@ class DAGDA_EXPORT Context {
     std::optional<store::Bytes> get(const ObjectId& id) const;
     /// Durable here before it returns; nothing offered, nothing claimed. Throws
     /// std::runtime_error when the bytes are not the id's. False when this node's
-    /// store could not take it.
+    /// store could not take it. An object this node's claims know, held or released, is
+    /// recorded as put again, and waits the whole deletion grace from now.
     bool put(const ObjectId& id, std::span<const uint8_t> data);
     /// Made local from a peer that holds it, verified by its id; true at once when
     /// held here, false when no peer could supply it.

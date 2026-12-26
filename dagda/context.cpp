@@ -1451,7 +1451,11 @@ std::optional<store::Bytes> Context::Control::get(const ObjectId& id) const {
 }
 
 bool Context::Control::put(const ObjectId& id, std::span<const uint8_t> data) {
-  return NodeAlive::answer(_node, false, [&] { return _node.control().put(id, data); });
+  return NodeAlive::answer(_node, false, [&] {
+    // On record before the bytes are renewed: a removal beside it sees the record or the renewed age.
+    (void)_node.claims().put_again(contract::RetentionClass::control, id, _node.options().wall->unix_ms());
+    return _node.control().put(id, data);
+  });
 }
 
 // Deprecated: bounded now as one peer's metadata call was, for every peer at once.
