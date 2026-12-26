@@ -119,7 +119,16 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
     holds (`control_node_store.cpp` 25), so its age is not renewed. The commit's claim does cover such nodes, as it claims
     every node of the changed part (`Space::claim`), but only once the tree is built. Between the two, a node whose last claim was
     released and whose grace has run can be swept. So the commit's node store holds each id before it asks whether it is here.
-    Still to confirm: that a claim on an id gone by then refuses the commit, and never lets it land.
+    **Read 2026-12-26 (nothing run): a claim on an id gone by then does not refuse the commit.** `DistributedStore::retain_control`
+    (`distributed_store.cpp` 4292-4301) asks the peers for it, then drops an id nobody supplies and puts it in `not_local`; with every
+    id dropped it still answers `held_here = true`. The form the barrier calls (4258) gives back `held_here` alone, so `Space::claim`
+    never learns of it and the commit lands naming a node that is gone. Two mends:
+    1. the hold, taken before `has`, so that a node cannot go between the two;
+    2. the claim says which ids were not local, and a mutation with a node of its own changed tree among them is refused as not
+       ready, before it is accepted; the retry builds the tree again and puts the node. An id the host named (`Introduced::control`) may be
+       held elsewhere and is not refused by this rule.
+    Forced test 11f has both cases: the sweep between the two with the hold, and a node taken away under the claim. To settle in the
+    code: a merge, whose other head's nodes may be on another node only; it must not hold up a read, so it would set that head aside.
   - **Replaced before the space was declared** (Ilmarinen's need, 2026-12-26; accepted by LDC; read in 0.7.0's code 2026-12-26, see below): the
     space's own claim for the commit that introduced the object is the record that it was named, when the head's clock covers
     that commit's dot. The declaration ends that claim; if no standing value names the object, its value was replaced, and it

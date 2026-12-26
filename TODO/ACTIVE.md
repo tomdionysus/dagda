@@ -30,7 +30,8 @@ headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChil
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
 **Step 7, holds: being read for, nothing written.** Found: a commit's tree build does not renew the age of a node already held, so it is
-open to the sweep until the commit claims it; the hold closes it (design, "The gap in a tree build", forced test 11f).
+open to the sweep until the commit claims it, and a claim on a node gone by then does not refuse the commit (read 21:41Z); the hold
+closes the first and the claim's answer the second (design, "The gap in a tree build", forced test 11f).
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
 `TreeRecordShape::says_all`, `TreeShape::first_unsaid`, `Space::check_declaration` at every place a head is made or admitted.
@@ -321,7 +322,7 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
   cover, cannot say (expired, marker dropped, restored copy; a claim is never given up on it). Keep-both spaces
   compare the dot against the head's clock, never the stamp; the version is a whole key's register's. (c) Macha's
   condition on 110 agreed: an old store answers nothing for the set's REGISTERS only.
-- Dagda waits on Dannan: the asynchronous `UserStore` on its develop (header read at 672bb599, five points sent, answer awaited); the 4.7 model
+- Dagda waits on Dannan: the asynchronous `UserStore` on its develop (header read at 672bb599; its five changes agreed, Decisions); the 4.7 model
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
   binding file. On LDC: Lugh's view of the UserStore
   adapter.
@@ -1681,6 +1682,9 @@ majority asked of its commits. So it needs step 7 only, not step 6's delete rule
 - `behind` is false only when `caught_up` holds and `CaughtUp::behind` is empty: with a majority asked, `caught_up` alone can hold
   while a member in reach is ahead. It is read from the kept standing; no node is asked.
 - `MutationSettled::short_of_majority` is "made, short"; `may_land` is `timed_out`.
+All five points below were taken by Dannan (21:41Z, on feature/user-store, not compiled there; it sends the commit once on develop):
+`UsersChanged::not_here` names those removes, `max_user_value` is 64 KiB and `max_user_key` 256 bytes, over either is `invalid`, and
+the watch must be told when `behind` changes. The store port's three answers are in Dannan's `cluster/store.h` on its develop (d232faf5).
 Asked of Dannan: name the removes that found nothing (on a node behind, the entry may still arrive and stand); say what `spread` is
 when nothing changed (proposed 0 of 0); accept a majority as the spread sought, so a member down costs no change its whole
 deadline; bound a value at 64 KiB (`RegisterMap::value_max_bytes`); say that the watch may be told when `behind` alone changes.
