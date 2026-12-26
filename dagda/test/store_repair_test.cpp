@@ -4320,6 +4320,146 @@ TEST(StoreRepair, ClassesCountTowardsAFetchsExtent) {
   EXPECT_EQ(second_answer(111, "one"), message::Fetched::left);
 }
 
+// A holder with objects held under the class "one", and a joiner that owns them and lacks them.
+struct ClassedElsewhere {
+  explicit ClassedElsewhere(size_t count, uint8_t salt) : holder(cluster.add("holder", options(2))), joiner(cluster.add("joiner", options(2))) {
+    cluster.start_all();
+    EXPECT_TRUE(cluster.converged());
+    EXPECT_TRUE(whole());
+    for (size_t i = 0; i < count; ++i) {
+      const auto bytes = pattern(8 * 1024 + i, salt);
+      live.push_back(object_id(bytes));
+      EXPECT_TRUE(holder.data().put(live.back(), bytes, ledger::PutClasses::written("one")));
+    }
+    std::sort(live.begin(), live.end());
+  }
+  bool whole() {
+    return wait_until([&] { return holder.data().held_view().identity.complete && joiner.data().held_view().identity.complete; }, 10s);
+  }
+  RepairLists pull() { return {inventory_of(live), list_of(live), lacks_of({{holder.id(), {}}}), {}, holds_of({{holder.id(), live}})}; }
+  size_t held() {
+    return static_cast<size_t>(std::count_if(live.begin(), live.end(), [&](const ObjectId& id) { return joiner.data().has(id); }));
+  }
+  // How many the joiner holds under the holder's class and no other.
+  size_t classed() {
+    return static_cast<size_t>(std::count_if(live.begin(), live.end(), [&](const ObjectId& id) { return joiner.data().copy_classes(id).classes == one; }));
+  }
+
+  const ledger::HeldClasses one{.unknown = false, .stored_kind = false, .names = {"one"}};
+  Cluster cluster;
+  ClusterNode& holder;
+  ClusterNode& joiner;
+  std::vector<ObjectId> live;
+};
+
+// Repair's copies are held under the classes of the copy they were made from: those pulled many to
+// a message, those pulled one at a time (a holder that serves no fetch of many), and those pushed.
+TEST(StoreRepair, CopiesRepairMakesKeepTheirClasses) {
+  {
+    SCOPED_TRACE("pulled, many to a message");
+    ClassedElsewhere c(20, 151);
+    for (int step = 0; step < 10 && c.held() < c.live.size(); ++step) (void)landed_step(c.joiner.store(), c.pull(), extent);
+    ASSERT_EQ(c.held(), c.live.size());
+    EXPECT_GT(c.holder.calls_of(message::get_objects), 0u);
+    EXPECT_EQ(c.classed(), c.live.size());
+  }
+  {
+    SCOPED_TRACE("pulled, one to a message");
+    ClassedElsewhere c(1, 152);
+    c.holder.interpose([](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+      if (seen != message::get_objects) return std::nullopt;
+      return Handled::failed(503, "unavailable", "no fetch of many here");
+    });
+    for (int step = 0; step < 10 && c.held() < 1; ++step) (void)landed_step(c.joiner.store(), c.pull(), extent);
+    ASSERT_EQ(c.held(), 1u);
+    EXPECT_GT(c.holder.calls_of(message::get_object), 0u);
+    EXPECT_EQ(c.classed(), 1u);
+    c.holder.interpose({});
+  }
+  {
+    SCOPED_TRACE("pushed");
+    ClassedElsewhere c(5, 153);
+    const RepairLists push{inventory_of(c.live), {}, lacks_of({{c.joiner.id(), c.live}})};
+    for (int step = 0; step < 10 && c.held() < c.live.size(); ++step) (void)landed_step(c.holder.store(), push, extent);
+    ASSERT_EQ(c.held(), c.live.size());
+    EXPECT_EQ(c.classed(), c.live.size());
+  }
+}
+
+// So are the copies a read keeps and the claim walk's restorer brings.
+TEST(StoreRepair, ACopyThatAReadOrTheRestorerBringsKeepsItsClasses) {
+  {
+    SCOPED_TRACE("a read's kept copy");
+    ClassedElsewhere c(1, 154);
+    ReadOptions read;
+    read.frame = FrameType::loader;
+    ASSERT_TRUE(c.joiner.store().get(c.live.front(), read).has_value());
+    c.joiner.store().wait_local_copies_settled();
+    ASSERT_EQ(c.held(), 1u);
+    EXPECT_EQ(c.classed(), 1u);
+  }
+  {
+    SCOPED_TRACE("ensure_local");
+    ClassedElsewhere c(1, 155);
+    ASSERT_TRUE(c.joiner.store().ensure_local(c.live.front(), true));
+    ASSERT_EQ(c.held(), 1u);
+    EXPECT_EQ(c.classed(), 1u);
+  }
+}
+
+// A prompt copy says every class this node's copy is held under, not only that of the write that
+// queued it: here an unclassed write of an object already held under "one".
+TEST(StoreRepair, APromptCopySaysEveryClassTheCopyHereIsHeldUnder) {
+  ClassedElsewhere c(1, 156);
+  const auto id = c.live.front();
+  ASSERT_TRUE(c.holder.store().put_here(id, *c.holder.data().get(id)));
+  ASSERT_TRUE(wait_until([&] { return c.held() == 1; }));
+  const ledger::HeldClasses both{.unknown = false, .stored_kind = true, .names = {"one"}};
+  EXPECT_EQ(c.holder.data().copy_classes(id).classes, both);
+  EXPECT_EQ(c.joiner.data().copy_classes(id).classes, both);
+}
+
+// The cache keeps bytes and no classes. A copy promoted from it, its bytes fetched from a holder
+// that said a class, is held under classes unknown, never taken for the stored kind's alone: repair
+// would then drop copies its class asks for. It stays so past a restart between the two. Where no
+// class was ever named the promoted copy is the stored kind's.
+TEST(StoreRepair, ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass) {
+  for (const bool restarted : {false, true}) {
+    SCOPED_TRACE(restarted ? "restarted between" : "running throughout");
+    ClassedElsewhere c(1, 157);
+    const auto id = c.live.front();
+    const auto cache = [&] { c.joiner.cache().reconfigure({c.cluster.dir() / "joiner" / "cache", 8, true}); };
+    cache();
+    ASSERT_TRUE(c.joiner.store().hydrate(id));
+    ASSERT_TRUE(c.joiner.cache().has(id));
+    ASSERT_FALSE(c.joiner.data().has(id));
+    if (restarted) {
+      c.joiner.restart();
+      ASSERT_TRUE(c.cluster.converged());
+      ASSERT_TRUE(c.whole());
+      cache();
+      ASSERT_TRUE(c.joiner.cache().has(id));
+    }
+    ASSERT_TRUE(c.joiner.store().ensure_local(id, true));
+    ASSERT_EQ(c.held(), 1u);
+    EXPECT_TRUE(c.joiner.data().copy_classes(id).classes.unknown);
+  }
+  {
+    SCOPED_TRACE("no class ever named");
+    Cluster cluster;
+    auto& node = cluster.add("node", options(1));
+    cluster.start_all();
+    ASSERT_TRUE(cluster.converged());
+    ASSERT_TRUE(wait_until([&] { return node.data().held_view().identity.complete; }, 10s));
+    node.cache().reconfigure({cluster.dir() / "node" / "cache", 8, true});
+    const auto bytes = pattern(8 * 1024, 158);
+    ASSERT_TRUE(node.cache().put(object_id(bytes), bytes));
+    ASSERT_TRUE(node.store().ensure_local(object_id(bytes), true));
+    const ledger::HeldClasses stored_kind{.unknown = false, .stored_kind = true, .names = {}};
+    EXPECT_EQ(node.data().copy_classes(object_id(bytes)).classes, stored_kind);
+  }
+}
+
 // A node down while writes land, then back: the survey finds what it lacks
 // by diffing held tries, and repair brings it every object, with no probe
 // and no walk of any store.
