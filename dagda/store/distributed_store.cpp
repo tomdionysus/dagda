@@ -1183,7 +1183,8 @@ void DistributedStore::submit_call(std::optional<std::chrono::milliseconds> dead
     // Taken as its deadline passed: it has not begun, and is not begun now.
     if (until && left->count() <= 0) return refuse(Unrun::late, call_late);
     try {
-      run(*left);
+      // With no deadline there is nothing left to say; its reader looks at its own options first.
+      run(left.value_or(std::chrono::milliseconds{0}));
     } catch (const std::exception& error) {
       refuse(Unrun::failed, error.what());
     }
