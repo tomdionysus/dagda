@@ -179,6 +179,11 @@ Added:
   peers which of the space's authors are their own (two new messages, `dagda/heads/get_authors` and
   `dagda/heads/authors_reply`), and keeps the answers over a restart. What a peer released is collected here once it
   has answered; a peer that left for good before it was asked, or that lost its author record, leaves its garbage.
+- **A running reader or writer can hold what it uses.** `Context::Heads::hold(space, view)` keeps on this node all that
+  the head `view` is of names, and every id added to it (`heads::OperationHold`), until its last share goes; it is
+  refused, "read again", once that head stands here no longer. Given to `mutate` or `mutate_delta` as the new last
+  argument, it is kept until the commit has landed or can no longer land, its caller's deadline passed or not. In this
+  node's memory only: a restart ends every hold.
 - **With no owner, CONTROL released here is swept.** It was never swept without one. An object no claim was released
   for stays, as with DATA.
 - **A lease answer says how it settled, and names what it proposed** (contract version 9). `lease::Acquisition`

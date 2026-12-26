@@ -68,6 +68,17 @@ it at once; no claim is released by the collector itself until a space is open. 
 while an object is named again holds only the released claim, so it frees its copy, and repair restores it from
 the nodes that hold the new claim.
 
+### Holding what a reader or a writer uses {#registers_holds}
+
+Between its reads and its commit an operation uses objects that no head may name: bytes it has just put, or what a
+head named until another commit replaced it. `Context::heads().hold(space, view)` opens a hold on the head `view` is of. Until
+its last share goes, this node keeps all that head names and every id added with `add()`. Add an id before putting or fetching its
+object; an id `add()` returns was already going, so put or fetch that object again without asking whether it is here. A
+hold is refused once that head stands here no longer: read again. Give the hold to `mutate` or `mutate_delta` as the
+last argument, and the commit keeps a share until it has landed or can no longer land, even after its caller's deadline.
+A hold is in this node's memory only: other nodes are not told of it, and a restart ends it. Let it go when the operation ends,
+because what it holds is not collected here meanwhile.
+
 ### What a member that was away is owed {#registers_claims_owed}
 
 A commit makes its claims on this node first, durably. Then it marks every other member behind, in a sealed record
