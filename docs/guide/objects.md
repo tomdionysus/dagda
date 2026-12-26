@@ -173,6 +173,12 @@ more by that claim, and is named in `given_up`. `unheld` names the objects no no
 The forms of `Objects::write`, `read` and `hydrate` that take no separate deadline take it from
 `options.deadline`. It has no default that works: zero throws `std::invalid_argument`.
 
+A caller that no longer wants one read, write, `hydrate` or `ensure_local` ends it before its deadline by its options'
+`cancelled`: a flag it shares with the store and sets from any thread. A call under way answers within moments, a write
+saying what had landed (`cancelled`); one still waiting for a worker is answered when its turn comes, without having begun,
+or at its deadline. The other calls have no such flag: each ends by its deadline, and dropping interest in the answer costs
+the caller nothing.
+
 A read asks the holders one at a time, the best first. With its deadline, it waits for a holder that
 sends nothing only half of the time it had left when that holder was asked; then it asks the next
 beside it, leaves the first call running, and takes the first good copy. A read that brings nothing

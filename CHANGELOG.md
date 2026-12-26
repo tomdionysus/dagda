@@ -48,6 +48,8 @@ Changed:
 - **A blocking call returns by its deadline.** It waited up to five seconds past it for the answer. The operation is now
   given the deadline less a tenth, 500 ms at most, and with no answer by the deadline the evidence says so in `why`, or,
   for a result without one, the call throws as before.
+- **A write cancelled while it waited for a worker is not begun.** `WriteOptions::cancelled` was looked at only once the
+  write was under way. The evidence says `cancelled` and `lost`. The guide now says how a caller ends one call early.
 - **NOTICE, contract version 10: the forms that took no deadline are gone.** `Objects::put_here`, `put_deferred_here` and
   `ensure_local`, `Control::ensure_local` and `Control::offer` each keep only the form that takes one; a host that called
   the other adds it. The two puts take the frame too, which had `loader` as its default. `ensure_local` answers with

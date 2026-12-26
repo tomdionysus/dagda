@@ -160,7 +160,8 @@ struct DAGDA_EXPORT WriteEvidence {
   /// lands, for as long as it is kept.
   bool complete = false;
   /// The caller's cancel was seen while the write still waited on a copy: the write
-  /// failed whatever landed (Macha's put), and what landed is reported as it stands.
+  /// failed whatever landed (Macha's put), and what landed is reported as it stands. With
+  /// `lost`, it was seen before the write began, and nothing landed.
   bool cancelled = false;
   std::vector<ReplicaEvidence> replicas;  ///< Each node's part: the set's members first, in placement order.
   Ticket ticket;                          ///< The write's handle, for status() and wait().
@@ -195,13 +196,15 @@ struct DAGDA_EXPORT WriteOptions {
   size_t spread = 0;
   /// Written now, made durable by a later wait() (Macha's put_deferred).
   bool deferred = false;
-  /// The call returns by then, whatever is still pending. Zero: none of its own, as
-  /// Macha's: each peer's put runs under call_no_progress, so it returns when what
+  /// The call returns by then, whatever is still pending. The Context's calls refuse zero
+  /// by name; in the store itself zero is none of its own, as Macha's: each peer's put runs under call_no_progress, so it returns when what
   /// can land has landed.
   std::chrono::milliseconds deadline{0};
   dannan::sched::FrameType frame = dannan::sched::FrameType::loader;  ///< The class its frames go in.
-  /// Set to cancel. Co-owned: the store keeps it for as long as any work for the
-  /// write runs, so a caller may go away first (read and write requirement 5).
+  /// Set to end this one call early: a write under way answers `cancelled` within moments,
+  /// with what landed; one still waiting for a worker is not begun when its turn comes, and
+  /// answers then or at its deadline. Co-owned: the store keeps it for as long as any work for
+  /// the write runs, so a caller may go away first (read and write requirement 5).
   std::shared_ptr<std::atomic_bool> cancelled{};
   /// A window over the whole write, not a call (Macha's publication budget,
   /// fuse.publication_no_progress_deadline, 30 s): re-armed by a copy landing, a
@@ -262,14 +265,14 @@ enum class ReadEnd : uint8_t { served, not_found, cancelled, timed_out, unavaila
 /// How a read is made: its class, deadline, stripe and cancellation.
 struct DAGDA_EXPORT ReadOptions {
   dannan::sched::FrameType frame = dannan::sched::FrameType::foreground;  ///< The class its frames go in.
-  /// One time across the local, cache and remote stages. Zero: none of its own, as
-  /// Macha's: admission waits under the arbiter's window, and each peer's answer
+  /// One time across the local, cache and remote stages. The Context's calls refuse zero by
+  /// name; in the store itself zero is none of its own, as Macha's: admission waits under the arbiter's window, and each peer's answer
   /// under call_no_progress. With one, a holder that has sent nothing for half of the time
   /// left when it was asked has the next asked beside it, and the first good copy is taken.
   std::chrono::milliseconds deadline{0};
   /// Rotates equal-scored replicas, so a file's stripes spread over them.
   size_t stripe = 0;
-  /// Set to cancel; co-owned, as WriteOptions::cancelled.
+  /// Set to end this one call early; co-owned, as WriteOptions::cancelled.
   std::shared_ptr<std::atomic_bool> cancelled{};
   /// Found nowhere, ask every node a second time within the same deadline, and tell who said
   /// both times that it holds no copy (`absent`, `claimed`, `settled`). One round does not prove

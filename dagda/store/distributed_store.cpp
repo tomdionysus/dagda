@@ -1754,6 +1754,17 @@ void DistributedStore::write(const ObjectId& id, Bytes data, WriteOptions option
   submit_call(
       own_deadline(options.deadline),
       [this, id, bytes = std::move(data), options, executor, done](std::chrono::milliseconds left) mutable {
+        if (options.cancelled && options.cancelled->load(std::memory_order_relaxed)) {
+          // Cancelled in the queue: it has not begun, so it has landed nowhere.
+          WriteEvidence unbegun;
+          unbegun.id = id;
+          unbegun.ack_level = options.ack_level;
+          unbegun.settled = true;
+          unbegun.lost = true;
+          unbegun.cancelled = true;
+          boost::asio::post(executor, [done, unbegun = std::move(unbegun)] { done(unbegun); });
+          return;
+        }
         if (options.deadline.count() > 0) options.deadline = left;
         auto evidence = run_write(id, bytes, options);
         boost::asio::post(executor, [done, evidence = std::move(evidence)] { done(evidence); });
