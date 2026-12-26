@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 22:25Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 22:23Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -83,10 +83,26 @@ the commit's share. As written:
 - `Node`'s `Holds` is shared, so a host's hold may end after the node; adding to one after the stop is not allowed, and is documented so.
 - The late case drives the collector alone: a whole pass truncates histories, which waits for the commit it stops half way.
 - `6630cc437` moved `HeldHeads`/`HeadHold` out of `SpaceView`, where they could not compile; run7e's trees were mended and resent.
-Still owed in (b): put again after the replacement with no hold, kept for the whole grace, loose, packed and on a node the put did not reach.
-By reading, the first two hold already (`put_impl` renews both ages), so those cases pass by nature; the third is not settled.
-Then (c) a member's answer counting its holds, with the sooner window, which must compare an object's age with when the claim ended (put
-again since: the whole grace); (d) the hold in the header's fourth revision. `3191ce9c4` documents the hold (changelog, registers guide). `run7f.sh` and
+- Put again after the replacement with no hold: `05728e0ad`, `WhatIsPutAgainWaitsTheWholeGraceFromThen`, loose and packed. It passes by nature
+  (`put_impl` renews both ages) and is in green7f only. The node the put did not reach belongs to (c): every copy a write counts is a put at
+  its node, which renews it (read), and the other node's own 30 days hold. Only the shorter wait could take its copy early.
+
+Then (c), the sooner window: **proposed by reading, no code and no test yet.**
+- *Which objects:* CONTROL whose claims were released here, unreferenced for the retry window and not yet for the grace, and not put again since.
+- *Put again since* cannot be told from a copy's age: a repair push renews that too. Proposed: a mark in the claim ledger's record of the
+  object, set when this node's host puts an object whose record is not empty (claimed, or its claims released) and cleared by the next claim on it. With the mark,
+  the whole grace. It costs a journal frame for such a put only, lasts over a restart, and needs no list that grows. The record keeps `adds` and
+  `removed` by origin (`ledger/retention.h` 59), and a pruned record will not do: with no owner, CONTROL never claimed here is never swept, so
+  the object would stay for good. To check first: that a host's put passes a place that a repair push does not.
+- *The question:* a new message pair, the ids in one batch, asked outside the epoch with a deadline, of everyone in "Who is asked before a sooner removal".
+  A member answers with the members it counts and, for each id, that nothing there keeps it: no claim, no hold, no mark, and not named by its
+  own inventory, which must be current and include its held heads. An inventory behind its heads is no answer.
+- *The removal:* the same checks as now (epoch, claim stripe, known generation), with the window in place of the grace. A node deletes its own copy only.
+- *Tests, red first:* all answered, it goes after the window; one member silent, kept; one names a member not asked, kept; never named, 30 days; put
+  again on another member, kept on a node the put did not reach; test 7, a reader's hold on another member; 11 a to d; a reader past the window is told
+  "gone, read again" (which call answers that today is not read yet).
+
+(d) the hold in the header's fourth revision. `3191ce9c4` documents the hold (changelog, registers guide). `run7f.sh` and
 its three trees are on the build machine, checksums matched; it refuses before `run7e.exit`: red7f 2 of 2 failed, part7f 1 of 2 failed, green7f all.
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
 nine cases `HeadsDeclaration.*`), `86e4ec6da` the code: `HeadFields::values_say_references`, the option in `SpaceSpec`,
