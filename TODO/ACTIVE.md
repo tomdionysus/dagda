@@ -16,7 +16,7 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
 - **The design:** Dannan's draft 4f, `../dannan/build/cluster-design-draft4f-2026-12-26.md` (sha256 1fd014fad51e7ccb), with
   the rulings of rounds one to thirty in `../dannan/TODO/2026-12-25-cluster-model.md` (on its develop worktree). All
   fourteen hosts and Dagda answered "no objection". Dagda's half, every condition it raised and how each was taken, is
-  `build/scratch/state-table-dagda-half.md` (untracked; to be brought into `TODO/` as a dated design file).
+  `TODO/2026-12-26-cluster-design-dagda-half.md`.
 - **What the design makes Dagda build** (nothing built yet): many domains a node through one catalogue per storing system,
   domains made and ended at run time and on a cut-off node; object classes inside a domain (round twenty-nine, a contract
   change, hosts told when it lands, Ilmarinen by name); a one-node write level with the spread reached as evidence, a
@@ -45,15 +45,19 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   layout v20); 7 collection under the design; 8 many domains a node and the catalogue; 9 late data, hand-over, returning
   nodes; 10 decided spaces on Dannan's engine, one key at a time (waits on Dannan's engine header); 11 founding over old
   stores in place; 12 offers over several keys and changes over several sets.
-- **In hand, step 1:** `dagda/context_v10.h` is written in build/wt-contract (`feature/cluster-contract`, off the stack),
-  namespace `dagda::v10`: `Refusal`, `ObjectClass`, `StoredKind`, `ClassOfKind`, `WriteLevel`, `ClassedWrite`,
-  `SpreadEvidence`, `ReadAnswer`, `ObjectRead`, `DomainSettings`, `DomainState`, `DomainEntry`, `DomainAnswer`,
-  `Catalogue`, `LateWhy`, `LateData`, `LateAnswer`, `HandoverRead`, `LateDataPort`, `ClassedObjects`. Not yet compiled,
-  committed or pushed. Next: check its type names against `dagda/context.h`, compile it on a claimed Pi (never the Mac),
-  commit, push to origin and the forge, tell LDC the commit; ask Dannan where its reasons and marks type will live so
-  none is copied (`Refusal::reason` is a string until then).
-- **Then:** bring `build/scratch/state-table-dagda-half.md` into `TODO/` as a dated design file; rationalise the rest of
-  this file against the build order; step 2.
+- **Step 1 is done (2026-12-26): `dagda/context_v10.h`, 39a030177 on `feature/cluster-contract`** (build/wt-contract,
+  off the stack; on origin and the forge, and the stack's commits went with it). Declarations only, namespace
+  `dagda::v10`; `context_version` stays 9. Gate: one syntax-only compile on build node B (g++, C++20, -Wall -Wextra) against
+  the stack's Dannan pin, exit 0, no warning; nothing else built or run. It does not compile against the 0.16.0 prefix
+  until step 2. LDC has the commit and what is and is not in it. Not yet in the Doxygen input (`docs/CMakeLists.txt`) or
+  the CHANGELOG: both when a noun is first served.
+- **Asked of Dannan, no answer yet:** where its reasons and marks type will live (`Refusal::reason` is a string until
+  then) and whether Dagda's own reasons sit in it (recommended: one list in Dannan); which Dannan header hosts fake
+  against first; the path of the decided-space engine's header, which step 10 waits on.
+- **Dagda's half of the design is `TODO/2026-12-26-cluster-design-dagda-half.md`** (brought in from build/scratch).
+- **Next, in order:** step 2, the one base: merge `feature/register-gc` and `feature/dannan-0160` with the stack on a
+  new branch off `feature/cluster-contract`, one release build and the whole suite once on a claimed Pi, counts checked;
+  then steps 3 and 4. The rest of this file below the block is still to be rationalised against the build order.
 - **Stopped runs, not restarted:** the gain case's pair on build node D (the tree /root/dagda-w015 is part-built from a killed
   compile), the unfounded-reasons cases, the watch chain, the member-count red (`count-red.sh`, superseded as a mend by the
   design), item B. Whether any still runs is decided against the build order, not resumed by rote. build node A is down.

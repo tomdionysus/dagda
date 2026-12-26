@@ -19,6 +19,7 @@ their state as of 2026-12-11:
 | `2026-12-11-notes-085.md` | 0.8.5's findings, reasons and rulings | Settled; the work is in `ACTIVE.md` |
 | `2026-12-21-collection-liveness.md` | P0: a holder with no word on what is referenced frees nothing | Open; reading only, held for the maintainer |
 | `2026-12-24-collector-proof.md` | How the collector learns that an author is a space's own; the fix for 0.9.0 | Accepted 2026-12-24; nothing built yet |
+| `2026-12-26-cluster-design-dagda-half.md` | Dagda's half of the cluster design (Dannan's draft 4f): the state table's rows, every condition raised and how it was taken | Agreed 2026-12-26; the build order is in `ACTIVE.md`; step 1 (the version 10 header) done |
 | `2026-12-11-repair-unnamed.md` | Repair of what nothing names, 0.8.6 | Accepted 2026-12-11; after the restore guard |
 | `2026-12-11-journal-damage.md` | Damage in the middle of a journal, 0.8.6 | Accepted 2026-12-11: the mend in 0.8.5, the rest second in 0.8.6 |
 
