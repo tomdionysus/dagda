@@ -145,6 +145,44 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     (32) in `CHANGELOG.md` and `node.cpp`; space-founding (10) in `node.cpp`. Order: own-reads, claim-stripes,
     down-node-calls, background-share, space-founding (the never-built one last), each conflict read before it is
     settled, the suite once at the end.
+  - **State at 16:20Z, 2026-12-26 (resume here).** The base build is still compiling on build node C (12 of 226 at
+    16:05Z; claim `main`, 2 cores, until 18:45Z; task banyr3jtm wakes the session; read `/root/dagda-base/build.exit`
+    and the tail of `build.log` over ssh, never the task's output file). When it ends: release the claim, claim
+    again, run `dagda_tests` once, exact counts, release, push `feature/cluster-base` (0ac9744ba) to both remotes,
+    tell LDC, then the merge list above.
+    **Refusal names (settled with Dannan, 16:10Z):** `no_entry` (names the domain) and `no_such_class` (names the
+    class) are taken as spelled, Dagda's half alone, numbers 28 and 29 in `dannan/cluster/reason.h`, in 4g's list.
+    The header's `DomainSpaceOpened` already names `no_entry`.
+    **Owed to Dannan when 4g's sentences arrive:** check them against the half, and four sentences on 4.7 by
+    Dagda's engine: (1) a removal's record is dropped only when each member holds it, stands past it, or stands
+    at both floors covering it; (2) a key an offer reads and does not change is a key of the offer, taken under
+    the offer's ballot with value and count unchanged; (3) rule (a) also holds where a member read holds a value
+    naming the offer as one it came through; (4) a learning raises the member's promise at each key where it
+    lands to the offer's ballot. Say which is wrong, if any.
+    **Step 3 in hand (worktree `build/wt-writelevel`, branch `feature/write-level` off the base at 0ac9744ba;
+    NOTHING WRITTEN YET).** Design, from 4f 3.4 and the header:
+    - New files only until the merge list is done (`node.cpp` is where two merges conflict): `dagda/classed_objects.h`
+      and `.cpp`, class `v10::ContextClassedObjects final : public ClassedObjects`, handed `Context::Objects&`, this
+      node's id, the node's one domain and its classes (the first the default); added to `dagda/CMakeLists.txt`.
+      Wiring into `Node`/`Context` (an accessor on `Context`, the classes from `NodeOptions`) comes after the merges.
+    - `one_node` is `Durability::persisted`; `spread` is `Durability::replicated` with a new `WriteOptions::spread`
+      (zero: the level's own floor), which sets `floor` at `store/distributed_store.cpp:1201`; the wait loop
+      (1311-1402) already ends at once when no further copy can be had, so a node alone answers short at once.
+      `spread_reached` and `holders` are the acknowledged nodes; `here` is this node acknowledged.
+    - A domain the node does not hold: refused `no_entry`; a class the domain has not: `no_such_class`; both
+      posted to the caller's executor, never inline. The read stays the conservative answer (found, or
+      `copies_unreachable`) until step 4.
+    - Red first: commit 1 is the skeleton (the `spread` field unused, `write` answering empty evidence) with the
+      tests, red on their assertions; commit 2 the mend. Tests, in `dagda/test/context_classed_objects_test.cpp`
+      (fixture `test::Cluster`, `ClusterNode::api()`, `interpose`, `dannan::test::Gate`, as
+      `store_distributed_store_test.cpp:1589` and `:1714` do): (a) a node alone, copies 3 spread 2, at `spread`:
+      no refusal, here, sought 2, reached 1, short, answered well before its deadline; (b) five nodes, copies 5
+      spread 2, every peer's put held but the first to arrive: answers with 2 held, not short (today's majority
+      would wait for 3); (c) two nodes, the peer held, `one_node`: answers on this node's copy, reached 1, short,
+      the peer pending, and the peer holds it after the gate opens; (d) two nodes, the peer held, `spread`, deadline
+      400 ms: answers by then, short, no refusal; (e) another domain: `no_entry`; an unknown class:
+      `no_such_class`; (f) the completion is on the caller's strand, never inline (as `context_test.cpp:77`).
+      And in `store_distributed_store_test.cpp`: `WriteOptions::spread` 2 with replication 5 is met at 2.
   - **State at 15:40Z, 2026-12-26 (resume here):** in the queue for 2 cores (background wait b1q19zkyy; build node C
     reserved 16:31Z; confirm the grant with claims_list, never by the wait's exit). On the grant, in order: (1) the
     header's syntax check and its commit (see the next item); (2) step 2's build of `feature/cluster-base` and the
