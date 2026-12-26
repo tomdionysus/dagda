@@ -177,18 +177,22 @@ class NeutralMutation final : public Mutation {
       if (!_parent.root) return;
       if (const auto prior = replay_tree().lookup(*_parent.root, key, context.reader))
         for (const auto& ref : prior->refs)
-          if (!ref.gap) out.carried.push_back(ref.id);
+          if (!ref.gap && !ref.control) out.carried.push_back(ref.id);
     };
     for (const auto& key : _delta.erase_keys) carry(key);
     for (const auto& [key, item] : _delta.upsert_keys) {
       for (const auto& ref : item.refs) {
         if (ref.gap) continue;
+        if (ref.control) {
+          out.control.push_back(ref.id);
+          continue;
+        }
         out.data.push_back(ref.id);
         out.brought.push_back(ref.id);
       }
       carry(key);
     }
-    out.control = _named;
+    out.control.insert(out.control.end(), _named.begin(), _named.end());
     return out;
   }
 

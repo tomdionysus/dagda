@@ -170,7 +170,7 @@ inline void encode_neutral_item(dannan::net::Writer& out, const NeutralItem& ite
   for (const auto& ref : item.refs) {
     out.u64(ref.start);
     out.u32(ref.span);
-    out.u8(ref.gap ? 1 : 0);
+    out.u8(ref.gap ? 1 : ref.control ? 2 : 0);
     out.fixed(ref.id.bytes);
   }
 }
@@ -186,7 +186,9 @@ inline NeutralItem decode_neutral_item(dannan::net::Reader& in) {
     NeutralRef ref;
     ref.start = in.u64();
     ref.span = in.u32();
-    ref.gap = in.u8() != 0;
+    const auto what = in.u8();
+    ref.gap = what == 1;
+    ref.control = what == 2;
     ref.id.bytes = in.fixed<32>();
     item.refs.push_back(ref);
   }
