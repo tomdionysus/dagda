@@ -70,6 +70,14 @@ struct DAGDA_EXPORT CollectorOptions : CollectorBudgets {
   // Whether a running operation of this node holds the object (Holds::held): kept while it does,
   // and its wait starts again after. Asked by both sweeps, under the id's claim stripe at a delete.
   std::function<bool(const store::ObjectId&)> held_here;
+  /// Whether an unreferenced CONTROL object may go after `retry_window` instead of the grace, as far as
+  /// this node can say: its claims were released here, and the host has not put it again within the
+  /// grace. Without this and `control_unkept`, every object waits the grace.
+  std::function<bool(const store::ObjectId&)> control_sooner;
+  /// Which of these CONTROL objects nothing in the cluster keeps: every member answered so, or was
+  /// retired. Asked once a sweep at most, outside the CONTROL epoch, for `control_budget` ids at most; it
+  /// may ask peers, by a deadline of its own. One it leaves out, and all of them when it throws, wait on.
+  std::function<std::vector<store::ObjectId>(const std::vector<store::ObjectId>&)> control_unkept;
 };
 
 // What the collector runs on, each one per node and injected.

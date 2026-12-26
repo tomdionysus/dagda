@@ -104,6 +104,10 @@ struct GcBed {
   std::vector<ObjectId> told_removed;
   // Told as a CONTROL object is about to go, past every check.
   std::function<void(const ObjectId&)> before_removal;
+  // Whether a CONTROL object may go sooner, and what the members answer; each question asked.
+  std::function<bool(const ObjectId&)> sooner = [](const ObjectId&) { return false; };
+  std::function<std::vector<ObjectId>(const std::vector<ObjectId>&)> unkept = [](const std::vector<ObjectId>& ids) { return ids; };
+  std::vector<std::vector<ObjectId>> asked;
   // Background work's share: how long it is owed for, and what inventories were charged to it.
   std::chrono::nanoseconds share_wait{};
   std::vector<std::chrono::nanoseconds> spent;
@@ -131,6 +135,11 @@ struct GcBed {
     options.control_removed = [this](const ObjectId& removed) {
       told_removed.push_back(removed);
       (void)owed->forget_control({removed}, [this](const ObjectId& id) { return !control_store->has(id); });
+    };
+    options.control_sooner = [this](const ObjectId& id) { return sooner(id); };
+    options.control_unkept = [this](const std::vector<ObjectId>& ids) {
+      asked.push_back(ids);
+      return unkept(ids);
     };
     if (by_claims)
       options.data_sweepable = [this](const ObjectId& id) {
@@ -578,6 +587,116 @@ TEST(LedgerCollector, AHeldControlObjectIsKeptThroughEveryEpochUntilItIsLetGo) {
   hold.reset();
   epochs(6, 8);
   EXPECT_FALSE(gc.control_store->has(id));
+}
+
+// A CONTROL object nothing names, in a bed whose sweeps each run in a later epoch.
+struct SoonerBed : GcBed {
+  ObjectId id;
+  uint64_t epoch = 0;
+
+  SoonerBed() {
+    const auto bytes = pattern(4096 + 43);
+    id = store::object_id(bytes);
+    EXPECT_TRUE(control_store->put(id, bytes));
+    sooner = [](const ObjectId&) { return true; };
+  }
+
+  // One sweep, `later` after the last, in an epoch begun just before it.
+  size_t sweep(std::chrono::milliseconds later) {
+    bed.time.advance(later);
+    bed.wall.advance(later);
+    provider.epoch = contract::ControlEpoch{++epoch, bed.time.now()};
+    bed.time.advance(5ms);
+    bed.wall.advance(5ms);
+    return collector->control_gc_step(std::vector<ObjectId>{}, 1h, 64, control_seen.get(), bed.wall.unix_ms());
+  }
+};
+
+// Unreferenced for the retry window and kept by nothing in the cluster, a CONTROL object goes then, not at the grace; nobody is
+// asked before.
+TEST(LedgerCollector, AControlObjectNothingKeepsGoesAfterTheRetryWindow) {
+  SoonerBed gc;
+  EXPECT_EQ(gc.sweep(10ms), 0u);
+  EXPECT_EQ(gc.sweep(500ms), 0u);
+  EXPECT_TRUE(gc.asked.empty());
+  EXPECT_TRUE(gc.control_store->has(gc.id));
+  EXPECT_EQ(gc.sweep(2s), 1u);
+  EXPECT_FALSE(gc.control_store->has(gc.id));
+  EXPECT_EQ(gc.asked, (std::vector<std::vector<ObjectId>>{{gc.id}}));
+  EXPECT_EQ(gc.told_removed, std::vector<ObjectId>{gc.id});
+}
+
+// One the members do not all give up is kept, asked about again at the next sweep, and goes at the grace, unasked.
+TEST(LedgerCollector, AControlObjectAMemberMayKeepWaitsTheGrace) {
+  SoonerBed gc;
+  gc.unkept = [](const std::vector<ObjectId>&) { return std::vector<ObjectId>{}; };
+  (void)gc.sweep(10ms);
+  EXPECT_EQ(gc.sweep(2s), 0u);
+  EXPECT_EQ(gc.sweep(2s), 0u);
+  EXPECT_EQ(gc.asked.size(), 2u);
+  EXPECT_TRUE(gc.control_store->has(gc.id));
+  EXPECT_EQ(gc.sweep(61min), 1u);
+  EXPECT_EQ(gc.asked.size(), 2u);
+  EXPECT_FALSE(gc.control_store->has(gc.id));
+}
+
+// A question that fails keeps everything, and the sweep goes on.
+TEST(LedgerCollector, AFailedQuestionKeepsWhatItAskedAbout) {
+  SoonerBed gc;
+  gc.unkept = [](const std::vector<ObjectId>&) -> std::vector<ObjectId> { throw std::runtime_error("no member answers"); };
+  (void)gc.sweep(10ms);
+  EXPECT_NO_THROW(EXPECT_EQ(gc.sweep(2s), 0u));
+  EXPECT_EQ(gc.asked.size(), 1u);
+  EXPECT_TRUE(gc.control_store->has(gc.id));
+}
+
+// One this node says may not go sooner (never claimed, or put again) is asked of nobody.
+TEST(LedgerCollector, AControlObjectNotDueSoonerIsNeverAskedAbout) {
+  SoonerBed gc;
+  gc.sooner = [](const ObjectId&) { return false; };
+  (void)gc.sweep(10ms);
+  EXPECT_EQ(gc.sweep(2s), 0u);
+  EXPECT_TRUE(gc.asked.empty());
+  EXPECT_TRUE(gc.control_store->has(gc.id));
+  EXPECT_EQ(gc.sweep(61min), 1u);
+}
+
+// What came to be held, claimed or put again while the members were asked is kept, whatever they answered.
+TEST(LedgerCollector, WhatIsWantedWhileTheMembersAreAskedIsKept) {
+  const std::vector<std::function<void(SoonerBed&, std::optional<Hold>&)>> wants{
+      [](SoonerBed& gc, std::optional<Hold>& hold) {
+        hold.emplace(*gc.holds);
+        EXPECT_TRUE(hold->add(std::vector<ObjectId>{gc.id}).empty());
+      },
+      [](SoonerBed& gc, std::optional<Hold>&) { gc.retention->retain(control, gc.id, {NodeId::random(), 1}); },
+      [](SoonerBed& gc, std::optional<Hold>&) { EXPECT_TRUE(gc.control_store->put(gc.id, pattern(4096 + 43))); },
+  };
+  for (size_t i = 0; i < wants.size(); ++i) {
+    SCOPED_TRACE(i);
+    SoonerBed gc;
+    std::optional<Hold> hold;
+    gc.unkept = [&](const std::vector<ObjectId>& ids) {
+      wants[i](gc, hold);
+      return ids;
+    };
+    (void)gc.sweep(10ms);
+    EXPECT_EQ(gc.sweep(2s), 0u);
+    EXPECT_EQ(gc.asked.size(), 1u);
+    EXPECT_TRUE(gc.control_store->has(gc.id));
+  }
+}
+
+// A new epoch begun while the members were asked may have staged the object: it is kept.
+TEST(LedgerCollector, AnEpochBegunWhileTheMembersAreAskedKeepsWhatWasAskedAbout) {
+  SoonerBed gc;
+  gc.unkept = [&](const std::vector<ObjectId>& ids) {
+    gc.provider.epoch = contract::ControlEpoch{++gc.epoch, gc.bed.time.now()};
+    return ids;
+  };
+  (void)gc.sweep(10ms);
+  EXPECT_EQ(gc.sweep(2s), 0u);
+  EXPECT_EQ(gc.asked.size(), 1u);
+  EXPECT_TRUE(gc.control_store->has(gc.id));
 }
 
 // Macha (test_hydration_catalogue.cpp): CONTROL publication is data before
