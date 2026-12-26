@@ -68,7 +68,8 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
   trees, each built and its named cases run: `red45.tar` (`red-answers-classes` `e8fe55c3e`, build/wt-red45: the tests
   of steps 4 and 5a without their code), `red5b.tar` (`1bbc93f09`: those done, 5b's tests without its code),
   `green5b.tar` (`f2d30698d`: all); then the whole suite once. Logs `<tree>-build.log`, `<tree>-run.log`,
-  `green5b-suite.log`. Check the count of cases, and which new ones pass by nature in red. Release `step4` at the end,
+  `green5b-suite.log`. Check the count of cases, and which new ones pass by nature in red.
+  So far: red45 32 ran, 13 failed, as expected; red5b 31 ran, 15 passed, 16 failed, as expected; green5b was building at 20:57Z. Release `step4` at the end,
   also on failure.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
@@ -1616,6 +1617,8 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 "Include them" (the maintainer): Dannan's admin kit, page base and `UserStore` are in the one release, so the adapter (entry 135)
 is too, after step 7 as before. LDC: collection running "continuously, in bounded pieces" is an explicit tested property of step 7,
 because CONTROL is compacted only at the end of a completed round today, and a forge that is never quiet completes few.
+Confirmed by LDC the same evening, on the maintainer's ruling: "every member" means every member that answered or was retired;
+it holds back collection only, never a write. Test 12's six cases are accepted, the compaction mend inside them.
 
 ### One release, and it waits for the shares (the maintainer through LDC, 2026-12-26)
 "Keep one release" and "Keep the wait". I had proposed a forge-only release of the merged base plus step 7, without (g5); both
