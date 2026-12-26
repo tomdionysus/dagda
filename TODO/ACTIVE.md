@@ -6,6 +6,56 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
+State at 2026-12-26, 17:40Z. The detail behind each line is in "Working notes, 2026-12-26" below; the rulings are under
+"Decisions".
+
+**The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
+Dannan's draft 4f line; work continuously; questions go to LDC in batches, never to the maintainer directly. Dagda's
+headers are the critical path. The release of it is Dagda 0.9.0, contract version 10, the one release (Decisions); every
+tag, bump or announcement still waits for fresh yeses.
+
+**In progress.**
+- Step 2, the one base: `feature/cluster-base` 0ac9744ba (main checkout, local only). Release build running on
+  build node C (`/root/dagda-base`, log `build.log`, exit in `build.exit`), claim `main`, 2 cores, until 18:45Z; at 17:25Z
+  it was at 114 of 226. No test has run.
+- Step 3, write level and evidence: `build/wt-writelevel`, `feature/write-level`; `dagda/classed_objects.h` and `.cpp`
+  written, not committed, never compiled; the tests are not written.
+- A background agent checks draft 4g's 51 changed sentences into `build/scratch/4g-check.md`; Dannan awaits Dagda's
+  objection or "none" before 4g goes to the hosts.
+
+**Next, in order.**
+1. When the build ends: read `build.exit` and the log's tail over ssh; release the claim; claim again; run
+   `build/dagda_tests` once (nice 19); exact counts; release; push `feature/cluster-base` to origin and forge; tell LDC.
+2. Read and judge the 4g check; answer Dannan entry by entry (an objection only where a schedule or a contradiction
+   is shown).
+3. The header's second revision on `feature/cluster-contract` (the eleven items in the 17:20Z note): one syntax-only
+   compile on a claimed Pi; push both remotes; merge into the base; tell LDC the commit and sha256.
+4. The merge list onto the base: own-reads (step 2a), claim-stripes, down-node-calls, background-share,
+   space-founding; each conflict read first; the suite once at the end; tell LDC when M.16 is green, and Ath (through
+   LDC) how a host learns of each own-reads exception.
+5. Step 3's commit 1 (skeleton and tests, red on assertions, one red run on a claimed Pi), then the mend. Before
+   commit 1: `read` becomes a stub; the header's oversize-bytes claim goes; classes may be empty; a class with
+   spread 0, spread above copies or a repeated name is rejected; the tests as revised in the 17:20Z note.
+6. Step 4 (the four-answer read), then steps 5 to 12 of the build order. Step 5 changes the contract for object
+   classes: tell every host, Ilmarinen by name, and Macha.
+7. When the base is on a Dannan carrying `dannan/cluster/reason.h`: replace the look-alike `Refusal` and `Absence`
+   by `using`.
+
+**Open questions (none blocks the work in hand).** With the maintainer through LDC, not ruled: what "strict" means
+for a read; that merged data needs no founding; that one place decides whether a node may vote. Carried from before
+the stop: the law text; Ilmarinen's held-token question; `durable` after a clean stop.
+
+**Who waits on what.**
+- Dannan waits on Dagda: the 4g check. Dagda waits on Dannan: `registers.h`'s final shape; whether Dannan at Macha's
+  pin opens over a binding file; the model of 4.7 (step 12 only). Settled 17:35Z: Dannan took the removal-marker
+  sentence in Dagda's words (section 10 and 3.10) and `no_entry` for a fixed domain whose identity has not arrived
+  (no new name); a new reason `numbers_spent` comes last in its list and does not touch Dagda's half.
+- LDC and the hosts wait on Dagda: the base's result and counts; the header's second revision; each piece as it lands.
+- Owed to peers from before the stop (in the block "State at the stop"): replies to Mimir and Hearth; fold-rule
+  figures for LDC; Lugh's P8.3 run and Hearth's cut-off write are theirs to send.
+
+### Working notes, 2026-12-26 (the detail behind the above, oldest first)
+
 **2026-12-26: the stop is lifted and the cluster design is the work.** The maintainer stopped all development on
 2026-12-25 about 22:00Z ("So, STOP all development."), and lifted it on 2026-12-26 through LDC: "build stop is lifted for
 everyone - BUT the focus is on building out and integrating with the new Dannan/Dagda structure. All Tir projects must
@@ -325,6 +375,8 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   compile), the unfounded-reasons cases, the watch chain, the member-count red (`count-red.sh`, superseded as a mend by the
   design), item B. Whether any still runs is decided against the build order, not resumed by rote. build node A is down.
 - Everything below this block is the state at the stop; where it differs from this block, this block stands.
+
+### State at the stop, 2026-12-25 (kept for what is still owed; "0.9.0" and "0.10.0" here are the plan before the 4f line replaced them, and nothing here is resumed by rote)
 
 **Order before the stop (LDC, 2026-12-25; the maintainer: "All resume please"):** the 0.16.0 repin (done, LDC has the hash); the repeated-pass runs (done); the runs owed on 9cfe467f9; then the rest of 0.9.0. **One run of a forced case, never more**, and its count of tests checked. Any new port goes to LDC first: live nodes drop inbound by default.
 
