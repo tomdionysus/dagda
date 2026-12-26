@@ -4,6 +4,22 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The cluster design, step 1: the contract header (2026-12-26)
+
+Step 1 of the build order in `ACTIVE.md`. `dagda/context_v10.h`, namespace `dagda::v10`, declarations only
+(`context_version` stays 9): object classes, write level and spread evidence, the object read's four answers, the
+domain catalogue, late data and hand-over. Branch `feature/cluster-contract`, on both remotes.
+
+- 39a030177: the header as first sent to LDC for hosts' fakes.
+- 6ed22b571: `Refusal {reason, names, time_left}` and `Absence {none, copies_unreachable, named_and_gone}` named as
+  Dannan's `dannan/cluster/reason.h` names them; the read as a found flag beside an `Absence` (`ReadAnswer` gone);
+  the hand-over read with an `Absence` and the nodes not heard; `directory_recovering` among the refusals of
+  answering a late batch. LDC told, for the hosts.
+- Gate, each commit: one syntax-only compile on a claimed Pi (g++ -std=c++20 -Wall -Wextra, a small unit naming the
+  types) against the stack's Dannan pin, exit 0, no warning. Nothing built or run: no test counts.
+- Not done here: the header is not in the Doxygen input or the CHANGELOG (both when a noun is first served), and its
+  types are Dagda's look-alikes of Dannan's until the base is on a Dannan that carries `reason.h`.
+
 ## The Dannan 0.16.0 repin (2026-12-25)
 
 `feature/dannan-0160`, 6c77b6dac, pushed to origin and forge; Dagda develop d39125acb merged in, on Dannan develop 2cede831 (g3 with it).

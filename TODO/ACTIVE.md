@@ -111,6 +111,10 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   nice 19, run `dagda_tests` once, check the exact counts, release the claim, push the branch to both remotes, tell
   LDC.
 - **Next, in order:** finish step 2; then steps 3 and 4 (write level and evidence; the four-answer read).
+  Step 3's reading so far (nothing written): today's `store::Durability` {ephemeral, persisted, replicated, durable}
+  and `WriteEvidence` (`distributed_store.h:70,135`) are the ground; `v10::WriteLevel::one_node` is `persisted` with
+  the shortfall reported in `SpreadEvidence` (never a refusal), `spread` is the class's spread reached. The tests come
+  from 4f section 3.4 and Ath's G3, red first.
   The rest of this file below the block is still to be rationalised against the build order.
 - **Stopped runs, not restarted:** the gain case's pair on build node D (the tree /root/dagda-w015 is part-built from a killed
   compile), the unfounded-reasons cases, the watch chain, the member-count red (`count-red.sh`, superseded as a mend by the
