@@ -12,20 +12,20 @@ State at 2026-12-26, 20:47Z. The rulings are under "Decisions"; older detail is 
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
 Questions go to LDC in batches; every tag, bump or announcement waits for fresh yeses.
 
-**What the forge needs from Dagda, in order (sent to LDC 20:46Z, its word waited on):** (1) build node C's run (below); (2) prove in the
-code that the claims of 0.7.0's commits stand and name their commit; (3) step 7, each part red first: the declaration, CONTROL
-references, holds, the sooner grace, objects replaced before the declaration; (4) the CONTROL compaction mend; (5) a release on a
-released Dannan 0.16.0, tried on a copy of the forge. **Paused, proposed:** the rest of step 5 ((e)'s store part, (f), `run5cd.sh`), step 6,
-the administrators' adapter, 8 to 12. **Asked of the maintainer through LDC:** a release of the merged base plus step 7 before the whole
-cluster design (against "4f line replaces them"; recommended yes); lifting "0.9.0 waits for Dannan's shares (g5)" for it
-(recommended yes). The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
+**The maintainer's answers (through LDC, 2026-12-26):** "Keep one release": no forge-only release, the forge waits for the whole
+line, so nothing is paused. "Keep the wait": 0.9.0 still waits for Dannan's shares (g5), or the design that replaced them.
+**Order now:** (1) build node C's run (below); (2) the claims proof: DONE by reading, `2026-12-13-space-reachability.md`, "Replaced before the
+space was declared"; the claims stand, but prove a commit settled, not landed, so new wording is with LDC; (3) step 7, each part red
+first; (4) the CONTROL compaction mend; (5) the rest of the line in the plan's order: 5 (e) and (f) with `run5cd.sh`, 6, the
+administrators' adapter, 8 to 12. Tell LDC where step 7 waits on Dannan's 4.7 model: nowhere known; only step 12 does.
+The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
 uses (g5) (see Decisions).
 
-**The pushes: open since 20:41Z, not made.** Held off public GitHub, since their TODO text names machines or a private address:
-feature/register-gc, audit-bugs, caught-up, lease-release, no-advert-loop, no-polls (all on the forge). feature/first-commit-bound
-diverged on both remotes: never forced. Then `ls-remote` on both, and CLEAR.
+**The pushes: open since 20:41Z, not made.** Every branch and tag to both remotes, unforced; the six branches whose TODO text names
+machines go as they are (the maintainer, through LDC). feature/first-commit-bound goes as
+`feature/first-commit-bound-local-20261226`. Then `ls-remote` on both, and CLEAR.
 
 **Answered (Ilmarinen and LDC, 2026-12-26), read from 0.7.0, nothing run.** With no reachability provider registered nothing
 removes or compacts CONTROL, so the forge's 4 GiB stays until step 7 or a sooner route. With LDC for the maintainer: wait for
@@ -35,7 +35,7 @@ maintainer chooses. **Our own fault, for step 7, test red first:** CONTROL is co
 removed something (`ledger/collector.cpp`, end of `control_gc_step`), and the maintenance compaction covers DATA only, so
 space stalls after a big removal: compact CONTROL as a maintenance stage until no dead bytes are left.
 
-**(e) so far (`feature/class-placement`, `0e0d8ab5a`, local; paused as above):** the pure class rule and its six cases, red 6 of 6
+**(e) so far (`feature/class-placement`, `0e0d8ab5a`, local):** the pure class rule and its six cases, red 6 of 6
 failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.cpp` compiles. Its store part is not written.
 
 **In progress.**
@@ -1595,6 +1595,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### One release, and it waits for the shares (the maintainer through LDC, 2026-12-26)
+"Keep one release" and "Keep the wait". I had proposed a forge-only release of the merged base plus step 7, without (g5); both
+were declined. So the whole line is forge work, in the plan's order.
 
 ### Who is asked before a sooner removal (Dagda, 2026-12-26; told to Dannan and LDC)
 Everyone in `Nodes::members()` and every active peer. Each answers with the members it counts; one that names a member not asked

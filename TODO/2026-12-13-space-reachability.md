@@ -55,11 +55,22 @@ Only additions, so a codec that names no CONTROL object compiles and behaves as 
   - An object put again after its last value was replaced counts as never named: the whole grace.
   - A commit made under a hold keeps it, whatever the caller does with its own handle, until the commit has landed or can no
     longer land: a commit past its caller's deadline may still land (Ilmarinen, 2026-12-26).
-  - **Replaced before the space was declared** (Ilmarinen's need, 2026-12-26; accepted by LDC, not yet proved in the code): the
+  - **Replaced before the space was declared** (Ilmarinen's need, 2026-12-26; accepted by LDC; read in 0.7.0's code 2026-12-26, see below): the
     space's own claim for the commit that introduced the object is the record that it was named, when the head's clock covers
     that commit's dot. The declaration ends that claim; if no standing value names the object, its value was replaced, and it
     waits only the window, counted from the declaring commit, with every member's answer as for any other. A claim whose commit
     never landed, or a host's own claim with no commit behind it, proves nothing: the whole grace.
+    - *What 0.7.0's code shows (read, nothing run).* The claims stand: CONTROL claims are released only past `control_gate`, which
+      needs a reachability provider, and none is registered on the forge. A claim keeps, per object and author, the highest
+      sequence only, and names no space.
+    - *Which space:* from the first release with a fresh random author per space directory, the author is one space's own. A
+      claim under a node id may be any of that node's spaces: whole grace. Only an author proven the space's own counts.
+    - *Which commit, and whether it landed:* not provable from the claim. It is written before the commit lands
+      (`space.cpp` 455-461 at 0.7.0), and a commit that failed at N is covered as soon as N+1 lands, a clock being one number per
+      author. History, which could tell, is cut. So "covered" proves **settled**: landed and seen here, or never to land.
+    - *Proposed to LDC instead of "landed":* the claim's dot is covered by the clock of every standing head, under an author
+      proven the space's own. Settled is what safety needs: no unseen commit of that dot can still name the object. A host that
+      stages again claims again under a new dot, or holds; at worst its commit is refused by name, never a dangling reference.
   - DATA on other nodes is kept by the grace, not by the hold: the shorter wait is for CONTROL only, and only it asks the members.
 - `references()` and `shape()` must agree for the same value; a commit whose value says one and whose leaf reads as the
   other is refused, so that a codec's mistake is found at the write and not by the collector.
