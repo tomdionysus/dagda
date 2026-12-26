@@ -187,6 +187,10 @@ Added:
 - **A CONTROL object put again is on record with the time.** `Context::Control::put` of an object this node's claims
   know, held or released, writes the time into its claims record, durable before it returns; an object never claimed
   gets no record. An earlier build refuses a claims log or record that holds one, so a node does not go back.
+- **A CONTROL object nothing in the cluster keeps goes sooner than the grace.** One claimed here and wholly released goes
+  after the collector's retry window once every member and every node present has said that no claim, hold, recent put or
+  inventory of its own keeps it. One that does not answer, cannot tell, or runs an earlier build leaves the object its
+  whole grace, as before. New messages `dagda/unkept_objects` and its reply; see `docs/guide/registers.md`.
 - **With no owner, CONTROL released here is swept.** It was never swept without one. An object no claim was released
   for stays, as with DATA.
 - **A lease answer says how it settled, and names what it proposed** (contract version 9). `lease::Acquisition`

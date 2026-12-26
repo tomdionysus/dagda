@@ -68,6 +68,26 @@ it at once; no claim is released by the collector itself until a space is open. 
 while an object is named again holds only the released claim, so it frees its copy, and repair restores it from
 the nodes that hold the new claim.
 
+### When a CONTROL object goes sooner {#registers_sooner}
+
+A CONTROL object that was claimed on this node, whose claims are all released and that nothing in this node's state names,
+does not wait for the grace (`NodeOptions::garbage_grace`, 30 days unless set). Once it has gone unreferenced for the
+collector's retry window (`CollectorOptions::retry_window`), the collector asks every other member that is not retired, and
+every other node present, whether anything there keeps it: a claim, a reader's hold, a put within the grace, or the
+inventory it last published. It goes when each of them says that nothing does. A node deletes its own copy only.
+
+It waits for the whole grace when any one of them:
+
+- is not present, or does not answer in time;
+- cannot tell: its inventory is not published, not whole or behind its state, or it has neither an owner registered nor a
+  register space open, and so may hold on disk a head that it has not opened;
+- runs a build before 0.9.0, or runs Dannan without Dagda, and so does not know the question;
+- counts a member that was not asked.
+
+This holds back collection only, and never a write. Three kinds of object always wait for the grace: one that no claim here
+ever named, one that this node's host put again within the grace, and any DATA object. A member that none of those asked
+knows of cannot be asked for.
+
 ### Holding what a reader or a writer uses {#registers_holds}
 
 Between its reads and its commit an operation uses objects that no head may name: bytes it has just put, or what a
