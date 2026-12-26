@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -18,8 +19,8 @@
 #include "dagda/context.h"
 
 // Version 10 of the contract, declared before it is served: what the cluster design
-// (draft 4f, 2026-12-26) asks of the store for its stable parts. Second revision, from
-// the hosts' reading of the first. A hosted system
+// (draft 4f, 2026-12-26) asks of the store for its stable parts. Third revision, from
+// the hosts' reading of the second. A hosted system
 // writes its fakes against these declarations now; each noun is turned on by a step
 // of the build and reported as it lands, and context_version moves to 10 when the
 // last of them is served. Until then nothing here is implemented, and a name may
@@ -209,6 +210,8 @@ class DAGDA_EXPORT Catalogue {
   /// member has read the end or was retired. Waits on a deciding half. Thread-safe.
   virtual void end(const domain::DomainId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done) = 0;
   /// Called on `executor` when a domain's entry changes state on this node; returns a token for unwatch.
+  /// A fixed domain's decided identity reaching this node is such a change, from `no_entry` to `decided`:
+  /// a host that found it refused waits for this and asks nothing in between.
   virtual uint64_t watch(boost::asio::any_io_executor executor, std::function<void(DomainEntry)> notice) = 0;
   /// Withdraws a watch; waits for a notice in flight. Thread-safe.
   virtual void unwatch(uint64_t token) = 0;
@@ -304,6 +307,29 @@ struct DAGDA_EXPORT HandoverRead {
   std::vector<NodeId> unheard;  ///< For `copies_unreachable`, those nodes.
 };
 
+/// The head a batch of one space brought, for a host whose space is not a register map, or that
+/// chooses over the whole of it.
+struct DAGDA_EXPORT BroughtHead {
+  Refusal refused;       ///< Why it could not be read.
+  heads::Record record;  ///< The head's record as its writer made it.
+  heads::State state;    ///< Its state's bytes, decoded by the space's codec.
+  /// Reads the tree the state names, from the batch, and writes nothing. It holds what was brought and
+  /// no more: a node neither brought nor held here is not found. Good until the batch is answered; a
+  /// read after that throws as for a node not found.
+  std::shared_ptr<const heads::TreeNodeStore> tree;
+};
+
+/// What merging a batch's brought head came to.
+struct DAGDA_EXPORT BroughtMerged {
+  Refusal refused;      ///< Why it could not happen at all.
+  bool merged = false;  ///< The brought head is merged here, and spreads as any commit does.
+  /// With `merged` false and nothing refused: the head reaches below the space's dropped frontier, and
+  /// the host did not say to merge it all the same.
+  bool below_frontier = false;
+  heads::HeadIdentity at;  ///< The head this node stands at after the call.
+  std::string why;         ///< Where the space's own merge could not be made with what is in reach: its words.
+};
+
 /// Late data and hand-over, as a host sees them.
 class DAGDA_EXPORT LateDataPort {
  public:
@@ -330,6 +356,17 @@ class DAGDA_EXPORT LateDataPort {
   /// Reads a late write's value at `key` of the batch's space, beside what the cluster holds there.
   virtual void read_handover(uint64_t token, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                              std::function<void(HandoverRead)> done) = 0;
+  /// Reads the head a batch of one space brought: its record, its state and its tree. Waits on this
+  /// node only. Thread-safe.
+  virtual void read_head(uint64_t token, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, std::function<void(BroughtHead)> done) = 0;
+  /// Merges the whole head a batch brought with the cluster's, by the merge the space was opened with
+  /// (heads::Merge, a register map's own for a register space). Its writes keep their stamps, writers
+  /// and numbers: nothing is written anew. A head that reaches below the dropped frontier may bring back
+  /// what was removed and forgotten, so it is merged only with `below_frontier_too`; otherwise nothing is
+  /// merged and the answer says so. The batch stays until it is answered. Waits on this node's durable
+  /// write only. Thread-safe.
+  virtual void merge_head(uint64_t token, bool below_frontier_too, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                          std::function<void(BroughtMerged)> done) = 0;
   /// Reads an object under a hand-over: held, brought, or named and gone.
   virtual void read_handover(uint64_t token, const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                              std::function<void(HandoverRead)> done) = 0;
@@ -385,6 +422,67 @@ class DAGDA_EXPORT DomainSpaces {
   /// replay, and for a decided space not yet born on a deciding half. Thread-safe.
   virtual void open(const domain::DomainId& domain, heads::SpaceSpec spec, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
                     std::function<void(DomainSpaceOpened)> done) = 0;
+};
+
+// Entry versions of a merged register space: what a claim made elsewhere (a name held by a
+// decided set, say) keeps of the entry it was made for, to tell later whether a node that
+// does not find it has seen it and moved on, or has not heard of it.
+
+/// Names what a read of one key found. Opaque: it is stored and handed back, never read, compared or
+/// ordered by a host. It names the key's whole entry, its siblings and a removal's marker included, so
+/// any later write to the key makes another, whichever part of the value that write changed.
+struct DAGDA_EXPORT EntryVersion {
+  /// Its bytes, at most `max_bytes`, to be kept in a value. Empty: nothing was found, so nothing is named.
+  store::Bytes bytes;
+  static constexpr size_t max_bytes = 1024;  ///< The most `bytes` ever holds.
+  /// Whether it names an entry.
+  bool named() const noexcept { return !bytes.empty(); }
+};
+
+/// Whether this node's copy of a space holds what an EntryVersion names, or has moved past it.
+enum class Covering : uint8_t {
+  /// It cannot be told: the entry expired, a removal's marker was dropped, the copy was restored from an
+  /// older one, or the version is of another space or form. So is a key that holds nothing at all, neither
+  /// value nor marker: an absent thing is no evidence. Never grounds to give a claim up; that is
+  /// an operator's act. The default, so that an answer not filled in proves nothing.
+  cannot_say = 0,
+  covers,         ///< This copy has seen that entry: what it reads at the key now is that or came after it.
+  does_not_cover  ///< This copy has not seen it: it may yet arrive. Ask again; never "gone".
+};
+
+/// A key's entry with its version.
+struct DAGDA_EXPORT VersionedRead {
+  Refusal refused;                 ///< Why the read could not happen.
+  RegisterRead read;               ///< As Context::Registers::get_register answers: a removal's marker with its flag.
+  EntryVersion version;            ///< Names what was found; not named where nothing was.
+  bool version_too_large = false;  ///< The entry has more siblings than a version can name: settle them, then read again.
+};
+
+/// What asking after a version answered, both parts read at one head.
+struct DAGDA_EXPORT CoveringRead {
+  Refusal refused;                           ///< Why the question could not be asked; `covering` is then `cannot_say`.
+  Covering covering = Covering::cannot_say;  ///< Whether this copy has seen the entry asked after.
+  /// Whether the entry asked after is the key's whole entry in `now`, rather than one written over since. Only
+  /// ever set with `covers`; a sibling written beside it is a write since. Unset is not "replaced" where
+  /// `covering` is not `covers`. It speaks for this copy only: a later write may exist that has not arrived.
+  bool stands_now = false;
+  VersionedRead now;  ///< What the key reads as now, at the head `covering` was judged at.
+};
+
+/// Reads of a merged register space that name what they found.
+class DAGDA_EXPORT EntryVersions {
+ public:
+  /// Destroying it cancels nothing in flight.
+  virtual ~EntryVersions() = default;
+  /// Reads `key` with its version, from the head this node holds: no peer is asked. Thread-safe.
+  virtual void read(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                    std::function<void(VersionedRead)> done) = 0;
+  /// Whether this node's copy has seen the entry `version` names at `key`. In a space that keeps both of
+  /// two concurrent writes it is judged by what the head has incorporated, never by which write is the
+  /// later: a later write need not have seen an earlier. In one where the later write wins, by the
+  /// space's own order. A version not named is `cannot_say`. No peer is asked. Thread-safe.
+  virtual void covers(const heads::SpaceId& space, std::string key, EntryVersion version, std::chrono::milliseconds deadline,
+                      boost::asio::any_io_executor executor, std::function<void(CoveringRead)> done) = 0;
 };
 
 }  // namespace dagda::v10

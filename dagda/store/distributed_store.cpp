@@ -1255,8 +1255,10 @@ WriteEvidence DistributedStore::run_write(const ObjectId& id, std::span<const ui
     order = nodes;
     // Persisted: the disk that took it, this node's first. Replicated: a majority of
     // the replication set on disk, dead members counted (the stack's acknowledgement
-    // standard, the maintainer, 2026-11-15); write_copies no longer decides it.
-    if (!nodes.empty()) floor = level == Durability::persisted ? 1 : std::max<size_t>(1, set.size() / 2 + 1);
+    // standard, the maintainer, 2026-11-15), or the spread the write names, at most the
+    // copies kept; write_copies no longer decides it.
+    const auto kept = std::max<size_t>(1, set.size());
+    if (!nodes.empty()) floor = level == Durability::persisted ? 1 : options.spread > 0 ? std::min(options.spread, kept) : kept / 2 + 1;
     initial = std::min(floor, order.size());
   }
   const size_t target = std::min(_options.replication, nodes.size());
