@@ -149,6 +149,13 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     yet tested: the writer cut off from every peer, and `WriteLevel::spread` (which store level waits for the
     class's `spread` copies is NOT read yet: `write_copies` is the likely ground). Red first means the adapter's
     skeleton answering empty evidence, then the cases failing on their assertions, not a compile failure.
+    **Read since: `spread` has no store level today.** `replicated` seeks a MAJORITY of the replication set
+    whatever `write_copies` is (`store_distributed_store_test.cpp:1613-1627`; `Options::write_copies`,
+    `distributed_store.h:365-367`, now only floors the claims sought, `distributed_store.cpp:3867`). A class's
+    `spread` is a count (copies 5, spread 2 seeks 2, not 3). So step 3 adds to the store's write a count sought
+    (one field of `WriteOptions`, or the class's figure passed down), met at that many acknowledged, reported
+    short at the deadline. With copies 3 and spread 2 it is the same number as today's majority, so the red case
+    must use a class where they differ (copies 5, spread 2, three peers held: met today only at 3).
   - **Macha's MA1 point 3 read and written** into Dagda's half ("Found-over: the revert, and what a released
     Dagda does with files it does not know"): 0.5.0 ignores unknown names at the top of the state directory and
     of a marked storage directory; it refuses a layout that is not v19. So the binding and mark files go at those
