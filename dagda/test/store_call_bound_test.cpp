@@ -259,6 +259,26 @@ TEST_F(StoreCallBound, AListingWaitingForAWorkerEndsByItsDeadline) {
   EXPECT_EQ(told->answers.load(), 1);
 }
 
+// A call still queued as the store stops is answered as one in flight is, long before its own
+// deadline.
+TEST_F(StoreCallBound, ACallQueuedAsTheStoreStopsIsAnswered) {
+  const auto bytes = pattern(4096, 11);
+  auto fetch = std::make_shared<Told<ControlLocal>>();
+  auto write = std::make_shared<Told<WriteEvidence>>();
+  const auto on = executor();
+  asker->store().ensure_control_local(object_id(pattern(4096, 12)), held_for, on, tell(fetch));
+  asker->store().write(object_id(bytes), bytes, WriteOptions{}, on, tell(write));
+  asker->stop();
+  ASSERT_EQ(fetch->answer.wait_for(patience), std::future_status::ready) << "dropped with the queue";
+  ASSERT_EQ(write->answer.wait_for(patience), std::future_status::ready) << "dropped with the queue";
+  EXPECT_FALSE(fetch->answer.get().why.empty());
+  const auto evidence = write->answer.get();
+  EXPECT_TRUE(evidence.lost);
+  EXPECT_TRUE(evidence.settled);
+  EXPECT_EQ(fetch->answers.load(), 1);
+  EXPECT_EQ(write->answers.load(), 1);
+}
+
 // A call that a worker takes in time has what is left of its deadline, not the whole of it again.
 // On a stepped clock: 600 ms of its 1000 pass in the queue, then its own peer keeps silent, and
 // 500 more end it.
