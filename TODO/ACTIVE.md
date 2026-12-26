@@ -132,6 +132,8 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
     sent: a claim below the kept range convicts nobody, a member not yet heard counts as heard at the lowest start kept.
     **Settled:** Dannan took all of it for 4g's sentence on a restore nobody announced (the gap left goes into
     section 11 beside G2, named, not closed). Nothing for the store; no reply owed. 4g's sentences come to Dagda next.
+  - **15:45Z: the cores are granted** (2 on build node C, claim `main`, until 18:45Z; confirmed by claims_list). The
+    order below is being carried out; release the claim between steps.
   - **State at 15:40Z, 2026-12-26 (resume here):** in the queue for 2 cores (background wait b1q19zkyy; build node C
     reserved 16:31Z; confirm the grant with claims_list, never by the wait's exit). On the grant, in order: (1) the
     header's syntax check and its commit (see the next item); (2) step 2's build of `feature/cluster-base` and the
@@ -1221,6 +1223,16 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
 
 ## Decisions
 
+- **The move to layout v20 is its own step after the founding (Dagda, 2026-12-26; LDC told).** Reason: Dagda 0.5.0
+  (Macha's pin) refuses a state whose `storage-layout` is not exactly v19, and never lists unknown names at the top
+  of the state directory or of a marked storage directory (read at the tag, not run). So the founding writes only
+  its binding and each store's mark, at those two top levels, in names holding no `.tmp`, and rewrites no layout
+  mark, backend marker, trie root or journal. Before the layout moves a revert sets aside by rename what was
+  written since the founding and removes binding and mark; after it a revert is a migration back, not designed and
+  not offered. Every node reverts or none. Written out in `TODO/2026-12-26-cluster-design-dagda-half.md`.
+- **The write's spread is a count sought in the store, not the majority level (Dagda, 2026-12-26).** Reason: design
+  4f 3.4 gives each class a `spread`; the store's `replicated` seeks a majority of the copies whatever the count.
+  `one_node` is `persisted` as it stands. Step 3 adds the count; nothing written yet.
 - **A missing return is an error in every build of Dagda** (LDC, 2026-12-25): `-Werror=return-type` for all targets and build types, tests included (6c77b6dac, on the repin branch). g++ only warns, and the program then crashes: the repin's test fixture did. Warnings as errors would have caught it, but is off by default and in the sanitizer builds.
 - **The founding compares rosters (Dagda, 2026-12-25; LDC to be told with the counts).** Each member answers with the roster it keeps. A member it counts that the asking node does not holds the act, by name; so does a roster with no majority of the space's first nodes. Reason: a node keeps its own roster file, and one that lost it seeds it from the nodes it knows, so it would take the members it misses for retired and open stores that a missed member could contradict. Also: an automatic look comes first `look_every` after `serve()`, not at once; an act stopped with its object is told `held`.
 - **How the shares are kept (Dagda, 2026-12-25).** Garbage counts as a flag, not bytes: the collector has a sweep not yet round. Only its being non-zero was ever used, and nothing measures the bytes; what a grace put off does not count, since no time given to the collector frees it sooner. The loop's own inventory step is not charged to the budget: repair needs it and it runs whatever the budget says, so charging it could starve the others. Head repair and the verify are never held and are charged what they used. In the DATA credit a class that waits earns its share of every byte admitted and goes next once that covers its first waiter; it banks nothing while it asks for nothing, so an idle spell buys no burst. The foreground reserve, the ceiling on lower work and the pressure gate are hard limits and hold whatever is owed.
