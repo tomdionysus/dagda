@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:53Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:56Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -45,7 +45,7 @@ provider reads the pins after the heads and adds what each pinned head names, in
 clock alone, so a long reader keeps what it reads and stops no other release; only a pinned head that is undeclared or holds a value that
 cannot say all clocks its authors at zero. A pin enters the stamp and the release digest only once its head stands no longer: opening one
 never shuts the collector's gates, and dropping one lets what it kept go in a quiet space. Its cases: replaced under a hold both kinds stay while another key's object goes; dropped, they go; a hold on a replaced view is refused.
-**Next, in this order:** (a) what a merge brings that it did not put (11e). Decided 2026-12-26, not written: `Exchange::reconcile` holds
+**Next, in this order:** (a) DONE in code, not compiled (red test, then code, the last two commits of feature/space-references; `NodeDeclaredSpaces.WhatAMergeBringsStaysThoughItsHeadIsReplacedMeanwhile` must fail in red; the read of heads and holds as one, `Space::kept`, has no forced test, being a race with no seam): what a merge brings that it did not put (11e). Decided 2026-12-26: `Exchange::reconcile` holds
 both heads it folds (`Space::hold`) until the merge is published or given up, as all it brings is named by one of them; a head replaced
 before it is held ends that merge and the loop reads the heads again. The sweep reads the heads, the holds, then the heads again until
 they agree: a merge published between two reads would else be in neither. A commit needs no hold on its parent: the replica refuses one
