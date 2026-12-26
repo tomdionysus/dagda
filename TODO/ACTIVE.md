@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 23:18Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 23:27Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -22,32 +22,21 @@ Ilmarinen answered: every forge space was made after the 0.5.1 author change (it
 author records). Its condition, that work in flight never counts as settled, added forced test 11e: merges need a hold.
 The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 
-**The whole suite over the merged base (build node C, `run45b.sh`, started 22:09Z):** the 52 named cases pass, 52 of 52. At 23:18Z it was at 1740 cases, past
-`SimStore.*`, with six failures. The first three come from tests of `feature/space-founding`, never run before this merge; each mend goes on feature/cluster-merges:
-- `DagdaNode.ASpaceKeptOnDiskIsFoundedThroughAnyNode...`: **a fault of ours, in the product.** The act runs "on any node", but its last step,
-  `Agreement::found`, proposed from the node that ran it, and Dannan takes proposals only from a space's own nodes ("only the owner's nodes vote or write",
-  `Agreement::serve`). Red `179a8fa36` (two more cases, and the fixture now refuses as Dannan does), mended in `67d6ff139`: a node that does not serve the space asks a member that
-  votes to agree the table, then the next one, each with its share of the time left. An act now keeps its end time, so no step is given more than what is left.
-- `Node.OpensAndStopsInOrder...`: `5cc88cade` adds "stop space-founding" to the test's list (a changed expectation: the founding branch added the service, and it stops before
-  the storage server it was opened after). Report it so to LDC.
-- `NodeMaintenance.ACommitBeforeEveryPassStarvesNoGroup...`: an ordering fault in the test. `179a8fa36` forces the order, `5b7d3de7d` moves the time until the owner is first read.
-- **None of these is compiled or run.** Next on build node C, after `run45b.exit` and before `runbound.sh`: `runfound.sh` (red 5 of 5 failed, green 5 of 5, then the founding and node suites
-  with only the lone-genesis case failing). Its tars carry build node C's own `node.cpp` (the held-ledger mend) and it puts the older files back, as the later scripts' tars need them.
-  The four commits go to the other branches with the base.
-- `NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes`: the known red, the open question under E (i). Not a regression.
-- `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...`: the red that waits on Dannan's `feature/lone-genesis-recover` (its (p1), 0.16.0). Owned by
-  Dannan: the branch's tip is `e51bb1e8`, not in its develop; LDC has told Dannan that Dagda depends on it landing there. Red until the Dannan we build on has it.
-- `SpaceFounding.AMemberWhoseDiskIsReplacedBetweenItsBindingAndItsOpening...`: the test's own precondition. The node running the act answers its own open
-  step without a request, so holding back requests leaves it opened. The design allows it: `2026-12-25-founding-a-durable-space.md` section 4, step 1 (the
-  node running the act is itself a member), step 4 ("Only when all have bound: each member is told to open") and "Interrupted" ("Some opened by act X: X's
-  binding was complete, so the rest are sound to open"). Mended by `cccc2572a` on feature/cluster-merges (local, not run): nodes 1 and 2 not ready, node 0
-  opened; the assertion the case is for is unchanged. LDC accepted that authority (22:53Z).
+**The whole suite over the merged base: ended (`run45b.sh`, build node C): 1971 ran, 6 failed; the record is in `COMPLETED.md`.** The tree it ran on holds 5a and 5b but
+NOT 5c and (d), which feature/cluster-merges (`faed18cb9`) does: 29 files differ. So the class work of 5c and (d) has not been through the suite; `run5cd.sh` names its cases.
+Of the six: two stay red, `AgreeFounding.ALoneGenesisNodeThatLostItsDisk...` (waits on Dannan's `feature/lone-genesis-recover`, `e51bb1e8`, not in its develop) and
+`NodeMaintenance.WithACommitBeforeEveryPassWhatTheySupersedeStillGoes` (the open question under E (i)). Four are mended on feature/cluster-merges, tip `5b7d3de7d` (local):
+the founding act (a fault of ours in the product, `67d6ff139`, red `179a8fa36`), the replaced disk's precondition (`cccc2572a`, LDC accepted), the starvation case's order
+(`179a8fa36`, `5b7d3de7d`), and `Node.OpensAndStops...`, whose list gains "stop space-founding" (`5cc88cade`, a changed expectation: the founding branch added the service, and it
+stops before the storage server it was opened after; report it so to LDC). **`runfound.sh` RUNS on build node C since 23:25Z** (claim `main`, 2 cores): expected red 5 of 5 failed,
+green 5 of 5, then the founding and node suites with only the lone-genesis case failing. The mends go to the other branches with the base.
 
 **No CLEAR** (the maintainer through LDC, 22:50Z: "No need for CLEAR. Dannan, Dagda and Ilmarinen are to continue until there is no work to do."). The
 branches are still to be pushed to both remotes.
-**Bounded calls, the options' deadline:** `write` by id (both forms), `read` and `hydrate` refuse a zero by name: red `1f2b9cbdb`, code `66e32311f`, not compiled.
-`runbound.sh` on build node C (repacked) runs in turn: founding2 (the founding cases, one red expected, the lone genesis one), redbound 12 of 12 failed, greenbound, redmargin
-2 of 2 failed, greenmargin, redoptions (`Context.EachNoun...`, 1 of 1 failed), greenoptions (`Context*`), suitebound; then it puts the base back, `cccc2572a`'s test included.
+**Bounded calls: written on feature/bounded-calls (build/wt-boundcalls, tip `7a8bb481c`, local), nothing compiled or run.** `runbound.sh` was rebuilt on whole trees, one per commit
+with the held-ledger mend carried in, because its partial tars were cut from `faed18cb9` and would not fit build node C's older tree. It needs `runfound.exit`. In turn: `StoreCallBound*` red
+12 of 12; the margin red 2 (the 12 pass beside it); the options red 1 (the margin's 2 pass); the dropped forms red 1; a write cancelled in the queue red 1 (all others pass); then all green
+and the store, context and simulation suites. The details and what is owed are in its block below.
 **"Gone, read again" (step 7 (c), LDC's condition): written on feature/space-references, not compiled or run.** Red `4dc4dde31` (1 `HeadsTree.*`
 case, 4 `NodeDeclaredSpaces.Sooner*`), code `d7e808226`, docs and changelog `8df02e81b`. Decided: `heads::TreeNodeUnavailable`, a `DecodeError`, is thrown
 wherever a tree's node could not be had; `Space::read_failure` alone decides `read_again`, true only where a node or a head could not be had AND a head read is
@@ -56,42 +45,21 @@ no longer usable here and no newer than the committed one; six answers carry it 
 **Next:** `run7g.sh` (made, with its whole-tree tars, on build node C; needs `run7f.exit`; its header holds the counts expected of six red sets and the green) for all of (c); then (d) and test 12.
 **(c)'s docs are done:** `58e8d0aad` on feature/space-references folds the changelog's 0.10.0 section into 0.9.0 and mends upgrade.md, restore.md, objects.md and CONTRIBUTING.md.
 **For step 6 (layout v20):** `dagda/node.cpp`'s startup WARN and two expectations in `node_seams_test.cpp` still say "0.10.0"; change them there, with the changelog's and upgrade.md's v19 lines.
-**build node C's order, one claim of 2 cores each:** run45b (running), runfound, runbound, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
-**Contract 10's dropped forms: written on feature/bounded-calls, not compiled or run.** Red `a0601dae0` (`Context.NoFormThatMayWaitGoesWithoutADeadline`, 1 of 1 to fail, by the
-compiler's `requires`), code `831314fcd`: `Objects::put_here`, `put_deferred_here`, `ensure_local`, `Control::ensure_local` and `offer` keep only the forms with a deadline; tests, objects.md
-and changelog moved. It joins the line only with contract 10 (this branch still answers version 9, whose hosts have those forms). No script on build node C covers it yet: add its red and green, with
-`Context*:ContextAfterStop*:SimStore.*`, after `runbound.sh`. Heads, registers and tree reads checked by reading: each is answered at its deadline (`run_on_spaces`' late answer), though a tree
-node fetched for one runs on to the store's own bound. Still to judge: `Devices::admit_data` with no wait given; `cache_local`, `retain_data_here` and `Control::put` work on this node only.
-**Next on that branch:** the domains part of `context_v10.h` read for calls without a deadline; ending one call early, or why the deadline is enough; the list of changed calls for LDC.
+**build node C's order, one claim of 2 cores each:** runfound (running), runbound, run7a, run7b, run7c, run7d, run7e, run7f, run7g, run5cd (which must bring its own CMake lists).
+**Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be possible at all. All calls are bounded as per
+the laws."). Ruled at 22:50Z: "Ship, gap recorded" (no 0.7.x patch); LDC accepts the mend. On feature/bounded-calls, red then code:
+- A queued call is answered at its deadline, or by the stop, by whoever takes it out of the queue: `53182f532`, `a566e00af`, then `75f3cb8bf` (`bbbac7f8b` mends my own fault in it, an
+  empty optional read when a call has no deadline).
+- The 5 s margin of the blocking forms goes: `ce417f0d4`, `61b92effe`. A zero options deadline is refused by name: `1f2b9cbdb`, `66e32311f`.
+- Contract 10 drops the five forms with no deadline: `a0601dae0`, `831314fcd`. This branch still answers version 9, whose hosts have those forms, so it joins the line only with contract 10.
+- A write cancelled while it is queued never begins: `d91c57cd1`, `7a8bb481c`. Why no other call has a way to end early is under Decisions.
+- Heads, registers, leases and tree reads hold, by reading; a tree node fetched for one runs on to the store's own bound.
 
-**Every public call bounded by its caller: a breach, in current work** (the maintainer through LDC, 2026-12-26: "That shouldn't be
-possible at all. All calls are bounded as per the laws."). In 0.7.0 `Control::ensure_local` and `offer` take no deadline and ask peers
-in turn. The new line has a deadline form of both, every peer asked at once, but these breaches stand, found by reading:
-- Calls with no caller deadline: `Control::ensure_local(id)` and `offer(ids)`, `Objects::ensure_local(id, foreground)`, `put_here` and
-  `put_deferred_here` without one (all deprecated); `Objects::write`, `read` and `hydrate`, where an options deadline of zero means none,
-  and so `ClassedObjects::write` through `ClassedWrite::options`.
-- The deadline starts late: the asynchronous `ensure_control_local`, `offer_control` and `send_copies` (`copies`, `control_copies`) pass a
-  duration to a store worker, so the wait in the queue is not counted. DATA `ensure_local` does it right (an end time taken first).
-- The same in asynchronous `write` and `read`: the options' deadline starts when a worker takes the job. And in all of them, DATA
-  `ensure_local` included, nothing answers at the deadline while every worker is busy: the answer waits for one to come free.
-- To check: the domains part of `context_v10.h`, and whether a caller can end a call early (only the node's stop is known to).
-**Ruled (22:50Z):** the maintainer: "Ship, gap recorded": no 0.7.x patch; the forge records the 0.7.0 breach and moves to the new line. LDC accepts the
-mend: the end time is fixed when the call is made, queue included; zero refused by name; contract 10 drops the forms without a deadline; **the 5 s margin of
-`context.cpp` `await()` goes too**, so nothing runs past the caller's figure (red `ce417f0d4`, two `Context.ABlockingForm*` cases, 2 of 2 to fail; code `61b92effe`; not compiled; in `runbound.sh`, after the twelve; how, under Decisions). Also owed: the asynchronous write and read checked, the
-domains part of the header, a way for a host to end one call early or the reason the deadline is enough, and the changed calls listed with the header's
-fourth revision, which LDC relays to the hosts.
-Answered to LDC at 22:02Z. Branch `feature/bounded-calls` (build/wt-boundcalls, off `faed18cb9`, local): red `53182f532` and
-`a566e00af` (twelve cases, one for a call queued as the store stops, which was dropped unanswered), code `75f3cb8bf`: calls queued by
-serial, and whoever takes one out (a worker, its deadline's timer, the stop) answers it. Not compiled; `runbound.sh` on build node C, right
-after `run45b.sh` and before `run7a.sh`. Heads and leases were read and hold: `run_on_spaces`
-(`context.cpp`) and `HeadLeaseRecords::join` arm their timer as the call is made, never begin a job already answered, and the spaces'
-thread empties its queue as it stops. Still to do: contract 10's part (the forms without a deadline removed, zero refused).
-The mend proposed: one way to queue a call with its end time and a timer; whichever of worker and timer takes the call first answers it,
-so a call the timer took never began and its answer can say so (a write: refused, nowhere written); one begun gets only what is left.
-The red cases hold the store's one worker with a call whose peer never answers, and want the queued call answered while it is held:
-no measured times. One case for each asynchronous form.
-Mend, red first: a call queued behind busy workers answers by its deadline (stepped clock); a deadline of zero is refused by name. In
-contract 10 the forms without a deadline go; hosts are told with the header's fourth revision. Beside step 7 (b), on its own branch.
+Owed there: the changed calls listed for LDC with the header's fourth revision; the asynchronous write and read confirmed by the run; `Devices::admit_data` with no wait given judged
+(`cache_local`, `retain_data_here` and `Control::put` work on this node only); `Tickets::wait`'s blocking form; the changelog's older "stays" lines; `Control::copies`' "as offer(ids) says".
+**For the header's fourth revision** (`context_v10.h` read whole, on feature/cluster-contract): `Catalogue::unwatch` and `LateDataPort::unwatch` wait for a notice in flight with no
+deadline; `ClassedObjects::read` and `ensure_local` take two deadlines, the parameter and `ReadOptions::deadline`; a hold has no place in it yet; and `check_version` says each version only
+adds to the one before, which dropped forms make untrue: contract 10 must say which versions it serves.
 
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
@@ -1776,6 +1744,10 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+### Only reads and writes can be ended early (Dagda, 2026-12-26; LDC's question)
+`WriteOptions::cancelled` and `ReadOptions::cancelled` end one write, read, `hydrate` or `ensure_local`: a running one looks at least every 20 ms, a queued one never begins. The other
+calls have only their deadline, and it is enough: their work is bounded, and they hold nothing of the caller's while they wait.
 
 ### A founding act asks a voting member to agree the table (Dagda, 2026-12-26)
 The act may run on any node, but Dannan takes proposals only from a space's own nodes. So a node that does not serve the space asks the members that vote, one after another, each given

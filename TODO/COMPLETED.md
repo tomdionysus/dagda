@@ -4,6 +4,15 @@ The record. Items move here from `ACTIVE.md` as they land, with what
 shipped and the gate counts.
 
 
+## The cluster design, steps 4, 5a and 5b: named cases, and the suite over the merged base (2026-12-26)
+
+Release build on build node C, `run45b.sh`. The tree holds the merge list with the read's four answers and classes 5a and 5b; 5c and (d) are not in it.
+
+- Red before: `red45` 32 ran, 13 failed; `red5b` 31 ran, 16 failed; both as expected. Green: 52 of 52, after the held ledger's second seed was mended.
+- The whole suite, once: 1971 ran, 6 failed, 9 disabled. Two are known reds that wait (the lone genesis on Dannan; the sweep question on the maintainer). Three are cases of the founding
+  branch, never run before the merge, and one the starvation case's own order; one of the founding cases showed a fault in the product, a founding act run from a node that does
+  not serve the space. The four are mended on feature/cluster-merges; `ACTIVE.md` has their run.
+
 ## The cluster design, step 3: a write's level, and what it reached (2026-12-26)
 
 `feature/write-level` `523e1b6bd`, on the base `da2dbe748` with the contract header's third revision merged in. Release
