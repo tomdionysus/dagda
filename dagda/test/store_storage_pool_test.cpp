@@ -42,6 +42,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -98,6 +99,45 @@ TEST(StoreStoragePool, ARefusedPutFallsThroughToABackendWithRoom) {
   EXPECT_GT(pool->used(), 512ULL * 1024);
   EXPECT_EQ(pool->limit(), 512ULL * 1024 + 16 * mib);
   for (const auto& id : ids) EXPECT_TRUE(pool->valid(id));
+}
+
+// A put's class goes with it to the backend that takes it, and the pool answers for whichever holds it.
+TEST(StoreStoragePool, APutsClassGoesToTheBackendThatTakesIt) {
+  StoreBed bed;
+  const auto first = bed.dir.path() / "first";
+  const auto second = bed.dir.path() / "second";
+  std::filesystem::create_directories(first);
+  std::filesystem::create_directories(second);
+  auto pool = bed.pool(bed.dir.path() / "state", {{first, 16 * mib, 0}, {second, 16 * mib, 0}}, 0ms);
+  ASSERT_TRUE(wait_until([&] { return pool->held_view().identity.complete; }));
+  const ledger::HeldClasses one{.unknown = false, .stored_kind = false, .names = {"one"}};
+  for (size_t i = 0; i < 8; ++i) {
+    auto data = pattern(100 * 1024 + i);
+    const auto id = object_id(data);
+    if (i % 2)
+      ASSERT_TRUE(pool->put_deferred_in_place(id, data, ledger::PutClasses::written("one")));
+    else
+      ASSERT_TRUE(pool->put(id, data, ledger::PutClasses::written("one")));
+    EXPECT_EQ(pool->classes(id), one);
+  }
+  EXPECT_EQ(pool->classes(object_id(pattern(5))), std::nullopt);
+}
+
+// A class name no ledger can keep is the caller's fault, not a backend's: refused, and no backend
+// goes offline for it.
+TEST(StoreStoragePool, AClassNameTooLongTakesNoBackendOffline) {
+  StoreBed bed;
+  const auto disk = bed.dir.path() / "disk";
+  std::filesystem::create_directories(disk);
+  auto pool = bed.pool(bed.dir.path() / "state", {{disk, 16 * mib, 0}}, 0ms);
+  const auto data = pattern(100 * 1024);
+  const auto id = object_id(data);
+  const auto too_long = ledger::PutClasses::written(std::string(ledger::HeldLedger::max_class_name + 1, 'a'));
+  EXPECT_THROW(pool->put(id, data, too_long), std::invalid_argument);
+  EXPECT_THROW(pool->put_deferred(id, data, too_long), std::invalid_argument);
+  EXPECT_THROW(pool->put_sealed(id, LocalStore::SealedObject{}, too_long), std::invalid_argument);
+  EXPECT_FALSE(pool->has(id));
+  EXPECT_TRUE(pool->put(id, data));
 }
 
 // Macha: test_admission_respects_reserve_and_capacity, its placement block,

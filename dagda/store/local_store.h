@@ -265,25 +265,28 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// Strict: true once the object is durable here; false if admission refused
   /// it (capacity or reserve). Throws std::runtime_error for bytes that are
   /// not the id's ("object hash mismatch") or a device that failed, and
-  /// std::logic_error on a blind store, which cannot seal.
-  bool put(const ObjectId&, std::span<const uint8_t>);
+  /// std::logic_error on a blind store, which cannot seal. `classes`, here and in
+  /// every put, is kept by the held ledger (a store with none keeps no classes): an
+  /// object held already is of these too. A class name too long to keep throws
+  /// std::invalid_argument and stores nothing.
+  bool put(const ObjectId&, std::span<const uint8_t>, const ledger::PutClasses& classes = {});
   /// As put, durable once the returned generation is (0: already durable);
   /// nothing if admission refused it.
-  std::optional<uint64_t> put_deferred(const ObjectId&, std::span<const uint8_t>);
+  std::optional<uint64_t> put_deferred(const ObjectId&, std::span<const uint8_t>, const ledger::PutClasses& classes = {});
   /// As put and put_deferred, sealing the bytes where they lie, so a write costs
   /// no second buffer of the object's size. Stored: the bytes are spent, the
   /// ciphertext or, for an object held already, the plaintext untouched. Not
   /// stored, or a throw: they are the plaintext again, for another store to take.
-  bool put_in_place(const ObjectId&, std::span<uint8_t>);
+  bool put_in_place(const ObjectId&, std::span<uint8_t>, const ledger::PutClasses& classes = {});
   /// As put_deferred, sealing the bytes where they lie (put_in_place).
-  std::optional<uint64_t> put_deferred_in_place(const ObjectId&, std::span<uint8_t>);
+  std::optional<uint64_t> put_deferred_in_place(const ObjectId&, std::span<uint8_t>, const ledger::PutClasses& classes = {});
   /// Stores a record a member sealed, as it is, under either role: strict,
   /// true once durable, false if admission refused it; true at once for an
   /// object already held. The id is taken to name the plaintext; a blind
   /// store cannot check it, and a member does not open it here. Throws
   /// std::invalid_argument for a record whose sizes disagree and
   /// std::runtime_error for a device that failed.
-  bool put_sealed(const ObjectId&, const SealedObject&);
+  bool put_sealed(const ObjectId&, const SealedObject&, const ledger::PutClasses& classes = {});
   /// The record as held, unopened; nothing if not held. Either role. Throws
   /// std::runtime_error for a record that cannot be read.
   std::optional<SealedObject> get_sealed(const ObjectId&) const;
@@ -322,6 +325,9 @@ class DAGDA_EXPORT LocalStore final : public contract::ObjectStore {
   /// is checked on disk under the object's lock and an empty file is pruned.
   /// Never verifies content: get() and valid() do.
   bool has(const ObjectId&) const noexcept override;
+  /// The classes the object was written under, from the held ledger: nothing for one
+  /// not held, without a ledger, or before its seed. Waits as the ledger does.
+  std::optional<ledger::HeldClasses> classes(const ObjectId&) const;
   /// A member's copy reads back and opens to its id. A blind store's is a
   /// whole record whose ciphertext is the recorded size: what it can tell
   /// with no key (the digest check is the caller's, held_digest).

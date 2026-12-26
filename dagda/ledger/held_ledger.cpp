@@ -139,6 +139,12 @@ void HeldLedger::record_written(const ObjectId& id, const std::string& object_cl
   _queued.push_back({id, Queued::Kind::written, std::move(classes)});
 }
 
+void HeldLedger::record_put(const ObjectId& id, const PutClasses& classes, bool anew) {
+  (void)classes;
+  (void)anew;
+  record(id, true);
+}
+
 void HeldLedger::learn(const ObjectId& id, const HeldClasses& classes) {
   for (const auto& name : classes.names) check_name(name);
   Lock lock(_queue_mutex);

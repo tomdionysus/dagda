@@ -218,22 +218,27 @@ class DAGDA_EXPORT StoragePool final : public contract::ObjectStore {
   /// Strict: true once durable on the first backend that took it; false if
   /// none would. A put of an object already held reaffirms its age. Throws
   /// std::logic_error on a blind pool, which cannot seal.
-  bool put(const ObjectId& id, std::span<const uint8_t> data);
+  /// `classes`, here and in every put, is what LocalStore::put keeps of them.
+  bool put(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes = {});
   /// Provisional: the ticket to await, from the backend that took it; nothing
   /// if none would.
-  std::optional<DurabilityTicket> put_deferred(const ObjectId& id, std::span<const uint8_t> data);
+  std::optional<DurabilityTicket> put_deferred(const ObjectId& id, std::span<const uint8_t> data, const ledger::PutClasses& classes = {});
   /// As put and put_deferred, sealing the bytes where they lie
   /// (LocalStore::put_in_place): a backend that does not take them hands them
   /// back as plaintext for the next. Stored, they are spent. A deferred put whose
   /// backend went away or reopened while it wrote has spent them on that backend
   /// and gives no ticket, where put_deferred would try the next.
-  bool put_in_place(const ObjectId& id, std::span<uint8_t> data);
+  bool put_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes = {});
   /// As put_deferred, sealing the bytes where they lie (put_in_place).
-  std::optional<DurabilityTicket> put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data);
+  std::optional<DurabilityTicket> put_deferred_in_place(const ObjectId& id, std::span<uint8_t> data, const ledger::PutClasses& classes = {});
   /// A record a member sealed, stored as it is on the first backend that
   /// takes it (LocalStore::put_sealed); either role. Throws
   /// std::invalid_argument for a record whose sizes disagree.
-  bool put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed);
+  bool put_sealed(const ObjectId& id, const LocalStore::SealedObject& sealed, const ledger::PutClasses& classes = {});
+  /// The classes the object was written under, from every online backend that holds it: all they
+  /// name, and unknown only when none of them knows. Nothing when none can say
+  /// (LocalStore::classes).
+  std::optional<ledger::HeldClasses> classes(const ObjectId& id) const;
   /// The record as held, unopened, from the first online backend holding it.
   /// Either role.
   std::optional<LocalStore::SealedObject> get_sealed(const ObjectId& id) const;

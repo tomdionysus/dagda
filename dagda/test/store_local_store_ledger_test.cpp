@@ -20,6 +20,11 @@
 
 #include <gtest/gtest.h>
 
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "dagda/store/local_store.h"
@@ -216,6 +221,147 @@ TEST(StoreLocalStoreLedger, VerificationResumesAfterARestart) {
   const auto rest = store->verify_step(65536);
   EXPECT_TRUE(rest.complete);
   EXPECT_EQ(rest.directories, 65536u - 100);
+}
+
+using ledger::HeldClasses;
+using ledger::PutClasses;
+
+HeldClasses named(std::set<std::string> names) { return {.unknown = false, .stored_kind = false, .names = std::move(names)}; }
+
+// Loose objects, then packed ones.
+class StoreLocalStoreClasses : public ::testing::TestWithParam<bool> {
+ protected:
+  LocalStoreOptions options() {
+    auto out = ledgered(ledger);
+    if (GetParam()) {
+      out.pack_threshold = 64 * 1024;
+      out.pack_target_size = 1024 * 1024;
+    }
+    return out;
+  }
+  StoreBed bed;
+  const std::filesystem::path root = bed.dir.path() / "store";
+  const std::filesystem::path ledger = bed.dir.path() / "ledger";
+};
+INSTANTIATE_TEST_SUITE_P(LooseAndPacked, StoreLocalStoreClasses, ::testing::Bool());
+
+// The class a write names is kept with the object, whichever put wrote it, across a restart.
+TEST_P(StoreLocalStoreClasses, AWritesClassLastsARestart) {
+  bed.key = test::key_of(18);
+  std::vector<ObjectId> ids;
+  {
+    auto store = bed.open(root, options());
+    ASSERT_TRUE(seeded(*store, ledger));
+    std::vector<Bytes> data;
+    for (int i = 0; i < 4; ++i) {
+      data.push_back(pattern(4096 + i, static_cast<uint8_t>(i)));
+      ids.push_back(object_id(data.back()));
+    }
+    const auto one = PutClasses::written("one");
+    ASSERT_TRUE(store->put(ids[0], data[0], one));
+    ASSERT_TRUE(store->put_deferred(ids[1], data[1], one));
+    ASSERT_TRUE(store->put_in_place(ids[2], data[2], one));
+    ASSERT_TRUE(store->put_deferred_in_place(ids[3], data[3], one));
+  }
+  auto store = bed.open(root, options());
+  for (const auto& id : ids) EXPECT_EQ(store->classes(id), named({"one"}));
+}
+
+// Its content is the object's name, so a second class's write of it stores nothing. It is of both.
+TEST_P(StoreLocalStoreClasses, AHeldObjectWrittenUnderAnotherClassIsOfBoth) {
+  bed.key = test::key_of(19);
+  const auto data = pattern(4096, 1);
+  const auto id = object_id(data);
+  auto store = bed.open(root, options());
+  ASSERT_TRUE(seeded(*store, ledger));
+  ASSERT_TRUE(store->put(id, data, PutClasses::written("one")));
+  ASSERT_TRUE(store->put(id, data, PutClasses::written("two")));
+  EXPECT_EQ(store->classes(id), named({"one", "two"}));
+  // One that names no class adds its stored kind's.
+  ASSERT_TRUE(store->put(id, data, PutClasses::written("")));
+  EXPECT_EQ(store->classes(id), (HeldClasses{.unknown = false, .stored_kind = true, .names = {"one", "two"}}));
+  // One that says nothing, as a repair's copy from an older node, adds nothing.
+  ASSERT_TRUE(store->put(id, data));
+  EXPECT_EQ(store->classes(id), (HeldClasses{.unknown = false, .stored_kind = true, .names = {"one", "two"}}));
+}
+
+// A sealed copy is taken as it is, and is of the classes its holder says.
+TEST_P(StoreLocalStoreClasses, ASealedCopyIsOfTheClassesItsHolderSays) {
+  bed.key = test::key_of(20);
+  const auto data = pattern(4096, 1);
+  const auto id = object_id(data);
+  std::optional<LocalStore::SealedObject> sealed;
+  {
+    auto other = bed.open(bed.dir.path() / "other", LocalStoreOptions::loose_only(64ULL * 1024 * 1024));
+    ASSERT_TRUE(other->put(id, data));
+    sealed = other->get_sealed(id);
+    ASSERT_TRUE(sealed);
+  }
+  auto store = bed.open(root, options());
+  ASSERT_TRUE(seeded(*store, ledger));
+  ASSERT_TRUE(store->put_sealed(id, *sealed, PutClasses::copied(named({"one"}))));
+  EXPECT_EQ(store->classes(id), named({"one"}));
+  // Held already: the record stands, and what the holder says is learnt.
+  ASSERT_TRUE(store->put_sealed(id, *sealed, PutClasses::copied(named({"two"}))));
+  EXPECT_EQ(store->classes(id), named({"one", "two"}));
+}
+
+// An object found on the disk with no record: nothing says its class once any was named.
+TEST_P(StoreLocalStoreClasses, AnObjectFoundWithNoRecordIsOfUnknownClass) {
+  bed.key = test::key_of(21);
+  const auto data = pattern(4096, 1);
+  const auto unlisted_data = pattern(4097, 2);
+  const auto unlisted = object_id(unlisted_data);
+  {
+    auto store = bed.open(root, options());
+    ASSERT_TRUE(seeded(*store, ledger));
+    ASSERT_TRUE(store->put(object_id(data), data, PutClasses::written("one")));
+  }
+  {
+    auto without = options();
+    without.ledger_dir.clear();
+    auto bare = bed.open(root, without);
+    ASSERT_TRUE(bare->put(unlisted, unlisted_data));
+    EXPECT_EQ(bare->classes(unlisted), std::nullopt);
+  }
+  auto store = bed.open(root, options());
+  ASSERT_EQ(store->get(unlisted), std::optional<Bytes>(unlisted_data));
+  EXPECT_EQ(store->classes(unlisted), (HeldClasses{.unknown = true, .stored_kind = false, .names = {}}));
+}
+
+// The bytes of a corrupt copy are replaced by a put of the same object. Its classes are not the
+// bytes', and stay.
+TEST(StoreLocalStoreLedger, AReplacedCorruptCopyKeepsItsClasses) {
+  StoreBed bed;
+  const auto root = bed.dir.path() / "store";
+  const auto ledger = bed.dir.path() / "ledger";
+  bed.key = test::key_of(22);
+  const auto data = pattern(4096, 1);
+  const auto id = object_id(data);
+  {
+    auto store = bed.open(root, ledgered(ledger));
+    ASSERT_TRUE(seeded(*store, ledger));
+    ASSERT_TRUE(store->put(id, data, PutClasses::written("one")));
+  }
+  test::corrupt_object(root, id);
+  auto store = bed.open(root, ledgered(ledger));
+  ASSERT_FALSE(store->valid(id));
+  ASSERT_TRUE(store->put(id, data, PutClasses::written("two")));
+  EXPECT_TRUE(store->valid(id));
+  EXPECT_EQ(store->classes(id), named({"one", "two"}));
+}
+
+// A name the ledger cannot keep is refused before anything is stored.
+TEST(StoreLocalStoreLedger, AClassNameTooLongStoresNothing) {
+  StoreBed bed;
+  const auto ledger = bed.dir.path() / "ledger";
+  bed.key = test::key_of(23);
+  const auto data = pattern(4096, 1);
+  const auto id = object_id(data);
+  auto store = bed.open(bed.dir.path() / "store", ledgered(ledger));
+  ASSERT_TRUE(seeded(*store, ledger));
+  EXPECT_THROW(store->put(id, data, PutClasses::written(std::string(dagda::ledger::HeldLedger::max_class_name + 1, 'a'))), std::invalid_argument);
+  EXPECT_FALSE(store->has(id));
 }
 
 }  // namespace
