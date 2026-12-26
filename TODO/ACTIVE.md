@@ -151,6 +151,8 @@ announcement waits for fresh yeses.
        that is to be promoted at once is stored with its classes, cached or not. Red first.
      - The marker's call is made in three places: before `local_writer_loop` caches a copy that says a class, before `hydrate`
        does (1038), and at a node's own classed `write`, for `cache_local`. A read served by the cache queues a copy too (3295): unknown likewise.
+     - One rule for every copy whose classes nobody said, a promotion from the cache included: `copy_classes(id)`. For an object
+       not held it answers unknown if any online backend's ledger ever named a class, else the stored kind's; no path relies on one backend's own rule.
      - Red tests written, not compiled or run (`7b28d3f87`, origin): `ContextClassedObjects.AWriteRecordsItsClassAtEveryCopy`,
        `.ACopyBroughtToAMemberThatWasAwayKeepsItsClass`; `StoreRepair.CopiesRepairMakesKeepTheirClasses` (pull many, pull one, push),
        `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
