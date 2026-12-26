@@ -6,12 +6,18 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 20:22Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:26Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
 maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
 announcement waits for fresh yeses.
+
+**Asked, answer owed by Dagda (Ilmarinen, 2026-12-26).** From 0.7.0's code (`build/wt-070`), said as read or as run: (1) does
+anything rewrite or delete a control pack once its objects are unwanted; (2) is there a safe route sooner than step 7, such
+as an offline tool given the ids to keep, what must it keep, and would a peer send dropped objects back; (3) else what step 7
+needs first. The maintainer wants to see the 4 GiB shrink before the cluster is told it is fixed. LDC gets the same facts.
+Nothing is removed on a live node before the maintainer chooses.
 
 **Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) (d) compiles on build node D since 20:23Z (`/root/dagda-5c`, `obj5c.py`, result in `obj.exit`, tree `2ca3b40fe`; claim `objects5d`):
 mend, release. (2) When build node C's `run45` ends: check counts 32, 31, 52 and
