@@ -182,6 +182,8 @@ announcement waits for fresh yeses.
      finished or a branch not seen; here both are known. On a node alone it frees at once after the window. The cost: a
      reader keeping an older value past the window finds its CONTROL objects gone. By design, not yet tested; red first with step 7.
      The forge's own limit is being raised meanwhile (the maintainer's yes, relayed; Ilmarinen's 0.1.2), so this does not block it.
+     Ilmarinen (2026-12-26): 30 days is fine for the forge; it registers no provider on 0.7.0 and drops nothing itself; its 0.1.3
+     stops writing both whole indexes after every push. So nothing waits on a shorter wait. It waits for the declaration's shape.
 7. Docs owed with the 4f line: `docs/guide/registers.md` does not say that an empty space reads generation 1, nor how
    "founded and empty" differs from "not founded".
    Nor how a host tells a put refused by a removal (`conflict` set, `found->tombstone`) from a stale condition, and that
