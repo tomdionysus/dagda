@@ -900,6 +900,46 @@ TEST(NodeMaintenance, WithNoOwnerTheRegisterSpacesFeedTheCollector) {
   a.stop();
 }
 
+// A node that commits before every pass still collects: what its commits supersede goes once the
+// grace has run, though no pass ever finds the inventory as the last one left it. What a register
+// names stays throughout. The quiet passes at the end show that the object could be freed, and that
+// only the commits held it.
+TEST(NodeMaintenance, WithACommitBeforeEveryPassWhatTheySupersedeStillGoes) {
+  test::TestPorts ports;
+  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.wall = &wall;
+  options.garbage_grace = 1min;
+  auto& a = cluster.add("a", options);
+  a.start();
+  const auto dropped = orphan(a, 40);
+  const auto kept = orphan(a, 41);
+  const auto space = open_registers(a, "test/gc-never-quiet");
+  ASSERT_TRUE(commit_refs(a, space, "k", {dropped}));
+  ASSERT_TRUE(commit_refs(a, space, "k", {kept}));
+
+  // Ten passes, a commit before each and ten minutes between: far past the orphan grace, the
+  // longer of the domain's and the retry window (five minutes).
+  for (uint64_t round = 0; round < 10; ++round) {
+    ASSERT_TRUE(commit_refs(a, space, "busy", {orphan(a, 100 + round)}));
+    const auto pass = a.run_maintenance_once();
+    ASSERT_TRUE(pass.gc) << pass.gc_skipped;
+    ASSERT_TRUE(a.data().has(kept)) << "round " << round;
+    ASSERT_TRUE(a.data().has(store::object_id(test::numbered(100 + round)))) << "round " << round;
+    wall.advance(10min);
+  }
+  EXPECT_FALSE(a.data().has(dropped)) << "nothing freed in ten passes: " << text(a, "dagda.gc.data_gate");
+
+  for (int quiet = 0; quiet < 4; ++quiet) {
+    (void)a.run_maintenance_once();
+    wall.advance(10min);
+  }
+  EXPECT_FALSE(a.data().has(dropped)) << "not held by the commits alone: " << text(a, "dagda.gc.data_gate");
+  EXPECT_TRUE(a.data().has(kept));
+  a.stop();
+}
+
 // A peer put back from an older copy of its state commits again: its claim is here, its head not
 // yet. This node's own head already covers the number the peer commits under, from before the
 // restore, so the claim looks like one whose commit came and went. It is not, and it stays.
@@ -2425,6 +2465,84 @@ TEST(NodeMaintenance, AProviderRegisteredLaterIsReadWhileTheCollectorRests) {
   a.dagda_node().register_reachability(domain::domain_v1, owner);
   EXPECT_TRUE(test::wait_until([&] { return a.ledger().inventory() != nullptr; }, 10s));
   a.dagda_node().unregister_reachability(domain::domain_v1);
+  a.stop();
+}
+
+// An owner that commits before every look at it and whose walk is slow. It moves the stepped time
+// itself, a pass's worth a look, so the node's loop runs its passes back to back.
+class RestlessOwner final : public contract::ReachabilityProvider {
+ public:
+  static constexpr auto look = 50ms;
+  static constexpr auto walk = 1s;
+
+  explicit RestlessOwner(dannan::test::SteppedTime& time) : _time(time) {}
+
+  uint64_t generation() override {
+    _time.advance(look);
+    return ++_generation;
+  }
+  uint64_t known_generation() override { return _generation; }
+  contract::Reachability inventory(const std::function<void()>&) override {
+    _time.advance(walk);
+    ++walks;
+    contract::Reachability out;
+    out.complete = true;
+    out.generation = _generation;
+    return out;
+  }
+  // Asked only by a collector's pass that has its turn.
+  std::optional<contract::Hash256> release_head() override {
+    ++collector_turns;
+    return std::nullopt;
+  }
+  contract::Reachability release(const contract::Hash256&) override { throw std::runtime_error("no head"); }
+  std::optional<contract::ControlEpoch> control_epoch() override { return std::nullopt; }
+  bool within_control_epoch(uint64_t, const std::function<void()>&) override { return false; }
+  void collect_garbage(const contract::GarbageCollection&) override {}
+
+  std::atomic<uint64_t> walks{0};
+  std::atomic<uint64_t> collector_turns{0};
+
+ private:
+  dannan::test::SteppedTime& _time;
+  std::atomic<uint64_t> _generation{0};
+};
+
+// Beside a user who never stops, with a commit before every pass and an inventory that takes a
+// second to build, every group of background work still gets its turns, and the builds leave the
+// user at least half of the time (the maintainer, 2026-12-25).
+TEST(NodeMaintenance, ACommitBeforeEveryPassStarvesNoGroupBesideAUser) {
+  constexpr uint64_t wanted = 4;
+  dannan::test::SteppedTime time;
+  RestlessOwner owner(time);
+  std::atomic<uint64_t> local_turns{0};
+  Cluster cluster;
+  ClusterNodeOptions options;
+  options.maintenance.automatic = true;
+  options.maintenance.time = &time;
+  options.maintenance.interval = RestlessOwner::look;
+  options.maintenance.gc_interval = RestlessOwner::look;
+  options.maintenance.stage = [&local_turns](std::string_view stage) {
+    if (stage == "retention-compact") ++local_turns;
+  };
+  options.repair.foreground_quiet = 24h;
+  auto& a = cluster.add("a", options);
+  a.start();
+  a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
+  const auto begun = time.now();
+  const uint64_t repair_before = a.repair().gates().ran;
+  const uint64_t local_before = local_turns;
+  a.dagda_node().register_reachability(domain::domain_v1, owner);
+  const auto repair_turns = [&] { return a.repair().gates().ran - repair_before; };
+  // Real time only bounds a hang.
+  const bool all = test::wait_until(
+      [&] { return owner.walks >= 2 * wanted && owner.collector_turns >= wanted && repair_turns() >= wanted && local_turns - local_before >= wanted; }, 60s);
+  a.dagda_node().unregister_reachability(domain::domain_v1);
+  EXPECT_TRUE(all) << "walks " << owner.walks << ", collector " << owner.collector_turns << ", repair " << repair_turns() << ", local "
+                   << local_turns - local_before;
+  const auto walked = owner.walks.load() * std::chrono::duration_cast<std::chrono::nanoseconds>(RestlessOwner::walk);
+  // The first is never held, and one more may be under way.
+  EXPECT_LE(walked, (time.now() - begun) / 2 + 2 * RestlessOwner::walk);
   a.stop();
 }
 

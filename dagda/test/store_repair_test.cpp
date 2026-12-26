@@ -132,6 +132,18 @@ std::vector<ObjectId> local_objects(ClusterNode& node, size_t count, size_t size
   return ids;
 }
 
+// `count` ids of objects nobody holds. Past 4096 of them, a walk over what is referenced pauses.
+std::vector<ObjectId> unheld_ids(size_t count) {
+  std::vector<ObjectId> ids(count);
+  for (size_t i = 0; i < count; ++i) {
+    ids[i].bytes[0] = static_cast<uint8_t>(i);
+    ids[i].bytes[1] = static_cast<uint8_t>(i >> 8);
+    ids[i].bytes[31] = 0xA5;
+  }
+  std::sort(ids.begin(), ids.end());
+  return ids;
+}
+
 std::shared_ptr<const contract::InventoryHorizon> inventory_of(std::vector<ObjectId> ids, uint64_t generation = 1) {
   return std::make_shared<const contract::InventoryHorizon>(generation, true, std::move(ids), std::vector<ObjectId>{}, std::vector<contract::Garbage>{});
 }
@@ -453,6 +465,159 @@ TEST(StoreRepair, APushWorksFromWhatPeersHoldWithoutAsking) {
   (void)landed_step(writer.store(), {inventory_of(live), {}, lacks_of({}), {}}, budget);
   EXPECT_EQ(probes(peer), 0u);
   EXPECT_EQ(peer.calls_of(message::put_object), 1u);
+}
+
+// A pass that ended whole with nothing left to do is not made again step after step (Macha's
+// finding on forge node 1, 2026-12-25: 28 to 33 passes a minute over the same 27,220 listed objects
+// while the claim walk ran, a step for every sixteen claims). The same lists stepped again
+// examine nothing and end no pass, and the step says when it is next due.
+TEST(StoreRepair, ASettledPassIsNotMadeAgainOverTheSameLists) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(2);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  cluster.start_all();
+  const auto held = local_objects(node, 40, 4 * 1024, 71);
+  // One set of lists for every step, as a node's are between surveys. What they name is held.
+  const RepairLists lists{inventory_of(held), list_of(held), lacks_of({}), {}};
+  constexpr uint64_t budget = 64ULL * 1024 * 1024;
+
+  const auto first = landed_step(node.store(), lists, budget);
+  ASSERT_TRUE(first.complete);
+  ASSERT_EQ(first.pull_examined, held.size());
+  const auto settled = node.store().repair_diagnostics();
+  for (int turn = 0; turn < 50; ++turn) {
+    const auto again = landed_step(node.store(), lists, budget);
+    EXPECT_TRUE(again.complete);
+    EXPECT_TRUE(again.retry_in.has_value());
+  }
+  const auto after = node.store().repair_diagnostics();
+  EXPECT_EQ(after.pull_examined, settled.pull_examined);
+  EXPECT_EQ(after.passes_completed, settled.passes_completed);
+
+  // The rest is bounded: once it is over the lists are walked again, for what no event tells
+  // of (a claim released, which let a copy here stand).
+  time.advance(std::chrono::minutes(10));
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + held.size());
+
+  // A list that changed is walked at once.
+  (void)landed_step(node.store(), {lists.inventory, list_of(held), lists.lacks, {}}, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 2 * held.size());
+
+  // And back to the first, which is a change too.
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 3 * held.size());
+
+  // So is one a member came or went under.
+  node.context().events().notify(dannan::status::NodeEvents::membership);
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 4 * held.size());
+
+  // What a member says of itself changes far oftener (its room, with every write): the lists are
+  // walked again for it within a minute, not each time.
+  for (int turn = 0; turn < 10; ++turn) {
+    node.context().events().notify(dannan::status::NodeEvents::topology);
+    (void)landed_step(node.store(), lists, budget);
+  }
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 4 * held.size());
+  time.advance(std::chrono::minutes(1));
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined + 5 * held.size());
+}
+
+// What is listed is not what there is to do: an object asked for and refused stays listed and
+// is due again only when its retry is.
+TEST(StoreRepair, ThePullsDueAreSaidBesideThePullsListed) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(2);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  auto& peer = cluster.add("peer", options(2));
+  peer.interpose([](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::get_object || seen == message::get_objects) return Handled::failed(503, "storage_busy", "busy");
+    return std::nullopt;
+  });
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto ids = unheld_ids(12);
+  const RepairLists lists{inventory_of(ids), list_of(ids), lacks_of({}), {}};
+  constexpr uint64_t budget = 64ULL * 1024 * 1024;
+
+  // No credit: nothing starts, and everything listed is still to be tried.
+  (void)landed_step(node.store(), lists, 0);
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_listed, ids.size());
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_due, ids.size());
+
+  bool complete = false;
+  for (int step = 0; step < 20 && !complete; ++step) complete = landed_step(node.store(), lists, budget).complete;
+  ASSERT_TRUE(complete);
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_listed, ids.size());
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_due, 0u);
+
+  time.advance(1s);
+  (void)landed_step(node.store(), lists, 0);
+  EXPECT_EQ(node.store().repair_diagnostics().pulls_due, ids.size());
+}
+
+// An object passed because nobody present could supply it has no retry of its own: a settled
+// pass is made again as soon as one of them can be had, not at the end of the rest.
+TEST(StoreRepair, ASettledPassIsMadeAgainWhenWhatWasUnavailableCanBeHad) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(1);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  cluster.start_all();
+  auto ids = local_objects(node, 8, 4 * 1024, 72);
+  const auto missing = object_id(pattern(4 * 1024, 73));
+  ids.push_back(missing);
+  std::sort(ids.begin(), ids.end());
+  bool marked = true;
+  const RepairLists lists{inventory_of(ids), list_of(ids), lacks_of({}), [&](const ObjectId& id) { return marked && id == missing; }};
+  constexpr uint64_t budget = 64ULL * 1024 * 1024;
+
+  ASSERT_TRUE(landed_step(node.store(), lists, budget).complete);
+  const auto settled = node.store().repair_diagnostics();
+  for (int turn = 0; turn < 10; ++turn) (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined);
+  marked = false;
+  (void)landed_step(node.store(), lists, budget);
+  EXPECT_GT(node.store().repair_diagnostics().pull_examined, settled.pull_examined);
+}
+
+// Past the retries a node keeps (4096), an object that could not be had is met again by the next
+// pass and by nothing else. Such a pass is made again after the first retry's delay, not at once.
+TEST(StoreRepair, WhatThePassCouldKeepNoRetryForIsMetAgainAfterADelay) {
+  dannan::test::SteppedTime time;
+  Cluster cluster;
+  auto stepped = options(2);
+  stepped.time = &time;
+  auto& node = cluster.add("node", stepped);
+  auto& peer = cluster.add("peer", options(2));
+  peer.interpose([](MessageType seen, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<Handled> {
+    if (seen == message::get_object || seen == message::get_objects) return Handled::failed(503, "storage_busy", "busy");
+    return std::nullopt;
+  });
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  const auto ids = unheld_ids(4096 + 200);
+  const RepairLists lists{inventory_of(ids), list_of(ids), lacks_of({}), {}};
+  constexpr uint64_t budget = 16ULL * 1024 * 1024 * 1024;
+
+  bool complete = false;
+  for (int step = 0; step < 100 && !complete; ++step) complete = landed_step(node.store(), lists, budget).complete;
+  ASSERT_TRUE(complete);
+  const auto settled = node.store().repair_diagnostics();
+  for (int turn = 0; turn < 10; ++turn) (void)landed_step(node.store(), lists, budget);
+  EXPECT_EQ(node.store().repair_diagnostics().pull_examined, settled.pull_examined);
+
+  time.advance(1s);
+  for (int step = 0; step < 100 && node.store().repair_diagnostics().pull_examined < settled.pull_examined + ids.size(); ++step)
+    (void)landed_step(node.store(), lists, budget);
+  EXPECT_GE(node.store().repair_diagnostics().pull_examined, settled.pull_examined + ids.size());
 }
 
 // test_repair_pushes_only_what_the_list_names: the push considers only what
@@ -892,6 +1057,78 @@ TEST(StoreRepair, ADebtOutlivesAQuietPass) {
   EXPECT_GE(seconds, owed_for) << "the debt was forgotten";
 }
 
+// Beside a user who never stops, repair is promised its bound at once while an object is on its last
+// copy, and its reserve again once there are copies enough (the maintainer, 2026-12-25).
+TEST(StoreRepair, ALastCopyRaisesTheShareUntilItIsMended) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 0.10);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& repair = link.writer->repair();
+  const auto beside_a_user = [&] {
+    link.writer->dagda_node().activity().note(FrameType::foreground, 64 * 1024);
+    time.advance(1s);
+    return link.pass();
+  };
+  (void)beside_a_user();
+  EXPECT_DOUBLE_EQ(repair.promised(), 0.10);
+
+  link.hold(1, 73);
+  double most = 0.0;
+  constexpr int bound = 200;
+  for (int second = 0; second < bound && link.arrived() < 2; ++second) {
+    (void)beside_a_user();
+    most = std::max(most, repair.promised());
+  }
+  EXPECT_EQ(link.arrived(), 2u);
+  EXPECT_DOUBLE_EQ(most, 0.50);
+  bool reserve = false;
+  for (int second = 0; second < bound && !reserve; ++second) {
+    (void)beside_a_user();
+    reserve = repair.promised() == 0.10;
+  }
+  EXPECT_TRUE(reserve) << "a share raised for copies since made was never lowered";
+}
+
+// Out of its turn on the owner's budget a pass surveys and sends nothing, and says the share held it.
+TEST(StoreRepair, APassOutOfItsTurnSurveysAndSendsNothing) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& repair = link.writer->repair();
+  link.hold(1, 74);
+  const auto before = repair.gates();
+  for (int second = 0; second < 5; ++second) {
+    time.advance(1s);
+    (void)repair.pass({}, 0);
+  }
+  EXPECT_EQ(repair.gates().ran, before.ran);
+  EXPECT_GE(repair.gates().share, before.share + 5);
+  EXPECT_EQ(link.arrived(), 0u);
+  EXPECT_GT(repair.backlog().below_copies, 0u) << "it did not survey";
+  for (int second = 0; second < 200 && link.arrived() < 2; ++second) {
+    time.advance(1s);
+    (void)link.pass();
+  }
+  EXPECT_EQ(link.arrived(), 2u) << "one object, a copy to each of its two peers";
+}
+
+// Garbage on a node short of space raises the share, and the owner's figures are all it takes.
+TEST(StoreRepair, GarbageOnAFullNodeRaisesTheShare) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  auto& repair = link.writer->repair();
+  const auto promised = [&](bool garbage, uint64_t free_bytes) {
+    repair.note_space(garbage, free_bytes, 1000);
+    time.advance(1s);
+    (void)repair.earn_credit(time.now());
+    return repair.promised();
+  };
+  EXPECT_DOUBLE_EQ(promised(true, 500), 0.10);
+  EXPECT_DOUBLE_EQ(promised(true, 50), 0.30);
+  EXPECT_DOUBLE_EQ(promised(true, 0), 0.50);
+  EXPECT_DOUBLE_EQ(promised(false, 0), 0.10);
+}
+
 // test_repair_pass_keeps_its_place_across_live_sets_and_restarts: the push
 // keeps its place when a new survey's lists arrive (each object passed again
 // would be sent again), and a pass a new list arrived part-way through is not
@@ -1096,9 +1333,18 @@ TEST(StoreRepair, RepairIsPacedNotStoppedWhileHigherClassesStayBusy) {
     s2.context().events().notify(storage);
     return std::pair{id, bytes};
   };
-  // One step of repair's time, a whole node pass, then a repair pass at the same
-  // instant: if the first took a turn, the share refuses the second, whatever
-  // the turn took on the real clock.
+  // Turns taken with the clock still, each with an event to look into and each charged: once
+  // what the share has banked is used, it refuses the next.
+  const auto refused = [&](const std::function<void()>& busy_now) {
+    const auto before = s2.repair().gates().share;
+    for (int turn = 0; turn < 1000 && s2.repair().gates().share == before; ++turn) {
+      if (busy_now) busy_now();
+      s2.context().events().notify(storage);
+      (void)s2.repair().pass();
+    }
+    return s2.repair().gates().share > before;
+  };
+  // One step of repair's time, a whole node pass, then a repair pass at the same instant.
   const auto pass = [&](std::chrono::milliseconds by, const std::function<void()>& busy_now) {
     time.advance(by);
     if (busy_now) busy_now();
@@ -1134,12 +1380,14 @@ TEST(StoreRepair, RepairIsPacedNotStoppedWhileHigherClassesStayBusy) {
           return s2.run_maintenance_once().repair.paced_by & paced_by_peer_foreground;
         },
         60s);
+    const bool held = refused({});
     const auto [id, bytes] = lose_a_copy(1);
     const bool restored = within_bound({}, [&] { return s2.data().valid(id); });
     const auto gates = s2.repair().gates();
     watching_on = false;
     player.join();
     ASSERT_TRUE(seen);
+    EXPECT_TRUE(held);
     ASSERT_TRUE(restored);
     EXPECT_EQ(s2.data().get(id), bytes);
     EXPECT_GT(gates.share, share_before);
@@ -1149,12 +1397,9 @@ TEST(StoreRepair, RepairIsPacedNotStoppedWhileHigherClassesStayBusy) {
   for (const auto frame : {FrameType::foreground, FrameType::loader}) {
     // Never quiet: noted at every step, and a step is well inside foreground_quiet.
     const auto working = [&] { s2.dagda_node().activity().note(frame, 64 * 1024); };
-    // The busy class seen holding repair to its share, then a copy lost. On a
-    // stepped clock a turn earns the least rest, 19 ms: a millisecond after the
-    // turn that restored the last copy, the share refuses the pass.
+    // The busy class seen holding repair to its share, then a copy lost.
     const auto share_before = s2.repair().gates().share;
-    pass(1ms, working);
-    ASSERT_GT(s2.repair().gates().share, share_before);
+    ASSERT_TRUE(refused(working));
     const auto [id, bytes] = lose_a_copy(frame == FrameType::foreground ? 2 : 3);
     const bool restored = within_bound(working, [&] { return s2.data().valid(id); });
     const auto gates = s2.repair().gates();
@@ -3990,6 +4235,99 @@ TEST(StoreRepair, ASurveysCostAndItsPaceAreOneClock) {
   EXPECT_EQ(b.calls_of(message::trie_diff), asked);
   ASSERT_TRUE(a.availability().due().has_value());
   EXPECT_EQ(*a.availability().due(), started + AvailabilityOptions{}.share * 10s);
+}
+
+// What this node gained alone asks nobody, and its walk of everything referenced is still paid
+// for: the next waits its share from the start of that walk, as after a survey that asked.
+// Gains that never stop would otherwise have every pass walk it all again.
+TEST(StoreRepair, AWalkForAGainAloneHoldsTheNextToItsShare) {
+  dannan::test::SteppedTime time;
+  Cluster cluster(std::chrono::hours(24));
+  auto surveyor = options(2, 2);
+  surveyor.time = &time;
+  auto& a = cluster.add("a", surveyor);
+  auto& b = cluster.add("b", options(2, 2));
+  cluster.start_all();
+  ASSERT_TRUE(cluster.converged());
+  auto provider = referring_to(unheld_ids(5000));
+  a.publish_inventory(provider);
+  ASSERT_TRUE(a.availability().refresh());
+
+  // The gain's walk starts long after the survey that asked: paced from that one's start, the next would be due at once.
+  time.advance(std::chrono::hours(1));
+  const auto asked = b.calls_of(message::trie_diff);
+  const auto slow_walk = [&time] { time.advance(10s); };
+  (void)local_objects(a, 1, 1024, 91);
+  const auto walked = time.now();
+  EXPECT_FALSE(a.availability().refresh(slow_walk)) << "a gain asks nobody";
+  const auto cost = time.now() - walked;
+  ASSERT_GE(cost, 10s) << "the gain was not walked for";
+  const auto last = a.availability().snapshot();
+
+  (void)local_objects(a, 1, 1024, 92);
+  EXPECT_FALSE(a.availability().refresh(slow_walk));
+  EXPECT_EQ(a.availability().snapshot(), last) << "walked again at once";
+  const auto next = walked + AvailabilityOptions{}.share * cost;
+  ASSERT_TRUE(a.availability().due().has_value());
+  EXPECT_EQ(*a.availability().due(), next);
+
+  time.advance(next - time.now());
+  EXPECT_FALSE(a.availability().refresh());
+  EXPECT_NE(a.availability().snapshot(), last) << "never walked for again";
+  EXPECT_EQ(b.calls_of(message::trie_diff), asked);
+}
+
+// The survey is background work: beside a user its walk is charged to the owner's budget, one
+// that asks nobody too, and while that is owed no other starts, whatever would ask for it.
+TEST(StoreRepair, BesideAUserASurveysWalkIsPaidForAndTheNextWaits) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& writer = *link.writer;
+  auto& repair = writer.repair();
+  const auto beside_a_user = [&] { writer.dagda_node().activity().note(FrameType::foreground, 64 * 1024); };
+  auto provider = referring_to(unheld_ids(5000));
+  writer.publish_inventory(provider);
+  ASSERT_TRUE(repair.survey({}));
+  (void)local_objects(writer, 1, 1024, 93);
+  beside_a_user();
+  EXPECT_FALSE(repair.survey([&time] { time.advance(400ms); }));
+  const auto last = writer.availability().snapshot();
+  EXPECT_FALSE(repair.may_start(time.now(), repair.paced_by())) << "the walk was not charged";
+
+  auto fewer = referring_to(unheld_ids(4000));
+  writer.publish_inventory(fewer);
+  beside_a_user();
+  EXPECT_FALSE(repair.survey({}));
+  EXPECT_EQ(writer.availability().snapshot(), last) << "surveyed while the last was still owed";
+  // An owner's own loop sleeps until the budget opens, neither woken at once nor left asleep.
+  ASSERT_TRUE(writer.availability().due().has_value());
+  EXPECT_EQ(*writer.availability().due(), time.now() + repair.turn_wait(time.now(), repair.paced_by()));
+  EXPECT_GT(*writer.availability().due(), time.now());
+
+  // Paced, never stopped: it goes within what the least share pays the debt in.
+  bool surveyed = false;
+  for (int second = 0; second < 10 && !surveyed; ++second) {
+    time.advance(1s);
+    beside_a_user();
+    surveyed = repair.survey({});
+  }
+  EXPECT_TRUE(surveyed);
+}
+
+// With nobody present a survey owes nothing, so the next goes at once.
+TEST(StoreRepair, WithNobodyPresentASurveyIsFree) {
+  dannan::test::SteppedTime time;
+  SlowLink link(time, 1.0);
+  ASSERT_TRUE(link.cluster.converged());
+  auto& writer = *link.writer;
+  auto& repair = writer.repair();
+  auto provider = referring_to(unheld_ids(5000));
+  writer.publish_inventory(provider);
+  ASSERT_TRUE(repair.survey([&time] { time.advance(400ms); }));
+  auto fewer = referring_to(unheld_ids(4000));
+  writer.publish_inventory(fewer);
+  EXPECT_TRUE(repair.survey({}));
 }
 
 // A trie question names the snapshot its root question pinned; one no longer

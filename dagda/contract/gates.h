@@ -38,6 +38,8 @@ struct DAGDA_EXPORT PassFacts {
   bool gc_waiting_for_event = false;
   // The inventory was rebuilt in this pass: not yet used destructively.
   bool rebuilt_inventory = false;
+  // The inventory is behind and its rebuild is held back: not used destructively.
+  bool held_back_inventory = false;
   // A sole accepted head to release against.
   bool release_view = false;
   // The generation of the owner's state this node knows of.

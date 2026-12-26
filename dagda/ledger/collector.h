@@ -77,6 +77,11 @@ struct DAGDA_EXPORT CollectorServices {
   const dannan::contract::WallClock& wall;
   // This node, as Macha's collection lines name it (node=, six hex digits).
   dannan::identity::NodeId node{};
+  // Background work's share of the pass's time, which an inventory's build is paid from.
+  // `share_wait`: how long until one may be rebuilt, zero when now, asked before each; `share_spend`:
+  // told what a build took. None: not limited.
+  std::function<std::chrono::nanoseconds()> share_wait{};
+  std::function<void(std::chrono::nanoseconds)> share_spend{};
 };
 
 // What the caller's pass knows of the node's activity.
@@ -114,11 +119,15 @@ struct DAGDA_EXPORT PassReport {
 // What inventory_step() found: the horizon a pass reads. `rebuilt`: built and
 // published by this step, so nothing destructive may use it in this pass, and
 // the caller schedules a pass after its quiet window that will. `held_back`: it
-// is behind, and the caller said not to rebuild it yet.
+// is behind, and the caller or background work's share said not to rebuild it yet: nothing
+// destructive may use it either.
 struct DAGDA_EXPORT InventoryStep {
   contract::ObjectLedger::InventoryHandle inventory;
   bool rebuilt = false;
   bool held_back = false;
+  // Held back for the share: when to ask again, on the collector's time. An owner whose loop sleeps
+  // until an event wakes for it; the caller's own refusal names none.
+  std::optional<dannan::contract::TimePoint> retry_at{};
 };
 
 struct DAGDA_EXPORT TombstoneStep {
@@ -211,7 +220,9 @@ class DAGDA_EXPORT Collector {
   // The horizon a pass reads, rebuilt and published when the provider's
   // generation has moved or it is incomplete. `may_rebuild` false holds a stale
   // one back (Macha's repair-only pass while its metadata is not ready), and
-  // never the first. Throws what the provider throws, and what `pause` throws.
+  // never the first. So does CollectorServices::share_wait; what a build took,
+  // whatever ended it, goes to share_spend. Throws what the provider throws,
+  // and what `pause` throws.
   static constexpr dannan::sched::ThreadSafety step_safety = dannan::sched::ThreadSafety::single_owner;
   static constexpr dannan::sched::Waits inventory_step_waits = contract::ReachabilityProvider::answer_waits;
   InventoryStep inventory_step(const std::function<void()>& pause = {}, bool may_rebuild = true);

@@ -612,6 +612,11 @@ struct DistributedStore::RepairState {
     bool pull = false;
   };
   std::vector<Item> queue;
+  // The pulls in the queue, and those among the first `counted_at` of it, so what is left is
+  // told each step without walking the queue again.
+  size_t queue_pulls = 0;
+  size_t counted_at = 0;
+  size_t counted_pulls = 0;
   // Where the pass is: the first item not yet settled.
   size_t queue_at = 0;
   bool walk_complete = false;
@@ -640,11 +645,27 @@ struct DistributedStore::RepairState {
   std::map<ObjectId, Retry> pull_retries;
   std::map<ObjectId, Retry> push_retries;
   uint64_t retry_epoch = 0;
+  // The last pass ended whole over these lists: it is not made again, step after step, until a
+  // list, the members or the disks change, what it passed as unavailable can be had, or its rest
+  // is over. The rest is for what nothing tells of (a claim released, which let a copy here
+  // stand); what a member says of itself changes with every write there, and only shortens it.
+  bool settled = false;
+  TimePoint rest_until{};
+  uint64_t place_epoch = 0;    // The members' changes and the disks online, as last seen.
+  bool place_moved = false;    // They moved under the pass: another follows.
+  bool adverts_moved = false;  // A member said something new of itself under the pass.
+  // An object the retries had no room for: the next pass alone meets it, after a delay that
+  // doubles at each such pass in a row.
+  bool overflowed = false;
+  std::chrono::milliseconds overflow_rest{0};
+  std::vector<ObjectId> unavailable;  // What the pass passed as unavailable.
 
   std::atomic<uint64_t> pull_unsourceable{0};
   std::atomic<uint64_t> local_unreadable{0};
   std::atomic<uint64_t> push_examined{0};
   std::atomic<uint64_t> pull_examined{0};
+  std::atomic<uint64_t> pulls_listed{0};
+  std::atomic<uint64_t> pulls_due{0};
   std::atomic<uint64_t> bytes{0};
   std::atomic<uint64_t> passes{0};
   std::atomic<uint64_t> pushed_copies{0};
@@ -747,6 +768,7 @@ struct DistributedStore::RepairState {
 
   static constexpr std::chrono::milliseconds retry_first{1000};
   static constexpr std::chrono::milliseconds retry_cap{600000};
+  static constexpr std::chrono::milliseconds advert_rest{60000};
   static constexpr size_t retries_max = 4096;
   static constexpr size_t sample_size = 32;
   // Objects needing nothing passed in one step.
@@ -754,15 +776,17 @@ struct DistributedStore::RepairState {
 
   // Schedules `id` again: first after retry_first, then each time after
   // twice the delay before, up to retry_cap.
-  static void retry_later(std::map<ObjectId, Retry>& retries, const ObjectId& id, TimePoint now) {
+  void retry_later(std::map<ObjectId, Retry>& retries, const ObjectId& id, TimePoint now) {
     if (const auto found = retries.find(id); found != retries.end()) {
       found->second.delay = std::min(found->second.delay * 2, retry_cap);
       found->second.due = now + found->second.delay;
     } else if (retries.size() < retries_max) {
       retries.emplace(id, Retry{now + retry_first, retry_first});
+    } else {
+      overflowed = true;
     }
   }
-  // Until the first retry is due, rounded up so that waiting it out reaches the retry.
+  // Until the first retry is due or the rest is over, rounded up so that waiting it out reaches it.
   // Nothing is pulled while nothing here could store it, and a disk coming back is an
   // event of its own: without one the pulls' are not counted.
   std::optional<std::chrono::milliseconds> retry_in(TimePoint now, bool can_store) const {
@@ -771,16 +795,50 @@ struct DistributedStore::RepairState {
       if (retries == &pull_retries && !can_store) continue;
       for (const auto& [id, retry] : *retries) first = first ? std::min(*first, retry.due) : retry.due;
     }
+    // A pass that settled is made again once its rest is over.
+    if (settled && !queue.empty()) first = first ? std::min(*first, rest_until) : rest_until;
     if (!first) return std::nullopt;
     return std::chrono::ceil<std::chrono::milliseconds>(std::max(*first - now, TimePoint::duration::zero()));
   }
   // Schedules `id` again after retry_first, the delay not doubled: a pull a promise
   // holds back fetches as soon as the promise lapses.
-  static void retry_soon(std::map<ObjectId, Retry>& retries, const ObjectId& id, TimePoint now) {
+  void retry_soon(std::map<ObjectId, Retry>& retries, const ObjectId& id, TimePoint now) {
     if (const auto found = retries.find(id); found != retries.end())
       found->second = {now + retry_first, retry_first};
     else if (retries.size() < retries_max)
       retries.emplace(id, Retry{now + retry_first, retry_first});
+    else
+      overflowed = true;
+  }
+  // The pass ended whole: it rests, over the lists it was made from.
+  void settle(TimePoint now) {
+    settled = true;
+    walk_complete = true;
+    overflow_rest = overflowed ? std::clamp(overflow_rest * 2, retry_first, retry_cap) : std::chrono::milliseconds(0);
+    auto rest = overflowed ? overflow_rest : retry_cap;
+    if (adverts_moved) rest = std::min(rest, advert_rest);
+    rest_until = now + rest;
+  }
+  // The pulls listed, and those there is something to do for now.
+  void publish_pulls(TimePoint now) {
+    const uint64_t listed_now = pull_source ? pull_source->size() : 0;
+    uint64_t due = 0;
+    if (!settled) {
+      if (counted_at > queue_at) counted_at = counted_pulls = 0;
+      for (; counted_at < queue_at; ++counted_at) counted_pulls += queue[counted_at].pull ? 1 : 0;
+      due = queue_pulls - counted_pulls;
+    }
+    for (const auto& [id, retry] : pull_retries) due += retry.due <= now ? 1 : 0;
+    pulls_listed.store(listed_now, std::memory_order_relaxed);
+    // One on a retry may be ahead in the queue too.
+    pulls_due.store(std::min(due, listed_now), std::memory_order_relaxed);
+  }
+  // The next pass begins at the head of the queue.
+  void unsettle() {
+    settled = false;
+    walk_complete = false;
+    queue_at = 0;
+    unavailable.clear();
   }
 };
 
@@ -4889,6 +4947,8 @@ RepairDiagnostics DistributedStore::repair_diagnostics() const {
   out.local_unreadable = state.local_unreadable.load(std::memory_order_relaxed);
   out.push_examined = state.push_examined.load(std::memory_order_relaxed);
   out.pull_examined = state.pull_examined.load(std::memory_order_relaxed);
+  out.pulls_listed = state.pulls_listed.load(std::memory_order_relaxed);
+  out.pulls_due = state.pulls_due.load(std::memory_order_relaxed);
   out.bytes_transferred = state.bytes.load(std::memory_order_relaxed);
   out.passes_completed = state.passes.load(std::memory_order_relaxed);
   out.push_phase_complete = state.push_phase_complete.load(std::memory_order_relaxed);
@@ -4951,7 +5011,7 @@ void DistributedStore::settle_repair(RepairResult& result) {
         state.pull_retries.erase(item.id);
         trace_repair("pull " + to_string(item.id) + " unsourceable");
       } else {
-        RepairState::retry_later(state.pull_retries, item.id, now);
+        state.retry_later(state.pull_retries, item.id, now);
         trace_repair("pull " + to_string(item.id) + " try-later");
       }
       continue;
@@ -4981,7 +5041,7 @@ void DistributedStore::finish_push(RepairPlan& plan, RepairResult& result) {
     return;
   }
   if ((plan.undecided || plan.deferred) && plan.keepers.size() < plan.target)
-    RepairState::retry_later(state.push_retries, plan.id, _time.now());
+    state.retry_later(state.push_retries, plan.id, _time.now());
   else
     state.push_retries.erase(plan.id);
   // No owner known means nowhere it is kept, not every owner keeping
@@ -5004,22 +5064,32 @@ void DistributedStore::finish_repair_pass(RepairResult& result) {
   // A pass ends once its walk has, and everything it started has landed and been
   // applied, and every copy that did not arrive has been sent again.
   if (!state.walk_complete || !state.redo.empty() || !state.pull_again.empty() || !state.quiet()) return;
-  // A pass a list changed under may have passed objects before they were
-  // listed: another runs rather than report settled.
-  result.complete = !state.spans_change;
-  result.retry_in = state.retry_in(_time.now(), _data.online_backends() > 0);
-  state.spans_change = false;
-  state.passes.fetch_add(1, std::memory_order_relaxed);
-  state.queue_at = 0;
-  if (state.passed.empty()) {
-    state.walk_complete = state.queue.empty();
-  } else {
-    // The next pass is over everything listed again, what this one passed before a
-    // list changed included.
-    state.passed.clear();
-    state.requeue = true;
-    state.walk_complete = false;
+  const auto now = _time.now();
+  const bool can_store = _data.online_backends() > 0;
+  if (state.settled) {
+    // What was due has been done, and the lists are as the last pass left them.
+    result.complete = true;
+    result.retry_in = state.retry_in(now, can_store);
+    return;
   }
+  // A pass a list changed under may have passed objects before they were
+  // listed: another runs rather than report settled. So does one the members changed under.
+  result.complete = !state.spans_change && !state.place_moved;
+  state.passes.fetch_add(1, std::memory_order_relaxed);
+  // The next pass is over everything listed again, what this one passed before a
+  // list changed included.
+  if (!state.passed.empty()) state.requeue = true;
+  state.passed.clear();
+  state.queue_at = 0;
+  if (result.complete)
+    state.settle(now);
+  else
+    state.unsettle();
+  state.spans_change = false;
+  state.place_moved = false;
+  state.adverts_moved = false;
+  state.overflowed = false;
+  result.retry_in = state.retry_in(now, can_store);
 }
 
 void DistributedStore::repair_landed(const RepairLanding& landing) {
@@ -5144,6 +5214,7 @@ void DistributedStore::report_repair(RepairResult& result) {
   state.bytes.fetch_add(result.bytes_transferred, std::memory_order_relaxed);
   state.offer_bytes.fetch_add(result.offer_bytes, std::memory_order_relaxed);
   result.in_flight = state.flying();
+  state.publish_pulls(_time.now());
 }
 
 RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t byte_budget, RepairWindow window, const std::function<bool()>& should_yield) {
@@ -5167,7 +5238,12 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
     state.retry_epoch = epoch;
     for (auto* retries : {&state.pull_retries, &state.push_retries})
       for (auto& [id, retry] : *retries) retry = {now, RepairState::retry_first};
+    if (state.queue_at) state.adverts_moved = true;
+    if (state.settled) state.rest_until = std::min(state.rest_until, now + RepairState::advert_rest);
   }
+  const auto place = (_context.events().count(dannan::status::NodeEvents::membership) << 8) + _data.online_backends();
+  const bool place_moved = place != state.place_epoch;
+  state.place_epoch = place;
   // Nothing referenced is known: there is nothing to repair towards.
   if (!lists.inventory) {
     result.complete = state.quiet();
@@ -5237,8 +5313,15 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       std::erase_if(state.queue, [&](const RepairState::Item& item) { return std::binary_search(state.passed.begin(), state.passed.end(), item.id); });
     std::sort(state.queue.begin(), state.queue.end(),
               [](const RepairState::Item& a, const RepairState::Item& b) { return a.copies != b.copies ? a.copies < b.copies : a.id < b.id; });
-    state.queue_at = 0;
-    state.walk_complete = false;
+    state.queue_pulls = static_cast<size_t>(std::count_if(state.queue.begin(), state.queue.end(), [](const RepairState::Item& item) { return item.pull; }));
+    state.counted_at = state.counted_pulls = 0;
+    state.unsettle();
+    state.overflow_rest = std::chrono::milliseconds(0);
+  } else if (state.settled) {
+    const auto to_be_had = [&](const ObjectId& id) { return !lists.unavailable || !lists.unavailable(id); };
+    if (place_moved || now >= state.rest_until || std::any_of(state.unavailable.begin(), state.unavailable.end(), to_be_had)) state.unsettle();
+  } else if (place_moved && state.queue_at) {
+    state.place_moved = true;
   }
   if (state.queue.empty()) state.walk_complete = true;
 
@@ -5725,7 +5808,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       auto fetch = _offers.begin_fetch(id, present);
       if (!fetch) {
         trace_repair("pull " + to_string(id) + " promised");
-        RepairState::retry_soon(state.pull_retries, id, now);
+        state.retry_soon(state.pull_retries, id, now);
         continue;
       }
       if (!pull_many(id, *fetch)) {
@@ -5772,7 +5855,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       auto fetch = _offers.begin_fetch(id, present);
       if (!fetch) {
         trace_repair("pull " + to_string(id) + " promised");
-        RepairState::retry_soon(state.pull_retries, id, now);
+        state.retry_soon(state.pull_retries, id, now);
         ++retry;
         continue;
       }
@@ -5849,6 +5932,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       // membership or storage could change the answer.
       if (!cached && lists.unavailable && lists.unavailable(id)) {
         trace_repair("pull " + to_string(id) + " unavailable");
+        state.unavailable.push_back(id);
         pass();
         ++skipped;
         continue;
@@ -5857,7 +5941,7 @@ RepairResult DistributedStore::repair_step(const RepairLists& lists, uint64_t by
       auto fetch = _offers.begin_fetch(id, present);
       if (!fetch) {
         trace_repair("pull " + to_string(id) + " promised");
-        RepairState::retry_soon(state.pull_retries, id, _time.now());
+        state.retry_soon(state.pull_retries, id, _time.now());
         pass();
         ++skipped;
         continue;

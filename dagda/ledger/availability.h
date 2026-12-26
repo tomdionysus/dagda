@@ -89,6 +89,26 @@ struct DAGDA_EXPORT PeerHolds {
   bool complete = false;
 };
 
+// How many of the referenced objects are short of copies.
+struct DAGDA_EXPORT CopyCount {
+  // Referenced.
+  size_t objects = 0;
+  // Held by some reachable node, and by fewer than wanted; those on their last copy among them.
+  size_t below = 0;
+  // Held by one reachable node alone, where more than one is wanted.
+  size_t last_copy = 0;
+};
+
+// The count, from the lists a survey made and without another walk. `hosts` is how many peers
+// host extents, those that did not answer among them; `replication` is the copies an object is
+// placed on. No more are wanted than there are nodes to hold them, this one included: with a node
+// away, what is on all the rest is short of nothing that repair could give it. A peer lacking an
+// object is no shortage by itself, since with more nodes than copies most lack it. A peer that
+// could not answer counts as holding everything: only a shortage that was seen is one. What no
+// node holds is not counted, for no repair can mend it. `pause`, if given, is called as it goes.
+DAGDA_EXPORT CopyCount count_copies(size_t objects, const PeerLacks& lacks, const PeerHolds& holds, size_t hosts, size_t replication,
+                                    const std::function<void()>& pause = {});
+
 // The survey from trie diffs: this node's held trie against each peer's.
 // `missing_here` (sorted) is what is referenced that this node lacks; what an
 // answering peer holds of it is available. The rest is unavailable when every

@@ -18,6 +18,7 @@
 #include <optional>
 #include <utility>
 
+#include "dagda/contract/work_share.h"
 #include "dagda/export.h"
 #include "dagda/store/io_pressure.h"
 #include "dagda/store/ordered_waits.h"
@@ -99,7 +100,12 @@ struct DAGDA_EXPORT DataResourceStats {
 // Event-driven byte admission at blocking DATA resource boundaries (Macha's
 // DataResourceArbiter). Lower classes may borrow all capacity except the
 // foreground reserve, and a waiting foreground request closes lower-class
-// admission until it is served. Admission also consults measured device
+// admission until it is served, to a point: a lower class that waits earns its
+// share (contract::WorkShareOptions) of every byte admitted, and once that covers
+// what its first waiter asks for, that waiter goes next and the others leave it the
+// room. Bulk writes' share rises with the bytes of them waiting here, background
+// work's is given by promise_background(). The reserve, the ceiling on lower work and
+// the pressure gate hold whatever is owed. Admission also consults measured device
 // service time and refuses loader and speculative work while the disk is
 // slow; foreground work is never refused for pressure (law 2), and under
 // pressure min_background leases are still admitted, so background work
@@ -163,6 +169,11 @@ class DAGDA_EXPORT DataResourceArbiter {
   // `presence_poll`, so no refusal outlasts its cause by more.
   void foreground_presence_ends(std::function<std::optional<std::chrono::milliseconds>()> present_for);
   static constexpr std::chrono::milliseconds presence_poll{100};
+  // The lower classes' shares; the defaults until given. Set once, before the arbiter
+  // admits work. Throws as contract::check.
+  void share(const contract::WorkShareOptions& options);
+  // Background work's share from here on (contract::background_share).
+  void promise_background(double share);
 
   // Waits for credit to the work's deadline or the no-progress window;
   // nothing when it gives up, is cancelled, or the arbiter stops. Nothing at
@@ -189,6 +200,17 @@ class DAGDA_EXPORT DataResourceArbiter {
   // callers count it once per waiter.
   bool available_locked(dannan::sched::FrameType frame, uint64_t bytes, bool* refused_for_pressure) const DANNAN_REQUIRES(_mutex);
   Lease admit_locked(dannan::sched::FrameType frame, uint64_t bytes) DANNAN_REQUIRES(_mutex);
+  // What a lower class is owed of its share, in millionths of a byte, and the bytes it was
+  // last refused: it earns only up to those, and nothing while they are zero.
+  struct Owed {
+    uint64_t earned = 0;
+    uint64_t asked = 0;
+    bool covers(uint64_t bytes) const noexcept { return earned >= bytes * millionths; }
+  };
+  static constexpr uint64_t millionths = 1000000;
+  // Whether `bytes` more of `frame` leave room for a lower class whose turn it is.
+  bool leaves_room_locked(dannan::sched::FrameType frame, uint64_t bytes) const DANNAN_REQUIRES(_mutex);
+  void refused_locked(dannan::sched::FrameType frame, uint64_t bytes) DANNAN_REQUIRES(_mutex);
   void release(dannan::sched::FrameType frame, uint64_t bytes);
 
   const uint64_t _capacity_bytes;
@@ -219,6 +241,12 @@ class DAGDA_EXPORT DataResourceArbiter {
   uint64_t _peak_lower_active DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _peak_used_bytes DANNAN_GUARDED_BY(_mutex) = 0;
   bool _stopping DANNAN_GUARDED_BY(_mutex) = false;
+  contract::WorkShareOptions _share DANNAN_GUARDED_BY(_mutex);
+  double _background_share DANNAN_GUARDED_BY(_mutex) = _share.background_reserved;
+  Owed _loader_owed DANNAN_GUARDED_BY(_mutex);
+  Owed _speculative_owed DANNAN_GUARDED_BY(_mutex);
+  // The bulk writes waiting, in bytes.
+  uint64_t _loader_queued DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _foreground_admissions DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _loader_admissions DANNAN_GUARDED_BY(_mutex) = 0;
   uint64_t _speculative_admissions DANNAN_GUARDED_BY(_mutex) = 0;

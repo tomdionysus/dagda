@@ -26,6 +26,9 @@
 #include <vector>
 
 #include "dagda/contract/reachability.h"
+#include "dagda/contract/time_budget.h"
+#include "dagda/contract/turn_order.h"
+#include "dagda/contract/work_share.h"
 #include "dagda/domain/domain.h"
 #include "dagda/domain/storage_key.h"
 #include "dagda/domain/wrap.h"
@@ -119,18 +122,25 @@ struct DAGDA_EXPORT AdmissionOptions {
 /// runs every pass, paced inside by its duty share (RepairOptions), and GC
 /// runs every pass until its sweep completes with nothing deferred, then
 /// rests gc_interval (Macha's no_progress_backoff, the pause after a pass
-/// with nothing to do). GC is skipped while foreground or loader work is
-/// present (repair's foreground_quiet) and its DATA sweep yields to it.
+/// with nothing to do).
+///
+/// User access comes first, and background work must happen (docs/principles-and-laws.md,
+/// law 2). With neither user access nor bulk writes present (repair's foreground_quiet) nothing
+/// here is limited. While either is, the collector, repair and the local stages together have
+/// one budget of the thread's time, NodeOptions::share of what passes: they take turns on it,
+/// the one refused longest first, and what a run uses past it is paid for before the next.
 ///
 /// After them each pass runs Macha's local stages in its order: rebalance onto
 /// the preferred backend, the claims' compaction past 4096 records, DATA pack
 /// compaction of one victim per backend, the scrub when its campaign is due,
-/// and the held ledgers' verify. All but the verify are skipped while
-/// foreground or loader work is present, and rebalance and scrub also yield to
-/// it within their slice. The verify is paced, never stopped: 4 directories a
-/// second, 0.25 when busy, a pass then a day's rest. Rebalance and scrub spend
+/// and the held ledgers' verify. Beside user access or bulk writes all but the
+/// verify wait for their turn, and rebalance and scrub end with their part of it;
+/// begun with neither present, those two yield as soon as one arrives. The verify is
+/// paced, never stopped: 4 directories a second, the share of that when busy and
+/// never less than 0.25, a pass then a day's rest. Rebalance and scrub spend
 /// byte credit: the link's rate times the fraction below, shrunk by the rest of
-/// the process's CPU, banked to five seconds of the link or an extent.
+/// the process's CPU and never below the share, banked to five seconds of the link
+/// or an extent.
 struct DAGDA_EXPORT MaintenanceOptions {
   /// Whether the node runs its maintenance thread. Off, only
   /// run_maintenance_once() runs a pass: a test's deterministic passes.
@@ -145,11 +155,12 @@ struct DAGDA_EXPORT MaintenanceOptions {
   /// The collector's budgets and retry window, Macha's defaults. The wait is
   /// the domain's (NodeOptions::garbage_grace).
   ledger::CollectorBudgets collector;
-  /// Rebalance's and scrub's share of the link while idle: the fraction of the store's
+  /// Rebalance's and scrub's part of the link while idle: the fraction of the store's
   /// estimated network rate (repair's initial_bandwidth before there is one, capped at
-  /// its max_bandwidth) they earn as byte credit.
-  double idle_bandwidth_fraction = 0.10;
-  /// The same share while foreground or loader work is present; zero earns nothing.
+  /// its max_bandwidth) they earn as byte credit. All of it, by default. Never less than
+  /// background work's share (NodeOptions::share), whatever is given.
+  double idle_bandwidth_fraction = 1.0;
+  /// The same while foreground or loader work is present: the share, or this where it is more.
   double busy_bandwidth_fraction = 0.0;
   /// Of that, the scrub's; zero: no scrub.
   double scrub_fraction = 0.02;
@@ -256,9 +267,11 @@ struct DAGDA_EXPORT MaintenanceEvents {
 struct DAGDA_EXPORT LocalTurn {
   /// Due whatever the activity, with full credit: run_maintenance_once()'s turn.
   bool forced = false;
-  /// Whether foreground or loader work was present when the turn began; the stages
-  /// that yield to it are skipped.
+  /// Whether foreground or loader work was present when the turn began.
   bool busy = false;
+  /// Busy, and not the local stages' turn on background work's share: every stage but head
+  /// repair and the verify is skipped.
+  bool held = false;
   /// Whether a scrub campaign is due on the pass's wall clock (and scrub_fraction is above zero).
   bool scrub_due = false;
   /// When the turn began, on the pass's steady clock.
@@ -274,8 +287,10 @@ struct DAGDA_EXPORT LocalTurn {
 };
 
 /// The verify's credit in directories after `seconds` more (Macha's rate): 4 a
-/// second, 0.25 while `busy`, banked to at most 256.
-inline double ledger_verify_credit(double credit, double seconds, bool busy) noexcept { return std::min(256.0, credit + seconds * (busy ? 0.25 : 4.0)); }
+/// second, `share` of that while `busy` and never less than 0.25, banked to at most 256.
+inline double ledger_verify_credit(double credit, double seconds, bool busy, double share = 0.0) noexcept {
+  return std::min(256.0, credit + seconds * (busy ? std::max(0.25, 4.0 * share) : 4.0));
+}
 
 /// What one run_maintenance_once() did: the GC pass's report, or why none
 /// ran (the provider's error),
@@ -337,7 +352,10 @@ struct DAGDA_EXPORT NodeOptions {
   store::DistributedStoreOptions store;
   /// The availability survey; its time is MaintenanceOptions::time unless it names its own.
   store::AvailabilityOptions availability;
-  /// Repair; its extent size is the store's, and its time and trace
+  /// What background work and bulk writes are promised beside user access. An idle node gives
+  /// background work everything, whatever this says.
+  contract::WorkShareOptions share;
+  /// Repair; its extent size is the store's, its share the node's, and its time and trace
   /// MaintenanceOptions' unless it names its own. Its foreground_quiet is the
   /// window in which foreground or loader work counts as present, everywhere in the node.
   store::RepairOptions repair;
@@ -648,18 +666,18 @@ class DAGDA_EXPORT Node {
   /// parks until then as Macha's did (maintenance.cpp:1306-1321 and :1366 at main):
   /// rebalance's credit reaching an extent at the last turn's rate, unless it rests until
   /// an event; while a scrub campaign is due, the scrub's credit reaching an extent at its
-  /// share; otherwise the next campaign's date. None: only an event gives them work, or the
-  /// node is not running. Read after a turn's stages. Serialised with the thread's passes;
+  /// share; otherwise the next campaign's date; and, the last turn held, when the share will
+  /// have paid for one. None: only an event gives them work, or the node is not running. Read after a turn's stages. Serialised with the thread's passes;
   /// waits on nothing else.
   std::optional<dannan::contract::TimePoint> local_due();
-  /// Rebalance onto the preferred backend, spending the turn's credit; held while busy,
+  /// Rebalance onto the preferred backend, spending the turn's credit; not run in a held turn,
   /// short of an extent's credit, or resting until an event since it last found nothing.
   void local_rebalance(LocalTurn& turn);
-  /// The claims' compaction, past 4096 records; held while busy.
+  /// The claims' compaction, past 4096 records; not run in a held turn.
   void retention_compact(LocalTurn& turn);
-  /// DATA pack compaction, one victim per backend; held while busy.
+  /// DATA pack compaction, one victim per backend; not run in a held turn.
   void compact_packs(LocalTurn& turn);
-  /// The scrub, spending its credit; held while busy, outside a campaign or short of an
+  /// The scrub, spending its credit; not run in a held turn, outside a campaign or short of an
   /// extent's credit. A campaign completed schedules the next scrub_interval on.
   void local_scrub(LocalTurn& turn);
   /// The held ledgers' verify, paced by ledger_verify_credit(); a complete pass rests a day.
@@ -668,7 +686,7 @@ class DAGDA_EXPORT Node {
   /// pass. A failure is logged, as Macha's are; only a stop comes through. Head repair
   /// re-anchors from a peer each accepted head this replica cannot replay; busy or not.
   void head_repair(LocalTurn& turn);
-  /// History truncation on each space, and the node-local spaces' upkeep; held while busy.
+  /// History truncation on each space, and the node-local spaces' upkeep; not run in a held turn.
   void history_truncate(LocalTurn& turn);
   /// One turn of metadata repair on each space, first in Macha's pass. Empty with
   /// NodeOptions::heads off. Serialised with the convergence thread's rounds.
@@ -725,6 +743,9 @@ class DAGDA_EXPORT Node {
     uint64_t verify_passes = 0;
     uint64_t heads_repaired = 0;
     uint64_t history_truncations = 0;
+    // Background work's share now, and the time it has taken beside user access.
+    uint64_t share_per_mille = 0;
+    uint64_t beside_users_us = 0;
   };
 
   void refusing(const std::function<void()>& part);
@@ -778,8 +799,21 @@ class DAGDA_EXPORT Node {
   // removes only what was claimed here and is fully released.
   void ensure_collector_locked() DANNAN_REQUIRES(_maintenance_mutex);
   bool higher_class_active() const;
-  // What rebalance and the scrub yield to within their slice.
-  std::function<bool()> local_yield(const LocalTurn& turn) const;
+  // What rebalance and the scrub end on: the end of a turn taken beside a user, else a user's
+  // arrival. `stages`: the local stages still to share the turn, this one among them.
+  std::function<bool()> local_yield(const LocalTurn& turn, unsigned stages) const DANNAN_REQUIRES(_maintenance_mutex);
+  // Earns background work's time to `now`, against `present` here or a user at a peer that
+  // paces repair.
+  void earn_background(dannan::contract::TimePoint now, bool present) DANNAN_REQUIRES(_maintenance_mutex);
+  // How long until a stale inventory may be rebuilt, by its turn on the budget (zero: now), and the charge for a
+  // build. Inside a collector's pass, which pays for its whole turn, zero and nothing. Called by
+  // the collector alone, on the thread that runs its pass or its steps.
+  std::chrono::nanoseconds inventory_wait();
+  void inventory_built(contract::TimeBudget::Duration used);
+  // When a turn begun now beside a user ends, with `stages` still to share the budget.
+  dannan::contract::TimePoint turn_ends(unsigned stages) const DANNAN_REQUIRES(_maintenance_mutex);
+  // Gives repair the space figures its share is worked out from, before its pass.
+  void note_backlog_locked() DANNAN_REQUIRES(_maintenance_mutex);
   // The clocks a pass runs on (MaintenanceOptions::time and wall).
   const dannan::contract::TimeSource& pass_time() const;
   const dannan::contract::WallClock& pass_wall() const;
@@ -886,6 +920,13 @@ class DAGDA_EXPORT Node {
   std::unique_ptr<store::DistributedStore> _store;
   std::unique_ptr<heads::Spaces> _spaces;
   std::unique_ptr<store::AvailabilityService> _availability;
+  // The maintenance thread's time beside user access, which the collector, repair and the local
+  // stages share, and whose turn it is. Before repair, which is paid from it. Like repair, theirs
+  // alone who hold _maintenance_mutex.
+  contract::TimeBudget _background;
+  contract::TurnOrder _turns;
+  // A collector's pass of the node's own is running.
+  bool _collector_pass = false;
   std::unique_ptr<store::Repair> _repair;
   std::unique_ptr<store::StorageServer> _server;
 
@@ -949,6 +990,11 @@ class DAGDA_EXPORT Node {
   mutable dannan::contract::Mutex _gc_figures_mutex;
   GcFigures _gc_figures DANNAN_GUARDED_BY(_gc_figures_mutex);
   LocalFigures _local_figures DANNAN_GUARDED_BY(_gc_figures_mutex);
+
+  // The collector's last sweep did not get all the way round.
+  bool _sweep_unfinished DANNAN_GUARDED_BY(_maintenance_mutex) = false;
+  // The last local turn was held.
+  bool _local_held DANNAN_GUARDED_BY(_maintenance_mutex) = false;
 
   // The local stages' pacing.
   std::optional<dannan::sched::CpuPacer> _local_cpu DANNAN_GUARDED_BY(_maintenance_mutex);

@@ -40,6 +40,9 @@ struct DAGDA_EXPORT AvailabilityOptions {
   /// A survey reads the whole referenced set, so the next waits this many
   /// times the last one's cost: a twentieth of the node's time.
   unsigned share = 20;
+  /// The copies an object is placed on, against which the survey counts what is short of them;
+  /// under 2 nothing is short. A Node sets it to its store's.
+  size_t replication = 0;
   /// While a disk is being seeded the holdings cannot be named: looked at
   /// again this often.
   std::chrono::milliseconds seed_retry{5000};
@@ -68,6 +71,8 @@ struct DAGDA_EXPORT AvailabilitySnapshot {
   uint64_t surveyed_unix_ms = 0;
   /// What is missing here, and what each peer lacks and holds.
   ledger::AvailabilitySurvey survey;
+  /// How many of the referenced objects were short of copies when the peers were last asked.
+  ledger::CopyCount copies;
 };
 
 /// The availability survey (requirement L8; Macha's service/availability_
@@ -134,6 +139,8 @@ class DAGDA_EXPORT AvailabilityService {
   bool unavailable(const ObjectId& id) const;
   /// When refresh() next has something to do with no new event.
   std::optional<dannan::contract::TimePoint> due() const noexcept { return _due; }
+  /// refresh() was not called, held by its caller until `until`: due() says so.
+  void defer(dannan::contract::TimePoint until) { _due = until; }
 
  private:
   dannan::Context& _context;

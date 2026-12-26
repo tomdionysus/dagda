@@ -60,6 +60,31 @@ const char* gate_name(store::RepairGate gate) noexcept {
   return "unknown";
 }
 
+// Why repair has more to do, in words an operator reads.
+const char* owing_name(store::RepairOwing owing) noexcept {
+  switch (owing) {
+    case store::RepairOwing::nothing:
+      return "nothing";
+    case store::RepairOwing::credit:
+      return "out of credit";
+    case store::RepairOwing::higher_class:
+      return "gave way to user access";
+    case store::RepairOwing::in_flight:
+      return "transfers in flight";
+    case store::RepairOwing::pass:
+      return "pass not ended";
+    case store::RepairOwing::restored:
+      return "a claimed object was restored";
+    case store::RepairOwing::landed:
+      return "a transfer landed";
+    case store::RepairOwing::claim_walk:
+      return "claims left to walk";
+    case store::RepairOwing::claim_credit:
+      return "a claim walk waits for credit";
+  }
+  return "unknown";
+}
+
 // The readiness planes the node reports, Macha's names: the DATA pool, the
 // CONTROL store, the cache, the claims with the reference counts, and the heads
 // when the node runs them.
@@ -106,6 +131,11 @@ Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, std::share
 
 namespace {
 
+// Background work's time beside user access, banked to a few seconds' worth.
+constexpr std::chrono::seconds background_burst{5};
+// Intervals without asking after which a group refused its turn holds nobody back.
+constexpr int turn_lapse_intervals = 10;
+
 // The ports the node's owner must hand it: there is no default wall clock or file system.
 NodeOptions required_ports(NodeOptions options) {
   if (options.wall == nullptr) throw std::invalid_argument("a node needs a wall clock (NodeOptions::wall)");
@@ -117,7 +147,13 @@ NodeOptions required_ports(NodeOptions options) {
 }  // namespace
 
 Node::Node(dannan::Context& context, const domain::WrapSuite& crypto, std::shared_ptr<const domain::StorageKey> key, NodeOptions options, OpenLater)
-    : _context(context), _crypto(crypto), _key(std::move(key)), _options(required_ports(std::move(options))), _logger(context.logger("dagda.node")) {
+    : _context(context),
+      _crypto(crypto),
+      _key(std::move(key)),
+      _options(required_ports(std::move(options))),
+      _logger(context.logger("dagda.node")),
+      _background(background_burst),
+      _turns(turn_lapse_intervals * std::max<contract::TurnOrder::Duration>(_options.maintenance.interval, std::chrono::seconds(1))) {
   // First, so a host may hold it from here: it refuses until the open ends.
   _api = std::make_unique<Context>(*this, _register_spaces);
   refusing([this] { prepare(); });
@@ -444,6 +480,7 @@ void Node::open() {
       _credit = std::make_unique<store::DataResourceArbiter>(
           admission.data_inflight_bytes, admission.foreground_reserve_bytes, admission.background_concurrency, admission.no_progress, _context.time().source(),
           [&activity, quiet] { return activity.recently_active(dannan::sched::WorkClass::foreground, quiet); }, _context.logger("dagda.credit"));
+      _credit->share(_options.share);
       // When that window closes, so a waiter turned away for the user looks again then.
       _credit->foreground_presence_ends([&activity, quiet]() -> std::optional<std::chrono::milliseconds> {
         const auto idle = std::chrono::duration_cast<std::chrono::milliseconds>(activity.idle_for(dannan::sched::WorkClass::foreground));
@@ -571,6 +608,7 @@ void Node::open() {
   step("open availability");
   auto availability = _options.availability;
   if (!availability.time) availability.time = _options.maintenance.time;
+  availability.replication = _options.store.replication;
   _availability = std::make_unique<store::AvailabilityService>(_context, *_ledger, availability);
 
   step("open repair");
@@ -578,7 +616,10 @@ void Node::open() {
   repair.extent_size = store_options.extent_size;
   if (!repair.time) repair.time = _options.maintenance.time;
   if (!repair.trace) repair.trace = _options.maintenance.trace;
-  _repair = std::make_unique<store::Repair>(_context, *_store, *_availability, *_ledger, repair, _activity.get());
+  repair.share = _options.share;
+  // One budget only on one clock: a repair given its own keeps its own.
+  _repair = std::make_unique<store::Repair>(_context, *_store, *_availability, *_ledger, repair, _activity.get(),
+                                            repair.time == _options.maintenance.time ? &_background : nullptr);
 
   step("open storage-server");
   auto server = _options.server;
@@ -864,8 +905,9 @@ void Node::ensure_collector_locked() {
     };
   _collector = std::make_unique<ledger::Collector>(
       *_ledger, *_reachability, *_data, *_control, *_data_sightings, *_control_sightings, options,
-      ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id()}, _cache.get(),
-      _options.maintenance.trace);
+      ledger::CollectorServices{_context.logger("dagda.gc"), _context.observations(), pass_time(), pass_wall(), _context.identity().id(),
+                                [this] { return inventory_wait(); }, [this](std::chrono::nanoseconds used) { inventory_built(used); }},
+      _cache.get(), _options.maintenance.trace);
 }
 
 ledger::Collector* Node::collector() {
@@ -900,7 +942,67 @@ const dannan::contract::TimeSource& Node::pass_time() const { return _options.ma
 
 const dannan::contract::WallClock& Node::pass_wall() const { return _options.maintenance.wall ? *_options.maintenance.wall : *_options.wall; }
 
-std::function<bool()> Node::local_yield(const LocalTurn& turn) const {
+namespace {
+// The least a stage run beside a user is charged, so one shorter than the clock's step still costs.
+constexpr std::chrono::milliseconds least_stage{1};
+
+// Charges the time from its making to its end to `budget`, whatever ended it; none: free.
+class StageTime {
+ public:
+  StageTime(contract::TimeBudget* budget, const dannan::contract::TimeSource& time, contract::TimeBudget::Duration least)
+      : _budget(budget), _time(time), _least(least), _begun(time.now()) {}
+  StageTime(const StageTime&) = delete;
+  StageTime& operator=(const StageTime&) = delete;
+  ~StageTime() {
+    if (_budget) _budget->spend(std::max<contract::TimeBudget::Duration>(_time.now() - _begun, _least));
+  }
+
+ private:
+  contract::TimeBudget* const _budget;
+  const dannan::contract::TimeSource& _time;
+  const contract::TimeBudget::Duration _least;
+  const dannan::contract::TimePoint _begun;
+};
+}  // namespace
+
+// The owner of the pass calls these two through the collector: the node's own loop under
+// _maintenance_mutex, or an owner's thread, which alone runs the steps then.
+std::chrono::nanoseconds Node::inventory_wait() DANNAN_NO_THREAD_SAFETY_ANALYSIS {
+  if (_collector_pass) return {};
+  const auto now = pass_time().now();
+  const bool beside = higher_class_active();
+  earn_background(now, beside);
+  if (_turns.take(contract::BackgroundGroup::inventory, now, beside, _background.open())) return {};
+  // With nothing owed another group goes first: asked again after a turn's length.
+  return std::max<std::chrono::nanoseconds>(_background.wait(), _options.repair.slice);
+}
+
+void Node::inventory_built(contract::TimeBudget::Duration used) DANNAN_NO_THREAD_SAFETY_ANALYSIS {
+  if (_collector_pass || !higher_class_active()) return;
+  earn_background(pass_time().now(), true);
+  _background.spend(std::max<contract::TimeBudget::Duration>(used, least_stage));
+}
+
+void Node::earn_background(dannan::contract::TimePoint now, bool present) {
+  // A user at a peer paces repair too: earned as if nobody were present, its debt would be forgotten.
+  _background.earn(now, _repair->promised(), present || _repair->paced_by() != 0);
+  if (_credit) _credit->promise_background(_repair->promised());
+}
+
+dannan::contract::TimePoint Node::turn_ends(unsigned stages) const {
+  const auto length =
+      std::max<contract::TimeBudget::Duration>(_options.repair.slice, std::min<contract::TimeBudget::Duration>(_background.slice(stages), background_burst));
+  return pass_time().now() + std::chrono::duration_cast<dannan::contract::TimePoint::duration>(length);
+}
+
+void Node::note_backlog_locked() {
+  const auto limit = _data->limit();
+  const auto used = _data->used();
+  _repair->note_space(_sweep_unfinished, limit > used ? limit - used : 0, limit);
+}
+
+std::function<bool()> Node::local_yield(const LocalTurn& turn, unsigned stages) const {
+  if (turn.busy) return [this, ends = turn_ends(stages), stop = turn.stop] { return stop.stop_requested() || pass_time().now() >= ends; };
   return [this, forced = turn.forced, stop = turn.stop] { return stop.stop_requested() || (!forced && higher_class_active()); };
 }
 
@@ -933,14 +1035,34 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
   // With neither an owner nor a register space to ask, a holder still frees: by its claims.
   const bool by_claims = !reachability_present_locked();
   ensure_collector_locked();
-  const bool busy = !forced && higher_class_active();
+  const auto now = pass_time().now();
+  // Beside a user the pass takes its turn on background work's share, and out of it is held.
+  const bool beside = !forced && higher_class_active();
+  bool held = false;
+  if (!forced) {
+    earn_background(now, beside);
+    held = !_turns.take(contract::BackgroundGroup::collector, now, beside, _background.open());
+  }
+  struct Within {
+    explicit Within(bool& flag) : _flag(flag) { _flag = true; }
+    Within(const Within&) = delete;
+    Within& operator=(const Within&) = delete;
+    ~Within() { _flag = false; }
+
+   private:
+    bool& _flag;
+  };
+  const Within within(_collector_pass);
+  const StageTime paid(beside && !held ? &_background : nullptr, pass_time(), least_stage);
   // The loop's gates (Macha's): garbage waits for metadata to converge, the sweep for
   // the quiet window. A forced pass is due whatever the activity and the window, but
   // dirty metadata holds its marking all the same.
-  const auto now = pass_time().now();
   ledger::PassDue due =
-      forced || !_gates ? MaintenanceGates(std::chrono::milliseconds(0)).due(now, false, metadata_dirty) : _gates->due(now, busy, metadata_dirty);
-  if (!forced) due.should_yield = [this] { return higher_class_active(); };
+      forced || !_gates ? MaintenanceGates(std::chrono::milliseconds(0)).due(now, false, metadata_dirty) : _gates->due(now, held, metadata_dirty);
+  if (beside && !held)
+    due.should_yield = [this, ends = turn_ends(3)] { return pass_time().now() >= ends; };
+  else if (!forced)
+    due.should_yield = [this] { return higher_class_active(); };
   due.pause = [stop] {
     if (stop.stop_requested()) throw contract::MaintenanceStopping{};
   };
@@ -964,6 +1086,13 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
   const auto& pass = *report.gc;
   // Never swept in the pass that built it (Macha's maintenance.cpp:649-652).
   if (pass.rebuilt_inventory && _gates) _gates->rebuilt_inventory(pass_time().now());
+  // One that yielded has not had its turn: it stays due.
+  if (pass.data && pass.data->permitted && !pass.swept_data.yielded && _gates) _gates->swept();
+  // What a grace put off cannot be freed yet: only a sweep not yet round counts as waiting.
+  if (pass.data && pass.data->permitted)
+    _sweep_unfinished = pass.swept_data.yielded || !pass.swept_data.complete;
+  else if (pass.rebuilt_inventory)
+    _sweep_unfinished = true;
   std::string past_bound;
   for (const auto& name : _register_reachability->merges_past_bound()) past_bound += (past_bound.empty() ? "" : ", ") + name;
   note([&](GcFigures& figures) {
@@ -976,11 +1105,11 @@ bool Node::gc_pass_locked(bool forced, MaintenanceReport& report, std::stop_toke
     figures.examined += pass.swept_data.objects;
     figures.reclaimed_bytes += pass.swept_data.bytes;
     figures.pruned += pass.pruned_data + pass.pruned_control;
-    figures.state = busy ? "busy: foreground or loader work present" : by_claims ? claims_alone(_options.domain.id) : "ran";
+    figures.state = held ? "busy: foreground or loader work present, waiting for its turn" : by_claims ? claims_alone(_options.domain.id) : "ran";
     figures.data_gate = !pass.data ? "not reached" : pass.data->permitted ? "open" : pass.data->reason;
   });
   // Settled: the sweep went all the way round with nothing left waiting.
-  return !busy && !pass.rebuilt_inventory && pass.data && pass.data->permitted && pass.swept_data.complete && !pass.swept_data.deferred &&
+  return !held && !pass.rebuilt_inventory && pass.data && pass.data->permitted && pass.swept_data.complete && !pass.swept_data.deferred &&
          !pass.swept_data.yielded;
 }
 
@@ -1097,12 +1226,19 @@ LocalTurn Node::begin_local_locked(bool forced, const LocalTurnOptions& options,
   _local_at = turn.now;
   if (seconds <= 0.0 && options.when_no_time_passed) seconds = std::chrono::duration<double>(*options.when_no_time_passed).count();
   turn.busy = !forced && options.busy.value_or(higher_class_active());
+  if (!forced) {
+    earn_background(turn.now, turn.busy);
+    turn.held = !_turns.take(contract::BackgroundGroup::local, turn.now, turn.busy, _background.open());
+  }
+  _local_held = turn.held;
   const auto& policy = _options.maintenance;
 
   double bandwidth = _store->estimated_network_bps();
   if (bandwidth <= 0.0) bandwidth = static_cast<double>(_options.repair.initial_bandwidth);
   if (_options.repair.max_bandwidth) bandwidth = std::min(bandwidth, static_cast<double>(_options.repair.max_bandwidth));
-  const double rate = bandwidth * (turn.busy ? policy.busy_bandwidth_fraction : policy.idle_bandwidth_fraction) * _local_cpu->scale(seconds, policy.cpu_target);
+  // Whatever the rest of the process uses, never less than background work's share.
+  const double fraction = (turn.busy ? policy.busy_bandwidth_fraction : policy.idle_bandwidth_fraction) * _local_cpu->scale(seconds, policy.cpu_target);
+  const double rate = bandwidth * std::max(fraction, _repair->promised());
   _local_rate = rate;
   const double extent = static_cast<double>(_options.store.extent_size);
   const double burst = std::max(extent, bandwidth * 5.0);
@@ -1121,12 +1257,13 @@ void Node::local_rebalance_locked(LocalTurn& turn) {
   throw_if_stopped(turn);
   auto& out = turn.stages;
   if (_local_quiescent_events && *_local_quiescent_events != turn.events) _local_quiescent_events.reset();
-  if (turn.busy || _local_quiescent_events || _local_credit < static_cast<double>(_options.store.extent_size)) return;
+  if (turn.held || _local_quiescent_events || _local_credit < static_cast<double>(_options.store.extent_size)) return;
   // Macha's stage name (maintenance.cpp:1102 at f0597a4).
   enter_stage("local-rebalance");
+  const StageTime paid(turn.busy ? &_background : nullptr, pass_time(), least_stage);
   out.rebalance_ran = true;
   const auto started = pass_time().now();
-  out.rebalance = _data->rebalance_step(static_cast<uint64_t>(_local_credit), 64, local_yield(turn));
+  out.rebalance = _data->rebalance_step(static_cast<uint64_t>(_local_credit), 64, local_yield(turn, 6));
   store::log_slow_stage(_logger, pass_time(), "local-rebalance", started,
                         "bytes=" + std::to_string(out.rebalance.bytes) + " objects=" + std::to_string(out.rebalance.objects));
   if (out.rebalance.bytes) _local_credit = std::max(0.0, _local_credit - static_cast<double>(out.rebalance.bytes));
@@ -1148,8 +1285,9 @@ void Node::local_rebalance_locked(LocalTurn& turn) {
 void Node::retention_compact_locked(LocalTurn& turn) {
   throw_if_stopped(turn);
   // Only here, so a foreground claim never pays for the rewrite.
-  if (turn.busy) return;
+  if (turn.held) return;
   enter_stage("retention-compact");
+  const StageTime paid(turn.busy ? &_background : nullptr, pass_time(), least_stage);
   auto& out = turn.stages;
   out.retention_ran = true;
   out.retention_compacted = _claims->compact_if_needed(4096);
@@ -1164,6 +1302,8 @@ void Node::head_repair_locked(LocalTurn& turn) {
   if (!_spaces) return;
   const auto pause = [&turn] { throw_if_stopped(turn); };
   auto& out = turn.stages;
+  // Runs in every turn, held or not, so it is charged only what it used.
+  const StageTime paid(turn.busy ? &_background : nullptr, pass_time(), {});
   try {
     enter_stage("head-repair");
     out.heads_repair_ran = true;
@@ -1181,8 +1321,9 @@ void Node::head_repair_locked(LocalTurn& turn) {
 
 void Node::history_truncate_locked(LocalTurn& turn) {
   throw_if_stopped(turn);
-  if (!_spaces || turn.busy) return;
+  if (!_spaces || turn.held) return;
   auto& out = turn.stages;
+  const StageTime paid(turn.busy ? &_background : nullptr, pass_time(), least_stage);
   try {
     enter_stage("history-truncate");
     out.history_truncate_ran = true;
@@ -1293,8 +1434,9 @@ void Node::history_truncate(LocalTurn& turn) {
 
 void Node::compact_packs_locked(LocalTurn& turn) {
   throw_if_stopped(turn);
-  if (turn.busy) return;
+  if (turn.held) return;
   enter_stage("compact-packs");
+  const StageTime paid(turn.busy ? &_background : nullptr, pass_time(), least_stage);
   auto& out = turn.stages;
   out.packs_ran = true;
   out.packs_compacted = _data->compact_packs(turn.stop);
@@ -1304,12 +1446,13 @@ void Node::compact_packs_locked(LocalTurn& turn) {
 
 void Node::local_scrub_locked(LocalTurn& turn) {
   throw_if_stopped(turn);
-  if (turn.busy || !turn.scrub_due || _scrub_credit < static_cast<double>(_options.store.extent_size)) return;
+  if (turn.held || !turn.scrub_due || _scrub_credit < static_cast<double>(_options.store.extent_size)) return;
   enter_stage("scrub");
+  const StageTime paid(turn.busy ? &_background : nullptr, pass_time(), least_stage);
   auto& out = turn.stages;
   out.scrub_ran = true;
   const auto started = pass_time().now();
-  out.scrub = _data->scrub_step(static_cast<uint64_t>(_scrub_credit), 64, local_yield(turn));
+  out.scrub = _data->scrub_step(static_cast<uint64_t>(_scrub_credit), 64, local_yield(turn, 2));
   store::log_slow_stage(_logger, pass_time(), "scrub", started, "bytes=" + std::to_string(out.scrub.bytes) + " objects=" + std::to_string(out.scrub.objects));
   if (out.scrub.bytes) _scrub_credit = std::max(0.0, _scrub_credit - static_cast<double>(out.scrub.bytes));
   const bool finished = !out.scrub.yielded && out.scrub.complete;
@@ -1335,11 +1478,12 @@ void Node::ledger_verify_locked(LocalTurn& turn) {
   if (turn.now < _verify_due) return;
   const double since = _verify_at ? std::max(0.0, std::chrono::duration<double>(turn.now - *_verify_at).count()) : 1.0;
   _verify_at = turn.now;
-  _verify_credit = turn.forced ? 65536.0 : ledger_verify_credit(_verify_credit, since, turn.busy);
+  _verify_credit = turn.forced ? 65536.0 : ledger_verify_credit(_verify_credit, since, turn.busy, _repair->promised());
   const auto directories = static_cast<size_t>(_verify_credit);
   if (!directories) return;
   _verify_credit -= static_cast<double>(directories);
   enter_stage("ledger-verify");
+  const StageTime paid(turn.busy ? &_background : nullptr, pass_time(), {});
   auto& out = turn.stages;
   out.verify_ran = true;
   const auto data = _data->verify_step(directories);
@@ -1383,6 +1527,10 @@ LocalStages Node::local_stages_locked(bool forced, std::stop_token stop) {
   } catch (const std::exception& error) {
     _logger.debug(std::string("local maintenance: ") + error.what());
   }
+  note_local([&](LocalFigures& figures) {
+    figures.share_per_mille = static_cast<uint64_t>(std::lround(_repair->promised() * 1000.0));
+    figures.beside_users_us = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(_background.spent()).count());
+  });
   return std::move(turn.stages);
 }
 
@@ -1428,6 +1576,10 @@ std::optional<dannan::contract::TimePoint> Node::local_due() {
   }
   // Rebalance's credit (:1366), unless it rests until an event.
   if (!_local_quiescent_events) when_earned(_local_credit, _local_rate);
+  // Held: once the share has paid for a turn, and no sooner than a step on.
+  if (_local_held)
+    earliest(now + std::chrono::duration_cast<dannan::contract::TimePoint::duration>(std::max<contract::TimeBudget::Duration>(
+                       std::min<contract::TimeBudget::Duration>(_background.wait(), std::chrono::hours(1)), least_stage)));
   return due;
 }
 
@@ -1474,6 +1626,7 @@ MaintenanceReport Node::run_maintenance_once() {
   }
   (void)gc_pass_locked(true, report, {}, metadata_dirty);
   try {
+    note_backlog_locked();
     report.repair = _repair->pass();
   } catch (const std::exception& error) {
     _logger.debug(std::string("repair pass: ") + error.what());
@@ -1541,7 +1694,13 @@ void Node::maintenance_loop(std::stop_token stop) {
           }
         }
         try {
-          (void)_repair->pass(stop);
+          note_backlog_locked();
+          const auto asked = time.now();
+          const bool beside = higher_class_active();
+          earn_background(asked, beside);
+          // Its own turn and the local stages' still to come; 0: another group's, so a survey alone.
+          const bool turn = _turns.take(contract::BackgroundGroup::repair, asked, beside, _background.open());
+          (void)_repair->pass(stop, turn ? 2 : 0);
         } catch (const store::MaintenanceStopping&) {
           // Asked to stop inside a long walk: the loop's condition ends it.
           return;
@@ -1597,6 +1756,8 @@ void Node::stop_maintenance() {
 //   repair.estimated_network_bps, repair.last_credit_bytes, repair.paced_by (the
 //   RepairPacedBy bits at the last gate); repair.gate.ran, repair.gate.share,
 //   repair.gate.quiescent, repair.gate.credit, repair.gate.last;
+//   repair.pulls_listed, repair.pulls_due, repair.owing (why repair has more to
+//   do), repair.claim_walk.data_per_mille, repair.claim_walk.control_per_mille;
 //   maintenance.automatic; maintenance.rebalance_objects,
 //   maintenance.rebalance_bytes, maintenance.retention_compactions,
 //   maintenance.packs_compacted, maintenance.scrub_objects,
@@ -1604,7 +1765,8 @@ void Node::stop_maintenance() {
 //   maintenance.scrub_due_unix_ms, maintenance.verify_directories,
 //   maintenance.verify_recorded, maintenance.verify_lost,
 //   maintenance.verify_passes, maintenance.heads_repaired,
-//   maintenance.history_truncations;
+//   maintenance.history_truncations; maintenance.share_per_mille (background work's
+//   share beside a user) and maintenance.beside_users_us (the time it has taken there);
 //   heads.spaces, heads.unfounded (the spaces nobody has founded yet, each as
 //   <name>:waiting or <name>:refused, comma-separated); and for each space under heads.<name>.: generation, history_records,
 //   history_file_bytes, history_resident_payload_bytes, historical_requests,
@@ -1806,6 +1968,8 @@ void Node::publish_status() {
   put("repair.push_examined", u64(repair.push_examined));
   put("repair.pull_examined", u64(repair.pull_examined));
   put("repair.push_phase_complete", repair.push_phase_complete);
+  put("repair.pulls_listed", u64(repair.pulls_listed));
+  put("repair.pulls_due", u64(repair.pulls_due));
   std::string sample;
   for (const auto& id : repair.unsourceable_sample) sample += (sample.empty() ? "" : ",") + store::to_string(id);
   put("repair.unsourceable_sample", std::move(sample));
@@ -1816,6 +1980,9 @@ void Node::publish_status() {
   put("repair.gate.quiescent", u64(gates.quiescent));
   put("repair.gate.credit", u64(gates.credit));
   put("repair.gate.last", std::string(gates.last ? gate_name(*gates.last) : "none"));
+  put("repair.owing", std::string(gates.owing ? owing_name(*gates.owing) : "none"));
+  put("repair.claim_walk.data_per_mille", u64(gates.data_walk_per_mille));
+  put("repair.claim_walk.control_per_mille", u64(gates.control_walk_per_mille));
   put("repair.last_credit_bytes", u64(gates.last_credit_bytes));
   put("repair.paced_by", u64(gates.paced_by));
   const auto idle_ms = [&](dannan::sched::WorkClass work) { return u64(static_cast<uint64_t>(std::max<int64_t>(0, _store->idle_for(work).count()))); };
@@ -1851,6 +2018,8 @@ void Node::publish_status() {
   put("maintenance.verify_passes", u64(local.verify_passes));
   put("maintenance.heads_repaired", u64(local.heads_repaired));
   put("maintenance.history_truncations", u64(local.history_truncations));
+  put("maintenance.share_per_mille", u64(local.share_per_mille));
+  put("maintenance.beside_users_us", u64(local.beside_users_us));
   put("gc.provider", provider);
   put("gc.register_spaces", u64(register_spaces));
   put("gc.merges_past_bound", gc.merges_past_bound);

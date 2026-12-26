@@ -1290,6 +1290,48 @@ TEST_F(StepsBed, SettleAsksInMachasOrder) {
   expect(idle, done, store::RepairSettled::quiescent);
 }
 
+// `more_work` alone does not say what keeps repair turning (forge node 1, 2026-12-25: a claim walk,
+// behind passes that moved nothing): gates() keeps the reason.
+TEST_F(StepsBed, WhatATurnLeavesOwingIsKeptWithItsReason) {
+  auto& repair = node.node().repair();
+  using store::RepairOwing;
+  const auto expect = [&](const store::RepairWalks& walks, const store::RepairResult& step, RepairOwing owing) {
+    (void)repair.settle(walks, step);
+    ASSERT_TRUE(repair.gates().owing.has_value());
+    EXPECT_EQ(*repair.gates().owing, owing);
+  };
+  store::RepairResult done;
+  done.complete = true;
+  const store::RepairWalks idle;
+  auto limited = done;
+  limited.credit_limited = true;
+  auto yielded = done;
+  yielded.yielded = true;
+  auto flying = done;
+  flying.complete = false;
+  flying.in_flight = 1;
+  auto partial = done;
+  partial.complete = false;
+  auto moved = done;
+  moved.bytes_transferred = 1;
+  store::RepairWalks restored;
+  restored.restored = 1;
+  store::RepairWalks unfinished;
+  unfinished.unfinished = true;
+  store::RepairWalks waiting;
+  waiting.waiting_for_credit = true;
+
+  expect(idle, limited, RepairOwing::credit);
+  expect(idle, yielded, RepairOwing::higher_class);
+  expect(idle, flying, RepairOwing::in_flight);
+  expect(idle, partial, RepairOwing::pass);
+  expect(restored, done, RepairOwing::restored);
+  expect(idle, moved, RepairOwing::landed);
+  expect(unfinished, done, RepairOwing::claim_walk);
+  expect(waiting, done, RepairOwing::claim_credit);
+  expect(idle, done, RepairOwing::nothing);
+}
+
 // Macha's busy wake (maintenance.cpp:1327-1336): a pass that began with a viewer
 // or the loader present held GC, repair and rebalance back, and looks again when
 // the quiet window ends, not at the next unrelated event.

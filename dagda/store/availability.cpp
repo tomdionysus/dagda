@@ -220,13 +220,14 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
       holds.holds.emplace(hosts[i].id, std::make_shared<const std::vector<ObjectId>>(std::move(diffs[i].holds)));
     }
     if (next.survey.peers_failed && _surveyed && previous) ledger::keep_unavailable(next.survey, previous->survey, view.held);
+    next.copies = ledger::count_copies(inventory->size(contract::RetentionClass::data), lacks, holds, hosts.size(), _options.replication, pause);
     _lacks.publish(std::move(lacks));
     _holds.publish(std::move(holds));
-    _surveyed_at = now;
   } else {
     // Gained alone: what was missing is still missing, less what this node
     // now holds.
     next.survey = previous->survey;
+    next.copies = previous->copies;
     const auto kept = [&](std::vector<ObjectId>& ids) {
       std::vector<ObjectId> out;
       std::set_intersection(ids.begin(), ids.end(), missing_here->begin(), missing_here->end(), std::back_inserter(out));
@@ -235,12 +236,15 @@ bool AvailabilityService::refresh(const std::function<void()>& pause) {
     kept(next.survey.unavailable);
     kept(next.survey.unknown);
   }
-  if (ask || changed) _surveyed_cost = _time.now() - refresh_started;
+  // A walk that asked nobody is paid for as one that did: the next waits its share from here.
+  _surveyed_at = now;
+  _surveyed_cost = _time.now() - refresh_started;
   // Macha's line but its path table's word (table=), which stays in Macha's.
   const auto referenced = inventory->size(contract::RetentionClass::data);
   _logger.debug("availability surveyed generation=" + std::to_string(next.generation) + " referenced=" + std::to_string(referenced) +
                 " local=" + std::to_string(referenced - std::min<size_t>(referenced, missing_here->size())) +
                 " unavailable=" + std::to_string(next.survey.unavailable.size()) + " unknown=" + std::to_string(next.survey.unknown.size()) +
+                " below_copies=" + std::to_string(next.copies.below) + " last_copy=" + std::to_string(next.copies.last_copy) +
                 " peers=" + std::to_string(next.survey.peers_asked) + " peers_failed=" + std::to_string(next.survey.peers_failed) + " rounds=" +
                 std::to_string(next.survey.rounds) + " prefixes_asked=" + std::to_string(next.survey.nodes_asked) + " method=" + (ask ? "diff" : "gained"));
   _snapshot.publish(std::move(next));

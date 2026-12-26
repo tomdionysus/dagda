@@ -308,38 +308,72 @@ TEST(NodeLocalMaintenance, TheVerifyFindsWhatWentAndThenRests) {
   EXPECT_FALSE(node.run_maintenance_once().local.verify_ran);
 }
 
-// Loader work holds every gated stage, whatever the credit and the schedule;
-// when it stops they run. The same goes for foreground work.
-TEST(NodeLocalMaintenance, BusyHoldsTheGatedStages) {
-  test::TestPorts ports;
-  dannan::test::SteppedWall wall(ports.wall().unix_ms());
+// Beside user access or bulk writes the gated stages take turns on background work's share: the
+// first turn runs, one at the same moment is held for the time that one took, and within a second,
+// the user still there, they run again (the maintainer, 2026-12-25: they must happen). With nobody
+// present they run every time.
+TEST(NodeLocalMaintenance, BesideAUserTheGatedStagesRunInTheirShare) {
+  dannan::test::SteppedTime time;
   auto options = fast_link();
-  options.wall = &wall;
-  options.repair.foreground_quiet = 300ms;
+  options.maintenance.time = &time;
+  options.repair.foreground_quiet = 10s;
   Cluster cluster;
   auto& node = cluster.add("node", options);
   cluster.start_all();
-  wall.advance(std::chrono::hours(24 * 31));
-  (void)node.dagda_node().run_local_stages();
-  for (const auto frame : {dannan::sched::FrameType::loader, dannan::sched::FrameType::foreground}) {
-    node.dagda_node().activity().note(frame, 64 * 1024);
-    const auto held = node.dagda_node().run_local_stages();
-    EXPECT_FALSE(held.rebalance_ran);
-    EXPECT_FALSE(held.retention_ran);
-    EXPECT_FALSE(held.packs_ran);
-    EXPECT_FALSE(held.scrub_ran);
-    bool ran = false;
-    ASSERT_TRUE(test::wait_until(
-        [&] {
-          const auto stages = node.dagda_node().run_local_stages();
-          ran = stages.retention_ran && stages.packs_ran;
-          return ran;
-        },
-        10s));
+  auto& dagda = node.dagda_node();
+  for (int turn = 0; turn < 3; ++turn) {
+    const auto idle = dagda.run_local_stages();
+    EXPECT_TRUE(idle.retention_ran);
+    EXPECT_TRUE(idle.packs_ran);
   }
+  for (const auto frame : {dannan::sched::FrameType::loader, dannan::sched::FrameType::foreground}) {
+    for (int turn = 0; turn < 3; ++turn) {
+      SCOPED_TRACE(turn);
+      // Stepped only until the last turn is paid for, so nothing is banked towards the next.
+      dagda.activity().note(frame, 64 * 1024);
+      auto ran = dagda.run_local_stages();
+      for (int step = 0; step < 100 && !ran.retention_ran; ++step) {
+        time.advance(10ms);
+        dagda.activity().note(frame, 64 * 1024);
+        ran = dagda.run_local_stages();
+      }
+      EXPECT_TRUE(ran.retention_ran);
+      EXPECT_TRUE(ran.packs_ran);
+      const auto held = dagda.run_local_stages();
+      EXPECT_FALSE(held.rebalance_ran);
+      EXPECT_FALSE(held.retention_ran);
+      EXPECT_FALSE(held.packs_ran);
+      EXPECT_FALSE(held.scrub_ran);
+    }
+  }
+  EXPECT_EQ(figure(node, "dagda.maintenance.share_per_mille"), 100u);
+  EXPECT_GT(figure(node, "dagda.maintenance.beside_users_us"), 0u);
 }
 
-// The rest of the process's CPU takes rebalance's and repair's credit away.
+// Beside a user who never stops, rebalance earns the tenth of the link that is background work's.
+TEST(NodeLocalMaintenance, RebalanceEarnsItsShareBesideAUser) {
+  dannan::test::SteppedTime time;
+  ClusterNodeOptions options;
+  options.maintenance.time = &time;
+  options.repair.foreground_quiet = std::chrono::hours(1);
+  options.repair.initial_bandwidth = options.store.extent_size;
+  Cluster cluster;
+  auto& node = cluster.add("node", options);
+  cluster.start_all();
+  auto& dagda = node.dagda_node();
+  (void)dagda.run_local_stages();
+  int seconds = 0;
+  for (bool ran = false; !ran && seconds < 30; ++seconds) {
+    dagda.activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
+    time.advance(1s);
+    ran = dagda.run_local_stages().rebalance_ran;
+  }
+  EXPECT_GE(seconds, 10);
+  EXPECT_LE(seconds, 12);
+}
+
+// The rest of the process's CPU takes rebalance's and repair's credit away, down to the tenth that is
+// always background work's and no further (the maintainer, 2026-12-25).
 TEST(NodeLocalMaintenance, CpuElsewhereShrinksTheCredit) {
   auto burning = std::make_shared<std::atomic<double>>(0.0);
   const dannan::sched::CpuSource hot = [burning] { return dannan::sched::CpuSample{burning->fetch_add(1000.0), 0.0}; };
@@ -347,18 +381,38 @@ TEST(NodeLocalMaintenance, CpuElsewhereShrinksTheCredit) {
   options.repair.initial_bandwidth = 1ULL << 30;
   options.maintenance.cpu = hot;
   options.repair.cpu = hot;
+  // Rebalance earns an extent a second of the whole link.
+  dannan::test::SteppedTime time;
+  options.maintenance.time = &time;
+  options.store.extent_size = 1024 * 1024;
+  auto slower = options;
+  slower.repair.initial_bandwidth = options.store.extent_size;
+  auto cool = slower;
+  cool.maintenance.cpu = {};
+  cool.repair.cpu = {};
   Cluster cluster;
   auto& hot_node = cluster.add("hot", options);
-  auto& cool_node = cluster.add("cool", fast_link());
+  auto& hot_slow = cluster.add("hot-slow", slower);
+  auto& cool_node = cluster.add("cool", cool);
   cluster.start_all();
-  (void)hot_node.dagda_node().run_local_stages();
-  (void)cool_node.dagda_node().run_local_stages();
-  ASSERT_TRUE(test::wait_until([&] { return cool_node.dagda_node().run_local_stages().rebalance_ran; }, 10s));
-  EXPECT_FALSE(hot_node.dagda_node().run_local_stages().rebalance_ran);
+  const auto seconds_to_an_extent = [&](ClusterNode& node) {
+    (void)node.dagda_node().run_local_stages();
+    for (int second = 1; second <= 30; ++second) {
+      time.advance(1s);
+      if (node.dagda_node().run_local_stages().rebalance_ran) return second;
+    }
+    return 0;
+  };
+  const int cool_seconds = seconds_to_an_extent(cool_node);
+  EXPECT_GE(cool_seconds, 1);
+  EXPECT_LE(cool_seconds, 2);
+  const int hot_seconds = seconds_to_an_extent(hot_slow);
+  EXPECT_GE(hot_seconds, 10);
+  EXPECT_LE(hot_seconds, 12);
   (void)hot_node.repair().pass();
-  std::this_thread::sleep_for(20ms);
-  const auto pass = hot_node.repair().pass();
-  EXPECT_LT(pass.credit, 1024u * 1024u);
+  time.advance(20ms);
+  const auto earned = hot_node.repair().earn_credit(time.now());
+  EXPECT_DOUBLE_EQ(earned.rate, 0.10 * static_cast<double>(1ULL << 30));
 }
 
 // The node's own thread runs the stages.

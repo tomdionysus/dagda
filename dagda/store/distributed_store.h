@@ -510,7 +510,9 @@ struct DAGDA_EXPORT RepairResult {
   bool credit_limited = false;
   /// How long from the end of a complete pass until the first object left waiting on a
   /// retry is due; empty when none waits. An owner that rests on a complete pass looks
-  /// again then: nothing else says that a retry has come due.
+  /// again then: nothing else says that a retry has come due. A pass that ended whole is
+  /// not made again over the same lists while it rests, so a step then does what is due
+  /// and is complete again.
   std::optional<std::chrono::milliseconds> retry_in{};
 };
 
@@ -541,6 +543,12 @@ struct DAGDA_EXPORT RepairDiagnostics {
   /// redesign, stage 4; they join Macha's /status repair section at the cutover).
   uint64_t offer_bytes = 0;
   uint64_t in_flight = 0;  ///< The bytes in repair's window now.
+  /// What this node should hold and lacks, as the survey listed it for the last step. Most
+  /// of it may have nothing to be done for it now: see pulls_due.
+  uint64_t pulls_listed = 0;
+  /// Of those, what the last step left to be tried: not yet come to in this pass, or on a
+  /// retry whose time has come. Zero while a pass that ended whole rests.
+  uint64_t pulls_due = 0;
 };
 
 /// The distributed store (requirements S22 to S29; Macha's

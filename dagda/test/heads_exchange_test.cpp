@@ -1997,27 +1997,32 @@ TEST(NodeHeads, StagesRunInMachasOrder) {
   EXPECT_TRUE(report.local.history_truncate_ran);
 }
 
-// C35, maintenance.cpp:1134-1150. Head repair is always; truncation only when idle.
-TEST(NodeHeads, RepairRunsWhileBusyAndTruncationDoesNot) {
+// C35, maintenance.cpp:1134-1150. Head repair is always; truncation beside a user takes its turn
+// on background work's share, and out of it is held.
+TEST(NodeHeads, RepairRunsWhileBusyAndTruncationTakesItsTurn) {
+  dannan::test::SteppedTime time;
   Cluster cluster;
-  auto& a = cluster.add("a", one_founder());
+  auto options = one_founder();
+  options.maintenance.time = &time;
+  auto& a = cluster.add("a", options);
   a.start();
   ASSERT_TRUE(writes(a, "x"));
   auto& node = a.dagda_node();
-  LocalTurnOptions busy;
-  busy.busy = true;
-  auto turn = node.begin_local_stages(busy);
-  node.head_repair(turn);
-  node.history_truncate(turn);
-  EXPECT_TRUE(turn.stages.heads_repair_ran);
-  EXPECT_FALSE(turn.stages.history_truncate_ran);
-  LocalTurnOptions idle;
-  idle.busy = false;
-  auto quiet = node.begin_local_stages(idle);
-  node.head_repair(quiet);
-  node.history_truncate(quiet);
-  EXPECT_TRUE(quiet.stages.heads_repair_ran);
-  EXPECT_TRUE(quiet.stages.history_truncate_ran);
+  const auto run = [&](bool present) {
+    LocalTurnOptions asked;
+    asked.busy = present;
+    auto turn = node.begin_local_stages(asked);
+    node.head_repair(turn);
+    node.history_truncate(turn);
+    EXPECT_TRUE(turn.stages.heads_repair_ran);
+    return turn.stages.history_truncate_ran;
+  };
+  EXPECT_TRUE(run(true));
+  EXPECT_FALSE(run(true)) << "the share had not paid for the last turn";
+  time.advance(1s);
+  EXPECT_TRUE(run(true)) << "a user who stays holds truncation for ever";
+  EXPECT_TRUE(run(false));
+  EXPECT_TRUE(run(false));
 }
 
 // C35. Each in its own try, as Macha's are: a throw in either leaves what follows running.
@@ -2081,12 +2086,19 @@ TEST(NodeHeads, StopIsRespected) {
   EXPECT_FALSE(replica_on(b).unreconstructable_heads().empty());
 }
 
-// C35. `forced` makes busy false: run_maintenance_once runs them under activity.
+// C35. `forced` makes busy false: run_maintenance_once runs them out of their turn beside a user.
 TEST(NodeHeads, ForcedRunsThem) {
+  dannan::test::SteppedTime time;
+  auto stepped = one_founder();
+  stepped.maintenance.time = &time;
+  stepped.repair.foreground_quiet = 10s;
   Cluster cluster;
-  auto& a = cluster.add("a", one_founder());
+  auto& a = cluster.add("a", stepped);
   a.start();
   ASSERT_TRUE(writes(a, "x"));
+  a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
+  EXPECT_TRUE(a.dagda_node().run_local_stages().history_truncate_ran);
+  // The clock has not moved, so that turn is not paid for.
   a.dagda_node().activity().note(dannan::sched::FrameType::foreground, 64 * 1024);
   const auto held = a.dagda_node().run_local_stages();
   EXPECT_TRUE(held.heads_repair_ran);

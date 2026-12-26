@@ -32,6 +32,8 @@ GateVerdict tombstone_gate(const PassFacts& facts, const InventoryHorizon* inven
     verdict.reason = "not due";
   else if (facts.rebuilt_inventory)
     verdict.reason = "inventory rebuilt this pass";
+  else if (facts.held_back_inventory)
+    verdict.reason = "inventory behind, its rebuild held back";
   else if (!inventory_complete(inventory))
     verdict.reason = "catalogue inventory incomplete";
   verdict.permitted = verdict.reason.empty();
@@ -46,6 +48,8 @@ GateVerdict control_gate(const PassFacts& facts, const InventoryHorizon* invento
     verdict.reason = not_due_reason(facts);
   else if (facts.rebuilt_inventory)
     verdict.reason = "inventory rebuilt this pass";
+  else if (facts.held_back_inventory)
+    verdict.reason = "inventory behind, its rebuild held back";
   else if (!facts.release_view)
     verdict.reason = "no sole accepted head for retention release";
   else if (!inventory_complete(inventory))
@@ -67,6 +71,8 @@ GateVerdict data_gate(const PassFacts& facts, const InventoryHorizon* inventory)
     verdict.reason = not_due_reason(facts);
   else if (facts.rebuilt_inventory)
     verdict.reason = "inventory rebuilt this pass";
+  else if (facts.held_back_inventory)
+    verdict.reason = "inventory behind, its rebuild held back";
   else if (!facts.release_view)
     verdict.reason = "no sole accepted head for retention release";
   else if (!inventory_complete(inventory))
