@@ -2135,5 +2135,7 @@ itself: custody, the ledgers, the heads. That is small against the objects, whic
 for files that are replaced and never for those appended in place, which need a real copy. A revert moves the newer
 metadata aside whole and puts the preserved set back; objects written since stay where they are, are claimed by
 nothing in the old ledgers, and collection is held until the operator has the report. Packs are the open point: the
-old build scans them and would find objects its ledgers do not name. All of this is to be proved on a copy, at Macha's
+old build scans them and would find objects its ledgers do not name. Restored writer counters are the
+other: a preserved author sequence put back may issue the same dot twice, and 0.5.0 has no check for a restored
+copy. All of this is to be proved on a copy, at Macha's
 real pin, before any live act.

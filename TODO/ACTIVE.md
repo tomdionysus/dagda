@@ -14,29 +14,29 @@ maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the 
 announcement waits for fresh yeses. Dagda holds no claim on the Pis at this moment.
 
 **In progress.**
-- **Step 2, the one base.** `feature/cluster-base` d7e844f9a (main checkout, LOCAL ONLY, one uncommitted test edit).
-  It builds. Its suite, once, on build node C: 1827 ran, 1753 passed, 71 skipped, 3 FAILED, 9 disabled. NOT green.
-  1. The pinned message numbers: mended (`store_messages_test.cpp`, near 554), 18 of 18, uncommitted.
+- **Step 2, the one base.** `feature/cluster-base` 06057ff60 (main checkout, LOCAL ONLY, one uncommitted test).
+  At d7e844f9a it built, and its suite, once, on build node C: 1827 ran, 1753 passed, 71 skipped, 3 FAILED, 9 disabled. NOT green.
+  1. The pinned message numbers: mended (`store_messages_test.cpp`, near 554), 18 of 18, committed.
   2. and 3. `SimStore.ACopyRepairPlacesOnANewMemberIsClaimedThere` and `...PullsOntoANewMemberIsClaimedThere`,
      steady, at `see_the_first_pass_out` (`sim_store_test.cpp:2584`), never run on Dannan 0.16.0 before.
      KNOWN: three backtraces, about 13 s and 17 s apart, all show node 2's owed thread waiting inside `settle_owed` ->
      `put_on` -> `call_and_wait` (a DATA copy to a peer); owed copies 2, control 2; node 1 holds neither the copy nor
      its claim. The pass never gets past that call, so control debts and claims are never reached.
-     READ, NOT YET PROVEN BY A RUN: `has_on` (`distributed_store.cpp:3679`) is `probe_on(...).value_or(false)`, so
-     a peer that does not answer the presence question is taken to lack the object, and `settle_owed` (2272, 2289)
-     then sends it the bytes. A pass that starts while the peer is stopped but still counted present asks, hears
-     nothing for `control_call` (2 s in the case), and puts to a node that is not there. In the simulation nothing
-     but the call's own watch ends that put: `peer_call_watch()` is `call_no_progress`, 300 s, and
-     `object_transfer_call` is 30 minutes; closing a route ends no call there. The case waits 60 s. The owed thread
-     is serial, so control debts and the claims walk wait behind it. Prompt replication (3067) reads silence as
-     "lacks it" the same way.
-     TO PROVE: a temporary line in `settle_owed` giving the probe's answer, the peer and the times of the put.
-     THE MEND, if proven: `settle_owed` uses `probe_on`; no answer leaves the debt owed and sends nothing. Its own
-     forced case first, red: a present peer whose `have_object` goes unanswered is sent no `put_object`, and the
-     pass goes on to the control debts. Prompt replication's line is to be judged with it. Why the case passed on
-     Dannan 0.15.0 is not established (0.16.0 changed when a route closes and the calls' watch).
-     The fixture's own `watch_call` (`sim_nodes.h` 199) duplicates the watch both Dannans keep, and its comment says
-     to remove it: a tidy of its own, not the fault.
+     TWO FAULTS, by reading, neither proven by a run yet:
+     (i) THE SIMULATION'S: a call to a node that is gone was ended by nothing but its own watch (300 s for a copy),
+     so the serial owed thread was held past the case's 60 s. Mended before on `feature/down-node-calls`
+     (`f4fa64c08`, with `f832bac7e` and `4210de136` on the new-member cases), which the base lacked. MERGED into the
+     local base as `06057ff60`; the one conflict (`bind_to_world`) keeps the base's booking, posted by `post_to_world`.
+     (ii) DAGDA'S OWN: `settle_owed` (`distributed_store.cpp:2272`) reads `has_on`, where silence is "lacks it", and
+     sends the bytes. Test written in the main checkout, UNCOMMITTED, never compiled:
+     `DistributedStore.AnOwedCopyIsNotSentToAMemberThatDoesNotSayItLacksIt` (silent, and refusing). THE MEND: use the
+     optional form, `has_on(member, id, _options.control_call)` (3681; a refusal is no answer there either, unlike
+     `probe_on`); no answer leaves the debt owed and sends nothing. Red first, on the unmended store.
+     Prompt replication (3067) reads silence the same way; a put it sends in vain fails and is retried, so it is to
+     be judged by itself, after.
+     NEXT: when build node C's two cores come (a `claim-board wait` is queued), restore `sim_store_test.orig`, copy the
+     base over `/root/dagda-base/src` and touch what changed, build -j2, run the two SimStore cases and the new one
+     (red expected on the new one only), mend, green, commit, push the base, tell LDC.
   build node C: `/root/dagda-base` (build dir `build`, Dannan prefix `/root/dagda-0160c/prefix`, dumps `bt-*.log`). Its
   `src/dagda/test/sim_store_test.cpp` carries a temporary dump and is NOT to be copied back: put
   `/root/dagda-base/sim_store_test.orig` in its place before any gate or red run.
@@ -84,11 +84,16 @@ for a read; that merged data needs no founding; that one place decides whether a
 the stop: the law text; Ilmarinen's held-token question; `durable` after a clean stop.
 
 **Who waits on what.**
-- **OWED TO DANNAN (its seventh pass, entries 115 to 119, sha256 cbe832b1):** (a) is its narrowing right, that an
-  adopter's state may be chosen for a set NO formation has opened since the new founding, and is evidence only for
-  every other set; does any order break it? (b) Entry 115 (3.7, Aonbharr): do Dagda's merged reads give each entry's
-  version today, a removal's marker included, opaque, storable in a value, comparable as "covers" by the merge's
-  own order, or is it for the header's third revision? Its model is written and has never been compiled.
+- **OWED TO DANNAN, SENT TWICE AND NOT CONFIRMED (2026-12-26; its socket timed out): send again.** (a) Its narrowing of
+  118 holds if "no formation has opened the set since the new founding" is a decided record the opener reads, never
+  silence, and if a set none of the named nodes holds is never opened empty silently (marked, so that the adopter's
+  arrival is a hand-over the host is told of). (b) 115: `RegisterMap::get_register` gives stamp, writer, dot and the
+  removal flag; the contract offers no opaque version and no comparison. Both are for the header's THIRD REVISION:
+  an opaque version on each merged read, a marker's included, and a comparison with three answers: covers, does not
+  cover, cannot say (expired, marker dropped, restored copy; a claim is never given up on it). Keep-both spaces
+  compare the dot against the head's clock, never the stamp; the version is a whole key's register's. (c) Macha's
+  condition on 110 agreed: an old store answers nothing for the set's REGISTERS only.
+- LDC's five things are ANSWERED (2026-12-26).
 - Dagda waits on Dannan: the asynchronous `UserStore`; the 4.7 model
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
   binding file. On LDC: which hosts besides Lir want the UserStore adapter.
@@ -1418,6 +1423,11 @@ Owner Dagda unless named; each waits on nothing but its turn unless stated.
   `/root/ci-keep-dannan.sh`; the local `build/wt-develop`. (0.8.0's on build node C and build node E removed 2026-12-07.)
 
 ## Decisions
+
+- **The administrators' store adapter has five takers** (LDC, 2026-12-26: Lir, Kvasir, Mimir, Ilmarinen, Manannan), so
+  it is built after step 6: one record per administrator under a random id, with room for a removal marker.
+  Break-glass stays local to each node and outside it. OPEN with the maintainer through LDC: whether removing an
+  administrator is final against a later edit made on a cut-off side; the shape assumes neither.
 
 - **The header's third revision is accepted by LDC, and Lir's administrators live in a merged space, later write
   wins (LDC, 2026-12-26).** Dannan extends `UserStore` in its kit; Dagda's adapter for it comes after step 6, on three
