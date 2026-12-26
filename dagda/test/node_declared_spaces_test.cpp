@@ -33,6 +33,7 @@
 #include "dagda/ledger/collector.h"
 #include "dagda/ledger/holds.h"
 #include "dagda/node.h"
+#include "dagda/store/messages.h"
 #include "dagda/test/fixtures/cluster.h"
 #include "dagda/test/fixtures/heads.h"
 #include "dagda/test/fixtures/heads_merge.h"
@@ -855,6 +856,220 @@ TEST(NodeDeclaredSpaces, ANodeAnswersForTheAuthorsItMade) {
   EXPECT_EQ(answered.own, held.own);
   EXPECT_EQ(answered.node, held.node);
   EXPECT_EQ(answered.own.front(), pair.author);
+}
+
+// The sooner removal: CONTROL alone, after the retry window and well inside the grace, and only once
+// every member has said that nothing there keeps the object.
+constexpr auto sooner_window = std::chrono::minutes(5);
+ClusterNodeOptions sooner_options(Bed& bed, size_t copies) {
+  auto out = bed.options(copies);
+  out.garbage_grace = 24h * 30;
+  out.maintenance.collector.retry_window = sooner_window;
+  return out;
+}
+
+// Past the window several times over on every node in turn, and nowhere near the grace.
+void past_the_window(const std::vector<ClusterNode*>& nodes, dannan::test::SteppedWall& wall) {
+  for (int step = 0; step < 4; ++step) {
+    if (step) wall.advance(sooner_window + 1min);
+    for (int round = 0; round < 2; ++round)
+      for (auto* node : nodes) ASSERT_NO_FATAL_FAILURE(sweep(*node, 1));
+  }
+}
+
+// One node, alone: nobody else is there to ask.
+struct SoonerAlone {
+  Bed bed;
+  ClusterNode& a = bed.cluster.add("a", sooner_options(bed, 1));
+  heads::SpaceId space{};
+  heads::NodeId author{};
+
+  void open(bool declared = true) {
+    a.start();
+    space = open_space(a);
+    const auto dot = declared ? declare(a, space) : put(a, space, "first", {});
+    ASSERT_TRUE(dot);
+    author = dot.author;
+  }
+  store::ObjectId replaced(const std::string& key, uint64_t n) {
+    const auto id = control_object(a, n);
+    EXPECT_TRUE(put(a, space, key, {ref_to(id, true)}));
+    EXPECT_TRUE(put(a, space, key, {}));
+    return id;
+  }
+  void pass() { past_the_window({&a}, bed.wall); }
+};
+
+// Two nodes that each hold what `a` named and names no longer.
+struct SoonerPair {
+  Bed bed;
+  ClusterNode& a = bed.cluster.add("a", sooner_options(bed, 2));
+  ClusterNode& b = bed.cluster.add("b", sooner_options(bed, 2));
+  heads::SpaceId space{};
+  heads::NodeId author{};
+
+  void open() {
+    bed.cluster.start_all();
+    ASSERT_TRUE(bed.cluster.converged());
+    space = open_space(a);
+    ASSERT_EQ(open_space(b), space);
+    const auto declared = declare(a, space);
+    ASSERT_TRUE(declared);
+    author = declared.author;
+  }
+  store::ObjectId replaced(const std::string& key, uint64_t n) {
+    const auto id = control_object(a, n);
+    EXPECT_EQ(control_object(b, n), id);
+    EXPECT_TRUE(put(a, space, key, {ref_to(id, true)}));
+    EXPECT_TRUE(test::wait_until([&] { return b.claims().claims(RetentionClass::control, id).adds.contains(author); }))
+        << "the peer's claim never reached this node";
+    EXPECT_TRUE(put(a, space, key, {}));
+    EXPECT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+    return id;
+  }
+  void pass() { past_the_window({&a, &b}, bed.wall); }
+};
+
+TEST(NodeDeclaredSpaces, SoonerOnANodeAloneOnlyWhatWasNamedGoesAndOnlyPastTheWindow) {
+  SoonerAlone at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto dropped = at.replaced("k", 80);
+  const auto never_named = control_object(at.a, 81);
+  const auto data = data_object(at.a, 82);
+  ASSERT_TRUE(put(at.a, at.space, "d", {ref_to(data)}));
+  ASSERT_TRUE(put(at.a, at.space, "d", {}));
+  sweep(at.a);
+  at.bed.wall.advance(sooner_window - 1min);
+  sweep(at.a);
+  EXPECT_TRUE(at.a.control().has(dropped)) << "gone inside the window";
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(dropped)) << "waited for the grace";
+  EXPECT_TRUE(at.a.control().has(never_named)) << "no claim ever named it";
+  EXPECT_TRUE(at.a.data().has(data)) << "the shorter wait is CONTROL's alone";
+  at.a.stop();
+}
+
+TEST(NodeDeclaredSpaces, SoonerWhatNoMemberKeepsGoesOnEach) {
+  SoonerPair at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto dropped = at.replaced("k", 83);
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(dropped));
+  EXPECT_FALSE(at.b.control().has(dropped));
+}
+
+// Silent as a member of an older build is; once it answers, the object goes.
+TEST(NodeDeclaredSpaces, SoonerNothingGoesWhileAMemberDoesNotAnswer) {
+  SoonerPair at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  at.b.interpose([](dannan::net::MessageType type, const dannan::membership::NodeRecord&, const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+    if (type != store::message::unkept_objects) return std::nullopt;
+    return refused();
+  });
+  const auto dropped = at.replaced("k", 84);
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_TRUE(at.a.control().has(dropped)) << "gone with a member's answer owed";
+  EXPECT_FALSE(at.b.control().has(dropped)) << "the other had every answer, so the window passed";
+  at.b.interpose({});
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(dropped));
+}
+
+// Forced test 7: the reader is on another member.
+TEST(NodeDeclaredSpaces, SoonerAReadersHoldOnAnotherMemberKeepsItHere) {
+  SoonerPair at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto read = control_object(at.a, 85);
+  ASSERT_EQ(control_object(at.b, 85), read);
+  ASSERT_TRUE(put(at.a, at.space, "k", {ref_to(read, true)}));
+  ASSERT_TRUE(at.b.api().heads().read(at.space, HeadRead::converged, call_deadline).finished);
+  auto* opened = at.b.dagda_node().spaces()->find(at.space);
+  auto hold = opened->hold(opened->converged());
+  ASSERT_TRUE(hold);
+  ASSERT_TRUE(put(at.a, at.space, "k", {}));
+  ASSERT_TRUE(at.b.api().heads().read(at.space, HeadRead::converged, call_deadline).finished);
+  const auto unread = at.replaced("l", 86);
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(unread)) << "the window never passed, so nothing is tested";
+  EXPECT_TRUE(at.a.control().has(read)) << "gone under another member's reader";
+  EXPECT_TRUE(at.b.control().has(read));
+  hold.reset();
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(read));
+  EXPECT_FALSE(at.b.control().has(read));
+}
+
+// Forced test 8's last case: the put reached one node, and the other's copy waits for it too.
+TEST(NodeDeclaredSpaces, SoonerWhatWasPutAgainOnOneMemberStaysOnBoth) {
+  SoonerPair at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto again = at.replaced("k", 87);
+  const auto left = at.replaced("l", 88);
+  EXPECT_EQ(control_object(at.a, 87), again);
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.b.control().has(left)) << "the window never passed, so nothing is tested";
+  EXPECT_TRUE(at.a.control().has(again)) << "gone inside the grace of its last put";
+  EXPECT_TRUE(at.b.control().has(again)) << "the put was made on the other member";
+}
+
+// Forced test 11: replaced before the declaration, it waits the window from the declaring commit.
+TEST(NodeDeclaredSpaces, SoonerWhatWasReplacedBeforeTheDeclarationWaitsTheWindowFromIt) {
+  SoonerAlone at;
+  ASSERT_NO_FATAL_FAILURE(at.open(false));
+  const auto dropped = at.replaced("k", 89);
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_TRUE(at.a.control().has(dropped)) << "the space has not said that its values say all";
+  ASSERT_TRUE(declare(at.a, at.space));
+  sweep(at.a);
+  at.bed.wall.advance(sooner_window - 1min);
+  sweep(at.a);
+  EXPECT_TRUE(at.a.control().has(dropped)) << "the window was counted from before the declaration";
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(dropped));
+  at.a.stop();
+}
+
+// Forced tests 11a and 11b: a commit that failed leaves its claim, which the clock covers only once a later one
+// has landed; and a claim under the node's own id may be of any of its spaces.
+TEST(NodeDeclaredSpaces, SoonerOnlyAClaimTheHeadsCoverUnderTheSpacesAuthorIsSettled) {
+  SoonerAlone at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto failed = control_object(at.a, 90);
+  const auto the_nodes = control_object(at.a, 91);
+  auto* opened = at.a.dagda_node().spaces()->find(at.space);
+  const auto covered = opened->fields(*opened->current()).clock.at(at.author);
+  at.a.claims().retain(RetentionClass::control, failed, {at.author, covered + 1});
+  at.a.claims().retain(RetentionClass::control, the_nodes, {at.a.id(), 1});
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_TRUE(at.a.control().has(failed)) << "its commit may yet land";
+  ASSERT_EQ(put(at.a, at.space, "next", {}), (heads::Dot{at.author, covered + 1}));
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(failed));
+  EXPECT_TRUE(at.a.control().has(the_nodes)) << "under the node's id, which is no space's own";
+  at.a.stop();
+}
+
+// Forced test 11c: two heads stand, and one has not covered the claim.
+TEST(NodeDeclaredSpaces, SoonerAHeadThatHasNotCoveredTheClaimKeepsIt) {
+  SoonerAlone at;
+  ASSERT_NO_FATAL_FAILURE(at.open());
+  const auto by_both = at.replaced("k", 92);
+  const auto by_one = control_object(at.a, 93);
+  auto* opened = at.a.dagda_node().spaces()->find(at.space);
+  const auto shared = opened->replica().committed();
+  const auto covered = opened->fields(*opened->current()).clock.at(at.author);
+  at.a.claims().retain(RetentionClass::control, by_one, {at.author, covered + 1});
+  ASSERT_EQ(put(at.a, at.space, "next", {}), (heads::Dot{at.author, covered + 1}));
+  auto head = test::neutral_head_from(shared.payload);
+  head.clock[test::author(9)] = 1;
+  const auto sibling = test::record_of(shared.generation + 1, shared.hash, head);
+  ASSERT_TRUE(opened->replica().store_commit(sibling));
+  ASSERT_TRUE(opened->accept(heads::Acceptance{sibling.generation, sibling.hash, 1, {at.a.id()}}));
+  ASSERT_EQ(opened->usable_heads().size(), 2u) << "one head, so nothing is tested";
+  ASSERT_NO_FATAL_FAILURE(at.pass());
+  EXPECT_FALSE(at.a.control().has(by_both)) << "nothing was collected, so nothing is tested";
+  EXPECT_TRUE(at.a.control().has(by_one)) << "gone under a head that has not covered its claim";
+  at.a.stop();
 }
 
 }  // namespace
