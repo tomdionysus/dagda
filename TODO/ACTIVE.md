@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:25Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 19:07Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -18,10 +18,10 @@ announcement waits for fresh yeses.
   named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
 - The build tree is on build node C (`/root/dagda-base`, `step2.sh '<filter>'`: build -j2, then the filter; `step2.exit`,
   `step2-build.log`, `step2-run.log`). Its source is step 3's. No claim is held.
-- **The forge refuses Dagda's pushes** since about 19:06Z (its own storage; LDC told). Origin has all; the forge lacks
+- **The forge refuses Dagda's pushes** since about 19:05Z (its own storage; LDC told). Origin has all; the forge lacks
   `feature/write-level` and the plan's commits since. Push again later, never forced.
 - **Cores:** waiting in the claim board's queue for two on any machine (a background `claim-board wait`, 120 minutes from
-  19:13Z), for the merge list's build and its one suite run. On its exit: check `claims_list`, ship `build/wt-merges`.
+  about 19:06Z), for the merge list's build and its one suite run. On its exit: check `claims_list`, ship `build/wt-merges`.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
 - **The merge list: all four MERGED, never compiled.** `build/wt-merges` (`feature/cluster-merges`, LOCAL,
@@ -34,13 +34,13 @@ announcement waits for fresh yeses.
   of the found-over work.
 
 **Next, in order.**
-1. Push `feature/write-level` to the forge: refused twice at 19:06Z to 19:10Z ("cluster could not store the pack", its
+1. Push `feature/write-level` to the forge: refused since about 19:05Z ("cluster could not store the pack", its
    own storage); origin has it. Never forced.
 2. The merge list with step 3 merged in: compiled, the base carried forward to it, the suite once; tell LDC, and Ath
    through LDC how a host learns of each own-reads exception.
 3. Code for the header's late data and entry versions comes with step 9 and step 6.
-4. **Step 4, the read's four answers: designed, nothing written.** Branch `feature/read-answers` off
-   `feature/write-level` (`523e1b6bd`), tests first, in `context_classed_objects_test.cpp`. Line numbers are that branch's.
+4. **Step 4, the read's four answers: designed, being written.** `build/wt-readanswers`,
+   branch `feature/read-answers` (LOCAL) off `feature/write-level` (`523e1b6bd`), tests first, in `context_classed_objects_test.cpp`. Line numbers are that branch's.
    - *Evidence from the store.* `SharedFetch` (`distributed_store.cpp:511`) gains the set of peers that answered 404,
      filled in `fetched` (3556). `ReadResult` and `DataLocal` (`distributed_store.h:271`, `:294`) gain it as `absent`,
      sorted, set in `get_remote` beside `given_up` (3332) and carried by `make_local` (4848). A new last field, so
