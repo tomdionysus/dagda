@@ -405,8 +405,10 @@ struct DAGDA_EXPORT RegisterChanges {
 /// deadline that is not positive throws std::invalid_argument before anything starts.
 /// The blocking form beside it is the same operation, started on the node's executor and
 /// waited for on the calling thread; it must not be called from one of the io context's
-/// threads, and throws std::runtime_error if the completion has not arrived five seconds
-/// past the deadline.
+/// threads. It returns by the deadline: the operation inside is given the deadline less a
+/// tenth, 500 ms at most, so that its evidence arrives in time. With no answer by then,
+/// evidence with a `why` says that the deadline passed, and the work may yet land; an
+/// operation whose result has none throws std::runtime_error.
 class DAGDA_EXPORT Context {
  public:
   /// The domains this node holds. Until the catalogue (a head space, step 4)

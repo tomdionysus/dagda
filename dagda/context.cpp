@@ -67,17 +67,36 @@ namespace {
 
 using detail::NodeAlive;
 
-// A blocking form waits this much past its deadline before it calls the
-// completion lost: the completion is due by the deadline, so the margin only
-// covers the executor.
-constexpr std::chrono::milliseconds completion_margin{5000};
+// What a call keeps of its deadline for answering: a tenth, 500 ms at most.
+std::chrono::milliseconds answering_share(std::chrono::milliseconds deadline) {
+  return std::min<std::chrono::milliseconds>(deadline / 10, std::chrono::milliseconds(500));
+}
 
 void check_deadline(std::chrono::milliseconds deadline) {
   if (deadline.count() <= 0) throw std::invalid_argument("a deadline must be positive");
 }
 
-// Starts the asynchronous form on the node's executor and waits for its
-// completion: the blocking forms are this and nothing else.
+// The answer of a blocking form whose completion had not arrived at its deadline. Evidence that
+// says why says so, unsettled as it is made; the rest has no words for it, and throws.
+template <class T>
+T unanswered() {
+  constexpr const char* why = "the deadline passed before the store's answer arrived; what was asked may yet happen";
+  if constexpr (requires(T out) { out.mutation.why = why; }) {
+    T out;
+    out.mutation.why = why;
+    return out;
+  } else if constexpr (requires(T out) { out.why = why; }) {
+    T out;
+    out.why = why;
+    return out;
+  } else {
+    throw std::runtime_error("the store's completion did not arrive by its deadline");
+  }
+}
+
+// Starts the asynchronous form on the node's executor and waits for its completion: the blocking
+// forms are this and nothing else. The form is given the deadline less what answering takes, so
+// that its evidence is here by the caller's figure, and nothing waits past that figure.
 template <class T, class Start>
 T await(Node& node, std::chrono::milliseconds deadline, Start start) {
   auto promise = std::make_shared<std::promise<T>>();
@@ -85,11 +104,11 @@ T await(Node& node, std::chrono::milliseconds deadline, Start start) {
   const auto& time = node.dannan().time();
   // The deadline is the node's, as the asynchronous form's is: its clock is looked at each
   // second at least, so a stepped clock that stands still keeps the caller waiting.
-  const auto until = time.now() + deadline + completion_margin;
-  start(time.executor(), [promise](T value) { promise->set_value(std::move(value)); });
+  const auto until = time.now() + deadline;
+  start(time.executor(), [promise](T value) { promise->set_value(std::move(value)); }, deadline - answering_share(deadline));
   while (future.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
     const auto now = time.now();
-    if (now >= until) throw std::runtime_error("the store's completion did not arrive by its deadline");
+    if (now >= until) return unanswered<T>();
     (void)future.wait_for(
         std::clamp(std::chrono::duration_cast<std::chrono::milliseconds>(until - now), std::chrono::milliseconds(1), std::chrono::milliseconds(1000)));
   }
@@ -288,8 +307,8 @@ void Context::Objects::write(store::Bytes data, WriteOptions options, std::chron
 
 WriteEvidence Context::Objects::write(std::span<const uint8_t> data, WriteOptions options, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<WriteEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, WriteDone done) {
-    write(store::Bytes(data.begin(), data.end()), options, deadline, std::move(executor), std::move(done));
+  return await<WriteEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, WriteDone done, std::chrono::milliseconds within) {
+    write(store::Bytes(data.begin(), data.end()), options, within, std::move(executor), std::move(done));
   });
 }
 
@@ -301,8 +320,9 @@ void Context::Objects::read(const ObjectId& id, ReadOptions options, std::chrono
 
 ReadResult Context::Objects::read(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<ReadResult>(_node, deadline,
-                           [&](boost::asio::any_io_executor executor, ReadDone done) { read(id, options, deadline, std::move(executor), std::move(done)); });
+  return await<ReadResult>(_node, deadline, [&](boost::asio::any_io_executor executor, ReadDone done, std::chrono::milliseconds within) {
+    read(id, options, within, std::move(executor), std::move(done));
+  });
 }
 
 void Context::Objects::write(const ObjectId& id, store::Bytes data, WriteOptions options, boost::asio::any_io_executor executor, WriteDone done) {
@@ -369,8 +389,8 @@ void Context::Objects::ensure_local(const ObjectId& id, ReadOptions options, std
 
 store::DataLocal Context::Objects::ensure_local(const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<store::DataLocal>(_node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done) {
-    ensure_local(id, options, deadline, std::move(executor), std::move(done));
+  return await<store::DataLocal>(_node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done, std::chrono::milliseconds within) {
+    ensure_local(id, options, within, std::move(executor), std::move(done));
   });
 }
 
@@ -397,8 +417,10 @@ void Context::Objects::copies(const ObjectId& id, std::chrono::milliseconds dead
 
 store::DistributedStore::CopyCount Context::Objects::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<store::DistributedStore::CopyCount>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, CopiesDone done) { copies(id, deadline, std::move(executor), std::move(done)); });
+  return await<store::DistributedStore::CopyCount>(_node, deadline,
+                                                   [&](boost::asio::any_io_executor executor, CopiesDone done, std::chrono::milliseconds within) {
+                                                     copies(id, within, std::move(executor), std::move(done));
+                                                   });
 }
 
 void Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline,
@@ -431,8 +453,8 @@ void Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionCloc
 
 RemoveEvidence Context::Objects::remove(std::vector<ObjectId> ids, contract::RetentionClock observed, WriteScope writer, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RemoveEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, RemoveDone done) {
-    remove(std::move(ids), std::move(observed), std::move(writer), deadline, std::move(executor), std::move(done));
+  return await<RemoveEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, RemoveDone done, std::chrono::milliseconds within) {
+    remove(std::move(ids), std::move(observed), std::move(writer), within, std::move(executor), std::move(done));
   });
 }
 
@@ -461,8 +483,8 @@ void Context::Objects::unreferenced(UnreferencedQuery query, std::chrono::millis
 
 UnreferencedEvidence Context::Objects::unreferenced(UnreferencedQuery query, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<UnreferencedEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, UnreferencedDone done) {
-    unreferenced(std::move(query), deadline, std::move(executor), std::move(done));
+  return await<UnreferencedEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, UnreferencedDone done, std::chrono::milliseconds within) {
+    unreferenced(std::move(query), within, std::move(executor), std::move(done));
   });
 }
 
@@ -509,8 +531,8 @@ void Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId
 ClaimEvidence Context::Claims::retain(contract::RetentionClass type, std::vector<ObjectId> ids, contract::RetentionDot dot, WriteScope writer,
                                       std::chrono::milliseconds deadline, Scope scope) {
   check_deadline(deadline);
-  return await<ClaimEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done) {
-    retain(type, std::move(ids), dot, std::move(writer), deadline, std::move(executor), std::move(done), scope);
+  return await<ClaimEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done, std::chrono::milliseconds within) {
+    retain(type, std::move(ids), dot, std::move(writer), within, std::move(executor), std::move(done), scope);
   });
 }
 
@@ -538,8 +560,8 @@ void Context::Leases::acquire(const std::string& scope, const std::string& name,
 lease::Acquisition Context::Leases::acquire(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline, size_t rank,
                                             std::optional<std::chrono::milliseconds> absence) {
   check_deadline(deadline);
-  return await<lease::Acquisition>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done) {
-    acquire(scope, name, deadline, std::move(executor), std::move(done), rank, absence);
+  return await<lease::Acquisition>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done, std::chrono::milliseconds within) {
+    acquire(scope, name, within, std::move(executor), std::move(done), rank, absence);
   });
 }
 
@@ -552,8 +574,9 @@ void Context::Leases::take_over(const std::string& scope, const std::string& nam
 
 lease::Acquisition Context::Leases::take_over(const std::string& scope, const std::string& name, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<lease::Acquisition>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, Done done) { take_over(scope, name, deadline, std::move(executor), std::move(done)); });
+  return await<lease::Acquisition>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done, std::chrono::milliseconds within) {
+    take_over(scope, name, within, std::move(executor), std::move(done));
+  });
 }
 
 void Context::Leases::release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline,
@@ -565,8 +588,8 @@ void Context::Leases::release(const std::string& scope, const std::string& name,
 
 lease::Release Context::Leases::release(const std::string& scope, const std::string& name, const lease::Lease& mine, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<lease::Release>(_node, deadline, [&](boost::asio::any_io_executor executor, Released done) {
-    release(scope, name, mine, deadline, std::move(executor), std::move(done));
+  return await<lease::Release>(_node, deadline, [&](boost::asio::any_io_executor executor, Released done, std::chrono::milliseconds within) {
+    release(scope, name, mine, within, std::move(executor), std::move(done));
   });
 }
 
@@ -626,8 +649,9 @@ void Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadl
 
 SpaceOpened Context::Heads::open(heads::SpaceSpec spec, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<SpaceOpened>(_node, deadline,
-                            [&](boost::asio::any_io_executor executor, Opened done) { open(std::move(spec), deadline, std::move(executor), std::move(done)); });
+  return await<SpaceOpened>(_node, deadline, [&](boost::asio::any_io_executor executor, Opened done, std::chrono::milliseconds within) {
+    open(std::move(spec), within, std::move(executor), std::move(done));
+  });
 }
 
 HeadReadEvidence Context::Heads::current(const heads::SpaceId& space) const {
@@ -692,8 +716,9 @@ void Context::Heads::read(const heads::SpaceId& space, HeadRead how, std::chrono
 
 HeadReadEvidence Context::Heads::read(const heads::SpaceId& space, HeadRead how, std::chrono::milliseconds deadline, dannan::sched::WorkContext work) {
   check_deadline(deadline);
-  return await<HeadReadEvidence>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, Read done) { read(space, how, deadline, std::move(executor), std::move(done), work); });
+  return await<HeadReadEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done, std::chrono::milliseconds within) {
+    read(space, how, within, std::move(executor), std::move(done), work);
+  });
 }
 
 namespace {
@@ -739,8 +764,7 @@ void say_thrown(MutationEvidence& out, const std::exception& error) {
 // most), or by the caller's own if sooner: a first commit's read of its peers, a founding survey
 // among it, ends there and refuses rather than answering late (heads::Space::mutate).
 dannan::sched::WorkContext bounded(Node& node, std::chrono::milliseconds deadline, const dannan::sched::WorkContext& work) {
-  const auto reserve = std::min<std::chrono::milliseconds>(deadline / 10, std::chrono::milliseconds(500));
-  auto by = node.dannan().time().source().now() + (deadline - reserve);
+  auto by = node.dannan().time().source().now() + (deadline - answering_share(deadline));
   if (work.deadline() != dannan::contract::TimePoint{} && work.deadline() < by) by = work.deadline();
   return dannan::sched::WorkContext(work.frame_type(), by, work.cancellation(), work.origin(), work.allowed());
 }
@@ -790,8 +814,8 @@ void Context::Heads::mutate(const heads::SpaceId& space, heads::MutationFactory 
 MutationEvidence Context::Heads::mutate(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                                         std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work) {
   check_deadline(deadline);
-  return await<MutationEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done) {
-    mutate(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work);
+  return await<MutationEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done, std::chrono::milliseconds within) {
+    mutate(space, std::move(mutation), within, std::move(executor), std::move(done), identity, retries, work);
   });
 }
 
@@ -804,8 +828,8 @@ void Context::Heads::mutate_delta(const heads::SpaceId& space, heads::MutationFa
 MutationEvidence Context::Heads::mutate_delta(const heads::SpaceId& space, heads::MutationFactory mutation, std::chrono::milliseconds deadline,
                                               std::optional<heads::ExternalIdentity> identity, size_t retries, dannan::sched::WorkContext work) {
   check_deadline(deadline);
-  return await<MutationEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done) {
-    mutate_delta(space, std::move(mutation), deadline, std::move(executor), std::move(done), identity, retries, work);
+  return await<MutationEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done, std::chrono::milliseconds within) {
+    mutate_delta(space, std::move(mutation), within, std::move(executor), std::move(done), identity, retries, work);
   });
 }
 
@@ -883,8 +907,8 @@ void Context::Registers::open(std::string name, heads::RegisterOptions options, 
 
 SpaceOpened Context::Registers::open(std::string name, heads::RegisterOptions options, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<SpaceOpened>(_node, deadline, [&](boost::asio::any_io_executor executor, Opened done) {
-    open(std::move(name), std::move(options), deadline, std::move(executor), std::move(done));
+  return await<SpaceOpened>(_node, deadline, [&](boost::asio::any_io_executor executor, Opened done, std::chrono::milliseconds within) {
+    open(std::move(name), std::move(options), within, std::move(executor), std::move(done));
   });
 }
 
@@ -905,8 +929,9 @@ void Context::Registers::reform(const heads::SpaceId& space, std::chrono::millis
 
 RegisterEvidence Context::Registers::reform(const heads::SpaceId& space, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterEvidence>(_node, deadline,
-                                 [&](boost::asio::any_io_executor executor, Committed done) { reform(space, deadline, std::move(executor), std::move(done)); });
+  return await<RegisterEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done, std::chrono::milliseconds within) {
+    reform(space, within, std::move(executor), std::move(done));
+  });
 }
 
 void Context::Registers::run(const heads::SpaceId& space, Build factory, bool delta, const char* origin, std::chrono::milliseconds deadline,
@@ -970,8 +995,8 @@ void Context::Registers::run(const heads::SpaceId& space, Build factory, bool de
 
 RegisterEvidence Context::Registers::commit(const heads::SpaceId& space, std::vector<heads::RegisterOp> ops, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done) {
-    commit(space, std::move(ops), deadline, std::move(executor), std::move(done));
+  return await<RegisterEvidence>(_node, deadline, [&](boost::asio::any_io_executor executor, Committed done, std::chrono::milliseconds within) {
+    commit(space, std::move(ops), within, std::move(executor), std::move(done));
   });
 }
 
@@ -1063,8 +1088,9 @@ void Context::Registers::get(const heads::SpaceId& space, std::string key, std::
 
 RegisterRead Context::Registers::get(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterRead>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, Read done) { get(space, std::move(key), deadline, std::move(executor), std::move(done)); });
+  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done, std::chrono::milliseconds within) {
+    get(space, std::move(key), within, std::move(executor), std::move(done));
+  });
 }
 
 void Context::Registers::get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
@@ -1077,8 +1103,8 @@ void Context::Registers::get_register(const heads::SpaceId& space, std::string k
 
 RegisterRead Context::Registers::get_register(const heads::SpaceId& space, std::string key, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done) {
-    get_register(space, std::move(key), deadline, std::move(executor), std::move(done));
+  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done, std::chrono::milliseconds within) {
+    get_register(space, std::move(key), within, std::move(executor), std::move(done));
   });
 }
 
@@ -1094,8 +1120,8 @@ void Context::Registers::list(const heads::SpaceId& space, std::string prefix, d
 RegisterList Context::Registers::list(const heads::SpaceId& space, std::string prefix, dannan::sched::Cursor<std::string> from, size_t operations,
                                       std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterList>(_node, deadline, [&](boost::asio::any_io_executor executor, Listed done) {
-    list(space, std::move(prefix), std::move(from), operations, deadline, std::move(executor), std::move(done));
+  return await<RegisterList>(_node, deadline, [&](boost::asio::any_io_executor executor, Listed done, std::chrono::milliseconds within) {
+    list(space, std::move(prefix), std::move(from), operations, within, std::move(executor), std::move(done));
   });
 }
 
@@ -1109,8 +1135,8 @@ void Context::Registers::get_at(const heads::SpaceId& space, heads::HeadIdentity
 
 RegisterRead Context::Registers::get_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done) {
-    get_at(space, at, std::move(key), deadline, std::move(executor), std::move(done));
+  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done, std::chrono::milliseconds within) {
+    get_at(space, at, std::move(key), within, std::move(executor), std::move(done));
   });
 }
 
@@ -1124,8 +1150,8 @@ void Context::Registers::get_register_at(const heads::SpaceId& space, heads::Hea
 
 RegisterRead Context::Registers::get_register_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string key, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done) {
-    get_register_at(space, at, std::move(key), deadline, std::move(executor), std::move(done));
+  return await<RegisterRead>(_node, deadline, [&](boost::asio::any_io_executor executor, Read done, std::chrono::milliseconds within) {
+    get_register_at(space, at, std::move(key), within, std::move(executor), std::move(done));
   });
 }
 
@@ -1140,8 +1166,8 @@ void Context::Registers::list_at(const heads::SpaceId& space, heads::HeadIdentit
 RegisterList Context::Registers::list_at(const heads::SpaceId& space, heads::HeadIdentity at, std::string prefix, dannan::sched::Cursor<std::string> from,
                                          size_t operations, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterList>(_node, deadline, [&](boost::asio::any_io_executor executor, Listed done) {
-    list_at(space, at, std::move(prefix), std::move(from), operations, deadline, std::move(executor), std::move(done));
+  return await<RegisterList>(_node, deadline, [&](boost::asio::any_io_executor executor, Listed done, std::chrono::milliseconds within) {
+    list_at(space, at, std::move(prefix), std::move(from), operations, within, std::move(executor), std::move(done));
   });
 }
 
@@ -1164,8 +1190,8 @@ void Context::Registers::changed(const heads::SpaceId& space, heads::HeadIdentit
 RegisterChanges Context::Registers::changed(const heads::SpaceId& space, heads::HeadIdentity before, heads::HeadIdentity after, std::string prefix,
                                             dannan::sched::Cursor<std::string> from, size_t operations, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<RegisterChanges>(_node, deadline, [&](boost::asio::any_io_executor executor, Changed done) {
-    changed(space, before, after, std::move(prefix), std::move(from), operations, deadline, std::move(executor), std::move(done));
+  return await<RegisterChanges>(_node, deadline, [&](boost::asio::any_io_executor executor, Changed done, std::chrono::milliseconds within) {
+    changed(space, before, after, std::move(prefix), std::move(from), operations, within, std::move(executor), std::move(done));
   });
 }
 
@@ -1366,8 +1392,9 @@ void Context::Tickets::wait(Ticket ticket, std::chrono::milliseconds deadline, b
 
 std::optional<WriteEvidence> Context::Tickets::wait(Ticket ticket, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<std::optional<WriteEvidence>>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, Done done) { wait(ticket, deadline, std::move(executor), std::move(done)); });
+  return await<std::optional<WriteEvidence>>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done, std::chrono::milliseconds within) {
+    wait(ticket, within, std::move(executor), std::move(done));
+  });
 }
 
 void Context::Tickets::wait_complete(Ticket ticket, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, Done done) {
@@ -1380,8 +1407,9 @@ void Context::Tickets::wait_complete(Ticket ticket, std::chrono::milliseconds de
 
 std::optional<WriteEvidence> Context::Tickets::wait_complete(Ticket ticket, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<std::optional<WriteEvidence>>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, Done done) { wait_complete(ticket, deadline, std::move(executor), std::move(done)); });
+  return await<std::optional<WriteEvidence>>(_node, deadline, [&](boost::asio::any_io_executor executor, Done done, std::chrono::milliseconds within) {
+    wait_complete(ticket, within, std::move(executor), std::move(done));
+  });
 }
 
 void Context::Tickets::wait(std::vector<Ticket> tickets, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, ManyDone done) {
@@ -1441,8 +1469,9 @@ void Context::Control::ensure_local(const ObjectId& id, std::chrono::millisecond
 
 store::ControlLocal Context::Control::ensure_local(const ObjectId& id, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<store::ControlLocal>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done) { ensure_local(id, deadline, std::move(executor), std::move(done)); });
+  return await<store::ControlLocal>(_node, deadline, [&](boost::asio::any_io_executor executor, LocalDone done, std::chrono::milliseconds within) {
+    ensure_local(id, within, std::move(executor), std::move(done));
+  });
 }
 
 store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids) {
@@ -1457,8 +1486,9 @@ void Context::Control::offer(const std::vector<ObjectId>& ids, std::chrono::mill
 
 store::ControlOffer Context::Control::offer(const std::vector<ObjectId>& ids, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<store::ControlOffer>(_node, deadline,
-                                    [&](boost::asio::any_io_executor executor, OfferDone done) { offer(ids, deadline, std::move(executor), std::move(done)); });
+  return await<store::ControlOffer>(_node, deadline, [&](boost::asio::any_io_executor executor, OfferDone done, std::chrono::milliseconds within) {
+    offer(ids, within, std::move(executor), std::move(done));
+  });
 }
 
 void Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor, CopiesDone done) {
@@ -1472,8 +1502,10 @@ void Context::Control::copies(const ObjectId& id, std::chrono::milliseconds dead
 
 store::DistributedStore::CopyCount Context::Control::copies(const ObjectId& id, std::chrono::milliseconds deadline) {
   check_deadline(deadline);
-  return await<store::DistributedStore::CopyCount>(
-      _node, deadline, [&](boost::asio::any_io_executor executor, CopiesDone done) { copies(id, deadline, std::move(executor), std::move(done)); });
+  return await<store::DistributedStore::CopyCount>(_node, deadline,
+                                                   [&](boost::asio::any_io_executor executor, CopiesDone done, std::chrono::milliseconds within) {
+                                                     copies(id, within, std::move(executor), std::move(done));
+                                                   });
 }
 
 // ---- Devices ----------------------------------------------------------------

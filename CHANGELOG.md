@@ -42,6 +42,9 @@ Changed:
   deadline now runs from the call. A call it ends in the queue never begins and is taken out of the queue; one begun
   late has only what is left; and a call still queued as the store stops is answered, where it was dropped. A `write`
   or `read` whose options name no deadline still has none of its own (`store_call_bound_test.cpp`).
+- **A blocking call returns by its deadline.** It waited up to five seconds past it for the answer. The operation is now
+  given the deadline less a tenth, 500 ms at most, and with no answer by the deadline the evidence says so in `why`, or,
+  for a result without one, the call throws as before.
 - **One space nobody can found no longer stops the node's work for the others.** A space whose founding was refused,
   for a member not heard from say, held back garbage collection for every space of the node, and stopped repair and
   the local stages in each pass that tried it; on a node waiting for another to found it, it held back what the

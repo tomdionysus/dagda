@@ -43,6 +43,10 @@ worker busy an asynchronous call is still answered by its deadline. A call answe
 began, so a write among them landed nowhere (`lost` and `settled`), and one that begins late has
 only what is left.
 
+The synchronous form returns by the deadline too. It gives the operation the deadline less a tenth, 500 ms at most,
+and keeps the rest for the answer. If none has arrived, evidence that has a `why` says that the deadline passed, and
+the work may yet land; an operation whose result has no `why` throws `std::runtime_error`.
+
 The executor must outlive stop(): calls in flight at stop are answered on it. Stopping a node
 answers every call still running, each on the executor it was given, so a hosted system stops
 the node (or its store) before it destroys any executor it handed to a call, never after.
