@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace dagda::store::message {
 namespace {
@@ -105,18 +107,77 @@ WritePrincipal decode_principal(Reader& reader) {
   return out;
 }
 
-bool says_classes(const ledger::PutClasses&) { return false; }
+bool says_classes(const ledger::PutClasses& classes) {
+  return classes.said != ledger::PutClasses::Said::nothing && (classes.classes.unknown || !classes.classes.names.empty());
+}
 
-void append_classes(Bytes&, const ledger::PutClasses&) {}
+namespace {
 
-void fetched_classes(Bytes&, size_t, const ledger::PutClasses&) {}
+// No principal's kind, so what follows an object's bytes is told from its first byte.
+constexpr uint8_t classes_mark = 0xff;
+constexpr uint8_t class_unknown = 1;
+constexpr uint8_t class_of_stored_kind = 2;
+constexpr uint8_t class_said_by_holder = 4;
 
-Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal, Bytes into, const ledger::PutClasses&) {
+void encode_classes(Writer& writer, const ledger::PutClasses& classes) {
+  if (!says_classes(classes)) return;
+  ledger::HeldLedger::check(classes);
+  const auto& held = classes.classes;
+  if (held.names.size() > ledger::HeldLedger::max_classes) throw std::invalid_argument("an object of more classes than a record keeps");
+  writer.u8(classes_mark);
+  writer.u8(static_cast<uint8_t>((held.unknown ? class_unknown : 0) | (held.stored_kind ? class_of_stored_kind : 0) |
+                                 (classes.said == ledger::PutClasses::Said::holder ? class_said_by_holder : 0)));
+  writer.u32(static_cast<uint32_t>(held.names.size()));
+  for (const auto& name : held.names) writer.string(name);
+}
+
+// What follows the mark.
+ledger::PutClasses decode_classes(Reader& reader) {
+  const auto flags = reader.u8();
+  if (flags > (class_unknown | class_of_stored_kind | class_said_by_holder)) throw DecodeError("invalid object class flags");
+  ledger::PutClasses out;
+  out.said = flags & class_said_by_holder ? ledger::PutClasses::Said::holder : ledger::PutClasses::Said::writer;
+  out.classes.unknown = flags & class_unknown;
+  out.classes.stored_kind = flags & class_of_stored_kind;
+  const auto count = reader.u32();
+  if (count > ledger::HeldLedger::max_classes) throw DecodeError("too many object classes");
+  for (uint32_t i = 0; i < count; ++i) {
+    auto name = reader.string(ledger::HeldLedger::max_class_name);
+    if (name.empty() || (!out.classes.names.empty() && name <= *out.classes.names.rbegin())) throw DecodeError("object classes out of order");
+    out.classes.names.insert(std::move(name));
+  }
+  if (!says_classes(out)) throw DecodeError("object classes that say nothing");
+  return out;
+}
+
+// What follows an object's bytes in a payload of its own: a principal, its classes, both or neither.
+template <typename Object>
+void decode_trailer(std::span<const uint8_t> payload, Reader& reader, Object& out) {
+  const auto next = [&] { return payload[payload.size() - reader.remaining()]; };
+  if (reader.remaining() && next() != classes_mark) out.principal = decode_principal(reader);
+  if (reader.remaining() && next() == classes_mark) {
+    (void)reader.u8();
+    out.classes = decode_classes(reader);
+  }
+  reader.finish();
+}
+
+}  // namespace
+
+void append_classes(Bytes& payload, const ledger::PutClasses& classes) {
+  Writer tail;
+  encode_classes(tail, classes);
+  payload.insert(payload.end(), tail.data().begin(), tail.data().end());
+}
+
+Bytes encode_object(const ObjectId& id, std::span<const uint8_t> data, const std::optional<WritePrincipal>& principal, Bytes into,
+                    const ledger::PutClasses& classes) {
   // The writer's bytes, laid out in one allocation of the exact size: an extent
   // written through a growing buffer is copied and its pages zeroed again.
   if (data.size() > 0xffffffffull) throw std::length_error("encoded blob too large");
   Writer tail;
   if (principal) encode_principal(tail, *principal);
+  encode_classes(tail, classes);
   const auto& trailer = tail.data();
   Bytes out = std::move(into);
   out.clear();
@@ -154,8 +215,7 @@ ObjectPayload decode_object(std::span<const uint8_t> payload) {
   ObjectPayload out;
   out.id = read_id(reader);
   out.data = reader.bytes(max_object_bytes);
-  if (reader.remaining()) out.principal = decode_principal(reader);
-  reader.finish();
+  decode_trailer(payload, reader, out);
   return out;
 }
 
@@ -164,8 +224,7 @@ ObjectView decode_object_view(std::span<const uint8_t> payload) {
   ObjectView out;
   out.id = read_id(reader);
   out.data = reader.view_bytes(max_object_bytes);
-  if (reader.remaining()) out.principal = decode_principal(reader);
-  reader.finish();
+  decode_trailer(payload, reader, out);
   return out;
 }
 
@@ -451,8 +510,10 @@ Bytes encode_fetched(const std::vector<FetchedObject>& objects) {
   Writer writer;
   writer.u32(static_cast<uint32_t>(objects.size()));
   for (const auto& object : objects) {
-    writer.u8(static_cast<uint8_t>(object.as));
+    const bool classed = object.as == Fetched::sent && object.classes && says_classes(*object.classes);
+    writer.u8(static_cast<uint8_t>(classed ? Fetched::sent_classed : object.as));
     if (object.as == Fetched::sent) writer.bytes(object.data);
+    if (classed) encode_classes(writer, *object.classes);
   }
   return writer.take();
 }
@@ -473,10 +534,17 @@ std::span<uint8_t> fetched_room(Bytes& payload, size_t mark, uint64_t size) {
   return std::span<uint8_t>(payload).subspan(start);
 }
 
+void fetched_classes(Bytes& payload, size_t mark, const ledger::PutClasses& classes) {
+  if (mark >= payload.size()) throw std::logic_error("fetch reply mark past its end");
+  if (!says_classes(classes)) return;
+  append_classes(payload, classes);
+  payload[mark] = static_cast<uint8_t>(Fetched::sent_classed);
+}
+
 std::vector<FetchedObject> decode_fetched(std::span<const uint8_t> payload, size_t expected) {
   std::vector<FetchedObject> out;
   out.reserve(expected);
-  for (const auto& view : decode_fetched_view(payload, expected)) out.push_back({view.as, Bytes(view.data.begin(), view.data.end())});
+  for (const auto& view : decode_fetched_view(payload, expected)) out.push_back({view.as, Bytes(view.data.begin(), view.data.end()), view.classes});
   return out;
 }
 
@@ -487,11 +555,16 @@ std::vector<FetchedView> decode_fetched_view(std::span<const uint8_t> payload, s
   out.reserve(expected);
   for (size_t i = 0; i < expected; ++i) {
     const auto as = reader.u8();
-    if (as > static_cast<uint8_t>(Fetched::left)) throw DecodeError("invalid fetch answer");
+    if (as > static_cast<uint8_t>(Fetched::sent_classed)) throw DecodeError("invalid fetch answer");
+    const bool classed = as == static_cast<uint8_t>(Fetched::sent_classed);
     FetchedView object;
-    object.as = static_cast<Fetched>(as);
+    object.as = classed ? Fetched::sent : static_cast<Fetched>(as);
     if (object.as == Fetched::sent) object.data = reader.view_bytes(max_object_bytes);
-    out.push_back(object);
+    if (classed) {
+      if (reader.u8() != classes_mark) throw DecodeError("fetched object without its classes");
+      object.classes = decode_classes(reader);
+    }
+    out.push_back(std::move(object));
   }
   reader.finish();
   return out;
