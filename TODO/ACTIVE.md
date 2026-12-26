@@ -22,11 +22,21 @@ announcement waits for fresh yeses. Dagda holds no claim on the Pis at this mome
      KNOWN: three backtraces, about 13 s and 17 s apart, all show node 2's owed thread waiting inside `settle_owed` ->
      `put_on` -> `call_and_wait` (a DATA copy to a peer); owed copies 2, control 2; node 1 holds neither the copy nor
      its claim. The pass never gets past that call, so control debts and claims are never reached.
-     NOT KNOWN: whether it is one call that is never answered or one call after another timing out.
-     Next: the deadlines (`object_transfer_call`, `peer_call_watch()` at `distributed_store.cpp:5473`), and the watch:
-     Dannan 0.16.0's simulated transport now keeps the call's own watch (`sim/nodes.h` 155, 397), and the fixture's
-     `WorldBoundTransport::watch_call` keeps a second one, said in its comment to go when Dannan's does.
-     `run_paced` spins by design; 100% CPU on the test's thread is no fault.
+     READ, NOT YET PROVEN BY A RUN: `has_on` (`distributed_store.cpp:3679`) is `probe_on(...).value_or(false)`, so
+     a peer that does not answer the presence question is taken to lack the object, and `settle_owed` (2272, 2289)
+     then sends it the bytes. A pass that starts while the peer is stopped but still counted present asks, hears
+     nothing for `control_call` (2 s in the case), and puts to a node that is not there. In the simulation nothing
+     but the call's own watch ends that put: `peer_call_watch()` is `call_no_progress`, 300 s, and
+     `object_transfer_call` is 30 minutes; closing a route ends no call there. The case waits 60 s. The owed thread
+     is serial, so control debts and the claims walk wait behind it. Prompt replication (3067) reads silence as
+     "lacks it" the same way.
+     TO PROVE: a temporary line in `settle_owed` giving the probe's answer, the peer and the times of the put.
+     THE MEND, if proven: `settle_owed` uses `probe_on`; no answer leaves the debt owed and sends nothing. Its own
+     forced case first, red: a present peer whose `have_object` goes unanswered is sent no `put_object`, and the
+     pass goes on to the control debts. Prompt replication's line is to be judged with it. Why the case passed on
+     Dannan 0.15.0 is not established (0.16.0 changed when a route closes and the calls' watch).
+     The fixture's own `watch_call` (`sim_nodes.h` 199) duplicates the watch both Dannans keep, and its comment says
+     to remove it: a tidy of its own, not the fault.
   build node C: `/root/dagda-base` (build dir `build`, Dannan prefix `/root/dagda-0160c/prefix`, dumps `bt-*.log`). Its
   `src/dagda/test/sim_store_test.cpp` carries a temporary dump and is NOT to be copied back: put
   `/root/dagda-base/sim_store_test.orig` in its place before any gate or red run.
@@ -74,7 +84,12 @@ for a read; that merged data needs no founding; that one place decides whether a
 the stop: the law text; Ilmarinen's held-token question; `durable` after a clean stop.
 
 **Who waits on what.**
-- Dagda waits on Dannan: a reply to the answer on entry 110 (below); the asynchronous `UserStore`; the 4.7 model
+- **OWED TO DANNAN (its seventh pass, entries 115 to 119, sha256 cbe832b1):** (a) is its narrowing right, that an
+  adopter's state may be chosen for a set NO formation has opened since the new founding, and is evidence only for
+  every other set; does any order break it? (b) Entry 115 (3.7, Aonbharr): do Dagda's merged reads give each entry's
+  version today, a removal's marker included, opaque, storable in a value, comparable as "covers" by the merge's
+  own order, or is it for the header's third revision? Its model is written and has never been compiled.
+- Dagda waits on Dannan: the asynchronous `UserStore`; the 4.7 model
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
   binding file. On LDC: which hosts besides Lir want the UserStore adapter.
 - Entry 110, ANSWERED to Dannan 2026-12-26 (LDC to be told): yes for a restored member, with three collisions. (1)
