@@ -74,9 +74,15 @@ announcement waits for fresh yeses.
      `dagda/object_claims`), or it would pull a copy of a class with fewer copies than the store's. (c) Each site above
      asks for the count and capability of the object, not of the store. (d) A mark naming a class the domain has not, or a
      damaged journal, is unknown class: copied as wanted, never removed.
-   - *To check before the tests:* whether repair ever removes a surplus copy; how a damaged `owed_copies` journal is
-     answered at open; what a host's config of `replication` means once classes are given; Dagda 0.5.0's tolerance of
-     a new file in the state (the revert rule: names at the top levels only as already settled).
+   - *Checked (2026-12-26).* Repair removes a surplus copy in one place, `DistributedStore::finish_push`: enough keepers,
+     this node not one of them, and no claim here. That drop is refused while the object's class is unknown. A sealed
+     journal that is damaged is cut at the first bad frame, so later marks vanish: "no mark" may mean the stored kind's
+     class only while no cut has happened. The cut is recorded durably first (`SealedJournal::replay`'s `before_cut`), and from
+     then an unmarked object is of unknown class until a holder or a new write names it.
+   - *Still to check:* what a host's `replication` means once classes are given; Dagda 0.5.0's tolerance of a new file
+     under the state's `ledger/`; the cost of a mark's sync for each small object (batch it with the store's own sync).
+   - *Order:* the class journal alone with its tests (branch `feature/object-classes`, off feature/read-answers), then
+     the wire, then placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
      a pull asks before it moves bytes.
