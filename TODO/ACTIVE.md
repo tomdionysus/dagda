@@ -321,7 +321,7 @@ the stop: the law text; Ilmarinen's held-token question; `durable` after a clean
   cover, cannot say (expired, marker dropped, restored copy; a claim is never given up on it). Keep-both spaces
   compare the dot against the head's clock, never the stamp; the version is a whole key's register's. (c) Macha's
   condition on 110 agreed: an old store answers nothing for the set's REGISTERS only.
-- Dagda waits on Dannan: the asynchronous `UserStore`; the 4.7 model
+- Dagda waits on Dannan: the asynchronous `UserStore` on its develop (header read at 672bb599, five points sent, answer awaited); the 4.7 model
   (step 12 only) and its result for entry 92; `registers.h`'s final shape; whether Dannan at Macha's pin opens over a
   binding file. On LDC: Lugh's view of the UserStore
   adapter.
@@ -625,7 +625,7 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   levelling into bounded keeps (its two settings: registers, value bytes), the last one alone changing `held_as` and `state_of`;
   (2) a round named to `value()` or in `base` is the round as stored; (3) the engine empties names not in the level, and only
   `drop()` clears a set. A state with only `promised` set is kept, in neither the summary nor `removals()`; only a wholly default
-  state is dropped. Waiting on Dannan: `UserStore`'s final header on its develop, ahead of its code, for the adapter.
+  state is dropped. `UserStore`'s header: see Decisions, "The administrators' store port".
 - **Step 2 in progress, the one base:** branch `feature/cluster-base` (d97cd85d9, local only until it has built), now
   the main checkout's branch, so the code index reads the tree being worked on. It is the stack with the contract
   header and `feature/dannan-0160` merged. The merge's five conflicts were the 0.16.0 line's move of message types from
@@ -1673,6 +1673,17 @@ answer exists only this node's own claims are released.
 ### Whether a value says all is read from its record, not asked of the typed value (Dagda, 2026-12-26)
 `TreeRecordShape::says_all`, true unless a codec sets it. Why: a space holds only the untyped `TreeShape`, and what matters is what
 the stored bytes can say, also for a value an older build wrote. Where each refusal stands is in the reachability design.
+
+### The administrators' store port: Dagda can keep it (2026-12-26, to Dannan; from reading, nothing written or run)
+Dannan's `UserStore` at 672bb599 is accepted. The adapter's space: later write wins, markers kept for good, `tombstone_wins`, a
+majority asked of its commits. So it needs step 7 only, not step 6's delete rule.
+- Removed keys: the adapter walks the whole map at one head, as `list` gives live keys only.
+- `behind` is false only when `caught_up` holds and `CaughtUp::behind` is empty: with a majority asked, `caught_up` alone can hold
+  while a member in reach is ahead. It is read from the kept standing; no node is asked.
+- `MutationSettled::short_of_majority` is "made, short"; `may_land` is `timed_out`.
+Asked of Dannan: name the removes that found nothing (on a node behind, the entry may still arrive and stand); say what `spread` is
+when nothing changed (proposed 0 of 0); accept a majority as the spread sought, so a member down costs no change its whole
+deadline; bound a value at 64 KiB (`RegisterMap::value_max_bytes`); say that the watch may be told when `behind` alone changes.
 
 ### The administrators' adapter is in the one release; collection is continuous (through LDC, 2026-12-26)
 "Include them" (the maintainer): Dannan's admin kit, page base and `UserStore` are in the one release, so the adapter (entry 135)
