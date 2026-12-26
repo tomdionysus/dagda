@@ -193,6 +193,11 @@ class NeutralMutation final : public Mutation {
       carry(key);
     }
     out.control.insert(out.control.end(), _named.begin(), _named.end());
+    for (const auto& id : named_by(_delta.set_notes, names_control)) out.control.push_back(id);
+    for (const auto& id : named_by(_delta.set_notes, names_data)) {
+      out.data.push_back(id);
+      out.brought.push_back(id);
+    }
     return out;
   }
 

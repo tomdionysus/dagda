@@ -54,6 +54,12 @@ struct DAGDA_EXPORT HeadFields {
   /// head, so an owner's codec keeps the flag in a form a build that does not know it refuses
   /// (UnknownForm). False on every head that does not record it.
   bool values_say_references = false;
+  /// What the head itself names beside its tree: DATA objects, and CONTROL ones such as a retirement
+  /// batch. A head with values_say_references says all of them here, for the collector knows no
+  /// other word of them: one left out is released and collected. Unread on any other head.
+  std::vector<ObjectId> named_data{};
+  /// The CONTROL objects the head names beside its tree; see named_data.
+  std::vector<ObjectId> named_control{};
 };
 
 /// The bytes of a head space are the owner's (the plan's section 2.0): Dagda holds

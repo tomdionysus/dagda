@@ -264,6 +264,35 @@ void a_named_control_object(size_t others) {
 TEST(NodeDeclaredSpaces, AControlObjectNamedInTheLeafStaysWhileNamed) { a_named_control_object(0); }
 TEST(NodeDeclaredSpaces, AControlObjectNamedInAChildRecordStaysWhileNamed) { a_named_control_object(600); }
 
+// A head may name objects beside its tree, of either kind. They live as what a value names does: kept
+// while the head names them, gone once it does not.
+TEST(NodeDeclaredSpaces, WhatTheHeadNamesBesideItsTreeStaysWhileItDoes) {
+  Bed bed;
+  auto& a = bed.cluster.add("a", bed.options());
+  a.start();
+  const auto space = open_space(a);
+  ASSERT_TRUE(declare(a, space));
+  const auto data = data_object(a, 53);
+  const auto control = control_object(a, 54);
+  const auto data_note = test::names_data + store::to_string(data);
+  const auto control_note = test::names_control + store::to_string(control);
+  ASSERT_TRUE(edit(a, space, [&](test::NeutralEditing& editing) {
+    editing.set_note(data_note, "yes");
+    editing.set_note(control_note, "yes");
+  }));
+  collect(a, bed.wall);
+  EXPECT_TRUE(a.data().has(data)) << "deleted under the head that names it";
+  EXPECT_TRUE(a.control().has(control)) << "deleted under the head that names it";
+  ASSERT_TRUE(edit(a, space, [&](test::NeutralEditing& editing) {
+    editing.erase_note(data_note);
+    editing.erase_note(control_note);
+  }));
+  collect(a, bed.wall);
+  EXPECT_FALSE(a.data().has(data));
+  EXPECT_FALSE(a.control().has(control));
+  a.stop();
+}
+
 // Forced test 6: a merge brings a value that cannot say all it references from a side that had not
 // heard of the declaration. While it stands nothing the space claims goes, and Status names its key;
 // written again, what nothing names goes.

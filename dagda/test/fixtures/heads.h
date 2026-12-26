@@ -40,6 +40,7 @@
 #include "dagda/test/fixtures/root.h"
 #include "dagda/test/fixtures/tree.h"
 #include "dannan/contract/thread_safety.h"
+#include "dannan/encoding/base.h"
 #include "dannan/test/fixtures/stepped_time.h"
 #include "dannan/test/fixtures/temp_dir.h"
 
@@ -265,6 +266,20 @@ inline std::optional<NeutralDelta> neutral_delta(const NeutralHead& before, cons
 // The note that is the neutral head's HeadFields::values_say_references.
 inline constexpr const char* declared_note = "declared";
 
+// Notes by which a neutral head names an object beside its tree, a retirement batch's among them:
+// the prefix, then the id in hex.
+inline constexpr const char* names_data = "names/data/";
+inline constexpr const char* names_control = "names/control/";
+inline std::vector<ObjectId> named_by(const NeutralNotes& notes, const std::string& prefix) {
+  std::vector<ObjectId> out;
+  for (auto at = notes.lower_bound(prefix); at != notes.end() && at->first.starts_with(prefix); ++at) {
+    const auto unhexed = dannan::encoding::unhex(at->first.substr(prefix.size()));
+    if (!unhexed || unhexed->size() != 32) throw DecodeError("bad neutral object name");
+    std::copy(unhexed->begin(), unhexed->end(), out.emplace_back().bytes.begin());
+  }
+  return out;
+}
+
 inline NeutralTree& replay_tree() {
   static NeutralTree tree = neutral_tree();
   return tree;
@@ -316,6 +331,9 @@ class NeutralCodec final : public Codec {
       fields.policy.insert(fields.policy.end(), at->first.begin(), at->first.end());
       fields.policy.insert(fields.policy.end(), at->second.begin(), at->second.end());
     }
+    fields.named_data = named_by(head.notes.get(), names_data);
+    fields.named_control = named_by(head.notes.get(), names_control);
+    for (const auto& id : named_by(head.notes.get(), "batch/")) fields.named_control.push_back(id);
     return fields;
   }
   uint64_t resident_bytes(const State& state) const override {
