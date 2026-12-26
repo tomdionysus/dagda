@@ -39,11 +39,13 @@ void register_types(dannan::Routes& routes, const Types& types) {
   add(types.get_committed);
   add(types.get_current);
   add(types.get_identity);
+  add(types.get_authors);
   add(types.notice, false, true);
   add(types.record_reply);
   add(types.identity_reply);
   add(types.history_entry_reply);
   add(types.heads_reply);
+  add(types.authors_reply);
 }
 
 Bytes encode_hash(const Hash256& hash) {
@@ -87,6 +89,26 @@ HeadIdentity decode_identity(std::span<const uint8_t> payload) {
   identity.hash.bytes = reader.fixed<32>();
   reader.finish();
   return identity;
+}
+
+Bytes encode_authors(const Replica::OwnAuthors& authors) {
+  Writer writer;
+  writer.u32(static_cast<uint32_t>(authors.own.size()));
+  for (const auto& author : authors.own) writer.fixed(author.bytes);
+  writer.u8(authors.node ? 1 : 0);
+  if (authors.node) writer.fixed(authors.node->bytes);
+  return writer.take();
+}
+
+Replica::OwnAuthors decode_authors(std::span<const uint8_t> payload) {
+  Reader reader(payload);
+  Replica::OwnAuthors authors;
+  for (auto left = reader.u32(); left > 0; --left) authors.own.push_back(NodeId{reader.fixed<16>()});
+  const auto node = reader.u8();
+  if (node > 1) throw DecodeError("an authors reply's node flag is neither yes nor no");
+  if (node) authors.node = NodeId{reader.fixed<16>()};
+  reader.finish();
+  return authors;
 }
 
 Bytes with_space(Bytes payload, const std::optional<SpaceId>& space) {

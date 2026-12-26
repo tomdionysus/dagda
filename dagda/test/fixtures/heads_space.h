@@ -336,11 +336,13 @@ inline heads::message::Types owner_types() {
   types.get_committed = "owner/heads/get_committed";
   types.get_current = "owner/heads/get_current";
   types.get_identity = "owner/heads/get_identity";
+  types.get_authors = "owner/heads/get_authors";
   types.notice = "owner/heads/notice";
   types.record_reply = "owner/heads/record_reply";
   types.identity_reply = "owner/heads/identity_reply";
   types.history_entry_reply = "owner/heads/history_entry_reply";
   types.heads_reply = "owner/heads/heads_reply";
+  types.authors_reply = "owner/heads/authors_reply";
   return types;
 }
 

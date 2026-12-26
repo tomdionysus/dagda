@@ -22,6 +22,7 @@
 
 #include "dagda/context.h"
 #include "dagda/heads/control_node_store.h"
+#include "dagda/heads/messages.h"
 #include "dagda/heads/space.h"
 #include "dagda/heads/spaces.h"
 #include "dagda/node.h"
@@ -377,35 +378,124 @@ TEST(NodeDeclaredSpaces, ControlNoClaimWasReleasedForStays) {
   a.stop();
 }
 
+// Two nodes with a declared space open on both; `a` writes it and `b` collects.
+struct Pair {
+  Bed bed;
+  ClusterNode& a = bed.cluster.add("a", bed.options(2));
+  ClusterNode& b = bed.cluster.add("b", bed.options(2));
+  heads::SpaceId space{};
+  heads::NodeId author{};
+
+  void open() {
+    bed.cluster.start_all();
+    ASSERT_TRUE(bed.cluster.converged());
+    space = open_space(a);
+    ASSERT_EQ(open_space(b), space);
+    const auto declared = declare(a, space);
+    ASSERT_TRUE(declared);
+    author = declared.author;
+  }
+  // An object `a` names under `key`, held and claimed on both.
+  store::ObjectId named(const std::string& key, uint64_t n) {
+    const auto id = data_object(a, n);
+    EXPECT_EQ(data_object(b, n), id);
+    EXPECT_TRUE(put(a, space, key, {ref_to(id)}));
+    EXPECT_TRUE(test::wait_until([&] { return b.claims().claims(RetentionClass::data, id).adds.contains(author); }))
+        << "the peer's claim never reached this node";
+    return id;
+  }
+  // `a` writes `key` again with no reference, and `b` reads it.
+  void replace(const std::string& key) {
+    ASSERT_TRUE(put(a, space, key, {}));
+    ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
+  }
+  // What `a` answers when asked its authors; none, as itself.
+  void answer(std::function<dannan::net::Handled()> with) {
+    if (!with) return a.interpose({});
+    a.interpose([with = std::move(with)](dannan::net::MessageType type, const dannan::membership::NodeRecord&,
+                                         const dannan::net::Message&) -> std::optional<dannan::net::Handled> {
+      if (type != heads::message::Types{}.get_authors) return std::nullopt;
+      return with();
+    });
+  }
+};
+
+dannan::net::Handled refused() { return dannan::net::Handled::failed(503, "refused", "refused by the test"); }
+
 // A value names no writer, so a peer's author is proven by that peer's own answer: what the peer
 // replaced goes here too, and what it still names stays.
 TEST(NodeDeclaredSpaces, WhatAPeerReplacedGoesHereToo) {
-  Bed bed;
-  auto& a = bed.cluster.add("a", bed.options(2));
-  auto& b = bed.cluster.add("b", bed.options(2));
-  bed.cluster.start_all();
-  ASSERT_TRUE(bed.cluster.converged());
-  const auto space = open_space(a);
-  ASSERT_EQ(open_space(b), space);
-  ASSERT_TRUE(declare(a, space));
-  const auto dropped = data_object(a, 47);
-  ASSERT_EQ(data_object(b, 47), dropped);
-  const auto kept = data_object(a, 48);
-  ASSERT_EQ(data_object(b, 48), kept);
-  const auto first = put(a, space, "k", {ref_to(dropped)});
-  ASSERT_TRUE(first);
-  ASSERT_TRUE(put(a, space, "kept", {ref_to(kept)}));
-  ASSERT_TRUE(test::wait_until([&] {
-    const auto under = [&](const store::ObjectId& id) { return b.claims().claims(RetentionClass::data, id).adds.contains(first.author); };
-    return under(dropped) && under(kept);
-  })) << "the peer's claims never reached this node";
-  ASSERT_TRUE(put(a, space, "k", {}));
-  ASSERT_TRUE(b.api().heads().read(space, HeadRead::converged, call_deadline).finished);
-  collect(b, bed.wall);
-  EXPECT_FALSE(b.data().has(dropped));
-  EXPECT_TRUE(b.data().has(kept));
-  a.stop();
-  b.stop();
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  const auto dropped = pair.named("k", 47);
+  const auto kept = pair.named("kept", 48);
+  ASSERT_NO_FATAL_FAILURE(pair.replace("k"));
+  collect(pair.b, pair.bed.wall);
+  EXPECT_FALSE(pair.b.data().has(dropped));
+  EXPECT_TRUE(pair.b.data().has(kept));
+}
+
+// A peer that does not answer, as one of an older build does not, proves nothing and what it replaced
+// stays; the space is quiet from then on, and it goes once the peer has answered.
+TEST(NodeDeclaredSpaces, WhatAPeerReplacedStaysUntilItAnswersForItsAuthor) {
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  pair.answer(refused);
+  const auto dropped = pair.named("k", 51);
+  ASSERT_NO_FATAL_FAILURE(pair.replace("k"));
+  collect(pair.b, pair.bed.wall);
+  EXPECT_TRUE(pair.b.data().has(dropped)) << "released under an author nobody answered for";
+  pair.answer({});
+  collect(pair.b, pair.bed.wall);
+  EXPECT_FALSE(pair.b.data().has(dropped));
+}
+
+// An id a peer calls a node's is no space's own, whatever else is said of it.
+TEST(NodeDeclaredSpaces, AnAuthorAnsweredForAsANodesIdFreesNothing) {
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  pair.answer([author = pair.author] {
+    return dannan::net::Handled::processed(dannan::net::Message{heads::message::Types{}.authors_reply, heads::message::encode_authors({{author}, author}), {}});
+  });
+  const auto dropped = pair.named("k", 52);
+  ASSERT_NO_FATAL_FAILURE(pair.replace("k"));
+  collect(pair.b, pair.bed.wall);
+  EXPECT_TRUE(pair.b.data().has(dropped));
+}
+
+// What a peer answered is kept over a restart, so its garbage goes though it answers no more.
+TEST(NodeDeclaredSpaces, WhatAPeerAnsweredOfItsAuthorIsKept) {
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  sweep(pair.b);
+  pair.answer(refused);
+  pair.b.restart();
+  ASSERT_TRUE(pair.bed.cluster.converged());
+  ASSERT_EQ(open_space(pair.b), pair.space);
+  const auto dropped = pair.named("k", 53);
+  ASSERT_NO_FATAL_FAILURE(pair.replace("k"));
+  collect(pair.b, pair.bed.wall);
+  EXPECT_FALSE(pair.b.data().has(dropped));
+}
+
+// Asked, a node answers with the authors it made for the space, and only those, from its own record.
+TEST(NodeDeclaredSpaces, ANodeAnswersForTheAuthorsItMade) {
+  Pair pair;
+  ASSERT_NO_FATAL_FAILURE(pair.open());
+  std::optional<dannan::membership::NodeRecord> peer;
+  for (const auto& record : pair.b.context().nodes().active())
+    if (record.id == pair.a.id()) peer = record;
+  ASSERT_TRUE(peer);
+  const heads::message::Types types;
+  const auto reply = pair.b.context().routes().call_and_wait(*peer, types.get_authors, heads::message::with_space({}, pair.space),
+                                                             dannan::sched::FrameType::speculative, call_deadline);
+  ASSERT_TRUE(reply.reply.has_value()) << reply.failure;
+  ASSERT_EQ(reply.reply->type, types.authors_reply);
+  const auto answered = heads::message::decode_authors(reply.reply->payload);
+  const auto held = pair.a.dagda_node().spaces()->find(pair.space)->replica().own_authors();
+  EXPECT_EQ(answered.own, held.own);
+  EXPECT_EQ(answered.node, held.node);
+  EXPECT_EQ(answered.own.front(), pair.author);
 }
 
 }  // namespace

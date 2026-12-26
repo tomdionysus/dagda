@@ -15,6 +15,7 @@
 
 #include "dagda/export.h"
 #include "dagda/heads/record.h"
+#include "dagda/heads/replica.h"
 #include "dagda/heads/sealed_file.h"
 #include "dannan/context.h"
 #include "dannan/net/routes.h"
@@ -67,6 +68,7 @@ struct DAGDA_EXPORT Types {
   Named get_committed{"dagda/heads/get_committed"};
   Named get_current{"dagda/heads/get_current"};
   Named get_identity{"dagda/heads/get_identity"};
+  Named get_authors{"dagda/heads/get_authors"};
   // One way, to every peer.
   Named notice{"dagda/heads/notice"};
   // Replies.
@@ -74,6 +76,7 @@ struct DAGDA_EXPORT Types {
   Named identity_reply{"dagda/heads/identity_reply"};
   Named history_entry_reply{"dagda/heads/history_entry_reply"};
   Named heads_reply{"dagda/heads/heads_reply"};
+  Named authors_reply{"dagda/heads/authors_reply"};
 };
 
 // Registers each type's wire rules (not their handlers) on `routes`, by its name. Before
@@ -92,6 +95,11 @@ DAGDA_EXPORT uint64_t decode_notice(std::span<const uint8_t> payload);
 // identity_reply: the generation, then the hash.
 DAGDA_EXPORT Bytes encode_identity(const HeadIdentity& identity);
 DAGDA_EXPORT HeadIdentity decode_identity(std::span<const uint8_t> payload);
+
+// authors_reply: the answering node's own authors in the space, a count and each, then whether a node id
+// follows and that id.
+DAGDA_EXPORT Bytes encode_authors(const Replica::OwnAuthors& authors);
+DAGDA_EXPORT Replica::OwnAuthors decode_authors(std::span<const uint8_t> payload);
 
 // A space other than the one an owner's peers expect adds its id after the form, so
 // the first space's payloads carry no byte more than the owner's decoders allow; its

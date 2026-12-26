@@ -191,6 +191,22 @@ const Registration identity_reply(
     },
     [] { return std::vector<Bytes>{heads::message::encode_identity({5, sample_id(2)})}; });
 
+const Registration authors_reply(
+    "heads_authors",
+    [](std::span<const uint8_t> data) {
+      try {
+        (void)heads::message::decode_authors(data);
+      } catch (const DecodeError&) {
+      }
+    },
+    [] {
+      dannan::identity::NodeId one;
+      one.bytes.fill(0x01);
+      dannan::identity::NodeId two;
+      two.bytes.fill(0x02);
+      return std::vector<Bytes>{heads::message::encode_authors({}), heads::message::encode_authors({{one}, two})};
+    });
+
 // A request or reply with a space id after its form, and a request with no form.
 const Registration addressed(
     "heads_addressed",

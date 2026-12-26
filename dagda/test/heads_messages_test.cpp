@@ -115,21 +115,9 @@ struct Recorder final : dannan::Routes {
 };
 
 std::vector<message::Named> all_of(const message::Types& n) {
-  return {n.put_history_entry,
-          n.put_commit,
-          n.accept_commit,
-          n.get_history_entry,
-          n.has_history_entry,
-          n.get_heads,
-          n.get_history_record,
-          n.get_committed,
-          n.get_current,
-          n.get_identity,
-          n.notice,
-          n.record_reply,
-          n.identity_reply,
-          n.history_entry_reply,
-          n.heads_reply};
+  return {n.put_history_entry,  n.put_commit,     n.accept_commit,       n.get_history_entry, n.has_history_entry, n.get_heads,
+          n.get_history_record, n.get_committed,  n.get_current,         n.get_identity,      n.get_authors,       n.notice,
+          n.record_reply,       n.identity_reply, n.history_entry_reply, n.heads_reply,       n.authors_reply};
 }
 
 // C14. Three mutations ordered, per peer (H26), and no other, under Dagda's names and an owner's.
@@ -280,6 +268,14 @@ TEST(HeadsWire, EveryPayloadIsTheFormsKnownAnswer) {
   EXPECT_EQ(identity.size(), 40u);
   EXPECT_EQ(message::decode_identity(identity), (HeadIdentity{9, filled(0x77)}));
 
+  // The authors reply: u32 count and each, then u8 and the node id where one is known.
+  const auto authors = message::encode_authors({{high, low}, low});
+  EXPECT_EQ(authors, bytes_of("00000002" + repeated("02", 16) + repeated("01", 16) + "01" + repeated("01", 16)));
+  EXPECT_EQ(message::decode_authors(authors).own, (std::vector<NodeId>{high, low}));
+  EXPECT_EQ(message::decode_authors(authors).node, low);
+  EXPECT_EQ(message::encode_authors({}), bytes_of("0000000000"));
+  EXPECT_FALSE(message::decode_authors(bytes_of("0000000000")).node);
+
   // A notice: the generation alone. A hash request: the hash alone.
   EXPECT_EQ(message::encode_notice(0x10), bytes_of("0000000000000010"));
   EXPECT_EQ(message::decode_notice(bytes_of("0000000000000010")), 0x10u);
@@ -301,6 +297,9 @@ TEST(HeadsWire, NoFormTakesATrailingByteAndAnIdIsOnlyAnId) {
   EXPECT_THROW((void)message::decode_hash(trailing(hash)), DecodeError);
   EXPECT_THROW((void)message::decode_notice(trailing(message::encode_notice(1))), DecodeError);
   EXPECT_THROW((void)message::decode_identity(trailing(message::encode_identity({1, filled(1)}))), DecodeError);
+  EXPECT_THROW((void)message::decode_authors(trailing(message::encode_authors({}))), DecodeError);
+  EXPECT_THROW((void)message::decode_authors(bytes_of("0000000002")), DecodeError) << "neither yes nor no";
+  EXPECT_THROW((void)message::decode_authors(bytes_of("ffffffff00")), DecodeError) << "more counted than sent";
 
   const auto space = filled(0x99);
   const auto decode = [](std::span<const uint8_t> bytes) { return message::decode_hash(bytes); };
