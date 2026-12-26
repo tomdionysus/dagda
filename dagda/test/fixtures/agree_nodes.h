@@ -25,6 +25,7 @@
 #include "dagda/test/fixtures/ledger.h"
 #include "dannan/agree/agreement.h"
 #include "dannan/net/message.h"
+#include "dannan/net/progress.h"
 #include "dannan/test/fixtures/sim/disk.h"
 #include "dannan/test/fixtures/sim/world.h"
 
@@ -74,9 +75,12 @@ class AgreeNodes {
     node.agreement = std::make_unique<dannan::agree::Agreement>(
         world.io.get_executor(), node.id, epoch, dannan::agree::Agreement::Table{slots, _genesis},
         [this, i](const dannan::identity::NodeId& to, dannan::net::MessageType type, dannan::net::Bytes payload, std::chrono::milliseconds deadline,
-                  Answer done) { send(i, index(to), type, std::move(payload), deadline, std::move(done)); },
+                  std::chrono::milliseconds silence, dannan::net::Progress, Answer done) {
+          // A message arrives whole or not at all here, so silence is time without the answer.
+          send(i, index(to), type, std::move(payload), silence.count() > 0 ? std::min(deadline, silence) : deadline, std::move(done));
+        },
         [](const dannan::identity::NodeId&, const std::string&) { return true; }, &_time,
-        [this](std::chrono::milliseconds after, std::function<void()> task) { world.after(static_cast<uint64_t>(after.count()), std::move(task)); },
+        [this](std::chrono::milliseconds after, std::function<void()> task) { return world.schedule_cancel(after, std::move(task)); },
         [this, i](const std::string& key, std::optional<dannan::net::Bytes> value) {
           if (value)
             _adverts[{i, key}] = std::move(*value);
@@ -102,7 +106,11 @@ class AgreeNodes {
         },
         std::move(genesis),
         [this, i](const dannan::identity::NodeId& to, dannan::net::MessageType type, dannan::net::Bytes payload, std::chrono::milliseconds deadline,
-                  Answer done) { send(i, index(to), type, std::move(payload), deadline, std::move(done)); },
+                  agree::SpaceFounding::Answer done) {
+          send(
+              i, index(to), type, std::move(payload), deadline,
+              [done = std::move(done)](std::optional<dannan::net::Bytes> reply, dannan::agree::Unanswered why) { done(std::move(reply), std::move(why.why)); });
+        },
         [this](std::chrono::milliseconds after, std::function<void()> task) { world.after(static_cast<uint64_t>(after.count()), std::move(task)); },
         [agreement = node.agreement.get(), this](std::string name, std::chrono::milliseconds deadline, std::function<void(dannan::agree::Outcome)> done) {
           agreement->found(std::move(name), deadline, world.io.get_executor(), std::move(done));
@@ -218,7 +226,7 @@ class AgreeNodes {
   std::shared_ptr<RecordingSink> sink = std::make_shared<RecordingSink>();
 
  private:
-  using Answer = std::function<void(std::optional<dannan::net::Bytes>, std::string)>;
+  using Answer = std::function<void(std::optional<dannan::net::Bytes>, dannan::agree::Unanswered)>;
   struct Node {
     dannan::identity::NodeId id;
     std::unique_ptr<dannan::test::sim::Disk> disk;
@@ -246,7 +254,7 @@ class AgreeNodes {
   // Told once: by the answer, or by the deadline.
   void send(size_t from, size_t to, dannan::net::MessageType type, dannan::net::Bytes payload, std::chrono::milliseconds deadline, Answer done) {
     auto told = std::make_shared<bool>(false);
-    auto finish = [told, tell = std::move(done)](std::optional<dannan::net::Bytes> reply, std::string why) {
+    auto finish = [told, tell = std::move(done)](std::optional<dannan::net::Bytes> reply, dannan::agree::Unanswered why) {
       if (std::exchange(*told, true)) return;
       tell(std::move(reply), std::move(why));
     };
@@ -257,12 +265,12 @@ class AgreeNodes {
       const auto reply = [this, from, to, finish](dannan::net::Message message) {
         if (_cut.contains({to, from})) return;
         world.after(link_ms, [finish, back = std::move(message)] {
-          if (const auto refusal = dannan::net::refusal_of(back)) return finish(std::nullopt, refusal->message);
+          if (const auto refusal = dannan::net::refusal_of(back)) return finish(std::nullopt, dannan::agree::Unanswered(refusal->message, false, true));
           finish(back.payload, {});
         });
       };
       if (type == agree::message::founding) {
-        if (_nodes.at(to)->old) return finish(std::nullopt, "unrecognised");
+        if (_nodes.at(to)->old) return finish(std::nullopt, dannan::agree::Unanswered("unrecognised", false, true));
         if (_founding_left && (*_founding_left)-- == 0) {
           _founding_left = 0;
           return;
