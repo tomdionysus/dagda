@@ -544,6 +544,48 @@ class DAGDA_EXPORT DomainSpaces {
                     std::function<void(DomainSpaceOpened)> done) = 0;
 };
 
+// Where this node stands in a space (design 5). A member back in reach (Dannan's Nodes::watch) is not
+// thereby caught up on any space: this says which it is, space by space.
+
+/// Where this node stands in one space, as it knows now. All false until the space is open here.
+struct DAGDA_EXPORT SpaceStanding {
+  /// Latched: since this node last joined, came back with an older copy, lost a store or rejoined after a
+  /// fork, a formation with it has opened here and it holds the state; for a merged space, it has merged from
+  /// more than half of the space's holders. Lost only by one of those events. Nothing found and not arrived is
+  /// "ask again", never "not found".
+  bool arrived = false;
+  bool not_behind = false;       ///< Behind no holder it reaches now, however few: true of a node that reaches none.
+  uint32_t holders_reached = 0;  ///< The holders it reaches now, itself not counted.
+  /// Not behind, and it and the holders it reaches are more than half of them: what
+  /// Context::Heads::caught_up answers. Gained and lost as its contact changes.
+  bool caught_up = false;
+  /// For a decided space: it has arrived, is in touch with a deciding half and may decide now. Never set for a
+  /// merged one, whose writes need none.
+  bool may_decide = false;
+};
+
+/// A watch on a space's standing.
+struct DAGDA_EXPORT StandingWatch {
+  Refusal refused;     ///< Why there is no watch, as when the space is not open here.
+  uint64_t token = 0;  ///< Passed to SpaceStandings::unwatch.
+};
+
+/// Where this node stands in each space it has open.
+class DAGDA_EXPORT SpaceStandings {
+ public:
+  /// Destroying it withdraws nothing; a watch is withdrawn by unwatch.
+  virtual ~SpaceStandings() = default;
+  /// The standing as last known; none for a space not open here. No peer is asked. Waits on nothing. Thread-safe.
+  virtual std::optional<SpaceStanding> look(const heads::SpaceId& space) const = 0;
+  /// Called on `executor`, never inline, with the standing once and then each time any part of it changes, either
+  /// way, in order. Thread-safe.
+  virtual StandingWatch watch(const heads::SpaceId& space, boost::asio::any_io_executor executor, std::function<void(SpaceStanding)> notice) = 0;
+  /// Withdraws a watch: no notice begins after it returns. Waits for one still running, to `deadline`.
+  /// True when none is running; false when one still ran at the deadline, so what it uses must stay.
+  /// Called from inside the watch's own notice it does not wait for that one. Thread-safe.
+  virtual bool unwatch(uint64_t token, std::chrono::milliseconds deadline) = 0;
+};
+
 // Entry versions of a merged register space: what a claim made elsewhere (a name held by a
 // decided set, say) keeps of the entry it was made for, to tell later whether a node that
 // does not find it has seen it and moved on, or has not heard of it.
@@ -583,6 +625,7 @@ struct DAGDA_EXPORT VersionedRead {
   Refusal refused;                 ///< Why the read could not happen.
   RegisterRead read;               ///< As Context::Registers::get_register answers: a removal's marker with its flag.
   EntryVersion version;            ///< Names what was found; not named where nothing was.
+  SpaceStanding standing;          ///< Where this node stood in the space when it read.
   bool version_too_large = false;  ///< The entry has more siblings than a version can name: settle them, then read again.
   /// The key's versions kept out of the space, each with its marks. They are in no head, so `read` is the
   /// same on every node at one head and none of its versions carries a mark; these are this node's only,
