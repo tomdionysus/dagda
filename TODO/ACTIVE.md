@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:38Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:44Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -29,7 +29,14 @@ build node C, to start when `run45b.exit` is there (red 3 of 3, then green with 
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
-**Step 7, holds: being read for, nothing written.** Found: a commit's tree build does not renew the age of a node already held, so it is
+**Step 7, holds: the ids, red commit made, not compiled or run** (`329e5fc84`, feature/space-references, local; decision below, "How a hold
+is made"). `ledger/holds.{h,cpp}` with an inert body, `CollectorOptions::held_here` and `for_commit`'s hold unused; five cases must fail:
+`LedgerHolds.*` (2), `LedgerCollector.AHeldDataObject...` and `AHeldControlObject...`, `HeadsControlNodeStore.ACommitHoldsEachNode...`.
+**Next, in this order:** (a) its code: the two bodies, both `held` lambdas in `collector.cpp`, the node store, a `Holds` owned by `Node`
+over the pool's claim locks and handed to `Spaces`, `Collector` and the members' answer; (b) red then code for a commit whose own node is gone
+under its claim (11f's second case); (c) the head a hold was opened on, kept by the provider as one more standing head (7);
+(d) a merge's hold (11e); (e) a commit's hold until it can no longer land, and an object loose, packed or not reached (8, 11d);
+(f) the host's noun in the header's fourth revision; then `run7e.sh` with its trees. Found: a commit's tree build does not renew the age of a node already held, so it is
 open to the sweep until the commit claims it, and a claim on a node gone by then does not refuse the commit (read 21:41Z); the hold
 closes the first and the claim's answer the second (design, "The gap in a tree build", forced test 11f).
 **Step 7, the declaration: written, not compiled or run** (same branch, local). `57b800a3b` is the red commit (the fields, the fixtures,
@@ -1674,6 +1681,15 @@ answer exists only this node's own claims are released.
 ### Whether a value says all is read from its record, not asked of the typed value (Dagda, 2026-12-26)
 `TreeRecordShape::says_all`, true unless a codec sets it. Why: a space holds only the untyped `TreeShape`, and what matters is what
 the stored bytes can say, also for a value an older build wrote. Where each refusal stands is in the reachability design.
+
+### How a hold is made (2026-12-26, mine, from reading `object_lock.h`, `collector.cpp` and `control_node_store.cpp`)
+- `Holds` is one per node; `Hold` is an operation's own object, ended by its destructor. An id is added under its claim stripe, the one
+  a delete checks and marks under, so a delete sees the hold or the hold sees the delete's mark.
+- `Hold::add` gives back the ids a delete had marked already. The caller writes or fetches such an object again and does not ask
+  `has`, which can still say yes for a moment: the write renews its age, and the unlink checks the age once more.
+- Both sweeps ask it beside the claims, and forget a held object's sighting, so its whole wait starts when the hold ends.
+- What the opened head names is not added id by id, which would be a walk of the space at every open: the hold pins that head, and
+  the provider's inventory counts a pinned head among the standing ones.
 
 ### The administrators' store port: Dagda can keep it (2026-12-26, to Dannan; from reading, nothing written or run)
 Dannan's `UserStore` at 672bb599 is accepted. The adapter's space: later write wins, markers kept for good, `tombstone_wins`, a
