@@ -31,10 +31,29 @@ to the maintainer directly. LDC runs the critical path, and **Dagda's headers ar
   expiry; T14 fork detection and the writer's turn only for a merge that reads the fork; T15 a commit is refused for an
   object with no reachable copy; T16 the hybrid clock refuses its own writes and a peer's whole head; T17 an object read
   asks only nodes heard within `dead_after`, a false "not found", live in 0.8.6. Each is mended inside the build above.
-- **Owed to LDC now:** the numbered build order; the first header, version 10 of the contract for the stable parts
-  (`dagda/context_v10.h` on `feature/cluster-contract`, off the stack, pushed to both remotes, for hosts' fakes); answers
-  to Q1 (a key turning decided: creation first, then the merged removal, never one commit), Q2 (stores in place at a
-  founding over, and the revert) and Q3 (the header to fake against). Each piece is reported to LDC as it lands.
+- **Sent to LDC (2026-12-26):** the build order below; Q1 (a key turning decided is two steps, the decided creation first
+  and the merged removal after, never one commit; words offered for 4f section 10); Q2 (object bytes are never rewritten
+  at a founding over; a revert story is not in 4f and is proposed for negotiation with Macha: a read-only proof first, the
+  old metadata set aside whole for the keep time, a revert losing only what was written since; one question for LDC's batch
+  to the maintainer, whether a revert that loses the writes since the act is acceptable); Q3 (fake against
+  `dagda/context_v10.h`). Asked back: which fault Ath's "heads mend" (G8) names.
+- **The build order** (only step 12 waits on the model of 4.7): 1 the contract header, version 10, declarations only;
+  2 one base tip (the 0.9.0 stack `feature/stack-090` 032d4e6ac, the collector over register spaces
+  `feature/register-gc` 30e744945, the 0.16.0 repin `feature/dannan-0160` 6c77b6dac: three lines that stand apart today),
+  one build and the suite once on a Pi; 3 write level and evidence; 4 the object read's four answers (T15, T17); 5 object
+  classes served (round twenty-nine; hosts told, Ilmarinen by name); 6 the merged spaces' delete rule (T13, T14, T16;
+  layout v20); 7 collection under the design; 8 many domains a node and the catalogue; 9 late data, hand-over, returning
+  nodes; 10 decided spaces on Dannan's engine, one key at a time (waits on Dannan's engine header); 11 founding over old
+  stores in place; 12 offers over several keys and changes over several sets.
+- **In hand, step 1:** `dagda/context_v10.h` is written in build/wt-contract (`feature/cluster-contract`, off the stack),
+  namespace `dagda::v10`: `Refusal`, `ObjectClass`, `StoredKind`, `ClassOfKind`, `WriteLevel`, `ClassedWrite`,
+  `SpreadEvidence`, `ReadAnswer`, `ObjectRead`, `DomainSettings`, `DomainState`, `DomainEntry`, `DomainAnswer`,
+  `Catalogue`, `LateWhy`, `LateData`, `LateAnswer`, `HandoverRead`, `LateDataPort`, `ClassedObjects`. Not yet compiled,
+  committed or pushed. Next: check its type names against `dagda/context.h`, compile it on a claimed Pi (never the Mac),
+  commit, push to origin and the forge, tell LDC the commit; ask Dannan where its reasons and marks type will live so
+  none is copied (`Refusal::reason` is a string until then).
+- **Then:** bring `build/scratch/state-table-dagda-half.md` into `TODO/` as a dated design file; rationalise the rest of
+  this file against the build order; step 2.
 - **Stopped runs, not restarted:** the gain case's pair on build node D (the tree /root/dagda-w015 is part-built from a killed
   compile), the unfounded-reasons cases, the watch chain, the member-count red (`count-red.sh`, superseded as a mend by the
   design), item B. Whether any still runs is decided against the build order, not resumed by rote. build node A is down.
