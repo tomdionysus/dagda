@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 21:25Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 21:30Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order (the maintainer through LDC, 2026-12-26, about 20:41Z):** "get everyone to push, then work on exclusively with
 dannan, dagda, and ilmarinen until we have a stable, working, long term forge." It goes before the 4f line's build order.
@@ -63,14 +63,17 @@ How `register_reachability.{h,cpp}` is widened, from reading it and its callers:
 - The unsaid check walks every leaf: the provider's alone, its answer kept by head; a hit clocks that space's authors at zero.
 `3aa6ac5c4` turns round one expectation of `LedgerUnionReachability.TheSpacesAloneGoStraightThrough`: it held that the spaces' epoch is
 hidden where there is no owner, which the design now says goes through.
-**`run7c.sh` with `red7c.tar`, `part7c.tar` and `green7c.tar` is on build node C**, not started; it refuses before `run7b.exit`. Expected:
-red7c 8 ran, 7 failed; part7c (no guard) 1 ran, 1 failed on `own` and `replaced`, not on `dropped`; green7c with the suites beside
-it, where `WhatAPeerReplacedGoesHereToo` alone still fails, until the members' answer exists. `build/scratch/t7c` holds the trees unpacked.
-**Forced test 6 and its code are written** (`78b2d9b8d`, `ba8fac169`, not compiled): a merge brings a value from a side made
-before the declaration; nothing goes until it is rewritten, and Status names it in `dagda.gc.values_unsaid`. It rides in
-`run7c.sh`, whose counts are now red7c 9 ran, 8 failed; part7c 1 of 1 failed; unsaid7c 1 of 1 failed (on the holds, not on
-Status); green7c 8 of the 9 named pass, `WhatAPeerReplacedGoesHereToo` waiting on the members' answer. Next
-`named_data`/`named_control`, the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
+**Forced test 6, and what a head names beside its tree, are written with their code** (`78b2d9b8d` to `fabeb3d81`, not compiled). A
+merge brings a value from a side made before the declaration: nothing goes until it is rewritten, and Status names it in
+`dagda.gc.values_unsaid`. `HeadFields::named_data`/`named_control` are kept while a declared head names them; an owner that leaves one
+out has it collected, and nothing refuses that yet: see whether the mutation can check `Introduced::control` against them cheaply.
+Two faults of the test fixture were found by reading and mended (`0e3785c23`): the neutral owner claimed a value's CONTROL
+reference as DATA, and its delta lost the reference's kind.
+**`run7c.sh` with its `red7c`, `part7c`, `broken7c` and `green7c` trees is on build node C**, not started; it refuses before `run7b.exit`.
+Expected: red7c 10 ran, 9 failed; part7c (no guard) 1 of 1 failed on `own` and the undeclared space's nodes, not on `dropped`;
+broken7c 2 of 2 failed; green7c 9 of the 10 named pass, `WhatAPeerReplacedGoesHereToo` waiting on the members' answer, the
+suites beside it green. `build/scratch/t7c` holds the trees unpacked (green3, red3, part3, broken3). Next
+the members' answer, holds, the sooner window, test 12 (the compaction mend inside it).
 
 **Answered to Dannan (20:46Z):** step 7 needs neither the served list nor the founding that keeps older nodes out, and no code here
 uses (g5) (see Decisions).
