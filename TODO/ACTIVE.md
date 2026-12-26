@@ -25,7 +25,7 @@ The live nodes run 0.7.0; the journal fixes shipped in 0.8.5 and are in 0.8.6.
 **Step 7, in hand: the tree layer** (branch feature/space-references, build/wt-spacerefs, off feature/cluster-merges `faed18cb9`; the
 tree, census and register reachability files are the same on every branch). `202d84d46`: the contract's fields and three red tests
 (`HeadsTreeControl.*`); `95f742518` is the code. Neither is compiled or run: `run7a.sh` with `red7a.tar` and `green7a.tar` is on
-build node C, to start when `run45.exit` is there (red 3 of 3, then green with every suite that reads a tree). The design is in the
+build node C, to start when `run45b.exit` is there (red 3 of 3, then green with every suite that reads a tree). The design is in the
 headers: `control` last in `TreeReferences` and `TreeRecordShape`, `TreeNodeChild::named`, the census counting both. A codec whose two
 answers differ on CONTROL is refused by `Tree::encode_record`, naming the key; a difference in DATA is not, as hosts may have one.
 Collection in bounded pieces, continuously, is a property of step 7 with its own forced tests (test 12 of the design).
@@ -96,14 +96,14 @@ failed, green 6 of 6 passed on build node D (20:42Z); `ledger_availability_test.
 **In progress.**
 - **Step 3, write level and evidence: DONE at `523e1b6bd`** (`feature/write-level`, `build/wt-writelevel`), 77 of 77
   named cases; the record is in `COMPLETED.md`. The whole suite is not run on it; it runs once with the merge list.
-- **Running on build node C since 19:40Z: `/root/dagda-base/run45.sh`** (<lab address>; claim `step4`, 2 cores, until 22:12Z). One
-  background wait reads its end; do not start it again. It was started by: `setsid nohup ./run45.sh`, wait for `run45.exit` ("red45 N; red5b N; green5b N; suite N", or where it stopped). Three
-  trees, each built and its named cases run: `red45.tar` (`red-answers-classes` `e8fe55c3e`, build/wt-red45: the tests
-  of steps 4 and 5a without their code), `red5b.tar` (`1bbc93f09`: those done, 5b's tests without its code),
-  `green5b.tar` (`f2d30698d`: all); then the whole suite once. Logs `<tree>-build.log`, `<tree>-run.log`,
-  `green5b-suite.log`. Check the count of cases, and which new ones pass by nature in red.
-  So far: red45 32 ran, 13 failed, as expected; red5b 31 ran, 15 passed, 16 failed, as expected; green5b was building at 21:06Z (57 of 114). Release `step4` at the end,
-  also on failure.
+- **Steps 4, 5a and 5b: ended 21:31Z, one case red on the green tree; mended, waiting for cores** (state 21:34Z). red45: 32 ran, 13
+  failed; red5b: 31 ran, 16 failed; both as expected. green5b: 52 ran, 51 passed. The failure,
+  `LedgerHeldLedger.ARecordRebuiltFromTheDiskIsOfUnknownClassOnceAnyWasNamed`, was the code's: a ledger seeded a second time took
+  classed objects for ones of their stored kind. The store seeds a ledger once, so no node could meet it. Mended as
+  `cc0c9fbf8` (feature/object-classes), `4ddbd21bb` (class-placement), `fe616cc99` (space-references), local, not compiled; every
+  prepared tree on build node C carries it. Next: `run45b.sh` (the 52, then the whole suite once; `run45b.exit`; logs `green5b2-*`), queued
+  for 2 cores with one background wait, then `run7a.sh` (now after `run45b.exit`), `run7b.sh`, `run7c.sh`, `run5cd.sh`,
+  each under its own claim. When green: carry the base forward, tell LDC and Ath, record here, remove build/wt-red45.
 - **Step 2, the one base: pushed, its whole suite not run again since the mends.** `feature/cluster-base` `9be0d0af2`
   (`da2dbe748` and one line of docs), origin and forge. The record is in `COMPLETED.md`. What is left of it is the merge list below.
 - **The merge list: `feature/cluster-merges` `f2d30698d`** (origin; build/wt-merges): own-reads, claim-stripes,
