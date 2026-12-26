@@ -13,7 +13,8 @@ Dannan's draft 4f line (being revised as 4g); work continuously; questions go to
 maintainer directly. The release of it is Dagda 0.9.0, contract version 10, the one release; every tag, bump or
 announcement waits for fresh yeses.
 
-**Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) Compile (d). (2) When build node C's `run45` ends: check counts 32, 31, 52 and
+**Next, in order.** The queue on the Pis is Ilmarinen, Dannan, Dagda (the maintainer): yield at the end of the step in hand. (1) (d) compiles on build node D since 20:23Z (`/root/dagda-5c`, `obj5c.py`, result in `obj.exit`, tree `2ca3b40fe`; claim `objects5d`):
+mend, release. (2) When build node C's `run45` ends: check counts 32, 31, 52 and
 the suite, release `step4`, record, tell LDC and (through LDC) Ath. (3) Run 5c and (d) on build node C's tree: the reds, then green. (4) Step 5 (e),
 (f), then tell every host. (5) Header revision four with the seven host questions. (6) Step 6, then step 7's declaration. On "FORGE
 MENDED", the push order below comes first. **Waiting on others:** LDC for "FORGE MENDED"; Dannan for the several-keys model
