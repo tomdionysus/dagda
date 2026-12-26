@@ -127,8 +127,11 @@ struct DAGDA_EXPORT ObjectRead {
 struct DAGDA_EXPORT DomainSettings {
   std::string name;                  ///< The name its writes are scoped under by default.
   std::vector<ObjectClass> classes;  ///< Its object classes; at least one.
-  uint32_t directory_slots = 1;      ///< The size of its own directory table; never changes.
-  uint32_t directory_copies = 3;     ///< That directory's wanted replica count.
+  /// The sets its own directory is spread over; never changes. The directory holds one entry for each
+  /// decided space of the domain and its classes' settings: no object, no byte, no merged space. It caps
+  /// nothing, a set holding any number of entries; one suits a domain of few decided spaces.
+  uint32_t directory_slots = 1;
+  uint32_t directory_copies = 3;  ///< That directory's wanted replica count.
 };
 
 /// Where a domain's entry stands, as this node knows it.
@@ -208,11 +211,20 @@ enum class LateAnswer : uint8_t {
   end_domain     ///< For `no_entry`: end it; its data is the host's to take first.
 };
 
+/// What the cluster knows of a brought write it does not hold.
+enum class BroughtStanding : uint8_t {
+  none = 0,          ///< Nothing was brought, or the cluster holds the same write.
+  unseen,            ///< The cluster never saw it: written only on the bringer's side.
+  seen_and_removed,  ///< The cluster saw it and has removed it since.
+  below_frontier     ///< It lies below the space's dropped frontier: removed and forgotten, or never seen; it cannot be told.
+};
+
 /// What a hand-over read found: both sides, for the host to choose.
 struct DAGDA_EXPORT HandoverRead {
-  Refusal refused;                      ///< Why the read could not happen.
-  std::optional<store::Bytes> held;     ///< What the cluster holds.
-  std::optional<store::Bytes> brought;  ///< What the returning node brought.
+  Refusal refused;                                   ///< Why the read could not happen.
+  std::optional<store::Bytes> held;                  ///< What the cluster holds.
+  std::optional<store::Bytes> brought;               ///< What the returning node brought.
+  BroughtStanding standing = BroughtStanding::none;  ///< For a brought write: what the cluster knows of it.
   /// When neither side holds it: `named_and_gone`, or `copies_unreachable` while a node the bringer
   /// placed the domain's objects on has neither returned nor been marked gone.
   Absence absence = Absence::none;
@@ -254,6 +266,31 @@ class DAGDA_EXPORT ClassedObjects {
   /// Reads an object: one of the four answers of ObjectRead. Waits on the members that may hold it, to the deadline. Thread-safe.
   virtual void read(const domain::DomainId& domain, const ObjectId& id, ReadOptions options, std::chrono::milliseconds deadline,
                     boost::asio::any_io_executor executor, std::function<void(ObjectRead)> done) = 0;
+};
+
+// Heads spaces of a domain (design 4.1; round twelve). A space's identity is the cluster's, its
+// domain's and its name: nothing is made at a first write, so nothing has to be agreed.
+
+/// What opening a space of a domain came to.
+struct DAGDA_EXPORT DomainSpaceOpened {
+  /// `no_entry` on a node that does not hold the domain's entry; `domain_ended`; for a decided space,
+  /// `domain_not_decided` in a domain to be and `no_majority` where its birth cannot be decided now.
+  Refusal refused;
+  SpaceOpened opened;  ///< What the open came to, as Context::Heads::open answers it.
+};
+
+/// The heads spaces of a storing system's domains.
+class DAGDA_EXPORT DomainSpaces {
+ public:
+  /// Destroying it closes nothing; a space is closed as before.
+  virtual ~DomainSpaces() = default;
+  /// Opens the space `spec` describes in `domain` on this node, in a domain to be or decided, cut off or
+  /// not. A merged space has no maker and no birth: any node holding the domain's entry opens it and may
+  /// write first with no round trip, and two first writes made apart are one space, merged as concurrent.
+  /// A decided space is born by an entry in the domain's directory, decided once. Waits on this node's
+  /// replay, and for a decided space not yet born on a deciding half. Thread-safe.
+  virtual void open(const domain::DomainId& domain, heads::SpaceSpec spec, std::chrono::milliseconds deadline, boost::asio::any_io_executor executor,
+                    std::function<void(DomainSpaceOpened)> done) = 0;
 };
 
 }  // namespace dagda::v10
