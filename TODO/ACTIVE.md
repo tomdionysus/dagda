@@ -6,7 +6,7 @@ Dagda; nothing outside the 0.8.1-to-0.9.0 line starts (2026-12-07).
 
 ## Resume here
 
-State at 2026-12-26, 19:55Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
+State at 2026-12-26, 20:00Z. The rulings are under "Decisions"; older detail is in "Working notes" below.
 
 **The order.** The stop is lifted (the maintainer through LDC, 2026-12-26): build the Dannan/Dagda cluster structure,
 Dannan's draft 4f line (being revised as 4g); work continuously; questions go to LDC in batches, never to the
@@ -135,7 +135,7 @@ announcement waits for fresh yeses.
    - *5c, the server: written, tests first, not compiled* (feature/object-classes: red `05c582281`, two cases,
      `StoreRepair.TheServerKeepsAndSaysAnObjectsClasses` and `.ClassesCountTowardsAFetchsExtent`; green `04ca98875`; origin). What a
      fetch of many says of classes counts towards its extent.
-   - *5c, the store: designed from the code, nothing written.* Lines are build/wt-classes's `distributed_store.cpp`.
+   - *5c, the store: designed from the code; the red tests are written, the code is next.* Lines are build/wt-classes's `distributed_store.cpp`.
      - `ObjectBuffer` gains `ledger::PutClasses classes`: `read_local` (156) sets it from `copy_classes(id)` before it
        reads; `take_object_reply` (129) decodes the tail (silent: `copied` of the stored kind's); a buffer from the cache says nothing.
      - `WriteOptions` gains the class's name (`classed_objects.cpp` `write` sets it); the launch in `write` (1294, 1297,
@@ -151,10 +151,11 @@ announcement waits for fresh yeses.
        that is to be promoted at once is stored with its classes, cached or not. Red first.
      - The marker's call is made in three places: before `local_writer_loop` caches a copy that says a class, before `hydrate`
        does (1038), and at a node's own classed `write`, for `cache_local`. A read served by the cache queues a copy too (3295): unknown likewise.
-     - Red tests, all compile without the code: `ContextClassedObjects`: a write records its class (named, and the domain's first) on every
-       holder. `StoreRepair`: a pull of many, a pull of one, a push, a prompt copy (`data().put` classed, then `put_here`, so both),
-       a read's kept copy, `ensure_local`, and `replicate_all` each keep the holder's classes; a copy promoted from the cache is unknown.
-       Wait for `held_view().identity.complete` on each node; a pull of one is forced by refusing `get_objects` with an interpose.
+     - Red tests written, not compiled or run (`7b28d3f87`, origin): `ContextClassedObjects.AWriteRecordsItsClassAtEveryCopy`,
+       `.ACopyBroughtToAMemberThatWasAwayKeepsItsClass`; `StoreRepair.CopiesRepairMakesKeepTheirClasses` (pull many, pull one, push),
+       `.ACopyThatAReadOrTheRestorerBringsKeepsItsClasses`, `.APromptCopySaysEveryClassTheCopyHereIsHeldUnder`,
+       `.ACopyPromotedFromTheCacheDoesNotLoseThatItHadAClass` (its part where no class was ever named passes by nature in red).
+       `replicate_all` has no case: it is a host's unclassed write, not a holder's copy.
    - *Then:* placement and repair.
    - *Tests, red first:* a class of one copy stays at one after repair; one of five reaches five; the mark lasts a restart;
      a node lacking the capability is never sent a copy; two classes, the greater count; unknown class never removed;
