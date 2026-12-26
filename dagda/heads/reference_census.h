@@ -24,6 +24,7 @@ namespace dagda::heads {
 // Brings ledger::ReferenceCounts to a tree's root (the plan's section 2.5, moved
 // from Macha's FS census, filesystem.cpp:2498-2576 at 9a08846): what the new tree
 // holds that the last one did not goes in, what it no longer holds comes out. The
+// CONTROL objects a value names are counted beside the tree's nodes. The
 // whole tree is walked the first time, and if the counts and the trees ever
 // disagree, or the tree they stand at can no longer be read. What a value
 // references is the owner's (TreeValues::references).
@@ -78,6 +79,7 @@ class ReferenceCensus {
           ++totals.entries;
           totals.extent_count += references.items;
           data.insert(data.end(), references.data.begin(), references.data.end());
+          tree_nodes.insert(tree_nodes.end(), references.control.begin(), references.control.end());
         },
         pause, &tree_nodes);
     _counts.reset(root, std::move(data), std::move(tree_nodes), totals);
@@ -96,6 +98,7 @@ class ReferenceCensus {
         totals.extent_count -= references.items;
         data_out.insert(data_out.end(), references.data.begin(), references.data.end());
         nodes_out.insert(nodes_out.end(), references.children.begin(), references.children.end());
+        nodes_out.insert(nodes_out.end(), references.control.begin(), references.control.end());
       }
       if (difference.after) {
         const auto references = _tree.references(*difference.after);
@@ -103,6 +106,7 @@ class ReferenceCensus {
         totals.extent_count += references.items;
         data_in.insert(data_in.end(), references.data.begin(), references.data.end());
         nodes_in.insert(nodes_in.end(), references.children.begin(), references.children.end());
+        nodes_in.insert(nodes_in.end(), references.control.begin(), references.control.end());
       }
     }
     return _counts.change(root, std::move(data_in), std::move(data_out), std::move(nodes_in), std::move(nodes_out), totals);

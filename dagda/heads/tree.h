@@ -166,7 +166,10 @@ class TreeRecords;
 // existing boundaries and rewrites only the last chunk and the spine.
 class DAGDA_EXPORT TreeChildWriter {
  public:
-  TreeChildWriter(TreeNodeStore& store, const TreeForm& form, const TreeRecords& records) noexcept : _store(store), _form(form), _records(records) {}
+  TreeChildWriter(TreeNodeStore& store, const TreeForm& form, const TreeRecords& records) noexcept : _store(&store), _form(form), _records(records) {}
+  // One that writes nothing and hashes nothing, for asking a codec what a value
+  // references: `build` and `spill` answer an empty id.
+  TreeChildWriter(const TreeForm& form, const TreeRecords& records) noexcept : _form(form), _records(records) {}
   size_t inline_max() const noexcept { return _form.limits.child_inline_max; }
   // `records` is a whole number of records of the form's length, at least one.
   // Throws std::logic_error otherwise. Returns the sequence's root.
@@ -177,11 +180,15 @@ class DAGDA_EXPORT TreeChildWriter {
   // std::logic_error if the form spills nothing, if there are none, or if one is too
   // long.
   ObjectId spill(const std::vector<Bytes>& records);
+  // The CONTROL objects the records written so far name, in order, repeats kept. None
+  // from a writer that writes nothing.
+  const std::vector<ObjectId>& control() const noexcept { return _control; }
 
  private:
-  TreeNodeStore& _store;
+  TreeNodeStore* _store = nullptr;
   const TreeForm& _form;
   const TreeRecords& _records;
+  std::vector<ObjectId> _control;
 };
 
 // The hook's read side.
@@ -273,8 +280,9 @@ class TreeValues : public TreeRecords {
   // child node is read and the value's child records are left out.
   virtual Value decode(dannan::net::Reader& in, const TreeChildReader& children, bool with_children) const = 0;
   // What the value references. It must call children.build exactly as encode
-  // does (the tree takes the ids from those calls) and fills `data` and `items`.
-  // Reads nothing.
+  // does (the tree takes the ids from those calls) and fills `data`, `items` and
+  // `control`. Reads nothing. A write whose value and records name different CONTROL
+  // objects is refused with std::logic_error naming the key.
   virtual TreeReferences references(const Value& value, TreeChildWriter& children) const = 0;
 };
 
@@ -395,6 +403,9 @@ class DAGDA_EXPORT TreeShape {
   void read_leaf_records(const ObjectId& id, const TreeNodeStore& store, std::deque<Bytes>& backing, std::vector<LeafRecord>& out) const;
   // A branch's (first key, id) children, the items passed over.
   std::vector<std::pair<std::string, ObjectId>> read_branch_keys(dannan::net::Reader& reader) const;
+  // Throws std::logic_error naming `key` unless the encoded value, with what its child
+  // records name (`children`), names the same set of CONTROL objects as `said`.
+  void require_same_control(const std::string& key, std::span<const uint8_t> value, const std::vector<ObjectId>& children, std::vector<ObjectId> said) const;
 
   const TreeRecords& _records;
   const TreeForm _form;
@@ -847,7 +858,12 @@ class Tree : public TreeShape {
       throw std::invalid_argument("tree key of " + std::to_string(key.size()) + " bytes past the bound of " + std::to_string(_form.limits.key_max_bytes));
     writer.string(key);
     TreeChildWriter children(store, _form, _values);
+    const auto start = writer.data().size();
     _values.encode(writer, value, children);
+    // Collection believes the records and the census believes the value: a codec whose
+    // two answers differ would have an object one of them holds deleted by the other.
+    TreeChildWriter asking(_form, _values);
+    require_same_control(key, std::span<const uint8_t>(writer.data()).subspan(start), children.control(), _values.references(value, asking).control);
   }
 
   // Reads one record. Child nodes are fetched only for an entry whose key `want`

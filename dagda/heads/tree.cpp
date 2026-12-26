@@ -119,6 +119,7 @@ void MemoryTreeNodeStore::put_at(const ObjectId& id, Bytes node) {
 ObjectId TreeChildWriter::build(std::span<const uint8_t> records) {
   const auto record_bytes = _form.child_record_bytes;
   if (!record_bytes || records.size() % record_bytes) throw std::logic_error("tree child records are not whole");
+  if (!_store) return {};
   const auto& limits = _form.limits;
   std::vector<TreeShape::Child> chunks;
   size_t run_begin = 0;
@@ -129,12 +130,13 @@ ObjectId TreeChildWriter::build(std::span<const uint8_t> records) {
     writer.u32(static_cast<uint32_t>(run_end - run_begin));
     writer.raw(records.subspan(run_begin * record_bytes, (run_end - run_begin) * record_bytes));
     const auto encoded = writer.take();
-    chunks.push_back(TreeShape::Child{{}, _store.put(encoded), static_cast<uint64_t>(run_end - run_begin)});
+    chunks.push_back(TreeShape::Child{{}, _store->put(encoded), static_cast<uint64_t>(run_end - run_begin)});
     run_begin = run_end;
   };
   const auto count = records.size() / record_bytes;
   for (size_t i = 0; i < count; ++i) {
     const auto record = records.subspan(i * record_bytes, record_bytes);
+    if (const auto named = _records.child_control(record)) _control.push_back(*named);
     if (is_tree_boundary(tree_boundary_hash(_form.child_domain, 0, _records.child_boundary(record)), limits.child_target_fanout) ||
         i + 1 - run_begin >= limits.child_max_fanout)
       flush(i + 1);
@@ -149,6 +151,7 @@ ObjectId TreeChildWriter::build(std::span<const uint8_t> records) {
 ObjectId TreeChildWriter::spill(const std::vector<Bytes>& records) {
   if (!spills(_form)) throw std::logic_error("this tree's form spills nothing");
   if (records.empty()) throw std::logic_error("a spill of no records");
+  if (!_store) return {};
   const auto& limits = _form.limits;
   constexpr size_t header = 4 + 4;
   std::vector<TreeShape::Child> chunks;
@@ -161,7 +164,7 @@ ObjectId TreeChildWriter::spill(const std::vector<Bytes>& records) {
     writer.u32(static_cast<uint32_t>(run.size()));
     for (const auto* record : run) writer.raw(*record);
     const auto encoded = writer.take();
-    chunks.push_back(TreeShape::Child{{}, _store.put(encoded), static_cast<uint64_t>(run.size())});
+    chunks.push_back(TreeShape::Child{{}, _store->put(encoded), static_cast<uint64_t>(run.size())});
     run.clear();
     run_bytes = header;
   };
@@ -170,6 +173,9 @@ ObjectId TreeChildWriter::spill(const std::vector<Bytes>& records) {
     if (run_bytes + record.size() > limits.spill_max_bytes || run.size() >= limits.child_max_fanout) flush();
     run.push_back(&record);
     run_bytes += record.size();
+    Reader reader(record);
+    const auto named = _records.spill_shape(reader).control;
+    _control.insert(_control.end(), named.begin(), named.end());
   }
   flush();
   const TreeShape shape(_records, _form);
@@ -723,6 +729,22 @@ void TreeShape::collect_changes(const std::optional<ObjectId>& before, const Obj
   collect_changed(after, before, store, out, pause);
 }
 
+void TreeShape::require_same_control(const std::string& key, std::span<const uint8_t> value, const std::vector<ObjectId>& children,
+                                     std::vector<ObjectId> said) const {
+  Reader reader(value);
+  auto written = _records.shape(reader).control;
+  written.insert(written.end(), children.begin(), children.end());
+  const auto as_set = [](std::vector<ObjectId>& ids) {
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+  };
+  as_set(written);
+  as_set(said);
+  if (written != said)
+    throw std::logic_error("the value at tree key '" + key + "' says it names " + std::to_string(said.size()) + " control objects and its records name " +
+                           std::to_string(written.size()) + ", not the same set");
+}
+
 std::vector<TreeNodeChild> TreeShape::node_children(std::span<const uint8_t> node) const {
   std::vector<TreeNodeChild> children;
   Reader reader(node);
@@ -733,6 +755,7 @@ std::vector<TreeNodeChild> TreeShape::node_children(std::span<const uint8_t> nod
       (void)reader.string(_form.limits.key_max_bytes);
       const auto shape = _records.shape(reader);
       for (const auto& id : shape.data) children.push_back({true, id});
+      for (const auto& id : shape.control) children.push_back({false, id, true});
       if (shape.child_root) children.push_back({false, *shape.child_root});
       if (shape.spill) children.push_back({false, *shape.spill});
     }
@@ -747,14 +770,18 @@ std::vector<TreeNodeChild> TreeShape::node_children(std::span<const uint8_t> nod
   } else if (magic == _form.child_leaf_magic) {
     const auto count = reader.u32();
     for (uint32_t i = 0; i < count; ++i) {
-      const auto id = _records.child_data(reader.view(_form.child_record_bytes));
-      if (id) children.push_back({true, *id});
+      const auto record = reader.view(_form.child_record_bytes);
+      if (const auto id = _records.child_data(record)) children.push_back({true, *id});
+      if (const auto id = _records.child_control(record)) children.push_back({false, *id, true});
     }
   } else if (is_spill_leaf(_form, magic)) {
     const auto count = reader.u32();
     if (!count) throw DecodeError("empty tree spill leaf");
-    for (uint32_t i = 0; i < count; ++i)
-      for (const auto& id : _records.spill_shape(reader).data) children.push_back({true, id});
+    for (uint32_t i = 0; i < count; ++i) {
+      const auto shape = _records.spill_shape(reader);
+      for (const auto& id : shape.data) children.push_back({true, id});
+      for (const auto& id : shape.control) children.push_back({false, id, true});
+    }
   } else if (magic == _form.child_branch_magic) {
     (void)reader.u8();
     const auto count = reader.u32();
